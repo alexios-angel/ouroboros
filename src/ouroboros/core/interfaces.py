@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from ouroboros.analysis.session import Analysis
     from ouroboros.core.io import BinaryBuffer
     from ouroboros.db.program import ProgramDB
 
@@ -53,9 +54,16 @@ class AnalyzerPass(Protocol):
     """One step of automatic analysis over a program database."""
 
     name: str
+    # Analyzers run in order of priority, lowest first.
     priority: int
 
-    def run(self, program: object) -> None: ...
+    def seed(self, analysis: Analysis) -> None:
+        """Queue the first items. Called once in the life of a project."""
+        ...
+
+    def run(self, analysis: Analysis, address: int) -> None:
+        """Handle one queued address. It may be asked twice, so it must not mind."""
+        ...
 
 
 @runtime_checkable

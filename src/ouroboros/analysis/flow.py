@@ -1,0 +1,201 @@
+"""Finds the body of each function, and which functions never return.
+
+A function's body is everything reachable from its entry without following a
+call. A jump that lands on another function's entry is a tail call: the other
+function returns on this one's behalf. A function with no way to return
+(every path ends in a call to `exit`, say) is marked so that its callers know
+control does not come back.
+"""
+
+from __future__ import annotations
+
+from ouroboros.analysis.session import Analysis
+from ouroboros.core.registry import register_analyzer
+from ouroboros.emulation.vm import INDIRECT, VM
+
+# Library functions that do not return to their caller.
+NORETURN_NAMES = frozenset({
+    "exit", "_exit", "_Exit", "abort", "__assert_fail", "__assert_rtn", "__stack_chk_fail",
+    "__cxa_throw", "__cxa_rethrow", "_Unwind_Resume", "longjmp", "siglongjmp", "__longjmp_chk",
+    "quick_exit", "err", "errx", "verr", "verrx", "__libc_fatal", "__fortify_fail",
+    "__chk_fail", "pthread_exit", "ExitProcess", "ExitThread", "TerminateProcess",
+    "FatalExit", "RaiseFailFastException", "__fastfail", "_CxxThrowException", "_invoke_watson",
+    "__libc_start_main",
+})  # fmt: skip
+
+# An import read by the emulator comes back as its slot's address with this tag on top.
+IMPORT_TAG_SHIFT = 4
+
+
+def import_tag(pointer_size: int) -> int:
+    return 0xF << (8 * pointer_size - IMPORT_TAG_SHIFT)
+
+
+def import_vm(analysis: Analysis) -> VM:
+    """A machine in which reading an import slot gives a value that names the slot."""
+    vm = VM(analysis)
+    tag = import_tag(analysis.pointer_size)
+    for slot, _, _ in analysis.program.imports():
+        vm.write_memory(slot, analysis.pointer_size, tag | slot)
+    return vm
+
+
+def imported_name(analysis: Analysis, value: int | None) -> str | None:
+    """The import a value from `import_vm` stands for, if it is one."""
+    tag = import_tag(analysis.pointer_size)
+    if value is None or value & tag != tag:
+        return None
+    return analysis.program.import_at(value & ~tag)
+
+
+def thunk_target(analysis: Analysis, entry: int) -> str | None:
+    """The import a function jumps straight to, for a stub that does nothing else."""
+    vm = import_vm(analysis)
+    vm.budget = 64
+    if vm.run(entry) != INDIRECT:
+        return None
+    return imported_name(analysis, vm.target)
+
+
+def function_containing(analysis: Analysis, address: int) -> int | None:
+    row = analysis.program.execute(
+        "SELECT function, stop FROM blocks WHERE start <= ? ORDER BY start DESC LIMIT 1", (address,)
+    ).fetchone()
+    return row[0] if row is not None and address < row[1] else None
+
+
+@register_analyzer
+class FunctionAnalyzer:
+    """Works out the blocks of one function and whether it returns."""
+
+    name = "function"
+    priority = 20
+
+    def seed(self, analysis: Analysis) -> None:
+        pass
+
+    def run(self, analysis: Analysis, entry: int) -> None:
+        program = analysis.program
+        function = program.function_at(entry)
+        if function is None or program.instruction_at(entry) is None:
+            return
+        thunk = thunk_target(analysis, entry)
+        if thunk is not None and function.thunk != thunk:
+            program.set_function(entry, thunk=thunk)
+            if function.name != thunk:
+                program.rename_function(entry, thunk)
+
+        body: set[int] = set()
+        leaders = {entry}
+        returns = thunk is not None and thunk not in NORETURN_NAMES
+        work = [entry]
+        while work:
+            address = work.pop()
+            while address not in body:
+                row = program.instruction_at(address)
+                if row is None:
+                    # Code that was never decoded: assume the function can return.
+                    returns = True
+                    break
+                body.add(address)
+                targets = {x.kind: x.target for x in program.xrefs_from(address)}
+                jumps = [x.target for x in program.xrefs_from(address) if x.kind == "jump"]
+                for target in jumps:
+                    callee = program.function_at(target) if target != entry else None
+                    if callee is not None:
+                        program.add_xref(address, target, "tailcall")
+                        returns = returns or not callee.noreturn
+                    else:
+                        leaders.add(target)
+                        work.append(target)
+                if "r" in row.flow:
+                    returns = True
+                if "J" in row.flow and not jumps and thunk is None:
+                    # A computed jump nobody resolved may go anywhere.
+                    returns = True
+                stops = not row.fallthrough
+                if "c" in row.flow and "call" in targets:
+                    callee = program.function_at(targets["call"])
+                    stops = stops or (callee is not None and callee.noreturn)
+                if "C" in row.flow and "slot" in targets:
+                    stops = stops or program.import_at(targets["slot"]) in NORETURN_NAMES
+                if stops:
+                    break
+                address += row.length
+                if jumps:
+                    leaders.add(address)
+
+        program.execute("DELETE FROM blocks WHERE function = ?", (entry,))
+        start = previous = None
+        for address in sorted(body):
+            row = program.instruction_at(address)
+            assert row is not None
+            if start is None or address in leaders or address != previous:
+                if start is not None:
+                    self._block(analysis, start, previous, entry)
+                start = address
+            previous = address + row.length
+            if not row.fallthrough or "b" in row.flow or "j" in row.flow:
+                self._block(analysis, start, previous, entry)
+                start = None
+        if start is not None:
+            self._block(analysis, start, previous, entry)
+
+        analysis.schedule("sweep", 0)
+        noreturn = not returns
+        if noreturn != function.noreturn:
+            program.set_function(entry, noreturn=noreturn)
+            # Callers were analysed on the old answer.
+            for xref in program.xrefs_to(entry):
+                caller = function_containing(analysis, xref.source)
+                if caller is not None and caller != entry:
+                    analysis.schedule(self.name, caller)
+
+    def _block(self, analysis: Analysis, start: int, stop: int | None, function: int) -> None:
+        analysis.program.execute(
+            "INSERT OR IGNORE INTO blocks VALUES (?, ?, ?)", (start, stop, function)
+        )
+
+
+@register_analyzer
+class Sweep:
+    """Removes what was decoded by mistake.
+
+    The disassembler carries on after every call, because it cannot know yet
+    that `abort` does not return. Once function bodies are known, anything
+    outside all of them was reached only that way and is not code: it goes,
+    with its references, and so do functions that only it called.
+    """
+
+    name = "sweep"
+    priority = 25
+
+    def seed(self, analysis: Analysis) -> None:
+        analysis.schedule(self.name, 0)
+
+    def run(self, analysis: Analysis, address: int) -> None:
+        program = analysis.program
+        while True:
+            orphans = [
+                row[0]
+                for row in program.execute(
+                    "SELECT address FROM instructions AS i WHERE NOT EXISTS ("
+                    " SELECT 1 FROM blocks WHERE start <= i.address AND i.address < stop)"
+                )
+            ]
+            for orphan in orphans:
+                program.execute("DELETE FROM instructions WHERE address = ?", (orphan,))
+                program.execute("DELETE FROM xrefs WHERE source = ?", (orphan,))
+            unused = [
+                row[0]
+                for row in program.execute(
+                    "SELECT entry FROM functions AS f WHERE"
+                    " NOT EXISTS (SELECT 1 FROM entries WHERE address = f.entry) AND"
+                    " NOT EXISTS (SELECT 1 FROM xrefs WHERE target = f.entry)"
+                )
+            ]
+            for entry in unused:
+                program.execute("DELETE FROM functions WHERE entry = ?", (entry,))
+                program.execute("DELETE FROM blocks WHERE function = ?", (entry,))
+            if not orphans and not unused:
+                return

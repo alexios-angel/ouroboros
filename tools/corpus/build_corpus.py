@@ -80,6 +80,10 @@ def main() -> int:
             static = out / "basic.static"
             run(*compiler, "-O2", "-static", "-o", str(static), str(SRC / "basic.c"))
             print(f"  {static.relative_to(ROOT)}")
+            # One without names, for the analysis that has to find functions itself.
+            stripped = out / "basic.stripped"
+            run(*compiler, "-O2", "-s", "-o", str(stripped), str(SRC / "basic.c"))
+            print(f"  {stripped.relative_to(ROOT)}")
     return 0
 
 

@@ -177,6 +177,12 @@ class ElfLoader:
         if elf.entry:
             program.set_meta("entry", base + elf.entry)
             program.add_entry(base + elf.entry, "entry")
+        # Each entry of a procedure linkage table is a stub of its own, and
+        # nothing in the file points at the older, lazy-binding kind.
+        for section in allocated:
+            if section.name.startswith(".plt") and section.flags & SHF_EXEC and section.entsize:
+                for offset in range(0, section.size, section.entsize):
+                    program.add_entry(base + section.address + offset, "")
 
         tables: dict[int, list[ElfSymbol]] = {}
         for index, section in enumerate(elf.sections):
@@ -232,4 +238,9 @@ class ElfLoader:
                     base + section.address + index * elf.word, elf.word, bigendian=elf.big
                 )
                 if pointer and program.segment_at(pointer) is not None:
-                    program.add_entry(pointer, f"_{label}_{index}")
+                    program.add_entry(pointer, "")
+        # The start-up and shut-down code the linker gathers has fixed section
+        # names, which survive when the symbols do not.
+        for section in allocated:
+            if section.name in (".init", ".fini") and section.flags & SHF_EXEC:
+                program.add_entry(base + section.address, "_" + section.name[1:])

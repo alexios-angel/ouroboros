@@ -1,0 +1,170 @@
+"""Follows the flow of control from known code and records every instruction on the way."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ouroboros.analysis.session import Analysis
+from ouroboros.core.events import INSTRUCTION_DECODED
+from ouroboros.core.registry import register_analyzer
+from ouroboros.sleigh.decoder import DecodeError
+from ouroboros.sleigh.types import (
+    BRANCH,
+    BRANCHIND,
+    CALL,
+    CALLIND,
+    CBRANCH,
+    CONST_SPACE,
+    RETURN,
+    RawPcodeOp,
+)
+
+
+@dataclass(slots=True)
+class Flow:
+    """Where control can go from one instruction.
+
+    `kind` holds a letter per thing the instruction does: j jump, b
+    conditional branch, J computed jump, c call, C computed call, r return.
+    """
+
+    fallthrough: bool = False
+    jumps: list[int] = field(default_factory=list)
+    calls: list[int] = field(default_factory=list)
+    kind: str = ""
+    # Memory operands of computed jumps and calls: the slots they go through.
+    slots: list[int] = field(default_factory=list)
+
+
+def flow_of(ops: list[RawPcodeOp], ram: int) -> Flow:
+    """Work out the flow of an instruction from its p-code.
+
+    A branch to the constant space moves within the instruction, so the
+    operations are walked as a small graph of their own.
+    """
+    flow = Flow()
+    kinds: set[str] = set()
+    count = len(ops)
+    seen = [False] * count
+    work = [0]
+    while work:
+        at = work.pop()
+        if at >= count:
+            flow.fallthrough = True
+            continue
+        if at < 0 or seen[at]:
+            continue
+        seen[at] = True
+        op = ops[at]
+        code = op.opcode
+        if code in (BRANCH, CBRANCH):
+            target = op.inputs[0]
+            if code == CBRANCH:
+                work.append(at + 1)
+            if target.space == CONST_SPACE:
+                bits = 8 * target.size
+                step = target.offset - (1 << bits) if target.offset >> (bits - 1) else target.offset
+                work.append(at + step)
+            else:
+                flow.jumps.append(target.offset)
+                kinds.add("b" if code == CBRANCH else "j")
+        elif code == BRANCHIND:
+            kinds.add("J")
+            if op.inputs[0].space == ram:
+                flow.slots.append(op.inputs[0].offset)
+        elif code == RETURN:
+            kinds.add("r")
+        elif code == CALL:
+            flow.calls.append(op.inputs[0].offset)
+            kinds.add("c")
+            work.append(at + 1)
+        elif code == CALLIND:
+            kinds.add("C")
+            if op.inputs[0].space == ram:
+                flow.slots.append(op.inputs[0].offset)
+            work.append(at + 1)
+        else:
+            work.append(at + 1)
+    flow.kind = "".join(sorted(kinds))
+    return flow
+
+
+def data_references(ops: list[RawPcodeOp], analysis: Analysis) -> set[int]:
+    """Addresses the instruction reads, writes or takes, other than where it jumps."""
+    program = analysis.program
+    ram = analysis.language.default_space.index
+    pointer = analysis.pointer_size
+    found: set[int] = set()
+    for op in ops:
+        if op.opcode in (BRANCH, CBRANCH, CALL):
+            continue
+        for varnode in (*op.inputs, op.output):
+            if varnode is None:
+                continue
+            if (
+                varnode.space == ram
+                or (
+                    varnode.space == CONST_SPACE
+                    and varnode.size == pointer
+                    and varnode.offset > 0xFFF
+                )
+            ) and program.segment_at(varnode.offset) is not None:
+                found.add(varnode.offset)
+    return found
+
+
+@register_analyzer
+class Disassembler:
+    """Decodes straight ahead from an address until control cannot fall through."""
+
+    name = "disassemble"
+    priority = 10
+
+    def seed(self, analysis: Analysis) -> None:
+        for address, name in analysis.program.entries():
+            analysis.program.add_function(address, name or None)
+            analysis.schedule(self.name, address)
+            analysis.schedule("function", address)
+
+    def run(self, analysis: Analysis, address: int) -> None:
+        program = analysis.program
+        ram = analysis.language.default_space.index
+        while True:
+            known = program.instruction_containing(address)
+            if known is not None:
+                # Either already decoded, or the middle of another instruction.
+                return
+            segment = program.segment_at(address)
+            if segment is None or not segment.executable:
+                return
+            try:
+                decoded = analysis.decode(address)
+                ops = decoded.pcode()
+            except DecodeError:
+                program.set_comment(address, "bytes that are not an instruction", "bad")
+                return
+            flow = flow_of(ops, ram)
+            end = address + decoded.length
+            # A call to the next instruction only reads the program counter.
+            calls = [target for target in flow.calls if target != end]
+            program.add_instruction(
+                address, decoded.length, decoded.text(), flow.kind, flow.fallthrough
+            )
+            program.events.publish(INSTRUCTION_DECODED, address, decoded.length)
+            for target in flow.jumps:
+                program.add_xref(address, target, "jump")
+                analysis.schedule(self.name, target)
+            for target in calls:
+                program.add_xref(address, target, "call")
+                if program.add_function(target):
+                    analysis.schedule("function", target)
+                analysis.schedule(self.name, target)
+            for slot in flow.slots:
+                program.add_xref(address, slot, "slot")
+            if "J" in flow.kind and not flow.slots:
+                analysis.schedule("jumptable", address)
+            for target in data_references(ops, analysis):
+                program.add_xref(address, target, "data")
+            if not flow.fallthrough:
+                return
+            address = end

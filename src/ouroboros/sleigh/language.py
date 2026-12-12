@@ -149,10 +149,13 @@ class Language:
         self.unique_space = next(space for space in self.spaces if space.kind == "unique")
         self.register_space = by_name["register"]
 
+        # The caches belong to the instance, so that they go when it does.
+        self.subtable = lru_cache(CACHE_SIZE)(self._subtable)
         (root,) = self._db.execute("SELECT id FROM subtables WHERE name = 'instruction'").fetchone()
         self.root: Subtable = self.subtable(root)
         self.context_bits = self._context_size() * 32
         self.constructor = lru_cache(CACHE_SIZE)(self._constructor)
+        self.symbol = lru_cache(CACHE_SIZE)(self._symbol)
         self._userops: dict[int, str] | None = None
 
     def close(self) -> None:
@@ -170,15 +173,13 @@ class Language:
         ).fetchone()
         return (unpack_text(register)[2] + 3) // 4
 
-    @lru_cache(CACHE_SIZE)  # noqa: B019 - a language lives as long as the program
-    def subtable(self, ident: int) -> Subtable:
+    def _subtable(self, ident: int) -> Subtable:
         name, tree = self._db.execute(
             "SELECT name, tree FROM subtables WHERE id = ?", (ident,)
         ).fetchone()
         return Subtable(ident, name, None if tree is None else _tree(unpack(tree)))
 
-    @lru_cache(CACHE_SIZE)  # noqa: B019
-    def symbol(self, ident: int) -> Symbol | Subtable:
+    def _symbol(self, ident: int) -> Symbol | Subtable:
         row = self._db.execute("SELECT kind, name, data FROM symbols WHERE id = ?", (ident,))
         found = row.fetchone()
         if found is None:

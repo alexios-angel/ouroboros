@@ -1,0 +1,133 @@
+"""Finds where a computed jump can go by running the code before it for each index.
+
+A `switch` compiles to a bounds check and a jump through a table. The targets
+are found without knowing the table's layout: the emulator runs from the
+bounds check to the jump once for every index, and the check itself says when
+the table has ended.
+"""
+
+from __future__ import annotations
+
+from ouroboros.analysis.session import Analysis
+from ouroboros.core.registry import register_analyzer
+from ouroboros.emulation.vm import INDIRECT, VM
+from ouroboros.sleigh.types import Varnode
+
+# How many instructions before the jump may belong to the switch.
+LOOKBACK = 12
+MAX_CASES = 1024
+# Stand-in values for registers whose real contents are unknown.
+FAKE_BASE = 0x7FF000000000
+FAKE_STEP = 0x100000
+
+
+def _linear_predecessors(analysis: Analysis, address: int) -> list[int]:
+    """The instructions that run straight into `address`, nearest first."""
+    program = analysis.program
+    found = []
+    while len(found) < LOOKBACK:
+        row = program.instruction_containing(address - 1)
+        if row is None or row.address + row.length != address or not row.fallthrough:
+            break
+        found.append(row.address)
+        address = row.address
+    return found
+
+
+@register_analyzer
+class JumpTableAnalyzer:
+    name = "jumptable"
+    priority = 15
+
+    def seed(self, analysis: Analysis) -> None:
+        pass
+
+    def run(self, analysis: Analysis, address: int) -> None:
+        program = analysis.program
+        if any(x.kind == "jump" for x in program.xrefs_from(address)):
+            return
+        targets = self.targets(analysis, address)
+        if len(targets) < 2:
+            return
+        for target in targets:
+            program.add_xref(address, target, "jump")
+            analysis.schedule("disassemble", target)
+        row = program.execute(
+            "SELECT function FROM blocks WHERE start <= ? ORDER BY start DESC LIMIT 1", (address,)
+        ).fetchone()
+        if row is not None:
+            analysis.schedule("function", row[0])
+
+    def targets(self, analysis: Analysis, address: int) -> list[int]:
+        """The distinct addresses the computed jump at `address` can reach, in index order."""
+        program = analysis.program
+        before = _linear_predecessors(analysis, address)
+        # Start from each conditional branch behind the jump, nearest first,
+        # and from the instruction before it, which is usually the comparison.
+        starts = []
+        for index, candidate in enumerate(before):
+            row = program.instruction_at(candidate)
+            if row is not None and "b" in row.flow:
+                starts.extend(reversed(before[index : index + 3]))
+        ram = analysis.language.default_space.index
+        for start in dict.fromkeys(starts):
+            inside = {a for a in before if a >= start} | {address}
+            # First see which registers the code reads without setting them.
+            # One of them may be the index.
+            base = VM(analysis)
+            base.budget = 400
+            probe = base.fork()
+            probe.unknown_reads = []
+            probe.run(start, _Leaves(inside))
+            registers = [v for v in probe.unknown_reads if v.space != ram]
+            for candidate in registers + [self._widen(analysis, v) for v in registers]:
+                found = self._enumerate(base, start, address, inside, candidate)
+                if len(found) >= 2:
+                    return found
+            # Otherwise the index is in memory, at an address built from those
+            # registers: unoptimised code keeps it on the stack. Give each
+            # register a made-up value so that the address becomes known.
+            for number, register in enumerate(registers):
+                base.assign(self._widen(analysis, register), FAKE_BASE + number * FAKE_STEP)
+            probe = base.fork()
+            probe.unknown_reads = []
+            probe.run(start, _Leaves(inside))
+            for candidate in probe.unknown_reads:
+                found = self._enumerate(base, start, address, inside, candidate)
+                if len(found) >= 2:
+                    return found
+        return []
+
+    def _widen(self, analysis: Analysis, register: Varnode) -> Varnode:
+        """The pointer sized register that holds `register`."""
+        size = analysis.pointer_size
+        if register.size >= size:
+            return register
+        return Varnode(register.space, register.offset - register.offset % size, size)
+
+    def _enumerate(
+        self, base: VM, start: int, jump: int, inside: set[int], index: Varnode
+    ) -> list[int]:
+        program = base.analysis.program
+        found: list[int] = []
+        for value in range(MAX_CASES):
+            vm = base.fork()
+            vm.assign(index, value)
+            outcome = vm.run(start, _Leaves(inside))
+            if outcome != INDIRECT or vm.pc != jump or vm.target is None:
+                break
+            segment = program.segment_at(vm.target)
+            if segment is None or not segment.executable:
+                break
+            found.append(vm.target)
+        return list(dict.fromkeys(found))
+
+
+class _Leaves(frozenset[int]):
+    """A stop set that holds every address outside the given ones."""
+
+    def __new__(cls, inside: set[int]) -> _Leaves:
+        return super().__new__(cls, inside)
+
+    def __contains__(self, address: object) -> bool:
+        return not super().__contains__(address)

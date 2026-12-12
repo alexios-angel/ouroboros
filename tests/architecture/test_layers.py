@@ -76,7 +76,9 @@ def test_imports_respect_layers(path: Path) -> None:
     own = layer(module_name(path))
     if own is None:
         return
-    for target in imports(path, runtime_only=False):
+    # The contracts name types from every layer, but only for the type checker.
+    contracts = module_name(path) == "ouroboros.core.interfaces"
+    for target in imports(path, runtime_only=contracts):
         if target.split(".")[0] != "ouroboros":
             continue
         other = layer(target)

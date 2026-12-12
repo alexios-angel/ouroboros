@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from importlib import import_module
 from importlib.metadata import entry_points
-from typing import Any
+from typing import Any, TypeVar
 
 from ouroboros.core.interfaces import (
     AnalyzerPass,
@@ -19,6 +19,8 @@ from ouroboros.core.interfaces import (
     PcodeInjector,
     TargetABI,
 )
+
+T = TypeVar("T", bound=type)
 
 KINDS: dict[str, type] = {
     "loaders": BinaryLoader,
@@ -36,6 +38,12 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.loaders.pe",
     "ouroboros.loaders.macho",
     "ouroboros.loaders.raw",
+    "ouroboros.analysis.disassembler",
+    "ouroboros.analysis.jumptables",
+    "ouroboros.analysis.flow",
+    "ouroboros.analysis.signatures",
+    "ouroboros.analysis.syscalls",
+    "ouroboros.abi.profiles",
 ]
 
 
@@ -93,8 +101,8 @@ class PluginRegistry:
 registry = PluginRegistry()
 
 
-def _decorator(kind: str) -> Callable[[type], type]:
-    def register(plugin_class: type) -> type:
+def _decorator(kind: str) -> Callable[[T], T]:
+    def register(plugin_class: T) -> T:
         registry.register(kind, plugin_class)
         return plugin_class
 
