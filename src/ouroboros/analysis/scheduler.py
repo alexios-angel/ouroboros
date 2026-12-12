@@ -3,16 +3,14 @@
 Each item is an analyzer and an address. Items run in order of the analyzer's
 priority, lowest first, then in the order they were queued. The list is on
 disk, so memory use does not grow with the program, and a run that is
-interrupted picks up where it stopped: work is committed in batches and an
-interrupted batch is rolled back and done again.
+interrupted picks up where it stopped: work is each item is committed with its removal from
+the list, so a run killed at any moment loses that one item at most.
 """
 
 from __future__ import annotations
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
-
-BATCH = 256
 
 
 class Scheduler:
@@ -52,10 +50,9 @@ class Scheduler:
                 program.execute("DELETE FROM worklist WHERE id = ?", (ident,))
                 registry.get("analyzers", name).run(self.analysis, address)
                 done += 1
-                if done % BATCH == 0:
-                    program.commit()
+                program.commit()
         except BaseException:
-            program.execute("ROLLBACK")
+            program.rollback()
             raise
         program.commit()
         return done

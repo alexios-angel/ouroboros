@@ -1,0 +1,166 @@
+"""Work that is stopped goes on where it stopped, and nothing is done twice."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from tests.support import CORPUS
+
+from ouroboros.__main__ import INTERRUPTED, main
+from ouroboros.analysis.session import Analysis
+from ouroboros.db.program import ProgramDB
+from ouroboros.passes.pipeline import PassPipeline
+
+# A child that decompiles and is killed outright in the middle of the fourth
+# function, after that function's text is written but before it is committed.
+KILLED_CHILD = """
+import os, signal, sys
+from ouroboros.__main__ import main
+from ouroboros.db.program import ProgramDB
+
+stored = ProgramDB.store_output
+calls = 0
+
+def store_then_die(self, function, emitter, text):
+    global calls
+    stored(self, function, emitter, text)
+    calls += 1
+    if calls == 4:
+        os.kill(os.getpid(), signal.SIGKILL)
+
+ProgramDB.store_output = store_then_die
+main(["decompile", sys.argv[1], "-o", os.devnull])
+"""
+
+
+def binary_in(tmp_path: Path, name: str = "data.O2") -> Path:
+    target = tmp_path / name
+    shutil.copy(CORPUS / "elf-x86_64" / name, target)
+    return target
+
+
+def outputs(project: Path) -> dict[int, str | None]:
+    with ProgramDB(project) as program:
+        return {f.entry: program.output(f.entry, "c") for f in program.functions()}
+
+
+def counts(project: Path) -> tuple[int, int]:
+    """How many functions are done and how many are queued."""
+    with ProgramDB(project) as program:
+        (done,) = program.execute("SELECT count(*) FROM decompile_state").fetchone()
+        (left,) = program.execute("SELECT count(*) FROM decompile_queue").fetchone()
+        return done, left
+
+
+def test_killed_run_resumes_to_the_same_output(tmp_path: Path) -> None:
+    (tmp_path / "whole").mkdir()
+    whole = binary_in(tmp_path / "whole")
+    assert main(["decompile", str(whole), "-o", str(tmp_path / "whole.c")]) == 0
+    (tmp_path / "killed").mkdir()
+    killed = binary_in(tmp_path / "killed")
+    child = subprocess.run([sys.executable, "-c", KILLED_CHILD, str(killed)], capture_output=True)
+    assert child.returncode == -9, child.stderr.decode()[-400:]
+    project = Path(f"{killed}.ouro")
+    done, left = counts(project)
+    assert done == 3 and left > 0, "three functions were committed, the fourth was in flight"
+    stored = [text for text in outputs(project).values() if text is not None]
+    assert len(stored) == 3, "the function in flight left nothing behind"
+    assert main(["resume", str(killed)]) == 0
+    assert counts(project)[1] == 0
+    assert outputs(project) == outputs(Path(f"{whole}.ouro"))
+
+
+def test_second_run_does_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    target = binary_in(tmp_path)
+    assert main(["decompile", str(target), "-o", str(tmp_path / "a.c")]) == 0
+    capsys.readouterr()
+    assert main(["decompile", str(target), "-o", str(tmp_path / "b.c")]) == 0
+    said = capsys.readouterr().err
+    assert "decompile: 0 functions queued" in said and "decompile: 0 functions done" in said
+    assert (tmp_path / "a.c").read_text() == (tmp_path / "b.c").read_text()
+
+
+def test_a_changed_signature_requeues_only_the_callers(tmp_path: Path) -> None:
+    target = binary_in(tmp_path, "basic.O0")
+    assert main(["decompile", str(target), "-o", str(tmp_path / "a.c")]) == 0
+    with ProgramDB(Path(f"{target}.ouro")) as program:
+        analysis = Analysis(program)
+        gcd, caller = program.function_named("gcd"), program.function_named("main")
+        assert gcd is not None and caller is not None and gcd.signature
+        changed = json.loads(gcd.signature) | {"params": 5}
+        program.set_function(gcd.entry, signature=json.dumps(changed))
+        assert PassPipeline().enqueue(analysis) == 1
+        queued = [row[0] for row in program.execute("SELECT function FROM decompile_queue")]
+        assert queued == [caller.entry]
+        analysis.close()
+
+
+def test_a_renamed_symbol_requeues_who_refers_to_it(tmp_path: Path) -> None:
+    target = binary_in(tmp_path, "basic.O0")
+    assert main(["decompile", str(target), "-o", str(tmp_path / "a.c")]) == 0
+    with ProgramDB(Path(f"{target}.ouro")) as program:
+        analysis = Analysis(program)
+        fib, caller = program.function_named("fib"), program.function_named("main")
+        assert fib is not None and caller is not None
+        program.rename_function(fib.entry, "fibonacci")
+        PassPipeline().enqueue(analysis)
+        queued = {row[0] for row in program.execute("SELECT function FROM decompile_queue")}
+        # fib calls itself, so it refers to its own name too.
+        assert queued == {caller.entry, fib.entry}
+        analysis.close()
+
+
+def test_interrupt_stops_cleanly_and_resume_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = binary_in(tmp_path)
+    real = PassPipeline.decompile
+    calls = 0
+
+    def interrupted(self: PassPipeline, analysis: Analysis, entry: int) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            real(self, analysis, entry)
+            raise KeyboardInterrupt
+        return real(self, analysis, entry)
+
+    monkeypatch.setattr(PassPipeline, "decompile", interrupted)
+    assert main(["decompile", str(target), "-o", str(tmp_path / "a.c")]) == INTERRUPTED
+    assert "ouro resume" in capsys.readouterr().err
+    project = Path(f"{target}.ouro")
+    assert counts(project)[0] == 2, "the function in flight was rolled back"
+    assert sum(text is not None for text in outputs(project).values()) == 2
+    monkeypatch.setattr(PassPipeline, "decompile", real)
+    assert main(["resume", str(target)]) == 0
+    assert counts(project)[1] == 0
+
+
+def test_a_failing_function_is_recorded_and_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = binary_in(tmp_path, "basic.O0")
+    real = PassPipeline.decompile
+
+    def failing(self: PassPipeline, analysis: Analysis, entry: int) -> str:
+        function = analysis.program.function_at(entry)
+        if function is not None and function.name == "collatz":
+            raise ValueError("made to fail")
+        return real(self, analysis, entry)
+
+    monkeypatch.setattr(PassPipeline, "decompile", failing)
+    out = tmp_path / "a.c"
+    assert main(["decompile", str(target), "-o", str(out)]) == 0
+    assert "/* collatz: not decompiled: ValueError: made to fail */" in out.read_text()
+    capsys.readouterr()
+    assert main(["status", str(target)]) == 0
+    said = capsys.readouterr().out
+    assert "1 failed" in said and "collatz: ValueError: made to fail" in said
+    # It is not tried again until something it is made from changes.
+    assert main(["decompile", str(target), "-o", str(out)]) == 0
+    assert "decompile: 0 functions queued" in capsys.readouterr().err

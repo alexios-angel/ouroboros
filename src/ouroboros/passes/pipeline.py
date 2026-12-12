@@ -18,6 +18,7 @@ is dropped before the next one is lifted.
 from __future__ import annotations
 
 import gc
+import hashlib
 import json
 import tomllib
 from collections.abc import Iterator
@@ -39,6 +40,11 @@ DEFAULT_PASSES = (
     "structuring",
     "merge",
 )
+
+# Raised whenever the passes change what they produce, so that stored output is redone.
+PASS_SET_VERSION = 1
+# How many times one run does a function over when signatures it reads keep moving.
+REDO_LIMIT = 2
 
 
 @dataclass(slots=True)
@@ -81,17 +87,123 @@ class PassPipeline:
         return text
 
     def run(self, analysis: Analysis) -> Iterator[tuple[int, str | Exception]]:
-        """Decompile every function, callee first. A function that fails yields its error."""
+        """Decompile every function that needs it, callee first.
+
+        Yields each function's text, or the error that stopped it.
+        """
+        self.enqueue(analysis)
+        yield from self.work(analysis)
+
+    # Work that can stop and go on
+
+    def fingerprint(self, analysis: Analysis, entry: int) -> str:
+        """A digest of everything the output of the function at `entry` is made from."""
         program = analysis.program
+        digest = hashlib.sha256()
+        settings = [PASS_SET_VERSION, self.passes, self.options, self.emitter]
+        digest.update(json.dumps(settings, sort_keys=True).encode())
+        blocks = program.execute(
+            "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
+        ).fetchall()
+        for start, stop in blocks:
+            digest.update(f"{start:x}:".encode() + program.read(start, stop - start))
+            # What the code refers to: a callee's signature, a name, a string.
+            for xref in program.xrefs_within(start, stop):
+                callee = program.function_at(xref.target)
+                seen = (
+                    xref.kind,
+                    xref.target,
+                    program.name_at(xref.target),
+                    callee and (callee.name, callee.signature, callee.noreturn),
+                )
+                digest.update(repr(seen).encode())
+        return digest.hexdigest()
+
+    def enqueue(self, analysis: Analysis) -> int:
+        """Queue the functions whose stored output is missing or out of date."""
+        program = analysis.program
+        known = dict(program.execute("SELECT function, fingerprint FROM decompile_state"))
+        queued = 0
         for entry in callee_first(analysis):
             function = program.function_at(entry)
             if function is None or function.thunk:
                 continue
+            if known.get(entry) != self.fingerprint(analysis, entry):
+                queued += program.execute(
+                    "INSERT OR IGNORE INTO decompile_queue (function) VALUES (?)", (entry,)
+                ).rowcount
+        program.commit()
+        return queued
+
+    def work(
+        self, analysis: Analysis, limit: int | None = None
+    ) -> Iterator[tuple[int, str | Exception]]:
+        """Work through the queue, one function to a transaction.
+
+        A function that fails is recorded with its reason and left behind.
+        Stopped at any point, the project holds whole functions only.
+        """
+        program = analysis.program
+        # How often each function was done over because a callee's signature moved.
+        again: dict[int, int] = {}
+        done = 0
+        while limit is None or done < limit:
+            row = program.execute(
+                "SELECT function FROM decompile_queue ORDER BY position LIMIT 1"
+            ).fetchone()
+            if row is None:
+                break
+            (entry,) = row
+            before = program.function_at(entry)
+            made_from = self.fingerprint(analysis, entry)
+            result: str | Exception
             try:
-                yield entry, self.decompile(analysis, entry)
+                result = self.decompile(analysis, entry)
             except Exception as error:  # One bad function must not stop the rest.
-                yield entry, error
+                program.rollback()
+                result = error
+            except BaseException:
+                program.rollback()
+                raise
+            failure = (
+                f"{type(result).__name__}: {result}" if isinstance(result, Exception) else None
+            )
+            program.execute(
+                "INSERT OR REPLACE INTO decompile_state VALUES (?, ?, ?)",
+                (entry, made_from, failure),
+            )
+            program.execute("DELETE FROM decompile_queue WHERE function = ?", (entry,))
+            after = program.function_at(entry)
+            if before is not None and after is not None and before.signature != after.signature:
+                # Whoever read the old signature reads it again, a bounded number of times.
+                for caller in callers_of(analysis, entry):
+                    if again.get(caller, 0) < REDO_LIMIT:
+                        again[caller] = again.get(caller, 0) + 1
+                        program.execute(
+                            "INSERT OR IGNORE INTO decompile_queue (function) VALUES (?)",
+                            (caller,),
+                        )
             program.commit()
+            done += 1
+            yield entry, result
+
+    def pending(self, analysis: Analysis) -> int:
+        (count,) = analysis.program.execute("SELECT count(*) FROM decompile_queue").fetchone()
+        return int(count)
+
+
+def callers_of(analysis: Analysis, entry: int) -> list[int]:
+    """The functions that refer to the one at `entry`, itself included if it does.
+
+    Taking its address counts as much as calling it: both read its signature.
+    """
+    rows = analysis.program.execute(
+        "SELECT DISTINCT blocks.function FROM xrefs JOIN blocks"
+        " ON xrefs.source >= blocks.start AND xrefs.source < blocks.stop"
+        " WHERE xrefs.target = ? ORDER BY 1",
+        (entry,),
+    )
+    return [caller for (caller,) in rows]
 
 
 def callee_first(analysis: Analysis) -> list[int]:

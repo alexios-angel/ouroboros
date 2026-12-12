@@ -117,6 +117,10 @@ class ProgramDB:
     def commit(self) -> None:
         self._db.commit()
 
+    def rollback(self) -> None:
+        """Undo everything since the last commit."""
+        self._db.rollback()
+
     def execute(self, sql: str, parameters: tuple[Any, ...] = ()) -> sqlite3.Cursor:
         """Run any statement. Analyzers use this for queries of their own."""
         return self._db.execute(sql, parameters)
@@ -351,6 +355,15 @@ class ProgramDB:
 
     def xrefs_to(self, target: int) -> Iterator[Xref]:
         for row in self._rows("SELECT * FROM xrefs WHERE target = ? ORDER BY source", (target,)):
+            yield Xref(*row)
+
+    def xrefs_within(self, start: int, stop: int) -> Iterator[Xref]:
+        """The references made from the addresses `start` up to `stop`."""
+        for row in self._rows(
+            "SELECT source, target, kind FROM xrefs WHERE source >= ? AND source < ?"
+            " ORDER BY source, target, kind",
+            (start, stop),
+        ):
             yield Xref(*row)
 
     def xrefs_from(self, source: int) -> Iterator[Xref]:

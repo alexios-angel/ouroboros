@@ -58,6 +58,15 @@ MIGRATIONS: list[str] = [
         address INTEGER NOT NULL, UNIQUE (analyzer, address));
     CREATE INDEX worklist_order ON worklist (priority, id);
     """,
+    # 2: decompilation that can stop and go on.
+    """
+    -- Functions still to decompile, in the order to do them.
+    CREATE TABLE decompile_queue (
+        position INTEGER PRIMARY KEY, function INTEGER UNIQUE NOT NULL);
+    -- What each function's stored output was made from, and why it failed if it did.
+    CREATE TABLE decompile_state (
+        function INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, error TEXT);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)
