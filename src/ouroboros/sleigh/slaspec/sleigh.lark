@@ -271,7 +271,7 @@ COLON: ":"
 
 // In a display every character counts, a run of blanks is one space, and `#`
 // does not start a comment. Elsewhere blanks and comments are skipped.
-DSPACE.5: (" " | "\t" | "\r")+
+DSPACE.5: (" " | "\t" | "\r" | "\n")+
 DCHAR.-1: "~" | "!" | "@" | "#" | "$" | "%" | "&" | "*" | "(" | ")" | "-" | "=" | "+" | "["
     | "]" | "{" | "}" | "|" | ";" | ":" | "<" | ">" | "?" | "," | "/" | DIGIT
 BLANK.-2: WS
