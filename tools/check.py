@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,11 @@ def quality() -> Gate:
     command_gate(gate, "ruff format", sys.executable, "-m", "ruff", "format", "--check")
     command_gate(gate, "ty check", sys.executable, "-m", "ty", "check")
     pytest_gate(gate, "tests/unit")
+    # The Ink viewer is a separate bun project; it is checked where bun exists.
+    bun = shutil.which("bun")
+    if bun is not None:
+        command_gate(gate, "tui types", bun, "run", "--cwd", "tui", "typecheck")
+        command_gate(gate, "tui tests", bun, "test", "--cwd", "tui")
     return gate
 
 

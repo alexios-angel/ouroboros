@@ -1,0 +1,64 @@
+// How the viewer looks. Each class becomes the properties of one Ink <Box> or
+// <Text>; a property name is Ink's own, written with dashes.
+
+$accent: cyan;
+$quiet: gray;
+
+@mixin pane {
+  flex-direction: column;
+  border-style: round;
+  border-color: $quiet;
+  padding-x: 1;
+  overflow: hidden;
+}
+
+.screen {
+  flex-direction: column;
+}
+
+.panes {
+  flex-direction: row;
+  flex-grow: 1;
+}
+
+.functions {
+  @include pane;
+  width: 30;
+}
+
+.listing {
+  @include pane;
+  width: 44;
+}
+
+.code {
+  @include pane;
+  flex-grow: 1;
+}
+
+.focused {
+  border-color: $accent;
+}
+
+.title {
+  bold: true;
+  color: $accent;
+}
+
+.line {
+  wrap: truncate;
+}
+
+.selected {
+  wrap: truncate;
+  inverse: true;
+}
+
+.address {
+  color: $quiet;
+}
+
+.status {
+  color: $quiet;
+  wrap: truncate;
+}
