@@ -37,6 +37,8 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ty.src]
 include = ["src", "tools"]
+# The golden scripts run inside Ghidra's own Python environment.
+exclude = ["tools/golden"]
 
 [tool.ty.terminal]
 error-on-warning = true

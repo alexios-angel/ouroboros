@@ -418,6 +418,13 @@ def _embed_operands(db: sqlite3.Connection) -> None:
         for ident in constructor["ops"]:
             (operand,) = db.execute("SELECT data FROM operands WHERE id = ?", (ident,)).fetchone()
             operands.append(json.loads(operand))
+        # A commit names its target by symbol. When that is one of this
+        # constructor's operands, name it by position, since operands lose
+        # their ids here.
+        for change in constructor["ctx"]:
+            if change[0] == "commit" and change[1] in constructor["ops"]:
+                position = constructor["ops"].index(change[1])
+                change[0], change[1] = "commit_operand", operands[position]["index"]
         constructor["ops"] = operands
         db.execute(
             "UPDATE constructors SET data = ? WHERE key = ?", (_pack(constructor, dictionary), key)
