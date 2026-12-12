@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -141,6 +142,23 @@ def zipapp() -> Gate:
     return gate
 
 
+CAST = re.compile(r"\((?:u?int\d+_t|(?:unsigned )?__int128|code)(?: \*)?\)")
+TEMPORARY = re.compile(r"^ +\S.* local_\d+;$", re.MULTILINE)
+
+
+def readability() -> str:
+    """Counts over the decompile goldens, per 100 lines. Reported, not gated."""
+    text = "".join(p.read_text() for p in sorted((ROOT / "tests/corpus/golden/c").glob("*.c")))
+    lines = max(1, text.count("\n"))
+    counts = {
+        "gotos": len(re.findall(r"\bgoto\b", text)),
+        "casts": len(CAST.findall(text)),
+        "temporaries": len(TEMPORARY.findall(text)),
+    }
+    per = ", ".join(f"{name} {100 * count / lines:.1f}" for name, count in counts.items())
+    return f"readability per 100 lines of {lines}: {per}"
+
+
 GATES = {
     "pcode": pcode,
     "decompile": decompile,
@@ -163,6 +181,7 @@ def main() -> int:
         for name in gate.failed:
             print(f"    failed: {name}")
     print(f"expected failures: {sum(gate.expected_failures for gate in results)}")
+    print(readability())
     complete = len(results) == len(GATES) and all(gate.ok for gate in results)
     print("OURO CHECK: ALL PASS" if complete else "OURO CHECK: NOT DONE")
     return 0 if complete else 1

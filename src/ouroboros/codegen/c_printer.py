@@ -70,6 +70,11 @@ BINARY: dict[str, tuple[str, int, bool]] = {
     "FLOAT_EQUAL": ("==", EQUALITY, False), "FLOAT_NOTEQUAL": ("!=", EQUALITY, False),
     "FLOAT_LESS": ("<", RELATION, False), "FLOAT_LESSEQUAL": ("<=", RELATION, False),
 }  # fmt: skip
+# Operations that read their inputs as signed numbers, and their unsigned twins.
+SIGNED_READS = frozenset(
+    {"INT_SLESS", "INT_SLESSEQUAL", "INT_SDIV", "INT_SREM", "INT_SRIGHT", "INT_SEXT"}
+)
+UNSIGNED_READS = frozenset({"INT_LESS", "INT_LESSEQUAL", "INT_DIV", "INT_REM", "INT_RIGHT"})
 OPPOSITE = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 CASTS = frozenset({"INT_ZEXT", "INT_SEXT", "SUBPIECE", "COPY"})
 CALLS = (CallOp, CallIndOp, CallOtherOp, high.CallOp)
@@ -138,14 +143,43 @@ class _Emitter:
         self.lines: list[str] = []
         self.depth = 1
         self.counter = 0
+        # Variables and parameters read as signed numbers and never as unsigned ones.
+        self.signed_keys: set[object] = set()
 
     # Names
 
-    def fresh(self, bits: int) -> str:
+    def fresh(self, bits: int, signed: bool = False) -> str:
         self.counter += 1
-        name = f"v{self.counter}"
-        self.declared[name] = c_type(bits)
+        name = f"local_{self.counter}"
+        self.declared[name] = c_type(bits, signed)
         return name
+
+    def sign_key(self, value: SSAValue) -> object:
+        """What stands for the variable a value lives in, when signs are counted."""
+        owner = value.owner
+        if isinstance(owner, InputOp):
+            return ("input", *owner.varnode.key[:2])
+        hint = value.name_hint
+        return hint if hint and hint[:1] == "m" and hint[1:].isdigit() else value
+
+    def find_signs(self) -> None:
+        """Decide which variables are signed from how they are compared, divided and widened."""
+        signed: set[object] = set()
+        unsigned: set[object] = set()
+        for op in self.function.walk():
+            if not isinstance(op, Compute):
+                continue
+            name = OPCODES[opcode_of(op) or 0]
+            if name in SIGNED_READS or name in UNSIGNED_READS:
+                read = op.inputs[:1] if name in ("INT_SRIGHT", "INT_RIGHT") else op.inputs
+                into = signed if name in SIGNED_READS else unsigned
+                into.update(self.sign_key(value) for value in read)
+        self.signed_keys = signed - unsigned
+
+    def is_signed(self, value: SSAValue) -> bool:
+        """Whether a value is printed as a variable of a signed type."""
+        named = value not in self.inline or isinstance(value.owner, InputOp)
+        return named and self.sign_key(value) in self.signed_keys
 
     def variable(self, value: SSAValue) -> str:
         """The variable a value lives in, made on first asking."""
@@ -153,10 +187,10 @@ class _Emitter:
             hint = value.name_hint
             if hint and hint[:1] == "m" and hint[1:].isdigit():
                 if hint not in self.shared:
-                    self.shared[hint] = self.fresh(bits_of(value))
+                    self.shared[hint] = self.fresh(bits_of(value), hint in self.signed_keys)
                 self.names[value] = self.shared[hint]
             else:
-                self.names[value] = self.fresh(bits_of(value))
+                self.names[value] = self.fresh(bits_of(value), value in self.signed_keys)
         return self.names[value]
 
     def input_name(self, op: InputOp) -> tuple[str, int]:
@@ -251,6 +285,8 @@ class _Emitter:
         known = constant(value)
         if known is not None:
             return number(known, bits_of(value), signed=True)
+        if self.is_signed(value):
+            return self.wrap(value, level)
         owner = value.owner
         if (
             value in self.inline
@@ -337,6 +373,8 @@ class _Emitter:
         if isinstance(op, high.SymbolOp):
             if op.text is not None:
                 return quote(op.text.data), PRIMARY
+            if self.context.analysis.program.function_at(op.address.data) is not None:
+                return op.symbol.data, PRIMARY
             return f"&{op.symbol.data}", UNARY
         if isinstance(op, BoolOp | arith.TruncIOp | arith.XOrIOp):
             return self.condition(value)
@@ -377,6 +415,10 @@ class _Emitter:
         if name == "COPY":
             return self.expression(first)
         if name == "INT_ZEXT":
+            if self.is_signed(first):
+                # Widening a signed variable in C would copy its sign bit.
+                narrow = c_type(bits_of(first))
+                return f"({c_type(bits)})({narrow}){self.wrap(first, UNARY)}", UNARY
             return f"({c_type(bits)}){self.wrap(first, UNARY)}", UNARY
         if name == "INT_SEXT":
             return f"({c_type(bits, True)}){self.signed(first, UNARY)}", UNARY
@@ -404,7 +446,7 @@ class _Emitter:
 
     def local(self, op: high.VarOp) -> str:
         offset, size = op.offset.data, op.size.data
-        name = f"local_{-offset:x}" if offset < 0 else f"stack_{offset:x}"
+        name = f"frame_{-offset:x}" if offset < 0 else f"stack_{offset:x}"
         if name not in self.declared:
             scalar = size in (1, 2, 4, 8)
             self.declared[name] = c_type(8 * size) if scalar else f"uint8_t[{size}]"
@@ -421,11 +463,24 @@ class _Emitter:
             if 8 * owner.size.data == bits:
                 return name, PRIMARY
         if isinstance(owner, high.SymbolOp) and owner.text is None:
-            return f"*({c_type(bits)} *)&{owner.symbol.data}", UNARY
+            # A global is written by its name, taken to have the width it is read with.
+            return owner.symbol.data, PRIMARY
         if isinstance(owner, high.ArrayIndexOp) and 8 * owner.scale.data == bits:
             base = self.wrap(owner.base, UNARY)
-            return f"(({c_type(bits)} *){base})[{self.wrap(owner.index, LOOSEST)}]", PRIMARY
+            return f"(({c_type(bits)} *){base})[{self.index(owner.index)}]", PRIMARY
         return f"*({c_type(bits)} *){self.wrap(address, UNARY)}", UNARY
+
+    def index(self, value: SSAValue) -> str:
+        """An array index, without the widening C does to it anyway."""
+        owner = value.owner
+        if isinstance(owner, Compute) and value in self.inline:
+            name = OPCODES[opcode_of(owner) or 0]
+            inner = owner.inputs[0]
+            if (name == "INT_SEXT" and self.is_signed(inner)) or (
+                name == "INT_ZEXT" and not self.is_signed(inner)
+            ):
+                return self.wrap(inner, LOOSEST)
+        return self.wrap(value, LOOSEST)
 
     def call(self, op: Operation) -> str:
         if isinstance(op, high.CallOp):
@@ -448,6 +503,24 @@ class _Emitter:
     def line(self, text: str) -> None:
         self.lines.append(INDENT * self.depth + text)
 
+    def assign(self, name: str, text: str) -> None:
+        """Write `name = text;`, as `name += x;` or `name++;` where that is what it is."""
+        for symbol in ("+", "-", "*", "&", "|", "^", "<<", ">>"):
+            lead = f"{name} {symbol} "
+            if not text.startswith(lead):
+                continue
+            rest = text[len(lead) :]
+            # Only `+` may swallow a longer tail: a + b - c is a + (b - c).
+            simple = " " not in rest or (rest[0] == "(" and rest.find(")") == len(rest) - 1)
+            if not simple and (symbol != "+" or any(c in rest for c in "*/%&|^<>?")):
+                continue
+            if rest == "1" and symbol in "+-":
+                self.line(f"{name}{symbol}{symbol};")
+            else:
+                self.line(f"{name} {symbol}= {rest};")
+            return
+        self.line(f"{name} = {text};")
+
     def copies(self, pairs: Sequence[tuple[SSAValue, SSAValue]]) -> None:
         """Assign each target its source, all at once as far as anyone can tell."""
         pending: list[tuple[str, str, SSAValue]] = []
@@ -455,7 +528,11 @@ class _Emitter:
             if is_poison(source):
                 continue
             name = self.variable(target)
-            text = self.wrap(source, LOOSEST)
+            known = constant(source)
+            if known is not None and self.is_signed(target):
+                text = number(known, bits_of(source), signed=True)
+            else:
+                text = self.wrap(source, LOOSEST)
             if text != name:
                 pending.append((name, text, source))
         last: list[str] = []
@@ -463,7 +540,7 @@ class _Emitter:
             for index, (name, text, _source) in enumerate(pending):
                 others = pending[:index] + pending[index + 1 :]
                 if not any(self.mentions(other, name) for _, other, _ in others):
-                    self.line(f"{name} = {text};")
+                    self.assign(name, text)
                     del pending[index]
                     break
             else:
@@ -515,7 +592,7 @@ class _Emitter:
             self.jump(op)
         elif op.results and op.results[0] not in self.inline and op.results[0].uses:
             text, _ = self.written(op)
-            self.line(f"{self.variable(op.results[0])} = {text};")
+            self.assign(self.variable(op.results[0]), text)
 
     def body(self, block: Block, results: Sequence[SSAValue] = ()) -> None:
         """Print a block, then hand its yielded values to `results`."""
@@ -614,7 +691,24 @@ class _Emitter:
         self.depth -= 2
         work = self.nested(op.after_region, before.args)
         if not head and not leaving:
-            self.line(f"while ({self.condition(closing.operands[0])[0]}) {{")
+            test = self.condition(closing.operands[0])[0]
+            step = work[-1].strip() if work else ""
+            start = self.lines[-1].strip() if self.lines else ""
+            counter = step.rstrip(";").removesuffix("++").removesuffix("--").split(" ")[0]
+            stepped = step.endswith(("++;", "--;")) or f"{counter} += " in step
+            if (
+                stepped
+                and counter.isidentifier()
+                and self.mentions(test, counter)
+                and start.startswith(f"{counter} = ")
+                and not entering
+            ):
+                # A start, a test and a step on one variable: a `for`.
+                self.lines.pop()
+                work.pop()
+                self.line(f"for ({start.rstrip(';')}; {test}; {step.rstrip(';')}) {{")
+            else:
+                self.line(f"while ({test}) {{")
         else:
             self.line("while (1) {")
             self.lines += head
@@ -681,6 +775,7 @@ class _Emitter:
 
     def emit(self) -> str:
         self.classify()
+        self.find_signs()
         region = self.function.body
         first = region.blocks.first
         assert first is not None
@@ -693,9 +788,13 @@ class _Emitter:
             (op.values[0] for op in self.function.walk() if isinstance(op, ReturnOp) and op.values),
             None,
         )
-        kind = c_type(bits_of(returned)) if returned is not None else "void"
+        kind = "void"
+        if returned is not None:
+            kind = c_type(bits_of(returned), bool(signature.get("return_signed")))
+        keys = self.context.notes.get("parameters", [])
         parameters = ", ".join(
-            f"{c_type(self.parameters[i][1])} {self.parameters[i][0]}"
+            f"{c_type(self.parameters[i][1], ('input', *keys[i][:2]) in self.signed_keys)}"
+            f" {self.parameters[i][0]}"
             if i in self.parameters
             else f"uint64_t param_{i + 1}"
             for i in range(int(signature["params"]))

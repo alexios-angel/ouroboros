@@ -153,6 +153,8 @@ class _Lifter:
         def label(index: int) -> Label:
             return (address, index) if index < count else (following, 0)
 
+        calls = any(op.opcode in (CALL, CALLIND) for op in ops)
+
         for index, op in enumerate(ops):
             if index and index in leaders:
                 self.enter(label(index))
@@ -237,6 +239,9 @@ class _Lifter:
                 )
                 self.assign(op.output, self.add(loaded).results[0])
             elif code == STORE:
+                if calls and inputs[2].space == CONST_SPACE and inputs[2].offset == following:
+                    # The return address a call pushes is the machine's business.
+                    continue
                 self.add(
                     StoreOp.build(operands=[self.value(inputs[1]), self.value(inputs[2])]),
                     note=True,

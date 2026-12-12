@@ -153,7 +153,7 @@ def test_callees_come_first(tmp_path: Path) -> None:
 def test_loops_and_switch(tmp_path: Path) -> None:
     text = decompiled(tmp_path, "elf-x86_64/basic.O0", "gcd", "classify", "sum_to")
     assert "while (" in text["gcd"] and "%" in text["gcd"] and "goto" not in text["gcd"]
-    assert "while (" in text["sum_to"] and "do {" not in text["sum_to"]
+    assert "for (local_2 = 1; local_2 <= param_1; local_2++)" in text["sum_to"]
     assert "switch (param_1)" in text["classify"]
     assert text["classify"].count("case ") == 7 and "default:" in text["classify"]
     assert "case 6:" not in text["classify"], "6 is not a case of its own in the source"

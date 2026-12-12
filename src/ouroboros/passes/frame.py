@@ -27,7 +27,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.rules import match
-from ouroboros.passes.ssa import Key, cover, promote, register_key
+from ouroboros.passes.ssa import REGISTER, Key, cover, promote, register_key
 
 STACK = "stack"
 # An object above the return address has no known end.
@@ -56,6 +56,19 @@ def stack_addresses(region: Region, pointer: Key) -> dict[SSAValue, int]:
     return found
 
 
+def _is_kept(value: SSAValue, pointer: Key) -> bool:
+    """Whether a stored value is a register as the caller left it, or the stack guard."""
+    owner = value.owner
+    if isinstance(owner, InputOp):
+        return owner.varnode.key[0] == REGISTER and owner.varnode.key != pointer
+    if isinstance(owner, LoadOp):
+        # ponytail: the guard is read through the thread pointer, as on x86 Linux.
+        # Other systems keep it in a global, which needs its own recognition.
+        sides = match(owner.address, "INT_ADD")
+        return sides is not None and isinstance(sides[0].owner, InputOp)
+    return False
+
+
 def recover_frame(region: Region, context: FunctionContext) -> None:
     analysis = context.analysis
     pointer = register_key(analysis.language, analysis.conventions.stack_pointer)
@@ -74,7 +87,17 @@ def recover_frame(region: Region, context: FunctionContext) -> None:
             elif not (op.results and op.results[0] in addresses):
                 escaped.add(offset)
 
-    ordered = sorted(escaped)
+    # Where the caller's registers and the stack guard are kept, no object of
+    # the function's own reaches: the compiler puts them above the locals.
+    kept = {
+        offset
+        for value, offset in addresses.items()
+        for use in value.uses
+        if isinstance(use.operation, StoreOp)
+        and use.index == 0
+        and _is_kept(use.operation.value, pointer)
+    }
+    ordered = sorted(escaped | kept)
 
     def reach(offset: int) -> int:
         """Where the object whose address escaped at `offset` may extend to."""
@@ -82,7 +105,7 @@ def recover_frame(region: Region, context: FunctionContext) -> None:
         return later[0] if later else (0 if offset < 0 else FAR)
 
     def in_memory(offset: int, size: int) -> bool:
-        return any(start < offset + size and offset < reach(start) for start in ordered)
+        return any(start < offset + size and offset < reach(start) for start in sorted(escaped))
 
     # Slots nothing else can reach become variables.
     for value, offset in addresses.items():

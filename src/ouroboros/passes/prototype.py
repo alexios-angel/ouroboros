@@ -28,6 +28,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.simplify import simplify
 from ouroboros.passes.ssa import Key, register_key
 
 LONGEST_FORMAT = 512
@@ -173,5 +174,7 @@ def recover_prototypes(region: Region, context: FunctionContext) -> None:
         else None
     )
     trim_calls(region, context, integers)
+    # Registers only the untrimmed calls read are not parameters.
+    simplify(region)
     context.notes["signature"] = own_signature(region, integers, result)
     context.notes["parameters"] = integers

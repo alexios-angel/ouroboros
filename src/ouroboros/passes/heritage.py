@@ -12,13 +12,18 @@ the registers it does not promise to keep are left holding nothing known.
 
 from __future__ import annotations
 
+from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp
+from xdsl.ir import Region
+from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
+from ouroboros.dialects import high
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.prototype import recover_prototypes
 from ouroboros.passes.simplify import simplify
+from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.ssa import (
     REGISTER,
     UNIQUE,
@@ -29,6 +34,32 @@ from ouroboros.passes.ssa import (
     register_key,
     to_cf,
 )
+
+# Functions the compiler calls when its stack guard was overwritten.
+GUARD_FAILURES = frozenset(
+    {"__stack_chk_fail", "__stack_chk_fail_local", "__security_check_cookie"}
+)
+
+
+def drop_stack_checks(region: Region) -> None:
+    """Take out the compiler's check of its stack guard: it is not the program's logic."""
+    changed = False
+    for block in tuple(region.blocks):
+        last = block.last_op
+        if not isinstance(last, cf.ConditionalBranchOp):
+            continue
+        ways = (
+            (last.then_block, last.else_block, last.else_arguments),
+            (last.else_block, last.then_block, last.then_arguments),
+        )
+        for failing, other, handed in ways:
+            first = failing.first_op
+            if isinstance(first, high.CallOp) and first.callee.data in GUARD_FAILURES:
+                Rewriter.replace_op(last, cf.BranchOp(other, *handed))
+                changed = True
+                break
+    if changed:
+        erase_unreachable_blocks([region])
 
 
 @register_pass
@@ -52,6 +83,7 @@ class Heritage:
         simplify(region)
         # With constants folded, the calls and the stack frame can be read off.
         recover_prototypes(region, context)
+        drop_stack_checks(region)
         simplify(region)
         recover_frame(region, context)
         simplify(region)
