@@ -16,11 +16,14 @@ from ouroboros.dialects.pcode import (
     Compute,
     ConstOp,
     LoadOp,
+    compute,
     constant,
+    int_type,
     opcode_of,
     size_of,
 )
 from ouroboros.emulation.vm import evaluate
+from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.dominance import DominatorTree
 from ouroboros.passes.rules import (
@@ -34,7 +37,9 @@ from ouroboros.passes.rules import (
     same,
 )
 from ouroboros.passes.simplify_regions import simplify_regions
-from ouroboros.sleigh.types import OPCODES
+from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
+
+SUBPIECE = OPCODE_NUMBERS["SUBPIECE"]
 
 GROUP = "simplify"
 EVERY = tuple(OPCODES[number] for number in COMPUTE)
@@ -146,6 +151,12 @@ def part_of_a_whole(op: Compute, b: Builder) -> SSAValue | None:
             return b.op("SUBPIECE", low, b.const(skip, 4))
         if skip >= size_of(low):
             return b.op("SUBPIECE", high, b.const(skip - size_of(low), 4))
+    # A quotient or remainder of two widened values is that of the values.
+    for name in ("INT_DIV", "INT_REM"):
+        if skip == 0 and (inner := match(whole, name)) is not None:
+            sides = [match(side, "INT_ZEXT") for side in inner]
+            if all(s is not None and size_of(s[0]) == size for s in sides):
+                return b.op(name, *(s[0] for s in sides if s is not None))
     for widening in ("INT_ZEXT", "INT_SEXT"):
         if (inner := match(whole, widening)) is not None:
             narrow = inner[0]
@@ -360,10 +371,59 @@ def drop_unused_loads(region: Region) -> bool:
     return changed
 
 
+def narrow_arguments(region: Region) -> bool:
+    """Make a block argument as narrow as the widest part of it anyone reads.
+
+    A 32 bit variable kept in a 64 bit register arrives widened and is read
+    through its low half; this gives it its own width back.
+    """
+    changed = False
+    for block in tuple(region.blocks)[1:]:
+        for index, argument in enumerate(tuple(block.args)):
+            widths = [
+                size_of(use.operation.results[0])
+                if match(use.operation.results[0], "SUBPIECE") is not None
+                and use.index == 0
+                and constant(use.operation.operands[1]) == 0
+                else 0
+                for use in argument.uses
+                if use.operation.results
+            ]
+            if not widths or len(widths) != len(list(argument.uses)) or not min(widths):
+                continue
+            width = max(widths)
+            if width >= size_of(argument):
+                continue
+            narrow = block.insert_arg(int_type(width), index)
+            for edge in predecessors(block):
+                # The edge still hands over the old, wide value at this position.
+                values = list(edge.operands)
+                zero = ConstOp.of(0, 4)
+                cut = compute(SUBPIECE, [values[index], zero.result], width)
+                last = edge.source.last_op
+                assert last is not None
+                edge.source.insert_ops_before([zero, cut], last)
+                values[index] = cut.result
+                edge.assign(values)
+            for use in tuple(argument.uses):
+                user = use.operation
+                if size_of(user.results[0]) == width:
+                    user.results[0].replace_all_uses_with(narrow)
+                    holder = user.parent
+                    assert holder is not None
+                    holder.erase_op(user)
+                else:
+                    user.operands[0] = narrow
+            block.erase_arg(argument)
+            changed = True
+    return changed
+
+
 def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> None:
     """Run the rule groups and the clean-ups until the function stops changing."""
     for _ in range(64):
         changed = run_rules(region, groups)
+        changed |= narrow_arguments(region)
         changed |= merge_repeats(region)
         changed |= drop_unused_loads(region)
         changed |= simplify_regions([region])
