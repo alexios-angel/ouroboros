@@ -1,0 +1,379 @@
+"""Tidies computations: folds constants, drops what does nothing, and turns the
+processor's flag arithmetic back into comparisons.
+
+These are the rules every later pass relies on having been applied, so the
+pass is run again after each of them.
+"""
+
+from __future__ import annotations
+
+from xdsl.dialects.builtin import ModuleOp
+from xdsl.ir import Block, Operation, Region, SSAValue
+
+from ouroboros.core.registry import register_pass
+from ouroboros.dialects.pcode import (
+    COMPUTE,
+    Compute,
+    ConstOp,
+    LoadOp,
+    constant,
+    opcode_of,
+    size_of,
+)
+from ouroboros.emulation.vm import evaluate
+from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.dominance import DominatorTree
+from ouroboros.passes.rules import (
+    COMMUTATIVE,
+    Builder,
+    is_truth,
+    match,
+    name_of,
+    rule,
+    run_rules,
+    same,
+)
+from ouroboros.passes.simplify_regions import simplify_regions
+from ouroboros.sleigh.types import OPCODES
+
+GROUP = "simplify"
+EVERY = tuple(OPCODES[number] for number in COMPUTE)
+BINARY = ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR", "INT_LEFT",
+          "INT_RIGHT", "INT_SRIGHT", "BOOL_AND", "BOOL_OR", "BOOL_XOR")  # fmt: skip
+COMPARISONS = ("INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL", "INT_SLESS",
+               "INT_SLESSEQUAL")  # fmt: skip
+# What each comparison turns into when its answer is negated: a name, and
+# whether the two sides change places.
+NEGATED = {
+    "INT_EQUAL": ("INT_NOTEQUAL", False),
+    "INT_NOTEQUAL": ("INT_EQUAL", False),
+    "INT_LESS": ("INT_LESSEQUAL", True),
+    "INT_LESSEQUAL": ("INT_LESS", True),
+    "INT_SLESS": ("INT_SLESSEQUAL", True),
+    "INT_SLESSEQUAL": ("INT_SLESS", True),
+    "FLOAT_EQUAL": ("FLOAT_NOTEQUAL", False),
+    "FLOAT_NOTEQUAL": ("FLOAT_EQUAL", False),
+}
+
+
+def _mask(size: int) -> int:
+    return (1 << (8 * size)) - 1
+
+
+@rule(GROUP, *EVERY)
+def fold_constants(op: Compute, b: Builder) -> SSAValue | None:
+    values = [constant(value) for value in op.inputs]
+    if not values or any(value is None for value in values):
+        return None
+    number = opcode_of(op)
+    assert number is not None
+    known = evaluate(
+        number, [v for v in values if v is not None], [size_of(v) for v in op.inputs], b.size
+    )
+    return None if known is None else b.const(known)
+
+
+@rule(GROUP, "COPY")
+def copy_is_its_input(op: Compute, b: Builder) -> SSAValue | None:
+    return op.inputs[0]
+
+
+@rule(GROUP, *BINARY)
+def identities(op: Compute, b: Builder) -> SSAValue | None:
+    name = name_of(op.result)
+    x, y = op.inputs
+    right = constant(y)
+    if right == 0:
+        if name in ("INT_ADD", "INT_SUB", "INT_OR", "INT_XOR", "INT_LEFT", "INT_RIGHT",
+                    "INT_SRIGHT", "BOOL_OR", "BOOL_XOR"):  # fmt: skip
+            return x
+        if name in ("INT_AND", "INT_MULT", "BOOL_AND"):
+            return b.const(0)
+    if right == 1 and name == "INT_MULT":
+        return x
+    if right == 1 and name == "BOOL_AND" and is_truth(x):
+        return x
+    if right == _mask(b.size) and name == "INT_AND":
+        return x
+    if x is y:
+        if name in ("INT_AND", "INT_OR", "BOOL_AND", "BOOL_OR"):
+            return x
+        if name in ("INT_XOR", "INT_SUB", "BOOL_XOR"):
+            return b.const(0)
+    return None
+
+
+@rule(GROUP, *(OPCODES[number] for number in sorted(COMMUTATIVE)))
+def constant_goes_right(op: Compute, b: Builder) -> SSAValue | None:
+    x, y = op.inputs
+    if constant(x) is not None and constant(y) is None:
+        name = name_of(op.result)
+        assert name is not None
+        return b.op(name, y, x)
+    return None
+
+
+@rule(GROUP, "INT_SUB")
+def subtracting_a_constant_adds_its_negative(op: Compute, b: Builder) -> SSAValue | None:
+    x, y = op.inputs
+    right = constant(y)
+    return None if right is None else b.op("INT_ADD", x, b.const(-right))
+
+
+@rule(GROUP, "INT_ADD")
+def constants_added_twice_add_once(op: Compute, b: Builder) -> SSAValue | None:
+    x, y = op.inputs
+    right = constant(y)
+    inner = match(x, "INT_ADD")
+    if right is None or inner is None:
+        return None
+    left = constant(inner[1])
+    return None if left is None else b.op("INT_ADD", inner[0], b.const(left + right))
+
+
+@rule(GROUP, "SUBPIECE")
+def part_of_a_whole(op: Compute, b: Builder) -> SSAValue | None:
+    whole, shift = op.inputs
+    skip = constant(shift)
+    if skip is None:
+        return None
+    size = b.size
+    if skip == 0 and size == size_of(whole):
+        return whole
+    if (pieces := match(whole, "PIECE")) is not None:
+        high, low = pieces
+        if skip + size <= size_of(low):
+            return b.op("SUBPIECE", low, b.const(skip, 4))
+        if skip >= size_of(low):
+            return b.op("SUBPIECE", high, b.const(skip - size_of(low), 4))
+    for widening in ("INT_ZEXT", "INT_SEXT"):
+        if (inner := match(whole, widening)) is not None:
+            narrow = inner[0]
+            if skip + size <= size_of(narrow):
+                return b.op("SUBPIECE", narrow, b.const(skip, 4))
+            if skip == 0:
+                return b.op(widening, narrow)
+            if skip >= size_of(narrow) and widening == "INT_ZEXT":
+                return b.const(0)
+    if (inner := match(whole, "SUBPIECE")) is not None and (
+        first := constant(inner[1])
+    ) is not None:
+        return b.op("SUBPIECE", inner[0], b.const(first + skip, 4))
+    # The low part of a sum, product or bitwise result is that of the low parts.
+    if skip == 0:
+        for name in ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR"):
+            if (inner := match(whole, name)) is not None and any(
+                name_of(v) in ("INT_ZEXT", "INT_SEXT", "PIECE") or constant(v) is not None
+                for v in inner
+            ):
+                zero = b.const(0, 4)
+                return b.op(name, *(b.op("SUBPIECE", v, zero) for v in inner))
+    return None
+
+
+@rule(GROUP, "PIECE")
+def whole_of_its_parts(op: Compute, b: Builder) -> SSAValue | None:
+    high, low = op.inputs
+    if constant(high) == 0:
+        return b.op("INT_ZEXT", low)
+    top, bottom = match(high, "SUBPIECE"), match(low, "SUBPIECE")
+    if (
+        top is not None
+        and bottom is not None
+        and top[0] is bottom[0]
+        and constant(bottom[1]) == 0
+        and constant(top[1]) == size_of(low)
+        and size_of(top[0]) == b.size
+    ):
+        return top[0]
+    return None
+
+
+@rule(GROUP, "INT_ZEXT", "INT_SEXT")
+def widening_twice_widens_once(op: Compute, b: Builder) -> SSAValue | None:
+    name = name_of(op.result)
+    assert name is not None
+    if (inner := match(op.inputs[0], "INT_ZEXT")) is not None:
+        return b.op("INT_ZEXT", inner[0])
+    if name == "INT_SEXT" and (inner := match(op.inputs[0], "INT_SEXT")) is not None:
+        return b.op("INT_SEXT", inner[0])
+    return None
+
+
+@rule(GROUP, "BOOL_NEGATE")
+def negation(op: Compute, b: Builder) -> SSAValue | None:
+    inner = op.inputs[0]
+    if (twice := match(inner, "BOOL_NEGATE")) is not None and is_truth(twice[0]):
+        return twice[0]
+    name = name_of(inner)
+    if name in NEGATED:
+        other, swap = NEGATED[name]
+        sides = match(inner, name)
+        assert sides is not None
+        x, y = sides
+        return b.op(other, y, x) if swap else b.op(other, x, y)
+    return None
+
+
+@rule(GROUP, "INT_EQUAL", "INT_NOTEQUAL")
+def equality(op: Compute, b: Builder) -> SSAValue | None:
+    name = name_of(op.result)
+    assert name is not None
+    x, y = op.inputs
+    right = constant(y)
+    if x is y:
+        return b.const(int(name == "INT_EQUAL"))
+    if right is not None and is_truth(x):
+        # A truth value compared with zero or one is itself, or its negation.
+        if right > 1:
+            return b.const(int(name != "INT_EQUAL"))
+        return x if (right == 1) == (name == "INT_EQUAL") else b.op("BOOL_NEGATE", x)
+    if right is not None:
+        # x + c == k is x == k - c, and x - y == 0 is x == y.
+        if (inner := match(x, "INT_ADD")) is not None and (c := constant(inner[1])) is not None:
+            return b.op(name, inner[0], b.const(right - c, size_of(x)))
+        if right == 0 and (inner := match(x, "INT_SUB")) is not None:
+            return b.op(name, inner[0], inner[1])
+        if right == 0 and (inner := match(x, "INT_XOR")) is not None:
+            return b.op(name, inner[0], inner[1])
+    # The sign of a difference against its signed overflow says which is less.
+    for first, second in ((x, y), (y, x)):
+        borrow = match(first, "INT_SBORROW")
+        sign = match(second, "INT_SLESS")
+        if borrow is None or sign is None or constant(sign[1]) != 0:
+            continue
+        p, q = borrow
+        difference = match(sign[0], "INT_SUB")
+        if difference is None and (k := constant(q)) is not None:
+            # The difference from a constant has been written as a sum.
+            added = match(sign[0], "INT_ADD")
+            if added is not None and added[0] is p and constant(added[1]) == -k & _mask(size_of(p)):
+                difference = (p, q)
+        if difference is not None and difference[0] is p and same(difference[1], q):
+            return b.op("INT_SLESS", p, q) if name == "INT_NOTEQUAL" else (
+                b.op("INT_SLESSEQUAL", q, p)
+            )  # fmt: skip
+    return None
+
+
+@rule(GROUP, "INT_SBORROW", "INT_SCARRY", "INT_CARRY")
+def nothing_overflows_from_zero(op: Compute, b: Builder) -> SSAValue | None:
+    return b.const(0) if constant(op.inputs[1]) == 0 else None
+
+
+@rule(GROUP, "INT_LESS")
+def unsigned_less(op: Compute, b: Builder) -> SSAValue | None:
+    x, y = op.inputs
+    if constant(y) == 0 or x is y:
+        return b.const(0)
+    if constant(y) == 1:
+        return b.op("INT_EQUAL", x, b.const(0, size_of(x)))
+    if constant(x) == 0:
+        return b.op("INT_NOTEQUAL", y, b.const(0, size_of(y)))
+    return None
+
+
+def _sides(value: SSAValue, name: str) -> tuple[SSAValue, SSAValue] | None:
+    found = match(value, name)
+    return None if found is None else (found[0], found[1])
+
+
+@rule(GROUP, "BOOL_OR")
+def less_or_equal(op: Compute, b: Builder) -> SSAValue | None:
+    for first, second in (op.inputs, reversed(op.inputs)):
+        equal = _sides(first, "INT_EQUAL")
+        if equal is None:
+            continue
+        for less, both in (("INT_SLESS", "INT_SLESSEQUAL"), ("INT_LESS", "INT_LESSEQUAL")):
+            lower = _sides(second, less)
+            if lower is None:
+                continue
+            if same(lower[0], equal[0]) and same(lower[1], equal[1]):
+                return b.op(both, lower[0], lower[1])
+            if same(lower[0], equal[1]) and same(lower[1], equal[0]):
+                return b.op(both, lower[0], lower[1])
+    return None
+
+
+@rule(GROUP, "BOOL_AND")
+def less_and_not_equal(op: Compute, b: Builder) -> SSAValue | None:
+    for first, second in (op.inputs, reversed(op.inputs)):
+        differ = _sides(first, "INT_NOTEQUAL")
+        if differ is None:
+            continue
+        for both, less in (("INT_SLESSEQUAL", "INT_SLESS"), ("INT_LESSEQUAL", "INT_LESS")):
+            upto = _sides(second, both)
+            if upto is None:
+                continue
+            if {id(upto[0]), id(upto[1])} == {id(differ[0]), id(differ[1])} or (
+                same(upto[0], differ[1]) and same(upto[1], differ[0])
+            ) or (same(upto[0], differ[0]) and same(upto[1], differ[1])):  # fmt: skip
+                return b.op(less, upto[0], upto[1])
+    return None
+
+
+def _key(op: Operation) -> tuple[object, ...] | None:
+    if isinstance(op, ConstOp):
+        return ("const", op.value)
+    if isinstance(op, Compute):
+        inputs = [id(value) for value in op.inputs]
+        if opcode_of(op) in COMMUTATIVE:
+            inputs.sort()
+        return (op.name, op.result.type, *inputs)
+    return None
+
+
+def merge_repeats(region: Region) -> bool:
+    """Where one computation is made twice, the second where the first is in
+    reach, keep the first."""
+    entry = region.first_block
+    if entry is None:
+        return False
+    tree = DominatorTree(region)
+    changed = False
+    walk: list[tuple[Block, dict[tuple[object, ...], SSAValue]]] = [(entry, {})]
+    while walk:
+        block, reaching = walk.pop()
+        seen = dict(reaching)
+        for op in tuple(block.ops):
+            key = _key(op)
+            if key is None:
+                continue
+            if key in seen:
+                op.results[0].replace_all_uses_with(seen[key])
+                block.erase_op(op)
+                changed = True
+            else:
+                seen[key] = op.results[0]
+        walk.extend((child, seen) for child in tree.children[block])
+    return changed
+
+
+def drop_unused_loads(region: Region) -> bool:
+    changed = False
+    for op in tuple(region.walk()):
+        if isinstance(op, LoadOp) and not op.result.uses:
+            block = op.parent
+            assert block is not None
+            block.erase_op(op)
+            changed = True
+    return changed
+
+
+def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> None:
+    """Run the rule groups and the clean-ups until the function stops changing."""
+    for _ in range(64):
+        changed = run_rules(region, groups)
+        changed |= merge_repeats(region)
+        changed |= drop_unused_loads(region)
+        changed |= simplify_regions([region])
+        if not changed:
+            return
+
+
+@register_pass
+class Simplify:
+    name = "simplify"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        simplify(body_of(module))

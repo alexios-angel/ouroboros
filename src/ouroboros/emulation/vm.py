@@ -10,7 +10,7 @@ parent and keeps its own writes, which makes trying many inputs cheap.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from ouroboros.sleigh.decoder import DecodeError
@@ -129,6 +129,36 @@ _POPCOUNT, _LZCOUNT = _OP["POPCOUNT"], _OP["LZCOUNT"]
 _AND, _MULT, _OR = _OP["INT_AND"], _OP["INT_MULT"], _OP["INT_OR"]
 
 Hook = Callable[["VM", int], bool | None]
+
+
+def evaluate(code: int, values: Sequence[int], sizes: Sequence[int], out_size: int) -> Value:
+    """Work out one computation on known inputs, or None when it is not modelled.
+
+    `sizes` are the widths of the inputs in bytes. The result is cut to `out_size`.
+    """
+    mask = (1 << (8 * out_size)) - 1
+    a = values[0]
+    if code in _BINARY_CODES:
+        return _binary(code, a, values[1], sizes[0], out_size)
+    if code in (_COPY, _ZEXT):
+        return a & mask
+    if code == _SEXT:
+        return _signed(a, sizes[0]) & mask
+    if code == _NEG:
+        return -a & mask
+    if code == _NOT:
+        return ~a & mask
+    if code == _BOOL_NOT:
+        return (a ^ 1) & 1
+    if code == _POPCOUNT:
+        return a.bit_count() & mask
+    if code == _LZCOUNT:
+        return (8 * sizes[0] - a.bit_length()) & mask
+    if code == _SUBPIECE:
+        return (a >> (8 * values[1])) & mask
+    if code == _PIECE:
+        return ((a << (8 * sizes[1])) | values[1]) & mask
+    return None
 
 
 class VM:

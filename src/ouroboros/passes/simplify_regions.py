@@ -1,0 +1,463 @@
+"""Control-flow cleanups of a region, as MLIR's `simplifyRegions` does them.
+
+Four steps, in MLIR's order: erase blocks nothing reaches, erase operations and
+block arguments nothing live reads, merge blocks that do the same thing, and drop
+block arguments that receive one value from every predecessor.
+
+Port of mlir/lib/Transforms/Utils/RegionUtils.cpp. The order of work is MLIR's,
+because the lifted function is compared with what MLIR leaves.
+
+Copied from ctcompile (compile-time-browser), where it is
+ctcompile/python/ctcompile/passes/lift_to_scf/simplify_regions.py, with the
+parts for its JavaScript dialect taken out.
+"""
+
+from collections.abc import Iterator, Sequence
+
+from xdsl.dialects import cf
+from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue, Use
+from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
+
+from ouroboros.passes.cfg_to_scf import Edge, predecessors
+from ouroboros.passes.dominance import successors
+
+
+def successor_operands(branch: Operation) -> tuple[Sequence[SSAValue], ...] | None:
+    """The operands a branch hands each successor, or None if `branch` is not one."""
+    match branch:
+        case cf.BranchOp():
+            return (branch.arguments,)
+        case cf.ConditionalBranchOp():
+            return (branch.then_arguments, branch.else_arguments)
+        case _:
+            return None
+
+
+def fed_argument(use: Use) -> BlockArgument | None:
+    """The block argument this use feeds, when the use is a successor operand."""
+    forwarded = successor_operands(use.operation)
+    if forwarded is None:
+        return None
+    # The forwarded operands are the last ones of the branch, successor by successor.
+    start = len(use.operation.operands) - sum(len(operands) for operands in forwarded)
+    for successor, operands in zip(use.operation.successors, forwarded, strict=True):
+        if start <= use.index < start + len(operands):
+            return successor.args[use.index - start]
+        start += len(operands)
+    return None
+
+
+def _is_branch(op: Operation | None) -> bool:
+    """Whether the op forwards operands to its successors' arguments."""
+    return op is not None and successor_operands(op) is not None
+
+
+def post_order(entry: Block) -> Iterator[Block]:
+    """The blocks reachable from `entry`, each after the blocks it leads to."""
+    seen = {entry}
+    stack = [(entry, iter(successors(entry)))]
+    while stack:
+        block, following = stack[-1]
+        for successor in following:
+            if successor not in seen:
+                seen.add(successor)
+                stack.append((successor, iter(successors(successor))))
+                break
+        else:
+            yield block
+            stack.pop()
+
+
+def _nested_regions(block: Block) -> Iterator[Region]:
+    for op in block.ops:
+        yield from op.regions
+
+
+def erase_unreachable_blocks(regions: Sequence[Region]) -> bool:
+    erased = False
+    work = list(regions)
+    while work:
+        region = work.pop()
+        entry = region.first_block
+        if entry is None:
+            continue
+        if entry.next_block is None:
+            work.extend(_nested_regions(entry))
+            continue
+        reachable = set(post_order(entry))
+        dead = [block for block in region.blocks if block not in reachable]
+        for block in region.blocks:
+            if block in reachable:
+                work.extend(_nested_regions(block))
+        # The dead blocks may use each other's values, so all go before any is erased.
+        for block in dead:
+            region.detach_block(block)
+        for block in dead:
+            block.erase(safe_erase=False)
+        erased |= bool(dead)
+    return erased
+
+
+def _would_be_trivially_dead(op: Operation) -> bool:
+    return (
+        not op.has_trait(IsTerminator)
+        and not op.has_trait(SymbolOpInterface)
+        and is_side_effect_free(op)
+    )
+
+
+def is_trivially_dead(op: Operation) -> bool:
+    """Whether nothing reads the op's results and it does nothing else."""
+    return not any(result.uses for result in op.results) and _would_be_trivially_dead(op)
+
+
+class _Liveness:
+    """The operations and block arguments something with an effect depends on."""
+
+    def __init__(self) -> None:
+        self.ops: set[Operation] = set()
+        self.arguments: set[BlockArgument] = set()
+        self.changed = False
+
+    def is_live(self, value: SSAValue) -> bool:
+        if isinstance(value, BlockArgument):
+            return value in self.arguments
+        return value.owner in self.ops
+
+    def mark(self, item: Operation | SSAValue) -> None:
+        if isinstance(item, BlockArgument):
+            if item not in self.arguments:
+                self.arguments.add(item)
+                self.changed = True
+            return
+        op = item.owner if isinstance(item, SSAValue) else item
+        assert isinstance(op, Operation)
+        if op not in self.ops:
+            self.ops.add(op)
+            self.changed = True
+
+    def _process(self, value: SSAValue) -> None:
+        for use in value.uses:
+            # An operand a branch forwards is live only if the argument it feeds is.
+            fed = fed_argument(use)
+            if fed is not None and fed not in self.arguments:
+                continue
+            if use.operation in self.ops:
+                self.mark(value)
+                return
+
+    def _propagate_op(self, op: Operation) -> None:
+        for region in op.regions:
+            self.propagate(region)
+        if op.has_trait(IsTerminator):
+            self.mark(op)
+            if not _is_branch(op):
+                for successor in op.successors:
+                    for argument in successor.args:
+                        self.mark(argument)
+            return
+        if op in self.ops:
+            return
+        if not _would_be_trivially_dead(op):
+            self.mark(op)
+            return
+        for result in op.results:
+            self._process(result)
+
+    def propagate(self, region: Region) -> None:
+        entry = region.first_block
+        if entry is None:
+            return
+        for block in post_order(entry):
+            op = block.last_op
+            while op is not None:
+                self._propagate_op(op)
+                op = op.prev_op
+            if block is not entry:
+                for argument in block.args:
+                    if argument not in self.arguments:
+                        self._process(argument)
+
+
+def _delete_dead(regions: Sequence[Region], live: _Liveness) -> bool:
+    erased = False
+    for region in regions:
+        entry = region.first_block
+        if entry is None:
+            continue
+        single = entry.next_block is None
+        for block in post_order(entry):
+            terminator = block.last_op
+            if not single and _is_branch(terminator):
+                for edge in reversed([Edge(block, i) for i in range(len(successors(block)))]):
+                    arguments = edge.successor.args
+                    kept = [
+                        operand
+                        for operand, argument in zip(edge.operands, arguments, strict=True)
+                        if argument in live.arguments
+                    ]
+                    if len(kept) != len(arguments):
+                        edge.assign(kept)
+            op = block.last_op
+            while op is not None:
+                previous = op.prev_op
+                if op not in live.ops:
+                    erased = True
+                    block.detach_op(op)
+                    op.erase(safe_erase=False)
+                else:
+                    erased |= _delete_dead(op.regions, live)
+                op = previous
+        for block in tuple(region.blocks)[1:]:
+            for argument in reversed(block.args):
+                if argument not in live.arguments:
+                    block.erase_arg(argument, safe_erase=False)
+    return erased
+
+
+def run_region_dce(regions: Sequence[Region]) -> bool:
+    live = _Liveness()
+    while True:
+        live.changed = False
+        for region in regions:
+            live.propagate(region)
+        if not live.changed:
+            break
+    return _delete_dead(regions, live)
+
+
+def _signature(op: Operation) -> tuple[object, ...]:
+    """What two operations share when they differ only in their operands."""
+    return (
+        op.name,
+        tuple(op.attributes.items()),
+        tuple(op.properties.items()),
+        len(op.regions),
+        len(op.successors),
+        len(op.operands),
+        tuple(op.result_types),
+    )
+
+
+def _block_of(value: SSAValue) -> Block | None:
+    owner = value.owner
+    return owner if isinstance(owner, Block) else owner.parent
+
+
+def _used_outside(values: Sequence[SSAValue], block: Block) -> bool:
+    return any(use.operation.parent is not block for value in values for use in value.uses)
+
+
+def _order_in_block(block: Block) -> dict[SSAValue, int]:
+    """Each value the block defines, numbered in the order it defines them."""
+    values = [*block.args, *(result for op in block.ops for result in op.results)]
+    return {value: index for index, value in enumerate(values)}
+
+
+class _Cluster:
+    """A block and the blocks found to do the same thing."""
+
+    def __init__(self, leader: Block) -> None:
+        self.leader = leader
+        self.order = _order_in_block(leader)
+        self.blocks: list[Block] = []
+        # (op index, operand index) of each operand that differs between the blocks
+        # and so becomes a block argument.
+        self.operands: set[tuple[int, int]] = set()
+
+    def add(self, block: Block) -> bool:
+        leader = self.leader
+        if [a.type for a in leader.args] != [a.type for a in block.args]:
+            return False
+        order = _order_in_block(block)
+        mismatched: list[tuple[int, int]] = []
+        left_ops, right_ops = tuple(leader.ops), tuple(block.ops)
+        if len(left_ops) != len(right_ops):
+            return False
+        for op_index, (left, right) in enumerate(zip(left_ops, right_ops, strict=True)):
+            if _signature(left) != _signature(right):
+                return False
+            pairs = zip(left.operands, right.operands, strict=True)
+            for operand_index, (ours, theirs) in enumerate(pairs):
+                if ours is theirs:
+                    continue
+                if ours.type != theirs.type:
+                    return False
+                ours_inside = _block_of(ours) is leader
+                if ours_inside != (_block_of(theirs) is block):
+                    return False
+                if not ours_inside:
+                    if not _valid_successor_argument(leader, ours):
+                        return False
+                    if not _valid_successor_argument(block, theirs):
+                        return False
+                    mismatched.append((op_index, operand_index))
+                elif self.order[ours] != order[theirs]:
+                    return False
+            if _used_outside(right.results, block) or _used_outside(left.results, leader):
+                return False
+        self.operands.update(mismatched)
+        if block not in self.blocks:
+            self.blocks.append(block)
+        return True
+
+    def merge(self) -> bool:
+        if not self.blocks:
+            return False
+        leader = self.leader
+        members = [leader, *self.blocks]
+        if self.operands:
+            if not all(
+                _is_branch(edge.source.last_op) for b in members for edge in predecessors(b)
+            ):
+                return False
+            old_count = len(leader.args)
+            ops = [tuple(block.ops) for block in members]
+            new_arguments: list[list[SSAValue]] = [[] for _ in members]
+            for op_index, operand_index in sorted(self.operands):
+                for member, values in enumerate(new_arguments):
+                    op = ops[member][op_index]
+                    value = op.operands[operand_index]
+                    values.append(value)
+                    if member == 0:
+                        location = (
+                            value.location
+                            if isinstance(value, BlockArgument)
+                            else value.owner.location
+                        )
+                        op.operands[operand_index] = leader.insert_arg(
+                            value.type, len(leader.args), location
+                        )
+            new_arguments = _prune_redundant(new_arguments, old_count, leader)
+            for block, values in zip(members, new_arguments, strict=True):
+                for edge in predecessors(block):
+                    edge.append(*values)
+        for block in self.blocks:
+            for use in tuple(block.uses):
+                use.operation.successors[use.index] = leader
+            region = block.parent
+            assert region is not None
+            region.detach_block(block)
+            block.erase(safe_erase=False)
+        return True
+
+
+def _valid_successor_argument(block: Block, operand: SSAValue) -> bool:
+    """False for a value a predecessor's terminator makes, which cannot be forwarded."""
+    home = _block_of(operand)
+    if home is None or operand.owner is not home.last_op:
+        return True
+    return all(edge.source is not home for edge in predecessors(block))
+
+
+def _prune_redundant(
+    new_arguments: list[list[SSAValue]], old_count: int, block: Block
+) -> list[list[SSAValue]]:
+    """Folds two new arguments into one when every block passes them the same value."""
+    if not new_arguments:
+        return new_arguments
+    first = new_arguments[0]
+    first_index: dict[SSAValue, int] = {}
+    for index, value in enumerate(first):
+        first_index.setdefault(value, index)
+    replacement: dict[int, int] = {}
+    for index, value in enumerate(first):
+        earlier = first_index[value]
+        if earlier != index and all(row[earlier] is row[index] for row in new_arguments[1:]):
+            replacement[index] = earlier
+    pruned = [
+        [value for index, value in enumerate(row) if index not in replacement]
+        for row in new_arguments
+    ]
+    arguments = block.args
+    for index, earlier in replacement.items():
+        arguments[old_count + index].replace_all_uses_with(arguments[old_count + earlier])
+    for index in sorted(replacement, reverse=True):
+        block.erase_arg(arguments[old_count + index])
+    return pruned
+
+
+def _merge_identical_blocks_in(region: Region) -> bool:
+    entry = region.first_block
+    if entry is None or entry.next_block is None:
+        return False
+    # Blocks can only be merged when they branch to the same places.
+    # ponytail: MLIR walks these groups in the order of a pointer-keyed hash table;
+    # here they go in the order their first block appears. The groups do not share
+    # blocks, so the result is the same unless one merge changes another group's ops.
+    groups: dict[tuple[int, ...], list[Block]] = {}
+    for block in tuple(region.blocks)[1:]:
+        groups.setdefault(tuple(id(s) for s in successors(block)), []).append(block)
+    merged = False
+    for blocks in groups.values():
+        if len(blocks) == 1:
+            continue
+        clusters: list[_Cluster] = []
+        for block in blocks:
+            if any(region.blocks for op in block.ops for region in op.regions):
+                continue
+            if _used_outside(block.args, block):
+                continue
+            if not any(cluster.add(block) for cluster in clusters):
+                clusters.append(_Cluster(block))
+        for cluster in clusters:
+            merged |= cluster.merge()
+    return merged
+
+
+def _for_each_region(regions: Sequence[Region], step, *, repeat: bool) -> bool:
+    """Runs `step` on the regions and everything nested in them, as MLIR's worklist does."""
+    work = dict.fromkeys(map(id, regions))
+    by_id = {id(region): region for region in regions}
+    changed = False
+    while work:
+        key = next(reversed(work))
+        del work[key]
+        region = by_id[key]
+        if step(region):
+            changed = True
+            if repeat:
+                work[key] = None
+        for block in region.blocks:
+            for nested in _nested_regions(block):
+                by_id[id(nested)] = nested
+                work.setdefault(id(nested))
+    return changed
+
+
+def _drop_redundant_arguments_in(region: Region) -> bool:
+    changed = False
+    for block in region.blocks:
+        edges = predecessors(block)
+        erase: list[int] = []
+        for index, argument in enumerate(block.args):
+            common: SSAValue | None = None
+            for edge in edges:
+                if not _is_branch(edge.source.last_op):
+                    common = None
+                    break
+                operand = edge.operands[index]
+                if common is None:
+                    common = operand
+                elif operand is not common:
+                    common = None
+                    break
+            if common is not None:
+                erase.append(index)
+                argument.replace_all_uses_with(common)
+        for index in reversed(erase):
+            block.erase_arg(block.args[index])
+            for edge in predecessors(block):
+                operands = list(edge.operands)
+                del operands[index]
+                edge.assign(operands)
+        changed |= bool(erase)
+    return changed
+
+
+def simplify_regions(regions: Sequence[Region]) -> bool:
+    changed = erase_unreachable_blocks(regions)
+    changed |= run_region_dce(regions)
+    changed |= _for_each_region(regions, _merge_identical_blocks_in, repeat=True)
+    changed |= _for_each_region(regions, _drop_redundant_arguments_in, repeat=False)
+    return changed
