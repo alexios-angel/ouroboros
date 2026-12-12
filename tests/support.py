@@ -33,7 +33,7 @@ def decompile_binaries() -> list[Path]:
     """The corpus binaries whose decompiled C is kept as goldens."""
     found = [
         path
-        for folder in ("elf-x86_64", "obf-x86_64")
+        for folder in ("elf-x86_64", "obf-x86_64", "elf-aarch64")
         for path in sorted((CORPUS / folder).iterdir())
         if path.suffix in (".O0", ".O1", ".O2", ".stripped")
     ]

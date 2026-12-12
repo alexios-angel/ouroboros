@@ -38,7 +38,8 @@ class Prototype:
 
 
 def _is_float(entry: list[Any]) -> bool:
-    return entry[1].get("metatype") == "float"
+    # Older files say `metatype`, newer ones `storage`.
+    return "float" in (entry[1].get("metatype"), entry[1].get("storage"))
 
 
 def _entries(node: list[Any] | None) -> list[list[Any]]:
@@ -66,6 +67,9 @@ def _prototype(node: list[Any]) -> Prototype:
     stack: int | None = None
     for entry in _entries(_child(node, "input")):
         place = entry[3][0]
+        if entry[1].get("storage") == "hiddenret":
+            # Where a caller says a large result should go; not an argument of its own.
+            continue
         if place[0] == "register":
             (floats if _is_float(entry) else integers).append(place[1]["name"])
         elif place[0] == "addr" and place[1].get("space") == "stack" and stack is None:

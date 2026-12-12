@@ -15,7 +15,11 @@ from ouroboros.sleigh.types import LOAD, OPCODES, STORE, Varnode
 
 GOLDEN = Path(__file__).resolve().parents[1] / "corpus" / "golden" / "pcode"
 # Which language the binaries of each corpus folder are in.
-LANGUAGES = {"elf-x86_64": "x86:LE:64:default", "obf-x86_64": "x86:LE:64:default"}
+LANGUAGES = {
+    "elf-x86_64": "x86:LE:64:default",
+    "obf-x86_64": "x86:LE:64:default",
+    "elf-aarch64": "AARCH64:LE:64:v8A",
+}
 FILES = sorted(GOLDEN.glob("*.jsonl.gz"))
 
 

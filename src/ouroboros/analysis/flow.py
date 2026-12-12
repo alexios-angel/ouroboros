@@ -122,6 +122,10 @@ class FunctionAnalyzer:
                 if stops:
                     break
                 address += row.length
+                if program.function_at(address) is not None:
+                    # Running into the next function is not part of this one. It
+                    # happens after a call that turns out never to return.
+                    break
                 if jumps:
                     leaders.add(address)
 
