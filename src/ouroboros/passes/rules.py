@@ -135,6 +135,10 @@ class _Apply(RewritePattern):
             builder = Builder(size_of(op.result))
             answer = function(op, builder)
             if answer is None:
+                # What a rule built and then gave up on must let go of the
+                # values it reads, or it stays among their users.
+                for made in reversed(builder.made):
+                    made.erase(safe_erase=False)
                 continue
             assert answer.type == op.result.type, (_name(function), answer.type, op.result.type)
             rewriter.replace(op, builder.made, [answer])

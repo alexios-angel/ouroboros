@@ -253,8 +253,7 @@ def tidy(region: Region) -> None:
             if isinstance(op, scf.IfOp | scf.IndexSwitchOp):
                 changed |= tidy_branch(op)
             elif isinstance(op, scf.WhileOp):
-                changed |= tidy_while(op)
-                changed |= forward_loop_values(op)
+                changed |= tidy_while(op) or forward_loop_values(op)
         changed |= run_region_dce([region])
         if not changed:
             return

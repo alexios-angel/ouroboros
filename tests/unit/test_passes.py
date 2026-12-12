@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from tests.support import CORPUS, analysed
+from xdsl.ir import SSAValue
+
+from ouroboros.dialects.pcode import ConstOp, LoadOp, compute, constant, int_type
+from ouroboros.passes import double_prec, known_bits, mba
+from ouroboros.passes.known_bits import known_bits as bits
+from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
+from ouroboros.passes.rules import Builder, match, rules_in
+from ouroboros.sleigh.types import OPCODE_NUMBERS
+
+
+def unknown(size: int = 4) -> SSAValue:
+    """A value nothing is known about."""
+    return LoadOp.build(operands=[ConstOp.of(0, 8).result], result_types=[int_type(size)]).result
+
+
+def const(value: int, size: int = 4) -> SSAValue:
+    return ConstOp.of(value, size).result
+
+
+def op(name: str, *inputs: SSAValue, size: int = 4) -> SSAValue:
+    return compute(OPCODE_NUMBERS[name], inputs, size).result
+
+
+def test_rule_groups_are_registered() -> None:
+    assert "linear_combination" in rules_in(mba.GROUP)
+    assert "every_bit_is_known" in rules_in(known_bits.GROUP)
+    assert "high_half_of_a_sum" in rules_in(double_prec.GROUP)
+
+
+def test_known_bits_of_masks_and_shifts() -> None:
+    x = unknown()
+    assert bits(op("INT_AND", x, const(0xF0))) == (0xFFFFFF0F, 0)
+    assert bits(op("INT_OR", x, const(0x3))) == (0, 0x3)
+    assert bits(op("INT_LEFT", x, const(4))) == (0xF, 0)
+    assert bits(op("INT_ZEXT", unknown(1), size=4)) == (0xFFFFFF00, 0)
+    # Low bits survive addition: (x << 2 | 1) + 2 ends in binary 11.
+    low = op("INT_OR", op("INT_LEFT", x, const(2)), const(1))
+    assert bits(op("INT_ADD", low, const(2)))[1] == 0b11
+
+
+def test_known_bits_of_products() -> None:
+    x = unknown()
+    neighbours = op("INT_MULT", x, op("INT_ADD", x, const(1)))
+    assert bits(neighbours)[0] & 1, "a product of neighbours is even"
+    assert bits(op("INT_MULT", x, x))[0] & 2, "a square is 0 or 1 modulo 4"
+    assert bits(op("INT_MULT", x, op("INT_ADD", x, const(2)))) == (0, 0)
+
+
+def test_opaque_test_folds() -> None:
+    x = unknown()
+    parity = op("INT_AND", op("INT_MULT", x, op("INT_ADD", x, const(1))), const(1))
+    owner = parity.owner
+    answer = known_bits.every_bit_is_known(owner, Builder(4))  # ty: ignore[invalid-argument-type]
+    assert answer is not None and constant(answer) == 0
+
+
+def test_coefficients() -> None:
+    mask = 0xFF
+    # x + y on (0,0), (-1,0), (0,-1), (-1,-1).
+    assert mba.coefficients([0, mask, mask, (2 * mask) & mask], mask) == [0, 1, 1, 0]
+    # x ^ y is x + y - 2 (x & y).
+    assert mba.coefficients([0, mask, mask, 0], mask) == [0, 1, 1, mask - 1]
+    # not x is -x - 1.
+    assert mba.coefficients([mask, 0], mask) == [mask, mask]
+
+
+@pytest.mark.parametrize(
+    ("build", "want"),
+    [
+        (lambda x, y: op("INT_ADD", op("INT_XOR", x, y),
+                         op("INT_MULT", op("INT_AND", x, y), const(2))), "INT_ADD"),
+        (lambda x, y: op("INT_SUB", op("INT_OR", x, y), op("INT_AND", x, y)), "INT_XOR"),
+        (lambda x, y: op("INT_SUB", op("INT_ADD", x, y), op("INT_AND", x, y)), "INT_OR"),
+        (lambda x, y: op("INT_SUB", op("INT_ADD", x, y), op("INT_OR", x, y)), "INT_AND"),
+    ],
+)  # fmt: skip
+def test_linear_mba_is_one_operation(build, want: str) -> None:
+    x, y = unknown(), unknown()
+    answer = mba.linear_combination(build(x, y).owner, Builder(4))
+    assert answer is not None
+    sides = match(answer, want)
+    assert sides is not None and set(sides) == {x, y}
+
+
+def test_mba_leaves_plain_code_alone() -> None:
+    x, y = unknown(), unknown()
+    for plain in (op("INT_ADD", x, y), op("INT_AND", x, const(0xFF)), op("INT_MULT", x, y)):
+        assert mba.linear_combination(plain.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+
+
+def test_mba_respects_the_variable_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    x, y = unknown(), unknown()
+    hidden = op("INT_SUB", op("INT_OR", x, y), op("INT_AND", x, y))
+    monkeypatch.setattr(mba, "variables", 1)
+    assert mba.linear_combination(hidden.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+
+
+def test_high_half_of_a_wide_sum() -> None:
+    a, b, c, d = (unknown(8) for _ in range(4))
+    carry = op("INT_ZEXT", op("INT_CARRY", a, b, size=1), size=8)
+    high = op("INT_ADD", op("INT_ADD", c, d, size=8), carry, size=8)
+    answer = double_prec.high_half_of_a_sum(high.owner, Builder(8))  # ty: ignore[invalid-argument-type]
+    assert answer is not None
+    top = match(answer, "SUBPIECE")
+    assert top is not None and constant(top[1]) == 8
+    whole = match(top[0], "INT_ADD")
+    assert whole is not None
+    assert [tuple(match(side, "PIECE") or ()) for side in whole] == [(c, a), (d, b)]
+    # The low half joined to that top half is the wide sum itself.
+    joined = op("PIECE", answer, op("INT_ADD", a, b, size=8), size=16)
+    assert double_prec.halves_of_one_value(joined.owner, Builder(16)) is top[0]  # ty: ignore[invalid-argument-type]
+
+
+def test_pipeline_settings_come_from_a_file(tmp_path: Path) -> None:
+    path = tmp_path / "passes.toml"
+    path.write_text('passes = ["heritage", "merge"]\ndebug = true\n[options.mba]\nvariables = 2\n')
+    pipeline = PassPipeline.from_file(path)
+    assert pipeline.passes == ("heritage", "merge") and pipeline.debug
+    assert pipeline.options == {"mba": {"variables": 2}}
+    path.write_text("pases = []\n")
+    with pytest.raises(ValueError, match="unknown settings"):
+        PassPipeline.from_file(path)
+
+
+def decompiled(tmp_path: Path, binary: str, *names: str, passes=DEFAULT_PASSES) -> dict[str, str]:
+    with analysed(tmp_path, CORPUS / binary) as analysis:
+        program = analysis.program
+        pipeline = PassPipeline(passes=passes, debug=True)
+        found = {}
+        for name in names:
+            function = program.function_named(name)
+            assert function is not None, name
+            found[name] = pipeline.decompile(analysis, function.entry)
+            assert program.output(function.entry, "c") == found[name]
+        return found
+
+
+def test_callees_come_first(tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / "elf-x86_64" / "basic.O0") as analysis:
+        program = analysis.program
+        order = callee_first(analysis)
+        assert sorted(order) == sorted(f.entry for f in program.functions())
+        where = {program.function_at(entry).name: i for i, entry in enumerate(order)}  # ty: ignore[possibly-missing-attribute]
+        assert where["gcd"] < where["main"] and where["classify"] < where["main"]
+
+
+def test_loops_and_switch(tmp_path: Path) -> None:
+    text = decompiled(tmp_path, "elf-x86_64/basic.O0", "gcd", "classify", "sum_to")
+    assert "while (" in text["gcd"] and "%" in text["gcd"] and "goto" not in text["gcd"]
+    assert "while (" in text["sum_to"] and "do {" not in text["sum_to"]
+    assert "switch (param_1)" in text["classify"]
+    assert text["classify"].count("case ") == 7 and "default:" in text["classify"]
+    assert "case 6:" not in text["classify"], "6 is not a case of its own in the source"
+
+
+@pytest.mark.parametrize("build", ["O0", "O1"])
+def test_mba_fixture(tmp_path: Path, build: str) -> None:
+    names = ["mba_add", "mba_sub", "mba_xor", "mba_or", "mba_long", "opaque_even", "opaque_square"]
+    text = decompiled(tmp_path, f"obf-x86_64/mba.{build}", *names)
+    body = {name: " ".join(text[name].split()) for name in names}
+    assert "param_1 + param_2" in body["mba_add"]
+    assert "param_1 - param_2" in body["mba_sub"]
+    assert "param_1 ^ param_2" in body["mba_xor"]
+    assert "param_1 | param_2" in body["mba_or"]
+    assert "(param_1 & param_2) * 4" in body["mba_long"]
+    assert "return 1;" in body["opaque_even"] and "if" not in body["opaque_even"]
+    assert "return 5;" in body["opaque_square"] and "if" not in body["opaque_square"]
+    for name in names[:4]:
+        assert "&" not in body[name] or name == "mba_and"
+
+
+def test_without_the_mba_pass_the_obfuscation_stays(tmp_path: Path) -> None:
+    passes = tuple(name for name in DEFAULT_PASSES if name != "mba")
+    text = decompiled(tmp_path, "obf-x86_64/mba.O0", "mba_add", passes=passes)
+    assert "^" in text["mba_add"] and "&" in text["mba_add"]
+
+
+def test_strings_and_symbols_are_named(tmp_path: Path) -> None:
+    text = decompiled(tmp_path, "elf-x86_64/basic.O2", "main")
+    assert '"gcd=%u fib=%ld class=%d sum=%d collatz=%d\\n"' in text["main"]

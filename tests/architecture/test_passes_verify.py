@@ -1,0 +1,30 @@
+"""The IR is valid after every decompiler pass, for every function of the corpus."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from tests.support import CORPUS, analysed
+
+from ouroboros.passes.pipeline import PassPipeline
+
+BINARIES = sorted(
+    path
+    for folder in ("elf-x86_64", "obf-x86_64")
+    for path in (CORPUS / folder).iterdir()
+    if path.suffix in (".O0", ".O1", ".O2")
+)
+
+
+@pytest.mark.parametrize("binary", BINARIES, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_every_pass_leaves_valid_ir(binary: Path, tmp_path: Path) -> None:
+    # In debug mode the pipeline verifies the module after each pass.
+    pipeline = PassPipeline(debug=True)
+    with analysed(tmp_path, binary) as analysis:
+        failed = [
+            f"{entry:#x}: {type(result).__name__}: {result}"
+            for entry, result in pipeline.run(analysis)
+            if isinstance(result, Exception)
+        ]
+    assert not failed, "\n".join(failed)

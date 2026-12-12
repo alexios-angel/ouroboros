@@ -35,7 +35,6 @@ DEFAULT_PASSES = (
     "double_prec",
     "mba",
     "known_bits",
-    "unflatten",
     "types",
     "structuring",
     "merge",
