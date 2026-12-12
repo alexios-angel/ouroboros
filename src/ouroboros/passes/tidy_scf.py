@@ -13,6 +13,7 @@ from xdsl.dialects import arith, scf, ub
 from xdsl.dialects.builtin import i1
 from xdsl.ir import Block, Operation, Region, SSAValue
 
+from ouroboros.dialects.pcode import ConstOp
 from ouroboros.passes.simplify_regions import run_region_dce
 
 Branching = scf.IfOp | scf.IndexSwitchOp
@@ -210,6 +211,38 @@ def tidy_while(op: scf.WhileOp) -> bool:
     return True
 
 
+def forward_loop_values(op: scf.WhileOp) -> bool:
+    """Let the work of a loop, and what follows it, read directly what the
+    test only hands on: a value from outside the loop, or a constant."""
+    before, after = op.before_region.blocks.first, op.after_region.blocks.first
+    assert before is not None and after is not None
+    closing = before.last_op
+    if not isinstance(closing, scf.ConditionOp):
+        return False
+    changed = False
+    for index, handed in enumerate(closing.operands[1:]):
+        owner = handed.owner
+        targets = [t for t in (after.args[index], op.results[index]) if t.uses]
+        if not targets:
+            continue
+        if isinstance(owner, ConstOp):
+            for target in targets:
+                copy = owner.clone()
+                if target is op.results[index]:
+                    home = op.parent_block()
+                    assert home is not None
+                    home.insert_op_after(copy, op)
+                else:
+                    after.insert_op_before(copy, after.first_op)  # ty: ignore[invalid-argument-type]
+                target.replace_all_uses_with(copy.results[0])
+            changed = True
+        elif not op.is_ancestor(owner):
+            for target in targets:
+                target.replace_all_uses_with(handed)
+            changed = True
+    return changed
+
+
 def tidy(region: Region) -> None:
     for _ in range(32):
         changed = False
@@ -221,6 +254,7 @@ def tidy(region: Region) -> None:
                 changed |= tidy_branch(op)
             elif isinstance(op, scf.WhileOp):
                 changed |= tidy_while(op)
+                changed |= forward_loop_values(op)
         changed |= run_region_dce([region])
         if not changed:
             return

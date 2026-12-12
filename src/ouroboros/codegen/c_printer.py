@@ -39,7 +39,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.merge import LoopShape, identity_loop, loop_shape
+from ouroboros.passes.merge import identity_loop
 from ouroboros.sleigh.types import OPCODES
 
 INDENT = "    "
@@ -198,10 +198,6 @@ class _Emitter:
             user = use.operation
             if isinstance(user, TRANSPARENT):
                 count += self.readings(user.results[0])
-            elif isinstance(user, scf.ConditionOp) and use.index == 0:
-                loop = user.parent_op()
-                # A loop printed as `while` tests once, in the branch.
-                count += not (isinstance(loop, scf.WhileOp) and loop_shape(loop) is not None)
             else:
                 count += 1
         return count
@@ -575,14 +571,10 @@ class _Emitter:
         before = op.before_region.blocks.first
         assert before is not None
         if found is None:
-            self.line("/* a loop of a shape that is not printed */")
+            self.tested_loop(op)
             return
         _, closing = found
         carried = list(before.args)
-        shape = loop_shape(op)
-        if shape is not None:
-            self.tested_loop(op, shape, before, closing)
-            return
         for result, variable in zip(op.results, carried, strict=True):
             self.names[result] = self.variable(variable)
         self.copies(list(zip(carried, op.arguments, strict=True)))
@@ -602,72 +594,40 @@ class _Emitter:
         self.depth -= 1
         self.line(f"}} while ({text});")
 
-    def tested_loop(
-        self, op: scf.WhileOp, shape: LoopShape, before: Block, closing: scf.ConditionOp
-    ) -> None:
-        """Print a loop that tests before it works as `while`."""
-        carried = list(before.args)
+    def tested_loop(self, op: scf.WhileOp) -> None:
+        """Print a loop that tests before it works."""
+        before, after = op.before_region.blocks.first, op.after_region.blocks.first
+        assert before is not None and after is not None
+        closing = before.last_op
+        assert isinstance(closing, scf.ConditionOp)
         handed = closing.operands[1:]
-        for index, result in enumerate(op.results):
-            self.names[result] = self.variable(carried[shape.alias.get(index, index)])
-        self.copies(
-            [
-                (c, v)
-                for i, (c, v) in enumerate(zip(carried, op.arguments, strict=True))
-                if i not in shape.alias
-            ]
-        )
-        branch = shape.branch
+        self.copies(list(zip(before.args, op.arguments, strict=True)))
         outer, self.lines = self.lines, []
         self.depth += 1
-        for inner in before.ops:
-            if inner is branch:
-                break
-            self.statement(inner)
-        self.copies([(carried[i], handed[i]) for i in shape.early])
-        self.depth -= 1
-        head, self.lines = self.lines, outer
-        # What is handed on at the end of the work, and on the way out.
-        way_out = shape.leaving.blocks.last
-        assert way_out is not None and way_out.last_op is not None
-        given = way_out.last_op.operands
-        working, parting = [], []
-        for index, (place, value) in enumerate(zip(carried, handed, strict=True)):
-            if value.owner is branch:
-                working.append((place, value))
-                out = given[branch.results.index(value)]
-                if op.results[index].uses and not is_poison(out):
-                    parting.append((place, value))
-            elif index in shape.late:
-                working.append((place, value))
-        leaving = self.nested(shape.leaving, branch.results)
-        going = self.nested(shape.going, branch.results)
+        self.body(before)
+        head, self.lines = self.lines, []
+        self.copies([(a, v) for a, v in zip(after.args, handed, strict=True) if a.uses])
+        entering, self.lines = self.lines, []
         self.depth += 1
-        outer, self.lines = self.lines, []
-        self.copies(parting)
-        tail, self.lines = self.lines, []
-        self.copies(working)
-        end, self.lines = self.lines, outer
-        self.depth -= 1
-        stays = shape.going is branch.true_region
-        if not head and not leaving and not tail:
-            self.line(f"while ({self.condition(branch.cond, not stays)[0]}) {{")
-            self.lines += going
-            self.lines += end
+        self.copies([(r, v) for r, v in zip(op.results, handed, strict=True) if r.uses])
+        leaving, self.lines = self.lines, outer
+        self.depth -= 2
+        work = self.nested(op.after_region, before.args)
+        if not head and not leaving:
+            self.line(f"while ({self.condition(closing.operands[0])[0]}) {{")
         else:
             self.line("while (1) {")
             self.lines += head
-            self.depth += 1
-            if leaving or tail:
-                self.line(f"if ({self.condition(branch.cond, stays)[0]}) {{")
-                self.lines += [INDENT + text for text in [*leaving, *tail]]
-                self.line(INDENT + "break;")
-                self.line("}")
+            test = self.condition(closing.operands[0], True)[0]
+            if leaving:
+                self.line(f"{INDENT}if ({test}) {{")
+                self.lines += leaving
+                self.line(f"{INDENT}{INDENT}break;")
+                self.line(f"{INDENT}}}")
             else:
-                self.line(f"if ({self.condition(branch.cond, stays)[0]}) break;")
-            self.depth -= 1
-            self.lines += going
-            self.lines += end
+                self.line(f"{INDENT}if ({test}) break;")
+        self.lines += entering
+        self.lines += work
         self.line("}")
 
     # Unstructured control flow

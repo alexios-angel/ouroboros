@@ -17,6 +17,7 @@ from ouroboros.dialects.pcode import AT, BranchIndOp, ReturnOp
 from ouroboros.passes.cfg_to_scf import NotStructurable, lift
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.dominance import Dominance
+from ouroboros.passes.loop_guards import recover_loop_guards
 from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.tidy_scf import tidy
 
@@ -41,5 +42,6 @@ class Structuring:
         except NotStructurable as refused:
             context.notes["structured"] = str(refused)
             return
+        recover_loop_guards(region)
         tidy(region)
         context.notes["structured"] = ""
