@@ -255,11 +255,13 @@ class ProgramDB:
             yield Symbol(*row)
 
     def name_at(self, address: int) -> str | None:
-        """The best name for `address`: a function's, else the first symbol's."""
+        """The best name for `address`: a function's, else a symbol's, the user's own first."""
         row = self._db.execute("SELECT name FROM functions WHERE entry = ?", (address,)).fetchone()
         if row is None:
             row = self._db.execute(
-                "SELECT name FROM symbols WHERE address = ? ORDER BY id LIMIT 1", (address,)
+                "SELECT name FROM symbols WHERE address = ?"
+                " ORDER BY source = 'user' DESC, id LIMIT 1",
+                (address,),
             ).fetchone()
         return None if row is None else row[0]
 

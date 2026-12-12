@@ -21,6 +21,7 @@ from ouroboros.core.registry import KINDS, registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.ui import tui
 
 SQLITE_MAGIC = b"SQLite format 3\0"
 # The exit status of a command the user interrupted.
@@ -159,6 +160,11 @@ def _status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _tui(args: argparse.Namespace) -> int:
+    with opened(args) as analysis:
+        return tui.run(analysis.program)
+
+
 def _plugins_list(args: argparse.Namespace) -> int:
     for kind in KINDS:
         for name in registry.names(kind):
@@ -186,6 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
     command("resume", _resume, "carry on with analysis and decompilation that was stopped")
     command("status", _status, "print what is done, what is left and what failed")
+    command("tui", _tui, "browse functions, disassembly and C in the terminal")
 
     plugins = commands.add_parser("plugins", help="inspect installed plugins")
     plugin_commands = plugins.add_subparsers(dest="plugins_command", required=True)
