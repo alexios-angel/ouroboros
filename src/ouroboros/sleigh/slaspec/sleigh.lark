@@ -1,0 +1,279 @@
+// The SLEIGH language. The lexer is lark's contextual one: which terminals
+// are tried depends on what the parser can accept, so the free text of a
+// constructor's display and the operators of a semantic block never collide.
+
+start: item*
+
+?item: definition | attach | macro | with_block | constructor
+
+definition: DEFINE ENDIAN ASSIGN (BIG | LITTLE) SEMICOLON                          -> endian
+    | DEFINE ALIGNMENT ASSIGN INT SEMICOLON                                        -> alignment
+    | DEFINE SPACE IDENT space_option* SEMICOLON                                   -> space
+    | DEFINE IDENT OFFSET ASSIGN INT SIZE ASSIGN INT names SEMICOLON               -> varnodes
+    | DEFINE TOKEN IDENT LPAREN INT RPAREN (ENDIAN ASSIGN (BIG | LITTLE))? field+ SEMICOLON -> token
+    | DEFINE CONTEXT IDENT field+ SEMICOLON                                        -> context
+    | DEFINE PCODEOP names SEMICOLON                                               -> pcodeop
+    | DEFINE BITRANGE bitrange+ SEMICOLON                                          -> bitranges
+bitrange: IDENT ASSIGN IDENT LBRACKET INT COMMA INT RBRACKET
+space_option: TYPE ASSIGN IDENT | SIZE ASSIGN INT | WORDSIZE ASSIGN INT | DEFAULT
+field: IDENT ASSIGN LPAREN INT COMMA INT RPAREN flag*
+!flag: SIGNED | NOFLOW | HEX | DEC
+names: LBRACKET name+ RBRACKET | name
+!name: IDENT | STRING | SIZE | TYPE | OFFSET | DEFAULT | SPACE | TOKEN | CONTEXT | BIG | LITTLE
+integers: LBRACKET integer+ RBRACKET
+!integer: INT | MINUS INT | IDENT
+
+attach: ATTACH VARIABLES names names SEMICOLON  -> attach_variables
+    | ATTACH NAMES names names SEMICOLON        -> attach_names
+    | ATTACH VALUES names integers SEMICOLON    -> attach_values
+
+macro: MACRO IDENT LPAREN [IDENT (COMMA IDENT)*] RPAREN LBRACE statement* RBRACE
+
+with_block: WITH [IDENT] COLON [pattern] [changes] LBRACE item* RBRACE
+
+constructor: [IDENT] COLON display IS pattern [changes] body
+!display: (DSPACE | STRING | IDENT | CARET | DCHAR)*
+body: LBRACE statement* RBRACE | UNIMPL -> unimplemented
+
+// Patterns.
+?pattern: pattern PIPE sequence -> p_or
+    | sequence
+?sequence: sequence SEMICOLON conjunction -> p_then
+    | conjunction
+?conjunction: conjunction AMPERSAND ellipsis -> p_and
+    | ellipsis
+?ellipsis: ELLIPSIS patom -> p_left
+    | patom ELLIPSIS -> p_right
+    | patom
+?patom: LPAREN pattern RPAREN
+    | IDENT -> p_symbol
+    | IDENT compare pexpr -> p_constraint
+!compare: ASSIGN | NOTEQUAL | LESS | LESSEQUAL | GREATER | GREATEQUAL
+
+changes: LBRACKET change* RBRACKET
+change: IDENT ASSIGN cexpr SEMICOLON -> set_context
+    | GLOBALSET LPAREN IDENT COMMA IDENT RPAREN SEMICOLON -> globalset
+
+// Between the brackets `|`, `^` and `&` are arithmetic. In a constraint they
+// would join patterns, so there only the `$` spellings are.
+?cexpr: cexpr (OR | PIPE) cxor -> or_exp
+    | cxor
+?cxor: cxor (XOR | CARET) cand -> xor_exp
+    | cand
+?cand: cand (AND | AMPERSAND) pshift -> and_exp
+    | pshift
+?pexpr: pexpr OR pxor -> or_exp
+    | pxor
+?pxor: pxor XOR pand -> xor_exp
+    | pand
+?pand: pand AND pshift -> and_exp
+    | pshift
+?pshift: pshift LEFT psum -> lshift_exp
+    | pshift RIGHT psum -> rshift_exp
+    | psum
+?psum: psum PLUS pproduct -> plus_exp
+    | psum MINUS pproduct -> sub_exp
+    | pproduct
+?pproduct: pproduct STAR punary -> mult_exp
+    | pproduct SLASH punary -> div_exp
+    | punary
+?punary: MINUS punary -> minus_exp
+    | TILDE punary -> not_exp
+    | INT -> p_int
+    | IDENT -> p_name
+    | LPAREN cexpr RPAREN
+
+// Semantics.
+?statement: IDENT ASSIGN expr SEMICOLON                                 -> assign
+    | LOCAL IDENT ASSIGN expr SEMICOLON                                 -> assign_local
+    | IDENT COLON INT ASSIGN expr SEMICOLON                             -> assign_sized
+    | LOCAL IDENT COLON INT ASSIGN expr SEMICOLON                       -> assign_local_sized
+    | LOCAL IDENT COLON INT SEMICOLON                                   -> declare_sized
+    | LOCAL IDENT SEMICOLON                                             -> declare
+    | STAR star expr ASSIGN expr SEMICOLON                              -> store
+    | IDENT LBRACKET INT COMMA INT RBRACKET ASSIGN expr SEMICOLON       -> assign_bits
+    | IDENT LPAREN [expr (COMMA expr)*] RPAREN SEMICOLON                -> invoke
+    | BUILD IDENT SEMICOLON                                             -> build
+    | DELAYSLOT LPAREN INT RPAREN SEMICOLON                             -> delayslot
+    | GOTO target SEMICOLON                                             -> goto
+    | IF expr GOTO target SEMICOLON                                     -> branch_if
+    | GOTO LBRACKET expr RBRACKET SEMICOLON                             -> goto_indirect
+    | CALL target SEMICOLON                                             -> call
+    | CALL LBRACKET expr RBRACKET SEMICOLON                             -> call_indirect
+    | RETURN LBRACKET expr RBRACKET SEMICOLON                           -> return_indirect
+    | LESS IDENT GREATER                                                -> label
+    | EXPORT expr SEMICOLON                                             -> export
+
+star: [LBRACKET IDENT RBRACKET] [COLON INT]
+target: IDENT -> to_symbol
+    | INT LBRACKET IDENT RBRACKET -> to_address
+    | INT -> to_constant
+    | LESS IDENT GREATER -> to_label
+
+?expr: expr BOOLOR e_and -> bool_or
+    | e_and
+?e_and: e_and BOOLAND e_or -> bool_and
+    | e_and BOOLXOR e_or -> bool_xor
+    | e_or
+?e_or: e_or PIPE e_xor -> int_or
+    | e_xor
+?e_xor: e_xor CARET e_bitand -> int_xor
+    | e_bitand
+?e_bitand: e_bitand AMPERSAND e_equal -> int_and
+    | e_equal
+?e_equal: e_equal EQUAL e_compare -> int_equal
+    | e_equal NOTEQUAL e_compare -> int_notequal
+    | e_equal FEQUAL e_compare -> float_equal
+    | e_equal FNOTEQUAL e_compare -> float_notequal
+    | e_compare
+?e_compare: e_shift LESS e_shift -> int_less
+    | e_shift GREATER e_shift -> int_greater
+    | e_shift LESSEQUAL e_shift -> int_lessequal
+    | e_shift GREATEQUAL e_shift -> int_greaterequal
+    | e_shift SLESS e_shift -> int_sless
+    | e_shift SGREAT e_shift -> int_sgreater
+    | e_shift SLESSEQUAL e_shift -> int_slessequal
+    | e_shift SGREATEQUAL e_shift -> int_sgreaterequal
+    | e_shift FLESS e_shift -> float_less
+    | e_shift FGREAT e_shift -> float_greater
+    | e_shift FLESSEQUAL e_shift -> float_lessequal
+    | e_shift FGREATEQUAL e_shift -> float_greaterequal
+    | e_shift
+?e_shift: e_shift LEFT e_sum -> int_left
+    | e_shift RIGHT e_sum -> int_right
+    | e_shift SRIGHT e_sum -> int_sright
+    | e_sum
+?e_sum: e_sum PLUS e_product -> int_add
+    | e_sum MINUS e_product -> int_sub
+    | e_sum FADD e_product -> float_add
+    | e_sum FSUB e_product -> float_sub
+    | e_product
+?e_product: e_product STAR e_unary -> int_mult
+    | e_product SLASH e_unary -> int_div
+    | e_product PERCENT e_unary -> int_rem
+    | e_product SDIV e_unary -> int_sdiv
+    | e_product SREM e_unary -> int_srem
+    | e_product FMULT e_unary -> float_mult
+    | e_product FDIV e_unary -> float_div
+    | e_unary
+?e_unary: BANG e_unary -> bool_negate
+    | TILDE e_unary -> int_negate
+    | MINUS e_unary -> int_2comp
+    | FSUB e_unary -> float_neg
+    | STAR star e_unary -> load
+    | e_postfix
+?e_postfix: e_postfix LPAREN INT RPAREN -> subpiece
+    | e_postfix COLON INT -> truncate
+    | primary
+?primary: INT -> integer_const
+    | IDENT -> name_ref
+    | IDENT LBRACKET INT COMMA INT RBRACKET -> bits
+    | AMPERSAND [COLON INT] IDENT -> address_of
+    | IDENT LPAREN [expr (COMMA expr)*] RPAREN -> apply
+    | LPAREN expr RPAREN
+
+// Terminals. A keyword is a name only where the grammar cannot accept the keyword.
+DEFINE: "define"
+ATTACH: "attach"
+MACRO: "macro"
+WITH: "with"
+ENDIAN: "endian"
+ALIGNMENT: "alignment"
+SPACE: "space"
+TYPE: "type"
+SIZE: "size"
+WORDSIZE: "wordsize"
+DEFAULT: "default"
+TOKEN: "token"
+CONTEXT: "context"
+PCODEOP: "pcodeop"
+BITRANGE: "bitrange"
+SIGNED: "signed"
+NOFLOW: "noflow"
+HEX: "hex"
+DEC: "dec"
+OFFSET: "offset"
+VARIABLES: "variables"
+NAMES: "names"
+VALUES: "values"
+BIG: "big"
+LITTLE: "little"
+IS: "is"
+UNIMPL: "unimpl"
+GLOBALSET: "globalset"
+IF: "if"
+GOTO: "goto"
+CALL: "call"
+RETURN: "return"
+BUILD: "build"
+DELAYSLOT: "delayslot"
+EXPORT: "export"
+LOCAL: "local"
+
+IDENT: /[A-Za-z_.][A-Za-z0-9_.]*/
+INT: /0x[0-9a-fA-F]+|0b[01]+|[0-9]+/
+STRING: /"[^"]*"/
+
+// These start with a letter or a dot, so they must be tried before a name.
+ELLIPSIS.2: "..."
+SRIGHT.3: "s>>"
+SLESSEQUAL.3: "s<="
+SGREATEQUAL.3: "s>="
+FEQUAL.3: "f=="
+FNOTEQUAL.3: "f!="
+FLESSEQUAL.3: "f<="
+FGREATEQUAL.3: "f>="
+SLESS.2: "s<"
+SGREAT.2: "s>"
+SDIV.2: "s/"
+SREM.2: "s%"
+FLESS.2: "f<"
+FGREAT.2: "f>"
+FADD.2: "f+"
+FSUB.2: "f-"
+FMULT.2: "f*"
+FDIV.2: "f/"
+
+AND: "$and"
+OR: "$or"
+XOR: "$xor"
+LEFT: "<<"
+RIGHT: ">>"
+BOOLOR: "||"
+BOOLAND: "&&"
+BOOLXOR: "^^"
+EQUAL: "=="
+NOTEQUAL: "!="
+LESSEQUAL: "<="
+GREATEQUAL: ">="
+PLUS: "+"
+MINUS: "-"
+STAR: "*"
+SLASH: "/"
+PERCENT: "%"
+AMPERSAND: "&"
+PIPE: "|"
+CARET: "^"
+TILDE: "~"
+BANG: "!"
+LESS: "<"
+GREATER: ">"
+ASSIGN: "="
+LPAREN: "("
+RPAREN: ")"
+LBRACKET: "["
+RBRACKET: "]"
+LBRACE: "{"
+RBRACE: "}"
+COMMA: ","
+SEMICOLON: ";"
+COLON: ":"
+
+// In a display every character counts, a run of blanks is one space, and `#`
+// does not start a comment. Elsewhere blanks and comments are skipped.
+DSPACE.5: /[ \t\r]+/
+DCHAR.-1: /[^\n]/
+WS.-2: /[ \t\r\n]+/
+COMMENT.-2: /#[^\n]*/
+%ignore WS
+%ignore COMMENT
