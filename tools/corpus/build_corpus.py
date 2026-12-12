@@ -56,14 +56,29 @@ def build_raw() -> None:
     print(f"raw-x86_64: {(out / 'blob.bin').stat().st_size} bytes of code")
 
 
+def build_obfuscated() -> None:
+    """The obfuscation fixtures: small harmless programs, each hiding something plain."""
+    out = ROOT / "tests" / "corpus" / "obf-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    for source in sorted((SRC / "obf").glob("*.c")):
+        # Unoptimised too, since an optimiser undoes some obfuscation itself.
+        for name, flags in {"O0": ["-O0"], "O1": ["-O1"]}.items():
+            binary = out / f"{source.stem}.{name}"
+            run("gcc", *flags, "-o", str(binary), str(source))
+            print(f"  {binary.relative_to(ROOT)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    names = [*TARGETS, "raw-x86_64"]
+    names = [*TARGETS, "raw-x86_64", "obf-x86_64"]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
         if target == "raw-x86_64":
             build_raw()
+            continue
+        if target == "obf-x86_64":
+            build_obfuscated()
             continue
         compiler, variants = TARGETS[target]
         out = ROOT / "tests" / "corpus" / target

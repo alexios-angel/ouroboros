@@ -46,6 +46,8 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.abi.profiles",
     "ouroboros.passes.heritage",
     "ouroboros.passes.simplify",
+    "ouroboros.passes.known_bits",
+    "ouroboros.passes.mba",
     "ouroboros.passes.structuring",
     "ouroboros.passes.merge",
     "ouroboros.codegen.c_printer",

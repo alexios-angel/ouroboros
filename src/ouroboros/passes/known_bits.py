@@ -1,0 +1,330 @@
+"""Works out which bits of a value are settled, and what follows from that.
+
+Three things come of it. A test whose answer cannot vary, an opaque predicate,
+becomes a constant, and the branch on it becomes a plain jump. A load from
+memory the program cannot write becomes the number stored there. And a
+computed jump whose target is read from such a table, behind a test that
+bounds the index, becomes a switch.
+"""
+
+from __future__ import annotations
+
+from xdsl.dialects import cf
+from xdsl.dialects.builtin import DenseIntElementsAttr, ModuleOp, VectorType
+from xdsl.ir import Block, Region, SSAValue
+from xdsl.rewriter import Rewriter
+
+from ouroboros.core.registry import register_pass
+from ouroboros.db.program import ProgramDB
+from ouroboros.dialects.pcode import (
+    BoolOp,
+    BranchIndOp,
+    Compute,
+    ConstOp,
+    LoadOp,
+    constant,
+    opcode_of,
+    size_of,
+)
+from ouroboros.emulation.vm import evaluate
+from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.rules import TRUTH, Builder, match, rule
+from ouroboros.passes.simplify import EVERY, simplify
+from ouroboros.passes.simplify import GROUP as SIMPLIFY
+from ouroboros.passes.simplify_regions import erase_unreachable_blocks
+from ouroboros.sleigh.types import OPCODES
+
+GROUP = "known_bits"
+# How far back through the computations of a value the bits are followed.
+DEPTH = 8
+# The most cases a recovered switch may have.
+MOST_CASES = 4096
+
+Bits = tuple[int, int]
+
+
+def _trailing(known: int) -> int:
+    """How many bits, counted from the lowest, are set in `known` without a gap."""
+    return (~known & (known + 1)).bit_length() - 1
+
+
+def _apart_by_odd(a: SSAValue, b: SSAValue) -> bool:
+    for one, other in ((a, b), (b, a)):
+        sides = match(one, "INT_ADD") or match(one, "INT_SUB")
+        if sides is not None and sides[0] is other and (constant(sides[1]) or 0) & 1:
+            return True
+    return False
+
+
+def known_bits(value: SSAValue, depth: int = DEPTH) -> Bits:
+    """The bits of `value` known to be zero and those known to be one, as two masks."""
+    mask = (1 << (8 * size_of(value))) - 1
+    owner = value.owner
+    if isinstance(owner, ConstOp):
+        return ~owner.number & mask, owner.number
+    if not isinstance(owner, Compute) or depth == 0:
+        return 0, 0
+    number = opcode_of(owner)
+    assert number is not None
+    name = OPCODES[number]
+    if number in TRUTH:
+        return mask & ~1, 0
+    inputs = owner.inputs
+    za, oa = known_bits(inputs[0], depth - 1)
+    zb, ob = known_bits(inputs[1], depth - 1) if len(inputs) > 1 else (0, 0)
+    width = 8 * size_of(inputs[0])
+    match name:
+        case "COPY":
+            return za, oa
+        case "INT_AND":
+            return za | zb, oa & ob
+        case "INT_OR":
+            return za & zb, oa | ob
+        case "INT_XOR":
+            known = (za | oa) & (zb | ob)
+            return ~(oa ^ ob) & known, (oa ^ ob) & known
+        case "INT_NEGATE":
+            return oa, za
+        case "INT_ZEXT":
+            return za | (mask & ~((1 << width) - 1)), oa
+        case "INT_SEXT":
+            high = mask & ~((1 << width) - 1)
+            sign = 1 << (width - 1)
+            return za | (high if za & sign else 0), oa | (high if oa & sign else 0)
+        case "SUBPIECE":
+            shift = 8 * (constant(inputs[1]) or 0)
+            return (za >> shift) & mask, (oa >> shift) & mask
+        case "PIECE":
+            low = 8 * size_of(inputs[1])
+            return (za << low) | zb, (oa << low) | ob
+        case "INT_LEFT" | "INT_RIGHT":
+            shift = constant(inputs[1])
+            if shift is None or shift >= width:
+                return 0, 0
+            if name == "INT_LEFT":
+                return ((za << shift) | ((1 << shift) - 1)) & mask, (oa << shift) & mask
+            return (za >> shift) | (mask & ~(mask >> shift)), oa >> shift
+        case "INT_ADD" | "INT_SUB" | "INT_MULT":
+            # The low bits of the answer depend only on the low bits of the inputs.
+            settled = (1 << min(_trailing(za | oa), _trailing(zb | ob))) - 1
+            low = evaluate(number, [oa & settled, ob & settled], [width // 8] * 2, width // 8)
+            assert low is not None
+            zeros, ones = ~low & settled, low & settled
+            if name == "INT_MULT":
+                zeros |= (1 << min(width, _trailing(za) + _trailing(zb))) - 1
+                if _apart_by_odd(inputs[0], inputs[1]):
+                    # Of two numbers an odd step apart one is even, and so is the product.
+                    zeros |= 1
+                elif inputs[0] is inputs[1]:
+                    # A square is 0 or 1 modulo 4.
+                    zeros |= 2
+            return zeros, ones
+    return 0, 0
+
+
+@rule(GROUP, *EVERY)
+def every_bit_is_known(op: Compute, b: Builder) -> SSAValue | None:
+    zeros, ones = known_bits(op.result)
+    if zeros | ones != (1 << (8 * b.size)) - 1:
+        return None
+    return b.const(ones)
+
+
+@rule(GROUP, "INT_AND")
+def mask_that_clears_nothing(op: Compute, b: Builder) -> SSAValue | None:
+    kept = constant(op.inputs[1])
+    if kept is None:
+        return None
+    zeros, _ = known_bits(op.inputs[0])
+    return op.inputs[0] if kept | zeros == (1 << (8 * b.size)) - 1 else None
+
+
+@rule(GROUP, "INT_EQUAL", "INT_NOTEQUAL")
+def equal_to_what_it_cannot_be(op: Compute, b: Builder) -> SSAValue | None:
+    wanted = constant(op.inputs[1])
+    if wanted is None:
+        return None
+    zeros, ones = known_bits(op.inputs[0])
+    if not (wanted & zeros or ~wanted & ones):
+        return None
+    return b.const(int(match(op.result, "INT_NOTEQUAL") is not None))
+
+
+def value_of(
+    value: SSAValue, given: dict[SSAValue, int], program: ProgramDB, bigendian: bool
+) -> int | None:
+    """What `value` comes to when the values in `given` are as stated.
+
+    Memory is read only where the program cannot write. None when the answer
+    hangs on anything else.
+    """
+    if value in given:
+        return given[value]
+    owner = value.owner
+    found: int | None = None
+    if isinstance(owner, ConstOp):
+        found = owner.number
+    elif isinstance(owner, Compute):
+        inputs = [value_of(v, given, program, bigendian) for v in owner.inputs]
+        number = opcode_of(owner)
+        if number is not None and None not in inputs:
+            found = evaluate(
+                number,
+                [v for v in inputs if v is not None],
+                [size_of(v) for v in owner.inputs],
+                size_of(value),
+            )
+    elif isinstance(owner, LoadOp):
+        address = value_of(owner.address, given, program, bigendian)
+        if address is not None:
+            found = read_only(program, address, size_of(value), bigendian)
+    if found is not None:
+        given[value] = found
+    return found
+
+
+def read_only(program: ProgramDB, address: int, size: int, bigendian: bool) -> int | None:
+    """The number stored at `address`, if the program cannot change it."""
+    segment = program.segment_at(address)
+    if segment is None or segment.writable or address + size > segment.stop:
+        return None
+    return program.read_int(address, size, bigendian=bigendian)
+
+
+def fold_loads(region: Region, program: ProgramDB, bigendian: bool) -> bool:
+    """Replace loads from memory that cannot change by what is stored there."""
+    changed = False
+    for op in tuple(region.walk()):
+        if not isinstance(op, LoadOp):
+            continue
+        address = constant(op.address)
+        if address is None:
+            continue
+        size = size_of(op.result)
+        stored = read_only(program, address, size, bigendian)
+        if stored is not None:
+            Rewriter.replace_op(op, ConstOp.of(stored, size))
+            changed = True
+    return changed
+
+
+def fold_branches(region: Region) -> bool:
+    """Turn a branch on a settled test into a jump, and drop what it cuts off."""
+    changed = False
+    for block in tuple(region.blocks):
+        last = block.last_op
+        if not isinstance(last, cf.ConditionalBranchOp):
+            continue
+        flag = last.cond.owner
+        settled = constant(flag.input) if isinstance(flag, BoolOp) else None
+        if settled is None:
+            continue
+        if settled:
+            made = cf.BranchOp(last.then_block, *last.then_arguments)
+        else:
+            made = cf.BranchOp(last.else_block, *last.else_arguments)
+        made.attributes.update(last.attributes)
+        Rewriter.replace_op(last, made)
+        changed = True
+    if changed:
+        erase_unreachable_blocks([region])
+    return changed
+
+
+def _guard(block: Block) -> tuple[cf.ConditionalBranchOp, SSAValue, int, bool] | None:
+    """The test that bounds the index of the computed jump ending `block`.
+
+    Gives the branch, the index, the largest index let through and whether
+    the branch's first way out is the one for indexes out of range.
+    """
+    before = {use.operation.parent for use in block.uses}
+    if len(before) != 1 or block.args:
+        return None
+    last = next(iter(before)).last_op
+    if not isinstance(last, cf.ConditionalBranchOp) or last.then_block is last.else_block:
+        return None
+    flag = last.cond.owner
+    if not isinstance(flag, BoolOp):
+        return None
+    over = last.else_block is block
+    sides = match(flag.input, "INT_LESS")
+    if sides is None:
+        return None
+    low, high = constant(sides[0]), constant(sides[1])
+    if low is not None and over:
+        # bound < index leaves; the rest go on.
+        return last, sides[1], low, True
+    if high is not None and not over and high > 0:
+        # index < bound goes on.
+        return last, sides[0], high - 1, False
+    return None
+
+
+def _hops_to(block: Block, dest: Block) -> bool:
+    hop = block.first_op
+    return isinstance(hop, cf.BranchOp) and hop.successors[0] is dest and not hop.operands
+
+
+def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> bool:
+    """Turn computed jumps through a table into `cf.switch`."""
+    changed = False
+    for block in tuple(region.blocks):
+        jump = block.last_op
+        if not isinstance(jump, BranchIndOp):
+            continue
+        # ponytail: only a jump right behind its bounds test is recovered. A
+        # table reached without one needs the index's range from elsewhere.
+        guard = _guard(block)
+        if guard is None or guard[2] >= MOST_CASES:
+            continue
+        test, index, largest, first_leaves = guard
+        ways = {
+            address.data: dest for address, dest in zip(jump.targets.data, jump.dests, strict=True)
+        }
+        cases: list[Block] = []
+        for number in range(largest + 1):
+            target = value_of(jump.target, {index: number}, program, bigendian)
+            if target not in ways:
+                break
+            cases.append(ways[target])
+        if len(cases) != largest + 1:
+            continue
+        if first_leaves:
+            default, handed = test.then_block, tuple(test.then_arguments)
+        else:
+            default, handed = test.else_block, tuple(test.else_arguments)
+        # A case that only goes where the default goes is the default.
+        kept = [(n, case) for n, case in enumerate(cases) if not _hops_to(case, default)]
+        numbers = DenseIntElementsAttr.from_list(  # ty: ignore[no-matching-overload]
+            VectorType(index.type, [len(kept)]), [n for n, _ in kept]
+        )
+        made = cf.SwitchOp(
+            index, default, handed, numbers, [case for _, case in kept], [[] for _ in kept]
+        )
+        made.attributes.update(jump.attributes)
+        Rewriter.replace_op(jump, made)
+        # The switch's default does what the test did.
+        Rewriter.replace_op(test, cf.BranchOp(block))
+        changed = True
+    return changed
+
+
+def settle(region: Region, context: FunctionContext, groups: tuple[str, ...]) -> None:
+    """Fold everything that is settled, until nothing more is."""
+    program = context.analysis.program
+    bigendian = context.analysis.language.bigendian
+    for _ in range(8):
+        simplify(region, groups)
+        changed = fold_loads(region, program, bigendian)
+        changed |= recover_switches(region, program, bigendian)
+        changed |= fold_branches(region)
+        if not changed:
+            return
+
+
+@register_pass
+class KnownBits:
+    name = "known_bits"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        settle(body_of(module), context, (SIMPLIFY, GROUP))
