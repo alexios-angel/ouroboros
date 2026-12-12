@@ -1,0 +1,3 @@
+Ghidra 12.2 PUBLIC
+Copied from Ghidra/Processors/<name>/data/{languages,patterns} of the 12.2 release.
+License: Apache-2.0, see LICENSE and NOTICE beside this file.
