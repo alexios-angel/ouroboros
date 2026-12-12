@@ -12,7 +12,9 @@ emitter learns of it.
 
 from __future__ import annotations
 
-from xdsl.dialects import scf
+from dataclasses import dataclass
+
+from xdsl.dialects import arith, scf
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
@@ -56,6 +58,59 @@ def identity_loop(op: scf.WhileOp) -> tuple[Block, scf.ConditionOp] | None:
     return (before, condition) if len(condition.operands) == count + 1 else None
 
 
+@dataclass(slots=True)
+class LoopShape:
+    """A loop that tests before it works: `while (test) { work }`.
+
+    Lifting writes every loop as do-while. One whose last step is a branch on
+    the very condition the loop goes round on is a loop that tests first: one
+    arm of the branch is the work, the other is what happens on the way out.
+    """
+
+    branch: scf.IfOp
+    going: Region
+    leaving: Region
+    # Results that are only read after the loop and are handed the value some
+    # carried place had at the start of the turn: on the way out that place
+    # still has it. By position, the place.
+    alias: dict[int, int]
+    # Results only read after the loop that are handed a value worked out
+    # before the branch.
+    early: list[int]
+
+
+def loop_shape(op: scf.WhileOp) -> LoopShape | None:
+    found = identity_loop(op)
+    if found is None:
+        return None
+    before, condition = found
+    branch = condition.prev_op
+    if not isinstance(branch, scf.IfOp):
+        return None
+    flag = condition.operands[0]
+    if flag is branch.cond:
+        going, leaving = branch.true_region, branch.false_region
+    elif isinstance(flag.owner, arith.XOrIOp) and flag.owner.operands[0] is branch.cond:
+        going, leaving = branch.false_region, branch.true_region
+    else:
+        return None
+    alias: dict[int, int] = {}
+    early: list[int] = []
+    carried: list[SSAValue] = list(before.args)
+    for index, handed in enumerate(condition.operands[1:]):
+        if handed.owner is branch or handed is carried[index]:
+            continue
+        if carried[index].uses:
+            return None
+        if handed in carried:
+            alias[index] = carried.index(handed)
+        elif isinstance(handed.owner, Operation) and branch.is_ancestor(handed.owner):
+            return None
+        else:
+            early.append(index)
+    return LoopShape(branch, going, leaving, alias, early)
+
+
 def _reads(op: Operation, values: set[SSAValue]) -> bool:
     return any(operand in values for inner in op.walk() for operand in inner.operands)
 
@@ -74,7 +129,13 @@ def _derived(groups: _Groups, target: SSAValue) -> set[SSAValue]:
     return found
 
 
-def absorb(groups: _Groups, source: SSAValue, target: SSAValue, consumer: Operation) -> None:
+def absorb(
+    groups: _Groups,
+    source: SSAValue,
+    target: SSAValue,
+    consumer: Operation,
+    last: bool = False,
+) -> None:
     """Make `source` the variable `target`, which `consumer` copies it to, if that is safe."""
     made = source.owner
     if not isinstance(made, Branching) or made.parent is not consumer.parent:
@@ -89,7 +150,9 @@ def absorb(groups: _Groups, source: SSAValue, target: SSAValue, consumer: Operat
         if _reads(following, stale):
             return
         following = following.next_op
-    if sum(operand in stale for operand in consumer.operands):
+    # `last` says the copy is the end of the matter: what else the consumer
+    # reads has been dealt with before the branch.
+    if not last and any(operand in stale for operand in consumer.operands):
         return
     groups.join(source, target)
     position = made.results.index(source)
@@ -107,15 +170,18 @@ def merge(region: Region) -> None:
             continue
         before, after = op.before_region.blocks.first, op.after_region.blocks.first
         assert before is not None and after is not None
-        for carried, result, back in zip(before.args, op.results, after.args, strict=True):
-            groups.join(result, carried)
+        shape = loop_shape(op)
+        alias = shape.alias if shape is not None else {}
+        for index, (carried, back) in enumerate(zip(before.args, after.args, strict=True)):
+            groups.join(op.results[index], before.args[alias.get(index, index)])
             groups.join(back, carried)
     for op in loops:
         found = identity_loop(op)
         if found is not None:
             before, condition = found
+            shaped = loop_shape(op) is not None
             for carried, handed in zip(before.args, condition.operands[1:], strict=True):
-                absorb(groups, handed, carried, condition)
+                absorb(groups, handed, carried, condition, last=shaped)
     for op in region.walk():
         if isinstance(op, Branching):
             for inner in op.regions:

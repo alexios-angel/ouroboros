@@ -13,6 +13,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import (
     COMPUTE,
+    BoolOp,
     Compute,
     ConstOp,
     LoadOp,
@@ -326,6 +327,8 @@ def less_and_not_equal(op: Compute, b: Builder) -> SSAValue | None:
 def _key(op: Operation) -> tuple[object, ...] | None:
     if isinstance(op, ConstOp):
         return ("const", op.value)
+    if isinstance(op, BoolOp):
+        return ("bool", id(op.input))
     if isinstance(op, Compute):
         inputs = [id(value) for value in op.inputs]
         if opcode_of(op) in COMMUTATIVE:

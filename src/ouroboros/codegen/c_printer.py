@@ -39,7 +39,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.merge import identity_loop
+from ouroboros.passes.merge import LoopShape, identity_loop, loop_shape
 from ouroboros.sleigh.types import OPCODES
 
 INDENT = "    "
@@ -238,6 +238,17 @@ class _Emitter:
         known = constant(value)
         if known is not None:
             return number(known, bits_of(value), signed=True)
+        owner = value.owner
+        if (
+            value in self.inline
+            and isinstance(owner, Compute)
+            and OPCODES[opcode_of(owner) or 0] == "SUBPIECE"
+            and constant(owner.inputs[1]) == 0
+        ):
+            # A cut followed by a signed reading is one cast.
+            value = owner.inputs[0]
+            text = f"({c_type(bits_of(owner.result), signed=True)}){self.wrap(value, UNARY)}"
+            return f"({text})" if level < UNARY else text
         text = f"({c_type(bits_of(value), signed=True)}){self.wrap(value, UNARY)}"
         return f"({text})" if level < UNARY else text
 
@@ -551,6 +562,10 @@ class _Emitter:
             return
         _, closing = found
         carried = list(before.args)
+        shape = loop_shape(op)
+        if shape is not None:
+            self.tested_loop(op, shape, before, closing)
+            return
         for result, variable in zip(op.results, carried, strict=True):
             self.names[result] = self.variable(variable)
         self.copies(list(zip(carried, op.arguments, strict=True)))
@@ -569,6 +584,60 @@ class _Emitter:
         self.copies(handed)
         self.depth -= 1
         self.line(f"}} while ({text});")
+
+    def tested_loop(
+        self, op: scf.WhileOp, shape: LoopShape, before: Block, closing: scf.ConditionOp
+    ) -> None:
+        """Print a loop that tests before it works as `while`."""
+        carried = list(before.args)
+        handed = closing.operands[1:]
+        for index, result in enumerate(op.results):
+            self.names[result] = self.variable(carried[shape.alias.get(index, index)])
+        self.copies(
+            [
+                (c, v)
+                for i, (c, v) in enumerate(zip(carried, op.arguments, strict=True))
+                if i not in shape.alias
+            ]
+        )
+        branch = shape.branch
+        outer, self.lines = self.lines, []
+        self.depth += 1
+        for inner in before.ops:
+            if inner is branch:
+                break
+            self.statement(inner)
+        self.copies([(carried[i], handed[i]) for i in shape.early])
+        self.depth -= 1
+        head, self.lines = self.lines, outer
+        # What the branch hands on and is not already the carried place itself.
+        later = [(c, v) for c, v in zip(carried, handed, strict=True) if v.owner is branch]
+        leaving = self.nested(shape.leaving, branch.results)
+        going = self.nested(shape.going, branch.results)
+        self.depth += 1
+        outer, self.lines = self.lines, []
+        self.copies(later)
+        tail, self.lines = self.lines, outer
+        self.depth -= 1
+        stays = shape.going is branch.true_region
+        if not head and not leaving and not tail:
+            self.line(f"while ({self.condition(branch.cond, not stays)[0]}) {{")
+            self.lines += going
+        else:
+            self.line("while (1) {")
+            self.lines += head
+            self.depth += 1
+            if leaving or tail:
+                self.line(f"if ({self.condition(branch.cond, stays)[0]}) {{")
+                self.lines += [INDENT + text for text in [*leaving, *tail]]
+                self.line(INDENT + "break;")
+                self.line("}")
+            else:
+                self.line(f"if ({self.condition(branch.cond, stays)[0]}) break;")
+            self.depth -= 1
+            self.lines += going
+            self.lines += tail
+        self.line("}")
 
     # Unstructured control flow
 
