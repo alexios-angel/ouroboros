@@ -18,7 +18,6 @@ MANIFEST
 venv/
 env/
 ENV/
-.python-version
 
 # Tool caches
 .pytest_cache/

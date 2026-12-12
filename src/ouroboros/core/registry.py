@@ -1,0 +1,104 @@
+"""Finds plugins and hands them out by kind and name.
+
+Plugins arrive two ways: a `@register_*` decorator on the class, or an entry
+point in another package's `pyproject.toml` under `ouroboros.<kind>`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from importlib import import_module
+from importlib.metadata import entry_points
+from typing import Any
+
+from ouroboros.core.interfaces import (
+    AnalyzerPass,
+    BinaryLoader,
+    CodeEmitter,
+    DecompilerPass,
+    PcodeInjector,
+    TargetABI,
+)
+
+KINDS: dict[str, type] = {
+    "loaders": BinaryLoader,
+    "abis": TargetABI,
+    "injectors": PcodeInjector,
+    "analyzers": AnalyzerPass,
+    "passes": DecompilerPass,
+    "emitters": CodeEmitter,
+}
+
+# Modules of this package that register plugins when imported. They are named
+# as text so that this module never imports a higher layer itself.
+BUILTIN_MODULES: list[str] = []
+
+
+class PluginError(Exception):
+    pass
+
+
+class PluginRegistry:
+    __slots__ = ("_discovered", "_plugins")
+
+    def __init__(self) -> None:
+        self._plugins: dict[str, dict[str, Any]] = {kind: {} for kind in KINDS}
+        self._discovered = False
+
+    def register(self, kind: str, plugin_class: type) -> None:
+        protocol = KINDS[kind]
+        plugin = plugin_class()
+        if not isinstance(plugin, protocol):
+            raise PluginError(f"{plugin_class.__qualname__} does not satisfy {protocol.__name__}")
+        name = plugin.name
+        known = self._plugins[kind].get(name)
+        if known is not None and type(known) is not plugin_class:
+            raise PluginError(f"two {kind} plugins are named {name!r}")
+        self._plugins[kind][name] = plugin
+
+    def discover(self) -> None:
+        """Import the built-in plugin modules and every installed entry point."""
+        if self._discovered:
+            return
+        self._discovered = True
+        for module in BUILTIN_MODULES:
+            import_module(module)
+        for kind in KINDS:
+            for entry in entry_points(group=f"ouroboros.{kind}"):
+                loaded = entry.load()
+                if isinstance(loaded, type):
+                    self.register(kind, loaded)
+
+    def get(self, kind: str, name: str) -> Any:
+        self.discover()
+        try:
+            return self._plugins[kind][name]
+        except KeyError:
+            raise PluginError(f"no {kind} plugin named {name!r}") from None
+
+    def all(self, kind: str) -> list[Any]:
+        self.discover()
+        return list(self._plugins[kind].values())
+
+    def names(self, kind: str) -> list[str]:
+        self.discover()
+        return sorted(self._plugins[kind])
+
+
+registry = PluginRegistry()
+
+
+def _decorator(kind: str) -> Callable[[type], type]:
+    def register(plugin_class: type) -> type:
+        registry.register(kind, plugin_class)
+        return plugin_class
+
+    return register
+
+
+register_loader = _decorator("loaders")
+register_abi = _decorator("abis")
+register_injector = _decorator("injectors")
+register_analyzer = _decorator("analyzers")
+register_pass = _decorator("passes")
+register_emitter = _decorator("emitters")

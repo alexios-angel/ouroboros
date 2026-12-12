@@ -1,0 +1,73 @@
+"""The contracts every plugin kind implements.
+
+A plugin is a class with a constructor that takes no arguments. The registry
+makes one instance and checks it against the Protocol of its kind.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from ouroboros.core.io import BinaryBuffer
+
+
+@runtime_checkable
+class BinaryLoader(Protocol):
+    """Reads one executable format into a program database."""
+
+    name: str
+
+    def sniff(self, buf: BinaryBuffer) -> int:
+        """How sure this loader is that it can read `buf`: 0 is no, 100 is certain."""
+        ...
+
+    def load(self, buf: BinaryBuffer, program: object) -> None: ...
+
+
+@runtime_checkable
+class TargetABI(Protocol):
+    """Calling conventions and system interfaces of one target platform."""
+
+    name: str
+
+    def matches(self, processor: str, os_name: str) -> bool: ...
+
+
+@runtime_checkable
+class PcodeInjector(Protocol):
+    """Supplies p-code for a CALLOTHER intrinsic or a call fixup."""
+
+    name: str
+
+    def inject(self, context: object) -> Iterator[object]: ...
+
+
+@runtime_checkable
+class AnalyzerPass(Protocol):
+    """One step of automatic analysis over a program database."""
+
+    name: str
+    priority: int
+
+    def run(self, program: object) -> None: ...
+
+
+@runtime_checkable
+class DecompilerPass(Protocol):
+    """Rewrites the IR of one function in place."""
+
+    name: str
+
+    def apply(self, module: object, context: object) -> None: ...
+
+
+@runtime_checkable
+class CodeEmitter(Protocol):
+    """Prints the IR of one function as text."""
+
+    name: str
+
+    def emit(self, module: object, context: object) -> str: ...
