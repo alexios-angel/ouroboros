@@ -1,0 +1,235 @@
+"""Loads ELF executables and shared objects, 32 and 64 bit, either byte order."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ouroboros.core.io import BinaryBuffer
+from ouroboros.core.registry import register_loader
+from ouroboros.db.program import ProgramDB
+from ouroboros.loaders.common import LoaderError
+
+MAGIC = b"\x7fELF"
+ET_DYN = 3
+# Where a position independent file is placed, the address Ghidra also picks.
+PIE_BASE = 0x100000
+
+SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_REL, SHT_DYNSYM = 2, 4, 8, 9, 11
+SHT_INIT_ARRAY, SHT_FINI_ARRAY, SHT_PREINIT_ARRAY = 14, 15, 16
+SHF_WRITE, SHF_ALLOC, SHF_EXEC = 1, 2, 4
+STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE = 1, 2, 3, 4
+SYMBOL_KINDS = {STT_OBJECT: "object", STT_FUNC: "function"}
+
+# (machine, 64 bit, big endian) to the language that reads it.
+LANGUAGES = {
+    (62, True, False): "x86:LE:64:default",
+    (3, False, False): "x86:LE:32:default",
+    (183, True, False): "AARCH64:LE:64:v8A",
+    (183, True, True): "AARCH64:BE:64:v8A",
+}
+
+# What each relocation type does to the pointer it names, per machine:
+# "abs" stores the symbol's address plus the addend, "slot" the symbol's
+# address alone, "relative" the load base plus the addend, and "copy" places
+# the symbol's own data there.
+RELOCATIONS = {
+    62: {1: "abs", 5: "copy", 6: "slot", 7: "slot", 8: "relative", 37: "relative"},
+    3: {1: "abs", 5: "copy", 6: "slot", 7: "slot", 8: "relative", 42: "relative"},
+    183: {257: "abs", 1024: "copy", 1025: "slot", 1026: "slot", 1027: "relative", 1032: "relative"},
+}
+
+
+@dataclass(slots=True, frozen=True)
+class Section:
+    name: str
+    type: int
+    flags: int
+    address: int
+    offset: int
+    size: int
+    link: int
+    entsize: int
+
+
+@dataclass(slots=True, frozen=True)
+class ElfSymbol:
+    name: str
+    value: int
+    size: int
+    type: int
+    section: int
+
+
+class Elf:
+    """The headers of one ELF file."""
+
+    __slots__ = ("big", "buf", "end", "entry", "machine", "sections", "type", "wide", "word")
+
+    def __init__(self, buf: BinaryBuffer) -> None:
+        self.buf = buf
+        ident = buf.read(0, 16)
+        if ident[:4] != MAGIC or ident[4] not in (1, 2) or ident[5] not in (1, 2):
+            raise LoaderError("not an ELF file")
+        self.wide = ident[4] == 2
+        self.big = ident[5] == 2
+        self.end = ">" if self.big else "<"
+        self.word = 8 if self.wide else 4
+        if self.wide:
+            fields = buf.unpack_from(f"{self.end}HHIQQQIHHHHHH", 16)
+        else:
+            fields = buf.unpack_from(f"{self.end}HHIIIIIHHHHHH", 16)
+        self.type, self.machine, _, self.entry, _, shoff, _, _, _, _, shentsize, shnum, shstrndx = (
+            fields
+        )
+        raw = [self._section(shoff + index * shentsize) for index in range(shnum)]
+        names = raw[shstrndx] if shstrndx < len(raw) else None
+        self.sections = [
+            Section(self.string(names, int(entry[0])) if names else "", *entry[1:]) for entry in raw
+        ]
+
+    def _section(self, at: int) -> tuple[int | str, int, int, int, int, int, int, int]:
+        if self.wide:
+            name, kind, flags, address, offset, size, link, _, _, entsize = self.buf.unpack_from(
+                f"{self.end}IIQQQQIIQQ", at
+            )
+        else:
+            name, kind, flags, address, offset, size, link, _, _, entsize = self.buf.unpack_from(
+                f"{self.end}IIIIIIIIII", at
+            )
+        return name, kind, flags, address, offset, size, link, entsize
+
+    def string(self, table: Section | tuple[int | str, ...], at: int) -> str:
+        offset = table.offset if isinstance(table, Section) else int(table[4])
+        size = table.size if isinstance(table, Section) else int(table[5])
+        if at >= size:
+            return ""
+        stop = self.buf.find(b"\0", offset + at, offset + size)
+        return self.buf.read(
+            offset + at, (stop if stop >= 0 else offset + size) - offset - at
+        ).decode("utf-8", "replace")
+
+    def symbols(self, table: Section) -> list[ElfSymbol]:
+        strings = self.sections[table.link]
+        entsize = table.entsize or (24 if self.wide else 16)
+        found = []
+        for at in range(table.offset, table.offset + table.size, entsize):
+            if self.wide:
+                name, info, _, section, value, size = self.buf.unpack_from(f"{self.end}IBBHQQ", at)
+            else:
+                name, value, size, info, _, section = self.buf.unpack_from(f"{self.end}IIIBBH", at)
+            found.append(ElfSymbol(self.string(strings, name), value, size, info & 0xF, section))
+        return found
+
+    def relocations(self, table: Section) -> list[tuple[int, int, int, int | None]]:
+        """(offset, type, symbol index, addend); the addend is None when memory holds it."""
+        explicit = table.type == SHT_RELA
+        entsize = table.entsize or (self.word * (3 if explicit else 2))
+        found = []
+        for at in range(table.offset, table.offset + table.size, entsize):
+            if self.wide:
+                offset, info = self.buf.unpack_from(f"{self.end}QQ", at)
+                kind, symbol = info & 0xFFFFFFFF, info >> 32
+                addend = self.buf.unpack_from(f"{self.end}q", at + 16)[0] if explicit else None
+            else:
+                offset, info = self.buf.unpack_from(f"{self.end}II", at)
+                kind, symbol = info & 0xFF, info >> 8
+                addend = self.buf.unpack_from(f"{self.end}i", at + 8)[0] if explicit else None
+            found.append((offset, kind, symbol, addend))
+        return found
+
+
+@register_loader
+class ElfLoader:
+    name = "elf"
+
+    def sniff(self, buf: BinaryBuffer) -> int:
+        return 100 if buf.read(0, 4) == MAGIC else 0
+
+    def load(self, buf: BinaryBuffer, program: ProgramDB) -> None:
+        elf = Elf(buf)
+        language = LANGUAGES.get((elf.machine, elf.wide, elf.big))
+        if language is None:
+            raise LoaderError(f"ELF machine {elf.machine} is not supported")
+        # ponytail: sections only. A file stripped of its section headers needs
+        # the program headers and the dynamic segment read instead.
+        allocated = [s for s in elf.sections if s.flags & SHF_ALLOC and s.size]
+        if not allocated:
+            raise LoaderError("the ELF file has no section headers")
+        lowest = min(section.address for section in allocated)
+        base = PIE_BASE if elf.type == ET_DYN and lowest < PIE_BASE else 0
+        program.set_meta("format", "elf")
+        program.set_meta("language", language)
+        program.set_meta("compiler", "gcc")
+        program.set_meta("os", "linux")
+        program.set_meta("base", base)
+        program.set_meta("bigendian", elf.big)
+        program.set_meta("pointer_size", elf.word)
+        for section in allocated:
+            program.add_segment(
+                section.name,
+                base + section.address,
+                section.size,
+                section.offset,
+                0 if section.type == SHT_NOBITS else section.size,
+                writable=bool(section.flags & SHF_WRITE),
+                executable=bool(section.flags & SHF_EXEC),
+            )
+        if elf.entry:
+            program.set_meta("entry", base + elf.entry)
+            program.add_entry(base + elf.entry, "entry")
+
+        tables: dict[int, list[ElfSymbol]] = {}
+        for index, section in enumerate(elf.sections):
+            if section.type in (SHT_SYMTAB, SHT_DYNSYM):
+                tables[index] = elf.symbols(section)
+                for symbol in tables[index]:
+                    if not symbol.name or not symbol.section or symbol.section >= 0xFF00:
+                        continue
+                    if symbol.type in (STT_SECTION, STT_FILE):
+                        continue
+                    kind = SYMBOL_KINDS.get(symbol.type, "label")
+                    program.add_symbol(base + symbol.value, symbol.name, kind, symbol.size)
+                    if kind == "function":
+                        program.add_entry(base + symbol.value, symbol.name)
+
+        order = "big" if elf.big else "little"
+        actions = RELOCATIONS.get(elf.machine, {})
+        for section in elf.sections:
+            if section.type not in (SHT_RELA, SHT_REL):
+                continue
+            symbols = tables.get(section.link, [])
+            for offset, kind, index, explicit in elf.relocations(section):
+                action = actions.get(kind)
+                if action is None:
+                    continue
+                slot = base + offset
+                addend = explicit
+                if addend is None:
+                    addend = program.read_int(slot, elf.word, bigendian=elf.big) or 0
+                symbol = symbols[index] if index < len(symbols) else None
+                if action == "relative":
+                    value = base + addend
+                elif symbol is None:
+                    continue
+                elif action == "copy":
+                    program.add_symbol(slot, symbol.name, "object", symbol.size)
+                    continue
+                elif not symbol.section:
+                    program.add_import(slot, symbol.name)
+                    continue
+                else:
+                    value = base + symbol.value + (addend if action == "abs" else 0)
+                mask = (1 << (8 * elf.word)) - 1
+                program.add_patch(slot, (value & mask).to_bytes(elf.word, order))
+
+        arrays = {SHT_INIT_ARRAY: "init", SHT_FINI_ARRAY: "fini", SHT_PREINIT_ARRAY: "preinit"}
+        for section in elf.sections:
+            label = arrays.get(section.type)
+            if label is None or not section.flags & SHF_ALLOC:
+                continue
+            for index in range(section.size // elf.word):
+                pointer = program.read_int(
+                    base + section.address + index * elf.word, elf.word, bigendian=elf.big
+                )
+                if pointer and program.segment_at(pointer) is not None:
+                    program.add_entry(pointer, f"_{label}_{index}")

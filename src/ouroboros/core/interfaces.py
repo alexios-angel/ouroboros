@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from ouroboros.core.io import BinaryBuffer
+    from ouroboros.db.program import ProgramDB
 
 
 @runtime_checkable
@@ -24,7 +25,9 @@ class BinaryLoader(Protocol):
         """How sure this loader is that it can read `buf`: 0 is no, 100 is certain."""
         ...
 
-    def load(self, buf: BinaryBuffer, program: object) -> None: ...
+    def load(self, buf: BinaryBuffer, program: ProgramDB) -> None:
+        """Fill `program` with the file's segments, symbols, imports and entry points."""
+        ...
 
 
 @runtime_checkable

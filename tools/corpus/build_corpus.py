@@ -2,29 +2,69 @@
 """Compile the corpus programs in tests/corpus/src into the committed test binaries.
 
 The binaries are committed, so this only runs when a source file changes.
-Record the compiler version it prints in the commit message.
+Record the compiler versions it prints in the commit message.
+
+The x86-64 ELF files come from the system gcc, the PE files from mingw-w64,
+and the Mach-O and AArch64 files from zig, which carries its own headers and
+libraries for those systems.
 """
 
 from __future__ import annotations
 
 import argparse
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "tests" / "corpus" / "src"
+ZIG = ["uv", "run", "-q", "--no-project", "--with", "ziglang==0.17.1", "python", "-m", "ziglang"]
 
-# One row per target: folder, compiler command, and the build variants.
-TARGETS = {
+# Per target: the compiler command and the flags of each build variant.
+TARGETS: dict[str, tuple[list[str], dict[str, list[str]]]] = {
     "elf-x86_64": (["gcc"], {"O0": ["-O0"], "O2": ["-O2"]}),
+    "pe-x86_64": (["x86_64-w64-mingw32-gcc"], {"O1.exe": ["-O1", "-Wl,--strip-debug"]}),
+    "macho-x86_64": ([*ZIG, "cc", "-target", "x86_64-macos"], {"O1": ["-O1"]}),
+    "macho-arm64": ([*ZIG, "cc", "-target", "aarch64-macos"], {"O1": ["-O1"]}),
+    # Left unstripped: zig's linker drops the symbol table along with debug data.
+    "elf-aarch64": ([*ZIG, "cc", "-target", "aarch64-linux-gnu"], {"O1": ["-O1"]}),
 }
+
+
+def run(*command: str) -> None:
+    subprocess.run(command, check=True)
+
+
+def build_raw() -> None:
+    """The code of one freestanding function, with no file format around it."""
+    out = ROOT / "tests" / "corpus" / "raw-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        obj = Path(scratch) / "blob.o"
+        run(
+            "gcc",
+            "-O1",
+            "-ffreestanding",
+            "-fno-asynchronous-unwind-tables",
+            "-fcf-protection=none",
+            "-c",
+            "-o",
+            str(obj),
+            str(SRC / "raw" / "blob.c"),
+        )
+        run("objcopy", "-O", "binary", "-j", ".text", str(obj), str(out / "blob.bin"))
+    print(f"raw-x86_64: {(out / 'blob.bin').stat().st_size} bytes of code")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("targets", nargs="*", default=list(TARGETS), choices=list(TARGETS))
+    names = [*TARGETS, "raw-x86_64"]
+    parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
+        if target == "raw-x86_64":
+            build_raw()
+            continue
         compiler, variants = TARGETS[target]
         out = ROOT / "tests" / "corpus" / target
         out.mkdir(parents=True, exist_ok=True)
@@ -33,14 +73,13 @@ def main() -> int:
         for source in sorted(SRC.glob("*.c")):
             for name, flags in variants.items():
                 binary = out / f"{source.stem}.{name}"
-                subprocess.run([*compiler, *flags, "-o", str(binary), str(source)], check=True)
+                run(*compiler, *flags, "-o", str(binary), str(source))
                 print(f"  {binary.relative_to(ROOT)}")
-        # One statically linked program, for the wide range of instructions libc holds.
-        static = out / "basic.static"
-        subprocess.run(
-            [*compiler, "-O2", "-static", "-o", str(static), str(SRC / "basic.c")], check=True
-        )
-        print(f"  {static.relative_to(ROOT)}")
+        if target == "elf-x86_64":
+            # One statically linked program, for the range of instructions libc holds.
+            static = out / "basic.static"
+            run(*compiler, "-O2", "-static", "-o", str(static), str(SRC / "basic.c"))
+            print(f"  {static.relative_to(ROOT)}")
     return 0
 
 

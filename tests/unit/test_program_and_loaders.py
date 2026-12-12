@@ -1,0 +1,136 @@
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from ouroboros.core.events import FUNCTION_CREATED
+from ouroboros.db.program import ProgramDB
+from ouroboros.db.schema import VERSION, SchemaError
+from ouroboros.loaders.common import LoaderError, load_binary
+
+CORPUS = Path(__file__).resolve().parents[1] / "corpus"
+
+
+def test_program_file_is_versioned_and_reopens(tmp_path: Path) -> None:
+    path = tmp_path / "p.ouro"
+    with ProgramDB(path) as program:
+        program.add_symbol(0x10, "a", "label")
+        assert program.execute("PRAGMA page_size").fetchone() == (1024,)
+        assert program.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    with ProgramDB(path) as program:
+        assert program.execute("PRAGMA user_version").fetchone() == (VERSION,)
+        assert [symbol.name for symbol in program.symbols_at(0x10)] == ["a"]
+    db = sqlite3.connect(path)
+    db.execute(f"PRAGMA user_version = {VERSION + 1}")
+    db.close()
+    with pytest.raises(SchemaError):
+        ProgramDB(path)
+
+
+def test_memory_reads_file_bytes_zero_fill_and_patches(tmp_path: Path) -> None:
+    binary = tmp_path / "blob"
+    binary.write_bytes(bytes(range(64)))
+    with ProgramDB(tmp_path / "p.ouro", binary) as program:
+        program.add_segment("data", 0x1000, 32, 16, 8)
+        assert program.read(0x1000, 12) == bytes(range(16, 24)) + bytes(4)
+        assert program.read(0x101C, 99) == bytes(4), "a read stops at the end of the segment"
+        assert program.read(0x2000, 4) == b""
+        program.add_patch(0x1002, b"\xaa\xbb\xcc\xdd")
+        assert program.read(0x1000, 8) == bytes([16, 17, 0xAA, 0xBB, 0xCC, 0xDD, 22, 23])
+        assert program.read(0x1004, 4) == bytes([0xCC, 0xDD, 22, 23]), "a patch that starts earlier"
+        assert program.read_int(0x1002, 4) == 0xDDCCBBAA
+
+
+def test_functions_publish_events_and_take_symbol_names(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        seen: list[tuple[int, str]] = []
+        program.events.subscribe(FUNCTION_CREATED, lambda entry, name: seen.append((entry, name)))
+        program.add_symbol(0x40, "main", "function")
+        assert program.add_function(0x40) and not program.add_function(0x40)
+        assert program.add_function(0x80)
+        assert seen == [(0x40, "main"), (0x80, "FUN_00000080")]
+        program.set_function(0x80, noreturn=True)
+        function = program.function_at(0x80)
+        assert function is not None and function.noreturn
+        program.add_xref(0x44, 0x80, "call")
+        assert [x.source for x in program.xrefs_to(0x80)] == [0x44]
+        program.store_output(0x40, "c", "int main(void) {}\n")
+        assert program.output(0x40, "c") == "int main(void) {}\n"
+
+
+def load(tmp_path: Path, name: str, **options: str | int) -> ProgramDB:
+    return load_binary(CORPUS / name, tmp_path / "p.ouro", options=options or None)
+
+
+def test_elf_loader(tmp_path: Path) -> None:
+    with load(tmp_path, "elf-x86_64/data.O0") as program:
+        assert program.meta("loader") == "elf"
+        assert program.meta("language") == "x86:LE:64:default"
+        assert program.meta("base") == 0x100000, "a position independent file gets a base"
+        text = next(s for s in program.segments() if s.name == ".text")
+        assert text.executable and not text.writable
+        bss = next(s for s in program.segments() if s.name == ".bss")
+        assert bss.file_size == 0 and program.read(bss.start, 4) == bytes(4)
+        assert {name for _, name, _ in program.imports()} >= {"printf", "strlen"}
+        main = program.symbol_named("main")
+        assert main is not None and main.kind == "function"
+        assert (main.address, "main") in set(program.entries())
+        # The first point's name is a pointer that only exists after relocation.
+        points = program.symbol_named("points")
+        assert points is not None
+        pointer = program.read_int(points.address + 8, 8)
+        assert pointer is not None and program.read(pointer, 2) == b"a\0"
+
+
+def test_pe_loader(tmp_path: Path) -> None:
+    with load(tmp_path, "pe-x86_64/data.O1.exe") as program:
+        assert (program.meta("loader"), program.meta("os")) == ("pe", "windows")
+        assert program.meta("compiler") == "windows"
+        assert program.meta("base") == 0x140000000
+        imports = {name: library for _, name, library in program.imports()}
+        assert imports["Sleep"].lower() == "kernel32.dll"
+        assert "strlen" in imports
+        main = program.symbol_named("main")
+        assert main is not None and program.segment_at(main.address).name == ".text"  # type: ignore[union-attr]
+        unnamed = [address for address, name in program.entries() if not name]
+        assert len(unnamed) > 10, "the exception table lists function starts"
+
+
+@pytest.mark.parametrize(
+    ("name", "language"),
+    [("macho-x86_64/data.O1", "x86:LE:64:default"), ("macho-arm64/data.O1", "AARCH64:LE:64:v8A")],
+)
+def test_macho_loader(tmp_path: Path, name: str, language: str) -> None:
+    with load(tmp_path, name) as program:
+        assert (program.meta("loader"), program.meta("language")) == ("macho", language)
+        assert {name for _, name, _ in program.imports()} >= {"printf", "strlen"}
+        entry = program.meta("entry")
+        assert program.segment_at(entry).name == "__TEXT.__text"  # type: ignore[union-attr]
+        stub = program.symbol_named("printf")
+        assert stub is not None and program.segment_at(stub.address).name == "__TEXT.__stubs"  # type: ignore[union-attr]
+        assert program.symbol_named("add") is not None, "the leading underscore is dropped"
+
+
+def test_aarch64_elf_loader(tmp_path: Path) -> None:
+    with load(tmp_path, "elf-aarch64/data.O1") as program:
+        assert program.meta("language") == "AARCH64:LE:64:v8A"
+        assert program.symbol_named("main") is not None
+
+
+def test_raw_loader_needs_a_language(tmp_path: Path) -> None:
+    with pytest.raises(LoaderError, match="language option"):
+        load_binary(CORPUS / "raw-x86_64/blob.bin", tmp_path / "p.ouro", loader="raw")
+    assert not (tmp_path / "p.ouro").exists(), "a failed load leaves no project file"
+    with load(
+        tmp_path, "raw-x86_64/blob.bin", language="x86:LE:64:default", base=0x4000
+    ) as program:
+        assert program.meta("loader") == "raw", "nothing else recognises the file"
+        (segment,) = program.segments()
+        assert (segment.start, segment.executable) == (0x4000, True)
+        assert list(program.entries()) == [(0x4000, "entry")]
+
+
+def test_existing_project_is_not_overwritten(tmp_path: Path) -> None:
+    load(tmp_path, "elf-x86_64/data.O0").close()
+    with pytest.raises(FileExistsError):
+        load(tmp_path, "elf-x86_64/data.O0")

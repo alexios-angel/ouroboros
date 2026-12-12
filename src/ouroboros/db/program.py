@@ -1,0 +1,393 @@
+"""One analysed program, kept on disk in a `.ouro` SQLite file.
+
+Nothing but the row being worked on is held in memory. Queries that can
+return many rows are generators that fetch a hundred at a time.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import zlib
+from bisect import bisect_right
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
+
+from ouroboros.core.events import FUNCTION_CREATED, SYMBOL_RENAMED, EventBus
+from ouroboros.core.io import BinaryBuffer
+from ouroboros.db.schema import migrate
+
+FETCH = 100
+
+
+@dataclass(slots=True, frozen=True)
+class Segment:
+    id: int
+    name: str
+    start: int
+    size: int
+    file_offset: int
+    file_size: int
+    readable: bool
+    writable: bool
+    executable: bool
+
+    @property
+    def stop(self) -> int:
+        return self.start + self.size
+
+
+@dataclass(slots=True, frozen=True)
+class Symbol:
+    address: int
+    name: str
+    kind: str
+    size: int
+    source: str
+
+
+@dataclass(slots=True, frozen=True)
+class InstructionRow:
+    address: int
+    length: int
+    text: str
+    flow: str
+    fallthrough: bool
+
+
+@dataclass(slots=True, frozen=True)
+class Function:
+    entry: int
+    name: str
+    noreturn: bool
+    thunk: str | None
+    convention: str | None
+    signature: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class Xref:
+    source: int
+    target: int
+    kind: str
+
+
+class ProgramDB:
+    """A `.ouro` file and the binary it describes."""
+
+    def __init__(self, path: Path | str, binary: Path | str | None = None) -> None:
+        self.path = Path(path)
+        self.events = EventBus()
+        self._db = sqlite3.connect(self.path)
+        try:
+            if self._db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                self._db.execute("PRAGMA page_size = 1024")
+            self._db.execute("PRAGMA journal_mode = WAL")
+            self._db.execute("PRAGMA synchronous = NORMAL")
+            migrate(self._db)
+            if binary is not None:
+                self.set_meta("binary", str(Path(binary).resolve()))
+            self._buffer: BinaryBuffer | None = None
+            self._segments: list[Segment] | None = None
+            self._patched: bool | None = None
+        except BaseException:
+            self._db.close()
+            raise
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._buffer is not None:
+            self._buffer.close()
+            self._buffer = None
+        self._db.commit()
+        self._db.close()
+
+    def commit(self) -> None:
+        self._db.commit()
+
+    def execute(self, sql: str, parameters: tuple[Any, ...] = ()) -> sqlite3.Cursor:
+        """Run any statement. Analyzers use this for queries of their own."""
+        return self._db.execute(sql, parameters)
+
+    def _rows(self, sql: str, parameters: tuple[Any, ...] = ()) -> Iterator[tuple[Any, ...]]:
+        cursor = self._db.execute(sql, parameters)
+        while rows := cursor.fetchmany(FETCH):
+            yield from rows
+
+    # Facts about the whole program
+
+    def meta(self, key: str, default: Any = None) -> Any:
+        row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return default if row is None else row[0]
+
+    def set_meta(self, key: str, value: Any) -> None:
+        self._db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+
+    @property
+    def buffer(self) -> BinaryBuffer:
+        """The binary itself, opened on first use."""
+        if self._buffer is None:
+            self._buffer = BinaryBuffer(self.meta("binary")).__enter__()
+        return self._buffer
+
+    # Memory
+
+    def add_segment(
+        self,
+        name: str,
+        start: int,
+        size: int,
+        file_offset: int,
+        file_size: int,
+        *,
+        readable: bool = True,
+        writable: bool = False,
+        executable: bool = False,
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO segments (name, start, size, file_offset, file_size, readable,"
+            " writable, executable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, start, size, file_offset, min(file_size, size), readable, writable, executable),
+        )
+        self._segments = None
+
+    def segments(self) -> list[Segment]:
+        """Every segment, lowest address first. Programs have few, so they are kept."""
+        if self._segments is None:
+            rows = self._db.execute("SELECT * FROM segments ORDER BY start")
+            self._segments = [Segment(*row[:6], *map(bool, row[6:])) for row in rows]
+        return self._segments
+
+    def segment_at(self, address: int) -> Segment | None:
+        segments = self.segments()
+        at = bisect_right(segments, address, key=lambda segment: segment.start)
+        if at and address < segments[at - 1].stop:
+            return segments[at - 1]
+        return None
+
+    def add_patch(self, address: int, data: bytes) -> None:
+        self._db.execute("INSERT OR REPLACE INTO patches VALUES (?, ?)", (address, data))
+        self._patched = True
+
+    def read(self, address: int, size: int) -> bytes:
+        """Up to `size` bytes of memory at `address`; shorter at the end of a segment."""
+        segment = self.segment_at(address)
+        if segment is None:
+            return b""
+        size = min(size, segment.stop - address)
+        within = address - segment.start
+        data = b""
+        if within < segment.file_size:
+            data = self.buffer.read(
+                segment.file_offset + within, min(size, segment.file_size - within)
+            )
+        data += bytes(size - len(data))
+        if self._patched is None:
+            self._patched = self._db.execute("SELECT 1 FROM patches LIMIT 1").fetchone() is not None
+        if self._patched:
+            # No patch is longer than a pointer, so look that far back.
+            patches = self._db.execute(
+                "SELECT address, data FROM patches WHERE address > ? AND address < ?",
+                (address - 16, address + size),
+            ).fetchall()
+            if patches:
+                image = bytearray(data)
+                for at, patch in patches:
+                    start = at - address
+                    piece = patch[max(0, -start) : size - start]
+                    image[max(0, start) : max(0, start) + len(piece)] = piece
+                data = bytes(image)
+        return data
+
+    def read_int(self, address: int, size: int, *, bigendian: bool = False) -> int | None:
+        data = self.read(address, size)
+        if len(data) < size:
+            return None
+        return int.from_bytes(data, "big" if bigendian else "little")
+
+    # Symbols, imports and entry points
+
+    def add_symbol(
+        self, address: int, name: str, kind: str, size: int = 0, source: str = "loader"
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO symbols (address, name, kind, size, source) VALUES (?, ?, ?, ?, ?)",
+            (address, name, kind, size, source),
+        )
+
+    def symbols_at(self, address: int) -> list[Symbol]:
+        rows = self._db.execute(
+            "SELECT address, name, kind, size, source FROM symbols WHERE address = ? ORDER BY id",
+            (address,),
+        )
+        return [Symbol(*row) for row in rows]
+
+    def symbol_named(self, name: str) -> Symbol | None:
+        row = self._db.execute(
+            "SELECT address, name, kind, size, source FROM symbols WHERE name = ? ORDER BY id",
+            (name,),
+        ).fetchone()
+        return None if row is None else Symbol(*row)
+
+    def symbols(self, kind: str | None = None) -> Iterator[Symbol]:
+        sql = "SELECT address, name, kind, size, source FROM symbols"
+        if kind is None:
+            rows = self._rows(f"{sql} ORDER BY address, id")
+        else:
+            rows = self._rows(f"{sql} WHERE kind = ? ORDER BY address, id", (kind,))
+        for row in rows:
+            yield Symbol(*row)
+
+    def name_at(self, address: int) -> str | None:
+        """The best name for `address`: a function's, else the first symbol's."""
+        row = self._db.execute("SELECT name FROM functions WHERE entry = ?", (address,)).fetchone()
+        if row is None:
+            row = self._db.execute(
+                "SELECT name FROM symbols WHERE address = ? ORDER BY id LIMIT 1", (address,)
+            ).fetchone()
+        return None if row is None else row[0]
+
+    def add_import(self, slot: int, name: str, library: str = "") -> None:
+        self._db.execute("INSERT OR REPLACE INTO imports VALUES (?, ?, ?)", (slot, name, library))
+
+    def import_at(self, slot: int) -> str | None:
+        row = self._db.execute("SELECT name FROM imports WHERE slot = ?", (slot,)).fetchone()
+        return None if row is None else row[0]
+
+    def imports(self) -> Iterator[tuple[int, str, str]]:
+        yield from self._rows("SELECT slot, name, library FROM imports ORDER BY slot")  # type: ignore[misc]
+
+    def add_entry(self, address: int, name: str) -> None:
+        self._db.execute("INSERT OR IGNORE INTO entries VALUES (?, ?)", (address, name))
+
+    def entries(self) -> Iterator[tuple[int, str]]:
+        yield from self._rows("SELECT address, name FROM entries ORDER BY address")  # type: ignore[misc]
+
+    # Code
+
+    def add_instruction(
+        self, address: int, length: int, text: str, flow: str, fallthrough: bool
+    ) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO instructions VALUES (?, ?, ?, ?, ?)",
+            (address, length, text, flow, fallthrough),
+        )
+
+    def instruction_at(self, address: int) -> InstructionRow | None:
+        row = self._db.execute(
+            "SELECT * FROM instructions WHERE address = ?", (address,)
+        ).fetchone()
+        return None if row is None else InstructionRow(*row[:4], bool(row[4]))
+
+    def instruction_containing(self, address: int) -> InstructionRow | None:
+        """The instruction whose bytes include `address`."""
+        row = self._db.execute(
+            "SELECT * FROM instructions WHERE address <= ? ORDER BY address DESC LIMIT 1",
+            (address,),
+        ).fetchone()
+        if row is None or row[0] + row[1] <= address:
+            return None
+        return InstructionRow(*row[:4], bool(row[4]))
+
+    def instructions(self, start: int = 0, stop: int | None = None) -> Iterator[InstructionRow]:
+        sql = "SELECT * FROM instructions WHERE address >= ?"
+        if stop is None:
+            rows = self._rows(f"{sql} ORDER BY address", (start,))
+        else:
+            rows = self._rows(f"{sql} AND address < ? ORDER BY address", (start, stop))
+        for row in rows:
+            yield InstructionRow(*row[:4], bool(row[4]))
+
+    def add_function(self, entry: int, name: str | None = None) -> bool:
+        """Record a function at `entry`. False when it was already known."""
+        if self._db.execute("SELECT 1 FROM functions WHERE entry = ?", (entry,)).fetchone():
+            return False
+        if name is None:
+            name = self.name_at(entry) or f"FUN_{entry:08x}"
+        self._db.execute("INSERT INTO functions (entry, name) VALUES (?, ?)", (entry, name))
+        self.events.publish(FUNCTION_CREATED, entry, name)
+        return True
+
+    def function_at(self, entry: int) -> Function | None:
+        row = self._db.execute("SELECT * FROM functions WHERE entry = ?", (entry,)).fetchone()
+        return None if row is None else Function(row[0], row[1], bool(row[2]), *row[3:])
+
+    def function_named(self, name: str) -> Function | None:
+        row = self._db.execute("SELECT * FROM functions WHERE name = ?", (name,)).fetchone()
+        return None if row is None else Function(row[0], row[1], bool(row[2]), *row[3:])
+
+    def functions(self) -> Iterator[Function]:
+        for row in self._rows("SELECT * FROM functions ORDER BY entry"):
+            yield Function(row[0], row[1], bool(row[2]), *row[3:])
+
+    def rename_function(self, entry: int, name: str) -> None:
+        self._db.execute("UPDATE functions SET name = ? WHERE entry = ?", (name, entry))
+        self.events.publish(SYMBOL_RENAMED, entry, name)
+
+    def set_function(self, entry: int, **fields: Any) -> None:
+        """Set columns of a function: noreturn, thunk, convention or signature."""
+        allowed = {"noreturn", "thunk", "convention", "signature"}
+        if not fields.keys() <= allowed:
+            raise KeyError(sorted(fields.keys() - allowed))
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        self._db.execute(
+            f"UPDATE functions SET {assignments} WHERE entry = ?", (*fields.values(), entry)
+        )
+
+    def add_xref(self, source: int, target: int, kind: str) -> None:
+        self._db.execute("INSERT OR IGNORE INTO xrefs VALUES (?, ?, ?)", (source, target, kind))
+
+    def xrefs_to(self, target: int) -> Iterator[Xref]:
+        for row in self._rows("SELECT * FROM xrefs WHERE target = ? ORDER BY source", (target,)):
+            yield Xref(*row)
+
+    def xrefs_from(self, source: int) -> Iterator[Xref]:
+        for row in self._rows("SELECT * FROM xrefs WHERE source = ? ORDER BY target", (source,)):
+            yield Xref(*row)
+
+    # Notes and results
+
+    def set_comment(self, address: int, text: str, kind: str = "eol") -> None:
+        self._db.execute("INSERT OR REPLACE INTO comments VALUES (?, ?, ?)", (address, kind, text))
+
+    def comment_at(self, address: int, kind: str = "eol") -> str | None:
+        row = self._db.execute(
+            "SELECT text FROM comments WHERE address = ? AND kind = ?", (address, kind)
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def add_string(self, address: int, length: int, value: str) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO strings VALUES (?, ?, ?)", (address, length, value)
+        )
+
+    def string_at(self, address: int) -> str | None:
+        row = self._db.execute("SELECT value FROM strings WHERE address = ?", (address,)).fetchone()
+        return None if row is None else row[0]
+
+    def strings(self) -> Iterator[tuple[int, int, str]]:
+        yield from self._rows("SELECT address, length, value FROM strings ORDER BY address")  # type: ignore[misc]
+
+    def store_output(self, function: int, emitter: str, text: str) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO decompiled VALUES (?, ?, ?)",
+            (function, emitter, zlib.compress(text.encode(), 9)),
+        )
+
+    def output(self, function: int, emitter: str) -> str | None:
+        row = self._db.execute(
+            "SELECT text FROM decompiled WHERE function = ? AND emitter = ?", (function, emitter)
+        ).fetchone()
+        return None if row is None else zlib.decompress(row[0]).decode()

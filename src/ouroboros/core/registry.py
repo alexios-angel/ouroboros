@@ -31,7 +31,12 @@ KINDS: dict[str, type] = {
 
 # Modules of this package that register plugins when imported. They are named
 # as text so that this module never imports a higher layer itself.
-BUILTIN_MODULES: list[str] = []
+BUILTIN_MODULES: list[str] = [
+    "ouroboros.loaders.elf",
+    "ouroboros.loaders.pe",
+    "ouroboros.loaders.macho",
+    "ouroboros.loaders.raw",
+]
 
 
 class PluginError(Exception):

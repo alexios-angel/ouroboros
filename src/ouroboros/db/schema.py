@@ -1,0 +1,78 @@
+"""The tables of a `.ouro` project file, and how an older file is brought up to date.
+
+The version of a file is SQLite's `user_version`. Each entry of `MIGRATIONS`
+takes a file from one version to the next, so a change to the tables is a new
+entry at the end and never an edit to an old one.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+MIGRATIONS: list[str] = [
+    # 1: the first layout.
+    """
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
+    CREATE TABLE segments (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, start INTEGER NOT NULL,
+        size INTEGER NOT NULL, file_offset INTEGER NOT NULL, file_size INTEGER NOT NULL,
+        readable INTEGER NOT NULL, writable INTEGER NOT NULL, executable INTEGER NOT NULL);
+    CREATE INDEX segments_by_start ON segments (start);
+    -- Bytes that differ from the file, such as relocated pointers.
+    CREATE TABLE patches (address INTEGER PRIMARY KEY, data BLOB NOT NULL);
+    CREATE TABLE symbols (
+        id INTEGER PRIMARY KEY, address INTEGER NOT NULL, name TEXT NOT NULL,
+        kind TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL);
+    CREATE INDEX symbols_by_address ON symbols (address);
+    CREATE INDEX symbols_by_name ON symbols (name);
+    -- A pointer slot that the system loader fills with the address of `name`.
+    CREATE TABLE imports (
+        slot INTEGER PRIMARY KEY, name TEXT NOT NULL, library TEXT NOT NULL DEFAULT '');
+    CREATE TABLE entries (address INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE instructions (
+        address INTEGER PRIMARY KEY, length INTEGER NOT NULL, text TEXT NOT NULL,
+        flow TEXT NOT NULL, fallthrough INTEGER NOT NULL);
+    CREATE TABLE blocks (
+        start INTEGER PRIMARY KEY, stop INTEGER NOT NULL, function INTEGER NOT NULL);
+    CREATE INDEX blocks_by_function ON blocks (function);
+    CREATE TABLE functions (
+        entry INTEGER PRIMARY KEY, name TEXT NOT NULL, noreturn INTEGER NOT NULL DEFAULT 0,
+        thunk TEXT, convention TEXT, signature TEXT);
+    CREATE TABLE xrefs (
+        source INTEGER NOT NULL, target INTEGER NOT NULL, kind TEXT NOT NULL,
+        PRIMARY KEY (source, target, kind)) WITHOUT ROWID;
+    CREATE INDEX xrefs_by_target ON xrefs (target);
+    CREATE TABLE comments (
+        address INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+        PRIMARY KEY (address, kind)) WITHOUT ROWID;
+    CREATE TABLE datatypes (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, body TEXT NOT NULL);
+    CREATE TABLE strings (
+        address INTEGER PRIMARY KEY, length INTEGER NOT NULL, value TEXT NOT NULL);
+    -- Printed output per function, compressed.
+    CREATE TABLE decompiled (
+        function INTEGER NOT NULL, emitter TEXT NOT NULL, text BLOB NOT NULL,
+        PRIMARY KEY (function, emitter)) WITHOUT ROWID;
+    -- Work the analyzers still have to do; it survives an interrupted run.
+    CREATE TABLE worklist (
+        id INTEGER PRIMARY KEY, priority INTEGER NOT NULL, analyzer TEXT NOT NULL,
+        address INTEGER NOT NULL, UNIQUE (analyzer, address));
+    CREATE INDEX worklist_order ON worklist (priority, id);
+    """,
+]
+
+VERSION = len(MIGRATIONS)
+
+
+class SchemaError(Exception):
+    pass
+
+
+def migrate(db: sqlite3.Connection) -> None:
+    """Bring `db` to the newest version. A new file starts at version zero."""
+    (version,) = db.execute("PRAGMA user_version").fetchone()
+    if version > VERSION:
+        raise SchemaError(
+            f"the project file is version {version}; this program reads up to {VERSION}"
+        )
+    for number in range(version, VERSION):
+        db.executescript(f"BEGIN;{MIGRATIONS[number]}PRAGMA user_version = {number + 1};COMMIT;")
