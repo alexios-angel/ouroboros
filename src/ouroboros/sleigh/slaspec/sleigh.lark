@@ -210,9 +210,9 @@ DELAYSLOT: "delayslot"
 EXPORT: "export"
 LOCAL: "local"
 
-IDENT: /[A-Za-z_.][A-Za-z0-9_.]*/
-INT: /0x[0-9a-fA-F]+|0b[01]+|[0-9]+/
-STRING: /"[^"]*"/
+IDENT: ("_" | "." | LETTER) ("_" | "." | LETTER | DIGIT)*
+INT: "0x" HEXDIGIT+ | "0b" ("0" | "1")+ | DIGIT+
+STRING: ESCAPED_STRING
 
 // These start with a letter or a dot, so they must be tried before a name.
 ELLIPSIS.2: "..."
@@ -271,9 +271,12 @@ COLON: ":"
 
 // In a display every character counts, a run of blanks is one space, and `#`
 // does not start a comment. Elsewhere blanks and comments are skipped.
-DSPACE.5: /[ \t\r]+/
-DCHAR.-1: /[^\n]/
-WS.-2: /[ \t\r\n]+/
-COMMENT.-2: /#[^\n]*/
-%ignore WS
+DSPACE.5: (" " | "\t" | "\r")+
+DCHAR.-1: "~" | "!" | "@" | "#" | "$" | "%" | "&" | "*" | "(" | ")" | "-" | "=" | "+" | "["
+    | "]" | "{" | "}" | "|" | ";" | ":" | "<" | ">" | "?" | "," | "/" | DIGIT
+BLANK.-2: WS
+COMMENT.-2: SH_COMMENT
+%ignore BLANK
 %ignore COMMENT
+
+%import common (LETTER, DIGIT, HEXDIGIT, ESCAPED_STRING, SH_COMMENT, WS)

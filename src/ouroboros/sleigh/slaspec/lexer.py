@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from importlib.resources.abc import Traversable
 
-from lark import Lark, Token, Transformer
+from lark import Lark, Token, Transformer, Tree
 from lark.exceptions import LarkError
 
 from ouroboros.sleigh.slaspec.errors import SleighError
@@ -36,10 +36,12 @@ _DIRECTIVES = Lark(
         | "defined" "(" NAME ")" -> defined
         | value "==" value -> equal
         | value "!=" value -> unequal
-    NAME: /[A-Za-z0-9_.]+/
-    STRING: /"[^"]*"/
-    %ignore /[ \t\r]+/
-    %ignore /#.*/
+    NAME: ("_" | "." | LETTER | DIGIT)+
+    STRING: ESCAPED_STRING
+    %import common (LETTER, DIGIT, ESCAPED_STRING, SH_COMMENT, WS_INLINE)
+    %ignore WS_INLINE
+    %ignore "\r"
+    %ignore SH_COMMENT
     """,
     parser="lalr",
 )
@@ -73,6 +75,11 @@ class _Condition(Transformer[Token, bool]):
 
     def unequal(self, items: list[Token]) -> bool:
         return self._text(items[0]) != self._text(items[1])
+
+
+def _holds(condition: object, defines: dict[str, str]) -> bool:
+    assert isinstance(condition, Tree)
+    return _Condition(defines).transform(condition)
 
 
 def _expand(line: str, defines: dict[str, str]) -> str:
@@ -113,11 +120,11 @@ def lines(folder: Traversable, name: str, defines: dict[str, str]) -> Iterator[L
             holds = (items[0] in defines) == (word == "ifdef")
             stack.append([holds, holds, live])
         elif word == "if_":
-            holds = live and _Condition(defines).transform(items[0])
+            holds = live and _holds(items[0], defines)
             stack.append([holds, holds, live])
         elif word == "elif_":
             entry = stack[-1]
-            entry[0] = entry[2] and not entry[1] and _Condition(defines).transform(items[0])
+            entry[0] = entry[2] and not entry[1] and _holds(items[0], defines)
             entry[1] = entry[1] or entry[0]
         elif word == "else_":
             stack[-1][0] = not stack[-1][1]
