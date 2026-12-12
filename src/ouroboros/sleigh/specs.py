@@ -47,12 +47,29 @@ def cache_dir() -> Path:
     return base / "ouroboros"
 
 
-def _language_folders() -> list[Traversable]:
+def _processors() -> list[Traversable]:
     return [
-        processor.joinpath("languages")
+        processor
         for processor in sorted(data_root().iterdir(), key=lambda entry: entry.name)
         if processor.is_dir() and processor.joinpath("languages").is_dir()
     ]
+
+
+def _language_folders() -> list[Traversable]:
+    return [processor.joinpath("languages") for processor in _processors()]
+
+
+def pattern_folder(language_id: str) -> Traversable:
+    """The folder of byte patterns that sits beside the language's own folder.
+
+    Inside a zip file a path cannot step up to its parent, so the processor
+    folder is found again from the top.
+    """
+    name = find_language(language_id)[1]
+    for processor in _processors():
+        if processor.joinpath("languages", name).is_file():
+            return processor.joinpath("patterns")
+    raise UnknownLanguageError(language_id)
 
 
 def all_languages() -> list[dict[str, Any]]:

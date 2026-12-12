@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from fnmatch import fnmatchcase
 
-from ouroboros.sleigh.specs import find_language
+from ouroboros.sleigh.specs import pattern_folder
 
 # The longest pattern in the shipped files is well under this many bytes.
 LONGEST = 64
@@ -117,7 +117,7 @@ def _data(node: ET.Element | None) -> list[str]:
 
 
 def _pattern_files(language_id: str, compiler: str) -> list[ET.Element]:
-    folder = find_language(language_id)[0].joinpath("..", "patterns")
+    folder = pattern_folder(language_id)
     constraints = folder.joinpath("patternconstraints.xml")
     if not constraints.is_file():
         return []
