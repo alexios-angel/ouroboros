@@ -18,7 +18,10 @@ def ouro(*arguments: str) -> int:
     packed = os.environ.get("OURO_ZIPAPP")
     if packed is None:
         return main(list(arguments))
-    return subprocess.run([sys.executable, packed, *arguments], capture_output=True).returncode
+    # -S hides installed packages, so the file must carry everything it imports.
+    return subprocess.run(
+        [sys.executable, "-S", packed, *arguments], capture_output=True
+    ).returncode
 
 
 @pytest.mark.parametrize("binary", decompile_binaries(), ids=lambda p: f"{p.parent.name}/{p.name}")
