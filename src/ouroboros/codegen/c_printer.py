@@ -77,6 +77,8 @@ STATEMENTS = (
     StoreOp, ReturnOp, BranchIndOp, scf.IfOp, scf.WhileOp, scf.IndexSwitchOp, scf.YieldOp,
     scf.ConditionOp, cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp, func.ReturnOp,
 )  # fmt: skip
+# Operations that only say how a truth value is to be read.
+TRANSPARENT = (BoolOp, arith.TruncIOp, arith.XOrIOp, IndexCastUIOp)
 LEAVES = (ConstOp, arith.ConstantOp, ub.PoisonOp, UndefOp, InputOp, high.VarOp, high.SymbolOp)
 FLOATS = frozenset(name for name in OPCODES.values() if name.startswith("FLOAT_"))
 
@@ -189,14 +191,29 @@ class _Emitter:
             )  # fmt: skip
         return False
 
+    def readings(self, value: SSAValue) -> int:
+        """How many times a value would be written out if it were written in place."""
+        count = 0
+        for use in value.uses:
+            user = use.operation
+            if isinstance(user, TRANSPARENT):
+                count += self.readings(user.results[0])
+            elif isinstance(user, scf.ConditionOp) and use.index == 0:
+                loop = user.parent_op()
+                # A loop printed as `while` tests once, in the branch.
+                count += not (isinstance(loop, scf.WhileOp) and loop_shape(loop) is not None)
+            else:
+                count += 1
+        return count
+
     def classify(self) -> None:
         """Choose, last operation first, which values are written where they are read."""
         for op in reversed(tuple(self.function.walk())):
             if self.is_statement(op) or not op.results:
                 continue
             value = op.results[0]
-            uses = len(list(value.uses))
-            if isinstance(op, LEAVES):
+            uses = self.readings(value)
+            if isinstance(op, (*LEAVES, *TRANSPARENT)):
                 self.inline.add(value)
             elif value.name_hint and value.name_hint[:1] == "m":
                 continue
@@ -610,19 +627,33 @@ class _Emitter:
         self.copies([(carried[i], handed[i]) for i in shape.early])
         self.depth -= 1
         head, self.lines = self.lines, outer
-        # What the branch hands on and is not already the carried place itself.
-        later = [(c, v) for c, v in zip(carried, handed, strict=True) if v.owner is branch]
+        # What is handed on at the end of the work, and on the way out.
+        way_out = shape.leaving.blocks.last
+        assert way_out is not None and way_out.last_op is not None
+        given = way_out.last_op.operands
+        working, parting = [], []
+        for index, (place, value) in enumerate(zip(carried, handed, strict=True)):
+            if value.owner is branch:
+                working.append((place, value))
+                out = given[branch.results.index(value)]
+                if op.results[index].uses and not is_poison(out):
+                    parting.append((place, value))
+            elif index in shape.late:
+                working.append((place, value))
         leaving = self.nested(shape.leaving, branch.results)
         going = self.nested(shape.going, branch.results)
         self.depth += 1
         outer, self.lines = self.lines, []
-        self.copies(later)
-        tail, self.lines = self.lines, outer
+        self.copies(parting)
+        tail, self.lines = self.lines, []
+        self.copies(working)
+        end, self.lines = self.lines, outer
         self.depth -= 1
         stays = shape.going is branch.true_region
         if not head and not leaving and not tail:
             self.line(f"while ({self.condition(branch.cond, not stays)[0]}) {{")
             self.lines += going
+            self.lines += end
         else:
             self.line("while (1) {")
             self.lines += head
@@ -636,7 +667,7 @@ class _Emitter:
                 self.line(f"if ({self.condition(branch.cond, stays)[0]}) break;")
             self.depth -= 1
             self.lines += going
-            self.lines += tail
+            self.lines += end
         self.line("}")
 
     # Unstructured control flow

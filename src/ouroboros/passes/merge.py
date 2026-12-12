@@ -77,6 +77,9 @@ class LoopShape:
     # Results only read after the loop that are handed a value worked out
     # before the branch.
     early: list[int]
+    # Places handed what another place held at the start of the turn, and not
+    # read after the loop: plain copies at the end of the work.
+    late: list[int]
 
 
 def loop_shape(op: scf.WhileOp) -> LoopShape | None:
@@ -96,19 +99,22 @@ def loop_shape(op: scf.WhileOp) -> LoopShape | None:
         return None
     alias: dict[int, int] = {}
     early: list[int] = []
+    late: list[int] = []
     carried: list[SSAValue] = list(before.args)
     for index, handed in enumerate(condition.operands[1:]):
         if handed.owner is branch or handed is carried[index]:
             continue
         if carried[index].uses:
-            return None
-        if handed in carried:
+            if handed not in carried or op.results[index].uses:
+                return None
+            late.append(index)
+        elif handed in carried:
             alias[index] = carried.index(handed)
         elif isinstance(handed.owner, Operation) and branch.is_ancestor(handed.owner):
             return None
         else:
             early.append(index)
-    return LoopShape(branch, going, leaving, alias, early)
+    return LoopShape(branch, going, leaving, alias, early, late)
 
 
 def _reads(op: Operation, values: set[SSAValue]) -> bool:
@@ -179,9 +185,12 @@ def merge(region: Region) -> None:
         found = identity_loop(op)
         if found is not None:
             before, condition = found
-            shaped = loop_shape(op) is not None
+            shape = loop_shape(op)
+            # With late copies still to make, what the branch hands on cannot
+            # be written to its place early.
+            last = shape is not None and not shape.late
             for carried, handed in zip(before.args, condition.operands[1:], strict=True):
-                absorb(groups, handed, carried, condition, last=shaped)
+                absorb(groups, handed, carried, condition, last=last)
     for op in region.walk():
         if isinstance(op, Branching):
             for inner in op.regions:
