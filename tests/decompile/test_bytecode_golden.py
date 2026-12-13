@@ -14,9 +14,9 @@ import pytest
 from tests.decompile.test_decompile_golden import ouro
 from tests.support import CORPUS
 
-BINARIES = ["Shapes.class", "shapes.jar", "shapes.pyc"]
+BINARIES = ["Shapes.class", "Choice.class", "shapes.jar", "shapes.pyc"]
 # The ones also printed as Java source.
-JAVA = ["Shapes.class"]
+JAVA = ["Shapes.class", "Choice.class"]
 
 
 def golden_listing(name: str) -> Path:

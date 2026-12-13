@@ -16,11 +16,17 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Block, Operation, SSAValue
+from xdsl.ir import Block, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects.bytecode import StackFlow, StackInstruction, ValueType
+from ouroboros.dialects.bytecode import (
+    JvmFlow,
+    JvmInstruction,
+    StackFlow,
+    StackInstruction,
+    ValueType,
+)
 from ouroboros.passes.context import FunctionContext, body_of
 
 OBJECT = "Ljava/lang/Object;"
@@ -32,6 +38,14 @@ ARITHMETIC = ("add", "sub", "mul", "div", "rem", "shl", "shr", "ushr", "and", "o
 SHUFFLES = ("dup", "dup_x1", "dup_x2", "dup2", "dup2_x1", "dup2_x2", "swap")
 # The value a handler block starts with: what was thrown.
 CAUGHT = "caught"
+# Made-up instructions for a value that stays on the stack from one block to
+# the next: `keep N` leaves it in place N, `kept N` finds it there.
+KEEP = "keep"
+KEPT = "kept"
+PLAIN: dict[type[StackInstruction], type[StackInstruction]] = {
+    JvmInstruction: JvmInstruction,
+    JvmFlow: JvmInstruction,
+}
 
 
 class Unvalued(Exception):
@@ -58,7 +72,7 @@ def returned(descriptor: str) -> str | None:
 
 def jvm_effect(mnemonic: str, argument: str) -> tuple[int, str | None]:
     """How many values a Java instruction takes off the stack, and the type of what it puts on."""
-    kind = KINDS.get(mnemonic[0], OBJECT)
+    kind = KINDS.get(mnemonic[:1], OBJECT)
     described = argument.rpartition(":")[2]
     match mnemonic:
         case "nop" | "goto" | "goto_w" | "iinc" | "return" | "":
@@ -126,6 +140,11 @@ type Effect = Callable[[str, str], tuple[int, str | None]]
 EFFECTS: dict[str, Effect] = {"jvm": jvm_effect}
 
 
+def _kind(value: SSAValue) -> str:
+    kind = value.type
+    return kind.descriptor.data if isinstance(kind, ValueType) else OBJECT
+
+
 def _wide(value: SSAValue) -> bool:
     """Whether a value takes two places on Java's stack: a long or a double."""
     kind = value.type
@@ -155,16 +174,26 @@ def _shuffle(mnemonic: str, stack: list[SSAValue]) -> None:
     stack[len(stack) - copied - under : len(stack) - copied - under] = stack[-copied:]
 
 
-def follow(block: Block, effect: Effect, handler: bool) -> None:
-    """Rewrite the instructions of `block` to name the values they take and give."""
+def follow(block: Block, effect: Effect, entry: list[str], handler: bool) -> list[str]:
+    """Rewrite the instructions of `block` to name the values they take and give.
+
+    `entry` is the type of each value the block finds on the stack. What it
+    leaves there for the next block is returned, and stored by `keep`
+    instructions put before the block's last one.
+    """
     stack: list[SSAValue] = []
     first = block.first_op
-    if handler and isinstance(first, StackInstruction):
-        caught = type(first)(CAUGHT, first.offset.data, gives="Ljava/lang/Throwable;")
-        Rewriter.insert_op(caught, InsertPoint.before(first))
-        stack.append(caught.outs[0])
+    assert isinstance(first, StackInstruction)
+    plain = PLAIN[type(first)]
+    found = [(f"{KEPT} {place}", kind) for place, kind in enumerate(entry)]
+    if handler:
+        found.append((CAUGHT, "Ljava/lang/Throwable;"))
+    for text, kind in found:
+        made = plain(text, first.offset.data, gives=kind)
+        Rewriter.insert_op(made, InsertPoint.before(first))
+        stack.append(made.outs[0])
     for op in list(block.ops):
-        if not isinstance(op, StackInstruction) or op.mnemonic.data == CAUGHT:
+        if not isinstance(op, StackInstruction) or op.mnemonic.data in (CAUGHT, KEPT):
             continue
         mnemonic = op.mnemonic.data.removeprefix("wide ")
         where = f"at {op.offset.data}"
@@ -182,13 +211,19 @@ def follow(block: Block, effect: Effect, handler: bool) -> None:
             )
         args = stack[len(stack) - takes :]
         del stack[len(stack) - takes :]
-        made: Operation = type(op)(op.text, op.offset.data, list(op.successors), args, gives)
+        made = type(op)(op.text, op.offset.data, list(op.successors), args, gives)
         Rewriter.replace_op(op, made, [])
         stack.extend(made.results)
-    if stack:
-        # ponytail: a value left for another block (`a ? b : c` as an argument)
-        # needs block arguments; such a function is left as a listing for now.
-        raise Unvalued("a value stays on the stack from one block to the next")
+    last = block.last_op
+    assert isinstance(last, StackFlow)
+    for place, value in enumerate(stack):
+        owner = value.owner
+        # A value the block found in this place and never moved is already there.
+        if isinstance(owner, StackInstruction) and owner.text == f"{KEPT} {place}":
+            continue
+        keep = plain(f"{KEEP} {place}", last.offset.data, args=[value])
+        Rewriter.insert_op(keep, InsertPoint.before(last))
+    return [_kind(value) for value in stack]
 
 
 def to_values(module: ModuleOp, frontend: str) -> None:
@@ -197,11 +232,22 @@ def to_values(module: ModuleOp, frontend: str) -> None:
         raise Unvalued(f"the stack of {frontend} bytecode is not followed yet")
     blocks = list(body_of(module).blocks)
     reached = {dest for block in blocks for op in block.ops for dest in op.successors}
-    for index, block in enumerate(blocks):
-        # Nothing jumps to a handler; the table that says what it guards is not read.
-        follow(block, EFFECTS[frontend], handler=index > 0 and block not in reached)
-    for block in blocks:
-        assert isinstance(block.last_op, StackFlow)
+    # Nothing jumps to a handler; the table that says what it guards is not read.
+    handlers = {block for block in blocks[1:] if block not in reached}
+    entry: dict[Block, list[str]] = {block: [] for block in (blocks[0], *handlers)}
+    work, done = list(entry), set[Block]()
+    while work:
+        block = work.pop()
+        if block in done:
+            continue
+        done.add(block)
+        left = follow(block, EFFECTS[frontend], entry[block], block in handlers)
+        last = block.last_op
+        assert last is not None
+        for dest in last.successors:
+            if len(entry.setdefault(dest, left)) != len(left):
+                raise Unvalued("two ways into a block leave stacks of different heights")
+            work.append(dest)
 
 
 @register_pass

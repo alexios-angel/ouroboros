@@ -1,0 +1,134 @@
+Choice.<init>:  ; jvm: an operand stack and numbered locals, one set a call
+  L0:
+       0  aload_0
+       1  invokespecial java/lang/Object.<init>:()V
+       4  return
+
+Choice.larger:  ; jvm: an operand stack and numbered locals, one set a call
+  L0:
+       0  iload_0
+       1  iload_1
+       2  if_icmple 9  ; -> L2, L1
+  L1:
+       5  iload_0
+       6  goto 10  ; -> L3
+  L2:
+       9  iload_1
+          ; falls into L3
+  L3:
+      10  invokestatic java/lang/Math.abs:(I)I
+      13  ireturn
+
+Choice.sign:  ; jvm: an operand stack and numbered locals, one set a call
+  L0:
+       0  iload_0
+       1  ifge 9  ; -> L2, L1
+  L1:
+       4  ldc "negative"
+       6  goto 20  ; -> L5
+  L2:
+       9  iload_0
+      10  ifne 18  ; -> L4, L3
+  L3:
+      13  ldc "zero"
+      15  goto 20  ; -> L5
+  L4:
+      18  ldc "positive"
+          ; falls into L5
+  L5:
+      20  invokedynamic dynamic makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;
+      25  areturn
+
+Choice.both:  ; jvm: an operand stack and numbered locals, one set a call
+  L0:
+       0  iload_0
+       1  ifle 12  ; -> L3, L1
+  L1:
+       4  iload_1
+       5  ifle 12  ; -> L3, L2
+  L2:
+       8  iconst_1
+       9  goto 13  ; -> L4
+  L3:
+      12  iconst_0
+          ; falls into L4
+  L4:
+      13  ireturn
+
+Choice.total:  ; jvm: an operand stack and numbered locals, one set a call
+  L0:
+       0  lconst_0
+       1  lstore_1
+       2  aload_0
+       3  astore_3
+       4  aload_3
+       5  arraylength
+       6  istore 4
+       8  iconst_0
+       9  istore 5
+          ; falls into L1
+  L1:
+      11  iload 5
+      13  iload 4
+      15  if_icmpge 48  ; -> L6, L2
+  L2:
+      18  aload_3
+      19  iload 5
+      21  iaload
+      22  istore 6
+      24  lload_1
+      25  iload 6
+      27  ifle 36  ; -> L4, L3
+  L3:
+      30  iload 6
+      32  i2l
+      33  goto 40  ; -> L5
+  L4:
+      36  iload 6
+      38  ineg
+      39  i2l
+          ; falls into L5
+  L5:
+      40  ladd
+      41  lstore_1
+      42  iinc 5 1
+      45  goto 11  ; -> L1
+  L6:
+      48  lload_1
+      49  lreturn
+
+Choice.main:  ; jvm: an operand stack and numbered locals, one set a call
+  L0:
+       0  getstatic java/lang/System.out:Ljava/io/PrintStream;
+       3  iconst_3
+       4  bipush -7
+       6  invokestatic Choice.larger:(II)I
+       9  invokevirtual java/io/PrintStream.println:(I)V
+      12  getstatic java/lang/System.out:Ljava/io/PrintStream;
+      15  aload_0
+      16  arraylength
+      17  invokestatic Choice.sign:(I)Ljava/lang/String;
+      20  invokevirtual java/io/PrintStream.println:(Ljava/lang/String;)V
+      23  getstatic java/lang/System.out:Ljava/io/PrintStream;
+      26  iconst_1
+      27  iconst_2
+      28  invokestatic Choice.both:(II)Z
+      31  invokevirtual java/io/PrintStream.println:(Z)V
+      34  getstatic java/lang/System.out:Ljava/io/PrintStream;
+      37  iconst_3
+      38  newarray int
+      40  dup
+      41  iconst_0
+      42  iconst_1
+      43  iastore
+      44  dup
+      45  iconst_1
+      46  bipush -2
+      48  iastore
+      49  dup
+      50  iconst_2
+      51  iconst_3
+      52  iastore
+      53  invokestatic Choice.total:([I)J
+      56  invokevirtual java/io/PrintStream.println:(J)V
+      59  return

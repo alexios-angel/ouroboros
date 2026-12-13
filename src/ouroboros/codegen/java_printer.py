@@ -22,6 +22,8 @@ from ouroboros.loaders.javaclass import SYNCHRONIZED, switch_cases
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.stack_values import (
     CAUGHT,
+    KEEP,
+    KEPT,
     KINDS,
     OBJECT,
     Unvalued,
@@ -149,12 +151,17 @@ class Method:
             self.given.append(slot)
             slot += 2 if kind in ("J", "D") else 1
         self.stored: set[int] = set()
+        # The type of each value that stays on the stack from one block to the next.
+        self.kept: dict[int, str] = {}
         for op in (op for block in self.blocks for op in block.ops):
             assert isinstance(op, StackInstruction)
             index = self.local_of(op)
+            name = op.mnemonic.data.removeprefix("wide ")
+            if name in (KEEP, KEPT):
+                value = op.args[0] if name == KEEP else op.outs[0]
+                self.kept.setdefault(int(op.argument.data), described(value))
             if index is None:
                 continue
-            name = op.mnemonic.data.removeprefix("wide ")
             if "store" in name:
                 self.stored.add(index)
                 self.locals.setdefault(index, described(op.args[0]))
@@ -247,6 +254,8 @@ class Method:
         rest = name[1:].split("_")[0]
         if name == CAUGHT:
             self.hold(op, "caught", True, fixed=True)
+        elif name == KEPT:
+            self.hold(op, f"kept_{argument}", True, local=-1 - int(argument))
         elif index is not None:
             text = self.local(index)
             self.hold(op, text, True, local=index, fixed=text == "this")
@@ -341,6 +350,10 @@ class Method:
             value = self.take(op.args[0])
             self.settle(index, calls=False)
             self.line(f"{self.local(index)} = {value};")
+        elif name == KEEP:
+            value = self.take(op.args[0])
+            self.settle(-1 - int(argument), calls=False)
+            self.line(f"kept_{argument} = {value};")
         elif name in ("pop", "pop2"):
             texts = [self.take(arg) for arg in op.args]
             self.settle()
@@ -461,6 +474,8 @@ class Method:
         for slot in sorted(self.locals.keys() - set(self.given) - ({0} - {int(self.static) - 1})):
             kind = self.locals[slot]
             self.line(f"{java_type(kind)} local_{slot} = {EMPTY.get(kind, 'null')};")
+        for place, kind in sorted(self.kept.items()):
+            self.line(f"{java_type(kind)} kept_{place} = {EMPTY.get(kind, 'null')};")
         if handlers:
             self.line("Throwable caught = null;")
         if machine:

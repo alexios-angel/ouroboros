@@ -116,7 +116,7 @@ def test_what_java_cannot_say_yet_is_said(printed: str) -> None:
     assert "int value_0 = this.count;" in printed
 
 
-def test_a_value_left_for_another_block_is_refused_by_name() -> None:
+def test_a_value_left_for_another_block_is_kept_in_a_named_place() -> None:
     from xdsl.dialects import func
     from xdsl.dialects.builtin import ModuleOp
     from xdsl.ir import Block, Region
@@ -127,10 +127,28 @@ def test_a_value_left_for_another_block_is_refused_by_name() -> None:
     last = Block([JvmFlow("ireturn", 3)])
     first = Block([JvmInstruction("iconst_1", 0), JvmFlow("goto 3", 1, [last])])
     module = ModuleOp([func.FuncOp("f", ((), ()), Region([first, last]))])
-    with pytest.raises(Unvalued, match="stays on the stack"):
-        to_values(module, "jvm")
     with pytest.raises(Unvalued, match="not followed yet"):
         to_values(module, "python")
+    to_values(module, "jvm")
+    module.verify()
+    assert [op.text for op in first.ops] == ["iconst_1", "keep 0", "goto 3"]
+    assert [op.text for op in last.ops] == ["kept 0", "ireturn"]
+    # Two ways into one block must leave the same number of values.
+    end = Block([JvmFlow("return", 4)])
+    one = Block([JvmInstruction("iconst_1", 0), JvmFlow("goto 4", 1, [end])])
+    start = Block([JvmInstruction("iload_0", 0), JvmFlow("ifeq 4", 1, [end, one])])
+    uneven = ModuleOp([func.FuncOp("g", ((), ()), Region([start, one, end]))])
+    with pytest.raises(Unvalued, match="different heights"):
+        to_values(uneven, "jvm")
+
+
+def test_a_choice_used_as_an_argument_prints(tmp_path: Path) -> None:
+    out = tmp_path / "out.java"
+    arguments = [str(CORPUS / "bytecode" / "Choice.class"), "--project", str(tmp_path / "p.ouro")]
+    assert main(["decompile", *arguments, "--to", "java", "-o", str(out)]) == 0
+    text = out.read_text()
+    assert "not decompiled" not in text
+    assert "kept_0 = local_0;" in text and "return Math.abs(kept_0);" in text
 
 
 @pytest.mark.skipif(shutil.which("javac") is None, reason="needs the Java compiler")
