@@ -48,6 +48,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.loaders.hexfile",
     "ouroboros.loaders.raw",
     "ouroboros.loaders.javaclass",
+    "ouroboros.loaders.javascript",
     "ouroboros.loaders.pyc",
     "ouroboros.analysis.disassembler",
     "ouroboros.analysis.jumptables",
@@ -77,6 +78,8 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.codegen.mlir_printer",
     "ouroboros.codegen.rust_printer",
     "ouroboros.codegen.bytecode_printer",
+    "ouroboros.codegen.js_printer",
+    "ouroboros.passes.js_fold",
     "ouroboros.passes.frontends",
     "ouroboros.codegen.suggesters",
 ]

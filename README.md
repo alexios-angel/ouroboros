@@ -47,6 +47,13 @@ under) are read too: `ouro decompile Shapes.class` prints each method as a
 listing by block, with what it does with threads, monitors, generators and
 coroutines noted above it. Source-level Java and Python are not printed yet.
 
+JavaScript source is read, never run: `ouro decompile script.js` prints it
+with constants built from pieces folded (`"ev" + "al"` becomes `"eval"`), and
+`--to javascript:es5` rewrites newer spellings an older edition can say
+another way, refusing by name what it cannot yet. Syntax up to ES2017 reads
+out of the box; newer syntax needs the optional parser:
+`pip install 'ouroboros[js]'`. Comments are not kept.
+
 C++, Rust and Microsoft C++ names are read: a function is printed as
 `Square_area` with `/* Square::area() const */` above it, and `ouro report`
 says which languages the program was written in.

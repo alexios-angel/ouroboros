@@ -138,7 +138,9 @@ def test_ouro_languages_prints_the_table(capsys: pytest.CaptureFixture[str]) -> 
 def test_every_printable_language_has_its_emitter() -> None:
     for language in LANGUAGES.values():
         if language.emitter is not None:
-            assert "high" in registry.get("emitters", language.emitter).reads
+            reads = registry.get("emitters", language.emitter).reads
+            gives = {registry.get("frontends", name).gives for name in registry.names("frontends")}
+            assert gives & set(reads)
 
 
 def toolchain(tmp_path: Path, binary: Path, capsys: pytest.CaptureFixture[str]) -> str:

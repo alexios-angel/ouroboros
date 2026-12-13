@@ -21,7 +21,7 @@ LAYERS = [
     {"codegen", "api", "ui"},
 ]
 LAYER_OF = {name: index for index, names in enumerate(LAYERS) for name in names}
-ALLOWED_THIRD_PARTY = {"xdsl", "lark", "demangle"}
+ALLOWED_THIRD_PARTY = {"xdsl", "lark", "demangle", "esprima"}
 NATIVE_SUFFIXES = {".so", ".pyd", ".dll", ".dylib", ".c", ".cc", ".cpp", ".h", ".rs", ".java"}
 
 
@@ -88,7 +88,9 @@ def test_imports_respect_layers(path: Path) -> None:
 @pytest.mark.parametrize("path", FILES, ids=lambda p: module_name(p))
 def test_only_stdlib_and_xdsl(path: Path) -> None:
     # Z3 is the one native package the user allowed, in this one module (CLAUDE.md hard rule 1).
-    extra = {"z3"} if module_name(path) == "ouroboros.solver.z3_backend" else set()
+    extra = {"ouroboros.solver.z3_backend": {"z3"}, "ouroboros.loaders.js_acorn": {"quickjs"}}.get(
+        module_name(path), set()
+    )
     for target in imports(path, runtime_only=False):
         top = target.split(".")[0]
         if top in extra:

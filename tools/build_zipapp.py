@@ -16,7 +16,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # xdsl with everything it imports, lark and demangle. All of them are pure Python.
-BUNDLED = ("xdsl", "immutabledict", "ordered_set", "typing_extensions", "lark", "demangle")
+BUNDLED = (
+    "xdsl",
+    "immutabledict",
+    "ordered_set",
+    "typing_extensions",
+    "lark",
+    "demangle",
+    "esprima",
+)
 SKIPPED = shutil.ignore_patterns("__pycache__", "*.pyc", "*.so", "*.pyd")
 
 

@@ -21,6 +21,8 @@ class Language:
     emitter: str | None = None
     # Other things people call it.
     spellings: tuple[str, ...] = ()
+    # What its version names start with, when that is not its own name.
+    prefix: str = ""
 
 
 LANGUAGES: dict[str, Language] = {
@@ -35,6 +37,14 @@ LANGUAGES: dict[str, Language] = {
         Language(
             "python", ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"), "3.12", None, ("py",)
         ),
+        Language(
+            "javascript",
+            ("es5", "es2015", "es2016", "es2017", "es2018", "es2019", "es2020", "es2021", "es2022"),
+            "es2022",
+            "javascript",
+            ("js", "ecmascript", "es"),
+            "es",
+        ),
     )
 }
 
@@ -44,7 +54,7 @@ def _version(language: Language, wanted: str) -> str:
     if not wanted:
         return language.default
     for version in language.versions:
-        if wanted in (version, version.removeprefix(language.name)):
+        if wanted in (version, version.removeprefix(language.prefix or language.name)):
             return version
     known = ", ".join(language.versions)
     raise ValueError(f"{language.name} has no version {wanted!r}; it has {known}")

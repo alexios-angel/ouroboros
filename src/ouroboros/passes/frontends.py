@@ -14,8 +14,10 @@ from xdsl.ir import Block, Region
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.interfaces import MachineModel
 from ouroboros.core.registry import register_frontend
+from ouroboros.dialects import jsir
 from ouroboros.dialects.bytecode import OPERATIONS
 from ouroboros.dialects.pcode import AT
+from ouroboros.loaders.javascript import parse
 from ouroboros.passes.lift import lift_function
 from ouroboros.passes.pipeline import DEFAULT_PASSES
 
@@ -100,3 +102,26 @@ class Python(Bytecode):
         concurrency="threads that take turns under one interpreter lock; coroutines and "
         "generators that give control back themselves; processes with objects of their own",
     )
+
+
+@register_frontend
+class JavaScript:
+    """Source text, parsed to a tree and kept as an IR that lifts back to it."""
+
+    name = "javascript"
+    model = MachineModel(
+        values="named bindings, and closures that keep them",
+        memory="objects with prototypes, reached by reference and collected",
+        concurrency="one thread that takes turns on an event loop; workers that share "
+        "nothing but messages",
+    )
+    gives = "tree"
+    passes = ("js_fold",)
+    emitter = "javascript"
+
+    def lift(self, analysis: Analysis, entry: int) -> ModuleOp:
+        program = analysis.program
+        ((start, stop),) = program.execute(
+            "SELECT start, stop FROM blocks WHERE function = ?", (entry,)
+        ).fetchall()
+        return jsir.to_ir(parse(program.read(start, stop - start).decode("utf-8")))

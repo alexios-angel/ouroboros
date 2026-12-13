@@ -503,8 +503,13 @@ class ProgramDB:
         )
 
     def clear_findings(self, function: int) -> None:
-        """Forget what decompiling `function` found."""
-        self._db.execute("DELETE FROM findings WHERE function = ?", (function,))
+        """Forget what decompiling `function` found.
+
+        What a loader found in it (the `concurrency` kind) is not decompiling's to forget.
+        """
+        self._db.execute(
+            "DELETE FROM findings WHERE function = ? AND kind != 'concurrency'", (function,)
+        )
 
     def findings(self) -> Iterator[tuple[int, str, str]]:
         """Every finding as address, kind and detail, in address order."""
