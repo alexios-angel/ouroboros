@@ -4,8 +4,9 @@ The tables typed in here hold the kernels' own names for the services a small
 program uses. Behind them stands a wider table harvested from Cosmopolitan
 Libc (`sysv.json`, written by `tools/abi/harvest_sysv.py`), which numbers
 about four hundred calls for Linux, macOS, FreeBSD, OpenBSD and NetBSD in one
-row each. Where the two name a number differently, the name typed in here is
-the one used. A number in neither is reported by number.
+row each. A harvested call is used where its argument count is known (`ARITY`);
+where the two tables name a number differently, the name typed in here is the
+one used. A number in neither is reported by number.
 """
 
 from __future__ import annotations
@@ -22,11 +23,40 @@ def sysv() -> dict[str, Any]:
     return json.loads(files("ouroboros.abi").joinpath("sysv.json").read_text())
 
 
+# How many arguments each service takes. A name is only given to a call whose count is
+# here, so that no call is printed without its arguments.
+ARITY: dict[str, int] = {
+    "read": 3, "write": 3, "open": 3, "close": 1, "stat": 2, "fstat": 2, "lseek": 3,
+    "mmap": 6, "mprotect": 3, "munmap": 2, "brk": 1, "rt_sigaction": 4, "rt_sigprocmask": 4,
+    "ioctl": 3, "access": 2, "pipe": 1, "pipe2": 2, "dup": 1, "dup2": 2, "dup3": 3,
+    "nanosleep": 2, "getpid": 0, "socket": 3, "connect": 3, "accept": 3, "sendto": 6,
+    "recvfrom": 6, "bind": 3, "listen": 2, "clone": 5, "fork": 0, "vfork": 0, "execve": 3,
+    "exit": 1, "wait4": 4, "kill": 2, "uname": 1, "fcntl": 3, "getcwd": 2, "chdir": 1,
+    "mkdir": 2, "mkdirat": 3, "unlink": 1, "unlinkat": 3, "readlink": 3, "readlinkat": 4,
+    "gettimeofday": 2, "ptrace": 4, "getuid": 0, "getppid": 0, "arch_prctl": 2, "gettid": 0,
+    "futex": 6, "getdents64": 3, "clock_gettime": 2, "exit_group": 1, "openat": 4,
+    "newfstatat": 4, "faccessat": 3, "getrandom": 3, "memfd_create": 2, "execveat": 5,
+    "sysctl": 6, "stat64": 2, "fstat64": 2,
+    "waitpid": 3, "time": 1, "chmod": 2, "alarm": 1, "rename": 2, "rmdir": 1, "signal": 2,
+    "setpgid": 2, "umask": 1, "sigaction": 3, "select": 5, "old_mmap": 1, "socketcall": 2,
+    "sigprocmask": 3, "_llseek": 5, "getdents": 3, "_newselect": 5, "writev": 3, "poll": 3,
+    "prctl": 5, "mmap2": 6, "fcntl64": 3, "set_thread_area": 1, "tgkill": 3, "accept4": 4,
+    "getsockopt": 5, "setsockopt": 5, "getsockname": 3, "shutdown": 2,
+    "NtReadFile": 9, "NtWriteFile": 9, "NtClose": 1, "NtAllocateVirtualMemory": 6,
+    "NtQueryInformationProcess": 5, "NtOpenProcess": 4, "NtTerminateProcess": 2,
+    "NtWriteVirtualMemory": 5, "NtProtectVirtualMemory": 5, "NtCreateFile": 11,
+}  # fmt: skip
+
+
 def harvested(system: str) -> dict[int, str]:
-    """The calls of one system by number; of two names for a number, the first in the alphabet."""
+    """The calls of one system by number, for those whose argument count is known.
+
+    Of two names for a number, the first in the alphabet. The whole table, counts or no,
+    is `sysv()["calls"]`; a count added to `ARITY` brings its call in here for every system.
+    """
     table: dict[int, str] = {}
     for name, row in sysv()["calls"].items():
-        if system in row:
+        if system in row and name in ARITY:
             table.setdefault(row[system], name)
     return table
 
@@ -108,27 +138,6 @@ WINDOWS_NT: dict[str, dict[int, str]] = {
 
 # How many arguments each service takes. A service that is not here is printed
 # without arguments.
-ARITY: dict[str, int] = {
-    "read": 3, "write": 3, "open": 3, "close": 1, "stat": 2, "fstat": 2, "lseek": 3,
-    "mmap": 6, "mprotect": 3, "munmap": 2, "brk": 1, "rt_sigaction": 4, "rt_sigprocmask": 4,
-    "ioctl": 3, "access": 2, "pipe": 1, "pipe2": 2, "dup": 1, "dup2": 2, "dup3": 3,
-    "nanosleep": 2, "getpid": 0, "socket": 3, "connect": 3, "accept": 3, "sendto": 6,
-    "recvfrom": 6, "bind": 3, "listen": 2, "clone": 5, "fork": 0, "vfork": 0, "execve": 3,
-    "exit": 1, "wait4": 4, "kill": 2, "uname": 1, "fcntl": 3, "getcwd": 2, "chdir": 1,
-    "mkdir": 2, "mkdirat": 3, "unlink": 1, "unlinkat": 3, "readlink": 3, "readlinkat": 4,
-    "gettimeofday": 2, "ptrace": 4, "getuid": 0, "getppid": 0, "arch_prctl": 2, "gettid": 0,
-    "futex": 6, "getdents64": 3, "clock_gettime": 2, "exit_group": 1, "openat": 4,
-    "newfstatat": 4, "faccessat": 3, "getrandom": 3, "memfd_create": 2, "execveat": 5,
-    "sysctl": 6, "stat64": 2, "fstat64": 2,
-    "waitpid": 3, "time": 1, "chmod": 2, "alarm": 1, "rename": 2, "rmdir": 1, "signal": 2,
-    "setpgid": 2, "umask": 1, "sigaction": 3, "select": 5, "old_mmap": 1, "socketcall": 2,
-    "sigprocmask": 3, "_llseek": 5, "getdents": 3, "_newselect": 5, "writev": 3, "poll": 3,
-    "prctl": 5, "mmap2": 6, "fcntl64": 3, "set_thread_area": 1, "tgkill": 3, "accept4": 4,
-    "getsockopt": 5, "setsockopt": 5, "getsockname": 3, "shutdown": 2,
-    "NtReadFile": 9, "NtWriteFile": 9, "NtClose": 1, "NtAllocateVirtualMemory": 6,
-    "NtQueryInformationProcess": 5, "NtOpenProcess": 4, "NtTerminateProcess": 2,
-    "NtWriteVirtualMemory": 5, "NtProtectVirtualMemory": 5, "NtCreateFile": 11,
-}  # fmt: skip
 
 # macOS puts a class in the top byte of a service number on x86-64. On AArch64
 # a negative number is a Mach trap.
