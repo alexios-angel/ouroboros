@@ -72,6 +72,9 @@ class Frontend(Protocol):
 
     name: str
     model: MachineModel
+    # The family of IR its functions come out in: "high" for what the passes
+    # raise to the shared middle form, "stack" for bytecode not yet raised.
+    gives: str
     # The passes and the emitter used when the user names none.
     passes: tuple[str, ...]
     emitter: str
@@ -110,6 +113,8 @@ class CodeEmitter(Protocol):
     """Prints the IR of one function as text."""
 
     name: str
+    # The families of IR it can print (see `Frontend.gives`).
+    reads: tuple[str, ...]
 
     def emit(self, module: object, context: object) -> str: ...
 

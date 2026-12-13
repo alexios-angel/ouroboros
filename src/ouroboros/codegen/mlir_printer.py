@@ -13,6 +13,7 @@ from ouroboros.core.registry import register_emitter
 @register_emitter
 class MlirPrinter:
     name = "mlir"
+    reads = ("high", "stack")
 
     def emit(self, module: ModuleOp, context: object) -> str:
         out = io.StringIO()

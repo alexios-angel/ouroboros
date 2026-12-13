@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
-from ouroboros.loaders.common import LoaderError
+from ouroboros.loaders.common import LoaderError, made_by
 
 MAGIC = b"\x7fELF"
 ET_DYN = 3
@@ -188,6 +188,14 @@ class ElfLoader:
             if section.name.startswith(".plt") and section.flags & SHF_EXEC and section.entsize:
                 for offset in range(0, section.size, section.entsize):
                     program.add_entry(base + section.address + offset, "")
+
+        # Compilers sign their work in a section the program never loads.
+        notes = [s for s in elf.sections if s.name == ".comment" and s.type != SHT_NOBITS]
+        for section in notes[:1]:
+            signed = buf.read(section.offset, min(section.size, 4096)).split(b"\0")
+            made_by(
+                program, "; ".join(dict.fromkeys(t.decode("utf-8", "replace") for t in signed if t))
+            )
 
         tables: dict[int, list[ElfSymbol]] = {}
         for index, section in enumerate(elf.sections):

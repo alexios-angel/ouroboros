@@ -36,8 +36,11 @@ uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->
 
 Work is kept in `program.ouro` beside the binary, so nothing is done twice.
 
-`ouro decompile program --emitter rust` prints Rust instead of C (raw
-pointers and `unsafe`; what the machine code does, not the original source).
+`ouro decompile program --to rust` prints Rust instead of C (raw pointers and
+`unsafe`; what the machine code does, not the original source). `--to` takes
+a language and, if wanted, a version: `c23`, `c++:20`, `rust:2018`.
+`ouro languages` lists what can be read, what can be printed, and which pairs
+work today.
 
 Java (`.class`, `.jar`) and Python (`.pyc`, written by the Python `ouro` runs
 under) are read too: `ouro decompile Shapes.class` prints each method as a

@@ -113,10 +113,11 @@ class Global:
     # Functions that read it without the lock its writers hold.
     loose: list[str]
 
-    def declaration(self) -> str:
+    def declaration(self, thread_local: str = "_Thread_local") -> str:
+        """How C declares it; `thread_local` is that word as the asked-for version spells it."""
         kind = f"uint{8 * self.size}_t"
         if self.guard == THREAD:
-            return f"_Thread_local {kind} {self.name};"
+            return f"{thread_local} {kind} {self.name};"
         shared = f"shared by {', '.join(self.roots)}"
         if self.guard == ATOMIC:
             return f"_Atomic {kind} {self.name}; /* {shared} */"

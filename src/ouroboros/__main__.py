@@ -21,9 +21,12 @@ from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api import workspace
 from ouroboros.codegen import names
+from ouroboros.codegen.c_printer import thread_local
+from ouroboros.core.interfaces import Frontend
+from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import ProgramDB
-from ouroboros.loaders.common import load_binary
+from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.shared import report_unguarded, shared_globals
 from ouroboros.ui import tui
@@ -73,8 +76,23 @@ def say(text: str) -> None:
     print(text, file=sys.stderr)
 
 
+def printable(frontend: Frontend, emitter: str) -> None:
+    """Refuse, by name, an output this kind of input cannot be printed as yet."""
+    emitters = {name: registry.get("emitters", name) for name in registry.names("emitters")}
+    if frontend.gives in emitters[emitter].reads:
+        return
+    can = [name for name, plugin in emitters.items() if frontend.gives in plugin.reads]
+    raise PluginError(
+        f"{frontend.name} code cannot be printed as {emitter} yet; "
+        f"today it can be printed as: {', '.join(can)}"
+    )
+
+
 def pipeline_of(
-    analysis: Analysis, settings: Path | None, emitter: str | None = None
+    analysis: Analysis,
+    settings: Path | None,
+    emitter: str | None = None,
+    to: str | None = None,
 ) -> PassPipeline:
     """The pipeline a file names, or the one this project was last decompiled with."""
     program = analysis.program
@@ -90,9 +108,23 @@ def pipeline_of(
             else PassPipeline(passes=frontend.passes, emitter=frontend.emitter)
         )
         pipeline.passes = tuple(pipeline.passes)
+    if to is not None:
+        # A language and perhaps a version of it: `rust`, `c23`, `c++:20`.
+        try:
+            target = Target.parse(to)
+        except ValueError as problem:
+            raise PluginError(str(problem)) from None
+        emitter = LANGUAGES[target.language].emitter
+        if emitter is None:
+            raise PluginError(f"printing {target.language} is planned and not built yet")
+        default = LANGUAGES[target.language].default
+        pipeline.version = "" if target.version == default else target.version
     if emitter is not None:
         registry.get("emitters", emitter)
+        if emitter != pipeline.emitter and to is None:
+            pipeline.version = ""
         pipeline.emitter = emitter
+    printable(registry.get("frontends", analysis.frontend), pipeline.emitter)
     program.set_meta(
         "pipeline",
         json.dumps(
@@ -101,6 +133,7 @@ def pipeline_of(
                 "options": pipeline.options,
                 "debug": pipeline.debug,
                 "emitter": pipeline.emitter,
+                "version": pipeline.version,
             }
         ),
     )
@@ -180,13 +213,18 @@ def once(text: str, declared: set[str]) -> str:
 
 
 def listing(
-    analysis: Analysis, emitter: str, only: str | None = None, naming: names.Naming | None = None
+    analysis: Analysis,
+    emitter: str,
+    only: str | None = None,
+    naming: names.Naming | None = None,
+    version: str = "",
 ) -> str:
     """Every function's text in address order, under suggested names when some are given."""
     parts = []
-    if not only and emitter == "c":
+    if not only and emitter in ("c", "c++"):
         # What several threads share, and what each has its own copy of, is declared first.
-        declared = [place.declaration() for place in shared_globals(analysis.program)]
+        word = thread_local(Target.of(emitter, version))
+        declared = [place.declaration(word) for place in shared_globals(analysis.program)]
         if declared:
             parts.append("\n".join(declared) + "\n")
     declared: set[str] = set()
@@ -199,7 +237,7 @@ def listing(
             continue
         text = once(text, declared)
         written = analysis.program.meta(f"mangled.{function.name}")
-        readable = mangled.read(written) if written and emitter in ("c", "rust") else None
+        readable = mangled.read(written) if written and emitter in ("c", "c++", "rust") else None
         if readable is not None:
             # The name as its own language writes it, right above the C spelling of it.
             cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
@@ -301,7 +339,9 @@ def _unpack(args: argparse.Namespace) -> int:
         wanted = [None] if args.all else [args.function] if args.function else None
         if wanted is None:
             wanted = [piece.name for piece in recovered]
-        text = "\n".join(listing(analysis, pipeline.emitter, only) for only in wanted)
+        text = "\n".join(
+            listing(analysis, pipeline.emitter, only, None, pipeline.version) for only in wanted
+        )
     if args.output is None:
         sys.stdout.write(text)
     else:
@@ -338,7 +378,7 @@ def _describe(args: argparse.Namespace) -> int:
 def _decompile(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
-        pipeline = pipeline_of(analysis, args.passes, args.emitter)
+        pipeline = pipeline_of(analysis, args.passes, args.emitter, args.to)
         say(f"decompile: {pipeline.enqueue(analysis)} functions queued")
         decompile(analysis, pipeline, jobs_of(args))
         naming = None
@@ -346,7 +386,7 @@ def _decompile(args: argparse.Namespace) -> int:
             # Names are replayed from the file; no suggester is asked here.
             texts = function_texts(analysis, pipeline.emitter)
             naming = names.decide(texts, names.read_sidecar(args.names))
-        text = listing(analysis, pipeline.emitter, args.function, naming)
+        text = listing(analysis, pipeline.emitter, args.function, naming, pipeline.version)
     if args.output is None:
         sys.stdout.write(text)
     else:
@@ -448,6 +488,26 @@ def _plugins_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _languages(args: argparse.Namespace) -> int:
+    """Print what can be read, what can be printed, and which pairs work today."""
+    emitters = {name: registry.get("emitters", name) for name in registry.names("emitters")}
+    print("reads:")
+    for name in registry.names("frontends"):
+        frontend = registry.get("frontends", name)
+        can = [emitter for emitter, plugin in emitters.items() if frontend.gives in plugin.reads]
+        print(f"  {name:8} {frontend.model.memory}")
+        print(f"  {'':8} prints as: {', '.join(can)}")
+    print("prints (--to):")
+    for language in LANGUAGES.values():
+        versions = " ".join(
+            f"[{version}]" if version == language.default else version
+            for version in language.versions
+        )
+        built = "" if language.emitter else "   (planned, not built)"
+        print(f"  {language.name:8} {versions}{built}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ouro", description=__doc__)
     parser.add_argument("--version", action="version", version=f"ouro {__version__}")
@@ -488,7 +548,12 @@ def build_parser() -> argparse.ArgumentParser:
     made = command("decompile", _decompile, "decompile what is new or changed, and print the C")
     made.add_argument("--function", help="print only this function, by name or 0x address")
     made.add_argument("--passes", type=Path, help="a TOML file naming the passes and options")
-    made.add_argument("--emitter", help="the language to print: c (the default), rust or mlir")
+    made.add_argument("--emitter", help="the emitter plugin to print with, by name")
+    made.add_argument(
+        "--to",
+        help="the language to print, and perhaps a version: c, c23, c++:20, rust:2021 "
+        "(see `ouro languages`)",
+    )
     made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
     made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
     made = command("suggest", _suggest, "ask a suggester for better names, and store its answers")
@@ -522,6 +587,8 @@ def build_parser() -> argparse.ArgumentParser:
     linked.add_argument("-o", "--output", type=Path, required=True, help="the workspace file")
     linked.set_defaults(run=_link)
 
+    text = "list the languages read and printed, their versions, and which pairs work"
+    commands.add_parser("languages", help=text, description=text).set_defaults(run=_languages)
     plugins = commands.add_parser("plugins", help="inspect installed plugins")
     plugin_commands = plugins.add_subparsers(dest="plugins_command", required=True)
     listed = plugin_commands.add_parser("list", help="print every plugin as kind and name")
@@ -536,7 +603,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         say("stopped; `ouro resume` carries on from here")
         return INTERRUPTED
-    except (OSError, ValueError, PluginError) as error:
+    except (OSError, ValueError, PluginError, LoaderError) as error:
         say(f"ouro: {error}")
         return 1
     return result

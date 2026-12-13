@@ -44,6 +44,7 @@ def rust_type(bits: int, signed: bool = False) -> str:
 
 
 class RustSyntax(Printer):
+    speaks = "rust"
     increments = False
     counted_loops = False
     forever = "loop {"
@@ -91,7 +92,10 @@ class RustSyntax(Printer):
         return f"(0 - {text})"
 
     def string(self, text: str) -> str:
-        return f"c{quote(text)}.as_ptr()"
+        if self.target.at_least("2021"):
+            return f"c{quote(text)}.as_ptr()"
+        # Editions before 2021 have no C string literal: a byte string with its own end.
+        return f'b{quote(text)[:-1]}\\0".as_ptr() as *const core::ffi::c_char'
 
     def indirect(self, text: str, count: int) -> str:
         taken = ", ".join(["u64"] * count)
@@ -257,6 +261,7 @@ class RustSyntax(Printer):
 @register_emitter
 class RustPrinter:
     name = "rust"
+    reads = ("high",)
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         return RustSyntax(module, context).emit()

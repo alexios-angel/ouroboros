@@ -19,6 +19,8 @@ class FunctionContext:
     entry: int
     # Settings from the pipeline's configuration, by pass name.
     options: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The version of the output language asked for; empty means its default.
+    version: str = ""
     # Things a pass found that a later one, or the emitter, wants to know.
     notes: dict[str, Any] = field(default_factory=dict)
 

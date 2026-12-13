@@ -12,6 +12,17 @@ class LoaderError(Exception):
     """The file is not something this loader can read."""
 
 
+# The kind of finding that says what made the file: a compiler and its version.
+TOOLCHAIN = "toolchain"
+
+
+def made_by(program: ProgramDB, toolchain: str) -> None:
+    """Record what the file says made it. Nothing is recorded when it says nothing."""
+    if toolchain:
+        program.set_meta("toolchain", toolchain)
+        program.add_finding(int(program.meta("entry", 0)), TOOLCHAIN, toolchain)
+
+
 def load_binary(
     binary: Path | str,
     project: Path | str,

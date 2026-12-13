@@ -9,6 +9,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.printer import INDENT, LOOSEST, PRIMARY, UNARY, Printer, quote
+from ouroboros.core.languages import Target
 from ouroboros.core.registry import register_emitter
 from ouroboros.passes.context import FunctionContext
 
@@ -21,7 +22,20 @@ def c_type(bits: int, signed: bool = False) -> str:
     return f"{'' if signed else 'u'}int{bits}_t"
 
 
+def thread_local(target: Target) -> str:
+    """The word that gives each thread its own copy of a variable.
+
+    C99 has none of its own, so the compilers' word is used there.
+    """
+    if target.language == "c++" or target.at_least("c23"):
+        return "thread_local"
+    return "_Thread_local" if target.at_least("c11") else "__thread"
+
+
 class CSyntax(Printer):
+    """C. The one place a version shows is `thread_local` above."""
+
+    speaks = "c"
     # Whether `x++` and a `for` with a start, a test and a step exist.
     increments = True
     counted_loops = True
@@ -187,9 +201,39 @@ class CSyntax(Printer):
         return out
 
 
+class CxxSyntax(CSyntax):
+    """C++, where it must differ from C: memory is reached through named casts.
+
+    A cast between numbers stays in C's spelling, which C++ also reads; the
+    printer does not know there whether a pointer is involved, and
+    `static_cast` would be wrong when one is.
+    """
+
+    speaks = "c++"
+
+    def deref(self, kind: str, text: str) -> tuple[str, int]:
+        return f"*reinterpret_cast<{kind} *>({text})", UNARY
+
+    def element(self, kind: str, base: str, index: str) -> tuple[str, int]:
+        return f"reinterpret_cast<{kind} *>({base})[{index}]", PRIMARY
+
+    def indirect(self, text: str, count: int) -> str:
+        return f"(*reinterpret_cast<code *>({text}))"
+
+
+@register_emitter
+class CxxPrinter:
+    name = "c++"
+    reads = ("high",)
+
+    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
+        return CxxSyntax(module, context).emit()
+
+
 @register_emitter
 class CPrinter:
     name = "c"
+    reads = ("high",)
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         return CSyntax(module, context).emit()

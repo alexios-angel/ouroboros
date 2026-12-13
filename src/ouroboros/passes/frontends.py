@@ -28,6 +28,7 @@ class Machine:
         memory="bytes at addresses; the program lays its own data out",
         concurrency="threads of the operating system over one memory; processes apart",
     )
+    gives = "high"
     passes = DEFAULT_PASSES
     emitter = "c"
 
@@ -72,6 +73,7 @@ def lift_bytecode(analysis: Analysis, entry: int) -> ModuleOp:
 class Bytecode:
     """What the bytecode front ends share."""
 
+    gives = "stack"
     passes: tuple[str, ...] = ()
     emitter = "bytecode"
 

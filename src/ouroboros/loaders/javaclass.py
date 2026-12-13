@@ -19,7 +19,7 @@ from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.bytecode import READERS, Instruction, Unit, load_units
-from ouroboros.loaders.common import LoaderError
+from ouroboros.loaders.common import LoaderError, made_by
 
 MAGIC = 0xCAFEBABE
 # The first class-file version. A Mach-O file of several architectures starts
@@ -311,6 +311,24 @@ def units(buf: BinaryBuffer) -> Iterator[Unit]:
         raise LoaderError(f"not a readable class file: {problem}") from None
 
 
+def compiled_for(buf: BinaryBuffer) -> str:
+    """The Java version the newest class in the file was compiled for."""
+    if not zipfile.is_zipfile(buf.path):
+        heads = [buf.read(0, 8)]
+    else:
+        with zipfile.ZipFile(buf.path) as archive:
+            heads = [
+                archive.open(entry).read(8)
+                for entry in archive.infolist()
+                if entry.filename.endswith(".class")
+            ]
+    majors = [struct.unpack(">H", head[6:8])[0] for head in heads if len(head) == 8]
+    if not majors:
+        return ""
+    # Class file version 45 was Java 1.1; each release since has added one.
+    return f"Java {max(majors) - 44} (class file version {max(majors)})"
+
+
 READERS["jvm"] = units
 
 
@@ -326,6 +344,7 @@ class ClassLoader:
 
     def load(self, buf: BinaryBuffer, program: ProgramDB) -> None:
         load_units(program, "jvm", "class", buf)
+        made_by(program, compiled_for(buf))
 
 
 @register_loader
@@ -340,3 +359,4 @@ class JarLoader:
 
     def load(self, buf: BinaryBuffer, program: ProgramDB) -> None:
         load_units(program, "jvm", "jar", buf)
+        made_by(program, compiled_for(buf))

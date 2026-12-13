@@ -71,12 +71,14 @@ class PassPipeline:
     # Check the IR after every pass.
     debug: bool = False
     emitter: str = "c"
+    # The version of the emitter's language to print; empty means its default.
+    version: str = ""
 
     @classmethod
     def from_file(cls, path: Path) -> PassPipeline:
         with path.open("rb") as handle:
             data = tomllib.load(handle)
-        unknown = data.keys() - {"passes", "options", "debug", "emitter"}
+        unknown = data.keys() - {"passes", "options", "debug", "emitter", "version"}
         if unknown:
             raise ValueError(f"{path}: unknown settings {sorted(unknown)}")
         return cls(
@@ -84,12 +86,13 @@ class PassPipeline:
             dict(data.get("options", {})),
             bool(data.get("debug", False)),
             str(data.get("emitter", "c")),
+            str(data.get("version", "")),
         )
 
     def compute(self, analysis: Analysis, entry: int) -> Made:
         """Decompile the function at `entry`. Reads the project file and writes nothing."""
         module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
-        context = FunctionContext(analysis, entry, self.options)
+        context = FunctionContext(analysis, entry, self.options, self.version)
         for name in self.passes:
             registry.get("passes", name).apply(module, context)
             if self.debug:
@@ -142,6 +145,8 @@ class PassPipeline:
         program = analysis.program
         digest = hashlib.sha256()
         settings = [PASS_SET_VERSION, self.passes, self.options, self.emitter]
+        # Only a version that was asked for is counted, so older fingerprints stand.
+        settings += [self.version] if self.version else []
         digest.update(json.dumps(settings, sort_keys=True).encode())
         blocks = program.execute(
             "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)

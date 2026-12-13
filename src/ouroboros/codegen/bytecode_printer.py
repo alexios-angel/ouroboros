@@ -17,6 +17,7 @@ from ouroboros.passes.context import FunctionContext, body_of
 @register_emitter
 class BytecodePrinter:
     name = "bytecode"
+    reads = ("stack",)
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         program = context.analysis.program

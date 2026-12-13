@@ -24,6 +24,7 @@ from xdsl.dialects.builtin import IntegerType, ModuleOp
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import interfaces
+from ouroboros.core.languages import Target
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     BoolOp,
@@ -130,6 +131,8 @@ def is_poison(value: SSAValue) -> bool:
 class Printer(ABC):
     """Walks one function's IR and writes it out. A subclass says how its language spells things."""
 
+    # The language this prints, as `core/languages.py` names it.
+    speaks: str
     # Whether `x++` and a `for` with a start, a test and a step exist.
     increments: bool
     counted_loops: bool
@@ -238,6 +241,7 @@ class Printer(ABC):
 
     def __init__(self, module: ModuleOp, context: FunctionContext) -> None:
         self.context = context
+        self.target = Target.of(self.speaks, context.version)
         self.function = next(op for op in module.ops if isinstance(op, func.FuncOp))
         self.language = context.analysis.language
         # The C name of every value that is a variable.

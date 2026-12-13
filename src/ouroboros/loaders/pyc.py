@@ -16,6 +16,7 @@ from __future__ import annotations
 import dis
 import importlib.util
 import struct
+import sys
 import types
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -25,9 +26,10 @@ from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.bytecode import READERS, Instruction, Unit, load_units
-from ouroboros.loaders.common import LoaderError
+from ouroboros.loaders.common import LoaderError, made_by
 
 HEADER = 16
+THIS_PYTHON = f"CPython {sys.version_info.major}.{sys.version_info.minor}"
 REF_FLAG = 0x80
 # How deep constants may nest, and how large a file is read.
 DEPTH = 100
@@ -253,12 +255,30 @@ def decoded(code: types.CodeType) -> Iterator[Instruction]:
         )
 
 
+def is_compiled(buf: BinaryBuffer) -> bool:
+    """Whether the file is a compiled module and not Python source."""
+    return len(buf) > HEADER and buf.read(2, 2) == b"\r\n"
+
+
+def module(buf: BinaryBuffer) -> types.CodeType:
+    """The module's code object: read from a `.pyc`, or compiled from source.
+
+    Compiling turns text into a code object and runs none of it.
+    """
+    if is_compiled(buf):
+        return real(module_code(buf))
+    if len(buf) > LARGEST:
+        raise LoaderError("the file is too large to be one module")
+    return compile(buf.read(0, len(buf)), buf.path.name, "exec", dont_inherit=True, optimize=0)
+
+
 def units(buf: BinaryBuffer) -> Iterator[Unit]:
     """The module and every function, class body and lambda in it, outermost first."""
+    problems = (ValueError, TypeError, SyntaxError, struct.error, RecursionError, MemoryError)
     try:
-        waiting = [real(module_code(buf))]
-    except (ValueError, TypeError, struct.error, UnicodeDecodeError, RecursionError) as problem:
-        raise LoaderError(f"not a readable .pyc: {problem}") from None
+        waiting = [module(buf)]
+    except problems as problem:
+        raise LoaderError(f"not readable Python: {problem}") from None
     while waiting:
         code = waiting.pop(0)
         try:
@@ -289,3 +309,18 @@ class PycLoader:
         load_units(program, "python", "pyc", buf)
         version = int.from_bytes(buf.read(0, 2), "little")
         program.set_meta("compiler", f"cpython magic {version}")
+        made_by(program, f"{THIS_PYTHON} (magic number {version})")
+
+
+@register_loader
+class PythonSourceLoader:
+    """Python source, read by compiling it here. Nothing in it is run."""
+
+    name = "py"
+
+    def sniff(self, buf: BinaryBuffer) -> int:
+        return 80 if buf.path.suffix == ".py" and not is_compiled(buf) else 0
+
+    def load(self, buf: BinaryBuffer, program: ProgramDB) -> None:
+        load_units(program, "python", "py", buf)
+        made_by(program, f"Python source, compiled for reading by {THIS_PYTHON}")
