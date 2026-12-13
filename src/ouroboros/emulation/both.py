@@ -43,14 +43,19 @@ def both(engine: Engine, process: Process, steps: int) -> list[Difference]:
     for choice in list(process.choices):
         engine.restore(choice.saved)
         kept = len(engine.events)
-        process.forced = {(choice.question, choice.count): choice.other}
+        if callable(choice.other):
+            choice.other()
+            # Mark the asking as answered, so the changed field is not taken for a new question.
+            process.forced = {(choice.question, choice.count): None}
+        else:
+            process.forced = {(choice.question, choice.count): choice.other}
         engine.start(choice.pc, steps=steps)
         after_usual, after_other = told(usual[kept:]), told(engine.events[kept:])
         found.append(
             Difference(
                 choice.question,
                 process.show(choice.usual),
-                process.show(choice.other),
+                "the other answer" if callable(choice.other) else process.show(choice.other),
                 [line for line in after_usual if line not in after_other],
                 [line for line in after_other if line not in after_usual],
             )

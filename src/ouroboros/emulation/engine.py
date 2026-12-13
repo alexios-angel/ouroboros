@@ -124,6 +124,20 @@ class Engine:
     def reg_write(self, name: str, value: Value) -> None:
         self.cpu.set_register(name, value)
 
+    def wide_at(self, address: Value, limit: int = 512) -> str | None:
+        """The printable UTF-16 text at `address`, ended by a zero, when that is what is there."""
+        if address is None or self.memory.region_at(address) is None:
+            return None
+        try:
+            data = self.memory.read(address, limit, READ, short=True)
+        except Fault:
+            return None
+        end = next((i for i in range(0, len(data) - 1, 2) if data[i : i + 2] == b"\0\0"), None)
+        if end is None or end < 4:
+            return None
+        text = data[:end].decode("utf-16-le", "replace")
+        return text if text.isprintable() and text.isascii() else None
+
     def text_at(self, address: Value, limit: int = 256) -> str | None:
         """The printable, NUL-ended text at `address`, when that is what is there."""
         if address is None or self.memory.region_at(address) is None:

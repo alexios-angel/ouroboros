@@ -203,3 +203,37 @@ def test_artefacts_and_reports(tmp_path: Path) -> None:
     assert [row[0] for row in report.techniques(engine.events)] == ["T1027.002"]
     bundle = report.stix(engine.events)
     assert bundle["type"] == "bundle" and bundle == report.stix(engine.events)
+
+
+def test_a_windows_check_is_answered_as_an_unwatched_machine_and_both_ways(
+    tmp_path: Path,
+) -> None:
+    engine, process, entry = machine(tmp_path, "env-pe-x86_64/envwin.O1.exe")
+    assert engine.start(entry, steps=50_000) == "the program exited with 0"
+    asked = told(engine, "environment check")
+    assert "PEB.BeingDebugged: read 0" in asked
+    assert "is a debugger attached (IsDebuggerPresent): told 0" in asked
+    assert 'puts("no debugger") = 1' in told(engine, "library call")
+    differences = both(engine, process, 50_000)
+    assert any(
+        any("a debugger is attached" in line for line in one.only_other) for one in differences
+    )
+
+
+def test_the_windows_loader_lists_name_the_program_and_its_libraries(tmp_path: Path) -> None:
+    from ouroboros.emulation.os import hide, windows
+
+    engine, process, _ = machine(tmp_path, "os-pe-x86_64/winblock.O1.exe")
+    at = windows.LAYOUT[8]
+    head = windows.LOADER + at["lists"]
+    names, entry = [], int.from_bytes(engine.read(head, 8), "little")
+    while entry != head:
+        text = int.from_bytes(engine.read(entry + at["base_name"] + 8, 8), "little")
+        names.append(engine.wide_at(text))
+        entry = int.from_bytes(engine.read(entry, 8), "little")
+    assert names[:3] == ["winblock.O1.exe", "ntdll.dll", "KERNEL32.DLL"]
+    # A library asked for by name gets a base, and a function in it a gate that answers.
+    assert process.module("user32.dll") == process.module("USER32")
+    assert process.gate_for("IsDebuggerPresent") == process.gate_for("IsDebuggerPresent")
+    # Every question in the table has the two answers, and the watched ones differ somewhere.
+    assert all(len(pair) == 2 for pair in hide.ANSWERS.values())

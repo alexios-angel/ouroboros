@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from ouroboros.emulation.engine import USEROP, Engine
+from ouroboros.emulation.engine import READS, USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
 from ouroboros.emulation.vm import Value
 from ouroboros.sleigh.types import RawPcodeOp
@@ -35,7 +35,9 @@ THREAD = 0x5000_0000
 # call of an import: addresses nothing is mapped at, each a gate.
 KERNEL = 0xFFFF_F000
 RETURNED = 0xFFFF_E000
-IMPORTS = 0xFFFF_0000
+# Where control comes back to between the functions of a list being called in turn.
+CONTINUE = 0xFFFF_D000
+IMPORTS = 0xFFF0_0000
 
 Service = Callable[["Process", list[Value]], Value]
 # How many questions with two answers one run remembers.
@@ -49,7 +51,8 @@ class Choice:
     question: str
     count: int
     usual: Value
-    other: Value
+    # The other answer, or what to do to the machine to give it.
+    other: Value | Callable[[], None]
     pc: int
     saved: Any
 
@@ -100,6 +103,15 @@ class Process:
         self.top = HEAP
         self.entry = 0
         self.import_names: dict[int, str] = {}
+        self.import_gates: dict[str, int] = {}
+        # The library each imported name comes from, as the file says it.
+        self.import_libraries: dict[str, str] = {}
+        # Functions still to call in turn, where to go after the last, and what to answer.
+        self.pending: list[int] = []
+        self.resume = 0
+        self.answer: Value = 0
+        # The build of the system, where service numbers depend on it.
+        self.build = ""
         self.order: Literal["little", "big"] = (
             "big" if self.analysis.language.bigendian else "little"
         )
@@ -130,23 +142,29 @@ class Process:
         self.entry = int(program.meta("entry", 0))
         self.start(arguments)
         # An import's slot holds an address that is a gate, so a call through it is seen.
-        for index, (slot, name, _) in enumerate(program.imports()):
-            gate = IMPORTS + index * 16
-            self.import_names[gate] = name
-            engine.gates[gate] = self._imported
+        for slot, name, library_name in program.imports():
+            gate = self.gate_for(name, library_name)
             if engine.memory.region_at(slot) is not None:
                 engine.write(slot, gate.to_bytes(self.word, self.order))
         engine.gates[KERNEL] = self._interrupt
+        engine.gates[CONTINUE] = self._continue
         engine.gates[RETURNED] = self._returned
         engine.hook_add(USEROP, self._userop)
         return self.entry
 
-    def save(self) -> tuple[int, int, dict[str, int]]:
-        return self.handles, self.top, dict(self.asked)
+    def save(self) -> tuple[Any, ...]:
+        return (
+            self.handles,
+            self.top,
+            dict(self.asked),
+            list(self.pending),
+            self.resume,
+            self.answer,
+        )
 
-    def reload(self, held: tuple[int, int, dict[str, int]]) -> None:
-        self.handles, self.top, asked = held
-        self.asked = dict(asked)
+    def reload(self, held: tuple[Any, ...]) -> None:
+        self.handles, self.top, asked, pending, self.resume, self.answer = held
+        self.asked, self.pending = dict(asked), list(pending)
 
     def choose(self, question: str, usual: Value, other: Value) -> Value:
         """Answer a question about the surroundings, and remember it has another answer.
@@ -165,6 +183,31 @@ class Process:
         answer = usual if forced is None else forced
         engine.emit("environment check", f"{question}: told {self.show(answer)}", "T1497")
         return answer
+
+    def watch_field(self, address: int, size: int, question: str, other: int) -> None:
+        """Treat a read of the field at `address` as a question whose other answer is `other`."""
+        engine = self.engine
+        seen: set[int] = set()
+
+        def read(engine: Engine, _address: int, _size: int) -> None:
+            if engine.cpu.pc in seen:
+                return
+            seen.add(engine.cpu.pc)
+            count = self.asked.get(question, 0)
+            self.asked[question] = count + 1
+            now = int.from_bytes(engine.read(address, size), "little")
+            if len(self.choices) < CHOICES and (question, count) not in self.forced:
+                # ponytail: the instruction is run again from its start with the field
+                # changed; right when the read is the first thing the instruction does.
+                change = lambda: engine.memory.write(  # noqa: E731
+                    address, other.to_bytes(size, "little"), force=True
+                )
+                self.choices.append(
+                    Choice(question, count, now, change, engine.cpu.pc, engine.snapshot())
+                )
+            engine.emit("environment check", f"{question}: read {self.show(now)}", "T1497")
+
+        engine.hook_add(READS, read, address, address + size - 1)
 
     def allocate(self, size: Value) -> int:
         """Fresh zeroed memory of at least `size` bytes, a whole number of pages."""
@@ -206,14 +249,14 @@ class Process:
         engine, abi = self.engine, self.abi
         assert abi is not None
         number = engine.reg_read(abi.syscall_number)
-        name = None if number is None else abi.syscall_name(number)
+        name = None if number is None else abi.syscall_name(number, self.build)
         if name is None:
             engine.emit(
                 SYSTEM_CALL, f"service {number if number is None else hex(number)}: no name"
             )
             engine.reg_write(abi.syscall_result, None)
             return
-        taken = [engine.reg_read(r) for r in abi.syscall_arguments[: abi.syscall_arity(name)]]
+        taken = self.service_arguments(name)
         model = self.services.get(name)
         result = model(self, taken) if model is not None else None
         told = "nobody knows (no model)" if model is None else self.show(result)
@@ -223,7 +266,7 @@ class Process:
     def show(self, value: Value) -> str:
         if value is None:
             return "?"
-        text = self.engine.text_at(value)
+        text = self.engine.text_at(value) or self.engine.wide_at(value)
         if text is not None:
             return '"' + text.encode("unicode_escape").decode().replace('"', '\\"') + '"'
         return str(value) if value < 10 else hex(value)
@@ -250,7 +293,54 @@ class Process:
             engine.emit(LIBRARY_CALL, f"{name}({shown}) = {self.show(result)}")
         if prototype.integer_result:
             engine.reg_write(prototype.integer_result, result)
-        return self.leave()
+        back = self.leave()
+        popped = self.popped(name, None if model is None else model[0])
+        if popped:
+            sp_name = self.analysis.conventions.stack_pointer
+            engine.reg_write(sp_name, (engine.reg_read(sp_name) or 0) + popped)
+        return back
+
+    def popped(self, name: str, count: int | None) -> int:
+        """The bytes of arguments the function called `name` takes off the stack itself."""
+        return 0
+
+    def service_arguments(self, name: str) -> list[Value]:
+        """The arguments of the system call being made, by this system's convention."""
+        abi = self.abi
+        assert abi is not None
+        return [self.engine.reg_read(r) for r in abi.syscall_arguments[: abi.syscall_arity(name)]]
+
+    def gate_for(self, name: str, library_name: str = "") -> int:
+        """The address that stands for the library function `name`; a call of it is seen."""
+        gate = self.import_gates.get(name)
+        if gate is None:
+            gate = self.import_gates[name] = IMPORTS + len(self.import_gates) * 16
+            self.import_names[gate] = name
+            self.engine.gates[gate] = self._imported
+        if library_name:
+            self.import_libraries[name] = library_name
+        return gate
+
+    def call_each(self, functions: list[int], answer: Value = 0) -> None:
+        """From a library model: call `functions` in turn, then return `answer` to its caller."""
+        back = self.leave()
+        if back is None:
+            return
+        self.pending, self.resume, self.answer, self.goes = list(functions), back, answer, CONTINUE
+
+    def _continue(self, engine: Engine) -> int | None:
+        if not self.pending:
+            result = self.analysis.conventions.default.integer_result
+            if result:
+                engine.reg_write(result, self.answer)
+            return self.resume
+        if self.x86:
+            # Room for the return address `enter` puts in place.
+            sp_name = self.analysis.conventions.stack_pointer
+            engine.reg_write(sp_name, (engine.reg_read(sp_name) or 0) - self.word)
+        self.enter(self.pending.pop(0), [], CONTINUE)
+        goes, self.goes = self.goes, None
+        return goes
 
     def argument(self, index: int) -> Value:
         """The argument at `index` of the call a gate was entered by."""
