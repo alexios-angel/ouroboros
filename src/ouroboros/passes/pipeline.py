@@ -197,6 +197,7 @@ class PassPipeline:
         # How often each function was done over because a callee's signature moved.
         again: dict[int, int] = {}
         done = 0
+        longest = longest_block(analysis)
         pool = None
         if jobs > 1:
             program.commit()
@@ -242,7 +243,7 @@ class PassPipeline:
                     after = program.function_at(entry)
                     if before and after and before.signature != after.signature:
                         # Whoever read the old signature reads it again, a bounded number of times.
-                        for caller in callers_of(analysis, entry):
+                        for caller in callers_of(analysis, entry, longest):
                             if again.get(caller, 0) < REDO_LIMIT:
                                 again[caller] = again.get(caller, 0) + 1
                                 program.execute(
@@ -327,17 +328,28 @@ def _refers_to(analysis: Analysis, entry: int) -> list[int]:
     return targets + [final for t in targets if (final := analysis.program.call_target(t)) != t]
 
 
-def callers_of(analysis: Analysis, entry: int) -> list[int]:
+def longest_block(analysis: Analysis) -> int | None:
+    """The size of the program's longest block, or None when it has no blocks."""
+    (longest,) = analysis.program.execute("SELECT max(stop - start) FROM blocks").fetchone()
+    return longest
+
+
+def callers_of(analysis: Analysis, entry: int, longest: int | None) -> list[int]:
     """The functions that refer to the one at `entry`, itself included if it does.
 
     Taking its address counts as much as calling it: both read its signature.
+    `longest` is what `longest_block` gives. A block that holds a reference
+    starts no further before it than that, so the blocks of each reference are
+    looked up by where they start, where trying every block of the program
+    against the references made each call as slow as the program is big.
     """
     rows = analysis.program.execute(
-        "SELECT DISTINCT blocks.function FROM xrefs JOIN blocks"
-        " ON xrefs.source >= blocks.start AND xrefs.source < blocks.stop"
+        "SELECT DISTINCT blocks.function FROM xrefs CROSS JOIN blocks"
+        " ON blocks.start BETWEEN xrefs.source - ? AND xrefs.source"
+        " AND xrefs.source < blocks.stop"
         " WHERE xrefs.target = ? OR xrefs.target IN"
         " (SELECT entry FROM trampolines WHERE final = ?) ORDER BY 1",
-        (entry, entry),
+        (longest, entry, entry),
     )
     return [caller for (caller,) in rows]
 
