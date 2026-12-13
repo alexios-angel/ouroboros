@@ -142,6 +142,17 @@ def function_texts(analysis: Analysis, emitter: str) -> dict[int, str]:
     return texts
 
 
+def once(text: str, declared: set[str]) -> str:
+    """A function's text without the structure declarations an earlier function printed."""
+    kept = []
+    while text.startswith("struct "):
+        block, _, text = text.partition("};\n\n")
+        if block not in declared:
+            declared.add(block)
+            kept.append(block + "};\n\n")
+    return "".join(kept) + text
+
+
 def listing(
     analysis: Analysis, emitter: str, only: str | None = None, naming: names.Naming | None = None
 ) -> str:
@@ -152,6 +163,7 @@ def listing(
         declared = [place.declaration() for place in shared_globals(analysis.program)]
         if declared:
             parts.append("\n".join(declared) + "\n")
+    declared: set[str] = set()
     for entry, text in function_texts(analysis, emitter).items():
         function = analysis.program.function_at(entry)
         assert function is not None
@@ -159,7 +171,7 @@ def listing(
             text = naming.apply(entry, text)
         if only and only not in (function.name, f"{entry:#x}", names.defined_name(text)):
             continue
-        parts.append(text)
+        parts.append(once(text, declared))
     return "\n".join(parts)
 
 

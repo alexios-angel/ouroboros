@@ -1,0 +1,3 @@
+# The default passes, with structure types recovered for pointer parameters.
+[options.types]
+structures = true

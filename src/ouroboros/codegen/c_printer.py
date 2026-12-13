@@ -821,6 +821,21 @@ class _Emitter:
 
     # The whole function
 
+    def structures(self) -> list[str]:
+        """The declarations of the structures this function's parameters point at."""
+        out = []
+        for name, layout in sorted(self.context.notes.get("structures", {}).items()):
+            out.append(f"struct {name} {{")
+            end = 0
+            for offset, width in layout:
+                if offset > end:
+                    # Bytes nothing here reads; they keep the next field in its place.
+                    out.append(f"{INDENT}uint8_t pad_{end:x}[{offset - end}];")
+                out.append(f"{INDENT}{c_type(8 * width)} field_{offset:x};")
+                end = offset + width
+            out += ["};", ""]
+        return out
+
     def emit(self) -> str:
         self.classify()
         self.find_signs()
@@ -840,14 +855,21 @@ class _Emitter:
         if returned is not None:
             kind = c_type(bits_of(returned), bool(signature.get("return_signed")))
         keys = self.context.notes.get("parameters", [])
+        pointers = self.context.notes.get("parameter_structures", {})
         parameters = ", ".join(
-            f"{c_type(self.parameters[i][1], ('input', *keys[i][:2]) in self.signed_keys)}"
+            f"struct {pointers[i]} *{self.parameters.get(i, (f'param_{i + 1}',))[0]}"
+            if i in pointers
+            else f"{c_type(self.parameters[i][1], ('input', *keys[i][:2]) in self.signed_keys)}"
             f" {self.parameters[i][0]}"
             if i in self.parameters
             else f"uint64_t param_{i + 1}"
             for i in range(int(signature["params"]))
         )
-        out = [f"{kind} {self.function.sym_name.data}({parameters or 'void'})", "{"]
+        out = [
+            *self.structures(),
+            f"{kind} {self.function.sym_name.data}({parameters or 'void'})",
+            "{",
+        ]
         for name, declared in self.declared.items():
             if "[" in declared:
                 base, _, extent = declared.partition("[")

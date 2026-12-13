@@ -35,6 +35,7 @@ from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.prototype import c_string
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.simplify import simplify
+from ouroboros.passes.structures import recover_structures
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 # A constant offset past this is not taken for a field of anything.
@@ -277,3 +278,5 @@ class Types:
             simplify(region)
         if narrow_parameters(region, context) | narrow_returns(region, context):
             simplify(region)
+        if context.options.get("types", {}).get("structures"):
+            recover_structures(region, context)

@@ -26,6 +26,7 @@ uv run ouro resume program               # carry on after a stop or a kill
 uv run ouro suggest program --export names.json   # propose better names
 uv run ouro decompile program --names names.json  # print C under those names
 uv run ouro tui program                  # browse in the terminal
+uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->field structure types
 ```
 
 Work is kept in `program.ouro` beside the binary, so nothing is done twice.
