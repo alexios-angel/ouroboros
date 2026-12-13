@@ -150,6 +150,14 @@ def zipapp() -> Gate:
 
 CAST = re.compile(r"\((?:u?int\d+_t|(?:unsigned )?__int128|code)(?: \*)?\)")
 TEMPORARY = re.compile(r"^ +\S.* local_\d+;$", re.MULTILINE)
+FIELD_DEREF = re.compile(r"\*\((?:u?int\d+_t|(?:unsigned )?__int128|code) \*\)\(")
+BARE_COPY = re.compile(r"^ +local_\d+ = local_\d+;$", re.MULTILINE)
+ARTIFACT_READ = re.compile(r"\bin_[A-Z][A-Z0-9]*\b")
+LOOP_KINDS = (
+    ("for", re.compile(r"\bfor \(")),
+    ("while", re.compile(r"^\s*while \(", re.MULTILINE)),
+    ("do", re.compile(r"^\s*do \{", re.MULTILINE)),
+)
 
 
 def readability() -> str:
@@ -160,9 +168,13 @@ def readability() -> str:
         "gotos": len(re.findall(r"\bgoto\b", text)),
         "casts": len(CAST.findall(text)),
         "temporaries": len(TEMPORARY.findall(text)),
+        "field derefs": len(FIELD_DEREF.findall(text)),
+        "copies": len(BARE_COPY.findall(text)),
+        "artifact reads": len(ARTIFACT_READ.findall(text)),
     }
     per = ", ".join(f"{name} {100 * count / lines:.1f}" for name, count in counts.items())
-    return f"readability per 100 lines of {lines}: {per}"
+    loops = ", ".join(f"{kind} {len(pat.findall(text))}" for kind, pat in LOOP_KINDS)
+    return f"readability per 100 lines of {lines}: {per}\nloops (count): {loops}"
 
 
 def structure() -> str:
