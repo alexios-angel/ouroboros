@@ -9,8 +9,10 @@ build is the one below, and each answer is on the record.
 from __future__ import annotations
 
 import json
+import struct
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
@@ -444,6 +446,23 @@ def _counter(os: Process, args: list[Value]) -> Value:
     return 1
 
 
+@library("GetSystemTime", 1)
+@library("GetLocalTime", 1)
+def _calendar(os: Process, args: list[Value]) -> Value:
+    """Year, month, weekday, day, hour, minute, second and millisecond, a 16-bit number each.
+
+    ponytail: the made-up machine keeps UTC, so local time is the same; a time zone in
+    `hide.py` when a program's behaviour turns on one.
+    """
+    ticks = 133_480_000_000_000_000 + os.engine.cpu.steps * 10
+    now = datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10)
+    fields = (now.year, now.month, now.isoweekday() % 7, now.day, now.hour, now.minute,
+              now.second, now.microsecond // 1000)  # fmt: skip
+    if args[0]:
+        os.engine.write(args[0], struct.pack("<8H", *fields))
+    return 0
+
+
 @library("QueryPerformanceFrequency", 1)
 def _frequency(os: Process, args: list[Value]) -> Value:
     assert isinstance(os, Windows)
@@ -576,12 +595,6 @@ def _command_line_wide(_os: Process, _args: list[Value]) -> Value:
 @library("lstrlenA", 1)
 def _length(os: Process, args: list[Value]) -> Value:
     text = os.engine.text_at(args[0])
-    return None if text is None else len(text)
-
-
-@library("lstrlenW", 1)
-def _wide_length(os: Process, args: list[Value]) -> Value:
-    text = os.engine.wide_at(args[0])
     return None if text is None else len(text)
 
 

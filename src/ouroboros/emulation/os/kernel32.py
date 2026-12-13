@@ -13,12 +13,14 @@ event with a second answer, like the debugger checks.
 
 from __future__ import annotations
 
+import string
+import unicodedata
 from collections.abc import Callable
 from typing import cast
 
 import ouroboros.emulation.os.hide as hide
-from ouroboros.emulation.os.process import HEAP, Process, library
-from ouroboros.emulation.os.windows import TEB, Windows, ask
+from ouroboros.emulation.os.process import HEAP, LIBRARY, Process, library
+from ouroboros.emulation.os.windows import CELLS, PARAMETERS, TEB, Windows, ask, quiet
 from ouroboros.emulation.vm import Value
 
 Model = Callable[[Windows, list[Value]], Value]
@@ -365,3 +367,64 @@ def _list_depth(os: Windows, args: list[Value]) -> Value:
 
 windows("InitializeCriticalSectionEx", 3)(lambda _os, _: 1)
 windows("GetProcessHeap", 0)(lambda _os, _: HEAP)
+
+
+# Text, memory and the program's own arguments.
+
+quiet({"AreFileApisANSI": 0}, 1)
+
+
+def kinds(character: str) -> int:
+    """The flags `GetStringTypeW` gives one character: upper, lower, digit and the rest."""
+    category = unicodedata.category(character)
+    tests = (
+        (character.isupper(), 0x1), (character.islower(), 0x2), (category == "Nd", 0x4),
+        (character.isspace(), 0x8), (category[0] in "PS", 0x10), (category == "Cc", 0x20),
+        (category == "Zs" or character == "\t", 0x40), (character in string.hexdigits, 0x80),
+        (character.isalpha(), 0x100), (category != "Cn", 0x200),
+    )  # fmt: skip
+    return sum(flag for holds, flag in tests if holds)
+
+
+@windows("GetStringTypeW", 4)
+def _string_type(os: Windows, args: list[Value]) -> Value:
+    """Checked against Wine's `dlls/kernelbase/locale.c`: no text is an invalid parameter,
+    a count of -1 means up to and with the ending zero.
+
+    ponytail: the first kind of information only (letters, digits, spaces); the other two
+    are nobody-knows until a program asks.
+    """
+    kind, source, count, out = args
+    if not source:
+        return fail(os, INVALID_PARAMETER)
+    if kind != 1 or count is None or not out:
+        return None
+    if count & 0x8000_0000:
+        count = (_wide_count(os, source) or 0) + 1
+    text = os.engine.read(source, 2 * count).decode("utf-16-le", "surrogatepass")
+    os.engine.write(out, b"".join(kinds(c).to_bytes(2, "little") for c in text))
+    return 1
+
+
+def _wide_count(os: Windows, at: int) -> Value:
+    return LIBRARY["wcslen"][1](os, [at])
+
+
+@windows("IsBadReadPtr", 2)
+@windows("IsBadWritePtr", 2)
+@windows("IsBadStringPtrA", 2)
+@windows("IsBadStringPtrW", 2)
+def _bad_pointer(os: Windows, args: list[Value]) -> Value:
+    return None if args[0] is None else int(os.engine.memory.region_at(args[0]) is None)
+
+
+@windows("__getmainargs", 5)
+def _main_arguments(os: Windows, args: list[Value]) -> Value:
+    """The older C runtime's way to the arguments (Wine: `dlls/msvcrt/data.c`): the count,
+    the list and the environment's list are left where the three pointers say."""
+    count, values, environment = args[:3]
+    os.put(count, number(os, CELLS, 4))
+    for at, value in ((values, PARAMETERS + 0x400), (environment, number(os, CELLS + 2 * os.word))):
+        if at:
+            os.words(at, value)
+    return 0

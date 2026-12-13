@@ -47,6 +47,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.solver.solve",
     "ouroboros.solver.z3_backend",
     "ouroboros.loaders.elf",
+    "ouroboros.loaders.ape",
     "ouroboros.loaders.pe",
     "ouroboros.loaders.macho",
     "ouroboros.loaders.hexfile",

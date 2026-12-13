@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from ouroboros.__main__ import main
+from ouroboros.abi import syscalls
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.emulation import report
@@ -19,6 +20,8 @@ from ouroboros.emulation.both import both
 from ouroboros.emulation.engine import CODE, WRITES, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault, Memory
 from ouroboros.emulation.os import SYSTEMS, Process
+from ouroboros.loaders.ape import unescaped
+from ouroboros.loaders.common import LoaderError, load_binary
 
 CORPUS = Path(__file__).parents[1] / "corpus"
 
@@ -61,7 +64,12 @@ def told(engine: Engine, kind: str) -> list[str]:
     return [event.detail for event in engine.events if event.kind == kind]
 
 
-@pytest.mark.parametrize("binary", ["emu-elf-x86_64/decode.O1", "emu-elf-i386/decode.O1"])
+@pytest.mark.parametrize(
+    "binary",
+    # The last is the first again in the shape of a portable executable: its ELF header
+    # is spelled in a script, and the loader reads it from there.
+    ["emu-elf-x86_64/decode.O1", "emu-elf-i386/decode.O1", "emu-elf-x86_64/decode.O1.ape"],
+)
 def test_a_decoded_string_is_reported(tmp_path: Path, binary: str) -> None:
     engine, _, entry = machine(tmp_path, binary)
     assert engine.start(entry, steps=20_000) == "the program exited with 0"
@@ -372,3 +380,45 @@ def test_the_processor_is_asked_about_and_both_answers_are_shown(tmp_path: Path)
     assert "T1497.003" in {event.technique for event in engine.events}
     asked = [line for line in told(engine, "environment check") if "hypervisor" in line]
     assert asked == ["is a hypervisor present (CPUID): told 0"]
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_windows_answers_about_text_memory_and_the_date(tmp_path: Path, folder: str) -> None:
+    # The fixture checks each answer itself and exits with the number of the first wrong one.
+    engine, _, entry = machine(tmp_path, f"{folder}/textwin.O1.exe")
+    assert engine.start(entry, steps=200_000) == "the program exited with 0"
+
+
+def test_a_portable_executable_holds_the_program_its_script_spells(tmp_path: Path) -> None:
+    plain, portable = (
+        load_binary(CORPUS / "emu-elf-x86_64" / name, tmp_path / (name + ".ouro"))
+        for name in ("decode.O1", "decode.O1.ape")
+    )
+    assert portable.meta("loader") == "ape" and plain.meta("loader") == "elf"
+    assert portable.meta("entry") == plain.meta("entry")
+    shape = [
+        [(s.name, s.start, s.size, s.file_size) for s in p.segments()] for p in (plain, portable)
+    ]
+    assert shape[0] == shape[1]
+    # A processor the file holds no program for is refused, not guessed.
+    with pytest.raises(LoaderError, match="holds no program"):
+        load_binary(
+            CORPUS / "emu-elf-x86_64" / "decode.O1.ape",
+            tmp_path / "other.ouro",
+            options={"language": "AARCH64:LE:64:v8A"},
+        )
+
+
+def test_octal_escapes_spell_bytes_one_to_three_digits_each() -> None:
+    assert unescaped(rb"\177ELF\2\1\011x\0") == b"\x7fELF\x02\x01\tx\x00"
+
+
+def test_the_harvested_numbers_agree_with_the_kernels() -> None:
+    # Numbers any reference gives: the harvest read the packed columns the right way round.
+    calls = syscalls.sysv()["calls"]
+    assert calls["openat"] == {
+        "linux": 257, "linux-arm64": 56, "macos": 463, "macos-class": 2,
+        "freebsd": 499, "openbsd": 321, "netbsd": 468,
+    }  # fmt: skip
+    assert syscalls.LINUX_X86_64[0] == "read" and syscalls.LINUX_X86_64[59] == "execve"
+    assert syscalls.BSD["freebsd"][477] == "mmap" and syscalls.BSD["openbsd"][49] == "mmap"

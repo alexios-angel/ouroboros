@@ -136,7 +136,9 @@ class Process:
     def load(self, arguments: tuple[str, ...] = ("program",)) -> int:
         """Map the program, a stack with its arguments, and the gates. Gives the entry."""
         engine, program = self.engine, self.analysis.program
-        for segment in program.segments():
+        # Those with bytes in the file first, so a template sharing a section's address is
+        # the one left out, whichever the file lists first.
+        for segment in sorted(program.segments(), key=lambda s: not s.file_size):
             permissions = (
                 (READ if segment.readable else 0)
                 | (WRITE if segment.writable else 0)
@@ -513,6 +515,29 @@ def _strcmp(os: Process, args: list[Value]) -> Value:
     read = os.engine.memory.read
     left, right = (read(at, limit, READ, short=True).split(b"\0", 1)[0] for at in (first, second))
     return _order(left, right)
+
+
+@library("strcasecmp", 2)
+@library("_stricmp", 2)
+@library("_strcmpi", 2)
+@library("stricmp", 2)
+@library("lstrcmpiA", 2)
+def _stricmp(os: Process, args: list[Value]) -> Value:
+    if None in args:
+        return None
+    read = os.engine.memory.read
+    left, right = (read(at or 0, 0x1000, READ, short=True).split(b"\0", 1)[0] for at in args)
+    return _order(left.lower(), right.lower())
+
+
+@library("wcslen", 1)
+@library("lstrlenW", 1)
+def _wcslen(os: Process, args: list[Value]) -> Value:
+    if args[0] is None:
+        return None
+    data = os.engine.memory.read(args[0], 0x8000, READ, short=True)
+    end = data[: len(data) & ~1].decode("utf-16-le", "surrogatepass").find("\0")
+    return None if end < 0 else end
 
 
 @library("memcmp", 3)

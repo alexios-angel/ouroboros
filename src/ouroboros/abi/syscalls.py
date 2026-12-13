@@ -1,13 +1,38 @@
 """Kernel service numbers, by platform.
 
-ponytail: these list the services a small program is likely to use, not all of
-them. A number that is missing is reported by number. Extend the tables from
-the kernel's own headers when a fuller list is wanted.
+The tables typed in here hold the kernels' own names for the services a small
+program uses. Behind them stands a wider table harvested from Cosmopolitan
+Libc (`sysv.json`, written by `tools/abi/harvest_sysv.py`), which numbers
+about four hundred calls for Linux, macOS, FreeBSD, OpenBSD and NetBSD in one
+row each. Where the two name a number differently, the name typed in here is
+the one used. A number in neither is reported by number.
 """
 
 from __future__ import annotations
 
+import json
+from functools import cache
+from importlib.resources import files
+from typing import Any
+
+
+@cache
+def sysv() -> dict[str, Any]:
+    """The harvested table: calls by name with a number for each system, and constants."""
+    return json.loads(files("ouroboros.abi").joinpath("sysv.json").read_text())
+
+
+def harvested(system: str) -> dict[int, str]:
+    """The calls of one system by number; of two names for a number, the first in the alphabet."""
+    table: dict[int, str] = {}
+    for name, row in sysv()["calls"].items():
+        if system in row:
+            table.setdefault(row[system], name)
+    return table
+
+
 LINUX_X86_64: dict[int, str] = {
+    **harvested("linux"),
     0: "read", 1: "write", 2: "open", 3: "close", 4: "stat", 5: "fstat", 8: "lseek",
     9: "mmap", 10: "mprotect", 11: "munmap", 12: "brk", 13: "rt_sigaction",
     14: "rt_sigprocmask", 16: "ioctl", 21: "access", 22: "pipe", 32: "dup", 33: "dup2",
@@ -43,6 +68,7 @@ LINUX_I386: dict[int, str] = {
 }  # fmt: skip
 
 LINUX_AARCH64: dict[int, str] = {
+    **harvested("linux-arm64"),
     17: "getcwd", 23: "dup", 24: "dup3", 25: "fcntl", 29: "ioctl", 34: "mkdirat",
     35: "unlinkat", 48: "faccessat", 49: "chdir", 56: "openat", 57: "close", 59: "pipe2",
     61: "getdents64", 62: "lseek", 63: "read", 64: "write", 78: "readlinkat",
@@ -56,6 +82,7 @@ LINUX_AARCH64: dict[int, str] = {
 }  # fmt: skip
 
 XNU_ARM64: dict[int, str] = {
+    **harvested("macos"),
     1: "exit", 2: "fork", 3: "read", 4: "write", 5: "open", 6: "close", 7: "wait4",
     10: "unlink", 12: "chdir", 20: "getpid", 24: "getuid", 26: "ptrace", 37: "kill",
     39: "getppid", 54: "ioctl", 59: "execve", 73: "munmap", 74: "mprotect", 92: "fcntl",
@@ -113,3 +140,9 @@ def xnu_class(number: int, width: int = 32) -> str:
     if number >> (width - 1):
         return "Mach trap"
     return XNU_CLASSES.get(number >> 24, "BSD" if number < 1 << 24 else "unknown class")
+
+
+# The BSDs, from the harvested table alone.
+BSD: dict[str, dict[int, str]] = {
+    system: harvested(system) for system in ("freebsd", "openbsd", "netbsd")
+}
