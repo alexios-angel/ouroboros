@@ -1,0 +1,55 @@
+{
+ "format": "ELF",
+ "entry": 67208,
+ "segments": [
+  [
+   0,
+   1672,
+   true,
+   false,
+   false
+  ],
+  [
+   67208,
+   920,
+   true,
+   false,
+   true
+  ],
+  [
+   199656,
+   4,
+   true,
+   true,
+   false
+  ],
+  [
+   133664,
+   1504,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {
+  "__libc_csu_fini": 68028,
+  "__libc_csu_init": 67912,
+  "_start": 67208,
+  "add": 67508,
+  "apply": 67440,
+  "dot": 67264,
+  "main": 67672,
+  "max_of": 67532,
+  "mul": 67524,
+  "reverse": 67368,
+  "sub": 67516,
+  "total_name_length": 67284
+ },
+ "imports": [
+  "__libc_start_main",
+  "abort",
+  "printf",
+  "strlen"
+ ],
+ "relocations": 4
+}

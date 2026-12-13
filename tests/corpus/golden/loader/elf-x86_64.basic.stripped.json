@@ -1,0 +1,52 @@
+{
+ "format": "ELF",
+ "entry": 4544,
+ "segments": [
+  [
+   0,
+   1632,
+   true,
+   false,
+   false
+  ],
+  [
+   4096,
+   1777,
+   true,
+   false,
+   true
+  ],
+  [
+   8192,
+   648,
+   true,
+   false,
+   false
+  ],
+  [
+   15792,
+   592,
+   true,
+   false,
+   false
+  ],
+  [
+   16384,
+   24,
+   true,
+   true,
+   false
+  ]
+ ],
+ "functions": {},
+ "imports": [
+  "_ITM_deregisterTMCloneTable",
+  "_ITM_registerTMCloneTable",
+  "__cxa_finalize",
+  "__gmon_start__",
+  "__libc_start_main",
+  "__printf_chk",
+  "strtol"
+ ],
+ "relocations": 10
+}

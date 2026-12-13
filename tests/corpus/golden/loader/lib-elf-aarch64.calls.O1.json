@@ -1,0 +1,49 @@
+{
+ "format": "ELF",
+ "entry": 67344,
+ "segments": [
+  [
+   0,
+   1808,
+   true,
+   false,
+   false
+  ],
+  [
+   67344,
+   704,
+   true,
+   false,
+   true
+  ],
+  [
+   133584,
+   1584,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {
+  "__libc_csu_fini": 67860,
+  "__libc_csu_init": 67744,
+  "_start": 67344,
+  "copied": 67428,
+  "fresh": 67508,
+  "length": 67400,
+  "main": 67620,
+  "stops": 67592
+ },
+ "imports": [
+  "__libc_start_main",
+  "abort",
+  "exit",
+  "free",
+  "malloc",
+  "memcpy",
+  "memset",
+  "printf",
+  "strlen"
+ ],
+ "relocations": 9
+}

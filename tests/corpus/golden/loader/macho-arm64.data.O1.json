@@ -1,0 +1,48 @@
+{
+ "format": "MachO",
+ "entry": 5856,
+ "segments": [
+  [
+   -4294967296,
+   4294967296,
+   false,
+   false,
+   false
+  ],
+  [
+   0,
+   6452,
+   true,
+   false,
+   true
+  ],
+  [
+   16384,
+   8,
+   true,
+   true,
+   false
+  ],
+  [
+   32768,
+   116,
+   true,
+   true,
+   false
+  ],
+  [
+   49152,
+   16384,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {},
+ "imports": [
+  "_printf",
+  "_strlen",
+  "dyld_stub_binder"
+ ],
+ "relocations": 12
+}

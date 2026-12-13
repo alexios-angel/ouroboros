@@ -1,0 +1,42 @@
+{
+ "format": "ELF",
+ "entry": 66800,
+ "segments": [
+  [
+   0,
+   1264,
+   true,
+   false,
+   false
+  ],
+  [
+   66800,
+   400,
+   true,
+   false,
+   true
+  ],
+  [
+   132736,
+   2432,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {
+  "__libc_csu_fini": 67128,
+  "__libc_csu_init": 67012,
+  "_start": 66800,
+  "main": 66936,
+  "my_pid": 66880,
+  "no_such_service": 66904,
+  "say": 66856,
+  "thread_block": 66928
+ },
+ "imports": [
+  "__libc_start_main",
+  "abort"
+ ],
+ "relocations": 2
+}

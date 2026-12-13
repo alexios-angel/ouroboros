@@ -1,0 +1,45 @@
+{
+ "format": "ELF",
+ "entry": 67048,
+ "segments": [
+  [
+   0,
+   1512,
+   true,
+   false,
+   false
+  ],
+  [
+   67048,
+   776,
+   true,
+   false,
+   true
+  ],
+  [
+   133360,
+   1808,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {
+  "__libc_csu_fini": 67712,
+  "__libc_csu_init": 67596,
+  "_start": 67048,
+  "classify": 67216,
+  "collatz": 67288,
+  "fib": 67136,
+  "gcd": 67104,
+  "main": 67344,
+  "sum_to": 67248
+ },
+ "imports": [
+  "__libc_start_main",
+  "abort",
+  "printf",
+  "strtol"
+ ],
+ "relocations": 4
+}

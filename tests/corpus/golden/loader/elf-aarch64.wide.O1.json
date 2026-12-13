@@ -1,0 +1,50 @@
+{
+ "format": "ELF",
+ "entry": 67164,
+ "segments": [
+  [
+   0,
+   1628,
+   true,
+   false,
+   false
+  ],
+  [
+   67164,
+   1684,
+   true,
+   false,
+   true
+  ],
+  [
+   134384,
+   784,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {
+  "__libc_csu_fini": 67876,
+  "__libc_csu_init": 67760,
+  "__udivti3": 68748,
+  "_start": 67164,
+  "add128": 67272,
+  "average": 67284,
+  "compiler_rt.udivmod.__udivti3": 68748,
+  "compiler_rt.udivmod.udivmod__func_187": 67880,
+  "hash": 67472,
+  "main": 67524,
+  "mul128": 67220,
+  "muldiv": 67236,
+  "popcount": 67452,
+  "rotl": 67440,
+  "scale": 67424
+ },
+ "imports": [
+  "__libc_start_main",
+  "abort",
+  "printf"
+ ],
+ "relocations": 3
+}

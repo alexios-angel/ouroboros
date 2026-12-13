@@ -1,0 +1,49 @@
+{
+ "format": "ELF",
+ "entry": 67032,
+ "segments": [
+  [
+   0,
+   1496,
+   true,
+   false,
+   false
+  ],
+  [
+   67032,
+   488,
+   true,
+   false,
+   true
+  ],
+  [
+   198992,
+   8,
+   true,
+   true,
+   false
+  ],
+  [
+   133056,
+   2112,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {
+  "__libc_csu_fini": 67396,
+  "__libc_csu_init": 67280,
+  "_start": 67032,
+  "main": 67088,
+  "worker": 67220
+ },
+ "imports": [
+  "__libc_start_main",
+  "abort",
+  "printf",
+  "pthread_create",
+  "pthread_join"
+ ],
+ "relocations": 5
+}

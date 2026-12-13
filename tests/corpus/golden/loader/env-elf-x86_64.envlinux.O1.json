@@ -1,0 +1,70 @@
+{
+ "format": "ELF",
+ "entry": 4416,
+ "segments": [
+  [
+   0,
+   2048,
+   true,
+   false,
+   false
+  ],
+  [
+   4096,
+   1273,
+   true,
+   false,
+   true
+  ],
+  [
+   8192,
+   576,
+   true,
+   false,
+   false
+  ],
+  [
+   15744,
+   640,
+   true,
+   false,
+   false
+  ],
+  [
+   16384,
+   24,
+   true,
+   true,
+   false
+  ]
+ ],
+ "functions": {
+  "__do_global_dtors_aux": 4576,
+  "_fini": 5356,
+  "_init": 4096,
+  "_start": 4416,
+  "deregister_tm_clones": 4464,
+  "frame_dummy": 4640,
+  "main": 5036,
+  "maker": 4952,
+  "register_tm_clones": 4512,
+  "release": 4827,
+  "tracer": 4649
+ },
+ "imports": [
+  "_ITM_deregisterTMCloneTable",
+  "_ITM_registerTMCloneTable",
+  "__cxa_finalize",
+  "__gmon_start__",
+  "__isoc99_sscanf",
+  "__libc_start_main",
+  "__printf_chk",
+  "__stack_chk_fail",
+  "fclose",
+  "fgets",
+  "fopen",
+  "strncpy",
+  "uname"
+ ],
+ "relocations": 16
+}

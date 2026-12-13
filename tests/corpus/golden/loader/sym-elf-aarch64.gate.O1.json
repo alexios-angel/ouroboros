@@ -1,0 +1,43 @@
+{
+ "format": "ELF",
+ "entry": 66936,
+ "segments": [
+  [
+   0,
+   1400,
+   true,
+   false,
+   false
+  ],
+  [
+   66936,
+   568,
+   true,
+   false,
+   true
+  ],
+  [
+   133040,
+   2128,
+   true,
+   false,
+   false
+  ]
+ ],
+ "functions": {
+  "__libc_csu_fini": 67400,
+  "__libc_csu_init": 67284,
+  "_start": 66936,
+  "gate": 66992,
+  "low_bits": 67028,
+  "main": 67100,
+  "never": 67084
+ },
+ "imports": [
+  "__libc_start_main",
+  "abort",
+  "printf",
+  "strtol"
+ ],
+ "relocations": 4
+}
