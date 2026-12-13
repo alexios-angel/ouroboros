@@ -9,6 +9,7 @@ decompiler recovers can be scored against it. Nothing under src/ needs it.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 from pathlib import Path
 
@@ -26,21 +27,7 @@ def main() -> int:
         sections = {s.name: buf.read(s.offset, s.size) for s in Elf(buf).sections}
     functions = read_dwarf(sections)
     if args.json:
-        print(
-            json.dumps(
-                [
-                    {
-                        "name": f.name,
-                        "low": f.low,
-                        "high": f.high,
-                        "returns": f.returns,
-                        "parameters": [{"name": p.name, "type": p.type} for p in f.parameters],
-                    }
-                    for f in functions
-                ],
-                indent=1,
-            )
-        )
+        print(json.dumps([dataclasses.asdict(f) for f in functions], indent=1))
         return 0
     for function in functions:
         parameters = ", ".join(f"{p.type} {p.name}".strip() for p in function.parameters)
