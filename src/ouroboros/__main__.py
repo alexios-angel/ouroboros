@@ -177,6 +177,34 @@ def _link(args: argparse.Namespace) -> int:
     return 0
 
 
+def _number(text: str) -> int:
+    return int(text, 0)
+
+
+def _slice(args: argparse.Namespace) -> int:
+    """Print the instructions a value depends on, or that depend on it."""
+    from ouroboros.analysis.slice import Slicer
+
+    with opened(args) as analysis:
+        program = analysis.program
+        row = program.execute(
+            "SELECT function FROM blocks WHERE start <= ? AND ? < stop ORDER BY start DESC LIMIT 1",
+            (args.address, args.address),
+        ).fetchone()
+        if row is None:
+            print(f"slice: {args.address:#x} is in no function", file=sys.stderr)
+            return 1
+        slicer = Slicer(analysis, row[0])
+        if args.forward:
+            found = slicer.forward(args.address)
+        else:
+            found = slicer.backward(args.address, args.register)
+        for address in found:
+            line = next(iter(program.instructions(address, address + 1)))
+            print(f"{address:08x}  {line.text}")
+    return 0
+
+
 def _report(args: argparse.Namespace) -> int:
     """Print what the analysis found that a reader should know about."""
     if args.target.suffix == ".json":
@@ -337,6 +365,12 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("--yes", action="store_true", help="allow sending code to a remote service")
     made.add_argument("--export", type=Path, help="also write every stored answer to this file")
     command("resume", _resume, "carry on with analysis and decompilation that was stopped")
+    sliced = command("slice", _slice, "print the instructions a value depends on")
+    sliced.add_argument("address", type=_number, help="the instruction to slice from")
+    sliced.add_argument("--register", help="follow only this register's value before it")
+    sliced.add_argument(
+        "--forward", action="store_true", help="what depends on it, not what it depends on"
+    )
     command("report", _report, "print the findings: raw system calls, system structures reached")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
