@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ouroboros.emulation.memory import READ, WRITE
+from ouroboros.emulation.os.machine import LOCAL
 from ouroboros.emulation.os.process import RETURNED, STACK_TOP, THREAD, Process, library, table
 from ouroboros.emulation.vm import Value
 
@@ -72,6 +73,17 @@ def _connect(os: Process, _args: list[Value]) -> Value:
     """Nothing is on the other end, so what the program is told is a choice: yes, or refused."""
     refused = -111 & ((1 << 8 * os.word) - 1)
     return os.choose("does anyone answer (connect)", 0, refused)
+
+
+@service("getsockname")
+def _getsockname(os: Process, args: list[Value]) -> Value:
+    """The made-up machine's own address, as a program asks to learn which one it has."""
+    if args[1] is None:
+        return None
+    os.engine.write(args[1], b"\x02\x00" + (49152).to_bytes(2, "big") + bytes(LOCAL) + bytes(8))
+    if args[2]:
+        os.engine.write(args[2], (16).to_bytes(4, "little"))
+    return 0
 
 
 @service("socketcall")

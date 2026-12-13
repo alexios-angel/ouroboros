@@ -483,6 +483,16 @@ def _strlen(os: Process, args: list[Value]) -> Value:
     return None if text is None else len(text)
 
 
+# The C++ operators that make and free memory, by the names Microsoft's and the
+# Itanium scheme give them (plain and array forms, 32-bit and 64-bit).
+@library("??2@YAPAXI@Z", 1)
+@library("??2@YAPEAX_K@Z", 1)
+@library("??_U@YAPAXI@Z", 1)
+@library("??_U@YAPEAX_K@Z", 1)
+@library("_Znwm", 1)
+@library("_Znam", 1)
+@library("_Znwj", 1)
+@library("_Znaj", 1)
 @library("malloc", 1)
 def _malloc(os: Process, args: list[Value]) -> Value:
     return os.allocate(args[0])
@@ -493,6 +503,12 @@ def _calloc(os: Process, args: list[Value]) -> Value:
     return os.allocate(None if None in args else (args[0] or 0) * (args[1] or 0))
 
 
+@library("??3@YAXPAX@Z", 1)
+@library("??3@YAXPEAX@Z", 1)
+@library("??_V@YAXPAX@Z", 1)
+@library("??_V@YAXPEAX@Z", 1)
+@library("_ZdlPv", 1)
+@library("_ZdaPv", 1)
 @library("free", 1)
 def _free(_os: Process, _args: list[Value]) -> Value:
     return 0
@@ -546,6 +562,66 @@ def _wcslen(os: Process, args: list[Value]) -> Value:
     data = os.engine.memory.read(args[0], 0x8000, READ, short=True)
     end = data[: len(data) & ~1].decode("utf-16-le", "surrogatepass").find("\0")
     return None if end < 0 else end
+
+
+def _text(os: Process, at: Value, unit: int = 1) -> bytes | None:
+    """The bytes of a C string, without its end; nothing when the address is unknown.
+
+    `unit` is 2 for a wide string, whose end is a zero of two bytes at an even place.
+    """
+    if at is None:
+        return None
+    data = os.engine.memory.read(at, 0x1000 * unit, READ, short=True)
+    end = next((i for i in range(0, len(data), unit) if not any(data[i : i + unit])), len(data))
+    return data[:end]
+
+
+def _found(at: Value, index: int) -> Value:
+    return 0 if index < 0 else (at or 0) + index
+
+
+# In C the end of a string counts as a byte of it, so a search for zero finds the end.
+@library("strchr", 2)
+def _strchr(os: Process, args: list[Value]) -> Value:
+    text = _text(os, args[0])
+    if text is None or args[1] is None:
+        return None
+    return _found(args[0], (text + b"\0").find(bytes([args[1] & 0xFF])))
+
+
+@library("strrchr", 2)
+def _strrchr(os: Process, args: list[Value]) -> Value:
+    text = _text(os, args[0])
+    if text is None or args[1] is None:
+        return None
+    return _found(args[0], (text + b"\0").rfind(bytes([args[1] & 0xFF])))
+
+
+@library("strstr", 2)
+def _strstr(os: Process, args: list[Value]) -> Value:
+    text, wanted = _text(os, args[0]), _text(os, args[1])
+    return None if text is None or wanted is None else _found(args[0], text.find(wanted))
+
+
+def _copies(unit: int, after: bool) -> Service:
+    """A model that copies a string to another's start, or (`after`) to its end."""
+
+    def model(os: Process, args: list[Value]) -> Value:
+        before = _text(os, args[0], unit) if after else b""
+        source = _text(os, args[1], unit)
+        if args[0] is None or before is None or source is None:
+            return None
+        os.engine.write(args[0] + len(before), source + bytes(unit))
+        return args[0]
+
+    return model
+
+
+for _name, _unit, _after in (
+    ("strcpy", 1, False), ("lstrcpyA", 1, False), ("strcat", 1, True), ("lstrcatA", 1, True),
+    ("wcscpy", 2, False), ("lstrcpyW", 2, False), ("wcscat", 2, True), ("lstrcatW", 2, True),
+):  # fmt: skip
+    library(_name, 2)(_copies(_unit, _after))
 
 
 @library("memcmp", 3)

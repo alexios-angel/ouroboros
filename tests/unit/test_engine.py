@@ -390,6 +390,13 @@ def test_windows_answers_about_text_memory_and_the_date(tmp_path: Path, folder: 
     assert engine.start(entry, steps=200_000) == "the program exited with 0"
 
 
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_a_program_finds_data_kept_in_its_own_resources(tmp_path: Path, folder: str) -> None:
+    # The fixture checks each answer itself and exits with the number of the first wrong one.
+    engine, _, entry = machine(tmp_path, f"{folder}/reswin.O1.exe")
+    assert engine.start(entry, steps=200_000) == "the program exited with 0"
+
+
 def test_a_portable_executable_holds_the_program_its_script_spells(tmp_path: Path) -> None:
     plain, portable = (
         load_binary(CORPUS / "emu-elf-x86_64" / name, tmp_path / (name + ".ouro"))
@@ -449,3 +456,35 @@ def test_a_connection_names_its_address_and_is_answered_both_ways(
     assert "address: 192.0.2.1:80" in told(engine, "indicator")
     (difference,) = both(engine, system, 20_000)
     assert any("nobody answered" in line for line in difference.only_other)
+
+
+def test_c_string_searches_and_copies_answer_as_c_does(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.linux import SERVICES
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-elf-x86_64/netraw.O1")
+    at = system.allocate(0x1000)
+    engine.write(at, b"C:\\a\\b.exe\0")
+    engine.write(at + 0x40, b"b.\0")
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    assert ask("strrchr", at, ord("\\")) == at + 4
+    assert ask("strchr", at, ord("\\")) == at + 2
+    assert ask("strchr", at, 0) == at + 10
+    assert ask("strchr", at, ord("z")) == 0
+    assert ask("strstr", at, at + 0x40) == at + 5
+    assert ask("strcpy", at + 0x80, at + 0x40) == at + 0x80
+    assert ask("strcat", at + 0x80, at + 0x40) == at + 0x80
+    assert engine.text_at(at + 0x80) == "b.b."
+    assert ask("strrchr", None, 1) is None
+    engine.write(at + 0x200, "ab\0".encode("utf-16-le"))
+    assert ask("wcscat", at + 0x200, at + 0x200) == at + 0x200
+    assert engine.wide_at(at + 0x200) == "abab"
+    assert ask("??2@YAPAXI@Z", 16) and ask("??3@YAXPAX@Z", at) == 0
+
+    # The machine's own address is a made-up one, and its length is filled in.
+    assert SERVICES["getsockname"](system, [3, at + 0x100, at + 0x120]) == 0
+    assert engine.read(at + 0x100, 8) == b"\x02\x00\xc0\x00\xc0\x00\x02\x4d"
+    assert engine.read(at + 0x120, 4) == (16).to_bytes(4, "little")

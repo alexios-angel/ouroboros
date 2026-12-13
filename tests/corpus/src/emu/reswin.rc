@@ -1,0 +1,3 @@
+/* Two small pieces of data kept as resources: one found by name, one by number. */
+GREETING RCDATA { "hello\n" }
+7 RCDATA { "seven" }

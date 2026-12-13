@@ -233,6 +233,9 @@ _given("GetCurrentDirectory", hide.HOME, True)
 _given("GetWindowsDirectory", hide.ENVIRONMENT["windir"], False)
 _given("GetSystemDirectory", hide.SYSTEM, False)
 windows("FlushFileBuffers", 1)(lambda _os, _: 1)
+# ponytail: the directory asked for is accepted and not remembered, so the current
+# directory stays the home folder; keep it on the process when a program reads it back.
+both("SetCurrentDirectory", 1)(lambda _os, _args, _wide: 1)
 # ponytail: a directory is never listed; a search finds nothing. A listing needs a tree of files.
 both("FindFirstFile", 2)(lambda os, _args, _wide: fail(os, FILE_NOT_FOUND, invalid(os)))
 both("FindFirstFileEx", 6)(lambda os, _args, _wide: fail(os, FILE_NOT_FOUND, invalid(os)))
@@ -273,7 +276,6 @@ both("RegOpenKeyEx", 5)(_open_key)
 both("RegOpenKey", 3)(lambda os, args, wide: _open_key(os, [*args[:2], 0, 0, args[2]], wide))
 
 
-@both("RegCreateKeyEx", 9)
 def _create_key(os: Windows, args: list[Value], wide: bool) -> Value:
     name = key_of(os, args[0], args[1], wide)
     if name is None:
@@ -281,6 +283,12 @@ def _create_key(os: Windows, args: list[Value], wide: bool) -> Value:
     os.put(args[8], 2 if key_there(os, name) else 1)  # opened an existing key, or made a new one
     os.store.keys.setdefault(name, {})
     return _open(os, name, args[7])
+
+
+both("RegCreateKeyEx", 9)(_create_key)
+both("RegCreateKey", 3)(
+    lambda os, args, wide: _create_key(os, [*args[:2], 0, 0, 0, 0, 0, args[2], 0], wide)
+)
 
 
 def _value(os: Windows, key: str, name: str, wide: bool) -> tuple[int, bytes] | None:

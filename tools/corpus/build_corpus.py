@@ -301,6 +301,8 @@ def build_emu() -> None:
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "walkwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "walkwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "textwin"),
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "reswin"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "reswin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "winapi"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "winapi"),
@@ -310,8 +312,14 @@ def build_emu() -> None:
         out = ROOT / "tests" / "corpus" / folder
         out.mkdir(parents=True, exist_ok=True)
         binary = out / f"{name}.O1.exe"
-        source = str(SRC / "emu" / f"{name}.c")
-        run(windows, "-O1", "-Wl,--strip-debug", "-o", str(binary), source)
+        sources = [str(SRC / "emu" / f"{name}.c")]
+        # A program with resources has them beside it, compiled by the resource compiler.
+        resources = SRC / "emu" / f"{name}.rc"
+        with tempfile.TemporaryDirectory() as scratch:
+            if resources.exists():
+                sources.append(str(Path(scratch) / "resources.o"))
+                run(windows.removesuffix("gcc") + "windres", str(resources), "-o", sources[-1])
+            run(windows, "-O1", "-Wl,--strip-debug", "-o", str(binary), *sources)
         print(f"  {binary.relative_to(ROOT)}")
 
 
