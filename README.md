@@ -45,7 +45,9 @@ work today.
 Java (`.class`, `.jar`) and Python (`.pyc`, written by the Python `ouro` runs
 under) are read too: `ouro decompile Shapes.class` prints each method as a
 listing by block, with what it does with threads, monitors, generators and
-coroutines noted above it. Source-level Java and Python are not printed yet.
+coroutines noted above it. `ouro decompile Shapes.class --to java` prints the
+methods as Java statements (what the bytecode does, not a class that compiles;
+see `DEVIATIONS.md`). Python is not printed as source yet.
 
 JavaScript source is read, never run: `ouro decompile script.js` prints it
 with constants built from pieces folded (`"ev" + "al"` becomes `"eval"`), and

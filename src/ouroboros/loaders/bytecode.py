@@ -62,6 +62,9 @@ class Unit:
     # What the unit as a whole is, where that matters to how it runs: a
     # method that holds a lock, a coroutine, a generator.
     concurrency: tuple[str, ...] = ()
+    # What it takes and gives, as its own format writes that; `static ` first
+    # for a Java method that has no object of its own.
+    signature: str = ""
 
 
 # Per front end: the function that reads a file's units, in an order that never changes.
@@ -113,6 +116,8 @@ def load_units(program: ProgramDB, frontend: str, kind: str, buf: BinaryBuffer) 
         program.add_entry(address, name)
         program.add_symbol(address, name, "function", len(unit.code))
         program.add_function(address, name)
+        if unit.signature:
+            program.set_function(address, signature=unit.signature)
         for start, stop in blocks(unit.instructions):
             program.execute(
                 "INSERT OR IGNORE INTO blocks VALUES (?, ?, ?)",

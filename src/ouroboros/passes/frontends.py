@@ -75,7 +75,7 @@ def lift_bytecode(analysis: Analysis, entry: int) -> ModuleOp:
 class Bytecode:
     """What the bytecode front ends share."""
 
-    gives = "stack"
+    gives: str
     passes: tuple[str, ...] = ()
     emitter = "bytecode"
 
@@ -86,6 +86,7 @@ class Bytecode:
 @register_frontend
 class Jvm(Bytecode):
     name = "jvm"
+    gives = "jvm"
     model = MachineModel(
         values="an operand stack and numbered locals, one set a call",
         memory="typed objects on a collected heap, reached by reference; no addresses",
@@ -96,6 +97,7 @@ class Jvm(Bytecode):
 @register_frontend
 class Python(Bytecode):
     name = "python"
+    gives = "pybc"
     model = MachineModel(
         values="an operand stack and named locals, one set a call",
         memory="objects reached by reference and counted; names looked up as it runs",

@@ -14,23 +14,60 @@ up, and is where the two dialects will start to differ.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from xdsl.dialects.builtin import IntAttr, StringAttr
-from xdsl.ir import Block, Dialect
-from xdsl.irdl import IRDLOperation, irdl_op_definition, prop_def, traits_def, var_successor_def
+from xdsl.ir import Block, Dialect, ParametrizedAttribute, SSAValue, TypeAttribute
+from xdsl.irdl import (
+    IRDLOperation,
+    irdl_attr_definition,
+    irdl_op_definition,
+    param_def,
+    prop_def,
+    traits_def,
+    var_operand_def,
+    var_result_def,
+    var_successor_def,
+)
 from xdsl.traits import IsTerminator
 
 
+@irdl_attr_definition
+class ValueType(ParametrizedAttribute, TypeAttribute):
+    """The type of a value on the operand stack, written as its own format writes types."""
+
+    name = "bytecode.value"
+
+    descriptor: StringAttr = param_def()
+
+
 class StackInstruction(IRDLOperation):
-    """One instruction of a stack machine: its name, its operand as written, and where it sat."""
+    """One instruction of a stack machine: its name, its operand as written, and where it sat.
+
+    As lifted it says only which instruction it is. Once the operand stack
+    has been followed (`passes/stack_values.py`), `args` are the values it
+    takes off the stack and `outs` the one it puts there, if any.
+    """
 
     mnemonic = prop_def(StringAttr)
     argument = prop_def(StringAttr)
     # The offset from the start of the function.
     offset = prop_def(IntAttr)
+    args = var_operand_def()
+    outs = var_result_def()
 
-    def __init__(self, text: str, offset: int, successors: tuple[Block, ...] = ()) -> None:
+    def __init__(
+        self,
+        text: str,
+        offset: int,
+        successors: Sequence[Block] = (),
+        args: Sequence[SSAValue] = (),
+        gives: str | None = None,
+    ) -> None:
         mnemonic, _, argument = text.partition(" ")
         super().__init__(
+            operands=[list(args)],
+            result_types=[[] if gives is None else [ValueType(StringAttr(gives))]],
             properties={
                 "mnemonic": StringAttr(mnemonic),
                 "argument": StringAttr(argument),
@@ -77,7 +114,7 @@ class PythonFlow(StackFlow):
     name = "pybc.flow"
 
 
-Jvm = Dialect("jvm", [JvmInstruction, JvmFlow])
+Jvm = Dialect("jvm", [JvmInstruction, JvmFlow], [ValueType])
 Pybc = Dialect("pybc", [PythonInstruction, PythonFlow])
 
 # Per front end: the operation for an instruction and the one for the end of a block.

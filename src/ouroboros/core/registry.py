@@ -78,8 +78,10 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.codegen.mlir_printer",
     "ouroboros.codegen.rust_printer",
     "ouroboros.codegen.bytecode_printer",
+    "ouroboros.codegen.java_printer",
     "ouroboros.codegen.js_printer",
     "ouroboros.passes.js_fold",
+    "ouroboros.passes.stack_values",
     "ouroboros.passes.frontends",
     "ouroboros.codegen.suggesters",
 ]

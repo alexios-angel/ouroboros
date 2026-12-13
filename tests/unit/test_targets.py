@@ -121,7 +121,9 @@ def test_a_pair_that_is_not_built_is_refused_by_name(
     assert main(["decompile", str(tmp_path / "Shapes.class"), "--to", "rust"]) == 1
     assert "jvm code cannot be printed as rust yet" in capsys.readouterr().err
     assert main(["decompile", str(tmp_path / BASIC.name), "--to", "java"]) == 1
-    assert "printing java is planned and not built yet" in capsys.readouterr().err
+    assert "machine code cannot be printed as java yet" in capsys.readouterr().err
+    assert main(["decompile", str(tmp_path / BASIC.name), "--to", "python"]) == 1
+    assert "printing python is planned and not built yet" in capsys.readouterr().err
     assert main(["decompile", str(tmp_path / BASIC.name), "--emitter", "bytecode"]) == 1
     assert "machine code cannot be printed as bytecode" in capsys.readouterr().err
     assert main(["decompile", str(tmp_path / BASIC.name), "--to", "c:c77"]) == 1

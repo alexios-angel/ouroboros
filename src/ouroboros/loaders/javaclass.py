@@ -270,6 +270,25 @@ def decoded(code: bytes, pool: Pool, owner: str) -> Iterator[Instruction]:
         )
 
 
+def switch_cases(code: bytes, start: int) -> tuple[list[tuple[int, int]], int]:
+    """Each value and where it goes, then where every other value goes, for the switch at `start`.
+
+    Places are offsets in the method. `decoded` has checked that the switch fits.
+    """
+
+    def word(where: int) -> int:
+        return int(struct.unpack_from(">i", code, where)[0])
+
+    at = start + 1
+    at += -at % 4
+    if NAMES[code[start]] == "tableswitch":
+        low, high = word(at + 4), word(at + 8)
+        cases = [(low + n, start + word(at + 12 + 4 * n)) for n in range(high - low + 1)]
+    else:
+        cases = [(word(at + 8 + 8 * n), start + word(at + 12 + 8 * n)) for n in range(word(at + 4))]
+    return cases, start + word(at)
+
+
 def class_units(data: bytes) -> Iterator[Unit]:
     """The methods of one class file that have code."""
     reader = Reader(data)
@@ -294,7 +313,9 @@ def class_units(data: bytes) -> Iterator[Unit]:
                     key = f"{owner}.{pool.text(name)}:{pool.text(kind)}"
                     shown = f"{owner.rsplit('/', 1)[-1]}.{pool.text(name)}"
                     held = (SYNCHRONIZED,) if access & 0x20 else ()
-                    yield Unit(key, shown, code, tuple(decoded(code, pool, owner)), held)
+                    static = "static " if access & 0x8 else ""
+                    takes = f"{static}{owner}:{pool.text(kind)}"
+                    yield Unit(key, shown, code, tuple(decoded(code, pool, owner)), held, takes)
 
 
 def units(buf: BinaryBuffer) -> Iterator[Unit]:

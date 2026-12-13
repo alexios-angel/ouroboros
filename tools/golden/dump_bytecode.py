@@ -15,7 +15,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from tests.decompile.test_bytecode_golden import BINARIES, golden_listing  # noqa: E402
+from tests.decompile.test_bytecode_golden import (  # noqa: E402
+    BINARIES,
+    JAVA,
+    golden_java,
+    golden_listing,
+)
 from tests.support import CORPUS  # noqa: E402
 
 from ouroboros.__main__ import main as ouro  # noqa: E402
@@ -24,8 +29,9 @@ from ouroboros.__main__ import main as ouro  # noqa: E402
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
-    for name in BINARIES:
-        golden = golden_listing(name)
+    wanted = [(name, golden_listing(name), []) for name in BINARIES]
+    wanted += [(name, golden_java(name), ["--to", "java"]) for name in JAVA]
+    for name, golden, how in wanted:
         if golden.exists():
             print(f"kept   {golden.relative_to(ROOT)}")
             continue
@@ -33,7 +39,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as scratch:
             project = str(Path(scratch) / "p.ouro")
             binary = str(CORPUS / "bytecode" / name)
-            status = ouro(["decompile", binary, "--project", project, "-o", str(golden)])
+            status = ouro(["decompile", binary, "--project", project, *how, "-o", str(golden)])
         if status:
             return status
         print(f"wrote  {golden.relative_to(ROOT)}")
