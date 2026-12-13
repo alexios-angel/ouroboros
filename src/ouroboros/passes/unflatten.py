@@ -21,7 +21,9 @@ ordinary `switch`es are untouched.
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp
@@ -35,9 +37,16 @@ from ouroboros.passes.known_bits import GROUP, SIMPLIFY, settle
 from ouroboros.passes.rules import name_of
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 
-# Comparisons a dispatcher uses to test the state, and how to read each one.
+# The comparisons a dispatcher tests the state with, and what each one asks.
+_COMPARES = {
+    "INT_EQUAL": operator.eq,
+    "INT_NOTEQUAL": operator.ne,
+    "INT_LESS": operator.lt,
+    "INT_SLESS": operator.lt,
+    "INT_LESSEQUAL": operator.le,
+    "INT_SLESSEQUAL": operator.le,
+}
 _SIGNED = {"INT_SLESS", "INT_SLESSEQUAL"}
-_ORDERED = {"INT_LESS", "INT_LESSEQUAL", "INT_SLESS", "INT_SLESSEQUAL"}
 # How deep a chain of forwarding blocks the state may pass through.
 _DEPTH = 16
 
@@ -57,16 +66,7 @@ def _evaluate(name: str, state: int, bound: int, state_left: bool, width: int) -
         mask = (1 << (width * 8)) - 1
         state, bound = state & mask, bound & mask
     left, right = (state, bound) if state_left else (bound, state)
-    match name:
-        case "INT_EQUAL":
-            return left == right
-        case "INT_NOTEQUAL":
-            return left != right
-        case "INT_LESS" | "INT_SLESS":
-            return left < right
-        case "INT_LESSEQUAL" | "INT_SLESSEQUAL":
-            return left <= right
-    return False
+    return bool(_COMPARES[name](left, right))
 
 
 def _comparison(op: Operation) -> tuple[str, SSAValue, SSAValue] | None:
@@ -80,23 +80,22 @@ def _comparison(op: Operation) -> tuple[str, SSAValue, SSAValue] | None:
     if not isinstance(compare, Compute):
         return None
     name = name_of(flag.operands[0])
-    if name is None or (name not in _ORDERED and name not in {"INT_EQUAL", "INT_NOTEQUAL"}):
+    if name not in _COMPARES:
         return None
+    assert name is not None
     left, right = compare.operands
     return name, left, right
 
 
+@dataclass(slots=True)
 class _Router:
     """One block of the dispatcher: it tests the state and picks a successor."""
 
-    __slots__ = ("bound", "name", "no", "state_left", "yes")
-
-    def __init__(self, name: str, bound: int, state_left: bool, yes: Block, no: Block) -> None:
-        self.name = name
-        self.bound = bound
-        self.state_left = state_left
-        self.yes = yes  # taken when the comparison holds
-        self.no = no
+    name: str
+    bound: int
+    state_left: bool
+    yes: Block  # taken when the comparison holds
+    no: Block
 
 
 def _router(block: Block, state: SSAValue) -> _Router | None:
@@ -130,7 +129,7 @@ def _only_tests(op: Operation) -> bool:
     if isinstance(op, ConstOp):
         return True
     name = name_of(op.results[0]) if op.results else None
-    return name == "COPY" or name in _ORDERED or name in {"INT_EQUAL", "INT_NOTEQUAL"}
+    return name == "COPY" or name in _COMPARES
 
 
 def _successor_args(term: Operation, index: int) -> Sequence[SSAValue]:
