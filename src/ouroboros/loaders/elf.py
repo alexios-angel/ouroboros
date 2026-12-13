@@ -12,6 +12,8 @@ from ouroboros.loaders.dwarf import read_dwarf
 
 MAGIC = b"\x7fELF"
 ET_DYN = 3
+PT_LOAD = 1
+PF_X, PF_W, PF_R = 1, 2, 4
 # Where a position independent file is placed, the address Ghidra also picks.
 PIE_BASE = 0x100000
 
@@ -55,6 +57,18 @@ class Section:
 
 
 @dataclass(slots=True, frozen=True)
+class Load:
+    """One program header: a run of the file the system maps."""
+
+    type: int
+    flags: int
+    offset: int
+    address: int
+    filesz: int
+    size: int
+
+
+@dataclass(slots=True, frozen=True)
 class ElfSymbol:
     name: str
     value: int
@@ -66,7 +80,18 @@ class ElfSymbol:
 class Elf:
     """The headers of one ELF file."""
 
-    __slots__ = ("big", "buf", "end", "entry", "machine", "sections", "type", "wide", "word")
+    __slots__ = (
+        "big",
+        "buf",
+        "end",
+        "entry",
+        "loads",
+        "machine",
+        "sections",
+        "type",
+        "wide",
+        "word",
+    )
 
     def __init__(self, buf: BinaryBuffer) -> None:
         self.buf = buf
@@ -81,14 +106,25 @@ class Elf:
             fields = buf.unpack_from(f"{self.end}HHIQQQIHHHHHH", 16)
         else:
             fields = buf.unpack_from(f"{self.end}HHIIIIIHHHHHH", 16)
-        self.type, self.machine, _, self.entry, _, shoff, _, _, _, _, shentsize, shnum, shstrndx = (
-            fields
-        )
+        self.type, self.machine, _, self.entry, phoff, shoff = fields[:6]
+        _, _, phentsize, phnum, shentsize, shnum, shstrndx = fields[6:]
+        self.loads = [self._load(phoff + index * phentsize) for index in range(phnum)]
         raw = [self._section(shoff + index * shentsize) for index in range(shnum)]
         names = raw[shstrndx] if shstrndx < len(raw) else None
         self.sections = [
             Section(self.string(names, int(entry[0])) if names else "", *entry[1:]) for entry in raw
         ]
+
+    def _load(self, at: int) -> Load:
+        if self.wide:
+            kind, flags, offset, address, _, filesz, size, _ = self.buf.unpack_from(
+                f"{self.end}IIQQQQQQ", at
+            )
+        else:
+            kind, offset, address, _, filesz, size, flags, _ = self.buf.unpack_from(
+                f"{self.end}IIIIIIII", at
+            )
+        return Load(kind, flags, offset, address, filesz, size)
 
     def _section(self, at: int) -> tuple[int | str, int, int, int, int, int, int, int, int]:
         layout = "IIQQQQIIQQ" if self.wide else "IIIIIIIIII"
@@ -149,12 +185,15 @@ class ElfLoader:
         language = LANGUAGES.get((elf.machine, elf.wide, elf.big))
         if language is None:
             raise LoaderError(f"ELF machine {elf.machine} is not supported")
-        # ponytail: sections only. A file stripped of its section headers needs
-        # the program headers and the dynamic segment read instead.
         allocated = [s for s in elf.sections if s.flags & SHF_ALLOC and s.size]
-        if not allocated:
-            raise LoaderError("the ELF file has no section headers")
-        lowest = min(section.address for section in allocated)
+        # A packer removes the section headers; what the system maps is still
+        # in the program headers, and the entry point in the file's header.
+        # ponytail: segments and entry only. Imports and symbols of such a file
+        # need the dynamic segment read; add when a sample needs their names.
+        loads = [] if allocated else [p for p in elf.loads if p.type == PT_LOAD and p.size]
+        if not allocated and not loads:
+            raise LoaderError("the ELF file has neither section headers nor loadable segments")
+        lowest = min(part.address for part in allocated or loads)
         base = PIE_BASE if elf.type == ET_DYN and lowest < PIE_BASE else 0
         if elf.type == ET_DYN and program.meta("option.base") is not None:
             base = int(program.meta("option.base"))
@@ -174,6 +213,17 @@ class ElfLoader:
                 0 if section.type == SHT_NOBITS else section.size,
                 writable=bool(section.flags & SHF_WRITE),
                 executable=bool(section.flags & SHF_EXEC),
+            )
+        for index, part in enumerate(loads):
+            program.add_segment(
+                f"load{index}",
+                base + part.address,
+                part.size,
+                part.offset,
+                part.filesz,
+                readable=bool(part.flags & PF_R),
+                writable=bool(part.flags & PF_W),
+                executable=bool(part.flags & PF_X),
             )
         template = [section for section in allocated if section.flags & SHF_TLS]
         if template:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import py_compile
 import random
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -262,6 +263,27 @@ def build_i386() -> None:
     print(f"  {stubs.relative_to(ROOT)}")
 
 
+def build_nosh() -> None:
+    """A program with its section headers removed, the shape a packer leaves.
+
+    A normal program is built, then its ELF header's section-table fields are
+    zeroed. The program headers still map it; nothing describes sections. It is
+    not run; it stands in for a packed file without carrying a real packer.
+    """
+    compiler, _ = TARGETS["elf-x86_64"]
+    out = ROOT / "tests" / "corpus" / "nosh-elf-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    binary = out / "basic.O1"
+    run(*compiler, "-O1", "-no-pie", "-o", str(binary), str(SRC / "basic.c"))
+    data = bytearray(binary.read_bytes())
+    end = ">" if data[5] == 2 else "<"
+    struct.pack_into(f"{end}Q", data, 0x28, 0)  # e_shoff
+    struct.pack_into(f"{end}H", data, 0x3C, 0)  # e_shnum
+    struct.pack_into(f"{end}H", data, 0x3E, 0)  # e_shstrndx
+    binary.write_bytes(bytes(data))
+    print(f"  {binary.relative_to(ROOT)} (section headers removed)")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     names = [
@@ -282,6 +304,7 @@ def main() -> int:
         "tramp",
         "dbg",
         "i386",
+        "nosh",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
@@ -297,6 +320,9 @@ def main() -> int:
             continue
         if target == "i386":
             build_i386()
+            continue
+        if target == "nosh":
+            build_nosh()
             continue
         if target == "obf-x86_64":
             build_obfuscated()
