@@ -21,6 +21,8 @@ uv run ouro decompile program --base 0x7f0000000000   # place a position-indepen
 uv run ouro status program               # what is done, left and failed
 uv run ouro report program               # raw system calls, system structures, cryptography, libraries
 uv run ouro describe program 0x401000    # what is at an address or symbol
+uv run ouro similar program gcd --with other   # the functions most like one, with each view's score
+uv run ouro diff old new                 # two programs matched function by function
 uv run tools/abi/harvest.py tools/abi/hints/zlib.toml   # (dev) rebuild a library's interface file from its header
 uv run ouro profile program main          # what each block of a function costs symbolic execution
 uv run ouro unpack program               # recover and print code the program unpacks at run time

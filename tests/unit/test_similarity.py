@@ -236,6 +236,13 @@ def test_similar_and_diff_print_each_view_with_its_weight(tmp_path: Path, capsys
     assert all(line.startswith("matched ") for line in same.out.splitlines())
     assert ", 0 changed, 0 added, 0 removed" in same.err
 
+    # A function that kept its name is paired by it, across processors too.
+    arm = Path(shutil.copy(CORPUS / "elf-aarch64" / "basic.O1", tmp_path / "arm"))
+    assert main(["diff", str(new), str(arm)]) == 0
+    across = capsys.readouterr().out.splitlines()
+    assert any(line.split()[:3] == ["changed", "gcd", "gcd"] for line in across)
+    assert not any(line.split()[:2] == ["removed", "gcd"] for line in across)
+
     assert main(["diff", str(old), str(new)]) == 0
     out = capsys.readouterr().out
     assert "changed  gcd  gcd  0." in out

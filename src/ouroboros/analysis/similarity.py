@@ -619,6 +619,17 @@ def diff(old: Iterable[Sketched], new: Iterable[Sketched]) -> list[Change]:
     ]
     taken: set[int] = set()
     pairs: dict[int, tuple[Likeness, Sketched]] = {}
+    # A function that kept its own name is the same function, however far the
+    # two builds moved its code apart; the views then say how much it changed.
+    names = Counter(f.name for f in index.functions)
+    by_name = {f.name: f for f in index.functions if names[f.name] == 1}
+    ours = Counter(f.name for f in olds)
+    for at, function in enumerate(olds):
+        other = by_name.get(function.name)
+        made_up = function.name == f"FUN_{function.entry:08x}"
+        if other is not None and ours[function.name] == 1 and not made_up:
+            pairs[at] = (compare(function.views, other.views), other)
+            taken.add(other.entry)
     for likeness, at, other in scored:
         if at not in pairs and other.entry not in taken:
             pairs[at] = (likeness, other)
