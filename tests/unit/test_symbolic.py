@@ -1,0 +1,138 @@
+"""Following instructions with formulas in place of numbers."""
+
+from __future__ import annotations
+
+import random
+from pathlib import Path
+
+import pytest
+from tests.support import CORPUS, analysed
+
+from ouroboros.emulation.vm import RETURNED, VM
+from ouroboros.sleigh.types import (
+    BRANCH,
+    BRANCHIND,
+    CALL,
+    CALLIND,
+    CBRANCH,
+    CONST_SPACE,
+    RETURN,
+)
+from ouroboros.solver import expr as E
+from ouroboros.solver.solve import SAT, UNSAT, check
+from ouroboros.symbolic.call import call, inputs_for
+from ouroboros.symbolic.engine import execute
+from ouroboros.symbolic.state import State
+
+FLOW = {BRANCH, CBRANCH, BRANCHIND, CALL, CALLIND, RETURN}
+FOLDERS = ("sym-elf-x86_64", "sym-elf-aarch64")
+AGREE = (
+    "elf-x86_64/basic.O0",
+    "elf-x86_64/data.O2",
+    "elf-x86_64/wide.O2",
+    "elf-aarch64/basic.O1",
+    "sym-elf-x86_64/gate.O1",
+    "mt-elf-aarch64/atomic.O1",
+)
+
+
+@pytest.mark.parametrize("binary", AGREE)
+def test_engine_agrees_with_the_emulator(binary: str, tmp_path: Path) -> None:
+    # Every instruction, on numbers: both must leave the same in every place written.
+    with analysed(tmp_path, CORPUS / binary) as analysis:
+        program, language = analysis.program, analysis.language
+        ram = language.default_space.index
+        rng = random.Random(1)
+        compared = 0
+        addresses = program.execute("SELECT address FROM instructions ORDER BY address").fetchall()
+        for (address,) in addresses:
+            _, ops = analysis.pcode(address)
+            vm, state = VM(analysis), State(analysis)
+            for op in ops:
+                if op.opcode in FLOW:
+                    break
+                for varnode in op.inputs:
+                    if varnode.space in (CONST_SPACE, ram) or vm.value(varnode) is not None:
+                        continue
+                    if language.spaces[varnode.space].name == "unique":
+                        continue
+                    number = rng.getrandbits(8 * varnode.size)
+                    vm.assign(varnode, number)
+                    state.assign(varnode, E.const(number, 8 * varnode.size))
+                vm.execute(op)
+                execute(state, op)
+                out = op.output
+                if out is None or out.space == ram or (want := vm.value(out)) is None:
+                    continue
+                got = state.value(out)
+                assert got.is_const and got.const == want, (hex(address), op, hex(want), got)
+                compared += 1
+        assert compared > 200, compared
+
+
+def returned(analysis, entry: int, arguments: list[int]) -> int:
+    """What the emulator says the function gives back for these arguments."""
+    convention = analysis.conventions.default
+    vm = VM(analysis)
+    for name, value in zip(convention.integer_arguments, arguments, strict=False):
+        vm.set_register(name, value)
+    assert vm.run(entry) == RETURNED
+    return vm.get_register(convention.integer_result) & 0xFFFFFFFF
+
+
+@pytest.mark.parametrize("folder", FOLDERS)
+def test_the_solver_finds_the_inputs_a_path_needs(folder: str, tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / folder / "gate.O1") as analysis:
+        gate = analysis.program.function_named("gate").entry
+        found = inputs_for(analysis, gate, 1)
+        assert found is not None
+        answer, loose = found
+        assert answer.status == SAT and not loose
+        x, y = (value & 0xFFFFFFFF for _, value in sorted(answer.model.items(), reverse=True))
+        if folder.endswith("aarch64"):
+            x, y = answer.model["w0"], answer.model["w1"]
+        assert (x * 3 + y) & 0xFFFFFFFF == 1000 and y < x and x ^ y == 0x148
+        # The emulator, given those numbers, takes that path.
+        assert returned(analysis, gate, [x, y]) == 1
+        assert returned(analysis, gate, [x + 1, y]) == 0
+
+
+@pytest.mark.parametrize("folder", FOLDERS)
+def test_a_return_no_input_reaches_is_proved_dead(folder: str, tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / folder / "gate.O1") as analysis:
+        never = analysis.program.function_named("never").entry
+        assert inputs_for(analysis, never, 99) is None
+        assert inputs_for(analysis, never, 2) is not None
+        assert inputs_for(analysis, never, 3) is not None
+
+
+def test_every_path_of_a_bounded_loop_is_one_formula(tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / "sym-elf-x86_64/gate.O1") as analysis:
+        entry = analysis.program.function_named("low_bits").entry
+        ways = call(analysis, entry)
+        for value in (0, 1, 0xFF, 0x1234_5678):
+            model = {"EDI": value, "RDI": value}
+            taken = [
+                E.evaluate([E.extract(result, 0, 32)], model)[0]
+                for state, result in ways
+                if all(E.evaluate(state.path, model))
+            ]
+            assert taken == [(value & 0xFF).bit_count()], hex(value)
+        # No path gives back more than eight.
+        for state, result in ways:
+            over = E.ult(E.const(8, 32), E.extract(result, 0, 32))
+            assert check([*state.path, over]).status == UNSAT
+
+
+def test_a_fork_costs_only_what_it_writes(tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / "sym-elf-x86_64/gate.O1") as analysis:
+        first = State(analysis)
+        first.set_register("RAX", 7)
+        second = first.fork()
+        second.set_register("RAX", 9)
+        assert first.get_register("RAX").const == 7 and second.get_register("RAX").const == 9
+        assert second.get_register("RBX") is second.get_register("RBX")
+        slot = E.add(second.get_register("RSP"), E.const(-8, 64))
+        second.write_memory(slot, E.const(0x1122, 16))
+        assert second.read_memory(slot, 2).const == 0x1122
+        assert not first._memory, "the parent is untouched"

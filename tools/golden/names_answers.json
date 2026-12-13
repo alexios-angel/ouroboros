@@ -305,6 +305,27 @@
           "param_1": "argument"
         }
       }
+    },
+    "gate": {
+      "gate": {
+        "names": {
+          "param_1": "x",
+          "param_2": "y"
+        },
+        "comment": "Gives 1 only when 3x + y is 1000, y is below x and x xor y is 328."
+      },
+      "low_bits": {
+        "names": {
+          "param_1": "value"
+        },
+        "comment": "Counts how many of the low eight bits are set."
+      },
+      "never": {
+        "names": {
+          "param_1": "x"
+        },
+        "comment": "Gives 2 for an even number and 3 for an odd one; 99 cannot happen."
+      }
     }
   },
   "binaries": {

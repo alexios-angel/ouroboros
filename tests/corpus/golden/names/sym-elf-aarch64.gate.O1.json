@@ -1,0 +1,26 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"Gives 1 only when 3x + y is 1000, y is below x and x xor y is 328.\", \"names\": {\"param_1\": \"x\", \"param_2\": \"y\"}}",
+   "function": "0x10105b0",
+   "hash": "e60c722dc9c61d241825af43b549da086b99f8a0aed8d0e2732fa84937e5487a",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Counts how many of the low eight bits are set.\", \"names\": {\"param_1\": \"value\"}}",
+   "function": "0x10105d4",
+   "hash": "d57d231a48b5e7c16f11f8eef5183ac005511249df96ded431f2dc7b0768e68f",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Gives 2 for an even number and 3 for an odd one; 99 cannot happen.\", \"names\": {\"param_1\": \"x\"}}",
+   "function": "0x101060c",
+   "hash": "6b904796a359c988c82b5f5c3ee530e89b2ed309653bd518f5dec54eb627c1ac",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

@@ -16,7 +16,7 @@ PACKAGE = SRC / "ouroboros"
 LAYERS = [
     {"core", "db", "solver"},
     {"sleigh", "loaders", "abi"},
-    {"analysis", "emulation"},
+    {"analysis", "emulation", "symbolic"},
     {"dialects", "passes"},
     {"codegen", "api", "ui"},
 ]

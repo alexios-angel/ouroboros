@@ -287,6 +287,13 @@ def extract(a: Expr, low: int, width: int) -> Expr:
 def concat(high: Expr, low: Expr) -> Expr:
     if high.is_const and low.is_const:
         return const(high.const << low.width | low.const, high.width + low.width)
+    if high.op == "extract" and low.op == "extract" and high.args[0] is low.args[0]:
+        # Two neighbouring slices of one value are one slice.
+        assert isinstance(high.value, int) and isinstance(low.value, int)
+        if high.value == low.value + low.width:
+            return extract(low.args[0], low.value, high.width + low.width)
+    if high.op == "extract" and high.value == low.width and high.args[0] is low:
+        return extract(low, 0, high.width + low.width)
     return _make("concat", high.width + low.width, (high, low))
 
 

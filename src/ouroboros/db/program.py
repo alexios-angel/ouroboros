@@ -327,6 +327,11 @@ class ProgramDB:
         self.events.publish(FUNCTION_CREATED, entry, name)
         return True
 
+    def block_starting(self, address: int) -> bool:
+        """Whether a basic block starts at `address`."""
+        row = self._db.execute("SELECT 1 FROM blocks WHERE start = ?", (address,)).fetchone()
+        return row is not None
+
     def function_at(self, entry: int) -> Function | None:
         row = self._db.execute("SELECT * FROM functions WHERE entry = ?", (entry,)).fetchone()
         return None if row is None else Function(row[0], row[1], bool(row[2]), *row[3:])

@@ -41,6 +41,8 @@ def decompile_binaries() -> list[Path]:
             "os-elf-aarch64",
             "mt-elf-x86_64",
             "mt-elf-aarch64",
+            "sym-elf-x86_64",
+            "sym-elf-aarch64",
         )
         for path in sorted((CORPUS / folder).iterdir())
         if path.suffix in (".O0", ".O1", ".O2", ".stripped")

@@ -90,21 +90,25 @@ def build_os() -> None:
     print(f"  {(out / 'winblock.O1.exe').relative_to(ROOT)}")
 
 
-def build_concurrent() -> None:
-    """The concurrency fixtures: threads, a lock, atomics, thread-local storage, fork."""
+def build_group(group: str, *flags: str) -> None:
+    """A folder of fixtures of one kind, built at -O1 for both processors.
+
+    `mt` holds the concurrency fixtures (threads, a lock, atomics, thread-local
+    storage, fork); `sym` holds the ones whose paths need particular inputs.
+    """
     for target in ("elf-x86_64", "elf-aarch64"):
         compiler, _ = TARGETS[target]
-        out = ROOT / "tests" / "corpus" / f"mt-{target}"
+        out = ROOT / "tests" / "corpus" / f"{group}-{target}"
         out.mkdir(parents=True, exist_ok=True)
-        for source in sorted((SRC / "mt").glob("*.c")):
+        for source in sorted((SRC / group).glob("*.c")):
             binary = out / f"{source.stem}.O1"
-            run(*compiler, "-O1", "-pthread", "-o", str(binary), str(source))
+            run(*compiler, "-O1", *flags, "-o", str(binary), str(source))
             print(f"  {binary.relative_to(ROOT)}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt"]
+    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt", "sym"]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
@@ -118,7 +122,10 @@ def main() -> int:
             build_os()
             continue
         if target == "mt":
-            build_concurrent()
+            build_group("mt", "-pthread")
+            continue
+        if target == "sym":
+            build_group("sym")
             continue
         compiler, variants = TARGETS[target]
         out = ROOT / "tests" / "corpus" / target
