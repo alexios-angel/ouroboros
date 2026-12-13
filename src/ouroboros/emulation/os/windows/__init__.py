@@ -2,6 +2,7 @@
 
 # Read for the models they register.
 import ouroboros.emulation.os.windows.kernel32
+import ouroboros.emulation.os.windows.network
 import ouroboros.emulation.os.windows.winfs  # noqa: F401
 from ouroboros.emulation.os.windows.model import Windows
 

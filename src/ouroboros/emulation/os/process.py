@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import ouroboros.emulation.os.machine as machine
+import ouroboros.emulation.os.printf as printf
 from ouroboros.emulation.engine import READS, USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
 from ouroboros.emulation.vm import Value
@@ -622,6 +623,51 @@ for _name, _unit, _after in (
     ("wcscpy", 2, False), ("lstrcpyW", 2, False), ("wcscat", 2, True), ("lstrcatW", 2, True),
 ):  # fmt: skip
     library(_name, 2)(_copies(_unit, _after))
+
+
+def _prints(first: int, wide: bool) -> Service:
+    """A model of a function that formats into a buffer; its template is argument `first`."""
+    unit, code = (2, "utf-16-le") if wide else (1, "cp1252")
+
+    def model(os: Process, args: list[Value]) -> Value:
+        template = _text(os, args[first], unit)
+        if template is None or None in args:
+            return None
+        places = iter(range(first + 1, 256))
+        text = printf.render(
+            template.decode(code, "replace"),
+            lambda: os.argument(next(places)),
+            lambda at, unit: _text(os, at, unit),
+            word=os.word,
+            windows=os.system == "windows",
+            wide=wide,
+        )
+        if text is None:
+            return None
+        if first == 2:
+            # ponytail: a result too long for the count is cut and still ended, and the
+            # length is what was written; C99 gives the full length and Microsoft's gives -1.
+            text = text[: max((args[1] or 0) - 1, 0)]
+        os.engine.write(args[0] or 0, text.encode(code, "replace") + bytes(unit))
+        return len(text)
+
+    return model
+
+
+for _name, _first, _wide in (
+    ("sprintf", 1, False), ("wsprintfA", 1, False), ("wsprintfW", 1, True),
+    ("snprintf", 2, False), ("_snprintf", 2, False), ("_snwprintf", 2, True),
+):  # fmt: skip
+    library(_name, _first + 1)(_prints(_first, _wide))
+
+
+# ponytail: Microsoft's multibyte forms are answered as the plain ones, which is right for
+# the made-up machine's single-byte code page; a double-byte code page needs its own walk.
+for _name, _plain in (
+    ("_mbsstr", "strstr"), ("_mbschr", "strchr"), ("_mbsrchr", "strrchr"), ("_mbscmp", "strcmp"),
+    ("_mbsicmp", "_stricmp"), ("_mbscpy", "strcpy"), ("_mbscat", "strcat"), ("_mbslen", "strlen"),
+):  # fmt: skip
+    LIBRARY[_name] = LIBRARY[_plain]
 
 
 @library("memcmp", 3)

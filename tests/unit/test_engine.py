@@ -397,6 +397,24 @@ def test_a_program_finds_data_kept_in_its_own_resources(tmp_path: Path, folder: 
     assert engine.start(entry, steps=200_000) == "the program exited with 0"
 
 
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_windows_formats_text_converts_dates_and_records_a_request(
+    tmp_path: Path, folder: str
+) -> None:
+    # The fixture checks each answer itself and exits with the number of the first wrong one.
+    engine, system, entry = machine(tmp_path, f"{folder}/netwin.O1.exe")
+    assert engine.start(entry, steps=200_000) == "the program exited with 0"
+    calls = told(engine, "library call")
+    assert any(
+        line.startswith("WinHttpConnect(") and '"example.com", 0x50' in line for line in calls
+    )
+    assert "T1071.001" in {event.technique for event in engine.events}
+    assert "name: example.com" in told(engine, "indicator")
+    # Told that nobody answers, the program gives up at the check after sending.
+    (difference,) = both(engine, system, 200_000)
+    assert any("exited with 9" in line for line in difference.only_other)
+
+
 def test_a_portable_executable_holds_the_program_its_script_spells(tmp_path: Path) -> None:
     plain, portable = (
         load_binary(CORPUS / "emu-elf-x86_64" / name, tmp_path / (name + ".ouro"))
@@ -479,6 +497,7 @@ def test_c_string_searches_and_copies_answer_as_c_does(tmp_path: Path) -> None:
     assert ask("strcat", at + 0x80, at + 0x40) == at + 0x80
     assert engine.text_at(at + 0x80) == "b.b."
     assert ask("strrchr", None, 1) is None
+    assert ask("_mbsstr", at, at + 0x40) == at + 5
     engine.write(at + 0x200, "ab\0".encode("utf-16-le"))
     assert ask("wcscat", at + 0x200, at + 0x200) == at + 0x200
     assert engine.wide_at(at + 0x200) == "abab"
@@ -488,3 +507,25 @@ def test_c_string_searches_and_copies_answer_as_c_does(tmp_path: Path) -> None:
     assert SERVICES["getsockname"](system, [3, at + 0x100, at + 0x120]) == 0
     assert engine.read(at + 0x100, 8) == b"\x02\x00\xc0\x00\xc0\x00\x02\x4d"
     assert engine.read(at + 0x120, 4) == (16).to_bytes(4, "little")
+
+
+def test_a_printf_template_is_written_by_its_grammar() -> None:
+    from ouroboros.emulation.os.printf import render
+
+    memory = {0x100: b"ab", 0x200: "wide".encode("utf-16-le")}
+
+    def made(template: str, *values: int | None, word: int = 4, wide: bool = False) -> str | None:
+        rest = iter(values)
+        text = lambda at, unit: memory.get(at)  # noqa: E731
+        return render(template, lambda: next(rest), text, word=word, windows=True, wide=wide)
+
+    assert made("a%%b|%-5d|%04x|%c|%+d", 0xFFFFFFFB, 0x2F, ord("z"), 7) == "a%b|-5   |002f|z|+7"
+    # A star is a number taken from the arguments, before the value itself.
+    assert made("%*.*s|%ls|%S", 5, 1, 0x100, 0x200, 0x200) == "    a|wide|wide"
+    assert made("%s|%hs", 0x200, 0x100, wide=True) == "wide|ab"
+    # A 64-bit number is two arguments on a 32-bit machine and one on a 64-bit one.
+    assert made("%I64d|%u", 0xFFFFFFFE, 0xFFFFFFFF, 9) == "-2|9"
+    assert made("%lld|%p", (1 << 64) - 2, 0x1000, word=8) == "-2|0000000000001000"
+    assert made("plain") == "plain" and made("") == ""
+    # What the grammar does not know, or a value nobody knows, gives nothing: never a guess.
+    assert made("%f", 1) is None and made("50%") is None and made("%d", None) is None

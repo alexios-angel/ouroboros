@@ -1,0 +1,139 @@
+"""C's `printf` family: the template is a grammar, and each rule of it writes its part.
+
+`render` gives the text a template makes of its arguments. Every kind of
+conversion is a rule, and the method of that name takes the value and writes
+it, so there is no second pass over what the grammar found. A template the
+grammar does not know (a floating-point conversion, a stray `%`) and a value
+nobody knows both give nothing, so a model answers "nobody knows" and never a
+wrong string.
+ponytail: floating-point conversions are not rules; their values are not among
+the whole-number arguments. Add a rule and read the vector registers when a
+program needs one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import lru_cache
+
+from lark import Lark, Token, Transformer, Tree
+from lark.exceptions import LarkError
+
+GRAMMAR = r"""
+    start: (PLAIN | percent | number | string | char | pointer)*
+    percent: "%%"
+    number: "%" layout SIZE? NUMBER
+    string: "%" layout SIZE? STRING
+    char: "%" layout SIZE? CHAR
+    pointer: "%" layout "p"
+
+    // Flags, a width and a precision, kept as written. A zero before the width is a
+    // flag, so a width starts with another digit. A `*` is the next argument.
+    layout: (FLAG | ZERO)* (NONZERO DIGIT* | star)? (DOT (DIGIT* | star))?
+    star: "*"
+
+    FLAG: "-" | "+" | " " | "#"
+    ZERO: "0"
+    NONZERO: "1".."9"
+    DIGIT: "0".."9"
+    DOT: "."
+    SIZE: "I64" | "I32" | "ll" | "hh" | "h" | "l" | "w" | "z" | "t" | "j"
+    NUMBER: "d" | "i" | "u" | "x" | "X" | "o"
+    STRING: "s" | "S"
+    CHAR: "c" | "C"
+    // Everything up to the next conversion; lark has no built-in for "any character but".
+    PLAIN: /[^%]+/
+"""
+
+_PARSER = Lark(GRAMMAR, parser="lalr")
+_parse: Callable[[str], Tree[Token]] = lru_cache(maxsize=512)(_PARSER.parse)
+
+
+class _Unknown(Exception):
+    """A value the template needs is one nobody knows."""
+
+
+class _Writer(Transformer[Token, str]):
+    """Writes each conversion as the grammar reaches it, left to right, taking its values."""
+
+    def __init__(
+        self,
+        argument: Callable[[], int | None],
+        text: Callable[[int, int], bytes | None],
+        word: int,
+        windows: bool,
+        wide: bool,
+    ) -> None:
+        super().__init__()
+        self.argument, self.text = argument, text
+        self.word, self.windows, self.wide = word, windows, wide
+
+    def take(self, bits: int = 32) -> int:
+        """The next argument; a 64-bit one is two of them on a 32-bit machine."""
+        parts = [self.argument() for _ in range(2 if bits > 8 * self.word else 1)]
+        if None in parts:
+            raise _Unknown
+        return sum((part or 0) << 32 * place for place, part in enumerate(parts)) & (1 << bits) - 1
+
+    def other(self, size: str, kind: str) -> bool:
+        """Whether text is of the other width than the function's own: `S`, `C`, `l`, `w`, `h`."""
+        return size in ("l", "w") or (self.wide and size != "h") != kind.isupper()
+
+    def star(self, _: list[Token]) -> str:
+        return str(self.take())
+
+    def layout(self, parts: list[str]) -> str:
+        return "%" + "".join(parts)
+
+    def percent(self, _: list[Token]) -> str:
+        return "%"
+
+    def number(self, parts: list[str]) -> str:
+        layout, *size, kind = parts
+        long = size in (["z"], ["t"], ["j"]) or (size == ["l"] and not self.windows)
+        bits = 64 if size in (["ll"], ["I64"]) or (long and self.word == 8) else 32
+        value = self.take(bits)
+        if kind in "di" and value >> (bits - 1):
+            value -= 1 << bits
+        return (layout + ("d" if kind in "diu" else kind)) % value
+
+    def string(self, parts: list[str]) -> str:
+        layout, *size, kind = parts
+        other = self.other("".join(size), kind)
+        data = self.text(self.take(8 * self.word), 2 if other else 1)
+        if data is None:
+            raise _Unknown
+        return (layout + "s") % data.decode("utf-16-le" if other else "cp1252", "replace")
+
+    def char(self, parts: list[str]) -> str:
+        layout, *size, kind = parts
+        mask = 0xFFFF if self.other("".join(size), kind) else 0xFF
+        return (layout + "s") % chr(self.take() & mask)
+
+    def pointer(self, _: list[str]) -> str:
+        value = self.take(8 * self.word)
+        return f"{value:0{2 * self.word}X}" if self.windows else hex(value)
+
+    def start(self, parts: list[str]) -> str:
+        return "".join(parts)
+
+
+def render(
+    template: str,
+    argument: Callable[[], int | None],
+    text: Callable[[int, int], bytes | None],
+    *,
+    word: int,
+    windows: bool,
+    wide: bool,
+) -> str | None:
+    """What `template` makes of its arguments, or nothing when that cannot be known.
+
+    `argument` gives the next argument each time it is asked; `text` gives the
+    bytes of the string at an address, in units of one or two bytes. `wide` says
+    the function is a wide one, whose `%s` is wide text.
+    """
+    try:
+        return _Writer(argument, text, word, windows, wide).transform(_parse(template))
+    except (LarkError, _Unknown):
+        return None
