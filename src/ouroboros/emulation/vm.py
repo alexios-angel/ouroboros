@@ -198,6 +198,14 @@ class VM:
         """A machine that starts in this one's state and leaves this one untouched."""
         return VM(self.analysis, self)
 
+    def thread(self) -> VM:
+        """Another thread of the same process: registers of its own over this machine's memory."""
+        made = VM(self.analysis, self.parent)
+        made._memory = self._memory
+        made.budget, made.trust_writable = self.budget, self.trust_writable
+        made.on_call, made.on_callother = self.on_call, self.on_callother
+        return made
+
     # Reading and writing
 
     def _byte(self, key: tuple[int, int]) -> Value:

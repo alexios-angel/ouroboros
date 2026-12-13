@@ -25,6 +25,7 @@ LOCK = "lock "
 THREAD = "thread local"
 UNGUARDED = "unguarded shared write"
 STARTS = "starts a program"
+IPC = "name shared between processes"
 # The calls the atomics pass writes.
 ATOMIC_CALLS = ("atomic_", "__sync_")
 
@@ -69,6 +70,14 @@ def note_accesses(module: ModuleOp, context: FunctionContext) -> None:
                     context.notes.setdefault("findings", []).append(
                         (where, STARTS, first.text.data)
                     )
+                elif callee in abi.ipc and len(op.arguments) > abi.ipc[callee]:
+                    name = op.arguments[abi.ipc[callee]].owner
+                    if isinstance(name, high.SymbolOp) and name.text:
+                        at = op.attributes.get(AT)
+                        where = getattr(at, "data", context.entry)
+                        context.notes.setdefault("findings", []).append(
+                            (where, IPC, name.text.data)
+                        )
             elif isinstance(op, LoadOp | StoreOp):
                 place = _global(program, op.address)
                 if place is None:

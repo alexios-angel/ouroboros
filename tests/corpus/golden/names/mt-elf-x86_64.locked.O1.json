@@ -1,0 +1,12 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"Adds to the balance while holding its lock.\", \"names\": {\"param_1\": \"amount\"}}",
+   "function": "0x1011e9",
+   "hash": "ccee34dfa8f4c9b6f000456bcef247e6dc810c267fddef1baf0732378f4b5eb1",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

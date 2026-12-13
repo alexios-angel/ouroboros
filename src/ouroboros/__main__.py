@@ -18,6 +18,7 @@ from pathlib import Path
 from ouroboros import __version__
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
+from ouroboros.api import workspace
 from ouroboros.codegen import names
 from ouroboros.core.registry import KINDS, registry
 from ouroboros.db.program import ProgramDB
@@ -168,8 +169,19 @@ def _analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _link(args: argparse.Namespace) -> int:
+    """Write the workspace file of several project files."""
+    found = workspace.link([project_path(target, None) for target in args.targets])
+    workspace.write(args.output, found)
+    say(f"link: {len(found['links'])} links between {len(args.targets)} programs")  # ty: ignore[invalid-argument-type]
+    return 0
+
+
 def _report(args: argparse.Namespace) -> int:
     """Print what the analysis found that a reader should know about."""
+    if args.target.suffix == ".json":
+        print("\n".join(workspace.describe(args.target)))
+        return 0
     with opened(args) as analysis:
         program = analysis.program
         for address, kind, detail in program.findings():
@@ -328,6 +340,11 @@ def build_parser() -> argparse.ArgumentParser:
     command("report", _report, "print the findings: raw system calls, system structures reached")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
+
+    linked = commands.add_parser("link", help="find the links between several analysed programs")
+    linked.add_argument("targets", type=Path, nargs="+", help="binaries or their project files")
+    linked.add_argument("-o", "--output", type=Path, required=True, help="the workspace file")
+    linked.set_defaults(run=_link)
 
     plugins = commands.add_parser("plugins", help="inspect installed plugins")
     plugin_commands = plugins.add_subparsers(dest="plugins_command", required=True)

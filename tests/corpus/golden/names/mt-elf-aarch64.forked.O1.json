@@ -1,0 +1,12 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"Starts a child process that runs /bin/true, and waits for it.\", \"names\": {}}",
+   "function": "0x1010600",
+   "hash": "0e9f687e9844549d4da6c56f2b1c53e216ae76acdf3f2a7af1bcd38a2240f4e3",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

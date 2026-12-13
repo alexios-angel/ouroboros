@@ -1,0 +1,12 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"Adds 0 to count-1 to the shared total, with no lock.\", \"names\": {\"param_1\": \"count\"}}",
+   "function": "0x1011a9",
+   "hash": "a5602161ffb01b809598e4735d3bf1f7d3dc7fbee564c50ac69539fb176d6295",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

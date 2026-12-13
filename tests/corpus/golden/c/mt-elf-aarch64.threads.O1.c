@@ -1,0 +1,54 @@
+volatile uint64_t total; /* shared by main, worker; written without a lock */
+
+uint64_t entry(void)
+{
+    uint64_t local_1;
+    uint8_t stack_8[2147483640];
+
+    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+    return local_1;
+}
+
+uint64_t main(void)
+{
+    uint64_t frame_8;
+    uint8_t frame_28[32];
+
+    pthread_create(&frame_8, 0, worker, 1000);
+    pthread_create(frame_28, 0, worker, 0x7d0);
+    pthread_join(frame_8, 0);
+    pthread_join(*(uint64_t *)frame_28, 0);
+    printf("%ld\n", total);
+    return 0;
+}
+
+uint64_t worker(int64_t param_1)
+{
+    uint64_t local_1;
+    uint64_t local_2;
+
+    local_1 = param_1 - 1;
+    if (param_1 >= 1) {
+        local_2 = param_1 - 2;
+        total = total + param_1 + (((local_1 * local_2) >> 1) | ((uint64_t)(((unsigned __int128)local_1 * (unsigned __int128)local_2) >> 64) << 63)) - 1;
+    }
+    return 0;
+}
+
+uint64_t __libc_csu_init(uint64_t param_1)
+{
+    return param_1;
+}
+
+void __libc_csu_fini(uint64_t param_1)
+{
+    return;
+}
+
+uint64_t FUN_01010754(void)
+{
+    uint64_t local_1;
+
+    local_1 = (*(code *)DAT_01020920)();
+    return local_1;
+}

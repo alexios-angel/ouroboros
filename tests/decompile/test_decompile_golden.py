@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from tests.support import decompile_binaries, golden_c, golden_named, golden_names
 
-from ouroboros.__main__ import function_texts, main, opened
+from ouroboros.__main__ import function_texts, listing, main, opened
 from ouroboros.codegen import names
 
 
@@ -54,10 +54,12 @@ def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     # Taking the names off again gives back the unnamed text, byte for byte.
     with opened(argparse.Namespace(target=binary, project=project, loader=None)) as analysis:
         texts = function_texts(analysis, "c")
+        # The whole text is the declarations of what threads share, then the functions.
+        plain = listing(analysis, "c")
     naming = names.decide(texts, names.read_sidecar(sidecar))
     assert naming.dropped == []
     assert naming.locals or naming.globals
     for entry, text in texts.items():
         assert naming.strip(entry, naming.apply(entry, text)) == text
-    plain = "\n".join(texts.values())
+    assert plain.endswith("\n".join(texts.values()))
     assert plain == golden_c(binary).read_text()

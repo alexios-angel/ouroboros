@@ -1,0 +1,33 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"Adds to the shared counter atomically and gives what it held before.\", \"names\": {\"local_1\": \"before\", \"param_1\": \"by\"}}",
+   "function": "0x1011a9",
+   "hash": "49e7f6e77560dbfb59130a14c1c83b0c8c17f51565ea4ba7c0448dad57e8dda4",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Takes ownership if nobody has it yet.\", \"names\": {\"param_1\": \"me\"}}",
+   "function": "0x1011ba",
+   "hash": "d4eb0137a2f95862b7a8dfeb3a2734a8bb72d9fb6086a2390f205e7214455ff9",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"What each thread runs: one bump and one claim.\", \"names\": {\"param_1\": \"argument\"}}",
+   "function": "0x1011d3",
+   "hash": "dd0bbf27354ac59f38357cd1b49671941d6bb987d25b61f506defb0a4b29b767",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Sets the owner and gives the previous one.\", \"names\": {\"local_1\": \"previous\", \"param_1\": \"me\"}}",
+   "function": "0x1011f4",
+   "hash": "769abaf21f0e2da926fedc0211a28adaa9886294c27d768a465fb8653a6f4002",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

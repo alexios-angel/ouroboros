@@ -18,6 +18,8 @@ uv run ouro decompile program            # analyse, decompile, print C
 uv run ouro decompile program --function main
 uv run ouro status program               # what is done, left and failed
 uv run ouro report program               # raw system calls, system structures reached
+uv run ouro decompile program -j 4       # the same output, on four cores
+uv run ouro link a b -o both.json        # what two analysed programs have to do with each other
 uv run ouro resume program               # carry on after a stop or a kill
 uv run ouro suggest program --export names.json   # propose better names
 uv run ouro decompile program --names names.json  # print C under those names

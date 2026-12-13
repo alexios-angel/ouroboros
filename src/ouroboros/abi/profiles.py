@@ -195,6 +195,13 @@ class Profile:
         "execl", "execlp", "execle", "execv", "execvp", "execve", "posix_spawn",
         "posix_spawnp", "system", "popen", "CreateProcessA", "CreateProcessW", "WinExec",
     )  # fmt: skip
+    # Calls that open something two processes can meet at by name, and the
+    # argument that carries the name.
+    ipc: dict[str, int] = {  # noqa: RUF012
+        "shm_open": 0, "sem_open": 0, "mq_open": 0, "mkfifo": 0,
+        "CreateNamedPipeA": 0, "CreateMutexA": 2, "CreateEventA": 3,
+        "CreateFileMappingA": 5, "OpenFileMappingA": 2,
+    }  # fmt: skip
     # How thread-local variables are laid out around the thread pointer: 1 when
     # they follow a header of `tls_head` bytes, 2 when they end where it points.
     tls_variant = 0

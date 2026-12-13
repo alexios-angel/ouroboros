@@ -242,6 +242,69 @@
           "local_2": "answer"
         }
       }
+    },
+    "atomic": {
+      "bump": {
+        "names": {
+          "param_1": "by",
+          "local_1": "before"
+        },
+        "comment": "Adds to the shared counter atomically and gives what it held before."
+      },
+      "claim": {
+        "names": {
+          "param_1": "me"
+        },
+        "comment": "Takes ownership if nobody has it yet."
+      },
+      "swap_owner": {
+        "names": {
+          "param_1": "me",
+          "local_1": "previous"
+        },
+        "comment": "Sets the owner and gives the previous one."
+      },
+      "worker": {
+        "names": {
+          "param_1": "argument"
+        },
+        "comment": "What each thread runs: one bump and one claim."
+      }
+    },
+    "forked": {
+      "main": {
+        "comment": "Starts a child process that runs /bin/true, and waits for it."
+      }
+    },
+    "locked": {
+      "deposit": {
+        "names": {
+          "param_1": "amount"
+        },
+        "comment": "Adds to the balance while holding its lock."
+      }
+    },
+    "threads": {
+      "worker": {
+        "names": {
+          "param_1": "count"
+        },
+        "comment": "Adds 0 to count-1 to the shared total, with no lock."
+      }
+    },
+    "tls": {
+      "step": {
+        "names": {
+          "param_1": "by",
+          "local_1": "now"
+        },
+        "comment": "Adds to this thread's own count."
+      },
+      "worker": {
+        "names": {
+          "param_1": "argument"
+        }
+      }
     }
   },
   "binaries": {

@@ -17,6 +17,8 @@ BINARIES = sorted(
         "elf-aarch64",
         "os-elf-x86_64",
         "os-elf-aarch64",
+        "mt-elf-x86_64",
+        "mt-elf-aarch64",
         "os-pe-x86_64",
     )
     for path in (CORPUS / folder).iterdir()
