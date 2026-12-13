@@ -437,6 +437,8 @@ def test_a_portable_executable_holds_the_program_its_script_spells(tmp_path: Pat
 
 def test_octal_escapes_spell_bytes_one_to_three_digits_each() -> None:
     assert unescaped(rb"\177ELF\2\1\011x\0") == b"\x7fELF\x02\x01\tx\x00"
+    # A backslash before anything else is itself, and a fourth digit is plain text.
+    assert unescaped(rb"a\\b\8\1234" + b"\n\xff\\") == b"a\\\\b\\8S4\n\xff\\"
 
 
 def test_the_harvested_numbers_agree_with_the_kernels() -> None:
@@ -529,3 +531,12 @@ def test_a_printf_template_is_written_by_its_grammar() -> None:
     assert made("plain") == "plain" and made("") == ""
     # What the grammar does not know, or a value nobody knows, gives nothing: never a guess.
     assert made("%f", 1) is None and made("50%") is None and made("%d", None) is None
+
+
+def test_quoted_text_and_addresses_are_read_out_of_an_event_line() -> None:
+    from ouroboros.emulation.observers import is_address, quoted
+
+    assert quoted('connect(3, "192.0.2.1:80", 0x10) = 0') == ["192.0.2.1:80"]
+    assert quoted('f("a\\"b", "") = "r"') == ['a\\"b', "", "r"] and quoted("none") == []
+    assert is_address("8.8.8.8:53") and is_address("192.0.2.1")
+    assert not any(map(is_address, ("1.2.3", "a.b.c.d", "1234.1.1.1", "1.1.1.1:")))

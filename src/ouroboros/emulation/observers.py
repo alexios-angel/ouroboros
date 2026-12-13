@@ -11,6 +11,9 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from lark import Lark, Token
+from lark.exceptions import LarkError
+
 from ouroboros.core.registry import register_observer
 from ouroboros.emulation.memory import READ, Fault
 
@@ -22,8 +25,41 @@ RAN_WRITTEN = "ran written memory"
 INDICATOR = "indicator"
 
 TEXT = re.compile(rb"[\x20-\x7e]{5,}")
-QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
-ADDRESS = re.compile(r"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$")
+# The quoted pieces of a line such as `connect(3, "192.0.2.1:80", 0x10) = 0`.
+QUOTED = Lark(
+    r"""
+    start: (ESCAPED_STRING | REST)*
+    REST: /[^"]+/
+    %import common.ESCAPED_STRING
+    """,
+    parser="lalr",
+)
+# An IPv4 address, with or without a port.
+ADDRESS = Lark(
+    r"""
+    start: octet "." octet "." octet "." octet (":" INT)?
+    octet: DIGIT DIGIT? DIGIT?
+    %import common (DIGIT, INT)
+    """,
+    parser="lalr",
+)
+
+
+def quoted(line: str) -> list[str]:
+    """What stands between each pair of quotes in `line`, escapes left as written."""
+    try:
+        pieces = QUOTED.parse(line).children
+    except LarkError:
+        return []
+    return [piece[1:-1] for piece in pieces if isinstance(piece, Token) and piece.type != "REST"]
+
+
+def is_address(text: str) -> bool:
+    try:
+        ADDRESS.parse(text)
+    except LarkError:
+        return False
+    return True
 
 
 def runs(addresses: Iterable[int]) -> list[tuple[int, int]]:
@@ -119,13 +155,13 @@ class Indicators:
     def see(self, engine: Engine, event: Event) -> None:
         if event.kind not in ("system call", "library call"):
             return
-        for text in QUOTED.findall(event.detail):
+        for text in quoted(event.detail):
             text = text.replace("\\\\", "\\")  # as the program wrote it, not as it is shown
             if text.startswith("/") or text[1:3] == ":\\":
                 self.found.setdefault(text, "path")
             elif event.detail.startswith("Reg") and "\\" in text:
                 self.found.setdefault(text, "registry key")
-            elif ADDRESS.match(text):
+            elif is_address(text):
                 self.found.setdefault(text, "address")
             elif "." in text and " " not in text and len(text) > 4:
                 self.found.setdefault(text, "name")

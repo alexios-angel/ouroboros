@@ -14,7 +14,9 @@ Specification, chapter 6.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 
+from lark import Lark, Tree
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
@@ -58,22 +60,42 @@ class Unvalued(Exception):
     """The stack of a function could not be followed; the message says where and why."""
 
 
+# A method descriptor, as the Java virtual machine's specification writes it.
+DESCRIPTOR = Lark(
+    r"""
+    start: "(" field* ")" (field | VOID)
+    field: ARRAY* (BASE | "L" CLASS ";")
+    ARRAY: "["
+    BASE: "B" | "C" | "D" | "F" | "I" | "J" | "S" | "Z"
+    VOID: "V"
+    // A class's name runs to its semicolon; lark has no built-in for "any character but".
+    CLASS: /[^;\[.]+/
+    """,
+    parser="lalr",
+    propagate_positions=True,
+)
+
+
+@lru_cache(maxsize=512)
+def _fields(descriptor: str) -> tuple[tuple[str, ...], str | None]:
+    """The text of each parameter's type, and of what comes back (None for nothing)."""
+    *taken, back = DESCRIPTOR.parse(descriptor).children
+    texts = [
+        descriptor[field.meta.start_pos : field.meta.end_pos]
+        for field in (*taken, back)
+        if isinstance(field, Tree)
+    ]
+    return (tuple(texts[: len(taken)]), texts[-1] if isinstance(back, Tree) else None)
+
+
 def parameters(descriptor: str) -> list[str]:
     """The type of each parameter in a method descriptor such as `(I[JLjava/lang/String;)V`."""
-    found, at = [], 1
-    while descriptor[at] != ")":
-        start = at
-        while descriptor[at] == "[":
-            at += 1
-        at = descriptor.index(";", at) + 1 if descriptor[at] == "L" else at + 1
-        found.append(descriptor[start:at])
-    return found
+    return list(_fields(descriptor)[0])
 
 
 def returned(descriptor: str) -> str | None:
     """What a method descriptor says comes back; None for nothing."""
-    back = descriptor[descriptor.index(")") + 1 :]
-    return None if back == "V" else back
+    return _fields(descriptor)[1]
 
 
 def jvm_effect(mnemonic: str, argument: str) -> tuple[int, str | None]:

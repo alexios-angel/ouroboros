@@ -21,6 +21,8 @@ from __future__ import annotations
 import struct
 from typing import Any
 
+from lark import Lark, Token
+
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
@@ -31,23 +33,29 @@ MAGICS = (b"MZqFpD='", b"jartsr='", b"APEDBG='")
 PAGE, HEADER = 8192, 64
 # The ELF machine numbers of the processors a file may carry, by the start of a language's name.
 MACHINES = {"x86": 62, "AARCH64": 183}
-OCTAL = b"01234567"
+
+
+ESCAPES = Lark(
+    r"""
+    start: (ESCAPE | PLAIN)*
+    // A backslash and one to three octal digits; a backslash before anything else is itself.
+    ESCAPE: "\\" OCT OCT? OCT?
+    OCT: "0".."7"
+    PLAIN: /./s
+    """,
+    parser="lalr",
+)
 
 
 def unescaped(text: bytes) -> bytes:
     """`text` with each backslash and its one to three octal digits made the byte they name."""
-    out, at = bytearray(), 0
-    while at < len(text):
-        stop = at + 1
-        if text[at] == 0x5C:
-            while stop < min(at + 4, len(text)) and text[stop] in OCTAL:
-                stop += 1
-        if stop > at + 1:
-            out.append(int(text[at + 1 : stop], 8) & 0xFF)
-        else:
-            out.append(text[at])
-        at = stop
-    return bytes(out)
+    # Latin-1 gives each byte one character, so the grammar reads bytes as text.
+    pieces = ESCAPES.parse(text.decode("latin-1")).children
+    return bytes(
+        int(piece[1:], 8) & 0xFF if isinstance(piece, Token) and piece.type == "ESCAPE"
+        else ord(str(piece))
+        for piece in pieces
+    )  # fmt: skip
 
 
 def headers(page: bytes) -> list[bytes]:
