@@ -172,6 +172,32 @@ class FunctionAnalyzer:
         )
 
 
+def _uncovered(analysis: Analysis) -> list[int]:
+    """Instruction addresses that lie in no block.
+
+    A block is a half-open range [start, stop); an address is covered when
+    some block holds it. Both tables arrive ordered by their key (instructions
+    by address, blocks by start), so one merge pass over the two finds the
+    uncovered addresses in time linear in their sizes, where the old
+    per-instruction search of every block was quadratic. The furthest stop
+    among the blocks that start at or before the address is what decides
+    coverage, which stays right when blocks overlap, as they can before the
+    sweep has run.
+    """
+    program = analysis.program
+    blocks = program.execute("SELECT start, stop FROM blocks ORDER BY start")
+    pending: tuple[int, int] | None = next(blocks, None)
+    reach = -1
+    orphans: list[int] = []
+    for (address,) in program.execute("SELECT address FROM instructions ORDER BY address"):
+        while pending is not None and pending[0] <= address:
+            reach = max(reach, pending[1])
+            pending = next(blocks, None)
+        if address >= reach:
+            orphans.append(address)
+    return orphans
+
+
 @register_analyzer
 class Sweep:
     """Removes what was decoded by mistake.
@@ -191,13 +217,7 @@ class Sweep:
     def run(self, analysis: Analysis, address: int) -> None:
         program = analysis.program
         while True:
-            orphans = [
-                row[0]
-                for row in program.execute(
-                    "SELECT address FROM instructions AS i WHERE NOT EXISTS ("
-                    " SELECT 1 FROM blocks WHERE start <= i.address AND i.address < stop)"
-                )
-            ]
+            orphans = _uncovered(analysis)
             for orphan in orphans:
                 program.execute("DELETE FROM instructions WHERE address = ?", (orphan,))
                 program.execute("DELETE FROM xrefs WHERE source = ?", (orphan,))
