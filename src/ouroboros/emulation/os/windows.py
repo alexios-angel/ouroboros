@@ -227,6 +227,18 @@ class Windows(Process):
         engine.calls.pop()
         return raise_exception(self, BREAKPOINT, after - 1, [0], (after - 1, sp), True)
 
+    def variables(self) -> dict[str, int]:
+        # The C runtime's variables: the command line, narrow and wide, and its switches.
+        return {
+            "_acmdln": PARAMETERS + 0x800,
+            "_wcmdln": PARAMETERS + 0x100,
+            "__argc": int.from_bytes(self.engine.read(CELLS, 4), "little"),
+            "__argv": PARAMETERS + 0x400,
+            "_adjust_fdiv": 0,
+            "_fmode": 0,
+            "_commode": 0,
+        }
+
     def counted(self, at: int, buffer: int, size: int) -> None:
         """Write a counted string's header at `at`: its length, its room, where its text is."""
         self.engine.write(at, size.to_bytes(2, "little") + (size + 2).to_bytes(2, "little"))

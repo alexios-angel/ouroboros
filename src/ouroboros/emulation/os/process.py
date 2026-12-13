@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+import ouroboros.emulation.os.machine as machine
 from ouroboros.emulation.engine import READS, USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
 from ouroboros.emulation.vm import Value
@@ -141,16 +142,27 @@ class Process:
                 | (WRITE if segment.writable else 0)
                 | (EXECUTE if segment.executable else 0)
             )
+            # A thread-local template with no bytes in the file takes no addresses of its own.
+            if not segment.file_size and engine.memory.region_at(segment.start) is not None:
+                continue
             engine.map(segment.start, segment.size, permissions, segment.name, program.read)
         engine.map(STACK_TOP - STACK_SIZE, STACK_SIZE, READ | WRITE, "stack")
         engine.map(HEAP, 0x1000_0000, READ | WRITE, "heap")
         self.entry = int(program.meta("entry", 0))
         self.start(arguments)
+        # Where a processor instruction that asks about the machine leaves its answer.
+        self.scratch = self.allocate(16)
         # An import's slot holds an address that is a gate, so a call through it is seen.
         for slot, name, library_name in program.imports():
             gate = self.gate_for(name, library_name)
             if engine.memory.region_at(slot) is not None:
                 engine.write(slot, gate.to_bytes(self.word, self.order))
+        # An import may be a variable, not a function: the gates can be read, and hold
+        # zero or what the system's model says the variable holds.
+        engine.map(IMPORTS, max(len(self.import_gates) * 16, 16), READ | WRITE, "imports")
+        for name, value in self.variables().items():
+            if name in self.import_gates:
+                engine.write(self.import_gates[name], value.to_bytes(self.word, self.order))
         engine.gates[KERNEL] = self._interrupt
         engine.gates[CONTINUE] = self._continue
         engine.gates[RETURNED] = self._returned
@@ -239,7 +251,17 @@ class Process:
 
     # System calls
 
+    def variables(self) -> dict[str, int]:
+        """What each variable a program may import from the system's libraries holds."""
+        return {}
+
     def _userop(self, engine: Engine, name: str, op: RawPcodeOp) -> Value:
+        if name.startswith("cpuid"):
+            return self._cpuid()
+        if name == "rdtsc":
+            # The time-stamp counter goes with the step count: a fast, steady machine.
+            engine.emit("environment check", "read the time-stamp counter (RDTSC)", "T1497.003")
+            return machine.TICKS + engine.cpu.steps * 3
         if self.abi is None or name not in self.abi.syscall_userops:
             return None
         if op.output is None:
@@ -247,6 +269,20 @@ class Process:
             return None
         # An interrupt gives the place its handler is at; the call that follows goes there.
         return KERNEL
+
+    def _cpuid(self) -> Value:
+        """Answer CPUID: four numbers left in memory, in the order the instruction reads them."""
+        leaf = self.engine.reg_read("EAX")
+        if leaf is None:
+            return None
+        eax, ebx, edx, ecx = machine.CPUID.get(leaf, (0, 0, 0, 0))
+        if leaf == 1:
+            ecx |= (self.choose("is a hypervisor present (CPUID)", 0, 1) or 0) << 31
+        elif leaf == machine.HYPERVISOR and self.choose("the hypervisor's name (CPUID)", 0, 1):
+            eax, ebx, edx, ecx = machine.HYPERVISOR_NAME
+        held = b"".join(one.to_bytes(4, "little") for one in (eax, ebx, edx, ecx))
+        self.engine.write(self.scratch, held)
+        return self.scratch
 
     def _interrupt(self, engine: Engine) -> int | None:
         self.system_call()

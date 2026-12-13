@@ -361,3 +361,14 @@ def test_a_vectored_handler_steps_over_a_breakpoint(tmp_path: Path) -> None:
     assert engine.start(entry, steps=100_000) == "the program exited with 0"
     assert any(line.startswith("a handler said to go on at") for line in told(engine, "exception"))
     assert 'puts("the handler stepped over the breakpoint") = 1' in told(engine, "library call")
+
+
+def test_the_processor_is_asked_about_and_both_answers_are_shown(tmp_path: Path) -> None:
+    # CPUID and RDTSC are answered from data; the hypervisor bit is a question, and the
+    # other answer takes the program down its other branch.
+    engine, _, entry = machine(tmp_path, "emu-pe-x86_64/cpuwin.O1.exe")
+    assert engine.start(entry, steps=100_000) == "the program exited with 0"
+    assert 'puts("no hypervisor") = 1' in told(engine, "library call")
+    assert "T1497.003" in {event.technique for event in engine.events}
+    asked = [line for line in told(engine, "environment check") if "hypervisor" in line]
+    assert asked == ["is a hypervisor present (CPUID): told 0"]
