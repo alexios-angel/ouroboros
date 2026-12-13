@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from ouroboros.emulation.memory import READ, WRITE
 from ouroboros.emulation.os.process import RETURNED, STACK_TOP, THREAD, Process, library, table
 from ouroboros.emulation.vm import Value
@@ -9,9 +11,34 @@ from ouroboros.emulation.vm import Value
 SERVICES, service = table()
 
 
+# The argument of each call that is a socket address.
+ADDRESSED = {"connect": 1, "bind": 1, "sendto": 4}
+# What 32-bit x86 numbers the socket calls by, inside its one service for them all, and
+# how many arguments each takes.
+SOCKET_CALLS = {
+    1: ("socket", 3), 2: ("bind", 3), 3: ("connect", 3), 4: ("listen", 2), 5: ("accept", 3),
+    6: ("getsockname", 3), 7: ("getpeername", 3), 9: ("send", 4), 10: ("recv", 4),
+    11: ("sendto", 6), 12: ("recvfrom", 6), 13: ("shutdown", 2), 14: ("setsockopt", 5),
+    15: ("getsockopt", 5), 18: ("accept4", 4),
+}  # fmt: skip
+
+
 class Linux(Process):
     system = "linux"
     services = SERVICES
+    techniques: ClassVar[dict[str, str]] = {"connect": "T1095"}
+
+    def shown(self, name: str, taken: list[Value]) -> list[str]:
+        """A socket address is shown as the host and port it names, so it is an indicator."""
+        out, place = super().shown(name, taken), ADDRESSED.get(name)
+        at = None if place is None or place >= len(taken) else taken[place]
+        if at is not None and self.engine.memory.region_at(at) is not None:
+            raw = self.engine.read(at, 8)
+            # ponytail: IPv4 only (family 2); other families stay a number.
+            if int.from_bytes(raw[:2], "little") == 2 and place is not None:
+                port = int.from_bytes(raw[2:4], "big")
+                out[place] = f'"{".".join(map(str, raw[4:8]))}:{port}"'
+        return out
 
     def start(self, arguments: tuple[str, ...]) -> None:
         engine = self.engine
@@ -32,7 +59,7 @@ def _zero(_os: Process, _args: list[Value]) -> Value:
 
 
 for _name in (
-    "close", "connect", "bind", "listen", "ioctl", "prctl", "kill", "rt_sigaction",
+    "close", "bind", "listen", "ioctl", "prctl", "kill", "rt_sigaction", "shutdown",
     "rt_sigprocmask", "sigaction", "sigprocmask", "signal", "setsid", "chdir", "nanosleep",
     "munmap", "mprotect", "fcntl", "fcntl64", "setsockopt", "unlink", "access", "futex",
     "arch_prctl", "set_thread_area", "umask", "setpgid",
@@ -40,12 +67,32 @@ for _name in (
     SERVICES[_name] = _zero
 
 
-@service("write", "sendto")
+@service("connect")
+def _connect(os: Process, _args: list[Value]) -> Value:
+    """Nothing is on the other end, so what the program is told is a choice: yes, or refused."""
+    refused = -111 & ((1 << 8 * os.word) - 1)
+    return os.choose("does anyone answer (connect)", 0, refused)
+
+
+@service("socketcall")
+def _socketcall(os: Process, args: list[Value]) -> Value:
+    """32-bit x86's one service for every socket call: which call, and where its arguments are."""
+    which, at = args
+    if which not in SOCKET_CALLS or at is None:
+        return None
+    name, count = SOCKET_CALLS[which]
+    taken: list[Value] = [
+        int.from_bytes(os.engine.read(at + 4 * index, 4), "little") for index in range(count)
+    ]
+    return os.serve(name, taken)
+
+
+@service("write", "sendto", "send")
 def _write(_os: Process, args: list[Value]) -> Value:
     return args[2]
 
 
-@service("read", "recvfrom")
+@service("read", "recvfrom", "recv")
 def _read(_os: Process, _args: list[Value]) -> Value:
     return 0  # the end of the input: nothing is there to read
 

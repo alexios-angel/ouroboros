@@ -1,8 +1,9 @@
-"""Models of operating systems: what a program is given and what it is answered."""
+"""Models of operating systems: what a program is given and what it is answered.
 
-# Read for the models it registers.
-import ouroboros.emulation.os.kernel32
-import ouroboros.emulation.os.winfs  # noqa: F401
+What the systems share is here (`process.py`, `machine.py`); what is one system's own is
+in that system's folder.
+"""
+
 from ouroboros.emulation.os.linux import Linux
 from ouroboros.emulation.os.macos import MacOS
 from ouroboros.emulation.os.process import Process

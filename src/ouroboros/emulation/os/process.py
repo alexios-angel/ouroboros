@@ -300,12 +300,20 @@ class Process:
             )
             engine.reg_write(abi.syscall_result, None)
             return
-        taken = self.service_arguments(name)
+        engine.reg_write(abi.syscall_result, self.serve(name, self.service_arguments(name)))
+
+    def serve(self, name: str, taken: list[Value]) -> Value:
+        """Answer the service `name` from its model, and put the call on the record."""
         model = self.services.get(name)
         result = model(self, taken) if model is not None else None
         told = "nobody knows (no model)" if model is None else self.show(result)
-        engine.emit(SYSTEM_CALL, f"{name}({', '.join(self.show(v) for v in taken)}) = {told}")
-        engine.reg_write(abi.syscall_result, result)
+        line = f"{name}({', '.join(self.shown(name, taken))}) = {told}"
+        self.engine.emit(SYSTEM_CALL, line, self.techniques.get(name, ""))
+        return result
+
+    def shown(self, name: str, taken: list[Value]) -> list[str]:
+        """The arguments of a call as the record shows them."""
+        return [self.show(value) for value in taken]
 
     def show(self, value: Value) -> str:
         if value is None:

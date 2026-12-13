@@ -18,9 +18,9 @@ import unicodedata
 from collections.abc import Callable
 from typing import cast
 
-import ouroboros.emulation.os.hide as hide
+import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.process import HEAP, LIBRARY, Process, library
-from ouroboros.emulation.os.windows import CELLS, PARAMETERS, TEB, Windows, ask, quiet
+from ouroboros.emulation.os.windows.model import CELLS, PARAMETERS, TEB, Windows, ask, quiet
 from ouroboros.emulation.vm import Value
 
 Model = Callable[[Windows, list[Value]], Value]

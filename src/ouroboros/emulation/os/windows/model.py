@@ -18,10 +18,9 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-import ouroboros.emulation.os.hide as hide
+import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.engine import FAULT, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault
-from ouroboros.emulation.os.exceptions import ACCESS_VIOLATION, BREAKPOINT, raise_exception
 from ouroboros.emulation.os.process import (
     HEAP,
     KERNEL,
@@ -31,6 +30,7 @@ from ouroboros.emulation.os.process import (
     library,
     table,
 )
+from ouroboros.emulation.os.windows.exceptions import ACCESS_VIOLATION, BREAKPOINT, raise_exception
 from ouroboros.emulation.vm import Value
 from ouroboros.sleigh.types import RawPcodeOp
 
@@ -78,10 +78,23 @@ def arity() -> dict[str, int]:
 
     A 32-bit caller's stack is right again only if this is known, model or no model.
     """
-    text = files("ouroboros.emulation.os").joinpath("win32_arity.json").read_text()
+    text = files("ouroboros.emulation.os.windows").joinpath("win32_arity.json").read_text()
     # Three the import libraries leave to the compiler, which old programs still import.
     extra = {"InterlockedIncrement": 1, "InterlockedDecrement": 1, "InterlockedExchange": 2}
     return json.loads(text) | extra
+
+
+@cache
+def exports() -> dict[str, list[str]]:
+    """The names each system library exports, harvested from the import libraries."""
+    return json.loads(
+        files("ouroboros.emulation.os.windows").joinpath("win32_exports.json").read_text()
+    )
+
+
+# Where a library's image keeps its export table and the places its functions are at,
+# from its base, and how much room an image takes.
+EXPORTS, GATES, IMAGE = 0x1000, 0x8_0000, 0x10_0000
 
 
 @dataclass
@@ -124,6 +137,8 @@ class Windows(Process):
         self.vectored: list[int] = []
         self.unhandled = 0
         self.modules: dict[str, int] = {}
+        # Functions the program found in a library's export table and called.
+        self.found: set[str] = set()
         program = self.analysis.program
         base = self.base = int(program.meta("base", 0))
         self.record, self.vector = RAISED, 0
@@ -158,6 +173,8 @@ class Windows(Process):
         for offset, plain, _ in hide.HEAP_FLAGS[word]:
             engine.write(HEAP + offset, plain.to_bytes(4, "little"))
         self.top = HEAP + 0x1000
+        # The C runtime's random numbers start from a seed of one.
+        engine.write(SEED, (1).to_bytes(4, "little"))
         for offset, size, question, watched in hide.FIELDS[word]:
             self.watch_field(PEB + offset, size, question, watched)
         for offset, _, watched in hide.HEAP_FLAGS[word]:
@@ -268,9 +285,67 @@ class Windows(Process):
         key = name.lower().removesuffix(".dll")
         base = self.modules.get(key)
         if base is None:
-            base = self.modules[key] = self.at["modules"] + len(self.modules) * 0x10_0000
+            base = self.modules[key] = self.at["modules"] + len(self.modules) * IMAGE
             self.link(name if "." in name else name + ".dll", base)
+            self.image(key, base)
         return base
+
+    def image(self, key: str, base: int) -> None:
+        """Map a library as a program finds it in memory: headers and an export table.
+
+        A program that looks a function up itself reads the headers at the library's base,
+        follows them to the export table, compares names (or their hashes) and takes the
+        address beside the one it wants. So the table names every function the real library
+        exports, in the real order, and each address is a gate: a call of it is seen and
+        answered like a call of an import. The layout is the PE format's.
+
+        ponytail: no code, resources or forwarded exports in the image; a function is
+        found by name only, each library's ordinals start at one in name order.
+        """
+        names, wide = exports().get(key, []), self.word == 8
+        count = len(names)
+        functions = EXPORTS + 40
+        pointers = functions + 4 * count
+        ordinals = pointers + 4 * count
+        text = ordinals + 2 * count
+        blob, places = bytearray(f"{key}.dll".encode() + b"\0"), []
+        for name in names:
+            places.append(text + len(blob))
+            blob += name.encode() + b"\0"
+        table = (
+            struct.pack("<2I2H7I", 0, 0, 0, 0, text, 1, count, count, functions, pointers, ordinals)
+            + struct.pack(f"<{count}I", *(GATES + 16 * index for index in range(count)))
+            + struct.pack(f"<{count}I", *places)
+            + struct.pack(f"<{count}H", *range(count))
+            + bytes(blob)
+        )
+        head, new, optional = bytearray(EXPORTS), 0x80, 0x98
+        head[:2] = b"MZ"
+        struct.pack_into("<I", head, 0x3C, new)
+        machine, size = (0x8664, 0xF0) if wide else (0x14C, 0xE0)
+        struct.pack_into("<4sHH12xHH", head, new, b"PE\0\0", machine, 1, size, 0x2022)
+        struct.pack_into("<H", head, optional, 0x20B if wide else 0x10B)
+        struct.pack_into("<Q" if wide else "<I", head, optional + (24 if wide else 28), base)
+        struct.pack_into("<II", head, optional + 56, IMAGE, EXPORTS)
+        struct.pack_into("<III", head, optional + (108 if wide else 92), 16, EXPORTS, len(table))
+        data = bytes(head) + table
+        self.engine.map(
+            base, IMAGE, READ | EXECUTE, f"{key}.dll", lambda at, size: data[at - base :][:size]
+        )
+        for index, name in enumerate(names):
+            gate = base + GATES + 16 * index
+            self.import_names[gate] = name
+            self.engine.gates[gate] = self._exported
+            self.import_libraries.setdefault(name, f"{key}.dll")
+
+    def _exported(self, engine: Engine) -> int | None:
+        """A call of a function at the address a library's export table gives for it."""
+        name = self.import_names.get(engine.at, "?")
+        if name not in self.found:
+            self.found.add(name)
+            detail = f"{name}, found in a library's export table and called without an import"
+            engine.emit("resolved", detail, "T1027.007")
+        return self._imported(engine)
 
     def popped(self, name: str, count: int | None) -> int:
         if self.word != 4 or self.import_libraries.get(name, "").lower().startswith(C_RUNTIME):
@@ -661,6 +736,26 @@ quiet({"InternetReadFile": 4, "recv": 4, "Process32First": 2, "Process32Next": 2
 quiet({"connect": 3, "send": 4}, 0xFFFFFFFF)  # fmt: skip
 
 # The C runtime's start-up.
+
+SEED = CELLS + 0x60
+
+
+@library("srand", 1)
+def _srand(os: Process, args: list[Value]) -> Value:
+    assert isinstance(os, Windows)
+    if args[0] is None:
+        return None
+    os.put(SEED, args[0] & 0xFFFFFFFF)
+    return 0
+
+
+@library("rand", 0)
+def _rand(os: Process, _args: list[Value]) -> Value:
+    """Microsoft's runtime's generator: the seed times 214013 plus 2531011, bits 16 to 30."""
+    assert isinstance(os, Windows)
+    seed = (int.from_bytes(os.engine.read(SEED, 4), "little") * 214013 + 2531011) & 0xFFFFFFFF
+    os.put(SEED, seed)
+    return seed >> 16 & 0x7FFF
 
 
 def cell(name: str, index: int) -> None:

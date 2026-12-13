@@ -277,6 +277,9 @@ def build_emu() -> None:
         flags = ["-O1", "-nostdlib", "-static", "-fno-stack-protector"]
         run(*compiler, *mode, *flags, "-o", str(binary), str(source))
         print(f"  {binary.relative_to(ROOT)}")
+        binary = out / "netraw.O1"
+        run(*compiler, *mode, *flags, "-o", str(binary), str(SRC / "emu" / "netraw.c"))
+        print(f"  {binary.relative_to(ROOT)}")
     watched = ROOT / "tests" / "corpus" / "emu-elf-x86_64" / "watched.O1"
     run(*compiler, *flags, "-o", str(watched), str(SRC / "emu" / "watched.c"))
     print(f"  {watched.relative_to(ROOT)}")
@@ -295,6 +298,8 @@ def build_emu() -> None:
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "vehwin"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "cpuwin"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "textwin"),
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "walkwin"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "walkwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "textwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "winapi"),

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import ouroboros.emulation.os.hide as hide
-from ouroboros.emulation.os.kernel32 import both, encoded, fail, number, windows
-from ouroboros.emulation.os.windows import Windows
+import ouroboros.emulation.os.windows.hide as hide
+from ouroboros.emulation.os.windows.kernel32 import both, encoded, fail, number, windows
+from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 
 FILE_NOT_FOUND, INVALID_HANDLE, FILE_EXISTS, ALREADY_EXISTS, MORE_DATA = 2, 6, 80, 183, 234

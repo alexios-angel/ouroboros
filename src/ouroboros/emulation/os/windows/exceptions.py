@@ -26,7 +26,7 @@ from ouroboros.emulation.os.process import CONTINUE
 from ouroboros.emulation.vm import Value
 
 if TYPE_CHECKING:
-    from ouroboros.emulation.os.windows import Windows
+    from ouroboros.emulation.os.windows.model import Windows
 
 EXCEPTION = "exception"
 C_HANDLER = "__C_specific_handler"

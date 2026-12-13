@@ -229,7 +229,8 @@ def test_a_windows_check_is_answered_as_an_unwatched_machine_and_both_ways(
 
 
 def test_the_windows_loader_lists_name_the_program_and_its_libraries(tmp_path: Path) -> None:
-    from ouroboros.emulation.os import hide, windows
+    from ouroboros.emulation.os.windows import hide
+    from ouroboros.emulation.os.windows import model as windows
 
     engine, process, _ = machine(tmp_path, "os-pe-x86_64/winblock.O1.exe")
     at = windows.LAYOUT[8]
@@ -422,3 +423,29 @@ def test_the_harvested_numbers_agree_with_the_kernels() -> None:
     }  # fmt: skip
     assert syscalls.LINUX_X86_64[0] == "read" and syscalls.LINUX_X86_64[59] == "execve"
     assert syscalls.BSD["freebsd"][477] == "mmap" and syscalls.BSD["openbsd"][49] == "mmap"
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_a_function_is_found_in_a_librarys_export_table(tmp_path: Path, folder: str) -> None:
+    # The fixture reads kernel32's headers and export table in memory, takes the address
+    # beside a name and calls it; the call is answered and said to have had no import.
+    engine, _, entry = machine(tmp_path, f"{folder}/walkwin.O1.exe")
+    assert engine.start(entry, steps=400_000) == "the program exited with 0"
+    (found,) = [event for event in engine.events if event.kind == "resolved"]
+    assert found.detail.startswith("GetCurrentProcessId, found in a library's export table")
+    assert found.technique == "T1027.007"
+
+
+@pytest.mark.parametrize("folder", ["emu-elf-x86_64", "emu-elf-i386"])
+def test_a_connection_names_its_address_and_is_answered_both_ways(
+    tmp_path: Path, folder: str
+) -> None:
+    engine, system, entry = machine(tmp_path, f"{folder}/netraw.O1")
+    assert engine.start(entry, steps=20_000) == "the program exited with 0"
+    calls = told(engine, "system call")
+    assert any(line.startswith('connect(3, "192.0.2.1:80", 0x10) = 0') for line in calls)
+    assert "T1095" in {event.technique for event in engine.events}
+    assert 'write(1, "connected\\n", 0xa) = 0xa' in calls
+    assert "address: 192.0.2.1:80" in told(engine, "indicator")
+    (difference,) = both(engine, system, 20_000)
+    assert any("nobody answered" in line for line in difference.only_other)
