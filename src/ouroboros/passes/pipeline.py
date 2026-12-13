@@ -20,14 +20,19 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import multiprocessing
+import os
+import threading
 import tomllib
 from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
+from ouroboros.db.program import ProgramDB
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.lift import lift_function
 
@@ -48,6 +53,16 @@ DEFAULT_PASSES = (
 PASS_SET_VERSION = 4
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
+
+
+@dataclass(slots=True)
+class Made:
+    """Everything decompiling one function gives, before any of it is stored."""
+
+    text: str
+    signature: Any = None
+    findings: list[tuple[int, str, str]] = field(default_factory=list)
+    accesses: list[tuple[int, int, int, str]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -72,8 +87,8 @@ class PassPipeline:
             str(data.get("emitter", "c")),
         )
 
-    def decompile(self, analysis: Analysis, entry: int) -> str:
-        """Decompile the function at `entry`, store its text and signature, and return the text."""
+    def compute(self, analysis: Analysis, entry: int) -> Made:
+        """Decompile the function at `entry`. Reads the project file and writes nothing."""
         module = lift_function(analysis, entry)
         context = FunctionContext(analysis, entry, self.options)
         for name in self.passes:
@@ -81,22 +96,37 @@ class PassPipeline:
             if self.debug:
                 module.verify()
         text = registry.get("emitters", self.emitter).emit(module, context)
+        made = Made(
+            text,
+            context.notes.get("signature"),
+            list(context.notes.get("findings", ())),
+            list(context.notes.get("accesses", ())),
+        )
+        del module, context
+        gc.collect()
+        return made
+
+    def store(self, analysis: Analysis, entry: int, made: Made) -> None:
+        """Put what `compute` gave for the function at `entry` into the project file."""
         program = analysis.program
-        program.store_output(entry, self.emitter, text)
+        program.store_output(entry, self.emitter, made.text)
         program.clear_findings(entry)
-        for address, kind, detail in context.notes.get("findings", ()):
+        for address, kind, detail in made.findings:
             program.add_finding(address, kind, detail, entry)
         program.execute("DELETE FROM accesses WHERE function = ?", (entry,))
-        for address, size, write, how in context.notes.get("accesses", ()):
+        for address, size, write, how in made.accesses:
             program.execute(
                 "INSERT OR REPLACE INTO accesses VALUES (?, ?, ?, ?, ?)",
                 (entry, address, size, write, how),
             )
-        if "signature" in context.notes:
-            program.set_function(entry, signature=json.dumps(context.notes["signature"]))
-        del module, context
-        gc.collect()
-        return text
+        if made.signature is not None:
+            program.set_function(entry, signature=json.dumps(made.signature))
+
+    def decompile(self, analysis: Analysis, entry: int) -> str:
+        """Decompile the function at `entry`, store its text and signature, and return the text."""
+        made = self.compute(analysis, entry)
+        self.store(analysis, entry, made)
+        return made.text
 
     def run(self, analysis: Analysis) -> Iterator[tuple[int, str | Exception]]:
         """Decompile every function that needs it, callee first.
@@ -148,60 +178,145 @@ class PassPipeline:
         return queued
 
     def work(
-        self, analysis: Analysis, limit: int | None = None
+        self, analysis: Analysis, limit: int | None = None, jobs: int = 1
     ) -> Iterator[tuple[int, str | Exception]]:
         """Work through the queue, one function to a transaction.
 
         A function that fails is recorded with its reason and left behind.
-        Stopped at any point, the project holds whole functions only.
+        Stopped at any point, the project holds whole functions only. With
+        `jobs` above one, that many processes decompile and this one alone
+        writes; the output is the same for any number.
         """
         program = analysis.program
         # How often each function was done over because a callee's signature moved.
         again: dict[int, int] = {}
         done = 0
-        while limit is None or done < limit:
-            row = program.execute(
-                "SELECT function FROM decompile_queue ORDER BY position LIMIT 1"
-            ).fetchone()
-            if row is None:
-                break
-            (entry,) = row
-            before = program.function_at(entry)
-            made_from = self.fingerprint(analysis, entry)
-            result: str | Exception
-            try:
-                result = self.decompile(analysis, entry)
-            except Exception as error:  # One bad function must not stop the rest.
-                program.rollback()
-                result = error
-            except BaseException:
-                program.rollback()
-                raise
-            failure = (
-                f"{type(result).__name__}: {result}" if isinstance(result, Exception) else None
-            )
-            program.execute(
-                "INSERT OR REPLACE INTO decompile_state VALUES (?, ?, ?)",
-                (entry, made_from, failure),
-            )
-            program.execute("DELETE FROM decompile_queue WHERE function = ?", (entry,))
-            after = program.function_at(entry)
-            if before is not None and after is not None and before.signature != after.signature:
-                # Whoever read the old signature reads it again, a bounded number of times.
-                for caller in callers_of(analysis, entry):
-                    if again.get(caller, 0) < REDO_LIMIT:
-                        again[caller] = again.get(caller, 0) + 1
-                        program.execute(
-                            "INSERT OR IGNORE INTO decompile_queue (function) VALUES (?)",
-                            (caller,),
-                        )
+        pool = None
+        if jobs > 1:
             program.commit()
-            done += 1
-            yield entry, result
+            pool = ProcessPoolExecutor(
+                jobs,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_start_worker,
+                initargs=(str(program.path),),
+            )
+        try:
+            while limit is None or done < limit:
+                room = None if limit is None else limit - done
+                batch = self._batch(analysis, 1 if pool is None else 4 * jobs, room)
+                if not batch:
+                    break
+                made_from = {entry: self.fingerprint(analysis, entry) for entry in batch}
+                waiting = [pool.submit(_work_one, self, entry) for entry in batch] if pool else []
+                for index, entry in enumerate(batch):
+                    before = program.function_at(entry)
+                    result: str | Exception
+                    failure: str | None
+                    try:
+                        if pool is None:
+                            result, failure = self.decompile(analysis, entry), None
+                        elif isinstance(made := waiting[index].result(), str):
+                            result = RuntimeError(made)
+                            failure = made
+                        else:
+                            self.store(analysis, entry, made)
+                            result, failure = made.text, None
+                    except Exception as error:  # One bad function must not stop the rest.
+                        program.rollback()
+                        result = error
+                        failure = f"{type(error).__name__}: {error}"
+                    except BaseException:
+                        program.rollback()
+                        raise
+                    program.execute(
+                        "INSERT OR REPLACE INTO decompile_state VALUES (?, ?, ?)",
+                        (entry, made_from[entry], failure),
+                    )
+                    program.execute("DELETE FROM decompile_queue WHERE function = ?", (entry,))
+                    after = program.function_at(entry)
+                    if before and after and before.signature != after.signature:
+                        # Whoever read the old signature reads it again, a bounded number of times.
+                        for caller in callers_of(analysis, entry):
+                            if again.get(caller, 0) < REDO_LIMIT:
+                                again[caller] = again.get(caller, 0) + 1
+                                program.execute(
+                                    "INSERT OR IGNORE INTO decompile_queue (function) VALUES (?)",
+                                    (caller,),
+                                )
+                    program.commit()
+                    done += 1
+                    yield entry, result
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+
+    def _batch(self, analysis: Analysis, most: int, room: int | None) -> list[int]:
+        """The functions at the front of the queue that can be done side by side.
+
+        None of them refers to another, so none reads what another's
+        decompilation is about to store, and doing them at once gives what
+        doing them in turn gives.
+        """
+        program = analysis.program
+        most = most if room is None else min(most, room)
+        queued = [
+            row[0]
+            for row in program.execute(
+                "SELECT function FROM decompile_queue ORDER BY position LIMIT ?", (most,)
+            )
+        ]
+        batch: list[int] = []
+        for entry in queued:
+            if batch and (
+                set(batch) & set(_refers_to(analysis, entry))
+                or any(entry in _refers_to(analysis, other) for other in batch)
+            ):
+                break
+            batch.append(entry)
+        return batch
 
     def pending(self, analysis: Analysis) -> int:
         (count,) = analysis.program.execute("SELECT count(*) FROM decompile_queue").fetchone()
         return int(count)
+
+
+# The session of a worker process, opened once when the process starts.
+_WORKER: Analysis | None = None
+
+
+def _start_worker(project: str) -> None:
+    global _WORKER
+    _WORKER = Analysis(ProgramDB(project))
+    # A worker whose parent was killed has nobody to work for, and would
+    # otherwise wait for ever.
+    threading.Thread(target=_leave_with_parent, daemon=True).start()
+
+
+def _leave_with_parent() -> None:
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        parent.join()
+        os._exit(1)
+
+
+def _work_one(pipeline: PassPipeline, entry: int) -> Made | str:
+    """Decompile one function in a worker. A failure comes back as its message."""
+    assert _WORKER is not None
+    try:
+        return pipeline.compute(_WORKER, entry)
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+
+
+def _refers_to(analysis: Analysis, entry: int) -> list[int]:
+    """The addresses the function at `entry` refers to."""
+    rows = analysis.program.execute(
+        "SELECT DISTINCT xrefs.target FROM xrefs JOIN blocks"
+        " ON xrefs.source >= blocks.start AND xrefs.source < blocks.stop"
+        " WHERE blocks.function = ?",
+        (entry,),
+    )
+    return [target for (target,) in rows]
 
 
 def callers_of(analysis: Analysis, entry: int) -> list[int]:

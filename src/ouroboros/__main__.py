@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -28,6 +29,8 @@ from ouroboros.ui import tui
 SQLITE_MAGIC = b"SQLite format 3\0"
 # The exit status of a command the user interrupted.
 INTERRUPTED = 130
+# What one worker process may use (CLAUDE.md section 11, item 12).
+WORKER_BUDGET = 512 << 20
 
 
 def project_path(target: Path, project: Path | None = None) -> Path:
@@ -94,9 +97,24 @@ def analyse(analysis: Analysis) -> None:
     say(f"analysis: {done} items done, {scheduler.pending()} left")
 
 
-def decompile(analysis: Analysis, pipeline: PassPipeline) -> None:
+def jobs_of(args: argparse.Namespace) -> int:
+    """How many processes to decompile with: what `-j` says, checked against free memory."""
+    asked = getattr(args, "jobs", 1)
+    jobs = (os.cpu_count() or 1) if asked == 0 else max(1, asked)
+    try:
+        free = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, ValueError, OSError):
+        return jobs  # This system does not say how much is free.
+    if jobs > 1 and jobs * WORKER_BUDGET > free:
+        raise ValueError(
+            f"-j {jobs} needs {jobs * WORKER_BUDGET >> 20} MiB free and there are {free >> 20}"
+        )
+    return jobs
+
+
+def decompile(analysis: Analysis, pipeline: PassPipeline, jobs: int = 1) -> None:
     done = failed = 0
-    for _entry, result in pipeline.work(analysis):
+    for _entry, result in pipeline.work(analysis, jobs=jobs):
         done += 1
         failed += isinstance(result, Exception)
     if done:
@@ -164,7 +182,7 @@ def _decompile(args: argparse.Namespace) -> int:
         analyse(analysis)
         pipeline = pipeline_of(analysis, args.passes)
         say(f"decompile: {pipeline.enqueue(analysis)} functions queued")
-        decompile(analysis, pipeline)
+        decompile(analysis, pipeline, jobs_of(args))
         naming = None
         if args.names is not None:
             # Names are replayed from the file; no suggester is asked here.
@@ -202,7 +220,7 @@ def _suggest(args: argparse.Namespace) -> int:
         analyse(analysis)
         pipeline = pipeline_of(analysis, None)
         pipeline.enqueue(analysis)
-        decompile(analysis, pipeline)
+        decompile(analysis, pipeline, jobs_of(args))
         program = analysis.program
         suggester = registry.get("suggesters", args.provider)
         if not _agreed(analysis, suggester, args.yes):
@@ -238,7 +256,7 @@ def _suggest(args: argparse.Namespace) -> int:
 def _resume(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
-        decompile(analysis, pipeline_of(analysis, None))
+        decompile(analysis, pipeline_of(analysis, None), jobs_of(args))
     return 0
 
 
@@ -280,6 +298,13 @@ def build_parser() -> argparse.ArgumentParser:
         made = commands.add_parser(name, help=text, description=text)
         made.add_argument("target", type=Path, help="a binary, or its .ouro project file")
         made.add_argument("--project", type=Path, help="the project file, if not beside the binary")
+        made.add_argument(
+            "-j",
+            "--jobs",
+            type=int,
+            default=1,
+            help="processes to decompile with; 0 means one for each core",
+        )
         made.add_argument(
             "--os-build",
             help="the build of the system the program is for, where service numbers depend on it; "
