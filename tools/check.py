@@ -3,6 +3,9 @@
 
 Exits 0 only when all six gates pass with at least one case each. The last
 line is then `OURO CHECK: ALL PASS`.
+
+With `--wide DIR` it runs no gate: it tries `ouro` on the samples that
+tools/corpus/fetch_samples.py fetched and reports what it made of each.
 """
 
 from __future__ import annotations
@@ -11,10 +14,13 @@ import argparse
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -185,6 +191,69 @@ def structure() -> str:
     return complexity.summary(text)
 
 
+WIDE = ROOT / "tests/corpus/wide"
+WIDE_SECONDS = {"analyze": 120, "decompile": 240}
+WIDE_COUNTS = {
+    "functions": "SELECT count(*) FROM functions",
+    "decompiled": "SELECT count(DISTINCT function) FROM decompiled",
+    "failed": "SELECT count(*) FROM decompile_state WHERE error IS NOT NULL",
+    "findings": "SELECT count(*) FROM findings",
+}
+WIDE_FAILURES = "SELECT error, count(*) FROM decompile_state WHERE error IS NOT NULL GROUP BY error"
+
+
+def try_sample(sample: Path, project: Path) -> str:
+    """Analyse then decompile one sample, each in a child with a time limit; say how it went."""
+    for step, seconds in WIDE_SECONDS.items():
+        command = [sys.executable, "-I", "-m", "ouroboros", step, str(sample)]
+        command += ["--project", str(project), *(["-o", os.devnull] if step == "decompile" else [])]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=seconds)
+        except subprocess.TimeoutExpired:
+            return f"{step} stopped after {seconds} s"
+        if result.returncode:
+            said = (result.stderr or result.stdout).strip().splitlines() or ["no message"]
+            return f"{step}: {said[-1][:100]}"
+    return ""
+
+
+def wide(projects: Path) -> int:
+    """Try `ouro` on every fetched sample and print what it made of each. Reported, not gated.
+
+    The samples are only read. Their project files are kept in `projects`, so a second run
+    redoes nothing that finished and a failure can be looked at afterwards.
+    """
+    samples = sorted(path for path in WIDE.rglob("*") if path.is_file())
+    if not samples:
+        print("no samples: run tools/corpus/fetch_samples.py first")
+        return 1
+    projects.mkdir(parents=True, exist_ok=True)
+    totals: Counter[str] = Counter()
+    reasons: Counter[str] = Counter()
+    print("".join(f"{name:>11}" for name in WIDE_COUNTS) + "  sample")
+    for sample in samples:
+        name = sample.relative_to(WIDE)
+        project = projects / f"{'.'.join(name.parts)}.ouro"
+        outcome = try_sample(sample, project)
+        counts = dict.fromkeys(WIDE_COUNTS, 0)
+        if project.exists():
+            with closing(sqlite3.connect(project)) as made:
+                counts = {key: made.execute(sql).fetchone()[0] for key, sql in WIDE_COUNTS.items()}
+                for error, count in made.execute(WIDE_FAILURES):
+                    reasons[re.sub(r"0x[0-9a-f]+|\d+", "N", error)] += count
+        totals.update(counts, samples=1, stopped=bool(outcome), loaded=project.exists())
+        note = f"  << {outcome}" if outcome else ""
+        print("".join(f"{counts[key]:>11}" for key in WIDE_COUNTS) + f"  {name}{note}", flush=True)
+    print(
+        f"wide: {totals['samples']} samples, {totals['loaded']} loaded, {totals['stopped']} "
+        f"stopped early; {totals['functions']} functions, {totals['decompiled']} decompiled, "
+        f"{totals['failed']} failed; {totals['findings']} findings"
+    )
+    for reason, count in reasons.most_common(12):
+        print(f"{count:>7} failed with: {reason[:110]}")
+    return 0
+
+
 GATES = {
     "pcode": pcode,
     "decompile": decompile,
@@ -198,7 +267,16 @@ GATES = {
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gates", nargs="*", choices=[*GATES, []], help="default: all of them")
+    parser.add_argument(
+        "--wide",
+        metavar="DIR",
+        type=Path,
+        help="instead of the gates, try ouro on the samples tools/corpus/fetch_samples.py "
+        "fetched, keeping their project files in DIR",
+    )
     args = parser.parse_args()
+    if args.wide:
+        return wide(args.wide)
     results = [GATES[name]() for name in (args.gates or GATES)]
     for gate in results:
         state = "PASS" if gate.ok else "FAIL"

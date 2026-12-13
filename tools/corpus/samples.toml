@@ -1,0 +1,103 @@
+# The wide sample set: programs `ouro` is tried on beyond its own corpus.
+#
+# Every file is a contest challenge, a course exercise or a tool's own test program, published
+# to be taken apart. None is malware, and no repository is taken whole: angr/binaries also
+# holds real malware under hash names, so only the files named here are ever fetched.
+# A file is named by the commit it is read at and by the id git gives its bytes;
+# fetch_samples.py keeps a download only when its bytes have that id.
+# The files are never run and never committed.
+
+[[source]]
+repo = "angr/binaries"
+commit = "f31965544373c0ed4e8a7d12223fceeb1bd14c2e"
+about = "angr's own test programs, and challenge binaries from contests and courses"
+files = [
+    { path = "tests/x86_64/bomb", blob = "f59281d2bdc4eb7fd4e4e9b6da6a7a424b497bed" },
+    { path = "tests/x86_64/ctf_shifty", blob = "25654c9b32383052ceb4307457dffbaef5ae5a9f" },
+    { path = "tests/x86_64/unexploitable", blob = "19ecda9da0a5f7fd05d0f07697472c87f4ce558f" },
+    { path = "tests/x86_64/decompiler/livectf-dc30-open-to-interpretation", blob = "14c1357915c81c17ca053e7d813fa1daa1ae1b15" },
+    { path = "tests/x86_64/decompiler/livectf-dc30-shell-me-maybe", blob = "cd311c8710ec305001f18711dff993da3c316e49" },
+    { path = "tests/x86_64/decompiler/babyheap_level1.1", blob = "e1299003f4db9c21eb929f8e394ca3280c9f4907" },
+    { path = "tests/x86_64/decompiler/level_12_teaching", blob = "ec7c821c6be805a8614d33fddec573d9fca1dd66" },
+    { path = "tests/x86_64/fauxware", blob = "c42064826375f3fd8d598809342d61083b1ac4b0" },
+    { path = "tests/x86_64/fauxware_fla", blob = "8ab09697521583615823066499570422e34a19d5" },
+    { path = "tests/x86_64/smc", blob = "64f7dcab11d159b08ef2b8d8f038d6219b8e693b" },
+    { path = "tests/x86_64/packed_elf64", blob = "cee6800fb99f9c312a39b0b97f2dc98efa12b013" },
+    { path = "tests/x86_64/not_packed_elf64", blob = "9eaae442b95bf0489a3b0aa7a2f90e0446292d8c" },
+    { path = "tests/x86_64/bindiff_a", blob = "9638ac5afa2f9790b105b1246c9ce99c49917b20" },
+    { path = "tests/x86_64/bindiff_b", blob = "f7e75ec9ecd03e225c3df9b33d12dfb999e8d471" },
+    { path = "tests/x86_64/not_returning", blob = "bc0a74b837f941f6bdecabe89149c9acbbe1b29c" },
+    { path = "tests/x86_64/cfg_switches", blob = "be29a9ee882c3c74a4aa9e914418a92360c96112" },
+]
+
+[[source]]
+repo = "angr/angr-examples"
+commit = "92d34ec2d1ebdfcb5b0b6b8e7ca4e7323465d3d8"
+about = "capture-the-flag reversing challenges, each published with a worked solution"
+files = [
+    { path = "examples/0ctf_momo_3/momo", blob = "45cd3a4675760e69aa45befe3fb0babce43318e8" },
+    { path = "examples/9447_nobranch/nobranch", blob = "184f7bd55e991147cb52192898193454a6c4aff8" },
+    { path = "examples/ais3_crackme/ais3_crackme", blob = "38f0c4031bbbae334c5a818a31d07fbcf4af1622" },
+    { path = "examples/asisctffinals2015_license/license", blob = "5dbab50c688d7ea20b59bd8f3be2db9cb79421bd" },
+    { path = "examples/b01lersctf2020_little_engine/engine", blob = "8a1b952bf5f41eec4a0f3acbfaf47d39af1ca9b7" },
+    { path = "examples/codegate_2017-angrybird/angrybird", blob = "0bba293a1bac568e4151311ca361b2640ea56345" },
+    { path = "examples/csaw_wyvern/wyvern", blob = "15b6f25f053adec2a058caeae13cd42e803b9fc6" },
+    { path = "examples/csgames2018/KeygenMe", blob = "177a33b628b1cd5c19ebfe69d329d8cee545e006" },
+    { path = "examples/defcamp_r100/r100", blob = "c604b7f18cdbd9a1064e5740f4c0b6dbeaa80daa" },
+    { path = "examples/defcamp_r200/r200", blob = "6ef35761714d14ea42813ac24c93bd7cce8a7a15" },
+    { path = "examples/defcon2016quals_baby-re/baby-re", blob = "8dcd2ba03ac9aec35706788fd1d5d38421313066" },
+    { path = "examples/ekopartyctf2015_rev100/counter", blob = "0ac201c61933aa59134713e4b33308b62842c8f3" },
+    { path = "examples/ekopartyctf2016_sokohashv2/sokohashv2.0.exe", blob = "61b5e96fbca71274a89d7549a2a1cb00d665c89d" },
+    { path = "examples/flareon2015_2/very_success", blob = "d50dc35fd8f992759e79c5ff05cf2bfce580d4e0" },
+    { path = "examples/flareon2015_5/sender", blob = "9688275ce8fde20ff3cd8f2ec1454a1b5493442f" },
+    { path = "examples/google2016_unbreakable_0/unbreakable-enterprise-product-activation", blob = "39a839402387715e7813b03c11bb89f855d0716f" },
+    { path = "examples/google2016_unbreakable_1/unbreakable", blob = "39a839402387715e7813b03c11bb89f855d0716f" },
+    { path = "examples/hackcon2016_angry-reverser/yolomolo", blob = "8e38e496b6ccc1fe6bf4589c5e9d152760b36e53" },
+    { path = "examples/hitcon2017_sakura/sakura", blob = "c0fbd9773c064327e029b1212f577e847697af6b" },
+    { path = "examples/insomnihack_aeg/demo_bin", blob = "7ae42be3512717957e28105a65aedd5bc197812a" },
+    { path = "examples/java_crackme1/crackme1.jar", blob = "04c7c9df85e65cdaea32cf7d605d0e410b73e146" },
+    { path = "examples/java_simple3/simple3.jar", blob = "5966908dcfeea32a2a88281d0364944a0319ca2e" },
+    { path = "examples/mma_howtouse/howtouse.dll", blob = "816713a0abbfc9da2161375ab7dfdce15d227b7f" },
+    { path = "examples/mma_simplehash/simple_hash", blob = "8b06af3f7e7f26a175574818e7bd0e9f5b26d8af" },
+    { path = "examples/secuinside2016mbrainfuzz/sample_1", blob = "d5da63bd70f5dd75f5491c6b6a374ce74da5505d" },
+    { path = "examples/securityfest_fairlight/fairlight", blob = "0f5ce051dde2817cdfd4c7695b18223c3c54a88e" },
+    { path = "examples/sharif7_rev50/getit", blob = "9b24e330f47bdb725dd73254c7c4972445acc6b6" },
+    { path = "examples/tumctf2016_zwiebel/zwiebel", blob = "5c6d19f560333790d295dbb24b8dc2598b52d47d" },
+    { path = "examples/whitehat_crypto400/whitehat_crypto400", blob = "3d335cffa835e3bda3e479e4a03712248cfa6c75" },
+    { path = "examples/whitehatvn2015_re400/re400.exe", blob = "a3ba55a8fcce9543362dae556792c00082e1e329" },
+]
+
+[[source]]
+repo = "radareorg/radare2-testbins"
+commit = "c3a4762f6d9b36b8c949d8cd4fce5bb963798fd4"
+about = "the IOLI crackme series and other crackmes radare2 keeps as test files"
+files = [
+    { path = "elf/ioli/crackme0x00", blob = "73c437c230607027061b3a47de5302d6d654bc65" },
+    { path = "elf/ioli/crackme0x01", blob = "f49d8c4bfabbb630cf56ee91b7069d791e47116d" },
+    { path = "elf/ioli/crackme0x02", blob = "9ff97e9c10078dc42c0682afeebe23897221e6a5" },
+    { path = "elf/ioli/crackme0x03", blob = "6be1f0e149a9edf7259b9e33ab94bb18e8f15d01" },
+    { path = "elf/ioli/crackme0x04", blob = "9109e4b91b18676a15297ab06c7b8936e959fed1" },
+    { path = "elf/ioli/crackme0x05", blob = "0e18f39952cd0bccfe404a0d2772addab3518b54" },
+    { path = "elf/ioli/crackme0x06", blob = "19db9407eb14aa7dda7bccf2433821e48e9a2882" },
+    { path = "elf/ioli/crackme0x07", blob = "8fec500a182773c816e6ac009f34586045c94268" },
+    { path = "elf/ioli/crackme0x08", blob = "3a69f558eac3ce6bfcc8f080a94e27758752f69b" },
+    { path = "elf/ioli/crackme0x09", blob = "62d638d68a56f1afbfa5ee7989acf596f5f0f845" },
+    { path = "elf/analysis/tiny-crackme", blob = "4e9f895e6163ad98b8290df5594715d0556c19bd" },
+    { path = "elf/analysis/tiny-crackme-vm-x86_64", blob = "b2b4d7a8558472f60893d7d700e42311f4e0aeb9" },
+    { path = "elf/crackme", blob = "3cd231bc3117f3c14a34031b917b7af6180cf388" },
+    { path = "pe/ioli/w32/crackme0x00.exe", blob = "7d0519f605ae4507f6eff515b14100c013a9793f" },
+    { path = "pe/ioli/w32/crackme0x05.exe", blob = "d38f7b50a4f6ae0ed536897f303324035f805325" },
+    { path = "pe/plscrackme.exe", blob = "63bcd6bc254028bedd68e34edead0f67d5f04238" },
+]
+
+[[source]]
+repo = "JonathanSalwan/Tigress_protection"
+commit = "382a8e9e9aacad553f0b3c228e2b76077ff0ced2"
+about = "the Tigress obfuscator's published challenges: a hash function behind a virtual machine"
+files = [
+    { path = "tigress-challenges/tigress-0-challenge-0", blob = "18b4f0b527da4ee44e8f4c83cb24eab03675174d" },
+    { path = "tigress-challenges/tigress-1-challenge-0", blob = "20e1052ef9cc0b876178e9c62be7d20f713c3cd6" },
+    { path = "tigress-challenges/tigress-2-challenge-0", blob = "8fbbeadcf72083eb7e5b0a37d0970e146aa15b7a" },
+    { path = "tigress-challenges/tigress-3-challenge-0", blob = "f995056d38cbc88a8b375dfa0b9b4efc9e1410d5" },
+    { path = "tigress-challenges/tigress-4-challenge-0", blob = "efa2cf31aa92b491012a6b9eb06c7350c129ba10" },
+]
