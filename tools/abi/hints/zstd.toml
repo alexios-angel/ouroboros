@@ -1,0 +1,14 @@
+library = "zstd"
+headers = ["zstd.h"]
+link = ["-lzstd"]
+profiles = false
+
+[constants]
+directive = { prefix = "ZSTD_e_" }
+parameter = { prefix = "ZSTD_c_" }
+dparameter = { prefix = "ZSTD_d_" }
+
+[types]
+ZSTD_EndDirective = "directive"
+ZSTD_cParameter = "parameter"
+ZSTD_dParameter = "dparameter"

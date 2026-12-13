@@ -1,0 +1,5 @@
+library = "libjpeg"
+headers = ["stdio.h", "jpeglib.h"]
+own = ["/jpeglib.h"]
+link = ["-ljpeg"]
+profiles = false

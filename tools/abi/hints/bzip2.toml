@@ -1,0 +1,9 @@
+library = "bzip2"
+headers = ["bzlib.h"]
+link = ["-lbz2"]
+
+[constants]
+action = ["BZ_RUN", "BZ_FLUSH", "BZ_FINISH"]
+
+[parameters]
+action = "action"

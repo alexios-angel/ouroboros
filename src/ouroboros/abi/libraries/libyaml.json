@@ -1,0 +1,751 @@
+{
+ "library": "libyaml",
+ "headers": [
+  "yaml.h"
+ ],
+ "functions": {
+  "yaml_alias_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ],
+    [
+     "const yaml_char_t *",
+     "anchor"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_add_mapping": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ],
+    [
+     "const yaml_char_t *",
+     "tag"
+    ],
+    [
+     "yaml_mapping_style_t",
+     "style"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_add_scalar": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ],
+    [
+     "const yaml_char_t *",
+     "tag"
+    ],
+    [
+     "const yaml_char_t *",
+     "value"
+    ],
+    [
+     "int",
+     "length"
+    ],
+    [
+     "yaml_scalar_style_t",
+     "style"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_add_sequence": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ],
+    [
+     "const yaml_char_t *",
+     "tag"
+    ],
+    [
+     "yaml_sequence_style_t",
+     "style"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_append_mapping_pair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ],
+    [
+     "int",
+     "mapping"
+    ],
+    [
+     "int",
+     "key"
+    ],
+    [
+     "int",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_append_sequence_item": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ],
+    [
+     "int",
+     "sequence"
+    ],
+    [
+     "int",
+     "item"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_delete": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_end_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ],
+    [
+     "int",
+     "implicit"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_get_node": {
+   "returns": "yaml_node_t *",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ],
+    [
+     "int",
+     "index"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_get_root_node": {
+   "returns": "yaml_node_t *",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_document_t *",
+     "document"
+    ],
+    [
+     "yaml_version_directive_t *",
+     "version_directive"
+    ],
+    [
+     "yaml_tag_directive_t *",
+     "tag_directives_start"
+    ],
+    [
+     "yaml_tag_directive_t *",
+     "tag_directives_end"
+    ],
+    [
+     "int",
+     "start_implicit"
+    ],
+    [
+     "int",
+     "end_implicit"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_document_start_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ],
+    [
+     "yaml_version_directive_t *",
+     "version_directive"
+    ],
+    [
+     "yaml_tag_directive_t *",
+     "tag_directives_start"
+    ],
+    [
+     "yaml_tag_directive_t *",
+     "tag_directives_end"
+    ],
+    [
+     "int",
+     "implicit"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_close": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_delete": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_dump": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "yaml_document_t *",
+     "document"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_emit": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "yaml_event_t *",
+     "event"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_flush": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_break": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "yaml_break_t",
+     "line_break"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_canonical": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "int",
+     "canonical"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_encoding": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "yaml_encoding_t",
+     "encoding"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_indent": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "int",
+     "indent"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_output": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "yaml_write_handler_t *",
+     "handler"
+    ],
+    [
+     "void *",
+     "data"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_output_file": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "FILE *",
+     "file"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_output_string": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "unsigned char *",
+     "output"
+    ],
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t *",
+     "size_written"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_unicode": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "int",
+     "unicode"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_emitter_set_width": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_emitter_t *",
+     "emitter"
+    ],
+    [
+     "int",
+     "width"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_event_delete": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_get_version": {
+   "returns": "void",
+   "parameters": [
+    [
+     "int *",
+     "major"
+    ],
+    [
+     "int *",
+     "minor"
+    ],
+    [
+     "int *",
+     "patch"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_get_version_string": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "yaml_mapping_end_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_mapping_start_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ],
+    [
+     "const yaml_char_t *",
+     "anchor"
+    ],
+    [
+     "const yaml_char_t *",
+     "tag"
+    ],
+    [
+     "int",
+     "implicit"
+    ],
+    [
+     "yaml_mapping_style_t",
+     "style"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_delete": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_load": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ],
+    [
+     "yaml_document_t *",
+     "document"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_parse": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ],
+    [
+     "yaml_event_t *",
+     "event"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_scan": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ],
+    [
+     "yaml_token_t *",
+     "token"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_set_encoding": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ],
+    [
+     "yaml_encoding_t",
+     "encoding"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_set_input": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ],
+    [
+     "yaml_read_handler_t *",
+     "handler"
+    ],
+    [
+     "void *",
+     "data"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_set_input_file": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ],
+    [
+     "FILE *",
+     "file"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_parser_set_input_string": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_parser_t *",
+     "parser"
+    ],
+    [
+     "const unsigned char *",
+     "input"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_scalar_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ],
+    [
+     "const yaml_char_t *",
+     "anchor"
+    ],
+    [
+     "const yaml_char_t *",
+     "tag"
+    ],
+    [
+     "const yaml_char_t *",
+     "value"
+    ],
+    [
+     "int",
+     "length"
+    ],
+    [
+     "int",
+     "plain_implicit"
+    ],
+    [
+     "int",
+     "quoted_implicit"
+    ],
+    [
+     "yaml_scalar_style_t",
+     "style"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_sequence_end_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_sequence_start_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ],
+    [
+     "const yaml_char_t *",
+     "anchor"
+    ],
+    [
+     "const yaml_char_t *",
+     "tag"
+    ],
+    [
+     "int",
+     "implicit"
+    ],
+    [
+     "yaml_sequence_style_t",
+     "style"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_stream_end_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_stream_start_event_initialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "yaml_event_t *",
+     "event"
+    ],
+    [
+     "yaml_encoding_t",
+     "encoding"
+    ]
+   ],
+   "variadic": false
+  },
+  "yaml_token_delete": {
+   "returns": "void",
+   "parameters": [
+    [
+     "yaml_token_t *",
+     "token"
+    ]
+   ],
+   "variadic": false
+  }
+ },
+ "constants": {},
+ "parameters": {},
+ "types": {},
+ "profiles": {}
+}

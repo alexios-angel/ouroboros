@@ -62,8 +62,8 @@ def test_a_header_declaration_is_read_into_types_and_names() -> None:
 def test_the_committed_interface_says_what_the_header_says() -> None:
     zlib = interfaces().functions
     assert zlib["deflate"].declaration == "int deflate(z_streamp strm, int flush)"
-    assert zlib["deflate"].constants[1][4] == "Z_FINISH"
-    assert zlib["compress2"].constants[4] == {
+    assert zlib["deflate"].constants[1].spell(4) == "Z_FINISH"
+    assert zlib["compress2"].constants[4].names == {
         -1: "Z_DEFAULT_COMPRESSION",
         0: "Z_NO_COMPRESSION",
         1: "Z_BEST_SPEED",
@@ -146,3 +146,24 @@ def test_calls_of_an_imported_library_are_written_as_its_header_would(
     assert "deflate(param_1, Z_FINISH);" in text
     assert 'deflateInit_(frame_188, Z_BEST_SPEED, "1.3", 112);' in text
     assert "deflateEnd(param_1);" in text
+
+
+def test_other_libraries_bring_flags_and_typed_options() -> None:
+    known = interfaces().functions
+    opened = known["sqlite3_open_v2"]
+    assert opened.declaration == (
+        "int sqlite3_open_v2(const char *filename, sqlite3 **ppDb, int flags, const char *zVfs)"
+    )
+    flags = opened.constants[2]
+    assert flags.spell(6) == "SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE"
+    assert flags.spell(1) == "SQLITE_OPEN_READONLY"
+    # A bit nobody named leaves the whole number as it is.
+    assert flags.spell(1 << 40 | 1) is None
+    # A group is tied to a parameter by its type as well as by its name.
+    option = known["curl_easy_setopt"]
+    assert option.variadic and option.constants[1].spell(10002) == "CURLOPT_URL"
+    assert option.constants[1].spell(10002 | 64) is None
+    assert known["lzma_code"].constants[1].spell(3) == "LZMA_FINISH"
+    assert {"bzip2", "xz", "lz4", "expat", "zlib"} <= {
+        profile.library for profile in interfaces().profiles.values()
+    }

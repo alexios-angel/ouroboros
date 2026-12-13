@@ -1,0 +1,3 @@
+library = "libyaml"
+headers = ["yaml.h"]
+link = ["-lyaml"]

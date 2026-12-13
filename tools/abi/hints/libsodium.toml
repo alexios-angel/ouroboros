@@ -1,0 +1,5 @@
+library = "libsodium"
+headers = ["sodium.h"]
+own = ["/sodium.h", "/sodium/"]
+link = ["-lsodium"]
+profiles = false

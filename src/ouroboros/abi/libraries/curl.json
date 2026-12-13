@@ -1,0 +1,1916 @@
+{
+ "library": "curl",
+ "headers": [
+  "curl/curl.h"
+ ],
+ "functions": {
+  "curl_easy_cleanup": {
+   "returns": "void",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_duphandle": {
+   "returns": "CURL *",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_escape": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "const char *",
+     "string"
+    ],
+    [
+     "int",
+     "length"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_getinfo": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "CURLINFO",
+     "info"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_easy_header": {
+   "returns": "CURLHcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "size_t",
+     "nameindex"
+    ],
+    [
+     "unsigned int",
+     "origin"
+    ],
+    [
+     "int",
+     "request"
+    ],
+    [
+     "struct curl_header **",
+     "hout"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_init": {
+   "returns": "CURL *",
+   "parameters": [],
+   "variadic": false
+  },
+  "curl_easy_option_by_id": {
+   "returns": "const struct curl_easyoption *",
+   "parameters": [
+    [
+     "CURLoption",
+     "id"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_option_by_name": {
+   "returns": "const struct curl_easyoption *",
+   "parameters": [
+    [
+     "const char *",
+     "name"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_option_next": {
+   "returns": "const struct curl_easyoption *",
+   "parameters": [
+    [
+     "const struct curl_easyoption *",
+     "prev"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_pause": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "int",
+     "action"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_perform": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_recv": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "void *",
+     "buffer"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ],
+    [
+     "size_t *",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_reset": {
+   "returns": "void",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_send": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "const void *",
+     "buffer"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ],
+    [
+     "size_t *",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_setopt": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "CURLoption",
+     "option"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_easy_ssls_export": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "curl_ssls_export_cb *",
+     "export_fn"
+    ],
+    [
+     "void *",
+     "userptr"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_ssls_import": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "const char *",
+     "session_key"
+    ],
+    [
+     "const unsigned char *",
+     "shmac"
+    ],
+    [
+     "size_t",
+     "shmac_len"
+    ],
+    [
+     "const unsigned char *",
+     "sdata"
+    ],
+    [
+     "size_t",
+     "sdata_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_strerror": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "CURLcode",
+     "error"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_unescape": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "const char *",
+     "string"
+    ],
+    [
+     "int",
+     "inlength"
+    ],
+    [
+     "int *",
+     "outlength"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_easy_upkeep": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_escape": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     "string"
+    ],
+    [
+     "int",
+     "length"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_formadd": {
+   "returns": "CURLFORMcode",
+   "parameters": [
+    [
+     "struct curl_httppost **",
+     "httppost"
+    ],
+    [
+     "struct curl_httppost **",
+     "last_post"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_formfree": {
+   "returns": "void",
+   "parameters": [
+    [
+     "struct curl_httppost *",
+     "form"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_formget": {
+   "returns": "int",
+   "parameters": [
+    [
+     "struct curl_httppost *",
+     "form"
+    ],
+    [
+     "void *",
+     "arg"
+    ],
+    [
+     "curl_formget_callback",
+     "append"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_getdate": {
+   "returns": "time_t",
+   "parameters": [
+    [
+     "const char *",
+     "p"
+    ],
+    [
+     "const time_t *",
+     "unused"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_getenv": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     "variable"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_global_cleanup": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false
+  },
+  "curl_global_init": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "long",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_global_init_mem": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "long",
+     "flags"
+    ],
+    [
+     "curl_malloc_callback",
+     "m"
+    ],
+    [
+     "curl_free_callback",
+     "f"
+    ],
+    [
+     "curl_realloc_callback",
+     "r"
+    ],
+    [
+     "curl_strdup_callback",
+     "s"
+    ],
+    [
+     "curl_calloc_callback",
+     "c"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_global_sslset": {
+   "returns": "CURLsslset",
+   "parameters": [
+    [
+     "curl_sslbackend",
+     "id"
+    ],
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "const curl_ssl_backend ** *",
+     "avail"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_global_trace": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "const char *",
+     "config"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_maprintf": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     "format"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_mfprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "FILE *",
+     "fd"
+    ],
+    [
+     "const char *",
+     "format"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_mime_addpart": {
+   "returns": "curl_mimepart *",
+   "parameters": [
+    [
+     "curl_mime *",
+     "mime"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_data": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "const char *",
+     "data"
+    ],
+    [
+     "size_t",
+     "datasize"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_data_cb": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "curl_off_t",
+     "datasize"
+    ],
+    [
+     "curl_read_callback",
+     "readfunc"
+    ],
+    [
+     "curl_seek_callback",
+     "seekfunc"
+    ],
+    [
+     "curl_free_callback",
+     "freefunc"
+    ],
+    [
+     "void *",
+     "arg"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_encoder": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "const char *",
+     "encoding"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_filedata": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "const char *",
+     "filename"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_filename": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "const char *",
+     "filename"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "curl_mime *",
+     "mime"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_headers": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "struct curl_slist *",
+     "headers"
+    ],
+    [
+     "int",
+     "take_ownership"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_init": {
+   "returns": "curl_mime *",
+   "parameters": [
+    [
+     "CURL *",
+     "easy"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_name": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "const char *",
+     "name"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_subparts": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "curl_mime *",
+     "subparts"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mime_type": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "curl_mimepart *",
+     "part"
+    ],
+    [
+     "const char *",
+     "mimetype"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "format"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_msnprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t",
+     "maxlength"
+    ],
+    [
+     "const char *",
+     "format"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_msprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "const char *",
+     "format"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_multi_add_handle": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_assign": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "curl_socket_t",
+     "sockfd"
+    ],
+    [
+     "void *",
+     "sockp"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_cleanup": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_fdset": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "fd_set *",
+     "read_fd_set"
+    ],
+    [
+     "fd_set *",
+     "write_fd_set"
+    ],
+    [
+     "fd_set *",
+     "exc_fd_set"
+    ],
+    [
+     "int *",
+     "max_fd"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_get_handles": {
+   "returns": "CURL **",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_get_offt": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "CURLMinfo_offt",
+     "info"
+    ],
+    [
+     "curl_off_t *",
+     "pvalue"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_info_read": {
+   "returns": "CURLMsg *",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "int *",
+     "msgs_in_queue"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_init": {
+   "returns": "CURLM *",
+   "parameters": [],
+   "variadic": false
+  },
+  "curl_multi_notify_disable": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "unsigned int",
+     "notification"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_notify_enable": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "unsigned int",
+     "notification"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_perform": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "int *",
+     "running_handles"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_poll": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "struct curl_waitfd *",
+     "extra_fds"
+    ],
+    [
+     "unsigned int",
+     "extra_nfds"
+    ],
+    [
+     "int",
+     "timeout_ms"
+    ],
+    [
+     "int *",
+     "ret"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_remove_handle": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_setopt": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "CURLMoption",
+     "option"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_multi_socket": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "curl_socket_t",
+     "s"
+    ],
+    [
+     "int *",
+     "running_handles"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_socket_action": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "curl_socket_t",
+     "s"
+    ],
+    [
+     "int",
+     "ev_bitmask"
+    ],
+    [
+     "int *",
+     "running_handles"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_socket_all": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "int *",
+     "running_handles"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_strerror": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "CURLMcode",
+     "error"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_timeout": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "long *",
+     "timeout_ms"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_wait": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "struct curl_waitfd *",
+     "extra_fds"
+    ],
+    [
+     "unsigned int",
+     "extra_nfds"
+    ],
+    [
+     "int",
+     "timeout_ms"
+    ],
+    [
+     "int *",
+     "ret"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_waitfds": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ],
+    [
+     "struct curl_waitfd *",
+     "ufds"
+    ],
+    [
+     "unsigned int",
+     "size"
+    ],
+    [
+     "unsigned int *",
+     "fd_count"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_multi_wakeup": {
+   "returns": "CURLMcode",
+   "parameters": [
+    [
+     "CURLM *",
+     "m"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mvaprintf": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     "format"
+    ],
+    [
+     "va_list",
+     "args"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mvfprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "FILE *",
+     "fd"
+    ],
+    [
+     "const char *",
+     "format"
+    ],
+    [
+     "va_list",
+     "args"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mvprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "format"
+    ],
+    [
+     "va_list",
+     "args"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mvsnprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t",
+     "maxlength"
+    ],
+    [
+     "const char *",
+     "format"
+    ],
+    [
+     "va_list",
+     "args"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_mvsprintf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "const char *",
+     "format"
+    ],
+    [
+     "va_list",
+     "args"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_pushheader_byname": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "struct curl_pushheaders *",
+     "h"
+    ],
+    [
+     "const char *",
+     "name"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_pushheader_bynum": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "struct curl_pushheaders *",
+     "h"
+    ],
+    [
+     "size_t",
+     "num"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_share_cleanup": {
+   "returns": "CURLSHcode",
+   "parameters": [
+    [
+     "CURLSH *",
+     "sh"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_share_init": {
+   "returns": "CURLSH *",
+   "parameters": [],
+   "variadic": false
+  },
+  "curl_share_setopt": {
+   "returns": "CURLSHcode",
+   "parameters": [
+    [
+     "CURLSH *",
+     "sh"
+    ],
+    [
+     "CURLSHoption",
+     "option"
+    ]
+   ],
+   "variadic": true
+  },
+  "curl_share_strerror": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "CURLSHcode",
+     "error"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_slist_free_all": {
+   "returns": "void",
+   "parameters": [
+    [
+     "struct curl_slist *",
+     "list"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_strequal": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "s1"
+    ],
+    [
+     "const char *",
+     "s2"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_strnequal": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "s1"
+    ],
+    [
+     "const char *",
+     "s2"
+    ],
+    [
+     "size_t",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_unescape": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     "string"
+    ],
+    [
+     "int",
+     "length"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_url": {
+   "returns": "CURLU *",
+   "parameters": [],
+   "variadic": false
+  },
+  "curl_url_cleanup": {
+   "returns": "void",
+   "parameters": [
+    [
+     "CURLU *",
+     "u"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_url_dup": {
+   "returns": "CURLU *",
+   "parameters": [
+    [
+     "const CURLU *",
+     "in"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_url_get": {
+   "returns": "CURLUcode",
+   "parameters": [
+    [
+     "const CURLU *",
+     "u"
+    ],
+    [
+     "CURLUPart",
+     "what"
+    ],
+    [
+     "char **",
+     "part"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_url_set": {
+   "returns": "CURLUcode",
+   "parameters": [
+    [
+     "CURLU *",
+     "u"
+    ],
+    [
+     "CURLUPart",
+     "what"
+    ],
+    [
+     "const char *",
+     "part"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_url_strerror": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "CURLUcode",
+     "error"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_version": {
+   "returns": "char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "curl_version_info": {
+   "returns": "curl_version_info_data *",
+   "parameters": [
+    [
+     "CURLversion",
+     "stamp"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_ws_meta": {
+   "returns": "const struct curl_ws_frame *",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_ws_recv": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "void *",
+     "buffer"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ],
+    [
+     "size_t *",
+     "recv"
+    ],
+    [
+     "const struct curl_ws_frame **",
+     "metap"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_ws_send": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "const void *",
+     "buffer_arg"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ],
+    [
+     "size_t *",
+     "sent"
+    ],
+    [
+     "curl_off_t",
+     "fragsize"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "curl_ws_start_frame": {
+   "returns": "CURLcode",
+   "parameters": [
+    [
+     "CURL *",
+     "curl"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ],
+    [
+     "curl_off_t",
+     "frame_len"
+    ]
+   ],
+   "variadic": false
+  }
+ },
+ "constants": {
+  "option": {
+   "bits": false,
+   "values": {
+    "10001": "CURLOPT_WRITEDATA",
+    "10002": "CURLOPT_URL",
+    "3": "CURLOPT_PORT",
+    "10004": "CURLOPT_PROXY",
+    "10005": "CURLOPT_USERPWD",
+    "10006": "CURLOPT_PROXYUSERPWD",
+    "10007": "CURLOPT_RANGE",
+    "10009": "CURLOPT_READDATA",
+    "10010": "CURLOPT_ERRORBUFFER",
+    "20011": "CURLOPT_WRITEFUNCTION",
+    "20012": "CURLOPT_READFUNCTION",
+    "13": "CURLOPT_TIMEOUT",
+    "14": "CURLOPT_INFILESIZE",
+    "10015": "CURLOPT_POSTFIELDS",
+    "10016": "CURLOPT_REFERER",
+    "10017": "CURLOPT_FTPPORT",
+    "10018": "CURLOPT_USERAGENT",
+    "19": "CURLOPT_LOW_SPEED_LIMIT",
+    "20": "CURLOPT_LOW_SPEED_TIME",
+    "21": "CURLOPT_RESUME_FROM",
+    "10022": "CURLOPT_COOKIE",
+    "10023": "CURLOPT_HTTPHEADER",
+    "10024": "CURLOPT_HTTPPOST",
+    "10269": "CURLOPT_MIMEPOST",
+    "10025": "CURLOPT_SSLCERT",
+    "10026": "CURLOPT_KEYPASSWD",
+    "27": "CURLOPT_CRLF",
+    "10028": "CURLOPT_QUOTE",
+    "10029": "CURLOPT_HEADERDATA",
+    "10031": "CURLOPT_COOKIEFILE",
+    "32": "CURLOPT_SSLVERSION",
+    "33": "CURLOPT_TIMECONDITION",
+    "34": "CURLOPT_TIMEVALUE",
+    "10036": "CURLOPT_CUSTOMREQUEST",
+    "10037": "CURLOPT_STDERR",
+    "10039": "CURLOPT_POSTQUOTE",
+    "41": "CURLOPT_VERBOSE",
+    "42": "CURLOPT_HEADER",
+    "43": "CURLOPT_NOPROGRESS",
+    "44": "CURLOPT_NOBODY",
+    "45": "CURLOPT_FAILONERROR",
+    "46": "CURLOPT_UPLOAD",
+    "47": "CURLOPT_POST",
+    "48": "CURLOPT_DIRLISTONLY",
+    "50": "CURLOPT_APPEND",
+    "51": "CURLOPT_NETRC",
+    "52": "CURLOPT_FOLLOWLOCATION",
+    "53": "CURLOPT_TRANSFERTEXT",
+    "54": "CURLOPT_PUT",
+    "20056": "CURLOPT_PROGRESSFUNCTION",
+    "20219": "CURLOPT_XFERINFOFUNCTION",
+    "10057": "CURLOPT_XFERINFODATA",
+    "58": "CURLOPT_AUTOREFERER",
+    "59": "CURLOPT_PROXYPORT",
+    "60": "CURLOPT_POSTFIELDSIZE",
+    "61": "CURLOPT_HTTPPROXYTUNNEL",
+    "10062": "CURLOPT_INTERFACE",
+    "10063": "CURLOPT_KRBLEVEL",
+    "64": "CURLOPT_SSL_VERIFYPEER",
+    "10065": "CURLOPT_CAINFO",
+    "68": "CURLOPT_MAXREDIRS",
+    "69": "CURLOPT_FILETIME",
+    "10070": "CURLOPT_TELNETOPTIONS",
+    "71": "CURLOPT_MAXCONNECTS",
+    "74": "CURLOPT_FRESH_CONNECT",
+    "75": "CURLOPT_FORBID_REUSE",
+    "10076": "CURLOPT_RANDOM_FILE",
+    "10077": "CURLOPT_EGDSOCKET",
+    "78": "CURLOPT_CONNECTTIMEOUT",
+    "20079": "CURLOPT_HEADERFUNCTION",
+    "80": "CURLOPT_HTTPGET",
+    "81": "CURLOPT_SSL_VERIFYHOST",
+    "10082": "CURLOPT_COOKIEJAR",
+    "10083": "CURLOPT_SSL_CIPHER_LIST",
+    "84": "CURLOPT_HTTP_VERSION",
+    "85": "CURLOPT_FTP_USE_EPSV",
+    "10086": "CURLOPT_SSLCERTTYPE",
+    "10087": "CURLOPT_SSLKEY",
+    "10088": "CURLOPT_SSLKEYTYPE",
+    "10089": "CURLOPT_SSLENGINE",
+    "90": "CURLOPT_SSLENGINE_DEFAULT",
+    "91": "CURLOPT_DNS_USE_GLOBAL_CACHE",
+    "10100": "CURLOPT_SHARE",
+    "92": "CURLOPT_DNS_CACHE_TIMEOUT",
+    "10093": "CURLOPT_PREQUOTE",
+    "20094": "CURLOPT_DEBUGFUNCTION",
+    "10095": "CURLOPT_DEBUGDATA",
+    "96": "CURLOPT_COOKIESESSION",
+    "10097": "CURLOPT_CAPATH",
+    "98": "CURLOPT_BUFFERSIZE",
+    "99": "CURLOPT_NOSIGNAL",
+    "101": "CURLOPT_PROXYTYPE",
+    "10102": "CURLOPT_ACCEPT_ENCODING",
+    "10103": "CURLOPT_PRIVATE",
+    "10104": "CURLOPT_HTTP200ALIASES",
+    "105": "CURLOPT_UNRESTRICTED_AUTH",
+    "106": "CURLOPT_FTP_USE_EPRT",
+    "107": "CURLOPT_HTTPAUTH",
+    "20108": "CURLOPT_SSL_CTX_FUNCTION",
+    "10109": "CURLOPT_SSL_CTX_DATA",
+    "110": "CURLOPT_FTP_CREATE_MISSING_DIRS",
+    "111": "CURLOPT_PROXYAUTH",
+    "112": "CURLOPT_SERVER_RESPONSE_TIMEOUT",
+    "113": "CURLOPT_IPRESOLVE",
+    "114": "CURLOPT_MAXFILESIZE",
+    "30115": "CURLOPT_INFILESIZE_LARGE",
+    "30116": "CURLOPT_RESUME_FROM_LARGE",
+    "30117": "CURLOPT_MAXFILESIZE_LARGE",
+    "10118": "CURLOPT_NETRC_FILE",
+    "119": "CURLOPT_USE_SSL",
+    "30120": "CURLOPT_POSTFIELDSIZE_LARGE",
+    "121": "CURLOPT_TCP_NODELAY",
+    "129": "CURLOPT_FTPSSLAUTH",
+    "20130": "CURLOPT_IOCTLFUNCTION",
+    "20167": "CURLOPT_SEEKFUNCTION",
+    "10131": "CURLOPT_IOCTLDATA",
+    "10168": "CURLOPT_SEEKDATA",
+    "10134": "CURLOPT_FTP_ACCOUNT",
+    "10135": "CURLOPT_COOKIELIST",
+    "136": "CURLOPT_IGNORE_CONTENT_LENGTH",
+    "137": "CURLOPT_FTP_SKIP_PASV_IP",
+    "138": "CURLOPT_FTP_FILEMETHOD",
+    "139": "CURLOPT_LOCALPORT",
+    "140": "CURLOPT_LOCALPORTRANGE",
+    "141": "CURLOPT_CONNECT_ONLY",
+    "20142": "CURLOPT_CONV_FROM_NETWORK_FUNCTION",
+    "20143": "CURLOPT_CONV_TO_NETWORK_FUNCTION",
+    "20144": "CURLOPT_CONV_FROM_UTF8_FUNCTION",
+    "30145": "CURLOPT_MAX_SEND_SPEED_LARGE",
+    "30146": "CURLOPT_MAX_RECV_SPEED_LARGE",
+    "10147": "CURLOPT_FTP_ALTERNATIVE_TO_USER",
+    "20148": "CURLOPT_SOCKOPTFUNCTION",
+    "10149": "CURLOPT_SOCKOPTDATA",
+    "150": "CURLOPT_SSL_SESSIONID_CACHE",
+    "151": "CURLOPT_SSH_AUTH_TYPES",
+    "10152": "CURLOPT_SSH_PUBLIC_KEYFILE",
+    "10153": "CURLOPT_SSH_PRIVATE_KEYFILE",
+    "154": "CURLOPT_FTP_SSL_CCC",
+    "155": "CURLOPT_TIMEOUT_MS",
+    "156": "CURLOPT_CONNECTTIMEOUT_MS",
+    "157": "CURLOPT_HTTP_TRANSFER_DECODING",
+    "158": "CURLOPT_HTTP_CONTENT_DECODING",
+    "159": "CURLOPT_NEW_FILE_PERMS",
+    "160": "CURLOPT_NEW_DIRECTORY_PERMS",
+    "161": "CURLOPT_POSTREDIR",
+    "10162": "CURLOPT_SSH_HOST_PUBLIC_KEY_MD5",
+    "20163": "CURLOPT_OPENSOCKETFUNCTION",
+    "10164": "CURLOPT_OPENSOCKETDATA",
+    "10165": "CURLOPT_COPYPOSTFIELDS",
+    "166": "CURLOPT_PROXY_TRANSFER_MODE",
+    "10169": "CURLOPT_CRLFILE",
+    "10170": "CURLOPT_ISSUERCERT",
+    "171": "CURLOPT_ADDRESS_SCOPE",
+    "172": "CURLOPT_CERTINFO",
+    "10173": "CURLOPT_USERNAME",
+    "10174": "CURLOPT_PASSWORD",
+    "10175": "CURLOPT_PROXYUSERNAME",
+    "10176": "CURLOPT_PROXYPASSWORD",
+    "10177": "CURLOPT_NOPROXY",
+    "178": "CURLOPT_TFTP_BLKSIZE",
+    "10179": "CURLOPT_SOCKS5_GSSAPI_SERVICE",
+    "10235": "CURLOPT_PROXY_SERVICE_NAME",
+    "180": "CURLOPT_SOCKS5_GSSAPI_NEC",
+    "181": "CURLOPT_PROTOCOLS",
+    "10318": "CURLOPT_PROTOCOLS_STR",
+    "182": "CURLOPT_REDIR_PROTOCOLS",
+    "10319": "CURLOPT_REDIR_PROTOCOLS_STR",
+    "10183": "CURLOPT_SSH_KNOWNHOSTS",
+    "20184": "CURLOPT_SSH_KEYFUNCTION",
+    "10185": "CURLOPT_SSH_KEYDATA",
+    "10186": "CURLOPT_MAIL_FROM",
+    "10187": "CURLOPT_MAIL_RCPT",
+    "188": "CURLOPT_FTP_USE_PRET",
+    "189": "CURLOPT_RTSP_REQUEST",
+    "10190": "CURLOPT_RTSP_SESSION_ID",
+    "10191": "CURLOPT_RTSP_STREAM_URI",
+    "10192": "CURLOPT_RTSP_TRANSPORT",
+    "193": "CURLOPT_RTSP_CLIENT_CSEQ",
+    "194": "CURLOPT_RTSP_SERVER_CSEQ",
+    "10195": "CURLOPT_INTERLEAVEDATA",
+    "20196": "CURLOPT_INTERLEAVEFUNCTION",
+    "197": "CURLOPT_WILDCARDMATCH",
+    "20198": "CURLOPT_CHUNK_BGN_FUNCTION",
+    "20199": "CURLOPT_CHUNK_END_FUNCTION",
+    "20200": "CURLOPT_FNMATCH_FUNCTION",
+    "10201": "CURLOPT_CHUNK_DATA",
+    "10202": "CURLOPT_FNMATCH_DATA",
+    "10203": "CURLOPT_RESOLVE",
+    "10204": "CURLOPT_TLSAUTH_USERNAME",
+    "10205": "CURLOPT_TLSAUTH_PASSWORD",
+    "10206": "CURLOPT_TLSAUTH_TYPE",
+    "207": "CURLOPT_TRANSFER_ENCODING",
+    "20208": "CURLOPT_CLOSESOCKETFUNCTION",
+    "10209": "CURLOPT_CLOSESOCKETDATA",
+    "210": "CURLOPT_GSSAPI_DELEGATION",
+    "10211": "CURLOPT_DNS_SERVERS",
+    "212": "CURLOPT_ACCEPTTIMEOUT_MS",
+    "213": "CURLOPT_TCP_KEEPALIVE",
+    "214": "CURLOPT_TCP_KEEPIDLE",
+    "215": "CURLOPT_TCP_KEEPINTVL",
+    "216": "CURLOPT_SSL_OPTIONS",
+    "10217": "CURLOPT_MAIL_AUTH",
+    "218": "CURLOPT_SASL_IR",
+    "10220": "CURLOPT_XOAUTH2_BEARER",
+    "10221": "CURLOPT_DNS_INTERFACE",
+    "10222": "CURLOPT_DNS_LOCAL_IP4",
+    "10223": "CURLOPT_DNS_LOCAL_IP6",
+    "10224": "CURLOPT_LOGIN_OPTIONS",
+    "225": "CURLOPT_SSL_ENABLE_NPN",
+    "226": "CURLOPT_SSL_ENABLE_ALPN",
+    "227": "CURLOPT_EXPECT_100_TIMEOUT_MS",
+    "10228": "CURLOPT_PROXYHEADER",
+    "229": "CURLOPT_HEADEROPT",
+    "10230": "CURLOPT_PINNEDPUBLICKEY",
+    "10231": "CURLOPT_UNIX_SOCKET_PATH",
+    "232": "CURLOPT_SSL_VERIFYSTATUS",
+    "233": "CURLOPT_SSL_FALSESTART",
+    "234": "CURLOPT_PATH_AS_IS",
+    "10236": "CURLOPT_SERVICE_NAME",
+    "237": "CURLOPT_PIPEWAIT",
+    "10238": "CURLOPT_DEFAULT_PROTOCOL",
+    "239": "CURLOPT_STREAM_WEIGHT",
+    "10240": "CURLOPT_STREAM_DEPENDS",
+    "10241": "CURLOPT_STREAM_DEPENDS_E",
+    "242": "CURLOPT_TFTP_NO_OPTIONS",
+    "10243": "CURLOPT_CONNECT_TO",
+    "244": "CURLOPT_TCP_FASTOPEN",
+    "245": "CURLOPT_KEEP_SENDING_ON_ERROR",
+    "10246": "CURLOPT_PROXY_CAINFO",
+    "10247": "CURLOPT_PROXY_CAPATH",
+    "248": "CURLOPT_PROXY_SSL_VERIFYPEER",
+    "249": "CURLOPT_PROXY_SSL_VERIFYHOST",
+    "250": "CURLOPT_PROXY_SSLVERSION",
+    "10251": "CURLOPT_PROXY_TLSAUTH_USERNAME",
+    "10252": "CURLOPT_PROXY_TLSAUTH_PASSWORD",
+    "10253": "CURLOPT_PROXY_TLSAUTH_TYPE",
+    "10254": "CURLOPT_PROXY_SSLCERT",
+    "10255": "CURLOPT_PROXY_SSLCERTTYPE",
+    "10256": "CURLOPT_PROXY_SSLKEY",
+    "10257": "CURLOPT_PROXY_SSLKEYTYPE",
+    "10258": "CURLOPT_PROXY_KEYPASSWD",
+    "10259": "CURLOPT_PROXY_SSL_CIPHER_LIST",
+    "10260": "CURLOPT_PROXY_CRLFILE",
+    "261": "CURLOPT_PROXY_SSL_OPTIONS",
+    "10262": "CURLOPT_PRE_PROXY",
+    "10263": "CURLOPT_PROXY_PINNEDPUBLICKEY",
+    "10264": "CURLOPT_ABSTRACT_UNIX_SOCKET",
+    "265": "CURLOPT_SUPPRESS_CONNECT_HEADERS",
+    "10266": "CURLOPT_REQUEST_TARGET",
+    "267": "CURLOPT_SOCKS5_AUTH",
+    "268": "CURLOPT_SSH_COMPRESSION",
+    "30270": "CURLOPT_TIMEVALUE_LARGE",
+    "271": "CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS",
+    "20272": "CURLOPT_RESOLVER_START_FUNCTION",
+    "10273": "CURLOPT_RESOLVER_START_DATA",
+    "274": "CURLOPT_HAPROXYPROTOCOL",
+    "275": "CURLOPT_DNS_SHUFFLE_ADDRESSES",
+    "10276": "CURLOPT_TLS13_CIPHERS",
+    "10277": "CURLOPT_PROXY_TLS13_CIPHERS",
+    "278": "CURLOPT_DISALLOW_USERNAME_IN_URL",
+    "10279": "CURLOPT_DOH_URL",
+    "280": "CURLOPT_UPLOAD_BUFFERSIZE",
+    "281": "CURLOPT_UPKEEP_INTERVAL_MS",
+    "10282": "CURLOPT_CURLU",
+    "20283": "CURLOPT_TRAILERFUNCTION",
+    "10284": "CURLOPT_TRAILERDATA",
+    "285": "CURLOPT_HTTP09_ALLOWED",
+    "286": "CURLOPT_ALTSVC_CTRL",
+    "10287": "CURLOPT_ALTSVC",
+    "288": "CURLOPT_MAXAGE_CONN",
+    "10289": "CURLOPT_SASL_AUTHZID",
+    "290": "CURLOPT_MAIL_RCPT_ALLOWFAILS",
+    "40291": "CURLOPT_SSLCERT_BLOB",
+    "40292": "CURLOPT_SSLKEY_BLOB",
+    "40293": "CURLOPT_PROXY_SSLCERT_BLOB",
+    "40294": "CURLOPT_PROXY_SSLKEY_BLOB",
+    "40295": "CURLOPT_ISSUERCERT_BLOB",
+    "10296": "CURLOPT_PROXY_ISSUERCERT",
+    "40297": "CURLOPT_PROXY_ISSUERCERT_BLOB",
+    "10298": "CURLOPT_SSL_EC_CURVES",
+    "299": "CURLOPT_HSTS_CTRL",
+    "10300": "CURLOPT_HSTS",
+    "20301": "CURLOPT_HSTSREADFUNCTION",
+    "10302": "CURLOPT_HSTSREADDATA",
+    "20303": "CURLOPT_HSTSWRITEFUNCTION",
+    "10304": "CURLOPT_HSTSWRITEDATA",
+    "10305": "CURLOPT_AWS_SIGV4",
+    "306": "CURLOPT_DOH_SSL_VERIFYPEER",
+    "307": "CURLOPT_DOH_SSL_VERIFYHOST",
+    "308": "CURLOPT_DOH_SSL_VERIFYSTATUS",
+    "40309": "CURLOPT_CAINFO_BLOB",
+    "40310": "CURLOPT_PROXY_CAINFO_BLOB",
+    "10311": "CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256",
+    "20312": "CURLOPT_PREREQFUNCTION",
+    "10313": "CURLOPT_PREREQDATA",
+    "314": "CURLOPT_MAXLIFETIME_CONN",
+    "315": "CURLOPT_MIME_OPTIONS",
+    "20316": "CURLOPT_SSH_HOSTKEYFUNCTION",
+    "10317": "CURLOPT_SSH_HOSTKEYDATA",
+    "320": "CURLOPT_WS_OPTIONS",
+    "321": "CURLOPT_CA_CACHE_TIMEOUT",
+    "322": "CURLOPT_QUICK_EXIT",
+    "10323": "CURLOPT_HAPROXY_CLIENT_IP",
+    "324": "CURLOPT_SERVER_RESPONSE_TIMEOUT_MS",
+    "10325": "CURLOPT_ECH",
+    "326": "CURLOPT_TCP_KEEPCNT",
+    "327": "CURLOPT_UPLOAD_FLAGS",
+    "10328": "CURLOPT_SSL_SIGNATURE_ALGORITHMS",
+    "329": "CURLOPT_HTTPSIG_ALGORITHM",
+    "10330": "CURLOPT_HTTPSIG_KEY",
+    "10331": "CURLOPT_HTTPSIG_KEYID",
+    "10332": "CURLOPT_HTTPSIG_HEADERS",
+    "10333": "CURLOPT_LASTENTRY",
+    "9999": "CURLOPT_CLOSEPOLICY"
+   }
+  },
+  "info": {
+   "bits": false,
+   "values": {
+    "0": "CURLINFO_TEXT",
+    "1": "CURLINFO_HEADER_IN",
+    "2": "CURLINFO_HEADER_OUT",
+    "3": "CURLINFO_DATA_IN",
+    "4": "CURLINFO_DATA_OUT",
+    "5": "CURLINFO_SSL_DATA_IN",
+    "6": "CURLINFO_SSL_DATA_OUT",
+    "7": "CURLINFO_END",
+    "1048577": "CURLINFO_EFFECTIVE_URL",
+    "2097154": "CURLINFO_RESPONSE_CODE",
+    "3145731": "CURLINFO_TOTAL_TIME",
+    "3145732": "CURLINFO_NAMELOOKUP_TIME",
+    "3145733": "CURLINFO_CONNECT_TIME",
+    "3145734": "CURLINFO_PRETRANSFER_TIME",
+    "3145735": "CURLINFO_SIZE_UPLOAD",
+    "6291463": "CURLINFO_SIZE_UPLOAD_T",
+    "3145736": "CURLINFO_SIZE_DOWNLOAD",
+    "6291464": "CURLINFO_SIZE_DOWNLOAD_T",
+    "3145737": "CURLINFO_SPEED_DOWNLOAD",
+    "6291465": "CURLINFO_SPEED_DOWNLOAD_T",
+    "3145738": "CURLINFO_SPEED_UPLOAD",
+    "6291466": "CURLINFO_SPEED_UPLOAD_T",
+    "2097163": "CURLINFO_HEADER_SIZE",
+    "2097164": "CURLINFO_REQUEST_SIZE",
+    "2097165": "CURLINFO_SSL_VERIFYRESULT",
+    "2097166": "CURLINFO_FILETIME",
+    "6291470": "CURLINFO_FILETIME_T",
+    "3145743": "CURLINFO_CONTENT_LENGTH_DOWNLOAD",
+    "6291471": "CURLINFO_CONTENT_LENGTH_DOWNLOAD_T",
+    "3145744": "CURLINFO_CONTENT_LENGTH_UPLOAD",
+    "6291472": "CURLINFO_CONTENT_LENGTH_UPLOAD_T",
+    "3145745": "CURLINFO_STARTTRANSFER_TIME",
+    "1048594": "CURLINFO_CONTENT_TYPE",
+    "3145747": "CURLINFO_REDIRECT_TIME",
+    "2097172": "CURLINFO_REDIRECT_COUNT",
+    "1048597": "CURLINFO_PRIVATE",
+    "2097174": "CURLINFO_HTTP_CONNECTCODE",
+    "2097175": "CURLINFO_HTTPAUTH_AVAIL",
+    "2097176": "CURLINFO_PROXYAUTH_AVAIL",
+    "2097177": "CURLINFO_OS_ERRNO",
+    "2097178": "CURLINFO_NUM_CONNECTS",
+    "4194331": "CURLINFO_SSL_ENGINES",
+    "4194332": "CURLINFO_COOKIELIST",
+    "2097181": "CURLINFO_LASTSOCKET",
+    "5242924": "CURLINFO_ACTIVESOCKET",
+    "1048606": "CURLINFO_FTP_ENTRY_PATH",
+    "1048607": "CURLINFO_REDIRECT_URL",
+    "1048608": "CURLINFO_PRIMARY_IP",
+    "3145761": "CURLINFO_APPCONNECT_TIME",
+    "4194338": "CURLINFO_CERTINFO",
+    "2097187": "CURLINFO_CONDITION_UNMET",
+    "1048612": "CURLINFO_RTSP_SESSION_ID",
+    "2097189": "CURLINFO_RTSP_CLIENT_CSEQ",
+    "2097190": "CURLINFO_RTSP_SERVER_CSEQ",
+    "2097191": "CURLINFO_RTSP_CSEQ_RECV",
+    "2097192": "CURLINFO_PRIMARY_PORT",
+    "1048617": "CURLINFO_LOCAL_IP",
+    "2097194": "CURLINFO_LOCAL_PORT",
+    "4194347": "CURLINFO_TLS_SESSION",
+    "4194349": "CURLINFO_TLS_SSL_PTR",
+    "2097198": "CURLINFO_HTTP_VERSION",
+    "2097199": "CURLINFO_PROXY_SSL_VERIFYRESULT",
+    "2097200": "CURLINFO_PROTOCOL",
+    "1048625": "CURLINFO_SCHEME",
+    "6291506": "CURLINFO_TOTAL_TIME_T",
+    "6291507": "CURLINFO_NAMELOOKUP_TIME_T",
+    "6291508": "CURLINFO_CONNECT_TIME_T",
+    "6291509": "CURLINFO_PRETRANSFER_TIME_T",
+    "6291510": "CURLINFO_STARTTRANSFER_TIME_T",
+    "6291511": "CURLINFO_REDIRECT_TIME_T",
+    "6291512": "CURLINFO_APPCONNECT_TIME_T",
+    "6291513": "CURLINFO_RETRY_AFTER",
+    "1048634": "CURLINFO_EFFECTIVE_METHOD",
+    "2097211": "CURLINFO_PROXY_ERROR",
+    "1048636": "CURLINFO_REFERER",
+    "1048637": "CURLINFO_CAINFO",
+    "1048638": "CURLINFO_CAPATH",
+    "6291519": "CURLINFO_XFER_ID",
+    "6291520": "CURLINFO_CONN_ID",
+    "6291521": "CURLINFO_QUEUE_TIME_T",
+    "2097218": "CURLINFO_USED_PROXY",
+    "6291523": "CURLINFO_POSTTRANSFER_TIME_T",
+    "6291524": "CURLINFO_EARLYDATA_SENT_T",
+    "2097221": "CURLINFO_HTTPAUTH_USED",
+    "2097222": "CURLINFO_PROXYAUTH_USED",
+    "6291527": "CURLINFO_SIZE_DELIVERED",
+    "71": "CURLINFO_LASTONE",
+    "4194304": "CURLINFO_SLIST",
+    "1048576": "CURLINFO_STRING",
+    "2097152": "CURLINFO_LONG",
+    "3145728": "CURLINFO_DOUBLE",
+    "1048575": "CURLINFO_MASK",
+    "6291456": "CURLINFO_OFF_T",
+    "5242880": "CURLINFO_SOCKET",
+    "15728640": "CURLINFO_TYPEMASK"
+   }
+  },
+  "moption": {
+   "bits": false,
+   "values": {
+    "20001": "CURLMOPT_SOCKETFUNCTION",
+    "10002": "CURLMOPT_SOCKETDATA",
+    "3": "CURLMOPT_PIPELINING",
+    "20004": "CURLMOPT_TIMERFUNCTION",
+    "10005": "CURLMOPT_TIMERDATA",
+    "6": "CURLMOPT_MAXCONNECTS",
+    "7": "CURLMOPT_MAX_HOST_CONNECTIONS",
+    "8": "CURLMOPT_MAX_PIPELINE_LENGTH",
+    "30009": "CURLMOPT_CONTENT_LENGTH_PENALTY_SIZE",
+    "30010": "CURLMOPT_CHUNK_LENGTH_PENALTY_SIZE",
+    "10011": "CURLMOPT_PIPELINING_SITE_BL",
+    "10012": "CURLMOPT_PIPELINING_SERVER_BL",
+    "13": "CURLMOPT_MAX_TOTAL_CONNECTIONS",
+    "20014": "CURLMOPT_PUSHFUNCTION",
+    "10015": "CURLMOPT_PUSHDATA",
+    "16": "CURLMOPT_MAX_CONCURRENT_STREAMS",
+    "17": "CURLMOPT_NETWORK_CHANGED",
+    "20018": "CURLMOPT_NOTIFYFUNCTION",
+    "10019": "CURLMOPT_NOTIFYDATA",
+    "20": "CURLMOPT_RESOLVE_THREADS_MAX",
+    "21": "CURLMOPT_QUICK_EXIT",
+    "22": "CURLMOPT_LASTENTRY"
+   }
+  },
+  "global": {
+   "bits": true,
+   "values": {
+    "2": "CURL_GLOBAL_WIN32",
+    "4": "CURL_GLOBAL_ACK_EINTR",
+    "1": "CURL_GLOBAL_SSL",
+    "3": "CURL_GLOBAL_DEFAULT"
+   }
+  }
+ },
+ "parameters": {
+  "flags": "global"
+ },
+ "types": {
+  "CURLoption": "option",
+  "CURLINFO": "info",
+  "CURLMoption": "moption"
+ },
+ "profiles": {}
+}

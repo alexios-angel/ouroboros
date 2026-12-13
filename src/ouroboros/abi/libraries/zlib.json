@@ -1,6 +1,8 @@
 {
  "library": "zlib",
- "header": "zlib.h",
+ "headers": [
+  "zlib.h"
+ ],
  "functions": {
   "adler32": {
    "returns": "uLong",
@@ -1228,29 +1230,41 @@
  },
  "constants": {
   "flush": {
-   "0": "Z_NO_FLUSH",
-   "1": "Z_PARTIAL_FLUSH",
-   "2": "Z_SYNC_FLUSH",
-   "3": "Z_FULL_FLUSH",
-   "4": "Z_FINISH",
-   "5": "Z_BLOCK",
-   "6": "Z_TREES"
+   "bits": false,
+   "values": {
+    "0": "Z_NO_FLUSH",
+    "1": "Z_PARTIAL_FLUSH",
+    "2": "Z_SYNC_FLUSH",
+    "3": "Z_FULL_FLUSH",
+    "4": "Z_FINISH",
+    "5": "Z_BLOCK",
+    "6": "Z_TREES"
+   }
   },
   "level": {
-   "-1": "Z_DEFAULT_COMPRESSION",
-   "0": "Z_NO_COMPRESSION",
-   "1": "Z_BEST_SPEED",
-   "9": "Z_BEST_COMPRESSION"
+   "bits": false,
+   "values": {
+    "-1": "Z_DEFAULT_COMPRESSION",
+    "0": "Z_NO_COMPRESSION",
+    "1": "Z_BEST_SPEED",
+    "9": "Z_BEST_COMPRESSION"
+   }
   },
   "strategy": {
-   "0": "Z_DEFAULT_STRATEGY",
-   "1": "Z_FILTERED",
-   "2": "Z_HUFFMAN_ONLY",
-   "3": "Z_RLE",
-   "4": "Z_FIXED"
+   "bits": false,
+   "values": {
+    "0": "Z_DEFAULT_STRATEGY",
+    "1": "Z_FILTERED",
+    "2": "Z_HUFFMAN_ONLY",
+    "3": "Z_RLE",
+    "4": "Z_FIXED"
+   }
   },
   "method": {
-   "8": "Z_DEFLATED"
+   "bits": false,
+   "values": {
+    "8": "Z_DEFLATED"
+   }
   }
  },
  "parameters": {
@@ -1259,6 +1273,7 @@
   "strategy": "strategy",
   "method": "method"
  },
+ "types": {},
  "profiles": {
   "_tr_align": {
    "shape": "d6fede8180ea5bd0",

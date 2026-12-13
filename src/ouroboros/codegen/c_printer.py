@@ -518,7 +518,7 @@ class _Emitter:
                 if number is not None:
                     bits = bits_of(arguments[index])
                     signed = number - (1 << bits) if number >> (bits - 1) else number
-                    written[index] = names.get(signed, names.get(number, written[index]))
+                    written[index] = names.spell(signed) or names.spell(number) or written[index]
         if callee == "atomic_compare_exchange_strong":
             # C wants the expected value in a place it can write what it found to.
             written[1] = f"&({c_type(bits_of(arguments[1]))}){{{written[1]}}}"

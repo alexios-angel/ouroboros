@@ -20,6 +20,28 @@ from importlib.resources import files
 
 
 @dataclass(frozen=True, slots=True)
+class Constants:
+    """A group of named constants one kind of parameter accepts."""
+
+    names: dict[int, str]
+    # Whether each is a bit and a value is several of them joined with `|`.
+    bits: bool = False
+
+    def spell(self, value: int) -> str | None:
+        """`value` by name, or None when the group has no name for it."""
+        if value in self.names:
+            return self.names[value]
+        if not self.bits or value <= 0:
+            return None
+        parts, left = [], value
+        for bit, name in sorted(self.names.items()):
+            if bit > 0 and bit & (bit - 1) == 0 and left & bit:
+                parts.append(name)
+                left &= ~bit
+        return " | ".join(parts) if parts and not left else None
+
+
+@dataclass(frozen=True, slots=True)
 class Function:
     library: str
     name: str
@@ -27,8 +49,8 @@ class Function:
     # Each parameter's type and name; the name is "" where the header gives none.
     parameters: tuple[tuple[str, str], ...]
     variadic: bool
-    # For a parameter position that takes named constants: value to name.
-    constants: dict[int, dict[int, str]]
+    # For a parameter position that takes named constants: which ones.
+    constants: dict[int, Constants]
 
     @property
     def declaration(self) -> str:
@@ -73,15 +95,20 @@ def interfaces() -> Interfaces:
         data = json.loads(entry.read_text(encoding="utf-8"))
         library = data["library"]
         groups = {
-            group: {int(value): name for value, name in values.items()}
-            for group, values in data["constants"].items()
+            group: Constants(
+                {int(value): name for value, name in kept["values"].items()}, kept["bits"]
+            )
+            for group, kept in data["constants"].items()
         }
+        by_name, by_type = data["parameters"], data["types"]
         for name, described in data["functions"].items():
             parameters = tuple((kind, called) for kind, called in described["parameters"])
+            # A parameter takes a group by its type where the header has a
+            # type for it, else by its name.
             constants = {
-                index: groups[data["parameters"][called]]
-                for index, (_, called) in enumerate(parameters)
-                if called in data["parameters"]
+                index: groups[group]
+                for index, (kind, called) in enumerate(parameters)
+                if (group := by_type.get(kind) or by_name.get(called)) is not None
             }
             functions.setdefault(
                 name,

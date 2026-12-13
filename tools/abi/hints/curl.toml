@@ -1,0 +1,19 @@
+library = "curl"
+headers = ["curl/curl.h"]
+own = ["/curl/"]
+link = ["-lcurl"]
+profiles = false
+
+[constants]
+option = { prefix = "CURLOPT_" }
+info = { prefix = "CURLINFO_" }
+moption = { prefix = "CURLMOPT_" }
+global = { prefix = "CURL_GLOBAL_", bits = true }
+
+[types]
+CURLoption = "option"
+CURLINFO = "info"
+CURLMoption = "moption"
+
+[parameters]
+flags = "global"

@@ -1,0 +1,3 @@
+library = "lz4"
+headers = ["lz4.h", "lz4hc.h", "lz4frame.h"]
+link = ["-llz4"]

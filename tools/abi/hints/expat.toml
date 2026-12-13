@@ -1,0 +1,4 @@
+library = "expat"
+headers = ["expat.h"]
+own = ["/expat.h", "/expat_external.h"]
+link = ["-lexpat"]

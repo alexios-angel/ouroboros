@@ -1,0 +1,8478 @@
+{
+ "library": "libsodium",
+ "headers": [
+  "sodium.h"
+ ],
+ "functions": {
+  "_sodium_alloc_init": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "_sodium_runtime_get_cpu_features": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_abytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_decrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_decrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_encrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_encrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long *",
+     "maclen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_npubbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis128l_nsecbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_abytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_decrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_decrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_encrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_encrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long *",
+     "maclen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_npubbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aegis256_nsecbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_abytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_beforenm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_aead_aes256gcm_state *",
+     "ctx_"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_decrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_decrypt_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const crypto_aead_aes256gcm_state *",
+     "ctx_"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_decrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_decrypt_detached_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const crypto_aead_aes256gcm_state *",
+     "ctx_"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_encrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_encrypt_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const crypto_aead_aes256gcm_state *",
+     "ctx_"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_encrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long *",
+     "maclen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_encrypt_detached_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long *",
+     "maclen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const crypto_aead_aes256gcm_state *",
+     "ctx_"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_is_available": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_npubbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_nsecbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_aes256gcm_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_abytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_decrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_decrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_encrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_encrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long *",
+     "maclen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_abytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_decrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_decrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_encrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_encrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long *",
+     "maclen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_npubbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_ietf_nsecbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_npubbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_chacha20poly1305_nsecbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_abytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_decrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_decrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_encrypt": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_encrypt_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long *",
+     "maclen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "const unsigned char *",
+     "nsec"
+    ],
+    [
+     "const unsigned char *",
+     "npub"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_npubbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_aead_xchacha20poly1305_ietf_nsecbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha256_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ],
+    [
+     "size_t",
+     "keylen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha256_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "h"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha512256_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha512256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ],
+    [
+     "size_t",
+     "keylen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha512256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512256_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "h"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha512_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha512_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ],
+    [
+     "size_t",
+     "keylen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_auth_hmacsha512_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_hmacsha512_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "h"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_auth_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_auth_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "h"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_beforenm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_beforenmbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_boxzerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_beforenm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_beforenmbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_detached_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_easy_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_macbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_open_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_open_detached_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_open_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_open_easy_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_seal": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_seal_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_sealbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_seed_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ],
+    [
+     "const unsigned char *",
+     "seed"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xchacha20poly1305_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_beforenm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_beforenmbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_boxzerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_macbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_open_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_seed_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ],
+    [
+     "const unsigned char *",
+     "seed"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_curve25519xsalsa20poly1305_zerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_detached_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_easy_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_macbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_open_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_open_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_open_detached_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_open_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_open_easy_afternm": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_seal": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_seal_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_sealbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_seed_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ],
+    [
+     "const unsigned char *",
+     "seed"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_box_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_box_zerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ed25519_add": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ],
+    [
+     "const unsigned char *",
+     "q"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ed25519_from_hash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "p"
+    ],
+    [
+     "const unsigned char *",
+     "h"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_from_uniform": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "p"
+    ],
+    [
+     "const unsigned char *",
+     "r"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_hashbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ed25519_is_valid_point": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_nonreducedscalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ed25519_random": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_add": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "z"
+    ],
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_complement": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "comp"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_invert": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "recip"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_mul": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "z"
+    ],
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_negate": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "neg"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_random": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_reduce": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalar_sub": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "z"
+    ],
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_scalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ed25519_sub": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ],
+    [
+     "const unsigned char *",
+     "q"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ed25519_uniformbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hchacha20": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_hchacha20_constbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hchacha20_inputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hchacha20_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hchacha20_outputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hsalsa20": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_hsalsa20_constbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hsalsa20_inputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hsalsa20_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_hsalsa20_outputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_add": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ],
+    [
+     "const unsigned char *",
+     "q"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_from_hash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "p"
+    ],
+    [
+     "const unsigned char *",
+     "r"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_hashbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_is_valid_point": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_nonreducedscalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_random": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_add": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "z"
+    ],
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_complement": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "comp"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_invert": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "recip"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_mul": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "z"
+    ],
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_negate": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "neg"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_random": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_reduce": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ],
+    [
+     "const unsigned char *",
+     "s"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalar_sub": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "z"
+    ],
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_scalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_ristretto255_sub": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "r"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ],
+    [
+     "const unsigned char *",
+     "q"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_salsa20": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_salsa2012": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_salsa2012_constbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa2012_inputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa2012_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa2012_outputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa208": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_core_salsa208_constbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa208_inputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa208_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa208_outputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa20_constbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa20_inputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa20_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_core_salsa20_outputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ],
+    [
+     "size_t",
+     "keylen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_generichash_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_generichash_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const size_t",
+     "outlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_generichash_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_generichash_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ],
+    [
+     "const size_t",
+     "keylen"
+    ],
+    [
+     "const size_t",
+     "outlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_generichash_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_keybytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_keybytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_generichash_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_generichash_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha256": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha256_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha256_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha256_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha256_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha256_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha256_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha256_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3256": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3256_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha3256_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha3256_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3256_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha3256_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3256_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha3256_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha3256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3512": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3512_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha3512_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha3512_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3512_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha3512_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha3512_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha3512_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha3512_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha512": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha512_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha512_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha512_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha512_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha512_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_hash_sha512_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_hash_sha512_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_hash_sha512_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_ipcrypt_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_nd_inputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_nd_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_nd_outputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_nd_tweakbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_ndx_inputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_ndx_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_ndx_outputbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_ndx_tweakbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_pfx_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_ipcrypt_pfx_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_blake2b_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_blake2b_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_blake2b_contextbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_blake2b_derive_from_key": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "subkey"
+    ],
+    [
+     "size_t",
+     "subkey_len"
+    ],
+    [
+     "uint64_t",
+     "subkey_id"
+    ],
+    [
+     "const char *",
+     "ctx"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kdf_blake2b_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_contextbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_derive_from_key": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "subkey"
+    ],
+    [
+     "size_t",
+     "subkey_len"
+    ],
+    [
+     "uint64_t",
+     "subkey_id"
+    ],
+    [
+     "const char *",
+     "ctx"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha256_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha256_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha256_extract_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_kdf_hkdf_sha256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "salt"
+    ],
+    [
+     "size_t",
+     "salt_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha256_extract_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_kdf_hkdf_sha256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "ikm"
+    ],
+    [
+     "size_t",
+     "ikm_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha256_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha256_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha512_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha512_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha512_extract_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_kdf_hkdf_sha512_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "salt"
+    ],
+    [
+     "size_t",
+     "salt_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha512_extract_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_kdf_hkdf_sha512_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "ikm"
+    ],
+    [
+     "size_t",
+     "ikm_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha512_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_hkdf_sha512_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kdf_keygen": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kdf_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_ciphertextbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_dec": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "ss"
+    ],
+    [
+     "const unsigned char *",
+     "ct"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kem_enc": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "ct"
+    ],
+    [
+     "unsigned char *",
+     "ss"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kem_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kem_mlkem768_ciphertextbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_mlkem768_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_mlkem768_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_mlkem768_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_mlkem768_sharedsecretbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_seed_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ],
+    [
+     "const unsigned char *",
+     "seed"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kem_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_sharedsecretbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_xwing_ciphertextbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_xwing_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_xwing_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_xwing_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kem_xwing_sharedsecretbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kx_client_session_keys": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "rx"
+    ],
+    [
+     "unsigned char *",
+     "tx"
+    ],
+    [
+     "const unsigned char *",
+     "client_pk"
+    ],
+    [
+     "const unsigned char *",
+     "client_sk"
+    ],
+    [
+     "const unsigned char *",
+     "server_pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kx_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kx_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kx_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kx_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kx_seed_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ],
+    [
+     "const unsigned char *",
+     "seed"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kx_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_kx_server_session_keys": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "rx"
+    ],
+    [
+     "unsigned char *",
+     "tx"
+    ],
+    [
+     "const unsigned char *",
+     "server_pk"
+    ],
+    [
+     "const unsigned char *",
+     "server_sk"
+    ],
+    [
+     "const unsigned char *",
+     "client_pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_kx_sessionkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_onetimeauth_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_onetimeauth_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305_final": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_onetimeauth_poly1305_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_onetimeauth_poly1305_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "key"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_onetimeauth_poly1305_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_poly1305_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "h"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_onetimeauth_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_onetimeauth_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_onetimeauth_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "h"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char * const",
+     "out"
+    ],
+    [
+     "unsigned long long",
+     "outlen"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ],
+    [
+     "const unsigned char * const",
+     "salt"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ],
+    [
+     "int",
+     "alg"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_alg_argon2i13": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_alg_argon2id13": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_alg_default": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char * const",
+     "out"
+    ],
+    [
+     "unsigned long long",
+     "outlen"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ],
+    [
+     "const unsigned char * const",
+     "salt"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ],
+    [
+     "int",
+     "alg"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_alg_argon2i13": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_memlimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_memlimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_memlimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_memlimit_moderate": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_memlimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_opslimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_opslimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_opslimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_opslimit_moderate": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_opslimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_passwd_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_passwd_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_saltbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_str_needs_rehash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_str_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_strbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2i_strprefix": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char * const",
+     "out"
+    ],
+    [
+     "unsigned long long",
+     "outlen"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ],
+    [
+     "const unsigned char * const",
+     "salt"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ],
+    [
+     "int",
+     "alg"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_alg_argon2id13": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_memlimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_memlimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_memlimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_memlimit_moderate": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_memlimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_opslimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_opslimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_opslimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_opslimit_moderate": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_opslimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_passwd_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_passwd_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_saltbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_str_needs_rehash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_str_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_strbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_argon2id_strprefix": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_memlimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_memlimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_memlimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_memlimit_moderate": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_memlimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_opslimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_opslimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_opslimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_opslimit_moderate": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_opslimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_passwd_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_passwd_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_saltbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char * const",
+     "out"
+    ],
+    [
+     "unsigned long long",
+     "outlen"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ],
+    [
+     "const unsigned char * const",
+     "salt"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_bytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_bytes_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_ll": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uint8_t *",
+     "passwd"
+    ],
+    [
+     "size_t",
+     "passwdlen"
+    ],
+    [
+     "const uint8_t *",
+     "salt"
+    ],
+    [
+     "size_t",
+     "saltlen"
+    ],
+    [
+     "uint64_t",
+     "N"
+    ],
+    [
+     "uint32_t",
+     "r"
+    ],
+    [
+     "uint32_t",
+     "p"
+    ],
+    [
+     "uint8_t *",
+     "buf"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_memlimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_memlimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_memlimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_memlimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_opslimit_interactive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_opslimit_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_opslimit_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_opslimit_sensitive": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_passwd_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_passwd_min": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_saltbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_str_needs_rehash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_str_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_strbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_scryptsalsa208sha256_strprefix": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_str_needs_rehash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "unsigned long long",
+     "opslimit"
+    ],
+    [
+     "size_t",
+     "memlimit"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_str_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "str"
+    ],
+    [
+     "const char * const",
+     "passwd"
+    ],
+    [
+     "unsigned long long",
+     "passwdlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_pwhash_strbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_pwhash_strprefix": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_base": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_curve25519": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_curve25519_base": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_curve25519_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_curve25519_scalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_ed25519": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_ed25519_base": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_ed25519_base_noclamp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_ed25519_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_ed25519_noclamp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_ed25519_scalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_ristretto255": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_ristretto255_base": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "q"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_scalarmult_ristretto255_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_ristretto255_scalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_scalarmult_scalarbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_boxzerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_macbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_open_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_open_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned char *",
+     "mac"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_macbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_open_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "mac"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_xchacha20poly1305_open_easy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305_boxzerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305_macbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretbox_xsalsa20poly1305_zerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretbox_zerobytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_abytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_headerbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_pull": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_secretstream_xchacha20poly1305_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "unsigned char *",
+     "tag_p"
+    ],
+    [
+     "const unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_push": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_secretstream_xchacha20poly1305_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long *",
+     "clen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "ad"
+    ],
+    [
+     "unsigned long long",
+     "adlen"
+    ],
+    [
+     "unsigned char",
+     "tag"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_rekey": {
+   "returns": "void",
+   "parameters": [
+    [
+     "crypto_secretstream_xchacha20poly1305_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_tag_final": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_tag_message": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_tag_push": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_secretstream_xchacha20poly1305_tag_rekey": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_shorthash": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_shorthash_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_shorthash_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_shorthash_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_shorthash_siphash24": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_shorthash_siphash24_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_shorthash_siphash24_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_shorthash_siphashx24": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_shorthash_siphashx24_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_shorthash_siphashx24_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "sm"
+    ],
+    [
+     "unsigned long long *",
+     "smlen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "sig"
+    ],
+    [
+     "unsigned long long *",
+     "siglen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "sm"
+    ],
+    [
+     "unsigned long long *",
+     "smlen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "sig"
+    ],
+    [
+     "unsigned long long *",
+     "siglen_p"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "const unsigned char *",
+     "sm"
+    ],
+    [
+     "unsigned long long",
+     "smlen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_pk_to_curve25519": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "curve25519_pk"
+    ],
+    [
+     "const unsigned char *",
+     "ed25519_pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_seed_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ],
+    [
+     "const unsigned char *",
+     "seed"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_sk_to_curve25519": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "curve25519_sk"
+    ],
+    [
+     "const unsigned char *",
+     "ed25519_sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_sk_to_pk": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_sk_to_seed": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "seed"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519_verify_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "sig"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519ph_final_create": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_ed25519ph_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "sig"
+    ],
+    [
+     "unsigned long long *",
+     "siglen_p"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519ph_final_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_ed25519ph_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "sig"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519ph_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_ed25519ph_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_ed25519ph_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_ed25519ph_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_ed25519ph_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_final_create": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "sig"
+    ],
+    [
+     "unsigned long long *",
+     "siglen_p"
+    ],
+    [
+     "const unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_final_verify": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "sig"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long *",
+     "mlen_p"
+    ],
+    [
+     "const unsigned char *",
+     "sm"
+    ],
+    [
+     "unsigned long long",
+     "smlen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_publickeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_secretkeybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_seed_keypair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "pk"
+    ],
+    [
+     "unsigned char *",
+     "sk"
+    ],
+    [
+     "const unsigned char *",
+     "seed"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_sign_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_sign_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_sign_verify_detached": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "sig"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "pk"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_chacha20": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_ietf": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_ietf_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_ietf_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_ietf_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_ietf_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_ietf_xor_ic": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "uint32_t",
+     "ic"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_chacha20_xor_ic": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "uint64_t",
+     "ic"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_primitive": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa20": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_salsa2012": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_salsa2012_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa2012_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa2012_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa2012_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_salsa208": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_salsa208_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa208_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa208_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa208_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_salsa20_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa20_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa20_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_salsa20_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_salsa20_xor_ic": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "uint64_t",
+     "ic"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_xchacha20": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_xchacha20_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_xchacha20_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_xchacha20_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_xchacha20_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_xchacha20_xor_ic": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "uint64_t",
+     "ic"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_xsalsa20": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "unsigned long long",
+     "clen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_xsalsa20_keybytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_xsalsa20_messagebytes_max": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_xsalsa20_noncebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_stream_xsalsa20_xor": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_stream_xsalsa20_xor_ic": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "c"
+    ],
+    [
+     "const unsigned char *",
+     "m"
+    ],
+    [
+     "unsigned long long",
+     "mlen"
+    ],
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "uint64_t",
+     "ic"
+    ],
+    [
+     "const unsigned char *",
+     "k"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_verify_16": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_verify_16_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_verify_32": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_verify_32_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_verify_64": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "x"
+    ],
+    [
+     "const unsigned char *",
+     "y"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_verify_64_bytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_shake128": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake128_blockbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_shake128_domain_standard": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_shake128_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake128_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake128_init_with_domain": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake128_state *",
+     "state"
+    ],
+    [
+     "unsigned char",
+     "domain"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake128_squeeze": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake128_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake128_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_shake128_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake128_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake256": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake256_blockbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_shake256_domain_standard": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_shake256_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake256_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake256_init_with_domain": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake256_state *",
+     "state"
+    ],
+    [
+     "unsigned char",
+     "domain"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake256_squeeze": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake256_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_shake256_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_shake256_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_shake256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128_blockbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128_domain_standard": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake128_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128_init_with_domain": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake128_state *",
+     "state"
+    ],
+    [
+     "unsigned char",
+     "domain"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128_squeeze": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake128_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_turboshake128_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake128_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256_blockbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256_domain_standard": {
+   "returns": "unsigned char",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake256_state *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256_init_with_domain": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake256_state *",
+     "state"
+    ],
+    [
+     "unsigned char",
+     "domain"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256_squeeze": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake256_state *",
+     "state"
+    ],
+    [
+     "unsigned char *",
+     "out"
+    ],
+    [
+     "size_t",
+     "outlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256_statebytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "crypto_xof_turboshake256_update": {
+   "returns": "int",
+   "parameters": [
+    [
+     "crypto_xof_turboshake256_state *",
+     "state"
+    ],
+    [
+     "const unsigned char *",
+     "in"
+    ],
+    [
+     "unsigned long long",
+     "inlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "randombytes": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char * const",
+     "buf"
+    ],
+    [
+     "const unsigned long long",
+     "buf_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "randombytes_buf": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void * const",
+     "buf"
+    ],
+    [
+     "const size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "randombytes_close": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "randombytes_implementation_name": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "randombytes_random": {
+   "returns": "uint32_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "randombytes_seedbytes": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "randombytes_set_implementation": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const randombytes_implementation *",
+     "impl"
+    ]
+   ],
+   "variadic": false
+  },
+  "randombytes_stir": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false
+  },
+  "randombytes_uniform": {
+   "returns": "uint32_t",
+   "parameters": [
+    [
+     "const uint32_t",
+     "upper_bound"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_add": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "a"
+    ],
+    [
+     "const unsigned char *",
+     "b"
+    ],
+    [
+     "const size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_allocarray": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "count"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_base642bin": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char * const",
+     "bin"
+    ],
+    [
+     "const size_t",
+     "bin_maxlen"
+    ],
+    [
+     "const char * const",
+     "b64"
+    ],
+    [
+     "const size_t",
+     "b64_len"
+    ],
+    [
+     "const char * const",
+     "ignore"
+    ],
+    [
+     "size_t * const",
+     "bin_len"
+    ],
+    [
+     "const char ** const",
+     "b64_end"
+    ],
+    [
+     "const int",
+     "variant"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_base64_encoded_len": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const size_t",
+     "bin_len"
+    ],
+    [
+     "const int",
+     "variant"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_bin2base64": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "char * const",
+     "b64"
+    ],
+    [
+     "const size_t",
+     "b64_maxlen"
+    ],
+    [
+     "const unsigned char * const",
+     "bin"
+    ],
+    [
+     "const size_t",
+     "bin_len"
+    ],
+    [
+     "const int",
+     "variant"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_bin2hex": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "char * const",
+     "hex"
+    ],
+    [
+     "const size_t",
+     "hex_maxlen"
+    ],
+    [
+     "const unsigned char * const",
+     "bin"
+    ],
+    [
+     "const size_t",
+     "bin_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_bin2ip": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "char *",
+     "ip"
+    ],
+    [
+     "size_t",
+     "ip_maxlen"
+    ],
+    [
+     "const unsigned char *",
+     "bin"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_compare": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "b1_"
+    ],
+    [
+     "const unsigned char *",
+     "b2_"
+    ],
+    [
+     "size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_hex2bin": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char * const",
+     "bin"
+    ],
+    [
+     "const size_t",
+     "bin_maxlen"
+    ],
+    [
+     "const char * const",
+     "hex"
+    ],
+    [
+     "const size_t",
+     "hex_len"
+    ],
+    [
+     "const char * const",
+     "ignore"
+    ],
+    [
+     "size_t * const",
+     "bin_len"
+    ],
+    [
+     "const char ** const",
+     "hex_end"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_increment": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "n"
+    ],
+    [
+     "const size_t",
+     "nlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_init": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_ip2bin": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned char *",
+     "bin"
+    ],
+    [
+     "const char *",
+     "ip"
+    ],
+    [
+     "size_t",
+     "ip_len_"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_is_zero": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const unsigned char *",
+     "n"
+    ],
+    [
+     "const size_t",
+     "nlen"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_library_minimal": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_library_version_major": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_library_version_minor": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_malloc": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "const size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_memcmp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const void * const",
+     "b1_"
+    ],
+    [
+     "const void * const",
+     "b2_"
+    ],
+    [
+     "size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_memzero": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void * const",
+     "pnt"
+    ],
+    [
+     "const size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_misuse": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_mlock": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void * const",
+     "addr"
+    ],
+    [
+     "const size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_mprotect_noaccess": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_mprotect_readonly": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_mprotect_readwrite": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_munlock": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void * const",
+     "addr"
+    ],
+    [
+     "const size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_pad": {
+   "returns": "int",
+   "parameters": [
+    [
+     "size_t *",
+     "padded_buflen_p"
+    ],
+    [
+     "unsigned char *",
+     "buf"
+    ],
+    [
+     "size_t",
+     "unpadded_buflen"
+    ],
+    [
+     "size_t",
+     "blocksize"
+    ],
+    [
+     "size_t",
+     "max_buflen"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_runtime_has_aesni": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_armcrypto": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_avx": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_avx2": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_avx512f": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_neon": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_pclmul": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_rdrand": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_sse2": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_sse3": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_sse41": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_runtime_has_ssse3": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sodium_stackzero": {
+   "returns": "void",
+   "parameters": [
+    [
+     "const size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_sub": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned char *",
+     "a"
+    ],
+    [
+     "const unsigned char *",
+     "b"
+    ],
+    [
+     "const size_t",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_unpad": {
+   "returns": "int",
+   "parameters": [
+    [
+     "size_t *",
+     "unpadded_buflen_p"
+    ],
+    [
+     "const unsigned char *",
+     "buf"
+    ],
+    [
+     "size_t",
+     "padded_buflen"
+    ],
+    [
+     "size_t",
+     "blocksize"
+    ]
+   ],
+   "variadic": false
+  },
+  "sodium_version_string": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  }
+ },
+ "constants": {},
+ "parameters": {},
+ "types": {},
+ "profiles": {}
+}

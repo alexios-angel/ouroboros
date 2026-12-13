@@ -1,0 +1,12 @@
+library = "xz"
+headers = ["lzma.h"]
+own = ["/lzma.h", "/lzma/"]
+link = ["-llzma"]
+
+[constants]
+action = ["LZMA_RUN", "LZMA_SYNC_FLUSH", "LZMA_FULL_FLUSH", "LZMA_FINISH", "LZMA_FULL_BARRIER"]
+check = { prefix = "LZMA_CHECK_" }
+
+[types]
+lzma_action = "action"
+lzma_check = "check"

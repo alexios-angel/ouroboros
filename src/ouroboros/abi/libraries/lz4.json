@@ -1,0 +1,9300 @@
+{
+ "library": "lz4",
+ "headers": [
+  "lz4.h",
+  "lz4hc.h",
+  "lz4frame.h"
+ ],
+ "functions": {
+  "LZ4F_compressBegin": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const LZ4F_preferences_t *",
+     "prefsPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressBegin_usingCDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const LZ4F_CDict *",
+     "cdict"
+    ],
+    [
+     "const LZ4F_preferences_t *",
+     "prefsPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressBegin_usingDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "dictBuffer"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ],
+    [
+     "const LZ4F_preferences_t *",
+     "prefsPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressBound": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const LZ4F_preferences_t *",
+     "prefsPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressEnd": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const LZ4F_compressOptions_t *",
+     "cOptPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressFrame": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "srcBuffer"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const LZ4F_preferences_t *",
+     "preferencesPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressFrameBound": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const LZ4F_preferences_t *",
+     "preferencesPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressFrame_usingCDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const LZ4F_CDict *",
+     "cdict"
+    ],
+    [
+     "const LZ4F_preferences_t *",
+     "preferencesPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressUpdate": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "srcBuffer"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const LZ4F_compressOptions_t *",
+     "cOptPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_compressionLevel_max": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4F_createCDict": {
+   "returns": "LZ4F_CDict *",
+   "parameters": [
+    [
+     "const void *",
+     "dictBuffer"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_createCompressionContext": {
+   "returns": "LZ4F_errorCode_t",
+   "parameters": [
+    [
+     "LZ4F_cctx **",
+     "cctxPtr"
+    ],
+    [
+     "unsigned",
+     "version"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_createDecompressionContext": {
+   "returns": "LZ4F_errorCode_t",
+   "parameters": [
+    [
+     "LZ4F_dctx **",
+     "dctxPtr"
+    ],
+    [
+     "unsigned",
+     "version"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_decompress": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_dctx *",
+     "dctx"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t *",
+     "dstSizePtr"
+    ],
+    [
+     "const void *",
+     "srcBuffer"
+    ],
+    [
+     "size_t *",
+     "srcSizePtr"
+    ],
+    [
+     "const LZ4F_decompressOptions_t *",
+     "dOptPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_decompress_usingDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_dctx *",
+     "dctxPtr"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t *",
+     "dstSizePtr"
+    ],
+    [
+     "const void *",
+     "srcBuffer"
+    ],
+    [
+     "size_t *",
+     "srcSizePtr"
+    ],
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ],
+    [
+     "const LZ4F_decompressOptions_t *",
+     "decompressOptionsPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_flush": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dstBuffer"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const LZ4F_compressOptions_t *",
+     "cOptPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_freeCDict": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4F_CDict *",
+     "CDict"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_freeCompressionContext": {
+   "returns": "LZ4F_errorCode_t",
+   "parameters": [
+    [
+     "LZ4F_cctx *",
+     "cctx"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_freeDecompressionContext": {
+   "returns": "LZ4F_errorCode_t",
+   "parameters": [
+    [
+     "LZ4F_dctx *",
+     "dctx"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_getErrorName": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "LZ4F_errorCode_t",
+     "code"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_getFrameInfo": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "LZ4F_dctx *",
+     "dctx"
+    ],
+    [
+     "LZ4F_frameInfo_t *",
+     "frameInfoPtr"
+    ],
+    [
+     "const void *",
+     "srcBuffer"
+    ],
+    [
+     "size_t *",
+     "srcSizePtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_getVersion": {
+   "returns": "unsigned",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4F_headerSize": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_isError": {
+   "returns": "unsigned",
+   "parameters": [
+    [
+     "LZ4F_errorCode_t",
+     "code"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4F_resetDecompressionContext": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4F_dctx *",
+     "dctx"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_attach_HC_dictionary": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "working_stream"
+    ],
+    [
+     "const LZ4_streamHC_t *",
+     "dictionary_stream"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_attach_dictionary": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "workingStream"
+    ],
+    [
+     "const LZ4_stream_t *",
+     "dictionaryStream"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compressBound": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "inputSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_HC": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_HC_continue": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "streamHCPtr"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "maxDstSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_HC_continue_destSize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "LZ4_streamHCPtr"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int *",
+     "srcSizePtr"
+    ],
+    [
+     "int",
+     "targetDstSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_HC_destSize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void *",
+     "stateHC"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int *",
+     "srcSizePtr"
+    ],
+    [
+     "int",
+     "targetDstSize"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_HC_extStateHC": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void *",
+     "stateHC"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "maxDstSize"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_default": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_destSize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int *",
+     "srcSizePtr"
+    ],
+    [
+     "int",
+     "targetDstSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_fast": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ],
+    [
+     "int",
+     "acceleration"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_fast_continue": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "streamPtr"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ],
+    [
+     "int",
+     "acceleration"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_compress_fast_extState": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void *",
+     "state"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ],
+    [
+     "int",
+     "acceleration"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_createStream": {
+   "returns": "LZ4_stream_t *",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4_createStreamDecode": {
+   "returns": "LZ4_streamDecode_t *",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4_createStreamHC": {
+   "returns": "LZ4_streamHC_t *",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4_decoderRingBufferSize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "maxBlockSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_fast": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "originalSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_fast_continue": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamDecode_t *",
+     "LZ4_streamDecode"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "originalSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_fast_usingDict": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "originalSize"
+    ],
+    [
+     "const char *",
+     "dictStart"
+    ],
+    [
+     "int",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_safe": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "compressedSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_safe_continue": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamDecode_t *",
+     "LZ4_streamDecode"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_safe_partial": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "targetOutputSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_safe_partial_usingDict": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "compressedSize"
+    ],
+    [
+     "int",
+     "targetOutputSize"
+    ],
+    [
+     "int",
+     "maxOutputSize"
+    ],
+    [
+     "const char *",
+     "dictStart"
+    ],
+    [
+     "int",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_decompress_safe_usingDict": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "int",
+     "srcSize"
+    ],
+    [
+     "int",
+     "dstCapacity"
+    ],
+    [
+     "const char *",
+     "dictStart"
+    ],
+    [
+     "int",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_freeStream": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "streamPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_freeStreamDecode": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamDecode_t *",
+     "LZ4_stream"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_freeStreamHC": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "streamHCPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_initStream": {
+   "returns": "LZ4_stream_t *",
+   "parameters": [
+    [
+     "void *",
+     "stateBuffer"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_initStreamHC": {
+   "returns": "LZ4_streamHC_t *",
+   "parameters": [
+    [
+     "void *",
+     "buffer"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_loadDict": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "streamPtr"
+    ],
+    [
+     "const char *",
+     "dictionary"
+    ],
+    [
+     "int",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_loadDictHC": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "streamHCPtr"
+    ],
+    [
+     "const char *",
+     "dictionary"
+    ],
+    [
+     "int",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_loadDictSlow": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "streamPtr"
+    ],
+    [
+     "const char *",
+     "dictionary"
+    ],
+    [
+     "int",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_resetStream": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "streamPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_resetStreamHC": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "streamHCPtr"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_resetStreamHC_fast": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "streamHCPtr"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_resetStream_fast": {
+   "returns": "void",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "streamPtr"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_saveDict": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_stream_t *",
+     "streamPtr"
+    ],
+    [
+     "char *",
+     "safeBuffer"
+    ],
+    [
+     "int",
+     "maxDictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_saveDictHC": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamHC_t *",
+     "streamHCPtr"
+    ],
+    [
+     "char *",
+     "safeBuffer"
+    ],
+    [
+     "int",
+     "maxDictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_setStreamDecode": {
+   "returns": "int",
+   "parameters": [
+    [
+     "LZ4_streamDecode_t *",
+     "LZ4_streamDecode"
+    ],
+    [
+     "const char *",
+     "dictionary"
+    ],
+    [
+     "int",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "LZ4_sizeofState": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4_sizeofStateHC": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4_versionNumber": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "LZ4_versionString": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  }
+ },
+ "constants": {},
+ "parameters": {},
+ "types": {},
+ "profiles": {
+  "LZ4F_cctx_size": {
+   "shape": "18719aba0ef8f9d4",
+   "size": 503,
+   "operations": {
+    "1": 67,
+    "2": 29,
+    "3": 2,
+    "4": 1,
+    "5": 13,
+    "10": 3,
+    "11": 70,
+    "12": 3,
+    "13": 35,
+    "15": 15,
+    "17": 16,
+    "18": 3,
+    "19": 49,
+    "20": 17,
+    "21": 13,
+    "22": 13,
+    "23": 17,
+    "24": 2,
+    "26": 2,
+    "27": 75,
+    "32": 11,
+    "37": 6,
+    "38": 2,
+    "40": 3,
+    "63": 1,
+    "72": 35
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    8,
+    16,
+    40,
+    48,
+    56,
+    60,
+    64,
+    72,
+    80,
+    88,
+    112,
+    120,
+    208,
+    216,
+    255,
+    256,
+    328,
+    336,
+    344
+   ],
+   "calls": []
+  },
+  "LZ4F_compressBegin": {
+   "shape": "6c121ba7ad508567",
+   "size": 57,
+   "operations": {
+    "1": 7,
+    "2": 1,
+    "3": 2,
+    "7": 1,
+    "10": 1,
+    "11": 10,
+    "13": 5,
+    "15": 1,
+    "17": 3,
+    "19": 2,
+    "20": 3,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 3,
+    "27": 10,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    255
+   ],
+   "calls": [
+    "LZ4F_compressBegin_internal"
+   ]
+  },
+  "LZ4F_compressBegin_internal": {
+   "shape": "5785d4b29e010ef8",
+   "size": 2685,
+   "operations": {
+    "1": 571,
+    "2": 158,
+    "3": 151,
+    "4": 33,
+    "5": 70,
+    "7": 32,
+    "8": 11,
+    "10": 1,
+    "11": 253,
+    "12": 10,
+    "13": 134,
+    "15": 40,
+    "17": 89,
+    "18": 2,
+    "19": 287,
+    "20": 99,
+    "21": 8,
+    "22": 8,
+    "23": 40,
+    "26": 22,
+    "27": 342,
+    "28": 43,
+    "29": 18,
+    "32": 53,
+    "33": 2,
+    "35": 2,
+    "37": 65,
+    "38": 2,
+    "40": 13,
+    "63": 8,
+    "72": 118
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    8,
+    14,
+    15,
+    16,
+    17,
+    24,
+    31,
+    32,
+    36,
+    40,
+    48,
+    56,
+    60,
+    63,
+    64,
+    72,
+    76,
+    80,
+    88,
+    92,
+    96,
+    100,
+    104,
+    112,
+    120,
+    124,
+    128,
+    136,
+    144,
+    152,
+    160,
+    168,
+    176,
+    192,
+    200,
+    208,
+    210,
+    212,
+    216,
+    224,
+    240,
+    255,
+    272,
+    280,
+    288,
+    296,
+    304,
+    312,
+    320,
+    328,
+    336
+   ],
+   "calls": [
+    "memcpy",
+    "LZ4_XXH32_reset",
+    "LZ4F_startStream",
+    "LZ4_XXH32",
+    "LZ4F_mt_abort",
+    "LZ4_initStreamHC",
+    "LZ4_setCompressionLevel",
+    "LZ4_loadDictHC",
+    "LZ4F_mt_freeStates.isra.0",
+    "LZ4F_calloc.isra.0",
+    "LZ4F_mt_freeJobs.isra.0",
+    "LZ4F_calloc.isra.0",
+    "free",
+    "LZ4_initStreamHC",
+    "LZ4_setCompressionLevel",
+    "free",
+    "malloc",
+    "LZ4F_mt_freeInBuffs.isra.0",
+    "LZ4_initStream",
+    "LZ4_loadDict",
+    "LZ4_initStream",
+    "malloc",
+    "malloc",
+    "malloc",
+    "free",
+    "LZ4F_calloc.isra.0",
+    "LZ4F_mt_freeInBuffs.isra.0",
+    "malloc",
+    "malloc",
+    "malloc",
+    "__stack_chk_fail",
+    "free"
+   ]
+  },
+  "LZ4F_compressBegin_usingCDict": {
+   "shape": "b32a1ad55b37b49d",
+   "size": 48,
+   "operations": {
+    "1": 6,
+    "2": 1,
+    "3": 2,
+    "7": 1,
+    "10": 1,
+    "11": 8,
+    "13": 4,
+    "15": 1,
+    "17": 2,
+    "19": 2,
+    "20": 3,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 8,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    255
+   ],
+   "calls": [
+    "LZ4F_compressBegin_internal"
+   ]
+  },
+  "LZ4F_compressBegin_usingDict": {
+   "shape": "360039402977e68d",
+   "size": 37,
+   "operations": {
+    "1": 3,
+    "2": 1,
+    "3": 2,
+    "7": 1,
+    "10": 1,
+    "11": 6,
+    "13": 3,
+    "15": 1,
+    "17": 1,
+    "19": 2,
+    "20": 3,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 1,
+    "27": 6,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    255
+   ],
+   "calls": [
+    "LZ4F_compressBegin_internal"
+   ]
+  },
+  "LZ4F_compressBlock": {
+   "shape": "f0bbde4b459d05c7",
+   "size": 227,
+   "operations": {
+    "1": 69,
+    "2": 16,
+    "3": 11,
+    "4": 4,
+    "5": 5,
+    "7": 4,
+    "11": 18,
+    "12": 2,
+    "13": 9,
+    "15": 4,
+    "17": 10,
+    "19": 19,
+    "20": 14,
+    "21": 2,
+    "22": 2,
+    "23": 4,
+    "27": 21,
+    "37": 2,
+    "40": 2,
+    "72": 9
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    12,
+    24,
+    40,
+    48,
+    80,
+    255
+   ],
+   "calls": [
+    "LZ4_resetStream_fast",
+    "LZ4_attach_dictionary",
+    "LZ4_compress_fast_continue",
+    "LZ4_compress_fast_extState_fastReset",
+    "LZ4_resetStreamHC_fast",
+    "LZ4_attach_HC_dictionary"
+   ]
+  },
+  "LZ4F_compressBlockHC": {
+   "shape": "1a4314ec7e122382",
+   "size": 186,
+   "operations": {
+    "1": 58,
+    "2": 17,
+    "3": 11,
+    "4": 3,
+    "5": 3,
+    "7": 4,
+    "11": 13,
+    "13": 6,
+    "15": 2,
+    "17": 9,
+    "19": 20,
+    "20": 12,
+    "21": 2,
+    "22": 2,
+    "23": 2,
+    "27": 14,
+    "37": 1,
+    "39": 1,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    24,
+    40,
+    48,
+    80,
+    255
+   ],
+   "calls": [
+    "LZ4_resetStream_fast",
+    "LZ4_attach_dictionary",
+    "LZ4_compress_HC_continue",
+    "LZ4_compress_HC_extStateHC_fastReset",
+    "LZ4_resetStreamHC_fast",
+    "LZ4_attach_HC_dictionary"
+   ]
+  },
+  "LZ4F_compressBlockHC_continue": {
+   "shape": "e15975dd9c1298a3",
+   "size": 1,
+   "operations": {
+    "4": 1
+   },
+   "constants": [],
+   "calls": [
+    "LZ4_compress_HC_continue"
+   ]
+  },
+  "LZ4F_compressBlock_continue": {
+   "shape": "b77261716b7f36af",
+   "size": 42,
+   "operations": {
+    "1": 7,
+    "4": 1,
+    "5": 2,
+    "11": 6,
+    "12": 1,
+    "13": 3,
+    "15": 2,
+    "17": 3,
+    "20": 2,
+    "23": 2,
+    "27": 7,
+    "37": 2,
+    "40": 1,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    255
+   ],
+   "calls": [
+    "LZ4_compress_fast_continue"
+   ]
+  },
+  "LZ4F_compressBlocks_internal": {
+   "shape": "d55f97f1b4ce1658",
+   "size": 277,
+   "operations": {
+    "1": 59,
+    "2": 20,
+    "3": 12,
+    "4": 2,
+    "5": 4,
+    "7": 1,
+    "10": 2,
+    "11": 30,
+    "13": 15,
+    "15": 9,
+    "17": 3,
+    "19": 28,
+    "20": 19,
+    "21": 5,
+    "22": 5,
+    "23": 9,
+    "26": 1,
+    "27": 30,
+    "32": 2,
+    "37": 4,
+    "40": 2,
+    "72": 15
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    24,
+    32,
+    112,
+    255
+   ],
+   "calls": [
+    "LZ4F_makeBlock"
+   ]
+  },
+  "LZ4F_compressBound": {
+   "shape": "46961b93102dadf0",
+   "size": 595,
+   "operations": {
+    "1": 99,
+    "2": 16,
+    "4": 6,
+    "5": 14,
+    "10": 3,
+    "11": 68,
+    "12": 6,
+    "13": 34,
+    "15": 13,
+    "17": 40,
+    "18": 21,
+    "19": 35,
+    "20": 13,
+    "21": 7,
+    "22": 7,
+    "23": 13,
+    "26": 7,
+    "27": 77,
+    "28": 6,
+    "29": 6,
+    "32": 24,
+    "33": 6,
+    "35": 6,
+    "37": 7,
+    "38": 2,
+    "40": 7,
+    "63": 18,
+    "72": 34
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    16,
+    28,
+    36,
+    44,
+    64,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_compressEnd": {
+   "shape": "d0b1b522e4eb69c4",
+   "size": 566,
+   "operations": {
+    "1": 109,
+    "2": 31,
+    "3": 26,
+    "4": 7,
+    "5": 23,
+    "7": 5,
+    "10": 1,
+    "11": 66,
+    "13": 33,
+    "15": 18,
+    "17": 11,
+    "19": 50,
+    "20": 27,
+    "21": 3,
+    "22": 3,
+    "23": 18,
+    "26": 3,
+    "27": 75,
+    "32": 2,
+    "37": 16,
+    "40": 5,
+    "63": 1,
+    "72": 33
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    24,
+    40,
+    48,
+    92,
+    136,
+    144,
+    152,
+    216,
+    224,
+    228,
+    232,
+    240,
+    255,
+    264,
+    268
+   ],
+   "calls": [
+    "LZ4F_flushPoint",
+    "LZ4F_emitPending",
+    "memcpy",
+    "LZ4F_mt_abort",
+    "LZ4_XXH32_digest"
+   ]
+  },
+  "LZ4F_compressFrame": {
+   "shape": "6b7dee76df3f551a",
+   "size": 422,
+   "operations": {
+    "1": 109,
+    "2": 36,
+    "3": 28,
+    "4": 6,
+    "5": 10,
+    "7": 8,
+    "8": 2,
+    "10": 1,
+    "11": 38,
+    "12": 1,
+    "13": 18,
+    "15": 8,
+    "17": 4,
+    "19": 45,
+    "20": 28,
+    "21": 1,
+    "22": 1,
+    "23": 8,
+    "26": 3,
+    "27": 41,
+    "28": 1,
+    "32": 2,
+    "37": 3,
+    "39": 1,
+    "40": 1,
+    "72": 18
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    32,
+    40,
+    43,
+    48,
+    56,
+    100,
+    104,
+    128,
+    216,
+    224,
+    232,
+    255,
+    264,
+    368,
+    424
+   ],
+   "calls": [
+    "LZ4F_compressFrame_usingCDict",
+    "LZ4F_mt_free.isra.0",
+    "LZ4_initStream",
+    "LZ4_initStream",
+    "LZ4F_compressFrame_usingCDict",
+    "free",
+    "free",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4F_compressFrameBound": {
+   "shape": "83f134905629cfeb",
+   "size": 176,
+   "operations": {
+    "1": 32,
+    "2": 5,
+    "4": 3,
+    "5": 3,
+    "10": 1,
+    "11": 22,
+    "12": 2,
+    "13": 11,
+    "15": 2,
+    "17": 9,
+    "18": 7,
+    "19": 12,
+    "20": 2,
+    "21": 4,
+    "22": 4,
+    "23": 2,
+    "26": 2,
+    "27": 25,
+    "28": 1,
+    "29": 1,
+    "32": 7,
+    "33": 1,
+    "35": 1,
+    "37": 1,
+    "40": 1,
+    "63": 4,
+    "72": 11
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    19,
+    28,
+    64,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_compressFrame_usingCDict": {
+   "shape": "a6b8968096d6d6c3",
+   "size": 824,
+   "operations": {
+    "1": 163,
+    "2": 32,
+    "3": 40,
+    "4": 12,
+    "5": 24,
+    "7": 6,
+    "10": 1,
+    "11": 89,
+    "12": 3,
+    "13": 45,
+    "15": 23,
+    "17": 19,
+    "18": 2,
+    "19": 69,
+    "20": 40,
+    "21": 4,
+    "22": 4,
+    "23": 23,
+    "26": 6,
+    "27": 107,
+    "28": 11,
+    "29": 3,
+    "30": 2,
+    "32": 15,
+    "33": 1,
+    "35": 1,
+    "37": 26,
+    "40": 9,
+    "63": 2,
+    "72": 42
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    16,
+    24,
+    28,
+    32,
+    36,
+    40,
+    48,
+    56,
+    63,
+    64,
+    68,
+    72,
+    76,
+    80,
+    88,
+    92,
+    104,
+    160,
+    216,
+    224,
+    228,
+    255
+   ],
+   "calls": [
+    "LZ4F_compressBegin_internal",
+    "LZ4F_compressUpdate",
+    "LZ4F_compressEnd",
+    "LZ4F_mt_abort",
+    "LZ4F_mt_abort",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4F_compressUpdate": {
+   "shape": "3e63789f6d290838",
+   "size": 142,
+   "operations": {
+    "1": 23,
+    "2": 9,
+    "3": 4,
+    "4": 1,
+    "5": 2,
+    "7": 2,
+    "10": 2,
+    "11": 20,
+    "13": 10,
+    "15": 4,
+    "17": 4,
+    "19": 10,
+    "20": 8,
+    "21": 2,
+    "22": 2,
+    "23": 4,
+    "26": 2,
+    "27": 22,
+    "37": 1,
+    "72": 10
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    224,
+    255
+   ],
+   "calls": [
+    "LZ4F_st_update",
+    "LZ4F_mt_update.isra.0"
+   ]
+  },
+  "LZ4F_compressionLevel_max": {
+   "shape": "e6c78468cfe6edba",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8,
+    12
+   ],
+   "calls": []
+  },
+  "LZ4F_createCDict": {
+   "shape": "a0da97183e2ba4f6",
+   "size": 39,
+   "operations": {
+    "1": 8,
+    "2": 1,
+    "3": 5,
+    "7": 1,
+    "10": 1,
+    "11": 4,
+    "13": 2,
+    "15": 1,
+    "19": 5,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "27": 4,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4F_createCDict_advanced"
+   ]
+  },
+  "LZ4F_createCDict_advanced": {
+   "shape": "581b9299203ee21a",
+   "size": 322,
+   "operations": {
+    "1": 100,
+    "2": 27,
+    "3": 29,
+    "4": 2,
+    "5": 9,
+    "7": 11,
+    "8": 4,
+    "10": 2,
+    "11": 20,
+    "13": 10,
+    "15": 2,
+    "17": 3,
+    "19": 37,
+    "20": 22,
+    "23": 2,
+    "26": 1,
+    "27": 27,
+    "32": 1,
+    "37": 2,
+    "40": 1,
+    "72": 10
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    9,
+    16,
+    24,
+    32,
+    40,
+    48,
+    56,
+    64,
+    72,
+    255
+   ],
+   "calls": [
+    "memcpy",
+    "LZ4_initStream",
+    "LZ4_loadDictSlow",
+    "LZ4_initStreamHC",
+    "LZ4_setCompressionLevel",
+    "LZ4_loadDictHC",
+    "malloc",
+    "malloc",
+    "malloc",
+    "malloc",
+    "LZ4F_freeCDict.part.0"
+   ]
+  },
+  "LZ4F_createCompressionContext": {
+   "shape": "167f4c5d04702142",
+   "size": 115,
+   "operations": {
+    "1": 28,
+    "2": 7,
+    "3": 9,
+    "5": 2,
+    "7": 1,
+    "10": 3,
+    "11": 12,
+    "13": 6,
+    "15": 1,
+    "17": 2,
+    "19": 13,
+    "20": 4,
+    "21": 2,
+    "22": 2,
+    "23": 1,
+    "26": 2,
+    "27": 14,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    24,
+    88,
+    92,
+    255,
+    344
+   ],
+   "calls": [
+    "calloc"
+   ]
+  },
+  "LZ4F_createCompressionContext_advanced": {
+   "shape": "ebc889eeb458a60f",
+   "size": 179,
+   "operations": {
+    "1": 48,
+    "2": 13,
+    "3": 12,
+    "4": 3,
+    "5": 5,
+    "7": 1,
+    "8": 2,
+    "10": 2,
+    "11": 17,
+    "13": 8,
+    "15": 1,
+    "17": 3,
+    "19": 21,
+    "20": 8,
+    "21": 2,
+    "22": 2,
+    "23": 1,
+    "26": 1,
+    "27": 20,
+    "32": 1,
+    "72": 8
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    32,
+    40,
+    43,
+    48,
+    56,
+    88,
+    92,
+    255,
+    344
+   ],
+   "calls": [
+    "calloc"
+   ]
+  },
+  "LZ4F_createDecompressionContext": {
+   "shape": "dd96f0dcaee9404d",
+   "size": 112,
+   "operations": {
+    "1": 27,
+    "2": 7,
+    "3": 8,
+    "5": 2,
+    "7": 1,
+    "10": 3,
+    "11": 12,
+    "13": 6,
+    "15": 1,
+    "17": 2,
+    "19": 12,
+    "20": 4,
+    "21": 2,
+    "22": 2,
+    "23": 1,
+    "26": 2,
+    "27": 14,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    24,
+    64,
+    255,
+    304
+   ],
+   "calls": [
+    "calloc"
+   ]
+  },
+  "LZ4F_createDecompressionContext_advanced": {
+   "shape": "a465b1e978167c43",
+   "size": 176,
+   "operations": {
+    "1": 47,
+    "2": 13,
+    "3": 11,
+    "4": 3,
+    "5": 5,
+    "7": 1,
+    "8": 2,
+    "10": 2,
+    "11": 17,
+    "13": 8,
+    "15": 1,
+    "17": 3,
+    "19": 20,
+    "20": 8,
+    "21": 2,
+    "22": 2,
+    "23": 1,
+    "26": 1,
+    "27": 20,
+    "32": 1,
+    "72": 8
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    32,
+    38,
+    40,
+    48,
+    56,
+    64,
+    255,
+    304
+   ],
+   "calls": [
+    "calloc"
+   ]
+  },
+  "LZ4F_dctx_size": {
+   "shape": "5b8c0ad0dbaed136",
+   "size": 51,
+   "operations": {
+    "1": 5,
+    "2": 6,
+    "5": 1,
+    "10": 2,
+    "11": 8,
+    "13": 4,
+    "17": 1,
+    "19": 6,
+    "21": 2,
+    "22": 2,
+    "26": 1,
+    "27": 9,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    88,
+    104,
+    255,
+    304
+   ],
+   "calls": []
+  },
+  "LZ4F_decodeBlock": {
+   "shape": "c865299c5a933015",
+   "size": 176,
+   "operations": {
+    "1": 43,
+    "2": 21,
+    "3": 6,
+    "4": 1,
+    "5": 7,
+    "7": 2,
+    "10": 2,
+    "11": 16,
+    "13": 8,
+    "15": 4,
+    "17": 3,
+    "18": 1,
+    "19": 19,
+    "20": 9,
+    "23": 4,
+    "27": 20,
+    "32": 1,
+    "40": 1,
+    "72": 8
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    40,
+    48,
+    72,
+    80,
+    136,
+    144,
+    176,
+    255,
+    276
+   ],
+   "calls": [
+    "LZ4_decompress_safe_usingDict",
+    "LZ4_XXH32_update"
+   ]
+  },
+  "LZ4F_decodeHeader": {
+   "shape": "7cca25f1e01da5d3",
+   "size": 754,
+   "operations": {
+    "1": 139,
+    "2": 16,
+    "3": 27,
+    "4": 6,
+    "5": 12,
+    "7": 1,
+    "10": 1,
+    "11": 80,
+    "12": 14,
+    "13": 40,
+    "15": 11,
+    "17": 32,
+    "18": 1,
+    "19": 43,
+    "20": 25,
+    "21": 1,
+    "22": 1,
+    "23": 11,
+    "26": 1,
+    "27": 136,
+    "28": 35,
+    "30": 14,
+    "32": 32,
+    "37": 40,
+    "38": 1,
+    "40": 1,
+    "72": 33
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    15,
+    24,
+    31,
+    32,
+    36,
+    40,
+    44,
+    48,
+    56,
+    60,
+    64,
+    68,
+    72,
+    80,
+    112,
+    120,
+    255,
+    280
+   ],
+   "calls": [
+    "LZ4_XXH32"
+   ]
+  },
+  "LZ4F_decompress": {
+   "shape": "2ee51884e8919644",
+   "size": 2729,
+   "operations": {
+    "1": 524,
+    "2": 175,
+    "3": 119,
+    "4": 44,
+    "5": 91,
+    "6": 1,
+    "7": 30,
+    "8": 4,
+    "10": 1,
+    "11": 318,
+    "12": 1,
+    "13": 160,
+    "15": 71,
+    "17": 53,
+    "18": 1,
+    "19": 264,
+    "20": 112,
+    "21": 26,
+    "22": 26,
+    "23": 71,
+    "26": 13,
+    "27": 373,
+    "28": 5,
+    "29": 2,
+    "32": 18,
+    "37": 47,
+    "38": 1,
+    "40": 19,
+    "63": 1,
+    "72": 158
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    10,
+    16,
+    17,
+    18,
+    24,
+    32,
+    36,
+    40,
+    48,
+    56,
+    60,
+    63,
+    68,
+    72,
+    80,
+    88,
+    96,
+    104,
+    112,
+    120,
+    128,
+    136,
+    144,
+    152,
+    160,
+    168,
+    176,
+    224,
+    255,
+    272,
+    276,
+    280,
+    284
+   ],
+   "calls": [
+    "LZ4F_gatherInput",
+    "memcpy",
+    "memcpy",
+    "memcpy",
+    "LZ4F_gatherInput",
+    "LZ4F_decodeBlock",
+    "LZ4F_gatherInput",
+    "LZ4F_gatherInput",
+    "memcpy",
+    "LZ4F_updateDict",
+    "LZ4F_moveDictBeforeTmpOut",
+    "LZ4F_decodeHeader",
+    "LZ4F_decodeBlock",
+    "LZ4_XXH32_reset",
+    "LZ4F_decodeHeader",
+    "LZ4F_gatherInput",
+    "LZ4_XXH32_digest",
+    "LZ4_XXH32_digest",
+    "malloc",
+    "malloc",
+    "LZ4_XXH32_update",
+    "LZ4_XXH32_update",
+    "LZ4F_updateDict",
+    "free",
+    "free",
+    "LZ4_XXH32",
+    "LZ4_XXH32_reset",
+    "memcpy",
+    "LZ4F_moveDictBeforeTmpOut",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4F_decompress_usingDict": {
+   "shape": "ef618c305175d628",
+   "size": 29,
+   "operations": {
+    "1": 6,
+    "2": 3,
+    "3": 2,
+    "4": 1,
+    "5": 1,
+    "11": 2,
+    "13": 1,
+    "15": 1,
+    "19": 5,
+    "20": 1,
+    "23": 1,
+    "27": 2,
+    "37": 1,
+    "40": 1,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    8,
+    16,
+    68,
+    136,
+    144,
+    255
+   ],
+   "calls": [
+    "LZ4F_decompress"
+   ]
+  },
+  "LZ4F_doNotCompressBlock": {
+   "shape": "00d4ab88cd01d68f",
+   "size": 13,
+   "operations": {
+    "1": 2,
+    "2": 1,
+    "10": 1,
+    "11": 2,
+    "13": 1,
+    "17": 1,
+    "19": 1,
+    "26": 1,
+    "27": 2,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_emitPending": {
+   "shape": "58eaa659fdef5bc2",
+   "size": 531,
+   "operations": {
+    "1": 99,
+    "2": 45,
+    "3": 22,
+    "4": 7,
+    "5": 13,
+    "7": 3,
+    "10": 1,
+    "11": 58,
+    "13": 29,
+    "15": 12,
+    "17": 16,
+    "19": 55,
+    "20": 21,
+    "21": 8,
+    "22": 8,
+    "23": 12,
+    "26": 2,
+    "27": 65,
+    "28": 1,
+    "29": 1,
+    "32": 7,
+    "33": 1,
+    "35": 1,
+    "37": 8,
+    "40": 4,
+    "63": 3,
+    "72": 29
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    24,
+    32,
+    40,
+    56,
+    64,
+    72,
+    92,
+    104,
+    116,
+    124,
+    128,
+    136,
+    216,
+    224,
+    232,
+    240,
+    255
+   ],
+   "calls": [
+    "memcpy",
+    "memcpy",
+    "LZ4F_mt_abort"
+   ]
+  },
+  "LZ4F_flush": {
+   "shape": "0b84bc91a14796b7",
+   "size": 243,
+   "operations": {
+    "1": 45,
+    "2": 16,
+    "3": 6,
+    "4": 3,
+    "5": 11,
+    "7": 2,
+    "10": 3,
+    "11": 30,
+    "13": 15,
+    "15": 6,
+    "17": 5,
+    "19": 21,
+    "20": 10,
+    "21": 2,
+    "22": 2,
+    "23": 6,
+    "26": 1,
+    "27": 36,
+    "32": 1,
+    "37": 5,
+    "40": 2,
+    "72": 15
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    24,
+    92,
+    136,
+    140,
+    216,
+    224,
+    228,
+    240,
+    255
+   ],
+   "calls": [
+    "LZ4F_emitPending",
+    "LZ4F_flushPoint"
+   ]
+  },
+  "LZ4F_flushBlock": {
+   "shape": "222be8961231e101",
+   "size": 319,
+   "operations": {
+    "1": 54,
+    "2": 30,
+    "3": 12,
+    "4": 2,
+    "5": 9,
+    "7": 3,
+    "10": 3,
+    "11": 36,
+    "12": 1,
+    "13": 18,
+    "15": 8,
+    "17": 5,
+    "19": 36,
+    "20": 15,
+    "21": 7,
+    "22": 7,
+    "23": 8,
+    "27": 39,
+    "37": 6,
+    "40": 2,
+    "72": 18
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    32,
+    36,
+    60,
+    64,
+    92,
+    96,
+    104,
+    112,
+    120,
+    128,
+    136,
+    200,
+    212,
+    216,
+    224,
+    255
+   ],
+   "calls": [
+    "LZ4F_makeBlock",
+    "LZ4F_localSaveDict",
+    "LZ4F_mt_abort"
+   ]
+  },
+  "LZ4F_flushPoint": {
+   "shape": "eb65b1b5e090a5f8",
+   "size": 342,
+   "operations": {
+    "1": 75,
+    "2": 23,
+    "3": 17,
+    "4": 6,
+    "5": 12,
+    "7": 6,
+    "8": 2,
+    "10": 2,
+    "11": 36,
+    "13": 18,
+    "15": 5,
+    "17": 7,
+    "19": 35,
+    "20": 15,
+    "21": 2,
+    "22": 2,
+    "23": 5,
+    "26": 2,
+    "27": 45,
+    "32": 2,
+    "37": 5,
+    "40": 2,
+    "72": 18
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    16,
+    24,
+    60,
+    92,
+    104,
+    136,
+    140,
+    216,
+    224,
+    228,
+    232,
+    240,
+    248,
+    255,
+    256
+   ],
+   "calls": [
+    "LZ4F_flushBlock",
+    "LZ4F_flushBlock",
+    "LZ4F_mt_submit_internal",
+    "LZ4F_mt_abort",
+    "malloc",
+    "free"
+   ]
+  },
+  "LZ4F_freeCDict": {
+   "shape": "0fb8b165f0b747c4",
+   "size": 14,
+   "operations": {
+    "1": 2,
+    "2": 1,
+    "4": 1,
+    "5": 1,
+    "10": 1,
+    "11": 2,
+    "13": 1,
+    "19": 1,
+    "27": 3,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "LZ4F_freeCDict.part.0"
+   ]
+  },
+  "LZ4F_freeCompressionContext": {
+   "shape": "b66d8f3d95e2d489",
+   "size": 385,
+   "operations": {
+    "1": 93,
+    "2": 39,
+    "3": 14,
+    "4": 5,
+    "5": 17,
+    "7": 7,
+    "8": 6,
+    "10": 3,
+    "11": 40,
+    "13": 20,
+    "17": 3,
+    "19": 39,
+    "20": 14,
+    "26": 3,
+    "27": 57,
+    "37": 5,
+    "72": 20
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    120,
+    200,
+    216,
+    248,
+    255,
+    328,
+    336
+   ],
+   "calls": [
+    "LZ4F_mt_free.isra.0",
+    "free",
+    "free",
+    "free",
+    "free",
+    "free",
+    "free"
+   ]
+  },
+  "LZ4F_freeDecompressionContext": {
+   "shape": "85cdd73f53645c17",
+   "size": 220,
+   "operations": {
+    "1": 52,
+    "2": 20,
+    "3": 8,
+    "4": 2,
+    "5": 8,
+    "7": 3,
+    "8": 3,
+    "10": 2,
+    "11": 24,
+    "13": 12,
+    "15": 1,
+    "17": 2,
+    "19": 22,
+    "20": 9,
+    "21": 2,
+    "22": 2,
+    "23": 1,
+    "26": 1,
+    "27": 32,
+    "37": 2,
+    "72": 12
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    68,
+    96,
+    128,
+    255
+   ],
+   "calls": [
+    "free",
+    "free",
+    "free"
+   ]
+  },
+  "LZ4F_gatherInput": {
+   "shape": "684ed0170959157e",
+   "size": 207,
+   "operations": {
+    "1": 43,
+    "2": 10,
+    "3": 11,
+    "4": 2,
+    "5": 4,
+    "7": 1,
+    "10": 1,
+    "11": 26,
+    "13": 13,
+    "15": 6,
+    "17": 1,
+    "19": 16,
+    "20": 13,
+    "21": 5,
+    "22": 5,
+    "23": 6,
+    "26": 1,
+    "27": 27,
+    "37": 2,
+    "40": 1,
+    "72": 13
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    112,
+    255
+   ],
+   "calls": [
+    "memcpy"
+   ]
+  },
+  "LZ4F_getBlockSize": {
+   "shape": "c85978a3433277d3",
+   "size": 46,
+   "operations": {
+    "1": 7,
+    "2": 3,
+    "5": 2,
+    "10": 2,
+    "11": 6,
+    "13": 3,
+    "15": 2,
+    "17": 1,
+    "18": 1,
+    "19": 3,
+    "20": 2,
+    "23": 2,
+    "27": 7,
+    "32": 1,
+    "40": 1,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_getErrorCode": {
+   "shape": "a0b8c82320f7fec1",
+   "size": 41,
+   "operations": {
+    "1": 6,
+    "2": 1,
+    "5": 1,
+    "10": 1,
+    "11": 6,
+    "12": 1,
+    "13": 3,
+    "15": 1,
+    "17": 4,
+    "19": 1,
+    "20": 1,
+    "23": 2,
+    "24": 1,
+    "26": 1,
+    "27": 6,
+    "37": 1,
+    "40": 1,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_getErrorName": {
+   "shape": "0c1d62894b28dfde",
+   "size": 38,
+   "operations": {
+    "1": 4,
+    "2": 3,
+    "5": 1,
+    "10": 2,
+    "11": 4,
+    "12": 1,
+    "13": 2,
+    "15": 1,
+    "17": 1,
+    "18": 1,
+    "19": 4,
+    "20": 1,
+    "23": 2,
+    "24": 1,
+    "27": 4,
+    "32": 2,
+    "37": 1,
+    "40": 1,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_getFrameInfo": {
+   "shape": "8d16c1bf3d822063",
+   "size": 288,
+   "operations": {
+    "1": 70,
+    "2": 19,
+    "3": 23,
+    "4": 5,
+    "5": 8,
+    "7": 4,
+    "10": 1,
+    "11": 28,
+    "13": 14,
+    "15": 6,
+    "17": 5,
+    "19": 28,
+    "20": 13,
+    "21": 1,
+    "22": 1,
+    "23": 6,
+    "26": 5,
+    "27": 30,
+    "37": 4,
+    "40": 3,
+    "72": 14
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    16,
+    24,
+    32,
+    40,
+    48,
+    56,
+    68,
+    255
+   ],
+   "calls": [
+    "LZ4F_headerSize",
+    "LZ4F_decompress",
+    "LZ4F_decodeHeader",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4F_getMaxNbWorkers": {
+   "shape": "00d4ab88cd01d68f",
+   "size": 13,
+   "operations": {
+    "1": 2,
+    "2": 1,
+    "10": 1,
+    "11": 2,
+    "13": 1,
+    "17": 1,
+    "19": 1,
+    "26": 1,
+    "27": 2,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_getVersion": {
+   "shape": "7933d80629748abc",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8,
+    100
+   ],
+   "calls": []
+  },
+  "LZ4F_headerSize": {
+   "shape": "c235294b5f81dbf5",
+   "size": 136,
+   "operations": {
+    "1": 21,
+    "2": 5,
+    "5": 4,
+    "10": 3,
+    "11": 20,
+    "13": 10,
+    "15": 6,
+    "17": 9,
+    "19": 6,
+    "20": 6,
+    "23": 6,
+    "27": 25,
+    "32": 1,
+    "37": 1,
+    "38": 1,
+    "40": 2,
+    "72": 10
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    15,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_initStream": {
+   "shape": "dd2cc89fc75b2c8b",
+   "size": 152,
+   "operations": {
+    "1": 33,
+    "2": 11,
+    "3": 4,
+    "4": 3,
+    "5": 4,
+    "7": 2,
+    "10": 1,
+    "11": 19,
+    "13": 9,
+    "15": 2,
+    "17": 1,
+    "19": 15,
+    "20": 6,
+    "21": 4,
+    "22": 4,
+    "23": 2,
+    "27": 21,
+    "37": 1,
+    "39": 1,
+    "72": 9
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    40,
+    48,
+    255
+   ],
+   "calls": [
+    "LZ4_resetStream_fast",
+    "LZ4_attach_dictionary",
+    "LZ4_resetStreamHC_fast",
+    "LZ4_attach_HC_dictionary",
+    "LZ4_initStream"
+   ]
+  },
+  "LZ4F_isError": {
+   "shape": "b262c17f7ee8a92c",
+   "size": 26,
+   "operations": {
+    "1": 4,
+    "2": 1,
+    "10": 1,
+    "11": 4,
+    "13": 2,
+    "15": 1,
+    "17": 1,
+    "19": 1,
+    "20": 1,
+    "23": 1,
+    "26": 1,
+    "27": 4,
+    "37": 1,
+    "40": 1,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_localSaveDict": {
+   "shape": "86f411acbd01b841",
+   "size": 80,
+   "operations": {
+    "1": 12,
+    "2": 13,
+    "3": 5,
+    "5": 1,
+    "7": 2,
+    "10": 2,
+    "11": 6,
+    "12": 1,
+    "13": 3,
+    "15": 1,
+    "18": 2,
+    "19": 13,
+    "20": 4,
+    "21": 2,
+    "22": 2,
+    "23": 1,
+    "27": 6,
+    "40": 1,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    64,
+    120,
+    128,
+    200,
+    255
+   ],
+   "calls": [
+    "LZ4_saveDictHC",
+    "LZ4_saveDict"
+   ]
+  },
+  "LZ4F_makeBlock": {
+   "shape": "aa97686bfd0e38f8",
+   "size": 395,
+   "operations": {
+    "1": 98,
+    "2": 26,
+    "3": 16,
+    "4": 1,
+    "5": 10,
+    "7": 2,
+    "8": 2,
+    "10": 2,
+    "11": 40,
+    "13": 20,
+    "15": 12,
+    "17": 13,
+    "18": 1,
+    "19": 36,
+    "20": 24,
+    "21": 2,
+    "22": 2,
+    "23": 12,
+    "26": 1,
+    "27": 44,
+    "28": 1,
+    "32": 3,
+    "37": 5,
+    "40": 1,
+    "63": 1,
+    "72": 20
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    24,
+    96,
+    255
+   ],
+   "calls": [
+    "LZ4_XXH32",
+    "memcpy"
+   ]
+  },
+  "LZ4F_moveDictBeforeTmpOut": {
+   "shape": "01137ad2befcf11f",
+   "size": 184,
+   "operations": {
+    "1": 28,
+    "2": 16,
+    "3": 6,
+    "5": 2,
+    "7": 1,
+    "10": 1,
+    "11": 24,
+    "13": 12,
+    "15": 7,
+    "17": 1,
+    "19": 18,
+    "20": 11,
+    "21": 4,
+    "22": 4,
+    "23": 7,
+    "26": 1,
+    "27": 24,
+    "37": 3,
+    "40": 2,
+    "72": 12
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    128,
+    136,
+    144,
+    152,
+    160,
+    168,
+    255
+   ],
+   "calls": [
+    "memcpy"
+   ]
+  },
+  "LZ4F_mt_abort": {
+   "shape": "f0670bf842c7d21d",
+   "size": 214,
+   "operations": {
+    "1": 46,
+    "2": 16,
+    "3": 13,
+    "5": 5,
+    "10": 1,
+    "11": 14,
+    "13": 7,
+    "15": 1,
+    "17": 24,
+    "19": 35,
+    "20": 2,
+    "23": 1,
+    "26": 2,
+    "27": 18,
+    "28": 2,
+    "29": 2,
+    "32": 6,
+    "33": 2,
+    "35": 2,
+    "37": 1,
+    "63": 7,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    32,
+    64,
+    72,
+    104,
+    116,
+    124,
+    128,
+    136,
+    140,
+    160,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_mt_emitOldest": {
+   "shape": "07f9beb98423468c",
+   "size": 244,
+   "operations": {
+    "1": 42,
+    "2": 25,
+    "3": 9,
+    "5": 3,
+    "7": 1,
+    "10": 2,
+    "11": 24,
+    "13": 12,
+    "15": 6,
+    "17": 11,
+    "19": 33,
+    "20": 9,
+    "21": 4,
+    "22": 4,
+    "23": 6,
+    "26": 1,
+    "27": 25,
+    "28": 1,
+    "29": 1,
+    "32": 6,
+    "33": 1,
+    "35": 1,
+    "37": 1,
+    "40": 1,
+    "63": 3,
+    "72": 12
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    32,
+    40,
+    56,
+    64,
+    72,
+    104,
+    116,
+    124,
+    128,
+    136,
+    255
+   ],
+   "calls": [
+    "memcpy"
+   ]
+  },
+  "LZ4F_mt_submit_internal": {
+   "shape": "42cddfb02a08d01b",
+   "size": 308,
+   "operations": {
+    "1": 61,
+    "2": 26,
+    "3": 13,
+    "5": 3,
+    "7": 4,
+    "10": 3,
+    "11": 30,
+    "13": 15,
+    "15": 5,
+    "17": 11,
+    "19": 43,
+    "20": 13,
+    "21": 8,
+    "22": 8,
+    "23": 5,
+    "26": 1,
+    "27": 31,
+    "28": 1,
+    "29": 1,
+    "32": 3,
+    "33": 1,
+    "35": 1,
+    "37": 2,
+    "40": 2,
+    "63": 2,
+    "72": 15
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    16,
+    32,
+    64,
+    72,
+    124,
+    136,
+    140,
+    144,
+    152,
+    176,
+    255
+   ],
+   "calls": [
+    "LZ4F_mt_runJob.constprop.0",
+    "memcpy",
+    "memmove",
+    "memcpy"
+   ]
+  },
+  "LZ4F_read": {
+   "shape": "d5db81c62a1e2388",
+   "size": 620,
+   "operations": {
+    "1": 132,
+    "2": 43,
+    "3": 32,
+    "4": 7,
+    "5": 20,
+    "7": 10,
+    "10": 1,
+    "11": 70,
+    "13": 35,
+    "15": 11,
+    "17": 6,
+    "19": 60,
+    "20": 27,
+    "21": 7,
+    "22": 7,
+    "23": 11,
+    "26": 6,
+    "27": 81,
+    "28": 1,
+    "32": 1,
+    "37": 16,
+    "40": 1,
+    "72": 35
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    7,
+    8,
+    16,
+    24,
+    32,
+    40,
+    48,
+    52,
+    56,
+    60,
+    64,
+    72,
+    80,
+    88,
+    104,
+    255
+   ],
+   "calls": [
+    "LZ4F_isError",
+    "fread",
+    "LZ4F_decompress",
+    "LZ4F_isError",
+    "LZ4F_getFrameInfo",
+    "LZ4F_isError",
+    "addResumePoint",
+    "addResumePoint",
+    "ferror",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4F_readClose": {
+   "shape": "eb77fad031c87517",
+   "size": 48,
+   "operations": {
+    "1": 5,
+    "2": 2,
+    "3": 1,
+    "5": 1,
+    "7": 1,
+    "10": 2,
+    "11": 8,
+    "13": 4,
+    "15": 1,
+    "17": 1,
+    "19": 3,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 1,
+    "27": 9,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "freeReadFileResources.part.0"
+   ]
+  },
+  "LZ4F_readOpen": {
+   "shape": "a0da97183e2ba4f6",
+   "size": 39,
+   "operations": {
+    "1": 8,
+    "2": 1,
+    "3": 5,
+    "7": 1,
+    "10": 1,
+    "11": 4,
+    "13": 2,
+    "15": 1,
+    "19": 5,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "27": 4,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4F_readOpen_advanced"
+   ]
+  },
+  "LZ4F_readOpen_advanced": {
+   "shape": "ba93ec7717508f31",
+   "size": 562,
+   "operations": {
+    "1": 138,
+    "2": 28,
+    "3": 45,
+    "4": 9,
+    "5": 19,
+    "7": 16,
+    "8": 2,
+    "10": 1,
+    "11": 55,
+    "13": 27,
+    "15": 9,
+    "17": 8,
+    "19": 49,
+    "20": 34,
+    "21": 2,
+    "22": 2,
+    "23": 9,
+    "26": 4,
+    "27": 66,
+    "32": 2,
+    "37": 8,
+    "40": 2,
+    "72": 27
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    10,
+    16,
+    19,
+    20,
+    24,
+    28,
+    32,
+    40,
+    48,
+    72,
+    80,
+    88,
+    100,
+    128,
+    136,
+    144,
+    152,
+    160,
+    163,
+    168,
+    176,
+    184,
+    255
+   ],
+   "calls": [
+    "ftell",
+    "LZ4F_createDecompressionContext_advanced",
+    "fread",
+    "LZ4F_getFrameInfo",
+    "LZ4F_isError",
+    "LZ4F_getBlockSize",
+    "LZ4F_isError",
+    "LZ4F_isError",
+    "freeReadFileResources.part.0",
+    "LZ4F_isError",
+    "malloc",
+    "freeReadFileResources.part.0",
+    "memcpy",
+    "malloc",
+    "__stack_chk_fail",
+    "__assert_fail"
+   ]
+  },
+  "LZ4F_resetDecompressionContext": {
+   "shape": "3f3434837fd2caea",
+   "size": 18,
+   "operations": {
+    "1": 5,
+    "2": 1,
+    "3": 5,
+    "10": 1,
+    "19": 6
+   },
+   "constants": [
+    0,
+    3,
+    8,
+    68,
+    72,
+    136,
+    144,
+    272
+   ],
+   "calls": []
+  },
+  "LZ4F_resumeFrame": {
+   "shape": "e0cd16a707dc81b2",
+   "size": 287,
+   "operations": {
+    "1": 60,
+    "2": 15,
+    "3": 12,
+    "4": 2,
+    "5": 13,
+    "10": 2,
+    "11": 34,
+    "13": 17,
+    "15": 9,
+    "17": 6,
+    "18": 1,
+    "19": 24,
+    "20": 9,
+    "23": 9,
+    "26": 1,
+    "27": 41,
+    "32": 1,
+    "37": 9,
+    "40": 5,
+    "72": 17
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    12,
+    16,
+    24,
+    28,
+    32,
+    40,
+    48,
+    56,
+    68,
+    72,
+    80,
+    136,
+    144,
+    255,
+    272,
+    276
+   ],
+   "calls": []
+  },
+  "LZ4F_seek": {
+   "shape": "478164c6fd728f18",
+   "size": 575,
+   "operations": {
+    "1": 110,
+    "2": 25,
+    "3": 10,
+    "4": 7,
+    "5": 24,
+    "7": 5,
+    "8": 1,
+    "10": 3,
+    "11": 72,
+    "12": 3,
+    "13": 39,
+    "15": 13,
+    "17": 4,
+    "19": 33,
+    "20": 24,
+    "21": 3,
+    "22": 3,
+    "23": 13,
+    "26": 5,
+    "27": 95,
+    "28": 10,
+    "29": 4,
+    "30": 1,
+    "32": 10,
+    "37": 23,
+    "40": 1,
+    "72": 34
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    6,
+    8,
+    56,
+    63,
+    88,
+    96,
+    104,
+    120,
+    128,
+    152,
+    255
+   ],
+   "calls": [
+    "LZ4F_read",
+    "LZ4F_isError",
+    "restartFrom",
+    "LZ4F_isError",
+    "malloc"
+   ]
+  },
+  "LZ4F_st_update": {
+   "shape": "bc47a648e536c210",
+   "size": 1380,
+   "operations": {
+    "1": 245,
+    "2": 161,
+    "3": 68,
+    "4": 14,
+    "5": 40,
+    "7": 17,
+    "10": 1,
+    "11": 143,
+    "12": 1,
+    "13": 71,
+    "15": 34,
+    "17": 29,
+    "19": 138,
+    "20": 67,
+    "21": 18,
+    "22": 18,
+    "23": 34,
+    "26": 2,
+    "27": 159,
+    "28": 1,
+    "29": 1,
+    "32": 6,
+    "33": 1,
+    "35": 1,
+    "37": 28,
+    "39": 1,
+    "40": 8,
+    "63": 2,
+    "72": 71
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    32,
+    36,
+    40,
+    48,
+    56,
+    60,
+    64,
+    68,
+    72,
+    92,
+    96,
+    104,
+    112,
+    120,
+    128,
+    136,
+    144,
+    152,
+    200,
+    212,
+    216,
+    224,
+    228,
+    232,
+    240,
+    255
+   ],
+   "calls": [
+    "memcpy",
+    "LZ4F_makeBlock",
+    "memcpy",
+    "LZ4F_flushBlock",
+    "LZ4_initStream",
+    "memcpy",
+    "LZ4F_compressBlocks_internal",
+    "memcpy",
+    "memcpy",
+    "LZ4F_makeBlock",
+    "LZ4_XXH32_update",
+    "LZ4F_localSaveDict",
+    "LZ4F_mt_abort",
+    "LZ4F_localSaveDict",
+    "LZ4_resetStreamHC_fast",
+    "LZ4_favorDecompressionSpeed",
+    "LZ4F_localSaveDict"
+   ]
+  },
+  "LZ4F_startStream": {
+   "shape": "73c0a43836a0f7ef",
+   "size": 169,
+   "operations": {
+    "1": 60,
+    "2": 19,
+    "3": 7,
+    "4": 3,
+    "5": 4,
+    "7": 2,
+    "10": 1,
+    "11": 11,
+    "13": 5,
+    "15": 1,
+    "17": 7,
+    "19": 19,
+    "20": 8,
+    "23": 1,
+    "26": 1,
+    "27": 13,
+    "37": 1,
+    "39": 1,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    32,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4_loadDict",
+    "LZ4_favorDecompressionSpeed",
+    "LZ4_loadDictHC",
+    "LZ4F_initStream"
+   ]
+  },
+  "LZ4F_tell": {
+   "shape": "cab44be448b956e1",
+   "size": 26,
+   "operations": {
+    "1": 5,
+    "2": 2,
+    "5": 1,
+    "10": 1,
+    "11": 4,
+    "13": 2,
+    "17": 1,
+    "19": 2,
+    "26": 1,
+    "27": 5,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    56,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4F_uncompressedUpdate": {
+   "shape": "5831be77b67e996c",
+   "size": 152,
+   "operations": {
+    "1": 28,
+    "2": 13,
+    "3": 11,
+    "4": 2,
+    "5": 3,
+    "7": 3,
+    "10": 1,
+    "11": 16,
+    "13": 8,
+    "15": 4,
+    "17": 3,
+    "19": 16,
+    "20": 9,
+    "21": 1,
+    "22": 1,
+    "23": 4,
+    "26": 1,
+    "27": 18,
+    "37": 2,
+    "72": 8
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    12,
+    16,
+    24,
+    40,
+    224,
+    255
+   ],
+   "calls": [
+    "LZ4F_st_update",
+    "LZ4F_mt_update.isra.0",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4F_updateDict": {
+   "shape": "3180d1abc3dcc9ff",
+   "size": 421,
+   "operations": {
+    "1": 79,
+    "2": 32,
+    "3": 16,
+    "4": 3,
+    "5": 8,
+    "7": 4,
+    "10": 3,
+    "11": 50,
+    "13": 25,
+    "15": 11,
+    "19": 50,
+    "20": 19,
+    "21": 12,
+    "22": 12,
+    "23": 11,
+    "27": 52,
+    "32": 3,
+    "37": 4,
+    "40": 2,
+    "72": 25
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    88,
+    128,
+    136,
+    144,
+    255
+   ],
+   "calls": [
+    "LZ4F_moveDictBeforeTmpOut",
+    "memcpy",
+    "memcpy",
+    "memcpy",
+    "memcpy"
+   ]
+  },
+  "LZ4F_write": {
+   "shape": "50bafbc75901d505",
+   "size": 230,
+   "operations": {
+    "1": 58,
+    "2": 13,
+    "3": 11,
+    "4": 5,
+    "5": 8,
+    "7": 3,
+    "10": 1,
+    "11": 26,
+    "13": 13,
+    "15": 4,
+    "17": 2,
+    "19": 16,
+    "20": 13,
+    "21": 2,
+    "22": 2,
+    "23": 4,
+    "26": 2,
+    "27": 31,
+    "37": 2,
+    "40": 1,
+    "72": 13
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    32,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4F_compressUpdate",
+    "LZ4F_isError",
+    "fwrite"
+   ]
+  },
+  "LZ4F_writeClose": {
+   "shape": "aeae028bc701f6b1",
+   "size": 149,
+   "operations": {
+    "1": 43,
+    "2": 15,
+    "3": 7,
+    "4": 2,
+    "5": 5,
+    "7": 4,
+    "10": 2,
+    "11": 12,
+    "13": 6,
+    "15": 2,
+    "17": 1,
+    "19": 14,
+    "20": 9,
+    "23": 2,
+    "26": 1,
+    "27": 15,
+    "37": 3,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    32,
+    40,
+    255
+   ],
+   "calls": [
+    "fwrite",
+    "LZ4F_compressEnd",
+    "LZ4F_isError",
+    "freeWriteFileResources.part.0"
+   ]
+  },
+  "LZ4F_writeOpen": {
+   "shape": "a0da97183e2ba4f6",
+   "size": 39,
+   "operations": {
+    "1": 8,
+    "2": 1,
+    "3": 5,
+    "7": 1,
+    "10": 1,
+    "11": 4,
+    "13": 2,
+    "15": 1,
+    "19": 5,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "27": 4,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4F_writeOpen_advanced"
+   ]
+  },
+  "LZ4F_writeOpen_advanced": {
+   "shape": "4d03a0de04b98c35",
+   "size": 491,
+   "operations": {
+    "1": 137,
+    "2": 28,
+    "3": 47,
+    "4": 6,
+    "5": 14,
+    "7": 14,
+    "8": 2,
+    "10": 1,
+    "11": 43,
+    "13": 21,
+    "15": 4,
+    "17": 6,
+    "19": 49,
+    "20": 28,
+    "21": 2,
+    "22": 2,
+    "23": 4,
+    "26": 4,
+    "27": 53,
+    "32": 1,
+    "37": 4,
+    "72": 21
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    10,
+    16,
+    19,
+    24,
+    32,
+    40,
+    48,
+    56,
+    64,
+    72,
+    80,
+    100,
+    112,
+    120,
+    128,
+    136,
+    144,
+    152,
+    160,
+    168,
+    255
+   ],
+   "calls": [
+    "LZ4F_getBlockSize",
+    "LZ4F_isError",
+    "LZ4F_compressBound",
+    "LZ4F_createCompressionContext_advanced",
+    "LZ4F_compressBegin",
+    "LZ4F_isError",
+    "LZ4F_isError",
+    "fwrite",
+    "calloc",
+    "LZ4F_compressBound",
+    "malloc",
+    "freeWriteFileResources.part.0",
+    "freeWriteFileResources.part.0",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4HC_compress_generic": {
+   "shape": "043798dc56377e0a",
+   "size": 539,
+   "operations": {
+    "1": 112,
+    "2": 32,
+    "3": 21,
+    "4": 3,
+    "5": 13,
+    "7": 4,
+    "10": 1,
+    "11": 52,
+    "12": 9,
+    "13": 27,
+    "15": 10,
+    "17": 19,
+    "18": 5,
+    "19": 42,
+    "20": 25,
+    "21": 2,
+    "22": 2,
+    "23": 10,
+    "26": 3,
+    "27": 68,
+    "28": 10,
+    "29": 4,
+    "32": 15,
+    "37": 18,
+    "39": 2,
+    "40": 7,
+    "72": 23
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    12,
+    16,
+    24,
+    28,
+    32,
+    40,
+    63,
+    88,
+    180,
+    255
+   ],
+   "calls": [
+    "LZ4HC_compress_generic_internal",
+    "memcpy",
+    "LZ4HC_setExternalDict",
+    "LZ4HC_compress_generic_internal"
+   ]
+  },
+  "LZ4HC_compress_generic_internal": {
+   "shape": "f7cab19b5a4e1e62",
+   "size": 23483,
+   "operations": {
+    "1": 3068,
+    "2": 977,
+    "3": 421,
+    "4": 223,
+    "5": 649,
+    "7": 20,
+    "8": 1,
+    "10": 1,
+    "11": 3064,
+    "12": 280,
+    "13": 1473,
+    "15": 832,
+    "17": 1056,
+    "18": 85,
+    "19": 1704,
+    "20": 959,
+    "21": 317,
+    "22": 317,
+    "23": 848,
+    "24": 16,
+    "26": 77,
+    "27": 3526,
+    "28": 433,
+    "29": 20,
+    "30": 197,
+    "31": 2,
+    "32": 539,
+    "37": 788,
+    "39": 19,
+    "40": 109,
+    "63": 84,
+    "72": 1378
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    12,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    24,
+    31,
+    32,
+    40,
+    48,
+    50,
+    56,
+    63,
+    64,
+    72,
+    80,
+    88,
+    96,
+    104,
+    112,
+    120,
+    128,
+    132,
+    136,
+    144,
+    152,
+    160,
+    168,
+    176,
+    180,
+    184,
+    192,
+    200,
+    205,
+    206,
+    207,
+    208,
+    216,
+    224,
+    232,
+    240,
+    248,
+    254,
+    255,
+    256,
+    264,
+    272,
+    280,
+    288,
+    296,
+    304,
+    312,
+    320,
+    328,
+    336,
+    344,
+    352,
+    360,
+    368,
+    376,
+    380,
+    384,
+    387,
+    392,
+    400,
+    408,
+    416,
+    424,
+    440,
+    496,
+    504,
+    509,
+    510,
+    520
+   ],
+   "calls": [
+    "LZ4HC_countPattern",
+    "LZ4HC_compress_optimal",
+    "LZ4HC_dropPositions",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_encodeLastSequence_fillOutput",
+    "LZ4HC_encodeLastLiterals",
+    "LZ4HC_encodeLastSequence_fillOutput",
+    "LZ4HC_encodeLastLiterals",
+    "LZ4HC_dropPositions",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4HC_compress_optimal": {
+   "shape": "d540d25fca06aa6f",
+   "size": 25799,
+   "operations": {
+    "1": 3342,
+    "2": 1048,
+    "3": 339,
+    "4": 204,
+    "5": 657,
+    "7": 23,
+    "10": 1,
+    "11": 3369,
+    "12": 292,
+    "13": 1621,
+    "15": 808,
+    "17": 1430,
+    "18": 97,
+    "19": 1874,
+    "20": 952,
+    "21": 366,
+    "22": 366,
+    "23": 814,
+    "24": 6,
+    "25": 2,
+    "26": 130,
+    "27": 3860,
+    "28": 521,
+    "29": 74,
+    "30": 168,
+    "31": 40,
+    "32": 755,
+    "37": 893,
+    "39": 47,
+    "40": 112,
+    "63": 119,
+    "72": 1469
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    24,
+    28,
+    31,
+    32,
+    39,
+    40,
+    48,
+    56,
+    63,
+    64,
+    72,
+    80,
+    88,
+    96,
+    104,
+    112,
+    120,
+    132,
+    136,
+    144,
+    152,
+    160,
+    168,
+    176,
+    184,
+    192,
+    200,
+    208,
+    216,
+    224,
+    232,
+    240,
+    251,
+    252,
+    254,
+    255,
+    256,
+    264,
+    269,
+    270,
+    272,
+    280,
+    288,
+    296,
+    304,
+    312,
+    316,
+    332,
+    335,
+    336,
+    344,
+    352,
+    360,
+    376,
+    432,
+    440,
+    448,
+    456,
+    464,
+    509,
+    510,
+    4095
+   ],
+   "calls": [
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "malloc",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "free",
+    "LZ4HC_encodeLastLiterals",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_encodeLastSequence_fillOutput",
+    "LZ4HC_encodeLastSequence_fillOutput",
+    "LZ4HC_encodeLastLiterals",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "LZ4HC_countPattern",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4HC_countPattern": {
+   "shape": "194d4f65787fcf51",
+   "size": 284,
+   "operations": {
+    "1": 30,
+    "2": 4,
+    "4": 2,
+    "5": 8,
+    "10": 2,
+    "11": 40,
+    "12": 6,
+    "13": 20,
+    "15": 8,
+    "17": 5,
+    "19": 8,
+    "20": 11,
+    "21": 4,
+    "22": 4,
+    "23": 8,
+    "26": 2,
+    "27": 56,
+    "28": 15,
+    "29": 2,
+    "30": 5,
+    "32": 12,
+    "37": 16,
+    "72": 16
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    31,
+    32,
+    63,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4HC_dropPositions": {
+   "shape": "79e88041a41bfc57",
+   "size": 473,
+   "operations": {
+    "1": 50,
+    "2": 15,
+    "3": 3,
+    "5": 9,
+    "10": 3,
+    "11": 65,
+    "12": 8,
+    "13": 28,
+    "15": 10,
+    "17": 30,
+    "18": 6,
+    "19": 29,
+    "20": 21,
+    "21": 7,
+    "22": 7,
+    "23": 10,
+    "27": 68,
+    "28": 15,
+    "30": 6,
+    "32": 38,
+    "37": 20,
+    "39": 1,
+    "63": 3,
+    "72": 21
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    16,
+    17,
+    18,
+    31,
+    50,
+    63,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4HC_encodeLastLiterals": {
+   "shape": "03ddcbc08fa20b13",
+   "size": 419,
+   "operations": {
+    "1": 64,
+    "2": 20,
+    "3": 13,
+    "4": 3,
+    "5": 7,
+    "7": 1,
+    "10": 1,
+    "11": 50,
+    "12": 6,
+    "13": 26,
+    "15": 11,
+    "17": 5,
+    "19": 19,
+    "20": 17,
+    "21": 6,
+    "22": 6,
+    "23": 11,
+    "26": 2,
+    "27": 68,
+    "28": 15,
+    "29": 2,
+    "30": 4,
+    "32": 15,
+    "37": 20,
+    "40": 3,
+    "63": 2,
+    "72": 22
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    14,
+    31,
+    63,
+    240,
+    254,
+    255
+   ],
+   "calls": [
+    "memcpy"
+   ]
+  },
+  "LZ4HC_encodeLastSequence_fillOutput": {
+   "shape": "e3cfcec9519c9fbf",
+   "size": 570,
+   "operations": {
+    "1": 83,
+    "2": 39,
+    "3": 24,
+    "4": 2,
+    "5": 11,
+    "10": 1,
+    "11": 66,
+    "12": 6,
+    "13": 35,
+    "15": 19,
+    "17": 4,
+    "18": 2,
+    "19": 35,
+    "20": 24,
+    "21": 8,
+    "22": 8,
+    "23": 19,
+    "26": 2,
+    "27": 82,
+    "28": 15,
+    "29": 4,
+    "30": 2,
+    "32": 20,
+    "37": 19,
+    "40": 8,
+    "63": 2,
+    "72": 30
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    11,
+    14,
+    15,
+    18,
+    31,
+    63,
+    240,
+    254,
+    255,
+    509,
+    510
+   ],
+   "calls": []
+  },
+  "LZ4HC_init_internal": {
+   "shape": "80b8bb89d60b3a5d",
+   "size": 193,
+   "operations": {
+    "1": 26,
+    "2": 9,
+    "3": 9,
+    "4": 1,
+    "5": 1,
+    "7": 2,
+    "10": 1,
+    "11": 30,
+    "13": 7,
+    "15": 3,
+    "17": 22,
+    "19": 27,
+    "20": 6,
+    "21": 3,
+    "22": 3,
+    "23": 3,
+    "26": 1,
+    "27": 14,
+    "32": 16,
+    "37": 1,
+    "40": 1,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    8,
+    24,
+    32,
+    255
+   ],
+   "calls": [
+    "memset",
+    "memset"
+   ]
+  },
+  "LZ4HC_setExternalDict": {
+   "shape": "3d23ec3392735653",
+   "size": 392,
+   "operations": {
+    "1": 65,
+    "2": 15,
+    "3": 12,
+    "4": 1,
+    "5": 9,
+    "10": 1,
+    "11": 43,
+    "12": 4,
+    "13": 21,
+    "15": 12,
+    "17": 25,
+    "18": 4,
+    "19": 31,
+    "20": 16,
+    "21": 4,
+    "22": 4,
+    "23": 12,
+    "26": 1,
+    "27": 50,
+    "28": 5,
+    "30": 2,
+    "32": 13,
+    "37": 14,
+    "39": 1,
+    "40": 2,
+    "63": 5,
+    "72": 20
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    12,
+    17,
+    31,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4MID_searchExtDict": {
+   "shape": "d32dfe931f50c070",
+   "size": 1251,
+   "operations": {
+    "1": 153,
+    "2": 33,
+    "3": 8,
+    "4": 11,
+    "5": 35,
+    "10": 1,
+    "11": 181,
+    "12": 20,
+    "13": 86,
+    "15": 42,
+    "17": 40,
+    "18": 6,
+    "19": 52,
+    "20": 54,
+    "21": 22,
+    "22": 22,
+    "23": 42,
+    "26": 10,
+    "27": 212,
+    "28": 30,
+    "30": 16,
+    "32": 31,
+    "37": 55,
+    "39": 1,
+    "40": 4,
+    "63": 4,
+    "72": 80
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    18,
+    31,
+    50,
+    63,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4MID_searchHCDict": {
+   "shape": "d328966604e1b6a9",
+   "size": 842,
+   "operations": {
+    "1": 114,
+    "2": 36,
+    "3": 18,
+    "4": 9,
+    "5": 21,
+    "10": 1,
+    "11": 107,
+    "12": 9,
+    "13": 51,
+    "15": 28,
+    "17": 40,
+    "18": 3,
+    "19": 65,
+    "20": 37,
+    "21": 14,
+    "22": 14,
+    "23": 28,
+    "26": 3,
+    "27": 122,
+    "28": 15,
+    "30": 8,
+    "32": 19,
+    "37": 26,
+    "40": 3,
+    "63": 3,
+    "72": 48
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    12,
+    17,
+    31,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_XXH32": {
+   "shape": "45fc52fae2856ee9",
+   "size": 443,
+   "operations": {
+    "1": 56,
+    "2": 4,
+    "4": 1,
+    "5": 3,
+    "11": 44,
+    "12": 14,
+    "13": 25,
+    "15": 3,
+    "17": 31,
+    "18": 24,
+    "19": 23,
+    "20": 10,
+    "21": 10,
+    "22": 10,
+    "23": 3,
+    "26": 8,
+    "27": 45,
+    "28": 22,
+    "29": 9,
+    "30": 7,
+    "32": 39,
+    "37": 15,
+    "40": 1,
+    "63": 21,
+    "72": 15
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    7,
+    12,
+    13,
+    14,
+    15,
+    16,
+    31,
+    32,
+    255
+   ],
+   "calls": [
+    "XXH32_finalize.constprop.0"
+   ]
+  },
+  "LZ4_XXH32_canonicalFromHash": {
+   "shape": "494e7fd15e0446be",
+   "size": 17,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "10": 1,
+    "17": 1,
+    "19": 1,
+    "27": 4,
+    "28": 3,
+    "29": 2,
+    "30": 2
+   },
+   "constants": [
+    3,
+    8,
+    24,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_XXH32_copyState": {
+   "shape": "43612edd286893d2",
+   "size": 37,
+   "operations": {
+    "1": 12,
+    "2": 7,
+    "3": 6,
+    "10": 1,
+    "19": 11
+   },
+   "constants": [
+    3,
+    8,
+    16,
+    24,
+    32,
+    40
+   ],
+   "calls": []
+  },
+  "LZ4_XXH32_digest": {
+   "shape": "a2f921a6053f3ed8",
+   "size": 173,
+   "operations": {
+    "1": 24,
+    "2": 9,
+    "4": 1,
+    "5": 1,
+    "11": 18,
+    "12": 2,
+    "13": 12,
+    "17": 17,
+    "19": 12,
+    "20": 3,
+    "21": 4,
+    "22": 4,
+    "26": 5,
+    "27": 18,
+    "28": 10,
+    "29": 5,
+    "30": 3,
+    "32": 12,
+    "37": 6,
+    "63": 1,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    7,
+    8,
+    12,
+    14,
+    16,
+    20,
+    24,
+    31,
+    32,
+    40,
+    255
+   ],
+   "calls": [
+    "XXH32_finalize.constprop.0"
+   ]
+  },
+  "LZ4_XXH32_freeState": {
+   "shape": "664ddb3b6927cae3",
+   "size": 34,
+   "operations": {
+    "1": 2,
+    "2": 1,
+    "3": 1,
+    "7": 1,
+    "10": 1,
+    "11": 6,
+    "13": 3,
+    "15": 1,
+    "17": 1,
+    "19": 2,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 1,
+    "27": 6,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "free"
+   ]
+  },
+  "LZ4_XXH32_hashFromCanonical": {
+   "shape": "ae64c63f0f3f1b92",
+   "size": 18,
+   "operations": {
+    "1": 1,
+    "2": 2,
+    "10": 1,
+    "17": 2,
+    "19": 1,
+    "27": 4,
+    "28": 3,
+    "29": 2,
+    "30": 2
+   },
+   "constants": [
+    3,
+    8,
+    24,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_XXH32_reset": {
+   "shape": "3a1052e933f6df7e",
+   "size": 186,
+   "operations": {
+    "1": 29,
+    "2": 10,
+    "3": 10,
+    "4": 1,
+    "5": 2,
+    "7": 1,
+    "10": 1,
+    "11": 27,
+    "13": 5,
+    "15": 2,
+    "17": 21,
+    "19": 33,
+    "20": 5,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 2,
+    "27": 10,
+    "32": 17,
+    "37": 1,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    6,
+    8,
+    16,
+    24,
+    32,
+    40,
+    56,
+    72,
+    255
+   ],
+   "calls": [
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_XXH32_update": {
+   "shape": "faa5249951ca7d19",
+   "size": 843,
+   "operations": {
+    "1": 105,
+    "2": 26,
+    "3": 13,
+    "4": 1,
+    "5": 7,
+    "7": 3,
+    "10": 3,
+    "11": 114,
+    "13": 25,
+    "15": 12,
+    "17": 94,
+    "19": 120,
+    "20": 50,
+    "21": 6,
+    "22": 6,
+    "23": 12,
+    "26": 2,
+    "27": 53,
+    "28": 4,
+    "29": 64,
+    "30": 12,
+    "32": 78,
+    "37": 5,
+    "40": 3,
+    "72": 25
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    13,
+    15,
+    16,
+    19,
+    24,
+    32,
+    40,
+    255
+   ],
+   "calls": [
+    "memcpy",
+    "memcpy",
+    "memcpy"
+   ]
+  },
+  "LZ4_XXH64": {
+   "shape": "45f2cc583279ee9b",
+   "size": 739,
+   "operations": {
+    "1": 127,
+    "2": 10,
+    "3": 6,
+    "4": 1,
+    "5": 3,
+    "11": 70,
+    "12": 31,
+    "13": 37,
+    "15": 3,
+    "17": 1,
+    "18": 60,
+    "19": 33,
+    "20": 20,
+    "21": 16,
+    "22": 16,
+    "23": 3,
+    "26": 16,
+    "27": 71,
+    "28": 34,
+    "29": 12,
+    "30": 11,
+    "32": 89,
+    "37": 24,
+    "40": 1,
+    "63": 20,
+    "72": 24
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    12,
+    18,
+    31,
+    32,
+    63,
+    64,
+    255
+   ],
+   "calls": [
+    "XXH64_finalize.constprop.0"
+   ]
+  },
+  "LZ4_XXH64_canonicalFromHash": {
+   "shape": "4ac71084e8b26480",
+   "size": 28,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "10": 1,
+    "19": 1,
+    "27": 8,
+    "28": 7,
+    "29": 4,
+    "30": 4
+   },
+   "constants": [
+    3,
+    8,
+    24,
+    40,
+    56,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_XXH64_copyState": {
+   "shape": "a9949e7b037911df",
+   "size": 67,
+   "operations": {
+    "1": 22,
+    "2": 12,
+    "3": 11,
+    "10": 1,
+    "19": 21
+   },
+   "constants": [
+    3,
+    8,
+    16,
+    24,
+    32,
+    40,
+    48,
+    56,
+    64,
+    72,
+    80
+   ],
+   "calls": []
+  },
+  "LZ4_XXH64_digest": {
+   "shape": "8e1291a7bbad24ac",
+   "size": 438,
+   "operations": {
+    "1": 71,
+    "2": 6,
+    "3": 1,
+    "4": 1,
+    "5": 1,
+    "11": 44,
+    "12": 19,
+    "13": 24,
+    "15": 1,
+    "17": 2,
+    "18": 36,
+    "19": 15,
+    "20": 9,
+    "21": 9,
+    "22": 9,
+    "23": 1,
+    "26": 13,
+    "27": 44,
+    "28": 22,
+    "29": 8,
+    "30": 7,
+    "32": 53,
+    "37": 14,
+    "40": 1,
+    "63": 12,
+    "72": 15
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    12,
+    16,
+    18,
+    24,
+    31,
+    32,
+    40,
+    63,
+    64,
+    255
+   ],
+   "calls": [
+    "XXH64_finalize.constprop.0"
+   ]
+  },
+  "LZ4_XXH64_freeState": {
+   "shape": "664ddb3b6927cae3",
+   "size": 34,
+   "operations": {
+    "1": 2,
+    "2": 1,
+    "3": 1,
+    "7": 1,
+    "10": 1,
+    "11": 6,
+    "13": 3,
+    "15": 1,
+    "17": 1,
+    "19": 2,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 1,
+    "27": 6,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "free"
+   ]
+  },
+  "LZ4_XXH64_hashFromCanonical": {
+   "shape": "80a52ac474701858",
+   "size": 28,
+   "operations": {
+    "1": 1,
+    "2": 2,
+    "10": 1,
+    "19": 1,
+    "27": 8,
+    "28": 7,
+    "29": 4,
+    "30": 4
+   },
+   "constants": [
+    3,
+    8,
+    24,
+    40,
+    56,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_XXH64_reset": {
+   "shape": "91eb18017bd54260",
+   "size": 176,
+   "operations": {
+    "1": 37,
+    "2": 13,
+    "3": 15,
+    "4": 1,
+    "5": 2,
+    "7": 1,
+    "10": 1,
+    "11": 17,
+    "13": 8,
+    "15": 2,
+    "17": 7,
+    "19": 28,
+    "20": 5,
+    "21": 4,
+    "22": 4,
+    "23": 2,
+    "26": 2,
+    "27": 16,
+    "32": 1,
+    "37": 1,
+    "63": 1,
+    "72": 8
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    11,
+    16,
+    24,
+    32,
+    40,
+    48,
+    56,
+    64,
+    72,
+    88,
+    104,
+    255
+   ],
+   "calls": [
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_XXH64_update": {
+   "shape": "34d691f84d7625b7",
+   "size": 806,
+   "operations": {
+    "1": 133,
+    "2": 52,
+    "3": 19,
+    "4": 1,
+    "5": 7,
+    "7": 3,
+    "10": 3,
+    "11": 74,
+    "12": 24,
+    "13": 37,
+    "15": 10,
+    "17": 6,
+    "18": 48,
+    "19": 65,
+    "20": 25,
+    "21": 14,
+    "22": 14,
+    "23": 10,
+    "26": 10,
+    "27": 77,
+    "28": 24,
+    "29": 8,
+    "30": 8,
+    "32": 69,
+    "37": 19,
+    "40": 1,
+    "63": 16,
+    "72": 29
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    31,
+    32,
+    40,
+    48,
+    56,
+    63,
+    64,
+    72,
+    255
+   ],
+   "calls": [
+    "memcpy",
+    "memcpy",
+    "memcpy"
+   ]
+  },
+  "LZ4_XXH_versionNumber": {
+   "shape": "2201479061846636",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8,
+    605
+   ],
+   "calls": []
+  },
+  "LZ4_attach_HC_dictionary": {
+   "shape": "f60dcfdfd90230fc",
+   "size": 6,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "10": 1,
+    "19": 2
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "LZ4_attach_dictionary": {
+   "shape": "47c7780c08f74325",
+   "size": 60,
+   "operations": {
+    "1": 13,
+    "2": 3,
+    "3": 2,
+    "5": 3,
+    "10": 1,
+    "11": 8,
+    "13": 4,
+    "17": 3,
+    "19": 5,
+    "26": 1,
+    "27": 11,
+    "37": 2,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_compress": {
+   "shape": "f2bcf98c02219fcf",
+   "size": 185,
+   "operations": {
+    "1": 21,
+    "4": 1,
+    "5": 1,
+    "11": 20,
+    "12": 7,
+    "13": 8,
+    "15": 2,
+    "17": 7,
+    "18": 5,
+    "19": 3,
+    "20": 5,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 1,
+    "27": 38,
+    "28": 15,
+    "30": 2,
+    "31": 4,
+    "32": 15,
+    "37": 16,
+    "40": 1,
+    "63": 2,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    7,
+    8,
+    16,
+    31,
+    32,
+    63,
+    255
+   ],
+   "calls": [
+    "LZ4_compress_fast"
+   ]
+  },
+  "LZ4_compressBound": {
+   "shape": "e99d3da55f291a56",
+   "size": 186,
+   "operations": {
+    "1": 20,
+    "2": 1,
+    "5": 1,
+    "10": 1,
+    "11": 20,
+    "12": 7,
+    "13": 8,
+    "15": 2,
+    "17": 7,
+    "18": 5,
+    "19": 4,
+    "20": 5,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 1,
+    "27": 38,
+    "28": 15,
+    "30": 2,
+    "31": 4,
+    "32": 15,
+    "37": 16,
+    "40": 1,
+    "63": 2,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    16,
+    31,
+    32,
+    63,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_compressHC": {
+   "shape": "3970ccac4c95b0ad",
+   "size": 47,
+   "operations": {
+    "1": 19,
+    "2": 3,
+    "3": 4,
+    "4": 1,
+    "7": 1,
+    "11": 2,
+    "13": 1,
+    "17": 5,
+    "19": 3,
+    "20": 4,
+    "26": 1,
+    "27": 2,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "LZ4_compress_HC"
+   ]
+  },
+  "LZ4_compressHC2": {
+   "shape": "82b706bad4c86962",
+   "size": 66,
+   "operations": {
+    "1": 22,
+    "2": 4,
+    "3": 5,
+    "4": 1,
+    "7": 1,
+    "11": 4,
+    "13": 2,
+    "15": 1,
+    "17": 6,
+    "19": 5,
+    "20": 6,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "27": 4,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "LZ4_compress_HC"
+   ]
+  },
+  "LZ4_compressHC2_continue": {
+   "shape": "f81ced65d67451e4",
+   "size": 174,
+   "operations": {
+    "1": 45,
+    "2": 11,
+    "3": 12,
+    "5": 4,
+    "7": 4,
+    "10": 1,
+    "11": 14,
+    "12": 3,
+    "13": 7,
+    "15": 4,
+    "17": 8,
+    "19": 14,
+    "20": 13,
+    "21": 1,
+    "22": 1,
+    "23": 4,
+    "26": 1,
+    "27": 15,
+    "37": 3,
+    "40": 2,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    9,
+    12,
+    16,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "LZ4_compressBound",
+    "LZ4_compressHC_continue_generic",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compressHC2_limitedOutput": {
+   "shape": "e15975dd9c1298a3",
+   "size": 1,
+   "operations": {
+    "4": 1
+   },
+   "constants": [],
+   "calls": [
+    "LZ4_compress_HC"
+   ]
+  },
+  "LZ4_compressHC2_limitedOutput_continue": {
+   "shape": "b373690ae852bc08",
+   "size": 160,
+   "operations": {
+    "1": 40,
+    "2": 10,
+    "3": 10,
+    "5": 4,
+    "7": 3,
+    "10": 1,
+    "11": 14,
+    "12": 3,
+    "13": 7,
+    "15": 4,
+    "17": 6,
+    "19": 13,
+    "20": 11,
+    "21": 1,
+    "22": 1,
+    "23": 4,
+    "26": 1,
+    "27": 15,
+    "37": 3,
+    "40": 2,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    9,
+    12,
+    24,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "LZ4_compressHC_continue_generic",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compressHC2_limitedOutput_withStateHC": {
+   "shape": "73bf32b17098c055",
+   "size": 105,
+   "operations": {
+    "1": 37,
+    "2": 6,
+    "3": 7,
+    "4": 1,
+    "5": 2,
+    "7": 1,
+    "10": 1,
+    "11": 8,
+    "13": 4,
+    "17": 8,
+    "19": 7,
+    "20": 6,
+    "26": 2,
+    "27": 10,
+    "37": 1,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_HC_extStateHC_fastReset"
+   ]
+  },
+  "LZ4_compressHC2_withStateHC": {
+   "shape": "92412410d6b7059b",
+   "size": 170,
+   "operations": {
+    "1": 55,
+    "2": 13,
+    "3": 9,
+    "4": 1,
+    "5": 2,
+    "7": 2,
+    "10": 1,
+    "11": 14,
+    "13": 7,
+    "15": 1,
+    "17": 9,
+    "19": 16,
+    "20": 9,
+    "21": 2,
+    "22": 2,
+    "23": 1,
+    "26": 2,
+    "27": 16,
+    "37": 1,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "memset",
+    "LZ4_compress_HC_extStateHC_fastReset"
+   ]
+  },
+  "LZ4_compressHC_continue": {
+   "shape": "5bb31d89079c04c3",
+   "size": 146,
+   "operations": {
+    "1": 37,
+    "2": 11,
+    "3": 11,
+    "5": 2,
+    "7": 4,
+    "10": 1,
+    "11": 12,
+    "12": 1,
+    "13": 6,
+    "15": 3,
+    "17": 7,
+    "19": 13,
+    "20": 12,
+    "21": 1,
+    "22": 1,
+    "23": 3,
+    "26": 2,
+    "27": 12,
+    "37": 1,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    16,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "LZ4_compressBound",
+    "LZ4_compressHC_continue_generic",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compressHC_continue_generic": {
+   "shape": "1a1fd9e049bd752a",
+   "size": 357,
+   "operations": {
+    "1": 65,
+    "2": 18,
+    "3": 15,
+    "4": 2,
+    "5": 8,
+    "7": 4,
+    "10": 1,
+    "11": 42,
+    "13": 21,
+    "15": 14,
+    "17": 13,
+    "18": 2,
+    "19": 27,
+    "20": 25,
+    "21": 6,
+    "22": 6,
+    "23": 14,
+    "27": 43,
+    "37": 7,
+    "40": 3,
+    "72": 21
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    24,
+    255
+   ],
+   "calls": [
+    "LZ4HC_setExternalDict",
+    "LZ4HC_compress_generic",
+    "LZ4_loadDictHC",
+    "LZ4HC_init_internal"
+   ]
+  },
+  "LZ4_compressHC_limitedOutput": {
+   "shape": "5b26c8c9b8fc3d37",
+   "size": 11,
+   "operations": {
+    "1": 2,
+    "4": 1,
+    "11": 2,
+    "13": 1,
+    "17": 1,
+    "26": 1,
+    "27": 2,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    255
+   ],
+   "calls": [
+    "LZ4_compress_HC"
+   ]
+  },
+  "LZ4_compressHC_limitedOutput_continue": {
+   "shape": "67a44fb02ccd1998",
+   "size": 132,
+   "operations": {
+    "1": 32,
+    "2": 10,
+    "3": 9,
+    "5": 2,
+    "7": 3,
+    "10": 1,
+    "11": 12,
+    "12": 1,
+    "13": 6,
+    "15": 3,
+    "17": 5,
+    "19": 12,
+    "20": 10,
+    "21": 1,
+    "22": 1,
+    "23": 3,
+    "26": 2,
+    "27": 12,
+    "37": 1,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    24,
+    40,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "LZ4_compressHC_continue_generic",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compressHC_limitedOutput_withStateHC": {
+   "shape": "c169cd82ac2bba1b",
+   "size": 122,
+   "operations": {
+    "1": 34,
+    "2": 5,
+    "3": 6,
+    "4": 1,
+    "5": 2,
+    "7": 1,
+    "10": 1,
+    "11": 14,
+    "13": 7,
+    "15": 1,
+    "17": 7,
+    "19": 7,
+    "20": 6,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 3,
+    "27": 16,
+    "37": 1,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_HC_extStateHC_fastReset"
+   ]
+  },
+  "LZ4_compressHC_withStateHC": {
+   "shape": "0cd5edb77c753a61",
+   "size": 138,
+   "operations": {
+    "1": 50,
+    "2": 11,
+    "3": 8,
+    "4": 1,
+    "5": 2,
+    "7": 2,
+    "10": 1,
+    "11": 10,
+    "13": 5,
+    "17": 8,
+    "19": 12,
+    "20": 7,
+    "26": 3,
+    "27": 12,
+    "37": 1,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "memset",
+    "LZ4_compress_HC_extStateHC_fastReset"
+   ]
+  },
+  "LZ4_compress_HC": {
+   "shape": "1cc6fa7c630f01ea",
+   "size": 139,
+   "operations": {
+    "1": 45,
+    "2": 7,
+    "3": 12,
+    "4": 1,
+    "5": 1,
+    "7": 4,
+    "10": 1,
+    "11": 10,
+    "13": 5,
+    "15": 1,
+    "17": 10,
+    "19": 10,
+    "20": 11,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 11,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "malloc",
+    "memset",
+    "LZ4_compress_HC_extStateHC_fastReset",
+    "free"
+   ]
+  },
+  "LZ4_compress_HC_continue": {
+   "shape": "435dd3197aad8fc2",
+   "size": 97,
+   "operations": {
+    "1": 27,
+    "2": 5,
+    "3": 7,
+    "5": 1,
+    "7": 2,
+    "10": 1,
+    "11": 9,
+    "13": 4,
+    "15": 2,
+    "17": 4,
+    "19": 8,
+    "20": 8,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 1,
+    "27": 8,
+    "37": 1,
+    "39": 1,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    12,
+    24,
+    255
+   ],
+   "calls": [
+    "LZ4_compressBound",
+    "LZ4_compressHC_continue_generic"
+   ]
+  },
+  "LZ4_compress_HC_continue_destSize": {
+   "shape": "765edea716d9d3d7",
+   "size": 2,
+   "operations": {
+    "1": 1,
+    "4": 1
+   },
+   "constants": [
+    2
+   ],
+   "calls": [
+    "LZ4_compressHC_continue_generic"
+   ]
+  },
+  "LZ4_compress_HC_destSize": {
+   "shape": "748032104b34ef6b",
+   "size": 203,
+   "operations": {
+    "1": 58,
+    "2": 10,
+    "3": 11,
+    "5": 4,
+    "7": 3,
+    "10": 2,
+    "11": 20,
+    "12": 2,
+    "13": 10,
+    "15": 3,
+    "17": 9,
+    "19": 12,
+    "20": 13,
+    "21": 1,
+    "22": 1,
+    "23": 3,
+    "26": 3,
+    "27": 23,
+    "37": 3,
+    "40": 2,
+    "72": 10
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    7,
+    8,
+    9,
+    12,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4HC_init_internal",
+    "LZ4HC_compress_generic"
+   ]
+  },
+  "LZ4_compress_HC_extStateHC": {
+   "shape": "73bf32b17098c055",
+   "size": 105,
+   "operations": {
+    "1": 37,
+    "2": 6,
+    "3": 7,
+    "4": 1,
+    "5": 2,
+    "7": 1,
+    "10": 1,
+    "11": 8,
+    "13": 4,
+    "17": 8,
+    "19": 7,
+    "20": 6,
+    "26": 2,
+    "27": 10,
+    "37": 1,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_HC_extStateHC_fastReset"
+   ]
+  },
+  "LZ4_compress_HC_extStateHC_fastReset": {
+   "shape": "eaafe93ac5b81427",
+   "size": 234,
+   "operations": {
+    "1": 52,
+    "2": 19,
+    "3": 15,
+    "4": 1,
+    "5": 4,
+    "7": 3,
+    "10": 1,
+    "11": 23,
+    "12": 2,
+    "13": 11,
+    "15": 6,
+    "17": 8,
+    "19": 19,
+    "20": 16,
+    "21": 2,
+    "22": 2,
+    "23": 6,
+    "26": 2,
+    "27": 24,
+    "37": 4,
+    "39": 1,
+    "40": 2,
+    "72": 11
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    12,
+    16,
+    255
+   ],
+   "calls": [
+    "LZ4HC_init_internal",
+    "LZ4_compressBound",
+    "LZ4HC_compress_generic"
+   ]
+  },
+  "LZ4_compress_continue": {
+   "shape": "f2bcf98c02219fcf",
+   "size": 185,
+   "operations": {
+    "1": 21,
+    "4": 1,
+    "5": 1,
+    "11": 20,
+    "12": 7,
+    "13": 8,
+    "15": 2,
+    "17": 7,
+    "18": 5,
+    "19": 3,
+    "20": 5,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 1,
+    "27": 38,
+    "28": 15,
+    "30": 2,
+    "31": 4,
+    "32": 15,
+    "37": 16,
+    "40": 1,
+    "63": 2,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    7,
+    8,
+    16,
+    31,
+    32,
+    63,
+    255
+   ],
+   "calls": [
+    "LZ4_compress_fast_continue"
+   ]
+  },
+  "LZ4_compress_default": {
+   "shape": "3343276f4a8379ff",
+   "size": 2,
+   "operations": {
+    "1": 1,
+    "4": 1
+   },
+   "constants": [
+    1
+   ],
+   "calls": [
+    "LZ4_compress_fast"
+   ]
+  },
+  "LZ4_compress_destSize": {
+   "shape": "d52f8a1ebfb28789",
+   "size": 96,
+   "operations": {
+    "1": 14,
+    "2": 10,
+    "3": 4,
+    "5": 2,
+    "7": 2,
+    "10": 1,
+    "11": 12,
+    "13": 6,
+    "15": 4,
+    "17": 1,
+    "19": 7,
+    "20": 6,
+    "21": 1,
+    "22": 1,
+    "23": 4,
+    "27": 12,
+    "28": 1,
+    "37": 2,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    40,
+    56,
+    255
+   ],
+   "calls": [
+    "LZ4_compress_destSize_extState_internal",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compress_destSize_extState": {
+   "shape": "3362355cf3b32d0d",
+   "size": 79,
+   "operations": {
+    "1": 17,
+    "2": 3,
+    "3": 4,
+    "5": 2,
+    "7": 2,
+    "10": 1,
+    "11": 10,
+    "13": 5,
+    "15": 1,
+    "17": 3,
+    "19": 4,
+    "20": 5,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 1,
+    "27": 12,
+    "37": 1,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    255
+   ],
+   "calls": [
+    "LZ4_compress_destSize_extState_internal",
+    "memset"
+   ]
+  },
+  "LZ4_compress_destSize_extState_internal": {
+   "shape": "1104401d8e6784cd",
+   "size": 5302,
+   "operations": {
+    "1": 690,
+    "2": 141,
+    "3": 75,
+    "4": 35,
+    "5": 99,
+    "7": 3,
+    "10": 2,
+    "11": 630,
+    "12": 111,
+    "13": 315,
+    "15": 141,
+    "17": 171,
+    "18": 68,
+    "19": 280,
+    "20": 194,
+    "21": 66,
+    "22": 66,
+    "23": 141,
+    "26": 17,
+    "27": 886,
+    "28": 220,
+    "29": 20,
+    "30": 62,
+    "31": 10,
+    "32": 252,
+    "37": 268,
+    "39": 1,
+    "40": 25,
+    "63": 47,
+    "72": 266
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    11,
+    12,
+    14,
+    15,
+    16,
+    19,
+    24,
+    31,
+    32,
+    39,
+    40,
+    48,
+    52,
+    56,
+    63,
+    72,
+    240,
+    254,
+    255,
+    1019,
+    1020,
+    1516
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_fast_extState_fastReset",
+    "memcpy",
+    "memcpy"
+   ]
+  },
+  "LZ4_compress_fast": {
+   "shape": "04672814e75773f4",
+   "size": 165,
+   "operations": {
+    "1": 39,
+    "2": 15,
+    "3": 10,
+    "5": 2,
+    "7": 3,
+    "10": 1,
+    "11": 16,
+    "13": 8,
+    "15": 4,
+    "17": 8,
+    "19": 12,
+    "20": 12,
+    "21": 1,
+    "22": 1,
+    "23": 4,
+    "26": 2,
+    "27": 16,
+    "28": 1,
+    "37": 2,
+    "72": 8
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    40,
+    48,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_fast_extState_fastReset",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compress_fast_continue": {
+   "shape": "e70a2dec2839aa6f",
+   "size": 18531,
+   "operations": {
+    "1": 2396,
+    "2": 566,
+    "3": 281,
+    "4": 159,
+    "5": 460,
+    "7": 9,
+    "10": 1,
+    "11": 2283,
+    "12": 323,
+    "13": 1124,
+    "15": 544,
+    "17": 602,
+    "18": 175,
+    "19": 1094,
+    "20": 686,
+    "21": 255,
+    "22": 255,
+    "23": 544,
+    "26": 64,
+    "27": 3000,
+    "28": 630,
+    "29": 52,
+    "30": 204,
+    "31": 24,
+    "32": 743,
+    "37": 861,
+    "39": 7,
+    "40": 78,
+    "63": 127,
+    "72": 984
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    9,
+    12,
+    14,
+    15,
+    16,
+    24,
+    31,
+    32,
+    39,
+    40,
+    48,
+    52,
+    56,
+    63,
+    64,
+    72,
+    80,
+    92,
+    96,
+    104,
+    112,
+    120,
+    128,
+    136,
+    144,
+    152,
+    160,
+    168,
+    184,
+    240,
+    254,
+    255,
+    1019,
+    1020,
+    1023,
+    2047
+   ],
+   "calls": [
+    "LZ4_renormDictT",
+    "memcpy",
+    "memcpy",
+    "memset",
+    "LZ4_compress_resumeWithPrefix",
+    "memcpy",
+    "memcpy",
+    "memcpy",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compress_fast_extState": {
+   "shape": "e2afd8793241081b",
+   "size": 99,
+   "operations": {
+    "1": 35,
+    "2": 5,
+    "3": 6,
+    "4": 2,
+    "5": 2,
+    "7": 1,
+    "11": 8,
+    "13": 4,
+    "17": 8,
+    "19": 5,
+    "20": 6,
+    "26": 2,
+    "27": 10,
+    "37": 1,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_fast_extState_fastReset"
+   ]
+  },
+  "LZ4_compress_fast_extState_fastReset": {
+   "shape": "087eda8c03ec1936",
+   "size": 12444,
+   "operations": {
+    "1": 1547,
+    "2": 350,
+    "3": 200,
+    "4": 80,
+    "5": 257,
+    "7": 7,
+    "10": 4,
+    "11": 1505,
+    "12": 248,
+    "13": 750,
+    "15": 330,
+    "17": 412,
+    "18": 163,
+    "19": 635,
+    "20": 442,
+    "21": 176,
+    "22": 176,
+    "23": 330,
+    "26": 50,
+    "27": 2075,
+    "28": 495,
+    "29": 46,
+    "30": 140,
+    "31": 24,
+    "32": 551,
+    "37": 614,
+    "39": 3,
+    "40": 71,
+    "63": 123,
+    "72": 640
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    12,
+    14,
+    15,
+    16,
+    19,
+    24,
+    31,
+    32,
+    39,
+    40,
+    48,
+    52,
+    56,
+    63,
+    72,
+    240,
+    254,
+    255,
+    1019,
+    1020,
+    1023
+   ],
+   "calls": [
+    "memset",
+    "memset",
+    "memset",
+    "memset",
+    "memcpy",
+    "memcpy",
+    "memcpy"
+   ]
+  },
+  "LZ4_compress_forceExtDict": {
+   "shape": "8a4517ab46f53995",
+   "size": 6358,
+   "operations": {
+    "1": 823,
+    "2": 224,
+    "3": 95,
+    "4": 57,
+    "5": 169,
+    "7": 4,
+    "10": 1,
+    "11": 806,
+    "12": 98,
+    "13": 393,
+    "15": 207,
+    "17": 209,
+    "18": 50,
+    "19": 365,
+    "20": 255,
+    "21": 92,
+    "22": 92,
+    "23": 207,
+    "26": 20,
+    "27": 1014,
+    "28": 185,
+    "29": 12,
+    "30": 66,
+    "31": 8,
+    "32": 215,
+    "37": 273,
+    "40": 26,
+    "63": 38,
+    "72": 354
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    12,
+    14,
+    15,
+    16,
+    24,
+    31,
+    32,
+    39,
+    40,
+    48,
+    52,
+    56,
+    63,
+    64,
+    65,
+    72,
+    80,
+    88,
+    96,
+    104,
+    120,
+    136,
+    240,
+    254,
+    255,
+    1019,
+    1020
+   ],
+   "calls": [
+    "LZ4_renormDictT",
+    "memcpy",
+    "LZ4_compress_resumeWithPrefix",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_compress_limitedOutput": {
+   "shape": "3343276f4a8379ff",
+   "size": 2,
+   "operations": {
+    "1": 1,
+    "4": 1
+   },
+   "constants": [
+    1
+   ],
+   "calls": [
+    "LZ4_compress_fast"
+   ]
+  },
+  "LZ4_compress_limitedOutput_continue": {
+   "shape": "3343276f4a8379ff",
+   "size": 2,
+   "operations": {
+    "1": 1,
+    "4": 1
+   },
+   "constants": [
+    1
+   ],
+   "calls": [
+    "LZ4_compress_fast_continue"
+   ]
+  },
+  "LZ4_compress_limitedOutput_withState": {
+   "shape": "4adf5b193ff0f2a8",
+   "size": 107,
+   "operations": {
+    "1": 31,
+    "2": 4,
+    "3": 5,
+    "4": 2,
+    "5": 2,
+    "7": 1,
+    "11": 12,
+    "13": 6,
+    "15": 1,
+    "17": 6,
+    "19": 5,
+    "20": 6,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 14,
+    "37": 1,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_fast_extState_fastReset"
+   ]
+  },
+  "LZ4_compress_resumeWithPrefix": {
+   "shape": "5347c64c99298bbd",
+   "size": 2127,
+   "operations": {
+    "1": 277,
+    "2": 72,
+    "3": 33,
+    "4": 12,
+    "5": 42,
+    "7": 1,
+    "10": 2,
+    "11": 254,
+    "12": 38,
+    "13": 127,
+    "15": 59,
+    "17": 61,
+    "18": 24,
+    "19": 123,
+    "20": 82,
+    "21": 31,
+    "22": 31,
+    "23": 59,
+    "26": 7,
+    "27": 344,
+    "28": 80,
+    "29": 8,
+    "30": 22,
+    "31": 4,
+    "32": 97,
+    "37": 101,
+    "40": 9,
+    "63": 18,
+    "72": 109
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    12,
+    14,
+    15,
+    16,
+    20,
+    24,
+    31,
+    32,
+    39,
+    40,
+    52,
+    56,
+    63,
+    112,
+    240,
+    254,
+    255,
+    1019,
+    1020
+   ],
+   "calls": [
+    "memcpy"
+   ]
+  },
+  "LZ4_compress_withState": {
+   "shape": "b469c22734ce00d9",
+   "size": 288,
+   "operations": {
+    "1": 50,
+    "2": 4,
+    "3": 5,
+    "4": 2,
+    "5": 3,
+    "7": 1,
+    "11": 32,
+    "12": 7,
+    "13": 14,
+    "15": 3,
+    "17": 12,
+    "18": 5,
+    "19": 8,
+    "20": 11,
+    "21": 2,
+    "22": 2,
+    "23": 3,
+    "26": 3,
+    "27": 52,
+    "28": 15,
+    "30": 2,
+    "31": 4,
+    "32": 15,
+    "37": 17,
+    "40": 1,
+    "63": 2,
+    "72": 13
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    16,
+    31,
+    32,
+    63,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4_compress_fast_extState_fastReset"
+   ]
+  },
+  "LZ4_copyMatchExact": {
+   "shape": "44d14088ae8436ed",
+   "size": 178,
+   "operations": {
+    "1": 39,
+    "2": 10,
+    "3": 7,
+    "4": 1,
+    "5": 3,
+    "7": 3,
+    "10": 2,
+    "11": 20,
+    "13": 10,
+    "15": 6,
+    "17": 1,
+    "19": 15,
+    "20": 13,
+    "21": 3,
+    "22": 3,
+    "23": 6,
+    "26": 1,
+    "27": 20,
+    "32": 2,
+    "37": 3,
+    "72": 10
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255,
+    2048
+   ],
+   "calls": [
+    "memcpy",
+    "memcpy",
+    "memset"
+   ]
+  },
+  "LZ4_createHC": {
+   "shape": "aeffe166b83051b2",
+   "size": 65,
+   "operations": {
+    "1": 18,
+    "2": 3,
+    "3": 6,
+    "5": 1,
+    "7": 2,
+    "10": 1,
+    "11": 6,
+    "13": 3,
+    "15": 1,
+    "19": 6,
+    "20": 5,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "27": 7,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "calloc",
+    "LZ4HC_init_internal"
+   ]
+  },
+  "LZ4_createStreamHC": {
+   "shape": "2cada71c5980feeb",
+   "size": 43,
+   "operations": {
+    "1": 7,
+    "2": 1,
+    "3": 3,
+    "5": 1,
+    "7": 1,
+    "10": 1,
+    "11": 6,
+    "13": 3,
+    "15": 1,
+    "19": 4,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "27": 7,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "calloc"
+   ]
+  },
+  "LZ4_decoderRingBufferSize": {
+   "shape": "b99770e93d4d644b",
+   "size": 56,
+   "operations": {
+    "1": 9,
+    "2": 1,
+    "5": 2,
+    "10": 1,
+    "11": 9,
+    "13": 4,
+    "15": 2,
+    "17": 4,
+    "19": 2,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 1,
+    "27": 8,
+    "37": 3,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_decompress_fast": {
+   "shape": "236ab5b3afc8528c",
+   "size": 578,
+   "operations": {
+    "1": 80,
+    "2": 20,
+    "3": 8,
+    "4": 2,
+    "5": 15,
+    "7": 1,
+    "10": 3,
+    "11": 84,
+    "12": 2,
+    "13": 42,
+    "15": 21,
+    "17": 21,
+    "18": 1,
+    "19": 36,
+    "20": 29,
+    "21": 13,
+    "22": 13,
+    "23": 21,
+    "26": 3,
+    "27": 93,
+    "28": 5,
+    "30": 2,
+    "32": 11,
+    "37": 9,
+    "40": 2,
+    "72": 41
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    11,
+    15,
+    19,
+    31,
+    255
+   ],
+   "calls": [
+    "memmove"
+   ]
+  },
+  "LZ4_decompress_fast_continue": {
+   "shape": "f21e34f2e23566f1",
+   "size": 875,
+   "operations": {
+    "1": 152,
+    "2": 56,
+    "3": 29,
+    "4": 5,
+    "5": 21,
+    "7": 5,
+    "10": 3,
+    "11": 106,
+    "12": 7,
+    "13": 53,
+    "15": 21,
+    "17": 23,
+    "18": 2,
+    "19": 86,
+    "20": 33,
+    "21": 17,
+    "22": 17,
+    "23": 23,
+    "24": 2,
+    "25": 1,
+    "26": 3,
+    "27": 120,
+    "28": 5,
+    "30": 2,
+    "32": 17,
+    "37": 9,
+    "40": 5,
+    "72": 52
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    11,
+    15,
+    16,
+    24,
+    31,
+    32,
+    40,
+    48,
+    56,
+    72,
+    255
+   ],
+   "calls": [
+    "LZ4_decompress_fast_extDict",
+    "memmove",
+    "memmove",
+    "memmove",
+    "LZ4_decompress_fast"
+   ]
+  },
+  "LZ4_decompress_fast_extDict": {
+   "shape": "580a4ad84444af67",
+   "size": 667,
+   "operations": {
+    "1": 100,
+    "2": 24,
+    "3": 14,
+    "4": 4,
+    "5": 16,
+    "7": 3,
+    "10": 2,
+    "11": 94,
+    "12": 3,
+    "13": 47,
+    "15": 20,
+    "17": 23,
+    "18": 1,
+    "19": 47,
+    "20": 30,
+    "21": 17,
+    "22": 17,
+    "23": 21,
+    "24": 1,
+    "25": 1,
+    "26": 3,
+    "27": 104,
+    "28": 5,
+    "30": 2,
+    "32": 11,
+    "37": 9,
+    "40": 2,
+    "72": 46
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    11,
+    15,
+    16,
+    24,
+    31,
+    40,
+    255
+   ],
+   "calls": [
+    "memmove",
+    "memmove",
+    "memmove"
+   ]
+  },
+  "LZ4_decompress_fast_usingDict": {
+   "shape": "f96220881fb18f48",
+   "size": 646,
+   "operations": {
+    "1": 96,
+    "2": 25,
+    "3": 8,
+    "4": 3,
+    "5": 18,
+    "7": 1,
+    "10": 2,
+    "11": 92,
+    "12": 2,
+    "13": 46,
+    "15": 23,
+    "17": 21,
+    "18": 2,
+    "19": 44,
+    "20": 31,
+    "21": 14,
+    "22": 14,
+    "23": 23,
+    "26": 3,
+    "27": 102,
+    "28": 5,
+    "30": 2,
+    "32": 13,
+    "37": 9,
+    "40": 2,
+    "72": 45
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    11,
+    15,
+    19,
+    31,
+    255
+   ],
+   "calls": [
+    "LZ4_decompress_fast_extDict",
+    "memmove"
+   ]
+  },
+  "LZ4_decompress_fast_withPrefix64k": {
+   "shape": "6711dc9bc2d63ed7",
+   "size": 579,
+   "operations": {
+    "1": 80,
+    "2": 20,
+    "3": 8,
+    "4": 2,
+    "5": 15,
+    "7": 1,
+    "10": 3,
+    "11": 84,
+    "12": 2,
+    "13": 42,
+    "15": 21,
+    "17": 21,
+    "18": 1,
+    "19": 37,
+    "20": 29,
+    "21": 13,
+    "22": 13,
+    "23": 21,
+    "26": 3,
+    "27": 93,
+    "28": 5,
+    "30": 2,
+    "32": 11,
+    "37": 9,
+    "40": 2,
+    "72": 41
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    11,
+    15,
+    19,
+    31,
+    255
+   ],
+   "calls": [
+    "memmove"
+   ]
+  },
+  "LZ4_decompress_safe": {
+   "shape": "9ef2c4a66bb05307",
+   "size": 2431,
+   "operations": {
+    "1": 319,
+    "2": 86,
+    "3": 64,
+    "4": 28,
+    "5": 84,
+    "7": 3,
+    "9": 1,
+    "10": 1,
+    "11": 314,
+    "12": 17,
+    "13": 149,
+    "15": 84,
+    "17": 112,
+    "18": 7,
+    "19": 195,
+    "20": 100,
+    "21": 45,
+    "22": 45,
+    "23": 84,
+    "24": 1,
+    "25": 2,
+    "26": 1,
+    "27": 345,
+    "28": 34,
+    "29": 4,
+    "30": 12,
+    "32": 73,
+    "37": 64,
+    "38": 1,
+    "40": 10,
+    "63": 3,
+    "72": 143
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    19,
+    24,
+    31,
+    32,
+    40,
+    63,
+    64,
+    187,
+    255
+   ],
+   "calls": [
+    "memmove",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_decompress_safe_continue": {
+   "shape": "8fbfa772c4c34d4c",
+   "size": 3190,
+   "operations": {
+    "1": 468,
+    "2": 136,
+    "3": 99,
+    "4": 39,
+    "5": 102,
+    "7": 13,
+    "9": 1,
+    "10": 1,
+    "11": 393,
+    "12": 23,
+    "13": 188,
+    "15": 109,
+    "17": 130,
+    "18": 10,
+    "19": 255,
+    "20": 137,
+    "21": 48,
+    "22": 48,
+    "23": 109,
+    "24": 1,
+    "25": 2,
+    "26": 2,
+    "27": 441,
+    "28": 44,
+    "29": 4,
+    "30": 16,
+    "32": 83,
+    "37": 85,
+    "38": 1,
+    "39": 1,
+    "40": 18,
+    "63": 3,
+    "72": 180
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    15,
+    16,
+    19,
+    24,
+    31,
+    32,
+    40,
+    48,
+    56,
+    63,
+    64,
+    68,
+    72,
+    88,
+    187,
+    255
+   ],
+   "calls": [
+    "LZ4_decompress_safe_forceExtDict",
+    "memmove",
+    "LZ4_decompress_safe",
+    "LZ4_decompress_safe_withSmallPrefix",
+    "LZ4_decompress_safe_withPrefix64k",
+    "memmove",
+    "memcpy",
+    "LZ4_copyMatchExact",
+    "memcpy",
+    "LZ4_copyMatchExact",
+    "memmove",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_decompress_safe_forceExtDict": {
+   "shape": "b97bbc60dc12773e",
+   "size": 2941,
+   "operations": {
+    "1": 424,
+    "2": 105,
+    "3": 87,
+    "4": 34,
+    "5": 95,
+    "7": 9,
+    "9": 1,
+    "10": 1,
+    "11": 364,
+    "12": 21,
+    "13": 174,
+    "15": 102,
+    "17": 127,
+    "18": 7,
+    "19": 240,
+    "20": 126,
+    "21": 47,
+    "22": 47,
+    "23": 102,
+    "24": 1,
+    "25": 2,
+    "26": 1,
+    "27": 408,
+    "28": 44,
+    "29": 4,
+    "30": 16,
+    "32": 84,
+    "37": 83,
+    "38": 1,
+    "40": 15,
+    "63": 3,
+    "72": 166
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    19,
+    24,
+    31,
+    32,
+    40,
+    48,
+    52,
+    56,
+    63,
+    64,
+    72,
+    187,
+    255
+   ],
+   "calls": [
+    "memmove",
+    "memcpy",
+    "LZ4_copyMatchExact",
+    "memmove",
+    "memmove",
+    "memcpy",
+    "LZ4_copyMatchExact",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_decompress_safe_partial": {
+   "shape": "84a287dcedbf434e",
+   "size": 2464,
+   "operations": {
+    "1": 337,
+    "2": 85,
+    "3": 64,
+    "4": 27,
+    "5": 83,
+    "7": 3,
+    "9": 1,
+    "10": 1,
+    "11": 318,
+    "12": 16,
+    "13": 151,
+    "15": 86,
+    "17": 111,
+    "18": 7,
+    "19": 194,
+    "20": 102,
+    "21": 45,
+    "22": 45,
+    "23": 85,
+    "25": 2,
+    "26": 1,
+    "27": 349,
+    "28": 34,
+    "29": 4,
+    "30": 12,
+    "32": 70,
+    "37": 71,
+    "40": 12,
+    "63": 3,
+    "72": 145
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    19,
+    24,
+    31,
+    32,
+    40,
+    63,
+    64,
+    187,
+    255
+   ],
+   "calls": [
+    "memmove",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_decompress_safe_partial_forceExtDict": {
+   "shape": "75896283967c6dd7",
+   "size": 2931,
+   "operations": {
+    "1": 418,
+    "2": 105,
+    "3": 81,
+    "4": 31,
+    "5": 94,
+    "7": 9,
+    "9": 1,
+    "10": 1,
+    "11": 373,
+    "12": 17,
+    "13": 178,
+    "15": 104,
+    "17": 119,
+    "18": 7,
+    "19": 234,
+    "20": 127,
+    "21": 51,
+    "22": 51,
+    "23": 103,
+    "25": 2,
+    "26": 1,
+    "27": 410,
+    "28": 39,
+    "29": 4,
+    "30": 14,
+    "32": 83,
+    "37": 83,
+    "39": 1,
+    "40": 16,
+    "63": 3,
+    "72": 171
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    19,
+    24,
+    31,
+    32,
+    36,
+    40,
+    56,
+    63,
+    64,
+    112,
+    187,
+    255
+   ],
+   "calls": [
+    "memmove",
+    "memcpy",
+    "LZ4_copyMatchExact",
+    "memmove",
+    "memmove",
+    "memcpy",
+    "LZ4_copyMatchExact",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_decompress_safe_partial_usingDict": {
+   "shape": "a39555a92a8e698c",
+   "size": 4989,
+   "operations": {
+    "1": 686,
+    "2": 182,
+    "3": 124,
+    "4": 52,
+    "5": 164,
+    "7": 5,
+    "9": 2,
+    "10": 1,
+    "11": 638,
+    "12": 34,
+    "13": 303,
+    "15": 168,
+    "17": 224,
+    "18": 15,
+    "19": 415,
+    "20": 194,
+    "21": 92,
+    "22": 92,
+    "23": 166,
+    "25": 4,
+    "26": 3,
+    "27": 705,
+    "28": 74,
+    "29": 8,
+    "30": 26,
+    "32": 148,
+    "37": 144,
+    "40": 24,
+    "63": 6,
+    "72": 290
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    19,
+    20,
+    24,
+    31,
+    32,
+    40,
+    63,
+    64,
+    96,
+    187,
+    255
+   ],
+   "calls": [
+    "LZ4_decompress_safe_partial_forceExtDict",
+    "memmove",
+    "LZ4_decompress_safe_partial",
+    "memmove",
+    "LZ4_copyMatchExact",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_decompress_safe_usingDict": {
+   "shape": "ae9baa781d5c6381",
+   "size": 51,
+   "operations": {
+    "1": 7,
+    "2": 1,
+    "4": 4,
+    "5": 4,
+    "10": 1,
+    "11": 6,
+    "12": 1,
+    "13": 3,
+    "15": 2,
+    "17": 1,
+    "18": 1,
+    "19": 3,
+    "20": 2,
+    "23": 2,
+    "27": 7,
+    "32": 2,
+    "40": 1,
+    "72": 3
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "LZ4_decompress_safe_forceExtDict",
+    "LZ4_decompress_safe_withPrefix64k",
+    "LZ4_decompress_safe",
+    "LZ4_decompress_safe_withSmallPrefix"
+   ]
+  },
+  "LZ4_decompress_safe_withPrefix64k": {
+   "shape": "47f4ab7221d6974a",
+   "size": 2388,
+   "operations": {
+    "1": 320,
+    "2": 87,
+    "3": 65,
+    "4": 26,
+    "5": 81,
+    "7": 3,
+    "9": 1,
+    "10": 1,
+    "11": 303,
+    "12": 16,
+    "13": 143,
+    "15": 80,
+    "17": 117,
+    "18": 7,
+    "19": 200,
+    "20": 96,
+    "21": 44,
+    "22": 44,
+    "23": 80,
+    "24": 1,
+    "25": 2,
+    "26": 1,
+    "27": 332,
+    "28": 34,
+    "29": 4,
+    "30": 12,
+    "32": 72,
+    "37": 65,
+    "38": 1,
+    "39": 1,
+    "40": 9,
+    "63": 3,
+    "72": 137
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    19,
+    20,
+    24,
+    31,
+    32,
+    40,
+    63,
+    64,
+    187,
+    255
+   ],
+   "calls": [
+    "memmove",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_decompress_safe_withSmallPrefix": {
+   "shape": "57bb5e22acf01512",
+   "size": 2436,
+   "operations": {
+    "1": 323,
+    "2": 87,
+    "3": 65,
+    "4": 28,
+    "5": 84,
+    "7": 3,
+    "9": 1,
+    "10": 1,
+    "11": 314,
+    "12": 17,
+    "13": 149,
+    "15": 85,
+    "17": 113,
+    "18": 7,
+    "19": 196,
+    "20": 101,
+    "21": 44,
+    "22": 44,
+    "23": 85,
+    "24": 1,
+    "25": 2,
+    "26": 1,
+    "27": 345,
+    "28": 34,
+    "29": 4,
+    "30": 12,
+    "32": 69,
+    "37": 64,
+    "38": 1,
+    "40": 10,
+    "63": 3,
+    "72": 143
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    19,
+    20,
+    24,
+    31,
+    32,
+    40,
+    63,
+    64,
+    187,
+    255
+   ],
+   "calls": [
+    "memmove",
+    "LZ4_copyMatchExact",
+    "__stack_chk_fail"
+   ]
+  },
+  "LZ4_favorDecompressionSpeed": {
+   "shape": "9d401c19ea1845b7",
+   "size": 16,
+   "operations": {
+    "1": 3,
+    "2": 1,
+    "3": 1,
+    "10": 1,
+    "11": 2,
+    "13": 1,
+    "19": 2,
+    "27": 3,
+    "37": 1,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_freeHC": {
+   "shape": "b23f3e9e10d9937c",
+   "size": 57,
+   "operations": {
+    "1": 6,
+    "2": 2,
+    "3": 1,
+    "5": 1,
+    "7": 1,
+    "10": 2,
+    "11": 10,
+    "13": 5,
+    "15": 1,
+    "17": 2,
+    "19": 3,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 11,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "free"
+   ]
+  },
+  "LZ4_freeStream": {
+   "shape": "b23f3e9e10d9937c",
+   "size": 57,
+   "operations": {
+    "1": 6,
+    "2": 2,
+    "3": 1,
+    "5": 1,
+    "7": 1,
+    "10": 2,
+    "11": 10,
+    "13": 5,
+    "15": 1,
+    "17": 2,
+    "19": 3,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 11,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "free"
+   ]
+  },
+  "LZ4_freeStreamDecode": {
+   "shape": "b23f3e9e10d9937c",
+   "size": 57,
+   "operations": {
+    "1": 6,
+    "2": 2,
+    "3": 1,
+    "5": 1,
+    "7": 1,
+    "10": 2,
+    "11": 10,
+    "13": 5,
+    "15": 1,
+    "17": 2,
+    "19": 3,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 11,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "free"
+   ]
+  },
+  "LZ4_freeStreamHC": {
+   "shape": "b23f3e9e10d9937c",
+   "size": 57,
+   "operations": {
+    "1": 6,
+    "2": 2,
+    "3": 1,
+    "5": 1,
+    "7": 1,
+    "10": 2,
+    "11": 10,
+    "13": 5,
+    "15": 1,
+    "17": 2,
+    "19": 3,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 11,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "free"
+   ]
+  },
+  "LZ4_initStream": {
+   "shape": "a252c0d84a2e57c5",
+   "size": 84,
+   "operations": {
+    "1": 10,
+    "2": 3,
+    "3": 1,
+    "5": 3,
+    "7": 1,
+    "10": 3,
+    "11": 14,
+    "13": 7,
+    "15": 2,
+    "17": 2,
+    "19": 4,
+    "20": 3,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 2,
+    "27": 16,
+    "37": 1,
+    "40": 1,
+    "72": 7
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    255
+   ],
+   "calls": [
+    "memset"
+   ]
+  },
+  "LZ4_initStreamHC": {
+   "shape": "1ff622a87e0f5372",
+   "size": 95,
+   "operations": {
+    "1": 20,
+    "2": 4,
+    "3": 4,
+    "5": 3,
+    "7": 1,
+    "10": 3,
+    "11": 12,
+    "13": 6,
+    "15": 2,
+    "17": 2,
+    "19": 6,
+    "20": 4,
+    "23": 2,
+    "26": 2,
+    "27": 14,
+    "37": 2,
+    "40": 2,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "memset"
+   ]
+  },
+  "LZ4_loadDict": {
+   "shape": "5b26c8c9b8fc3d37",
+   "size": 11,
+   "operations": {
+    "1": 2,
+    "4": 1,
+    "11": 2,
+    "13": 1,
+    "17": 1,
+    "26": 1,
+    "27": 2,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    255
+   ],
+   "calls": [
+    "LZ4_loadDict_internal"
+   ]
+  },
+  "LZ4_loadDictHC": {
+   "shape": "f94e02135f87d34a",
+   "size": 836,
+   "operations": {
+    "1": 124,
+    "2": 25,
+    "3": 22,
+    "4": 4,
+    "5": 16,
+    "7": 3,
+    "10": 1,
+    "11": 93,
+    "12": 16,
+    "13": 45,
+    "15": 23,
+    "17": 35,
+    "18": 15,
+    "19": 57,
+    "20": 36,
+    "21": 10,
+    "22": 10,
+    "23": 23,
+    "26": 1,
+    "27": 118,
+    "28": 20,
+    "30": 8,
+    "32": 37,
+    "37": 33,
+    "38": 1,
+    "39": 3,
+    "40": 6,
+    "63": 10,
+    "72": 41
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    9,
+    12,
+    17,
+    18,
+    24,
+    31,
+    50,
+    63,
+    255
+   ],
+   "calls": [
+    "LZ4_initStreamHC",
+    "LZ4HC_init_internal",
+    "LZ4HC_init_internal"
+   ]
+  },
+  "LZ4_loadDictSlow": {
+   "shape": "3343276f4a8379ff",
+   "size": 2,
+   "operations": {
+    "1": 1,
+    "4": 1
+   },
+   "constants": [
+    1
+   ],
+   "calls": [
+    "LZ4_loadDict_internal"
+   ]
+  },
+  "LZ4_loadDict_internal": {
+   "shape": "c530e84c017a0cd5",
+   "size": 415,
+   "operations": {
+    "1": 68,
+    "2": 15,
+    "3": 9,
+    "4": 2,
+    "5": 7,
+    "7": 1,
+    "10": 2,
+    "11": 47,
+    "12": 7,
+    "13": 23,
+    "15": 13,
+    "17": 19,
+    "18": 7,
+    "19": 25,
+    "20": 19,
+    "21": 3,
+    "22": 3,
+    "23": 13,
+    "26": 3,
+    "27": 58,
+    "28": 10,
+    "30": 4,
+    "32": 17,
+    "37": 13,
+    "39": 1,
+    "40": 1,
+    "63": 4,
+    "72": 21
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    7,
+    8,
+    52,
+    63,
+    255
+   ],
+   "calls": [
+    "memset"
+   ]
+  },
+  "LZ4_renormDictT": {
+   "shape": "e6efa1d0cd660379",
+   "size": 195,
+   "operations": {
+    "1": 22,
+    "2": 5,
+    "3": 4,
+    "5": 3,
+    "10": 1,
+    "11": 28,
+    "13": 10,
+    "15": 4,
+    "17": 25,
+    "19": 25,
+    "20": 16,
+    "21": 2,
+    "22": 2,
+    "23": 4,
+    "25": 1,
+    "27": 13,
+    "32": 21,
+    "37": 1,
+    "40": 2,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    8,
+    16,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_resetStreamHC": {
+   "shape": "bf64c5b6ffd2ea8e",
+   "size": 86,
+   "operations": {
+    "1": 22,
+    "2": 2,
+    "3": 3,
+    "5": 4,
+    "7": 1,
+    "10": 1,
+    "11": 10,
+    "12": 2,
+    "13": 5,
+    "15": 1,
+    "17": 4,
+    "19": 3,
+    "20": 3,
+    "23": 1,
+    "26": 1,
+    "27": 13,
+    "37": 3,
+    "40": 2,
+    "72": 5
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    12,
+    255
+   ],
+   "calls": [
+    "memset"
+   ]
+  },
+  "LZ4_resetStreamHC_fast": {
+   "shape": "c096e3fce1e65e55",
+   "size": 81,
+   "operations": {
+    "1": 13,
+    "2": 11,
+    "3": 4,
+    "5": 2,
+    "10": 1,
+    "11": 8,
+    "12": 2,
+    "13": 4,
+    "15": 2,
+    "17": 2,
+    "19": 8,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 2,
+    "26": 1,
+    "27": 9,
+    "37": 2,
+    "40": 2,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    9,
+    12,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_resetStreamState": {
+   "shape": "6c00d50fefd9ae4a",
+   "size": 45,
+   "operations": {
+    "1": 5,
+    "2": 1,
+    "3": 1,
+    "7": 1,
+    "10": 1,
+    "11": 8,
+    "13": 4,
+    "15": 1,
+    "17": 2,
+    "19": 2,
+    "20": 2,
+    "21": 1,
+    "22": 1,
+    "23": 1,
+    "26": 2,
+    "27": 8,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "memset"
+   ]
+  },
+  "LZ4_resetStreamStateHC": {
+   "shape": "e575d1fa730fc8ee",
+   "size": 72,
+   "operations": {
+    "1": 18,
+    "2": 4,
+    "3": 4,
+    "5": 2,
+    "7": 2,
+    "10": 3,
+    "11": 8,
+    "13": 4,
+    "17": 2,
+    "19": 5,
+    "20": 3,
+    "26": 2,
+    "27": 10,
+    "37": 1,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    7,
+    8,
+    9,
+    255
+   ],
+   "calls": [
+    "memset",
+    "LZ4HC_init_internal"
+   ]
+  },
+  "LZ4_resetStream_fast": {
+   "shape": "ac349cd954de1fe6",
+   "size": 115,
+   "operations": {
+    "1": 16,
+    "2": 4,
+    "3": 5,
+    "4": 1,
+    "5": 4,
+    "7": 1,
+    "10": 1,
+    "11": 16,
+    "13": 8,
+    "15": 3,
+    "17": 5,
+    "19": 10,
+    "20": 4,
+    "21": 2,
+    "22": 2,
+    "23": 3,
+    "26": 2,
+    "27": 18,
+    "37": 1,
+    "40": 1,
+    "72": 8
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "memset"
+   ]
+  },
+  "LZ4_saveDict": {
+   "shape": "0f24f05037eb17da",
+   "size": 164,
+   "operations": {
+    "1": 36,
+    "2": 8,
+    "3": 6,
+    "4": 3,
+    "5": 5,
+    "7": 1,
+    "10": 1,
+    "11": 20,
+    "13": 10,
+    "15": 4,
+    "17": 8,
+    "18": 1,
+    "19": 9,
+    "20": 8,
+    "21": 1,
+    "22": 1,
+    "23": 4,
+    "26": 3,
+    "27": 22,
+    "37": 1,
+    "40": 2,
+    "72": 10
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "memmove"
+   ]
+  },
+  "LZ4_saveDictHC": {
+   "shape": "7ce7d1fba68137cc",
+   "size": 349,
+   "operations": {
+    "1": 58,
+    "2": 21,
+    "3": 8,
+    "4": 2,
+    "5": 8,
+    "7": 1,
+    "10": 2,
+    "11": 50,
+    "12": 3,
+    "13": 16,
+    "15": 8,
+    "17": 29,
+    "18": 2,
+    "19": 34,
+    "20": 12,
+    "21": 2,
+    "22": 2,
+    "23": 8,
+    "26": 3,
+    "27": 36,
+    "32": 17,
+    "37": 6,
+    "39": 2,
+    "40": 3,
+    "72": 16
+   },
+   "constants": [
+    0,
+    1,
+    2,
+    3,
+    8,
+    255
+   ],
+   "calls": [
+    "memmove"
+   ]
+  },
+  "LZ4_setCompressionLevel": {
+   "shape": "9d9bf57898cff299",
+   "size": 41,
+   "operations": {
+    "1": 10,
+    "2": 1,
+    "3": 1,
+    "5": 2,
+    "10": 1,
+    "11": 4,
+    "12": 2,
+    "13": 2,
+    "15": 1,
+    "17": 2,
+    "19": 2,
+    "20": 1,
+    "23": 1,
+    "27": 5,
+    "37": 2,
+    "40": 2,
+    "72": 2
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    9,
+    12,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_setStreamDecode": {
+   "shape": "1c7463e4934c211e",
+   "size": 59,
+   "operations": {
+    "1": 13,
+    "2": 1,
+    "3": 4,
+    "5": 2,
+    "10": 1,
+    "11": 8,
+    "13": 4,
+    "17": 1,
+    "18": 1,
+    "19": 5,
+    "21": 1,
+    "22": 1,
+    "26": 1,
+    "27": 10,
+    "37": 2,
+    "72": 4
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    16,
+    24,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_sizeofState": {
+   "shape": "e16e9a78ba108b02",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "LZ4_sizeofStateHC": {
+   "shape": "e16e9a78ba108b02",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "LZ4_sizeofStreamState": {
+   "shape": "e16e9a78ba108b02",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "LZ4_sizeofStreamStateHC": {
+   "shape": "e16e9a78ba108b02",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "LZ4_slideInputBuffer": {
+   "shape": "bd37fe7e078c3884",
+   "size": 6,
+   "operations": {
+    "1": 1,
+    "2": 2,
+    "10": 1,
+    "19": 2
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "LZ4_slideInputBufferHC": {
+   "shape": "bbb06b9b648ae310",
+   "size": 110,
+   "operations": {
+    "1": 18,
+    "2": 8,
+    "3": 4,
+    "5": 2,
+    "10": 1,
+    "11": 12,
+    "12": 2,
+    "13": 6,
+    "15": 3,
+    "17": 8,
+    "19": 12,
+    "20": 3,
+    "21": 2,
+    "22": 2,
+    "23": 3,
+    "26": 1,
+    "27": 13,
+    "37": 2,
+    "40": 2,
+    "72": 6
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    8,
+    9,
+    12,
+    255
+   ],
+   "calls": []
+  },
+  "LZ4_uncompress": {
+   "shape": "e15975dd9c1298a3",
+   "size": 1,
+   "operations": {
+    "4": 1
+   },
+   "constants": [],
+   "calls": [
+    "LZ4_decompress_fast"
+   ]
+  },
+  "LZ4_uncompress_unknownOutputSize": {
+   "shape": "e15975dd9c1298a3",
+   "size": 1,
+   "operations": {
+    "4": 1
+   },
+   "constants": [],
+   "calls": [
+    "LZ4_decompress_safe"
+   ]
+  },
+  "LZ4_versionNumber": {
+   "shape": "e16e9a78ba108b02",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "LZ4_versionString": {
+   "shape": "e16e9a78ba108b02",
+   "size": 4,
+   "operations": {
+    "1": 1,
+    "2": 1,
+    "10": 1,
+    "19": 1
+   },
+   "constants": [
+    3,
+    8
+   ],
+   "calls": []
+  },
+  "addResumePoint": {
+   "shape": "649ef1e3ba217fe5",
+   "size": 527,
+   "operations": {
+    "1": 107,
+    "2": 32,
+    "3": 23,
+    "4": 6,
+    "5": 11,
+    "7": 3,
+    "8": 2,
+    "10": 1,
+    "11": 49,
+    "12": 4,
+    "13": 28,
+    "15": 3,
+    "17": 9,
+    "19": 49,
+    "20": 18,
+    "21": 3,
+    "22": 3,
+    "23": 3,
+    "26": 6,
+    "27": 76,
+    "28": 20,
+    "29": 8,
+    "32": 19,
+    "37": 24,
+    "72": 20
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    6,
+    7,
+    8,
+    16,
+    24,
+    32,
+    40,
+    48,
+    56,
+    63,
+    64,
+    96,
+    104,
+    112,
+    128,
+    144,
+    152,
+    255
+   ],
+   "calls": [
+    "malloc",
+    "memcpy",
+    "free"
+   ]
+  },
+  "calloc": {
+   "shape": "1c8de84236e281ef",
+   "size": 3,
+   "operations": {
+    "1": 2,
+    "4": 1
+   },
+   "constants": [
+    1
+   ],
+   "calls": [
+    "calloc"
+   ]
+  },
+  "ferror": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "fread": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "free": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "fseek": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "ftell": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "fwrite": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "malloc": {
+   "shape": "2c68c86faa5fd998",
+   "size": 2,
+   "operations": {
+    "1": 1,
+    "4": 1
+   },
+   "constants": [
+    88
+   ],
+   "calls": [
+    "malloc"
+   ]
+  },
+  "memcpy": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "memmove": {
+   "shape": "636e958f9f2a5d76",
+   "size": 1,
+   "operations": {
+    "6": 1
+   },
+   "constants": [],
+   "calls": []
+  },
+  "memset": {
+   "shape": "b2978be27b58c84e",
+   "size": 12,
+   "operations": {
+    "1": 3,
+    "4": 1,
+    "11": 2,
+    "13": 1,
+    "17": 1,
+    "26": 1,
+    "27": 2,
+    "72": 1
+   },
+   "constants": [
+    0,
+    1,
+    255
+   ],
+   "calls": [
+    "memset"
+   ]
+  },
+  "restartFrom": {
+   "shape": "e6886d38d1624346",
+   "size": 325,
+   "operations": {
+    "1": 75,
+    "2": 20,
+    "3": 18,
+    "4": 4,
+    "5": 10,
+    "7": 4,
+    "10": 1,
+    "11": 38,
+    "13": 18,
+    "15": 6,
+    "17": 6,
+    "19": 27,
+    "20": 16,
+    "21": 2,
+    "22": 2,
+    "23": 6,
+    "26": 5,
+    "27": 42,
+    "37": 6,
+    "39": 1,
+    "72": 18
+   },
+   "constants": [
+    0,
+    1,
+    3,
+    4,
+    8,
+    16,
+    24,
+    32,
+    48,
+    56,
+    64,
+    72,
+    80,
+    88,
+    255
+   ],
+   "calls": [
+    "fseek",
+    "LZ4F_resetDecompressionContext",
+    "LZ4F_resumeFrame",
+    "LZ4F_isError"
+   ]
+  }
+ }
+}

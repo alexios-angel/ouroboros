@@ -1,0 +1,5 @@
+library = "openssl"
+headers = ["openssl/evp.h", "openssl/ssl.h", "openssl/sha.h", "openssl/aes.h", "openssl/rsa.h", "openssl/bio.h", "openssl/err.h", "openssl/rand.h", "openssl/hmac.h", "openssl/x509.h", "openssl/pem.h"]
+own = ["/openssl/"]
+link = ["-lssl", "-lcrypto"]
+profiles = false

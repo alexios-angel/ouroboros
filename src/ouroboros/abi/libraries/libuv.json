@@ -1,0 +1,4718 @@
+{
+ "library": "libuv",
+ "headers": [
+  "uv.h"
+ ],
+ "functions": {
+  "uv_accept": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_stream_t *",
+     "server"
+    ],
+    [
+     "uv_stream_t *",
+     "client"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_async_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_async_t *",
+     "async"
+    ],
+    [
+     "uv_async_cb",
+     "async_cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_async_send": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_async_t *",
+     "async"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_available_parallelism": {
+   "returns": "unsigned int",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_backend_fd": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_loop_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_backend_timeout": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_loop_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_barrier_destroy": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_barrier_t *",
+     "barrier"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_barrier_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_barrier_t *",
+     "barrier"
+    ],
+    [
+     "unsigned int",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_barrier_wait": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_barrier_t *",
+     "barrier"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_buf_init": {
+   "returns": "uv_buf_t",
+   "parameters": [
+    [
+     "char *",
+     "base"
+    ],
+    [
+     "unsigned int",
+     "len"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cancel": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_req_t *",
+     "req"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_chdir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "dir"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_check_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_check_t *",
+     "check"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_check_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_check_t *",
+     "check"
+    ],
+    [
+     "uv_check_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_check_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_check_t *",
+     "check"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_clock_gettime": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_clock_id",
+     "clock_id"
+    ],
+    [
+     "uv_timespec64_t *",
+     "ts"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_close": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_handle_t *",
+     "handle"
+    ],
+    [
+     "uv_close_cb",
+     "close_cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cond_broadcast": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_cond_t *",
+     "cond"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cond_destroy": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_cond_t *",
+     "cond"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cond_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_cond_t *",
+     "cond"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cond_signal": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_cond_t *",
+     "cond"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cond_timedwait": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_cond_t *",
+     "cond"
+    ],
+    [
+     "uv_mutex_t *",
+     "mutex"
+    ],
+    [
+     "uint64_t",
+     "timeout"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cond_wait": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_cond_t *",
+     "cond"
+    ],
+    [
+     "uv_mutex_t *",
+     "mutex"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cpu_info": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_cpu_info_t **",
+     "cpu_infos"
+    ],
+    [
+     "int *",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_cpumask_size": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_cwd": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_default_loop": {
+   "returns": "uv_loop_t *",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_disable_stdio_inheritance": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_dlclose": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_lib_t *",
+     "lib"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_dlerror": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "const uv_lib_t *",
+     "lib"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_dlopen": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "filename"
+    ],
+    [
+     "uv_lib_t *",
+     "lib"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_dlsym": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_lib_t *",
+     "lib"
+    ],
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "void **",
+     "ptr"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_err_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "int",
+     "err"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_err_name_r": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "int",
+     "err"
+    ],
+    [
+     "char *",
+     "buf"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_exepath": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fileno": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_handle_t *",
+     "handle"
+    ],
+    [
+     "uv_os_fd_t *",
+     "fd"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_free_cpu_info": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_cpu_info_t *",
+     "cpu_infos"
+    ],
+    [
+     "int",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_free_interface_addresses": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_interface_address_t *",
+     "addresses"
+    ],
+    [
+     "int",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_freeaddrinfo": {
+   "returns": "void",
+   "parameters": [
+    [
+     "struct addrinfo *",
+     "ai"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_access": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "int",
+     "mode"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_chmod": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "int",
+     "mode"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_chown": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_uid_t",
+     "uid"
+    ],
+    [
+     "uv_gid_t",
+     "gid"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_close": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_closedir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_dir_t *",
+     "dir"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_copyfile": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "const char *",
+     "new_path"
+    ],
+    [
+     "int",
+     "flags"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_event_getpath": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_fs_event_t *",
+     "handle"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_event_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_event_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_event_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_fs_event_t *",
+     "handle"
+    ],
+    [
+     "uv_fs_event_cb",
+     "cb"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_event_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_fs_event_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_fchmod": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "int",
+     "mode"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_fchown": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "uv_uid_t",
+     "uid"
+    ],
+    [
+     "uv_gid_t",
+     "gid"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_fdatasync": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_fstat": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_fsync": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_ftruncate": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "int64_t",
+     "offset"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_futime": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "double",
+     "atime"
+    ],
+    [
+     "double",
+     "mtime"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_get_path": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "const uv_fs_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_get_ptr": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "const uv_fs_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_get_result": {
+   "returns": "ssize_t",
+   "parameters": [
+    [
+     "const uv_fs_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_get_statbuf": {
+   "returns": "uv_stat_t *",
+   "parameters": [
+    [
+     "uv_fs_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_get_system_error": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_fs_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_get_type": {
+   "returns": "uv_fs_type",
+   "parameters": [
+    [
+     "const uv_fs_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_lchown": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_uid_t",
+     "uid"
+    ],
+    [
+     "uv_gid_t",
+     "gid"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_link": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "const char *",
+     "new_path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_lstat": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_lutime": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "double",
+     "atime"
+    ],
+    [
+     "double",
+     "mtime"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_mkdir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "int",
+     "mode"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_mkdtemp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "tpl"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_mkstemp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "tpl"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "int",
+     "flags"
+    ],
+    [
+     "int",
+     "mode"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_opendir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_poll_getpath": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_fs_poll_t *",
+     "handle"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_poll_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_poll_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_poll_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_fs_poll_t *",
+     "handle"
+    ],
+    [
+     "uv_fs_poll_cb",
+     "poll_cb"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "unsigned int",
+     "interval"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_poll_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_fs_poll_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_read": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ],
+    [
+     "int64_t",
+     "offset"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_readdir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_dir_t *",
+     "dir"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_readlink": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_realpath": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_rename": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "const char *",
+     "new_path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_req_cleanup": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_fs_t *",
+     "req"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_rmdir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_scandir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "int",
+     "flags"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_scandir_next": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_dirent_t *",
+     "ent"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_sendfile": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "out_fd"
+    ],
+    [
+     "uv_file",
+     "in_fd"
+    ],
+    [
+     "int64_t",
+     "in_offset"
+    ],
+    [
+     "size_t",
+     "length"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_stat": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_statfs": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_symlink": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "const char *",
+     "new_path"
+    ],
+    [
+     "int",
+     "flags"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_unlink": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_utime": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "const char *",
+     "path"
+    ],
+    [
+     "double",
+     "atime"
+    ],
+    [
+     "double",
+     "mtime"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_fs_write": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_fs_t *",
+     "req"
+    ],
+    [
+     "uv_file",
+     "file"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ],
+    [
+     "int64_t",
+     "offset"
+    ],
+    [
+     "uv_fs_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_get_available_memory": {
+   "returns": "uint64_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_get_constrained_memory": {
+   "returns": "uint64_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_get_free_memory": {
+   "returns": "uint64_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_get_osfhandle": {
+   "returns": "uv_os_fd_t",
+   "parameters": [
+    [
+     "int",
+     "fd"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_get_process_title": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_get_total_memory": {
+   "returns": "uint64_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_getaddrinfo": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_getaddrinfo_t *",
+     "req"
+    ],
+    [
+     "uv_getaddrinfo_cb",
+     "getaddrinfo_cb"
+    ],
+    [
+     "const char *",
+     "node"
+    ],
+    [
+     "const char *",
+     "service"
+    ],
+    [
+     "const struct addrinfo *",
+     "hints"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_getnameinfo": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_getnameinfo_t *",
+     "req"
+    ],
+    [
+     "uv_getnameinfo_cb",
+     "getnameinfo_cb"
+    ],
+    [
+     "const struct sockaddr *",
+     "addr"
+    ],
+    [
+     "int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_getrusage": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_rusage_t *",
+     "rusage"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_getrusage_thread": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_rusage_t *",
+     "rusage"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_gettimeofday": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_timeval64_t *",
+     "tv"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_guess_handle": {
+   "returns": "uv_handle_type",
+   "parameters": [
+    [
+     "uv_file",
+     "file"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_handle_get_data": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "const uv_handle_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_handle_get_loop": {
+   "returns": "uv_loop_t *",
+   "parameters": [
+    [
+     "const uv_handle_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_handle_get_type": {
+   "returns": "uv_handle_type",
+   "parameters": [
+    [
+     "const uv_handle_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_handle_set_data": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_handle_t *",
+     "handle"
+    ],
+    [
+     "void *",
+     "data"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_handle_size": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "uv_handle_type",
+     "type"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_handle_type_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "uv_handle_type",
+     "type"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_has_ref": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_handle_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_hrtime": {
+   "returns": "uint64_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_idle_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_idle_t *",
+     "idle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_idle_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_idle_t *",
+     "idle"
+    ],
+    [
+     "uv_idle_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_idle_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_idle_t *",
+     "idle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_if_indextoiid": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned int",
+     "ifindex"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_if_indextoname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned int",
+     "ifindex"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_inet_ntop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "af"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_inet_pton": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "af"
+    ],
+    [
+     "const char *",
+     "src"
+    ],
+    [
+     "void *",
+     "dst"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_interface_addresses": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_interface_address_t **",
+     "addresses"
+    ],
+    [
+     "int *",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_ip4_addr": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "ip"
+    ],
+    [
+     "int",
+     "port"
+    ],
+    [
+     "struct sockaddr_in *",
+     "addr"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_ip4_name": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const struct sockaddr_in *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_ip6_addr": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "ip"
+    ],
+    [
+     "int",
+     "port"
+    ],
+    [
+     "struct sockaddr_in6 *",
+     "addr"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_ip6_name": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const struct sockaddr_in6 *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_ip_name": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const struct sockaddr *",
+     "src"
+    ],
+    [
+     "char *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_is_active": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_handle_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_is_closing": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_handle_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_is_readable": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_stream_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_is_writable": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_stream_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_key_create": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_key_t *",
+     "key"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_key_delete": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_key_t *",
+     "key"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_key_get": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "uv_key_t *",
+     "key"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_key_set": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_key_t *",
+     "key"
+    ],
+    [
+     "void *",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_kill": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "pid"
+    ],
+    [
+     "int",
+     "signum"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_library_shutdown": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_listen": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_stream_t *",
+     "stream"
+    ],
+    [
+     "int",
+     "backlog"
+    ],
+    [
+     "uv_connection_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loadavg": {
+   "returns": "void",
+   "parameters": [
+    [
+     "double *",
+     "avg"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_alive": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_loop_t *",
+     "loop"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_close": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_configure": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_loop_option",
+     "option"
+    ]
+   ],
+   "variadic": true
+  },
+  "uv_loop_delete": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_fork": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_get_data": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "const uv_loop_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_new": {
+   "returns": "uv_loop_t *",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_loop_set_data": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "void *",
+     "data"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_loop_size": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_metrics_idle_time": {
+   "returns": "uint64_t",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_metrics_info": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_metrics_t *",
+     "metrics"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_mutex_destroy": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_mutex_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_mutex_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_mutex_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_mutex_init_recursive": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_mutex_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_mutex_lock": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_mutex_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_mutex_trylock": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_mutex_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_mutex_unlock": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_mutex_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_now": {
+   "returns": "uint64_t",
+   "parameters": [
+    [
+     "const uv_loop_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_open_osfhandle": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_os_fd_t",
+     "os_fd"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_environ": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_env_item_t **",
+     "envitems"
+    ],
+    [
+     "int *",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_free_environ": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_env_item_t *",
+     "envitems"
+    ],
+    [
+     "int",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_free_group": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_group_t *",
+     "grp"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_free_passwd": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_passwd_t *",
+     "pwd"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_get_group": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_group_t *",
+     "grp"
+    ],
+    [
+     "uv_uid_t",
+     "gid"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_get_passwd": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_passwd_t *",
+     "pwd"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_get_passwd2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_passwd_t *",
+     "pwd"
+    ],
+    [
+     "uv_uid_t",
+     "uid"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_getenv": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_gethostname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_getpid": {
+   "returns": "uv_pid_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_os_getppid": {
+   "returns": "uv_pid_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_os_getpriority": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_pid_t",
+     "pid"
+    ],
+    [
+     "int *",
+     "priority"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_homedir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_setenv": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "const char *",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_setpriority": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_pid_t",
+     "pid"
+    ],
+    [
+     "int",
+     "priority"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_tmpdir": {
+   "returns": "int",
+   "parameters": [
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_uname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_utsname_t *",
+     "buffer"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_os_unsetenv": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "name"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_file *",
+     "fds"
+    ],
+    [
+     "int",
+     "read_flags"
+    ],
+    [
+     "int",
+     "write_flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_bind": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "const char *",
+     "name"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_bind2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "size_t",
+     "namelen"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_chmod": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_connect": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_connect_t *",
+     "req"
+    ],
+    [
+     "uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "uv_connect_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_connect2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_connect_t *",
+     "req"
+    ],
+    [
+     "uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "size_t",
+     "namelen"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ],
+    [
+     "uv_connect_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_getpeername": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_getsockname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "ipc"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_pipe_t *",
+     ""
+    ],
+    [
+     "uv_file",
+     "file"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_pending_count": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_pipe_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_pending_instances": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_pipe_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "count"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_pipe_pending_type": {
+   "returns": "uv_handle_type",
+   "parameters": [
+    [
+     "uv_pipe_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_poll_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_poll_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "fd"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_poll_init_socket": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_poll_t *",
+     "handle"
+    ],
+    [
+     "uv_os_sock_t",
+     "socket"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_poll_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_poll_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "events"
+    ],
+    [
+     "uv_poll_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_poll_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_poll_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_prepare_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_prepare_t *",
+     "prepare"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_prepare_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_prepare_t *",
+     "prepare"
+    ],
+    [
+     "uv_prepare_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_prepare_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_prepare_t *",
+     "prepare"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_print_active_handles": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "FILE *",
+     "stream"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_print_all_handles": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "FILE *",
+     "stream"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_process_get_pid": {
+   "returns": "uv_pid_t",
+   "parameters": [
+    [
+     "const uv_process_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_process_kill": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_process_t *",
+     ""
+    ],
+    [
+     "int",
+     "signum"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_queue_work": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_work_t *",
+     "req"
+    ],
+    [
+     "uv_work_cb",
+     "work_cb"
+    ],
+    [
+     "uv_after_work_cb",
+     "after_work_cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_random": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_random_t *",
+     "req"
+    ],
+    [
+     "void *",
+     "buf"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ],
+    [
+     "unsigned",
+     "flags"
+    ],
+    [
+     "uv_random_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_read_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_stream_t *",
+     ""
+    ],
+    [
+     "uv_alloc_cb",
+     "alloc_cb"
+    ],
+    [
+     "uv_read_cb",
+     "read_cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_read_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_stream_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_recv_buffer_size": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_handle_t *",
+     "handle"
+    ],
+    [
+     "int *",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_ref": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_handle_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_replace_allocator": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_malloc_func",
+     "malloc_func"
+    ],
+    [
+     "uv_realloc_func",
+     "realloc_func"
+    ],
+    [
+     "uv_calloc_func",
+     "calloc_func"
+    ],
+    [
+     "uv_free_func",
+     "free_func"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_req_get_data": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "const uv_req_t *",
+     "req"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_req_get_type": {
+   "returns": "uv_req_type",
+   "parameters": [
+    [
+     "const uv_req_t *",
+     "req"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_req_set_data": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_req_t *",
+     "req"
+    ],
+    [
+     "void *",
+     "data"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_req_size": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "uv_req_type",
+     "type"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_req_type_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "uv_req_type",
+     "type"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_resident_set_memory": {
+   "returns": "int",
+   "parameters": [
+    [
+     "size_t *",
+     "rss"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_run": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_run_mode",
+     "mode"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_destroy": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_rdlock": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_rdunlock": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_tryrdlock": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_trywrlock": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_wrlock": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_rwlock_wrunlock": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_rwlock_t *",
+     "rwlock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_sem_destroy": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_sem_t *",
+     "sem"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_sem_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_sem_t *",
+     "sem"
+    ],
+    [
+     "unsigned int",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_sem_post": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_sem_t *",
+     "sem"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_sem_trywait": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_sem_t *",
+     "sem"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_sem_wait": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_sem_t *",
+     "sem"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_send_buffer_size": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_handle_t *",
+     "handle"
+    ],
+    [
+     "int *",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_set_process_title": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "title"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_setup_args": {
+   "returns": "char **",
+   "parameters": [
+    [
+     "int",
+     "argc"
+    ],
+    [
+     "char **",
+     "argv"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_shutdown": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_shutdown_t *",
+     "req"
+    ],
+    [
+     "uv_stream_t *",
+     "handle"
+    ],
+    [
+     "uv_shutdown_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_signal_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_signal_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_signal_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_signal_t *",
+     "handle"
+    ],
+    [
+     "uv_signal_cb",
+     "signal_cb"
+    ],
+    [
+     "int",
+     "signum"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_signal_start_oneshot": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_signal_t *",
+     "handle"
+    ],
+    [
+     "uv_signal_cb",
+     "signal_cb"
+    ],
+    [
+     "int",
+     "signum"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_signal_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_signal_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_sleep": {
+   "returns": "void",
+   "parameters": [
+    [
+     "unsigned int",
+     "msec"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_socketpair": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "type"
+    ],
+    [
+     "int",
+     "protocol"
+    ],
+    [
+     "uv_os_sock_t *",
+     "socket_vector"
+    ],
+    [
+     "int",
+     "flags0"
+    ],
+    [
+     "int",
+     "flags1"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_spawn": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_process_t *",
+     "handle"
+    ],
+    [
+     "const uv_process_options_t *",
+     "options"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_stop": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_stream_get_write_queue_size": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const uv_stream_t *",
+     "stream"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_stream_set_blocking": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_stream_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "blocking"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_strerror": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "int",
+     "err"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_strerror_r": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "int",
+     "err"
+    ],
+    [
+     "char *",
+     "buf"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_bind": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "const struct sockaddr *",
+     "addr"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_close_reset": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "uv_close_cb",
+     "close_cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_connect": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_connect_t *",
+     "req"
+    ],
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "const struct sockaddr *",
+     "addr"
+    ],
+    [
+     "uv_connect_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_getpeername": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "struct sockaddr *",
+     "name"
+    ],
+    [
+     "int *",
+     "namelen"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_getsockname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "struct sockaddr *",
+     "name"
+    ],
+    [
+     "int *",
+     "namelen"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_tcp_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_init_ex": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_keepalive": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "enable"
+    ],
+    [
+     "unsigned int",
+     "delay"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_keepalive_ex": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "on"
+    ],
+    [
+     "unsigned int",
+     "idle"
+    ],
+    [
+     "unsigned int",
+     "intvl"
+    ],
+    [
+     "unsigned int",
+     "cnt"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_nodelay": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "enable"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "uv_os_sock_t",
+     "sock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tcp_simultaneous_accepts": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tcp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "enable"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_create": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t *",
+     "tid"
+    ],
+    [
+     "uv_thread_cb",
+     "entry"
+    ],
+    [
+     "void *",
+     "arg"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_create_ex": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t *",
+     "tid"
+    ],
+    [
+     "const uv_thread_options_t *",
+     "params"
+    ],
+    [
+     "uv_thread_cb",
+     "entry"
+    ],
+    [
+     "void *",
+     "arg"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_detach": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t *",
+     "tid"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_equal": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_thread_t *",
+     "t1"
+    ],
+    [
+     "const uv_thread_t *",
+     "t2"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_getaffinity": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t *",
+     "tid"
+    ],
+    [
+     "char *",
+     "cpumask"
+    ],
+    [
+     "size_t",
+     "mask_size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_getcpu": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_thread_getname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t *",
+     "tid"
+    ],
+    [
+     "char *",
+     "name"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_getpriority": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t",
+     "tid"
+    ],
+    [
+     "int *",
+     "priority"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_join": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t *",
+     "tid"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_self": {
+   "returns": "uv_thread_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_thread_setaffinity": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t *",
+     "tid"
+    ],
+    [
+     "char *",
+     "cpumask"
+    ],
+    [
+     "char *",
+     "oldmask"
+    ],
+    [
+     "size_t",
+     "mask_size"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_setname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "name"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_thread_setpriority": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_thread_t",
+     "tid"
+    ],
+    [
+     "int",
+     "priority"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_timer_again": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_timer_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_timer_get_due_in": {
+   "returns": "uint64_t",
+   "parameters": [
+    [
+     "const uv_timer_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_timer_get_repeat": {
+   "returns": "uint64_t",
+   "parameters": [
+    [
+     "const uv_timer_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_timer_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_timer_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_timer_set_repeat": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_timer_t *",
+     "handle"
+    ],
+    [
+     "uint64_t",
+     "repeat"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_timer_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_timer_t *",
+     "handle"
+    ],
+    [
+     "uv_timer_cb",
+     "cb"
+    ],
+    [
+     "uint64_t",
+     "timeout"
+    ],
+    [
+     "uint64_t",
+     "repeat"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_timer_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_timer_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_translate_sys_error": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "sys_errno"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_try_write": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_stream_t *",
+     "handle"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_try_write2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_stream_t *",
+     "handle"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ],
+    [
+     "uv_stream_t *",
+     "send_handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tty_get_vterm_state": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tty_vtermstate_t *",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tty_get_winsize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tty_t *",
+     ""
+    ],
+    [
+     "int *",
+     "width"
+    ],
+    [
+     "int *",
+     "height"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tty_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_tty_t *",
+     ""
+    ],
+    [
+     "uv_file",
+     "fd"
+    ],
+    [
+     "int",
+     "readable"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tty_reset_mode": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_tty_set_mode": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_tty_t *",
+     ""
+    ],
+    [
+     "uv_tty_mode_t",
+     "mode"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_tty_set_vterm_state": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_tty_vtermstate_t",
+     "state"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_bind": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "const struct sockaddr *",
+     "addr"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_connect": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "const struct sockaddr *",
+     "addr"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_get_send_queue_count": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const uv_udp_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_get_send_queue_size": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const uv_udp_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_getpeername": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_udp_t *",
+     "handle"
+    ],
+    [
+     "struct sockaddr *",
+     "name"
+    ],
+    [
+     "int *",
+     "namelen"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_getsockname": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_udp_t *",
+     "handle"
+    ],
+    [
+     "struct sockaddr *",
+     "name"
+    ],
+    [
+     "int *",
+     "namelen"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_init": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_udp_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_init_ex": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ],
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "uv_os_sock_t",
+     "sock"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_open_ex": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "uv_os_sock_t",
+     "sock"
+    ],
+    [
+     "unsigned int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_recv_start": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "uv_alloc_cb",
+     "alloc_cb"
+    ],
+    [
+     "uv_udp_recv_cb",
+     "recv_cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_recv_stop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_send": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_send_t *",
+     "req"
+    ],
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ],
+    [
+     "const struct sockaddr *",
+     "addr"
+    ],
+    [
+     "uv_udp_send_cb",
+     "send_cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_set_broadcast": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "on"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_set_membership": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "const char *",
+     "multicast_addr"
+    ],
+    [
+     "const char *",
+     "interface_addr"
+    ],
+    [
+     "uv_membership",
+     "membership"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_set_multicast_interface": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "const char *",
+     "interface_addr"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_set_multicast_loop": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "on"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_set_multicast_ttl": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "ttl"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_set_source_membership": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "const char *",
+     "multicast_addr"
+    ],
+    [
+     "const char *",
+     "interface_addr"
+    ],
+    [
+     "const char *",
+     "source_addr"
+    ],
+    [
+     "uv_membership",
+     "membership"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_set_ttl": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "int",
+     "ttl"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_try_send": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_udp_t *",
+     "handle"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ],
+    [
+     "const struct sockaddr *",
+     "addr"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_udp_using_recvmmsg": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uv_udp_t *",
+     "handle"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_unref": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_handle_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_update_time": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_uptime": {
+   "returns": "int",
+   "parameters": [
+    [
+     "double *",
+     "uptime"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_utf16_length_as_wtf8": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const uint16_t *",
+     "utf16"
+    ],
+    [
+     "ssize_t",
+     "utf16_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_utf16_to_wtf8": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const uint16_t *",
+     "utf16"
+    ],
+    [
+     "ssize_t",
+     "utf16_len"
+    ],
+    [
+     "char **",
+     "wtf8_ptr"
+    ],
+    [
+     "size_t *",
+     "wtf8_len_ptr"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_version": {
+   "returns": "unsigned int",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_version_string": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "uv_walk": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uv_loop_t *",
+     "loop"
+    ],
+    [
+     "uv_walk_cb",
+     "walk_cb"
+    ],
+    [
+     "void *",
+     "arg"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_write": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_write_t *",
+     "req"
+    ],
+    [
+     "uv_stream_t *",
+     "handle"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ],
+    [
+     "uv_write_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_write2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uv_write_t *",
+     "req"
+    ],
+    [
+     "uv_stream_t *",
+     "handle"
+    ],
+    [
+     "const uv_buf_t *",
+     "bufs"
+    ],
+    [
+     "unsigned int",
+     "nbufs"
+    ],
+    [
+     "uv_stream_t *",
+     "send_handle"
+    ],
+    [
+     "uv_write_cb",
+     "cb"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_write_nwritten": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const uv_write_t *",
+     "req"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_wtf8_length_as_utf16": {
+   "returns": "ssize_t",
+   "parameters": [
+    [
+     "const char *",
+     "wtf8"
+    ]
+   ],
+   "variadic": false
+  },
+  "uv_wtf8_to_utf16": {
+   "returns": "void",
+   "parameters": [
+    [
+     "const char *",
+     "wtf8"
+    ],
+    [
+     "uint16_t *",
+     "utf16"
+    ],
+    [
+     "size_t",
+     "utf16_len"
+    ]
+   ],
+   "variadic": false
+  }
+ },
+ "constants": {
+  "run": {
+   "bits": false,
+   "values": {
+    "0": "UV_RUN_DEFAULT",
+    "1": "UV_RUN_ONCE",
+    "2": "UV_RUN_NOWAIT"
+   }
+  }
+ },
+ "parameters": {},
+ "types": {
+  "uv_run_mode": "run"
+ },
+ "profiles": {}
+}

@@ -2,7 +2,7 @@
 # together, and which parameter takes which group. A parameter is matched by
 # its name in the header, in any zlib function.
 library = "zlib"
-header = "zlib.h"
+headers = ["zlib.h"]
 link = ["-lz"]
 
 [constants]

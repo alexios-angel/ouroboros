@@ -1,0 +1,949 @@
+{
+ "library": "libjpeg",
+ "headers": [
+  "stdio.h",
+  "jpeglib.h"
+ ],
+ "functions": {
+  "jpeg12_crop_scanline": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "JDIMENSION *",
+     "xoffset"
+    ],
+    [
+     "JDIMENSION *",
+     "width"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg12_read_raw_data": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "J12SAMPIMAGE",
+     "data"
+    ],
+    [
+     "JDIMENSION",
+     "max_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg12_read_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "J12SAMPARRAY",
+     "scanlines"
+    ],
+    [
+     "JDIMENSION",
+     "max_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg12_skip_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "JDIMENSION",
+     "num_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg12_write_raw_data": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "J12SAMPIMAGE",
+     "data"
+    ],
+    [
+     "JDIMENSION",
+     "num_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg12_write_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "J12SAMPARRAY",
+     "scanlines"
+    ],
+    [
+     "JDIMENSION",
+     "num_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg16_read_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "J16SAMPARRAY",
+     "scanlines"
+    ],
+    [
+     "JDIMENSION",
+     "max_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg16_write_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "J16SAMPARRAY",
+     "scanlines"
+    ],
+    [
+     "JDIMENSION",
+     "num_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_CreateCompress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "version"
+    ],
+    [
+     "size_t",
+     "structsize"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_CreateDecompress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "version"
+    ],
+    [
+     "size_t",
+     "structsize"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_abort": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_common_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_abort_compress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_abort_decompress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_add_quant_table": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "which_tbl"
+    ],
+    [
+     "const unsigned int *",
+     "basic_table"
+    ],
+    [
+     "int",
+     "scale_factor"
+    ],
+    [
+     "boolean",
+     "force_baseline"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_alloc_huff_table": {
+   "returns": "JHUFF_TBL *",
+   "parameters": [
+    [
+     "j_common_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_alloc_quant_table": {
+   "returns": "JQUANT_TBL *",
+   "parameters": [
+    [
+     "j_common_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_calc_jpeg_dimensions": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_calc_output_dimensions": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_consume_input": {
+   "returns": "int",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_copy_critical_parameters": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "srcinfo"
+    ],
+    [
+     "j_compress_ptr",
+     "dstinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_core_output_dimensions": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_crop_scanline": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "JDIMENSION *",
+     "xoffset"
+    ],
+    [
+     "JDIMENSION *",
+     "width"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_default_colorspace": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_default_qtables": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "boolean",
+     "force_baseline"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_destroy": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_common_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_destroy_compress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_destroy_decompress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_enable_lossless": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "predictor_selection_value"
+    ],
+    [
+     "int",
+     "point_transform"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_finish_compress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_finish_decompress": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_finish_output": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_has_multiple_scans": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_input_complete": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_mem_dest": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "unsigned char **",
+     "outbuffer"
+    ],
+    [
+     "unsigned long *",
+     "outsize"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_mem_src": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "const unsigned char *",
+     "inbuffer"
+    ],
+    [
+     "unsigned long",
+     "insize"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_new_colormap": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_quality_scaling": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "quality"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_read_coefficients": {
+   "returns": "jvirt_barray_ptr *",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_read_header": {
+   "returns": "int",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "boolean",
+     "require_image"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_read_icc_profile": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "JOCTET **",
+     "icc_data_ptr"
+    ],
+    [
+     "unsigned int *",
+     "icc_data_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_read_raw_data": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "JSAMPIMAGE",
+     "data"
+    ],
+    [
+     "JDIMENSION",
+     "max_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_read_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "JSAMPARRAY",
+     "scanlines"
+    ],
+    [
+     "JDIMENSION",
+     "max_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_resync_to_restart": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "desired"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_save_markers": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "marker_code"
+    ],
+    [
+     "unsigned int",
+     "length_limit"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_set_colorspace": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "J_COLOR_SPACE",
+     "colorspace"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_set_defaults": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_set_linear_quality": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "scale_factor"
+    ],
+    [
+     "boolean",
+     "force_baseline"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_set_marker_processor": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "marker_code"
+    ],
+    [
+     "jpeg_marker_parser_method",
+     "routine"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_set_quality": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "quality"
+    ],
+    [
+     "boolean",
+     "force_baseline"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_simple_progression": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_skip_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "JDIMENSION",
+     "num_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_start_compress": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "boolean",
+     "write_all_tables"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_start_decompress": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_start_output": {
+   "returns": "boolean",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "scan_number"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_std_error": {
+   "returns": "struct jpeg_error_mgr *",
+   "parameters": [
+    [
+     "struct jpeg_error_mgr *",
+     "err"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_stdio_dest": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "FILE *",
+     "outfile"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_stdio_src": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_decompress_ptr",
+     "cinfo"
+    ],
+    [
+     "FILE *",
+     "infile"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_suppress_tables": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "boolean",
+     "suppress"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_coefficients": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "jvirt_barray_ptr *",
+     "coef_arrays"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_icc_profile": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "const JOCTET *",
+     "icc_data_ptr"
+    ],
+    [
+     "unsigned int",
+     "icc_data_len"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_m_byte": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "val"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_m_header": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "marker"
+    ],
+    [
+     "unsigned int",
+     "datalen"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_marker": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "int",
+     "marker"
+    ],
+    [
+     "const JOCTET *",
+     "dataptr"
+    ],
+    [
+     "unsigned int",
+     "datalen"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_raw_data": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "JSAMPIMAGE",
+     "data"
+    ],
+    [
+     "JDIMENSION",
+     "num_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_scanlines": {
+   "returns": "JDIMENSION",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ],
+    [
+     "JSAMPARRAY",
+     "scanlines"
+    ],
+    [
+     "JDIMENSION",
+     "num_lines"
+    ]
+   ],
+   "variadic": false
+  },
+  "jpeg_write_tables": {
+   "returns": "void",
+   "parameters": [
+    [
+     "j_compress_ptr",
+     "cinfo"
+    ]
+   ],
+   "variadic": false
+  }
+ },
+ "constants": {},
+ "parameters": {},
+ "types": {},
+ "profiles": {}
+}

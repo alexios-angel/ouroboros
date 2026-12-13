@@ -1,0 +1,1082 @@
+{
+ "library": "zstd",
+ "headers": [
+  "zstd.h"
+ ],
+ "functions": {
+  "ZSTD_CCtx_loadDictionary": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_CCtx_loadDictionary_advanced": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ],
+    [
+     "ZSTD_dictLoadMethod_e",
+     "dictLoadMethod"
+    ],
+    [
+     "ZSTD_dictContentType_e",
+     "dictContentType"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_CCtx_refCDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "const ZSTD_CDict *",
+     "cdict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_CCtx_refPrefix": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "const void *",
+     "prefix"
+    ],
+    [
+     "size_t",
+     "prefixSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_CCtx_reset": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "ZSTD_ResetDirective",
+     "reset"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_CCtx_setParameter": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "ZSTD_cParameter",
+     "param"
+    ],
+    [
+     "int",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_CCtx_setPledgedSrcSize": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "unsigned long long",
+     "pledgedSrcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_CStreamInSize": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_CStreamOutSize": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_DCtx_loadDictionary": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_DCtx_loadDictionary_advanced": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ],
+    [
+     "ZSTD_dictLoadMethod_e",
+     "dictLoadMethod"
+    ],
+    [
+     "ZSTD_dictContentType_e",
+     "dictContentType"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_DCtx_refDDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "const ZSTD_DDict *",
+     "ddict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_DCtx_refPrefix": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "const void *",
+     "prefix"
+    ],
+    [
+     "size_t",
+     "prefixSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_DCtx_reset": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "ZSTD_ResetDirective",
+     "reset"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_DCtx_setParameter": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "ZSTD_dParameter",
+     "param"
+    ],
+    [
+     "int",
+     "value"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_DStreamInSize": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_DStreamOutSize": {
+   "returns": "size_t",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_cParam_getBounds": {
+   "returns": "ZSTD_bounds",
+   "parameters": [
+    [
+     "ZSTD_cParameter",
+     "cParam"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compress": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compress2": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compressBound": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compressCCtx": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compressStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CStream *",
+     "zcs"
+    ],
+    [
+     "ZSTD_outBuffer *",
+     "output"
+    ],
+    [
+     "ZSTD_inBuffer *",
+     "input"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compressStream2": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "ZSTD_outBuffer *",
+     "output"
+    ],
+    [
+     "ZSTD_inBuffer *",
+     "input"
+    ],
+    [
+     "ZSTD_EndDirective",
+     "endOp"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compress_usingCDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const ZSTD_CDict *",
+     "cdict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_compress_usingDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "ctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_createCCtx": {
+   "returns": "ZSTD_CCtx *",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_createCDict": {
+   "returns": "ZSTD_CDict *",
+   "parameters": [
+    [
+     "const void *",
+     "dictBuffer"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_createCStream": {
+   "returns": "ZSTD_CStream *",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_createDCtx": {
+   "returns": "ZSTD_DCtx *",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_createDDict": {
+   "returns": "ZSTD_DDict *",
+   "parameters": [
+    [
+     "const void *",
+     "dictBuffer"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_createDDict_byReference": {
+   "returns": "ZSTD_DDict *",
+   "parameters": [
+    [
+     "const void *",
+     "dictBuffer"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_createDStream": {
+   "returns": "ZSTD_DStream *",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_dParam_getBounds": {
+   "returns": "ZSTD_bounds",
+   "parameters": [
+    [
+     "ZSTD_dParameter",
+     "dParam"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_decompress": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "compressedSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_decompressDCtx": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_decompressStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DStream *",
+     "zds"
+    ],
+    [
+     "ZSTD_outBuffer *",
+     "output"
+    ],
+    [
+     "ZSTD_inBuffer *",
+     "input"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_decompress_usingDDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const ZSTD_DDict *",
+     "ddict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_decompress_usingDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ],
+    [
+     "void *",
+     "dst"
+    ],
+    [
+     "size_t",
+     "dstCapacity"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ],
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_defaultCLevel": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_endStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CStream *",
+     "zcs"
+    ],
+    [
+     "ZSTD_outBuffer *",
+     "output"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_findFrameCompressedSize": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_flushStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CStream *",
+     "zcs"
+    ],
+    [
+     "ZSTD_outBuffer *",
+     "output"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_freeCCtx": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CCtx *",
+     "cctx"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_freeCDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CDict *",
+     "CDict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_freeCStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CStream *",
+     "zcs"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_freeDCtx": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DCtx *",
+     "dctx"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_freeDDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DDict *",
+     "ddict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_freeDStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DStream *",
+     "zds"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getDecompressedSize": {
+   "returns": "unsigned long long",
+   "parameters": [
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getDictID_fromCDict": {
+   "returns": "unsigned",
+   "parameters": [
+    [
+     "const ZSTD_CDict *",
+     "cdict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getDictID_fromDDict": {
+   "returns": "unsigned",
+   "parameters": [
+    [
+     "const ZSTD_DDict *",
+     "ddict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getDictID_fromDict": {
+   "returns": "unsigned",
+   "parameters": [
+    [
+     "const void *",
+     "dict"
+    ],
+    [
+     "size_t",
+     "dictSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getDictID_fromFrame": {
+   "returns": "unsigned",
+   "parameters": [
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getErrorCode": {
+   "returns": "ZSTD_ErrorCode",
+   "parameters": [
+    [
+     "size_t",
+     "functionResult"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getErrorName": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "size_t",
+     "result"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getFrameContentSize": {
+   "returns": "unsigned long long",
+   "parameters": [
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_getFrameHeader": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_FrameHeader *",
+     "zfhPtr"
+    ],
+    [
+     "const void *",
+     "src"
+    ],
+    [
+     "size_t",
+     "srcSize"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_initCStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_CStream *",
+     "zcs"
+    ],
+    [
+     "int",
+     "compressionLevel"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_initDStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "ZSTD_DStream *",
+     "zds"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_isError": {
+   "returns": "unsigned",
+   "parameters": [
+    [
+     "size_t",
+     "result"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_maxCLevel": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_minCLevel": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_sizeof_CCtx": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const ZSTD_CCtx *",
+     "cctx"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_sizeof_CDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const ZSTD_CDict *",
+     "cdict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_sizeof_CStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const ZSTD_CStream *",
+     "zcs"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_sizeof_DCtx": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const ZSTD_DCtx *",
+     "dctx"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_sizeof_DDict": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const ZSTD_DDict *",
+     "ddict"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_sizeof_DStream": {
+   "returns": "size_t",
+   "parameters": [
+    [
+     "const ZSTD_DStream *",
+     "zds"
+    ]
+   ],
+   "variadic": false
+  },
+  "ZSTD_versionNumber": {
+   "returns": "unsigned",
+   "parameters": [],
+   "variadic": false
+  },
+  "ZSTD_versionString": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  }
+ },
+ "constants": {
+  "directive": {
+   "bits": false,
+   "values": {
+    "0": "ZSTD_e_continue",
+    "1": "ZSTD_e_flush",
+    "2": "ZSTD_e_end"
+   }
+  },
+  "parameter": {
+   "bits": false,
+   "values": {
+    "100": "ZSTD_c_compressionLevel",
+    "101": "ZSTD_c_windowLog",
+    "102": "ZSTD_c_hashLog",
+    "103": "ZSTD_c_chainLog",
+    "104": "ZSTD_c_searchLog",
+    "105": "ZSTD_c_minMatch",
+    "106": "ZSTD_c_targetLength",
+    "107": "ZSTD_c_strategy",
+    "130": "ZSTD_c_targetCBlockSize",
+    "160": "ZSTD_c_enableLongDistanceMatching",
+    "161": "ZSTD_c_ldmHashLog",
+    "162": "ZSTD_c_ldmMinMatch",
+    "163": "ZSTD_c_ldmBucketSizeLog",
+    "164": "ZSTD_c_ldmHashRateLog",
+    "200": "ZSTD_c_contentSizeFlag",
+    "201": "ZSTD_c_checksumFlag",
+    "202": "ZSTD_c_dictIDFlag",
+    "400": "ZSTD_c_nbWorkers",
+    "401": "ZSTD_c_jobSize",
+    "402": "ZSTD_c_overlapLog",
+    "500": "ZSTD_c_experimentalParam1",
+    "10": "ZSTD_c_experimentalParam2",
+    "1000": "ZSTD_c_experimentalParam3",
+    "1001": "ZSTD_c_experimentalParam4",
+    "1002": "ZSTD_c_experimentalParam5",
+    "1004": "ZSTD_c_experimentalParam7",
+    "1005": "ZSTD_c_experimentalParam8",
+    "1006": "ZSTD_c_experimentalParam9",
+    "1007": "ZSTD_c_experimentalParam10",
+    "1008": "ZSTD_c_experimentalParam11",
+    "1009": "ZSTD_c_experimentalParam12",
+    "1010": "ZSTD_c_experimentalParam13",
+    "1011": "ZSTD_c_experimentalParam14",
+    "1012": "ZSTD_c_experimentalParam15",
+    "1013": "ZSTD_c_experimentalParam16",
+    "1014": "ZSTD_c_experimentalParam17",
+    "1015": "ZSTD_c_experimentalParam18",
+    "1016": "ZSTD_c_experimentalParam19",
+    "1017": "ZSTD_c_experimentalParam20"
+   }
+  },
+  "dparameter": {
+   "bits": false,
+   "values": {
+    "100": "ZSTD_d_windowLogMax",
+    "1000": "ZSTD_d_experimentalParam1",
+    "1001": "ZSTD_d_experimentalParam2",
+    "1002": "ZSTD_d_experimentalParam3",
+    "1003": "ZSTD_d_experimentalParam4",
+    "1004": "ZSTD_d_experimentalParam5",
+    "1005": "ZSTD_d_experimentalParam6"
+   }
+  }
+ },
+ "parameters": {},
+ "types": {
+  "ZSTD_EndDirective": "directive",
+  "ZSTD_cParameter": "parameter",
+  "ZSTD_dParameter": "dparameter"
+ },
+ "profiles": {}
+}

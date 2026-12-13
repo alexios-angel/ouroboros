@@ -1,0 +1,16 @@
+library = "libpng"
+headers = ["png.h"]
+own = ["/png.h", "/pngconf.h"]
+link = ["-lpng16", "-lz"]
+profiles = false
+
+[constants]
+color_type = { prefix = "PNG_COLOR_TYPE_" }
+interlace = { prefix = "PNG_INTERLACE_" }
+transforms = { prefix = "PNG_TRANSFORM_", bits = true }
+
+[parameters]
+color_type = "color_type"
+interlace_method = "interlace"
+interlace_type = "interlace"
+transforms = "transforms"

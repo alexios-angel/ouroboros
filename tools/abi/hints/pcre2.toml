@@ -1,0 +1,5 @@
+library = "pcre2"
+headers = ["pcre2.h"]
+defines = ["PCRE2_CODE_UNIT_WIDTH=8"]
+link = ["-lpcre2-8"]
+profiles = false

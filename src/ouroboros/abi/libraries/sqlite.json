@@ -1,0 +1,3503 @@
+{
+ "library": "sqlite",
+ "headers": [
+  "sqlite3.h"
+ ],
+ "functions": {
+  "sqlite3_aggregate_context": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "int",
+     "nBytes"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_aggregate_count": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_backup_finish": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_backup *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_backup_init": {
+   "returns": "sqlite3_backup *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "pDest"
+    ],
+    [
+     "const char *",
+     "zDestName"
+    ],
+    [
+     "sqlite3 *",
+     "pSource"
+    ],
+    [
+     "const char *",
+     "zSourceName"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_backup_pagecount": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_backup *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_backup_remaining": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_backup *",
+     "p"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_backup_step": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_backup *",
+     "p"
+    ],
+    [
+     "int",
+     "nPage"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_double": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "double",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_int": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_int64": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "sqlite3_int64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_null": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_parameter_count": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_parameter_index": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "const char *",
+     "zName"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_parameter_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_value": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "const sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_zeroblob": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "int",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_bind_zeroblob64": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "sqlite3_uint64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_blob_bytes": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_blob *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_blob_close": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_blob *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_blob_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "const char *",
+     "zDb"
+    ],
+    [
+     "const char *",
+     "zTable"
+    ],
+    [
+     "const char *",
+     "zColumn"
+    ],
+    [
+     "sqlite3_int64",
+     "iRow"
+    ],
+    [
+     "int",
+     "flags"
+    ],
+    [
+     "sqlite3_blob **",
+     "ppBlob"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_blob_read": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_blob *",
+     ""
+    ],
+    [
+     "void *",
+     "Z"
+    ],
+    [
+     "int",
+     "N"
+    ],
+    [
+     "int",
+     "iOffset"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_blob_reopen": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_blob *",
+     ""
+    ],
+    [
+     "sqlite3_int64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_blob_write": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_blob *",
+     ""
+    ],
+    [
+     "const void *",
+     "z"
+    ],
+    [
+     "int",
+     "n"
+    ],
+    [
+     "int",
+     "iOffset"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_busy_timeout": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     "ms"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_changes": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_changes64": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_clear_bindings": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_close": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_close_v2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_blob": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_bytes": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_bytes16": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_count": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_database_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_database_name16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_decltype": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_decltype16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_double": {
+   "returns": "double",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_int": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_int64": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_name16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_origin_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_origin_name16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_table_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_table_name16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_text": {
+   "returns": "const unsigned char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_text16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_type": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_column_value": {
+   "returns": "sqlite3_value *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "iCol"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_compileoption_get": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_compileoption_used": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "zOptName"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_complete": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "sql"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_complete16": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const void *",
+     "sql"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_config": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_context_db_handle": {
+   "returns": "sqlite3 *",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_create_filename": {
+   "returns": "sqlite3_filename",
+   "parameters": [
+    [
+     "const char *",
+     "zDatabase"
+    ],
+    [
+     "const char *",
+     "zJournal"
+    ],
+    [
+     "const char *",
+     "zWal"
+    ],
+    [
+     "int",
+     "nParam"
+    ],
+    [
+     "const char **",
+     "azParam"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_create_module": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zName"
+    ],
+    [
+     "const sqlite3_module *",
+     "p"
+    ],
+    [
+     "void *",
+     "pClientData"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_data_count": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_database_file_object": {
+   "returns": "sqlite3_file *",
+   "parameters": [
+    [
+     "const char *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_cacheflush": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_config": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     "op"
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_db_filename": {
+   "returns": "sqlite3_filename",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zDbName"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_handle": {
+   "returns": "sqlite3 *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_mutex": {
+   "returns": "sqlite3_mutex *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_name": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_readonly": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zDbName"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_release_memory": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_status": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     "op"
+    ],
+    [
+     "int *",
+     "pCur"
+    ],
+    [
+     "int *",
+     "pHiwtr"
+    ],
+    [
+     "int",
+     "resetFlg"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_db_status64": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "sqlite3_int64 *",
+     ""
+    ],
+    [
+     "sqlite3_int64 *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_declare_vtab": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "const char *",
+     "zSQL"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_deserialize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSchema"
+    ],
+    [
+     "unsigned char *",
+     "pData"
+    ],
+    [
+     "sqlite3_int64",
+     "szDb"
+    ],
+    [
+     "sqlite3_int64",
+     "szBuf"
+    ],
+    [
+     "unsigned",
+     "mFlags"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_drop_modules": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char **",
+     "azKeep"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_enable_load_extension": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "int",
+     "onoff"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_enable_shared_cache": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_errcode": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_errmsg": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_errmsg16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_error_offset": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_errstr": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_expanded_sql": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_expired": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_extended_errcode": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_extended_result_codes": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     "onoff"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_file_control": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "const char *",
+     "zDbName"
+    ],
+    [
+     "int",
+     "op"
+    ],
+    [
+     "void *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_filename_database": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_filename_journal": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_filename_wal": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_finalize": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_free_filename": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_free_table": {
+   "returns": "void",
+   "parameters": [
+    [
+     "char **",
+     "result"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_get_autocommit": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_get_auxdata": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_get_clientdata": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_get_table": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSql"
+    ],
+    [
+     "char ** *",
+     "pazResult"
+    ],
+    [
+     "int *",
+     "pnRow"
+    ],
+    [
+     "int *",
+     "pnColumn"
+    ],
+    [
+     "char **",
+     "pzErrmsg"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_global_recover": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_hard_heap_limit64": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3_int64",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_incomplete": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "const char *",
+     "sql"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_initialize": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_interrupt": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_is_interrupted": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_keyword_check": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_keyword_count": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_keyword_name": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     ""
+    ],
+    [
+     "const char **",
+     ""
+    ],
+    [
+     "int *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_last_insert_rowid": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_libversion": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_libversion_number": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_limit": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     "id"
+    ],
+    [
+     "int",
+     "newVal"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_load_extension": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zFile"
+    ],
+    [
+     "const char *",
+     "zProc"
+    ],
+    [
+     "char **",
+     "pzErrMsg"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_log": {
+   "returns": "void",
+   "parameters": [
+    [
+     "int",
+     "iErrCode"
+    ],
+    [
+     "const char *",
+     "zFormat"
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_malloc": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_malloc64": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "sqlite3_uint64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_memory_highwater": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "int",
+     "resetFlag"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_memory_used": {
+   "returns": "sqlite3_int64",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_mprintf": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     ""
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_msize": {
+   "returns": "sqlite3_uint64",
+   "parameters": [
+    [
+     "void *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_mutex_alloc": {
+   "returns": "sqlite3_mutex *",
+   "parameters": [
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_mutex_enter": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_mutex *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_mutex_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_mutex *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_mutex_held": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_mutex *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_mutex_leave": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_mutex *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_mutex_notheld": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_mutex *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_mutex_try": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_mutex *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_next_stmt": {
+   "returns": "sqlite3_stmt *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "pDb"
+    ],
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "filename"
+    ],
+    [
+     "sqlite3 **",
+     "ppDb"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_open16": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const void *",
+     "filename"
+    ],
+    [
+     "sqlite3 **",
+     "ppDb"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_open_v2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "filename"
+    ],
+    [
+     "sqlite3 **",
+     "ppDb"
+    ],
+    [
+     "int",
+     "flags"
+    ],
+    [
+     "const char *",
+     "zVfs"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_os_end": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_os_init": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_overload_function": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "const char *",
+     "zFuncName"
+    ],
+    [
+     "int",
+     "nArg"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_prepare": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSql"
+    ],
+    [
+     "int",
+     "nByte"
+    ],
+    [
+     "sqlite3_stmt **",
+     "ppStmt"
+    ],
+    [
+     "const char **",
+     "pzTail"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_prepare16": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const void *",
+     "zSql"
+    ],
+    [
+     "int",
+     "nByte"
+    ],
+    [
+     "sqlite3_stmt **",
+     "ppStmt"
+    ],
+    [
+     "const void **",
+     "pzTail"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_prepare16_v2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const void *",
+     "zSql"
+    ],
+    [
+     "int",
+     "nByte"
+    ],
+    [
+     "sqlite3_stmt **",
+     "ppStmt"
+    ],
+    [
+     "const void **",
+     "pzTail"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_prepare16_v3": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const void *",
+     "zSql"
+    ],
+    [
+     "int",
+     "nByte"
+    ],
+    [
+     "unsigned int",
+     "prepFlags"
+    ],
+    [
+     "sqlite3_stmt **",
+     "ppStmt"
+    ],
+    [
+     "const void **",
+     "pzTail"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_prepare_v2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSql"
+    ],
+    [
+     "int",
+     "nByte"
+    ],
+    [
+     "sqlite3_stmt **",
+     "ppStmt"
+    ],
+    [
+     "const char **",
+     "pzTail"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_prepare_v3": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSql"
+    ],
+    [
+     "int",
+     "nByte"
+    ],
+    [
+     "unsigned int",
+     "prepFlags"
+    ],
+    [
+     "sqlite3_stmt **",
+     "ppStmt"
+    ],
+    [
+     "const char **",
+     "pzTail"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_randomness": {
+   "returns": "void",
+   "parameters": [
+    [
+     "int",
+     "N"
+    ],
+    [
+     "void *",
+     "P"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_realloc": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "void *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_realloc64": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "void *",
+     ""
+    ],
+    [
+     "sqlite3_uint64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_release_memory": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_reset": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_reset_auto_extension": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_result_double": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "double",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_error": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_error16": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "const void *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_error_code": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_error_nomem": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_error_toobig": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_int": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_int64": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "sqlite3_int64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_null": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_str": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "sqlite3_str *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_subtype": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "unsigned int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_value": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_zeroblob": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "int",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_result_zeroblob64": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ],
+    [
+     "sqlite3_uint64",
+     "n"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_serialize": {
+   "returns": "unsigned char *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSchema"
+    ],
+    [
+     "sqlite3_int64 *",
+     "piSize"
+    ],
+    [
+     "unsigned int",
+     "mFlags"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_set_errmsg": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "int",
+     "errcode"
+    ],
+    [
+     "const char *",
+     "zErrMsg"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_set_last_insert_rowid": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "sqlite3_int64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_setlk_timeout": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     "ms"
+    ],
+    [
+     "int",
+     "flags"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_shutdown": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_sleep": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_snapshot_cmp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_snapshot *",
+     "p1"
+    ],
+    [
+     "sqlite3_snapshot *",
+     "p2"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_snapshot_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_snapshot *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_snapshot_get": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSchema"
+    ],
+    [
+     "sqlite3_snapshot **",
+     "ppSnapshot"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_snapshot_open": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zSchema"
+    ],
+    [
+     "sqlite3_snapshot *",
+     "pSnapshot"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_snapshot_recover": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zDb"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_snprintf": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "int",
+     ""
+    ],
+    [
+     "char *",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_soft_heap_limit": {
+   "returns": "void",
+   "parameters": [
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_soft_heap_limit64": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3_int64",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_sourceid": {
+   "returns": "const char *",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_sql": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_status": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "op"
+    ],
+    [
+     "int *",
+     "pCurrent"
+    ],
+    [
+     "int *",
+     "pHighwater"
+    ],
+    [
+     "int",
+     "resetFlag"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_status64": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "op"
+    ],
+    [
+     "sqlite3_int64 *",
+     "pCurrent"
+    ],
+    [
+     "sqlite3_int64 *",
+     "pHighwater"
+    ],
+    [
+     "int",
+     "resetFlag"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_step": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_busy": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_explain": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ],
+    [
+     "int",
+     "eMode"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_isexplain": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_readonly": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_scanstatus": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ],
+    [
+     "int",
+     "idx"
+    ],
+    [
+     "int",
+     "iScanStatusOp"
+    ],
+    [
+     "void *",
+     "pOut"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_scanstatus_reset": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_scanstatus_v2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     "pStmt"
+    ],
+    [
+     "int",
+     "idx"
+    ],
+    [
+     "int",
+     "iScanStatusOp"
+    ],
+    [
+     "int",
+     "flags"
+    ],
+    [
+     "void *",
+     "pOut"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stmt_status": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "int",
+     "op"
+    ],
+    [
+     "int",
+     "resetFlg"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_append": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ],
+    [
+     "const char *",
+     "zIn"
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_appendall": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ],
+    [
+     "const char *",
+     "zIn"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_appendchar": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ],
+    [
+     "int",
+     "N"
+    ],
+    [
+     "char",
+     "C"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_appendf": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ],
+    [
+     "const char *",
+     "zFormat"
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_str_errcode": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_finish": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_length": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_new": {
+   "returns": "sqlite3_str *",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_reset": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_truncate": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_value": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_str_vappendf": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_str *",
+     ""
+    ],
+    [
+     "const char *",
+     "zFormat"
+    ],
+    [
+     "va_list",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_strglob": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "zGlob"
+    ],
+    [
+     "const char *",
+     "zStr"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_stricmp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_strlike": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     "zGlob"
+    ],
+    [
+     "const char *",
+     "zStr"
+    ],
+    [
+     "unsigned int",
+     "cEsc"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_strnicmp": {
+   "returns": "int",
+   "parameters": [
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_system_errno": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_table_column_metadata": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zDbName"
+    ],
+    [
+     "const char *",
+     "zTableName"
+    ],
+    [
+     "const char *",
+     "zColumnName"
+    ],
+    [
+     "char const **",
+     "pzDataType"
+    ],
+    [
+     "char const **",
+     "pzCollSeq"
+    ],
+    [
+     "int *",
+     "pNotNull"
+    ],
+    [
+     "int *",
+     "pPrimaryKey"
+    ],
+    [
+     "int *",
+     "pAutoinc"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_test_control": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "op"
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_thread_cleanup": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_threadsafe": {
+   "returns": "int",
+   "parameters": [],
+   "variadic": false
+  },
+  "sqlite3_total_changes": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_total_changes64": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_transfer_bindings": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_stmt *",
+     ""
+    ],
+    [
+     "sqlite3_stmt *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_txn_state": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "const char *",
+     "zSchema"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_uri_boolean": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     "z"
+    ],
+    [
+     "const char *",
+     "zParam"
+    ],
+    [
+     "int",
+     "bDefault"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_uri_int64": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "sqlite3_int64",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_uri_key": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     "z"
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_uri_parameter": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_filename",
+     "z"
+    ],
+    [
+     "const char *",
+     "zParam"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_user_data": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_blob": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_bytes": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_bytes16": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_double": {
+   "returns": "double",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_dup": {
+   "returns": "sqlite3_value *",
+   "parameters": [
+    [
+     "const sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_encoding": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_free": {
+   "returns": "void",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_frombind": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_int": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_int64": {
+   "returns": "sqlite3_int64",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_nochange": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_numeric_type": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_pointer": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_subtype": {
+   "returns": "unsigned int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_text": {
+   "returns": "const unsigned char *",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_text16": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_text16be": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_text16le": {
+   "returns": "const void *",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_value_type": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vfs_find": {
+   "returns": "sqlite3_vfs *",
+   "parameters": [
+    [
+     "const char *",
+     "zVfsName"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vfs_register": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_vfs *",
+     ""
+    ],
+    [
+     "int",
+     "makeDflt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vfs_unregister": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_vfs *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vmprintf": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "va_list",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vsnprintf": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "int",
+     ""
+    ],
+    [
+     "char *",
+     ""
+    ],
+    [
+     "const char *",
+     ""
+    ],
+    [
+     "va_list",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_collation": {
+   "returns": "const char *",
+   "parameters": [
+    [
+     "sqlite3_index_info *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_config": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ],
+    [
+     "int",
+     "op"
+    ]
+   ],
+   "variadic": true
+  },
+  "sqlite3_vtab_distinct": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_index_info *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_in": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_index_info *",
+     ""
+    ],
+    [
+     "int",
+     "iCons"
+    ],
+    [
+     "int",
+     "bHandle"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_in_first": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     "pVal"
+    ],
+    [
+     "sqlite3_value **",
+     "ppOut"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_in_next": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_value *",
+     "pVal"
+    ],
+    [
+     "sqlite3_value **",
+     "ppOut"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_nochange": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_context *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_on_conflict": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     ""
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_vtab_rhs_value": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3_index_info *",
+     ""
+    ],
+    [
+     "int",
+     ""
+    ],
+    [
+     "sqlite3_value **",
+     "ppVal"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_wal_autocheckpoint": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "int",
+     "N"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_wal_checkpoint": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zDb"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_wal_checkpoint_v2": {
+   "returns": "int",
+   "parameters": [
+    [
+     "sqlite3 *",
+     "db"
+    ],
+    [
+     "const char *",
+     "zDb"
+    ],
+    [
+     "int",
+     "eMode"
+    ],
+    [
+     "int *",
+     "pnLog"
+    ],
+    [
+     "int *",
+     "pnCkpt"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_win32_set_directory": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned long",
+     "type"
+    ],
+    [
+     "void *",
+     "zValue"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_win32_set_directory16": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned long",
+     "type"
+    ],
+    [
+     "const void *",
+     "zValue"
+    ]
+   ],
+   "variadic": false
+  },
+  "sqlite3_win32_set_directory8": {
+   "returns": "int",
+   "parameters": [
+    [
+     "unsigned long",
+     "type"
+    ],
+    [
+     "const char *",
+     "zValue"
+    ]
+   ],
+   "variadic": false
+  }
+ },
+ "constants": {
+  "open": {
+   "bits": true,
+   "values": {
+    "131072": "SQLITE_OPEN_SHAREDCACHE",
+    "65536": "SQLITE_OPEN_FULLMUTEX",
+    "16384": "SQLITE_OPEN_MASTER_JOURNAL",
+    "16777216": "SQLITE_OPEN_NOFOLLOW",
+    "2": "SQLITE_OPEN_READWRITE",
+    "8": "SQLITE_OPEN_DELETEONCLOSE",
+    "8192": "SQLITE_OPEN_SUBJOURNAL",
+    "524288": "SQLITE_OPEN_WAL",
+    "262144": "SQLITE_OPEN_PRIVATECACHE",
+    "128": "SQLITE_OPEN_MEMORY",
+    "2048": "SQLITE_OPEN_MAIN_JOURNAL",
+    "33554432": "SQLITE_OPEN_EXRESCODE",
+    "256": "SQLITE_OPEN_MAIN_DB",
+    "1": "SQLITE_OPEN_READONLY",
+    "4096": "SQLITE_OPEN_TEMP_JOURNAL",
+    "32768": "SQLITE_OPEN_NOMUTEX",
+    "32": "SQLITE_OPEN_AUTOPROXY",
+    "1024": "SQLITE_OPEN_TRANSIENT_DB",
+    "512": "SQLITE_OPEN_TEMP_DB",
+    "4": "SQLITE_OPEN_CREATE",
+    "16": "SQLITE_OPEN_EXCLUSIVE",
+    "64": "SQLITE_OPEN_URI"
+   }
+  },
+  "config": {
+   "bits": false,
+   "values": {
+    "24": "SQLITE_CONFIG_PCACHE_HDRSZ",
+    "11": "SQLITE_CONFIG_GETMUTEX",
+    "1": "SQLITE_CONFIG_SINGLETHREAD",
+    "17": "SQLITE_CONFIG_URI",
+    "2": "SQLITE_CONFIG_MULTITHREAD",
+    "22": "SQLITE_CONFIG_MMAP_SIZE",
+    "23": "SQLITE_CONFIG_WIN32_HEAPSIZE",
+    "14": "SQLITE_CONFIG_PCACHE",
+    "3": "SQLITE_CONFIG_SERIALIZED",
+    "9": "SQLITE_CONFIG_MEMSTATUS",
+    "26": "SQLITE_CONFIG_STMTJRNL_SPILL",
+    "4": "SQLITE_CONFIG_MALLOC",
+    "15": "SQLITE_CONFIG_GETPCACHE",
+    "8": "SQLITE_CONFIG_HEAP",
+    "30": "SQLITE_CONFIG_ROWID_IN_VIEW",
+    "28": "SQLITE_CONFIG_SORTERREF_SIZE",
+    "16": "SQLITE_CONFIG_LOG",
+    "25": "SQLITE_CONFIG_PMASZ",
+    "6": "SQLITE_CONFIG_SCRATCH",
+    "20": "SQLITE_CONFIG_COVERING_INDEX_SCAN",
+    "5": "SQLITE_CONFIG_GETMALLOC",
+    "13": "SQLITE_CONFIG_LOOKASIDE",
+    "18": "SQLITE_CONFIG_PCACHE2",
+    "7": "SQLITE_CONFIG_PAGECACHE",
+    "27": "SQLITE_CONFIG_SMALL_MALLOC",
+    "10": "SQLITE_CONFIG_MUTEX",
+    "19": "SQLITE_CONFIG_GETPCACHE2",
+    "21": "SQLITE_CONFIG_SQLLOG",
+    "29": "SQLITE_CONFIG_MEMDB_MAXSIZE"
+   }
+  }
+ },
+ "parameters": {
+  "flags": "open"
+ },
+ "types": {},
+ "profiles": {}
+}

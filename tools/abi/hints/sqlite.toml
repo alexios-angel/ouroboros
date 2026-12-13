@@ -1,0 +1,11 @@
+library = "sqlite"
+headers = ["sqlite3.h"]
+link = ["-lsqlite3"]
+profiles = false
+
+[constants]
+open = { prefix = "SQLITE_OPEN_", bits = true }
+config = { prefix = "SQLITE_CONFIG_" }
+
+[parameters]
+flags = "open"
