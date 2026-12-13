@@ -217,6 +217,32 @@ def _slice(args: argparse.Namespace) -> int:
     return 0
 
 
+def _profile(args: argparse.Namespace) -> int:
+    """Print what each block of a function costs symbolic execution, dearest first."""
+    from ouroboros.symbolic.call import call
+    from ouroboros.symbolic.cost import Profile
+
+    with opened(args) as analysis:
+        analyse(analysis)
+        program = analysis.program
+        function = program.function_named(args.function)
+        if function is None and args.function.startswith("0x"):
+            function = program.function_at(int(args.function, 16))
+        if function is None:
+            print(f"profile: no function {args.function}", file=sys.stderr)
+            return 1
+        profile = Profile()
+        call(analysis, function.entry, profile=profile)
+        print("block     entered operations weight queries   cost")
+        for block in profile.costliest()[: args.top]:
+            print(
+                f"{block.address:08x} {block.entered:7} {block.operations:10} {block.weight:6}"
+                f" {block.queries:7} {block.cost:6}"
+            )
+        print(f"total cost {profile.total}")
+    return 0
+
+
 def _unpack(args: argparse.Namespace) -> int:
     """Recover code the program unpacks into itself at run time, and show it."""
     from ouroboros.analysis.unpack import unpack_all
@@ -416,6 +442,9 @@ def build_parser() -> argparse.ArgumentParser:
     sliced.add_argument(
         "--forward", action="store_true", help="what depends on it, not what it depends on"
     )
+    made = command("profile", _profile, "print what each block costs symbolic execution")
+    made.add_argument("function", help="the function, by name or 0x address")
+    made.add_argument("--top", type=int, default=20, help="how many blocks to print")
     made = command("unpack", _unpack, "recover and show code the program unpacks at run time")
     made.add_argument("--function", help="print this function, by name or 0x address")
     made.add_argument(

@@ -28,6 +28,7 @@ from ouroboros.sleigh.types import (
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
 from ouroboros.solver.solve import SAT, UNKNOWN, UNSAT, check
+from ouroboros.symbolic.cost import WEIGHT, Profile
 from ouroboros.symbolic.semantics import compute
 from ouroboros.symbolic.state import State
 
@@ -96,9 +97,16 @@ class Engine:
         # Returning True means the call was dealt with and the state goes on after it.
         self.on_call: Callable[[State, Expr], bool] | None = None
         self.queries = 0
+        # When set, what each block cost is added up here.
+        self.profile: Profile | None = None
+
+    def _asked(self, state: State, count: int = 1) -> None:
+        self.queries += count
+        if self.profile is not None and state.history:
+            self.profile.at(state.history[-1]).queries += count
 
     def _feasible(self, state: State, found: Successors) -> None:
-        self.queries += 1
+        self._asked(state)
         answer = check(state.path, QUERY_BUDGET)
         if answer.status == UNSAT:
             found.unsat.append(state)
@@ -112,6 +120,9 @@ class Engine:
         analysis = state.analysis
         ram = analysis.language.default_space.index
         state.history.append(state.pc)
+        spent = None if self.profile is None else self.profile.at(state.pc)
+        if spent is not None:
+            spent.entered += 1
         while True:
             try:
                 length, ops = analysis.pcode(state.pc)
@@ -132,6 +143,9 @@ class Engine:
                     return found
                 op = ops[at]
                 code = op.opcode
+                if spent is not None:
+                    spent.operations += 1
+                    spent.weight += WEIGHT.get(code, 1)
                 if code == CBRANCH:
                     test = E.extract(state.value(op.inputs[1]), 0, 1)
                     target = op.inputs[0]
@@ -194,7 +208,7 @@ class Engine:
                         found.returned.append(state)
                         return found
                     targets, complete = values_of(where, state.path)
-                    self.queries += len(targets) + 1
+                    self._asked(state, len(targets) + 1)
                     if not complete or not targets:
                         found.unconstrained.append((state, where))
                         return found

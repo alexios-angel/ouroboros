@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
 from ouroboros.solver.solve import SAT, Answer, check
+from ouroboros.symbolic.cost import Profile
 from ouroboros.symbolic.engine import Engine, values_of
 from ouroboros.symbolic.explore import RETURNED, Manager, loop_bound
 from ouroboros.symbolic.state import State
@@ -23,6 +24,7 @@ def call(
     arguments: Sequence[Expr | int] = (),
     loops: int = 16,
     steps: int = 10_000,
+    profile: Profile | None = None,
 ) -> list[tuple[State, Expr]]:
     """Every way the function at `entry` returns: the state there and the value it gives back.
 
@@ -36,6 +38,7 @@ def call(
         start.set_register(name, value)
     engine = Engine()
     engine.on_call = Summaries()
+    engine.profile = profile
     manager = Manager(engine, start, [loop_bound(loops)]).run(steps)
     result = convention.integer_result
     assert result is not None, "the calling convention names no result register"
