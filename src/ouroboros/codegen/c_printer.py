@@ -507,7 +507,11 @@ class _Emitter:
             assert isinstance(op, CallOtherOp)
             callee = op.userop.data
             arguments = op.inputs
-        return f"{callee}({', '.join(self.wrap(v, LOOSEST) for v in arguments)})"
+        written = [self.wrap(v, LOOSEST) for v in arguments]
+        if callee == "atomic_compare_exchange_strong":
+            # C wants the expected value in a place it can write what it found to.
+            written[1] = f"&({c_type(bits_of(arguments[1]))}){{{written[1]}}}"
+        return f"{callee}({', '.join(written)})"
 
     # Statements
 

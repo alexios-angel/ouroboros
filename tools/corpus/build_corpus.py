@@ -90,9 +90,21 @@ def build_os() -> None:
     print(f"  {(out / 'winblock.O1.exe').relative_to(ROOT)}")
 
 
+def build_concurrent() -> None:
+    """The concurrency fixtures: threads, a lock, atomics, thread-local storage, fork."""
+    for target in ("elf-x86_64", "elf-aarch64"):
+        compiler, _ = TARGETS[target]
+        out = ROOT / "tests" / "corpus" / f"mt-{target}"
+        out.mkdir(parents=True, exist_ok=True)
+        for source in sorted((SRC / "mt").glob("*.c")):
+            binary = out / f"{source.stem}.O1"
+            run(*compiler, "-O1", "-pthread", "-o", str(binary), str(source))
+            print(f"  {binary.relative_to(ROOT)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os"]
+    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt"]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
@@ -104,6 +116,9 @@ def main() -> int:
             continue
         if target == "os":
             build_os()
+            continue
+        if target == "mt":
+            build_concurrent()
             continue
         compiler, variants = TARGETS[target]
         out = ROOT / "tests" / "corpus" / target

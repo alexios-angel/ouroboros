@@ -36,6 +36,7 @@ DEFAULT_PASSES = (
     "double_prec",
     "mba",
     "known_bits",
+    "atomics",
     "system",
     "types",
     "structuring",
@@ -43,7 +44,7 @@ DEFAULT_PASSES = (
 )
 
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 2
+PASS_SET_VERSION = 3
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 
