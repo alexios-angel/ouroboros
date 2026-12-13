@@ -33,6 +33,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.dataflow import propagate_constants
 from ouroboros.passes.rules import TRUTH, Builder, match, rule
 from ouroboros.passes.simplify import EVERY, simplify
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
@@ -387,6 +388,8 @@ def settle(region: Region, context: FunctionContext, groups: tuple[str, ...]) ->
         changed = fold_loads(region, program, bigendian)
         changed |= recover_switches(region, program, bigendian)
         changed |= fold_branches(region)
+        # Constants that only hold because some path can never run.
+        changed |= propagate_constants(region)
         if not changed:
             return
 

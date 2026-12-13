@@ -184,3 +184,49 @@ def test_without_the_mba_pass_the_obfuscation_stays(tmp_path: Path) -> None:
 def test_strings_and_symbols_are_named(tmp_path: Path) -> None:
     text = decompiled(tmp_path, "elf-x86_64/basic.O2", "main")
     assert '"gcd=%u fib=%ld class=%d sum=%d collatz=%d\\n"' in text["main"]
+
+
+def test_a_constant_survives_a_loop_whose_changing_path_never_runs() -> None:
+    from xdsl.dialects import cf, func
+    from xdsl.dialects.builtin import IntegerType
+    from xdsl.ir import Block, Region
+
+    from ouroboros.dialects.pcode import BoolOp
+    from ouroboros.passes.dataflow import propagate_constants
+
+    wide = int_type(8)
+    entry, loop, change, join, leave = (
+        Block(arg_types=[wide]),
+        Block(arg_types=[wide, wide]),
+        Block(),
+        Block(arg_types=[wide]),
+        Block(arg_types=[wide]),
+    )
+    five = ConstOp.of(5, 8)
+    entry.add_ops([five, cf.BranchOp(loop, five.result, entry.args[0])])
+    x, i = loop.args
+    differs = compute(OPCODE_NUMBERS["INT_NOTEQUAL"], [x, ConstOp.of(5, 8).result], 1)
+    asked = BoolOp.build(operands=[differs.result], result_types=[IntegerType(1)])
+    loop.add_ops([differs.inputs[1].owner, differs, asked])
+    loop.add_op(cf.ConditionalBranchOp(asked.result, change, [], join, [x]))
+    six = ConstOp.of(6, 8)
+    change.add_ops([six, cf.BranchOp(join, six.result)])
+    less = compute(OPCODE_NUMBERS["INT_SUB"], [i, ConstOp.of(1, 8).result], 8)
+    more = BoolOp.build(operands=[less.result], result_types=[asked.result.type])
+    join.add_ops([less.inputs[1].owner, less, more])
+    join.add_op(
+        cf.ConditionalBranchOp(
+            more.result, loop, [join.args[0], less.result], leave, [join.args[0]]
+        )
+    )
+    leave.add_op(func.ReturnOp(leave.args[0]))
+    body = Region([entry, loop, change, join, leave])
+    func.FuncOp("f", ((wide,), (wide,)), body)
+
+    assert propagate_constants(body)
+    assert change.parent is None
+    returned = leave.last_op
+    assert isinstance(returned, func.ReturnOp)
+    assert constant(returned.arguments[0]) == 5
+    # Nothing more to find the second time.
+    assert not propagate_constants(body)
