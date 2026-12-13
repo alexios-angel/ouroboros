@@ -133,6 +133,26 @@ def build_packing() -> None:
     print(f"  {(out / 'noisy.O1').relative_to(ROOT)}")
 
 
+def build_debug() -> None:
+    """A small program built with DWARF debug information, for the DWARF reader.
+
+    DWARF 4 is asked for because its string and address forms are direct, where
+    the version 5 that gcc now defaults to indexes them through side tables.
+    """
+    out = ROOT / "tests" / "corpus" / "dbg-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    binary = out / "info.O0g"
+    source = (SRC / "dbg" / "info.c").relative_to(ROOT)
+    # Run from the repo root with a relative path, and remap it, so the committed
+    # binary carries no absolute path from the machine it was built on.
+    subprocess.run(
+        ["gcc", "-O0", "-gdwarf-4", f"-ffile-prefix-map={ROOT}=.", "-o", str(binary), str(source)],
+        cwd=ROOT,
+        check=True,
+    )
+    print(f"  {binary.relative_to(ROOT)}")
+
+
 def build_libraries() -> None:
     """Programs that use zlib, for x86-64: one with the library linked in and
     no symbols, one that imports it."""
@@ -241,6 +261,7 @@ def main() -> int:
         "packing",
         "bytecode",
         "tramp",
+        "dbg",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
@@ -275,6 +296,9 @@ def main() -> int:
             continue
         if target == "packing":
             build_packing()
+            continue
+        if target == "dbg":
+            build_debug()
             continue
         if target == "libs":
             build_libraries()
