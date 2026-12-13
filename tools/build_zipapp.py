@@ -15,8 +15,8 @@ import zipapp
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# xdsl and everything it imports. All of them are pure Python.
-BUNDLED = ("xdsl", "immutabledict", "ordered_set", "typing_extensions")
+# xdsl with everything it imports, and lark. All of them are pure Python.
+BUNDLED = ("xdsl", "immutabledict", "ordered_set", "typing_extensions", "lark")
 SKIPPED = shutil.ignore_patterns("__pycache__", "*.pyc", "*.so", "*.pyd")
 
 

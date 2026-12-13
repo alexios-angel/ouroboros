@@ -15,7 +15,7 @@ import zlib
 from collections.abc import Iterator
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 from ouroboros.sleigh.packed import Event, Value, events
 
@@ -323,8 +323,8 @@ def _space(db: sqlite3.Connection, kind: str, a: Attrs) -> None:
     )  # fmt: skip
 
 
-def _compile_sla(db: sqlite3.Connection, stream: IO[bytes]) -> None:
-    cursor = Cursor(events(stream))
+def _compile_sla(db: sqlite3.Connection, stream: Iterator[Event]) -> None:
+    cursor = Cursor(stream)
     for key, value in cursor.open("sleigh").items():
         db.execute("INSERT INTO meta VALUES (?, ?)", (key, value))
     while not cursor.at_end():
@@ -464,11 +464,14 @@ def languages(ldefs: Traversable) -> list[dict[str, Any]]:
     return found
 
 
-def compile_language(folder: Traversable, ldefs: str, language_id: str, output: Path) -> None:
+def compile_language(
+    folder: Traversable, ldefs: str, language_id: str, output: Path, from_source: bool = False
+) -> None:
     """Write the `.psla` database of one language to `output`.
 
     `folder` holds the bundle and `ldefs` names the file in it that defines
-    `language_id`.
+    `language_id`. With `from_source` the SLEIGH source is compiled here, and
+    the `.sla` file that Ghidra's compiler made from it is not read.
     """
     entries = languages(folder.joinpath(ldefs))
     language = next((entry for entry in entries if entry["id"] == language_id), None)
@@ -489,8 +492,15 @@ def compile_language(folder: Traversable, ldefs: str, language_id: str, output: 
                 "INSERT OR IGNORE INTO specs VALUES ('cspec', ?, ?)",
                 (compiler["id"], _pack(xml_tree(cspec))),
             )
-        with folder.joinpath(language["slafile"]).open("rb") as stream:
-            _compile_sla(db, stream)
+        if from_source:
+            # Imported here: the SLEIGH compiler is large and rarely needed.
+            from ouroboros.sleigh.slaspec import compile_events
+
+            source = str(language["slafile"]).removesuffix(".sla") + ".slaspec"
+            _compile_sla(db, compile_events(folder, source))
+        else:
+            with folder.joinpath(language["slafile"]).open("rb") as stream:
+                _compile_sla(db, events(stream))
         _embed_operands(db)
         db.commit()
         db.execute("VACUUM")

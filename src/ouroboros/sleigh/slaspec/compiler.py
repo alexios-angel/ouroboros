@@ -23,6 +23,8 @@ from ouroboros.sleigh.slaspec.patterns import Case, Pattern, context_block, toke
 FIELD_KINDS = ("value", "context", "valuemap", "name", "varlist")
 # Symbols an operand can stand for without reading the instruction.
 FIXED_KINDS = ("varnode", "start", "end", "next2")
+# A context field with something attached keeps "context" in front of its kind.
+ATTACHED = ("contextvarlist", "contextvaluemap", "contextname")
 _COMPARE = {
     "=": lambda a, b: a == b,
     "!=": lambda a, b: a != b,
@@ -100,7 +102,11 @@ class Compiler:
         self.source = source
         self.spec = Specification()
         spec = self.spec
-        spec.spaces = [("const", "const", 8, 1), ("OTHER", "other", 8, 1), ("unique", "unique", 4, 1)]
+        spec.spaces = [
+            ("const", "const", 8, 1),
+            ("OTHER", "other", 8, 1),
+            ("unique", "unique", 4, 1),
+        ]
         for kind, name in (
             ("subtable", "instruction"),
             ("start", "inst_start"),
@@ -155,13 +161,13 @@ class Compiler:
         for item in items:
             getattr(self, "do_" + item.data)(item)
 
-    def do_endian(self, item: Tree[Token]) -> None:
+    def do_endian(self, item: Any) -> None:
         self.spec.big_endian = str(item.children[3]) == "big"
 
-    def do_alignment(self, item: Tree[Token]) -> None:
+    def do_alignment(self, item: Any) -> None:
         self.spec.alignment = number(item.children[3])
 
-    def do_space(self, item: Tree[Token]) -> None:
+    def do_space(self, item: Any) -> None:
         name = str(item.children[2])
         kind, size, word = "ram", 0, 1
         for option in item.find_data("space_option"):
@@ -182,15 +188,17 @@ class Compiler:
     def names(tree: Any) -> list[str]:
         return [str(name.children[0]) for name in tree.find_data("name")]
 
-    def do_varnodes(self, item: Tree[Token]) -> None:
+    def do_varnodes(self, item: Any) -> None:
         space = self.spec.space_index(str(item.children[1]))
         offset, size = number(item.children[4]), number(item.children[7])
         for place, name in enumerate(self.names(item.children[8])):
             if name != "_":
-                symbol = Symbol("varnode", name, space=space, offset=offset + place * size, size=size)
+                symbol = Symbol(
+                    "varnode", name, space=space, offset=offset + place * size, size=size
+                )
                 self.define(symbol, item)
 
-    def do_bitranges(self, item: Tree[Token]) -> None:
+    def do_bitranges(self, item: Any) -> None:
         for entry in item.find_data("bitrange"):
             name, _, register, _, low, _, count, _ = entry.children
             assert isinstance(register, Token)
@@ -200,7 +208,7 @@ class Compiler:
                 number(count),
             )
 
-    def fields(self, item: Tree[Token]) -> list[tuple[Token, int, int, set[str]]]:
+    def fields(self, item: Any) -> list[tuple[Token, int, int, set[str]]]:
         found = []
         for entry in item.find_data("field"):
             name, _, _, low, _, high, _, *flags = entry.children
@@ -208,7 +216,7 @@ class Compiler:
             found.append((name, number(low), number(high), {str(f.children[0]) for f in flags}))
         return found
 
-    def do_token(self, item: Tree[Token]) -> None:
+    def do_token(self, item: Any) -> None:
         size = number(item.children[4]) // 8
         big = self.spec.big_endian
         for place, child in enumerate(item.children):
@@ -221,8 +229,8 @@ class Compiler:
                 name,
             )  # fmt: skip
 
-    def do_context(self, item: Tree[Token]) -> None:
-        register = self.lookup(item.children[2], "varnode")  # ty: ignore[invalid-argument-type]
+    def do_context(self, item: Any) -> None:
+        register = self.lookup(item.children[2], "varnode")
         for name, low, high, flags in self.fields(item):
             self.define(
                 Symbol("context", str(name), low=low, high=high, signed="signed" in flags,
@@ -230,39 +238,39 @@ class Compiler:
                 name,
             )  # fmt: skip
 
-    def do_pcodeop(self, item: Tree[Token]) -> None:
+    def do_pcodeop(self, item: Any) -> None:
         for name in self.names(item):
             self.define(Symbol("userop", name, index=self.spec.userops), item)
             self.spec.userops += 1
 
-    def attach(self, item: Tree[Token], kind: str, values: list[Any]) -> None:
-        for name in item.children[2].find_data("name"):  # ty: ignore[possibly-missing-attribute]
-            symbol = self.lookup(name.children[0], *FIELD_KINDS)  # ty: ignore[invalid-argument-type]
+    def attach(self, item: Any, kind: str, values: list[Any]) -> None:
+        for name in item.children[2].find_data("name"):
+            symbol = self.lookup(name.children[0], *FIELD_KINDS)
             symbol.kind = "context" + kind if symbol.on_context else kind
             symbol.attached = values
 
-    def do_attach_variables(self, item: Tree[Token]) -> None:
+    def do_attach_variables(self, item: Any) -> None:
         values = [
-            None if name.children[0] == "_" else self.lookup(name.children[0], "varnode")  # ty: ignore[invalid-argument-type]
-            for name in item.children[3].find_data("name")  # ty: ignore[possibly-missing-attribute]
+            None if name.children[0] == "_" else self.lookup(name.children[0], "varnode")
+            for name in item.children[3].find_data("name")
         ]
         self.attach(item, "varlist", values)
 
-    def do_attach_names(self, item: Tree[Token]) -> None:
+    def do_attach_names(self, item: Any) -> None:
         values = [None if name == "_" else name.strip('"') for name in self.names(item.children[3])]
         self.attach(item, "name", values)
 
-    def do_attach_values(self, item: Tree[Token]) -> None:
+    def do_attach_values(self, item: Any) -> None:
         values = []
-        for entry in item.children[3].find_data("integer"):  # ty: ignore[possibly-missing-attribute]
+        for entry in item.children[3].find_data("integer"):
             text = "".join(str(part) for part in entry.children)
             values.append(None if text == "_" else int(text, 0))
         self.attach(item, "valuemap", values)
 
-    def do_macro(self, item: Tree[Token]) -> None:
+    def do_macro(self, item: Any) -> None:
         self.spec.macros[str(item.children[1])] = item
 
-    def do_with_block(self, item: Tree[Token]) -> None:
+    def do_with_block(self, item: Any) -> None:
         _, table, _, pattern, changes, _, *inner, _ = item.children
         self.within.append((None if table is None else str(table), pattern, changes))
         self.items(inner)
@@ -278,7 +286,7 @@ class Compiler:
             raise SleighError(f"{self.where(at)}: {name} is not a table")
         return symbol
 
-    def do_constructor(self, item: Tree[Token]) -> None:
+    def do_constructor(self, item: Any) -> None:
         name, colon, display, _, pattern, changes, body = item.children
         assert isinstance(colon, Token)
         if name is None:
@@ -289,14 +297,14 @@ class Compiler:
             self.spec.source_files.append(file)
         made = Constructor(table, len(table.constructors), self.spec.source_files.index(file), line)
         table.constructors.append(made)
-        made.body = None if body.data == "unimplemented" else body  # ty: ignore[possibly-missing-attribute]
+        made.body = None if body.data == "unimplemented" else body
 
         patterns = [entry[1] for entry in self.within if entry[1] is not None] + [pattern]
         blocks = [entry[2] for entry in self.within if entry[2] is not None]
         if changes is not None:
             blocks.append(changes)
         # A display word is an operand when the pattern or a context change gives it meaning.
-        words = [str(t) for t in display.children if t.type == "IDENT"]  # ty: ignore[possibly-missing-attribute]
+        words = [str(t) for t in display.children if t.type == "IDENT"]
         assigned = {
             str(change.children[0])
             for block in blocks
@@ -329,7 +337,7 @@ class Compiler:
         # of blanks is one space.
         pieces = made.pieces
         made.first_space = -1
-        for place, token in enumerate(display.children):  # ty: ignore[possibly-missing-attribute]
+        for place, token in enumerate(display.children):
             text = str(token)
             if token.type == "CARET":
                 continue
@@ -431,8 +439,7 @@ class Compiler:
             if operand is None:
                 operand = operands[str(name)] = Operand(str(name))
             if operand.symbol is None:
-                symbol = self.lookup(name, "subtable", *FIELD_KINDS, *FIXED_KINDS,
-                                     "contextvarlist", "contextvaluemap", "contextname")  # fmt: skip
+                symbol = self.lookup(name, "subtable", *FIELD_KINDS, *FIXED_KINDS, *ATTACHED)
                 operand.symbol = symbol
                 operand.placed = True
             return Equation("operand", operand=operand)
@@ -498,7 +505,9 @@ class Compiler:
         if kind == "punary":
             return self.expression(tree.children[1], operands)
         if kind == "p_int":
-            return ("int", number(tree.children[0]))
+            # Pattern arithmetic is done in signed 64-bit numbers.
+            value = number(tree.children[0]) & 0xFFFFFFFFFFFFFFFF
+            return ("int", value - (1 << 64) if value >> 63 else value)
         if kind == "p_name":
             name = tree.children[0]
             if str(name) in operands:
