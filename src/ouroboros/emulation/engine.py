@@ -84,6 +84,10 @@ class Engine:
         self._hooks: dict[str, dict[int, tuple[Callable[..., Any], int, int]]] = {}
         self._handles = 0
         self._stop: str | None = None
+        # Whether the last run was stopped by `pause`, to be gone on with, and not by its end.
+        self.paused = False
+        # The calls the program is inside: the function called and where it returns to.
+        self.calls: list[tuple[int, int]] = []
         # Take a checkpoint every this many steps (0: never), to go back in time by.
         self.every = 0
         self.checkpoints: list[tuple[int, int, Any]] = []
@@ -204,9 +208,21 @@ class Engine:
         """End the run at the next instruction."""
         self._stop = self._stop or reason
 
+    def pause(self) -> None:
+        """Stop before the next instruction, quietly: the run is to be gone on with."""
+        self._stop, self.paused = self._stop or STOPPED, True
+
+    def _returned(self, to: int) -> None:
+        """Leave every call that was to return to `to`."""
+        for index in range(len(self.calls) - 1, -1, -1):
+            if self.calls[index][1] == to:
+                del self.calls[index:]
+                return
+
     def start(self, begin: int, until: int | None = None, steps: int = 1_000_000) -> str:
         """Run from `begin` and say, in words, why the run ended."""
         cpu = self.cpu
+        self.paused = False
         cpu.budget = cpu.steps + steps
         self._stop = None
         pc = begin
@@ -223,6 +239,7 @@ class Engine:
                 if self._stop is not None or cpu.steps > cpu.budget:
                     return self._ended(self._stop or REASONS[BUDGET])
                 pc = self.after if went is None else went
+                self._returned(pc)
                 continue
             try:
                 why = cpu.run(pc, frozenset() if until is None else {until})
@@ -249,11 +266,16 @@ class Engine:
             if why in (CALLED, INDIRECT, RETURNED) and cpu.target is not None:
                 if why == CALLED:
                     self.after = cpu.pc + cpu.fetch(cpu.pc)[0]
+                    self.calls.append((cpu.target, self.after))
+                elif why == RETURNED:
+                    self._returned(cpu.target)
                 pc = cpu.target
                 continue
             return self._ended(REACHED if cpu.pc == until else REASONS.get(why, why))
 
     def _ended(self, reason: str) -> str:
+        if self.paused:
+            return reason
         self.emit("end", reason)
         for observer in self.observers:
             observer.finish(self)
@@ -295,11 +317,13 @@ class Engine:
             cpu.steps,
             len(self.events),
             self.after,
+            list(self.calls),
             [part.save() for part in self.parts],
         )
 
     def restore(self, saved: Any) -> None:
-        cells, unknown, written, memory, steps, events, self.after, parts = saved
+        cells, unknown, written, memory, steps, events, self.after, calls, parts = saved
+        self.calls = list(calls)
         del self.events[events:]
         for part, held in zip(self.parts, parts, strict=True):
             part.reload(held)

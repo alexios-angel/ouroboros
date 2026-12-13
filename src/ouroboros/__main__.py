@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import difflib
 import json
 import os
 import sys
@@ -29,6 +30,7 @@ from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.emulation import both, report
+from ouroboros.emulation.debug import Debugger
 from ouroboros.emulation.engine import Engine
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, load_binary
@@ -403,7 +405,24 @@ def _emulate(args: argparse.Namespace) -> int:
         process = system(engine)
         entry = process.load((args.target.name, *args.argument))
         begin: int = entry if args.begin is None else args.begin
+        if args.run is _debug:
+            return _session(Debugger(engine, process, begin, args.steps), args.commands)
         reason = engine.start(begin, steps=args.steps)
+        if args.run is _record:
+            lines = [f"{event.kind}: {event.detail}" for event in engine.events]
+            if args.diff:
+                # Two runs side by side: what one did that the other did not.
+                old = json.loads(args.diff.read_text())["events"]
+                print(
+                    "\n".join(difflib.unified_diff(old, lines, "recorded", "this run", lineterm=""))
+                )
+                return 0
+            trace = {"arguments": args.argument, "steps": engine.cpu.steps, "events": lines}
+            args.output.write_text(json.dumps(trace, indent=1))
+            say(
+                f"record: {len(lines)} events in {engine.cpu.steps} steps, stopped because {reason}"
+            )
+            return 0
         if args.stix:
             print(json.dumps(report.stix(engine.events), indent=1))
             return 0
@@ -432,6 +451,28 @@ def _emulate(args: argparse.Namespace) -> int:
                     for line in lines:
                         print(f"    {line}")
     return 0
+
+
+def _session(debugger: Debugger, commands: Path | None) -> int:
+    """Read debugger commands from a file, or from the terminal until `quit` or its end."""
+    print(debugger.where(1))
+    for line in sys.stdin if commands is None else commands.read_text().splitlines():
+        if line.strip() in ("quit", "q"):
+            break
+        if commands is not None:
+            print(f"(ouro) {line.strip()}")
+        print(debugger.command(line))
+    return 0
+
+
+def _record(args: argparse.Namespace) -> int:
+    """Run the program in the model once and keep what it did, to compare a later run with."""
+    return _emulate(args)
+
+
+def _debug(args: argparse.Namespace) -> int:
+    """Replay the program in the model under commands, forwards and backwards."""
+    return _emulate(args)
 
 
 def _describe(args: argparse.Namespace) -> int:
@@ -746,6 +787,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run again with the other answer to each environment check and print what differs",
     )
+    for name, handler, text in (
+        ("record", _record, "run the program in the model once and write down what it did"),
+        ("debug", _debug, "replay the program in the model under commands, forwards and backwards"),
+    ):
+        made = command(name, handler, text)
+        made.add_argument("--steps", type=int, default=1_000_000, help="the most steps to take")
+        made.add_argument(
+            "--begin", type=lambda text: int(text, 0), help="start here, not at the entry"
+        )
+        made.add_argument(
+            "--argument", action="append", default=[], help="an argument for the program"
+        )
+        made.set_defaults(
+            stix=False, only=None, json=False, techniques=False, artefacts=None, both=False
+        )
+        if handler is _record:
+            made.add_argument("-o", "--output", type=Path, default=Path("trace.json"))
+            made.add_argument("--diff", type=Path, help="compare this run with a recorded one")
+        else:
+            made.add_argument("--commands", type=Path, help="read commands from this file")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
 

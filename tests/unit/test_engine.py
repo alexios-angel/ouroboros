@@ -237,3 +237,52 @@ def test_the_windows_loader_lists_name_the_program_and_its_libraries(tmp_path: P
     assert process.gate_for("IsDebuggerPresent") == process.gate_for("IsDebuggerPresent")
     # Every question in the table has the two answers, and the watched ones differ somewhere.
     assert all(len(pair) == 2 for pair in hide.ANSWERS.values())
+
+
+def test_the_debugger_goes_forwards_and_backwards_to_the_same_moments(tmp_path: Path) -> None:
+    from ouroboros.emulation.debug import Debugger
+
+    engine, process, entry = machine(tmp_path, "emu-elf-x86_64/decode.O1")
+    engine.start(entry, steps=20_000)
+    stored = max(engine.cpu.written)
+    whole = [(e.step, e.kind, e.detail) for e in engine.events]
+
+    (tmp_path / "again").mkdir()
+    engine, process, entry = machine(tmp_path / "again", "emu-elf-x86_64/decode.O1")
+    debugger = Debugger(engine, process, entry, 20_000)
+    debugger.command(f"watch {stored:#x}")
+    first = debugger.command("continue")
+    assert "stored to" in first and "stored by" in debugger.command(f"writes {stored:#x}")
+    moment, registers = debugger.now, debugger.command("registers")
+    # Going on and then back lands on the same machine.
+    debugger.command("step 2")
+    debugger.command("reverse-continue")
+    assert (debugger.now, debugger.command("registers")) == (moment, registers)
+    debugger.command("delete 1")
+    assert debugger.command("continue").startswith("ended: the program exited")
+    # The replay, with its trips into the past, did what the plain run did.
+    assert [(e.step, e.kind, e.detail) for e in engine.events] == whole
+    debugger.goto(moment)
+    debugger.command("step 3")
+    after = debugger.now
+    debugger.command("reverse-step 3")
+    assert debugger.now == moment
+    debugger.command("goto " + str(after))
+    assert debugger.now == after
+    assert "stack" in debugger.command("maps") and "no such command" in debugger.command("fly")
+
+
+def test_record_then_debug_from_a_file_of_commands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copy = tmp_path / "watched"
+    shutil.copy(CORPUS / "emu-elf-x86_64/watched.O1", copy)
+    trace = tmp_path / "trace.json"
+    assert main(["record", str(copy), "-o", str(trace)]) == 0
+    assert main(["record", str(copy), "--diff", str(trace)]) == 0
+    assert capsys.readouterr().out.strip() == ""  # a run repeats: nothing differs
+    commands = tmp_path / "commands"
+    commands.write_text("catch environment check\ncontinue\nreverse-continue\n")
+    assert main(["debug", str(copy), "--commands", str(commands)]) == 0
+    out = capsys.readouterr().out
+    assert "is a tracer attached (ptrace): told 0" in out and "at the start of the recording" in out
