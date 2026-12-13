@@ -102,6 +102,16 @@ def build_environment() -> None:
         print(f"  {binary.relative_to(ROOT)}")
 
 
+def build_libraries() -> None:
+    """A program with zlib linked in statically and no symbols, for x86-64."""
+    out = ROOT / "tests" / "corpus" / "libs-elf-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    binary = out / "packs.O1"
+    source = str(SRC / "libs" / "packs.c")
+    run("gcc", "-O1", "-s", "-o", str(binary), source, "-Wl,-Bstatic", "-lz", "-Wl,-Bdynamic")
+    print(f"  {binary.relative_to(ROOT)}")
+
+
 def build_group(group: str, *flags: str) -> None:
     """A folder of fixtures of one kind, built at -O1 for both processors.
 
@@ -132,6 +142,7 @@ def main() -> int:
         "env",
         "unpack",
         "crypto",
+        "libs",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
@@ -157,6 +168,9 @@ def main() -> int:
         if target == "unpack":
             # -fno-stack-protector keeps the decode loop simple to emulate.
             build_group("unpack", "-fno-stack-protector")
+            continue
+        if target == "libs":
+            build_libraries()
             continue
         if target == "crypto":
             # Stripped (-s) so the functions have no names of their own, which
