@@ -43,6 +43,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.loaders.elf",
     "ouroboros.loaders.pe",
     "ouroboros.loaders.macho",
+    "ouroboros.loaders.hexfile",
     "ouroboros.loaders.raw",
     "ouroboros.analysis.disassembler",
     "ouroboros.analysis.jumptables",

@@ -53,6 +53,24 @@ def build_raw() -> None:
             str(SRC / "raw" / "blob.c"),
         )
         run("objcopy", "-O", "binary", "-j", ".text", str(obj), str(out / "blob.bin"))
+    # The same bytes as text records at 0x4000, for the two text-format loaders.
+    # Run from the corpus folder so the S-record header holds a short name.
+    for form, made in (("ihex", "blob.hex"), ("srec", "blob.srec")):
+        subprocess.run(
+            [
+                "objcopy",
+                "-I",
+                "binary",
+                "-O",
+                form,
+                "--change-addresses",
+                "0x4000",
+                "blob.bin",
+                made,
+            ],
+            cwd=out,
+            check=True,
+        )
     print(f"raw-x86_64: {(out / 'blob.bin').stat().st_size} bytes of code")
 
 

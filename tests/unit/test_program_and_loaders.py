@@ -130,6 +130,42 @@ def test_raw_loader_needs_a_language(tmp_path: Path) -> None:
         assert list(program.entries()) == [(0x4000, "entry")]
 
 
+@pytest.mark.parametrize(("name", "loader"), [("blob.hex", "ihex"), ("blob.srec", "srec")])
+def test_text_record_files_load_to_the_same_memory_as_the_raw_file(
+    name: str, loader: str, tmp_path: Path
+) -> None:
+    raw = (CORPUS / "raw-x86_64/blob.bin").read_bytes()
+    with load(tmp_path, f"raw-x86_64/{name}", language="x86:LE:64:default") as program:
+        assert program.meta("loader") == loader, "the format is recognised by its first record"
+        (segment,) = program.segments()
+        assert (segment.start, segment.size) == (0x4000, len(raw))
+        assert program.read(0x4000, len(raw)) == raw
+        assert program.read(0x4005, 7) == raw[5:12], "a read may start inside a record"
+        assert list(program.entries()) == [(0x4000, "entry")]
+
+
+def test_a_damaged_record_is_refused(tmp_path: Path) -> None:
+    text = (CORPUS / "raw-x86_64/blob.hex").read_text().splitlines()
+    text[1] = text[1][:-2] + "00"
+    bad = tmp_path / "bad.hex"
+    bad.write_text("\n".join(text))
+    with pytest.raises(LoaderError, match="line 2: the checksum is wrong"):
+        load_binary(bad, tmp_path / "p.ouro", options={"language": "x86:LE:64:default"})
+
+
+def test_records_in_any_order_and_an_entry_record() -> None:
+    from ouroboros.core.io import BinaryBuffer
+    from ouroboros.loaders.hexfile import intel_hex, s_record
+
+    hexed = b":020000040001F9\n:02001000BEEF41\n:0400000500010010E6\n:00000001FF\n"
+    assert list(intel_hex(BinaryBuffer.from_bytes(hexed))) == [
+        (0x10010, b"\xbe\xef"),
+        (0x10010, None),
+    ]
+    srec = b"S1051000BEEF3D\nS9031000EC\n"
+    assert list(s_record(BinaryBuffer.from_bytes(srec))) == [(0x1000, b"\xbe\xef"), (0x1000, None)]
+
+
 def test_existing_project_is_not_overwritten(tmp_path: Path) -> None:
     load(tmp_path, "elf-x86_64/data.O0").close()
     with pytest.raises(FileExistsError):
