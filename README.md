@@ -16,6 +16,8 @@ decompiles to C. [CLAUDE.md](CLAUDE.md) lists the milestones;
 ```bash
 uv run ouro decompile program            # analyse, decompile, print C
 uv run ouro decompile program --function main
+uv run ouro decompile firmware.hex --language ARM:LE:32:v8   # raw, Intel HEX and S-record need a processor
+uv run ouro decompile program --base 0x7f0000000000   # place a position-independent file
 uv run ouro status program               # what is done, left and failed
 uv run ouro report program               # raw system calls, system structures, cryptography, libraries
 uv run ouro describe program 0x401000    # what is at an address or symbol

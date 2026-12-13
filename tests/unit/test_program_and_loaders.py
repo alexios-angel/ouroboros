@@ -166,6 +166,28 @@ def test_records_in_any_order_and_an_entry_record() -> None:
     assert list(s_record(BinaryBuffer.from_bytes(srec))) == [(0x1000, b"\xbe\xef"), (0x1000, None)]
 
 
+def test_a_position_independent_file_takes_the_base_asked_for(tmp_path: Path) -> None:
+    with load(tmp_path, "elf-x86_64/basic.O2") as program:
+        usual = program.symbol_named("gcd").address - program.meta("base")
+        code = program.read(program.symbol_named("gcd").address, 16)
+    (tmp_path / "p.ouro").unlink()
+    with load(tmp_path, "elf-x86_64/basic.O2", base=0x7F0000000000) as program:
+        gcd = program.symbol_named("gcd").address
+        assert program.meta("base") == 0x7F0000000000
+        assert gcd == 0x7F0000000000 + usual
+        assert program.read(gcd, 16) == code
+
+
+def test_the_command_line_passes_loader_settings(tmp_path: Path, capsys) -> None:
+    from ouroboros.__main__ import main
+
+    blob = str(CORPUS / "raw-x86_64/blob.hex")
+    project = ["--project", str(tmp_path / "p.ouro")]
+    assert main(["analyze", blob, *project, "--language", "x86:LE:64:default"]) == 0
+    assert main(["describe", blob, "0x4000", *project]) == 0
+    assert "function entry, 0x0 from its entry" in capsys.readouterr().out
+
+
 def test_existing_project_is_not_overwritten(tmp_path: Path) -> None:
     load(tmp_path, "elf-x86_64/data.O0").close()
     with pytest.raises(FileExistsError):

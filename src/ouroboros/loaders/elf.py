@@ -155,6 +155,8 @@ class ElfLoader:
             raise LoaderError("the ELF file has no section headers")
         lowest = min(section.address for section in allocated)
         base = PIE_BASE if elf.type == ET_DYN and lowest < PIE_BASE else 0
+        if elf.type == ET_DYN and program.meta("option.base") is not None:
+            base = int(program.meta("option.base"))
         program.set_meta("format", "elf")
         program.set_meta("language", language)
         program.set_meta("compiler", "gcc")

@@ -52,8 +52,12 @@ def opened(args: argparse.Namespace) -> Generator[Analysis]:
     if project.exists():
         program = ProgramDB(project)
     else:
-        build = getattr(args, "os_build", None)
-        options: dict[str, str | int] = {"os_build": build} if build else {}
+        # Loader settings; they are read only now, when the project file is made.
+        options: dict[str, str | int] = {
+            name: value
+            for name in ("os_build", "language", "base", "entry")
+            if (value := getattr(args, name, None)) is not None
+        }
         program = load_binary(target, project, getattr(args, "loader", None), options)
     analysis = Analysis(program)
     try:
@@ -445,6 +449,17 @@ def build_parser() -> argparse.ArgumentParser:
             help="the build of the system the program is for, where service numbers depend on it; "
             "read only when the project file is made",
         )
+        made.add_argument(
+            "--language",
+            help="the processor of a file that does not name one (raw, Intel HEX, S-record), "
+            "such as x86:LE:64:default",
+        )
+        made.add_argument(
+            "--base",
+            type=_number,
+            help="where to place a raw file or a position-independent ELF file",
+        )
+        made.add_argument("--entry", type=_number, help="where a raw file's code starts")
         made.set_defaults(run=run)
         return made
 
