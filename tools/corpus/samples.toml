@@ -101,3 +101,86 @@ files = [
     { path = "tigress-challenges/tigress-3-challenge-0", blob = "f995056d38cbc88a8b375dfa0b9b4efc9e1410d5" },
     { path = "tigress-challenges/tigress-4-challenge-0", blob = "efa2cf31aa92b491012a6b9eb06c7350c129ba10" },
 ]
+
+[[source]]
+repo = "google/google-ctf"
+commit = "3aae686bc6fc976304c7d50b9c3b6b6ada3613a7"
+about = "Google's own contest, published by its organisers: reversing challenges"
+files = [
+    { path = "2019/quals/reversing-dialtone/attachments/a.out", blob = "c1ad041e567a9c5705962a74d5f5446d4a47da37" },
+    { path = "2019/finals/reversing-lay-z/attachments/lay-z", blob = "921aaaee7925f5f5f09497e82f288d39c20ddd2d" },
+    { path = "2019/finals/reversing-gpurtl/attachments/gpurtl", blob = "0d21a1b2fa7a6d2d5dd75345f5dc35fac70ca4d6" },
+    { path = "2020/quals/reversing-beginner/attachments/a.out", blob = "40c1c5754dc45decddfccf560720ec645a055282" },
+    { path = "2020/quals/reversing-sprint/attachments/sprint", blob = "7f4dbc21efd9b6f0cf7ce6869ccc9607d5958095" },
+    { path = "2021/quals/rev-weather/attachments/weather", blob = "b71bac775893ef229e8079202acd3e15a87f99d5" },
+    { path = "2022/quals/rev-eldar/attachments/eldar", blob = "f99f895f89cd396c805dae0f0cfe6401311897db" },
+    { path = "2022/quals/rev-whitecube/attachments/Whitecube.exe", blob = "055b89c703481851776536c7f4ea05e512594ad8" },
+    { path = "2022/quals/rev-rewinden/attachments/art.js", blob = "5c983df9bb2cdd66e3436c84d8b04184c787846d" },
+    { path = "2022/quals/rev-rewinden/attachments/ca.js", blob = "082091c9c8056606605a435fcf4038803c7e5dfb" },
+    { path = "2022/quals/rev-mixed/attachments/x.pyc", blob = "b6364e5bc758882e0af07a6eeb7df376349fdb52" },
+    { path = "2024/quals/rev-ieee/attachments/ieee", blob = "7da193677630598fde64c4605d48ccc98cea2a34" },
+    { path = "2024/quals/rev-ilovecrackmes/attachments/chal", blob = "1d5f3ac41fd47b512705e3df43fd99227ea79968" },
+    { path = "2024/quals/rev-notobfuscated/attachments/challenge", blob = "b497b0df3b8bf00e3fb883c1a4accccffaceb8ec" },
+    { path = "2024/quals/rev-rustyschool/attachments/rustyschool", blob = "6707e3528e90e487835bea1c3161133195bc1b82" },
+    { path = "2024/quals/rev-x86perm/attachments/binary", blob = "baf31c137865dd42730eefa96bd300c9dddcbd16" },
+    { path = "2025/quals/rev-asteroids-redux/attachments/playme", blob = "1c8c8b4bed6b3d022f748e37ce4f2115981aef8b" },
+    { path = "2025/quals/rev-multiarch-1/attachments/multiarch", blob = "5a21826745ef63ef77a2465b83cfd196e155b6db" },
+]
+
+[[source]]
+repo = "JonathanSalwan/Triton"
+commit = "c1e57f0132d78e0ed5fc6b1aeb059baf7b7f7986"
+about = "obfuscated contest challenges and test programs Triton's examples solve"
+files = [
+    { path = "src/examples/python/ctf-writeups/NorthSec-2018-MarsAnalytica/MarsAnalytica", blob = "b5cbf99641d4d439472639f0f4e83b355db9358e" },
+    { path = "src/examples/python/ctf-writeups/Nuit_du_Hack_CTF_Quals_2016_Matriochka_Step_3/stage3.bin", blob = "4a0d1157b8b903d1e7ce6f36ccc98f7595df703c" },
+    { path = "src/examples/python/ctf-writeups/alexctf-2017-re2-cpp-is-awesome/re2", blob = "5a55940c3e7947d7bc7f73668b020ab9c3d097eb" },
+    { path = "src/examples/python/ctf-writeups/alexctf-2017-re3-catalyst-system/catalyst", blob = "645ac7d98f1e749f6b2f39eae0b89f65ddf8fa8f" },
+    { path = "src/examples/python/ctf-writeups/cm002/cm002", blob = "e0418ea2e01e6f465b2f8abaa3a283e5dde3dbd1" },
+    { path = "src/examples/python/ctf-writeups/hacklu-2021-ollvm/ollvm", blob = "55a45d9bd04d0e98d9ea6b181dfe1bc7c133c908" },
+    { path = "src/examples/python/ctf-writeups/hackover-ctf-2015-r150/rvs.bin", blob = "38649d360a8c37c80436558f7b0778803f1fe411" },
+    { path = "src/examples/python/ctf-writeups/ekopartyctf2016_rev250/FUck_binary", blob = "1cf1b0aa8c554ee6cb842370bcf94130ff69a86b" },
+    { path = "src/examples/python/ctf-writeups/ekopartyctf2016_rev250/libget_flag.so", blob = "a6ae6ca0e6b74fbe5b87f24616451a92328ab864" },
+    { path = "src/examples/python/ctf-writeups/custom-crackmes/aarch64-hash/crackme_hash", blob = "3e9abd2e847271bd0d919af94619dbdab9dd57f0" },
+    { path = "src/examples/python/samples/sample_1", blob = "0503fea060b7c941f16af99a67ea478930a6fc07" },
+    { path = "src/examples/python/samples/sample_2", blob = "3714a61fd2e2cb2cff2464ef96fceb1e64cd4ed1" },
+    { path = "src/misc/aarch64/crackme_xor", blob = "31cb04d3835e0edc6e1428379018300b7a4f3b5f" },
+    { path = "src/testers/unittests/misc/md5/md5-x64", blob = "60e016e586cc9627fca6b549080a773173f61ed2" },
+    { path = "src/testers/unittests/misc/md5/md5-x86", blob = "0acd697d708c453ffa5b5bf7f2f274bbff44dc13" },
+    { path = "src/testers/unittests/misc/md5/md5-aarch64", blob = "f3b01949d910306dc0815b412e7d2499e3ebd3d2" },
+]
+
+[[source]]
+repo = "cq674350529/deflat"
+commit = "34a43cbfc9ae5806f2cd6371e67551e51d681d3f"
+about = "one small password check, plain and after Obfuscator-LLVM flattened it or added false branches"
+files = [
+    { path = "flat_control_flow/samples/bin/check_passwd_x8664", blob = "b24c420eb55334a6fbcb4d4473d89d082880d2f7" },
+    { path = "flat_control_flow/samples/bin/check_passwd_x8664_flat", blob = "42594cf51cb8fe1ee9b25fe4783ef3a27ef42536" },
+    { path = "flat_control_flow/samples/bin/check_passwd_arm64", blob = "525d74679bf8db9a087e1be963cfeaa672c2ecfb" },
+    { path = "flat_control_flow/samples/bin/check_passwd_arm64_flat", blob = "493d7ec3eef426ee0f0109831abba2a47b57a684" },
+    { path = "bogus_control_flow/samples/bin/target_x86", blob = "03b6c0655a6fd20ec599de24db803741b7634092" },
+    { path = "bogus_control_flow/samples/bin/target_x86_bogus", blob = "d7dbbb4bbeebc937a17ebf8a92599ca856cbd6f5" },
+]
+
+[[source]]
+repo = "upx/upx-testsuite"
+commit = "28ac37ca370045a75faa3714380cd2182174eb52"
+about = "the UPX packer's own test files: UPX packed by UPX"
+files = [
+    { path = "files/packed/amd64-linux.elf/upx-3.95", blob = "1c53e841ff1ca756edab1220104ecf98c65682b3" },
+    { path = "files/packed/i386-linux.elf/upx-3.95", blob = "f8b8346cd852c322a2273d5f723d80fa1c27a159" },
+    { path = "files/packed/arm64-linux.elf/upx-3.95", blob = "2616e7dfc8391c46b9e95ef82026fe8ce884fd10" },
+    { path = "files/packed/amd64-win64.pe/upx-3.95.exe", blob = "7f89f50a400825411e44cfa1e2972ccec4a0502e" },
+    { path = "files/packed/i386-win32.pe/upx-3.95.exe", blob = "59c92eb67d7d293f8d51ba948c66a89c28f224c1" },
+]
+
+[[source]]
+repo = "cea-sec/miasm"
+commit = "df358f7dabf63c4b8739c5d610579deb5f6c907a"
+about = "sample programs of the miasm framework: a packed message box, a crackme, a hash"
+files = [
+    { path = "example/samples/box_upx.exe", blob = "cd613f5ef5a431e87c19389931904388c9db199e" },
+    { path = "example/samples/dse_crackme", blob = "0fdfb0de706e18f688718b162dedd6f4b2bdaa58" },
+    { path = "example/samples/md5_aarch64l", blob = "700b58bd3889d21a3471365d006da0d75e7604ab" },
+]
