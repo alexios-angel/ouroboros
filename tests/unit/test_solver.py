@@ -104,6 +104,19 @@ def test_same_question_same_model() -> None:
     assert first.status == SAT and first == second
 
 
+def test_z3_and_the_python_search_agree() -> None:
+    # Runs only where the optional package is installed: `uv run --with z3-solver pytest`.
+    pytest.importorskip("z3")
+    rng = random.Random(11)
+    x, y = E.var("x", 32), E.var("y", 32)
+    mixed = E.add(E.xor(x, y), E.shl(E.and_(x, y), E.const(1, 32)))
+    assert same(mixed, E.add(x, y), solver="z3").status == UNSAT
+    for _ in range(40):
+        tree = random_expr(rng, 5, 3)
+        question = [E.eq(tree, E.const(rng.getrandbits(5), 5))]
+        assert check(question, solver="z3").status == check(question, solver="python").status
+
+
 def test_known_bits_answer_without_a_search() -> None:
     x = E.var("x", 8)
     odd = E.or_(E.shl(x, E.const(1, 8)), E.const(1, 8))

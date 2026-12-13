@@ -17,6 +17,7 @@ from ouroboros.core.interfaces import (
     CodeEmitter,
     DecompilerPass,
     PcodeInjector,
+    Solver,
     Suggester,
     TargetABI,
 )
@@ -31,11 +32,14 @@ KINDS: dict[str, type] = {
     "passes": DecompilerPass,
     "emitters": CodeEmitter,
     "suggesters": Suggester,
+    "solvers": Solver,
 }
 
 # Modules of this package that register plugins when imported. They are named
 # as text so that this module never imports a higher layer itself.
 BUILTIN_MODULES: list[str] = [
+    "ouroboros.solver.solve",
+    "ouroboros.solver.z3_backend",
     "ouroboros.loaders.elf",
     "ouroboros.loaders.pe",
     "ouroboros.loaders.macho",
@@ -133,3 +137,4 @@ register_analyzer = _decorator("analyzers")
 register_pass = _decorator("passes")
 register_emitter = _decorator("emitters")
 register_suggester = _decorator("suggesters")
+register_solver = _decorator("solvers")

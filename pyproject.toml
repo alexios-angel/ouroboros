@@ -16,6 +16,9 @@ dependencies = [
 [project.scripts]
 ouro = "ouroboros.__main__:main"
 
+[project.optional-dependencies]
+z3 = ["z3-solver"]
+
 [dependency-groups]
 dev = ["pytest", "ruff", "ty"]
 

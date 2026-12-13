@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
+from ouroboros.core.registry import register_solver, registry
 from ouroboros.solver import expr as E
 from ouroboros.solver.blast import Blaster
 from ouroboros.solver.expr import Expr
@@ -28,7 +29,7 @@ class Answer:
     status: str
     # A value for every unknown in the question, when the status is `sat`.
     model: dict[str, int] = field(default_factory=dict)
-    # Which layer answered: "fold", "guess", "bits", "search" or a plugin's name.
+    # What answered: "fold", "guess" or "bits" for the cheap layers, else the solver's name.
     by: str = ""
 
     def __bool__(self) -> bool:
@@ -99,8 +100,11 @@ def widths(roots: Sequence[Expr]) -> dict[str, int]:
     return {str(node.value): node.width for node in E.post_order(list(roots)) if node.op == E.VAR}
 
 
-def check(conditions: Sequence[Expr], budget: int = BUDGET) -> Answer:
-    """Whether the one-bit `conditions` can all be true at once."""
+def check(conditions: Sequence[Expr], budget: int = BUDGET, solver: str | None = None) -> Answer:
+    """Whether the one-bit `conditions` can all be true at once.
+
+    `solver` names the plugin to search with when the cheap layers do not answer.
+    """
     assert all(condition.width == 1 for condition in conditions)
     live = [condition for condition in dict.fromkeys(conditions) if condition is not E.TRUE]
     if any(condition is E.FALSE for condition in live):
@@ -113,22 +117,46 @@ def check(conditions: Sequence[Expr], budget: int = BUDGET) -> Answer:
             return Answer(SAT, guess, "guess")
     if any(known_bits(condition)[0] & 1 for condition in live):
         return Answer(UNSAT, by="bits")
-    blaster = Blaster()
-    for condition in live:
-        blaster.sat.add([blaster.bits(condition)[0]])
-    found = blaster.sat.solve(budget)
-    if found is None:
-        return Answer(UNKNOWN, by="search")
-    if not isinstance(found, list):
-        return Answer(UNSAT, by="search")
-    model = {
-        name: sum(1 << at for at, bit in enumerate(bits) if found[bit])
-        for name, bits in sorted(blaster.unknowns.items())
-    }
-    assert all(E.evaluate(live, model)), "the search gave values that do not satisfy the question"
-    return Answer(SAT, model, "search")
+    chosen = registry.get("solvers", solver or preferred())
+    answer: Answer = chosen.search(live, budget)
+    if answer.status == SAT:
+        # Whoever searched, the values are checked here before anyone trusts them.
+        model = {name: answer.model.get(name, 0) & E.mask(names[name]) for name in sorted(names)}
+        assert all(E.evaluate(live, model)), f"{chosen.name} gave values that do not fit"
+        return Answer(SAT, model, chosen.name)
+    return answer
 
 
-def same(a: Expr, b: Expr, budget: int = BUDGET) -> Answer:
+def preferred() -> str:
+    """Z3 when it is installed, else the search written here."""
+    return "z3" if registry.get("solvers", "z3").available() else "python"
+
+
+@register_solver
+class PythonSolver:
+    """Turns the conditions into clauses and searches them. Always present."""
+
+    name = "python"
+
+    def available(self) -> bool:
+        return True
+
+    def search(self, conditions: Sequence[Expr], budget: int) -> Answer:
+        blaster = Blaster()
+        for condition in conditions:
+            blaster.sat.add([blaster.bits(condition)[0]])
+        found = blaster.sat.solve(budget)
+        if found is None:
+            return Answer(UNKNOWN, by=self.name)
+        if not isinstance(found, list):
+            return Answer(UNSAT, by=self.name)
+        model = {
+            name: sum(1 << at for at, bit in enumerate(bits) if found[bit])
+            for name, bits in blaster.unknowns.items()
+        }
+        return Answer(SAT, model, self.name)
+
+
+def same(a: Expr, b: Expr, budget: int = BUDGET, solver: str | None = None) -> Answer:
     """Asks whether `a` and `b` can differ: `unsat` means they are equal for every input."""
-    return check([E.ne(a, b)], budget)
+    return check([E.ne(a, b)], budget, solver)

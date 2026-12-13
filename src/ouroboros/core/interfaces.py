@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
     from ouroboros.analysis.session import Analysis
     from ouroboros.core.io import BinaryBuffer
@@ -82,6 +82,17 @@ class CodeEmitter(Protocol):
     name: str
 
     def emit(self, module: object, context: object) -> str: ...
+
+
+@runtime_checkable
+class Solver(Protocol):
+    """Searches for values that make bit-vector conditions hold, within a step budget."""
+
+    name: str
+
+    def available(self) -> bool: ...
+
+    def search(self, conditions: Sequence[Any], budget: int) -> Any: ...
 
 
 @runtime_checkable
