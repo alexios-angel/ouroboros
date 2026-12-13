@@ -17,6 +17,7 @@ from ouroboros.core.interfaces import (
     CodeEmitter,
     DecompilerPass,
     Frontend,
+    Observer,
     PcodeInjector,
     Solver,
     Suggester,
@@ -37,6 +38,7 @@ KINDS: dict[str, type] = {
     "solvers": Solver,
     "frontends": Frontend,
     "views": View,
+    "observers": Observer,
 }
 
 # Modules of this package that register plugins when imported. They are named
@@ -67,6 +69,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.analysis.syscalls",
     "ouroboros.analysis.roots",
     "ouroboros.abi.profiles",
+    "ouroboros.emulation.observers",
     "ouroboros.passes.heritage",
     "ouroboros.passes.simplify",
     "ouroboros.passes.known_bits",
@@ -166,3 +169,4 @@ register_suggester = _decorator("suggesters")
 register_solver = _decorator("solvers")
 register_frontend = _decorator("frontends")
 register_view = _decorator("views")
+register_observer = _decorator("observers")

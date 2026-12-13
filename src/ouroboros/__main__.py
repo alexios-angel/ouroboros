@@ -8,6 +8,7 @@ running it again or by `ouro resume`.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -27,6 +28,8 @@ from ouroboros.core.interfaces import Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import Function, ProgramDB
+from ouroboros.emulation.engine import Engine
+from ouroboros.emulation.os.linux import Linux
 from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.shared import report_unguarded, shared_globals
@@ -387,6 +390,27 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _emulate(args: argparse.Namespace) -> int:
+    """Interpret the program inside `ouro` and print what it did. Nothing runs on this machine."""
+    with opened(args) as analysis:
+        if analysis.program.meta("os") != "linux" or analysis.abi is None:
+            # ponytail: Linux processes only; Windows, macOS and boards are the next layers.
+            say("emulate: only Linux programs have a system model so far")
+            return 2
+        engine = Engine(analysis)
+        entry = Linux(engine).load((args.target.name, *args.argument))
+        reason = engine.start(args.begin if args.begin is not None else entry, steps=args.steps)
+        events = [event for event in engine.events if not args.only or event.kind in args.only]
+        if args.json:
+            print(json.dumps([dataclasses.asdict(event) for event in events], indent=1))
+            return 0
+        for event in events:
+            label = f"  [{event.technique}]" if event.technique else ""
+            print(f"{event.step:>8}  {event.address:#010x}  {event.kind}: {event.detail}{label}")
+        say(f"emulate: {engine.cpu.steps} steps, stopped because {reason}")
+    return 0
+
+
 def _describe(args: argparse.Namespace) -> int:
     """Print what an address is: its segment, nearest symbol, function and contents."""
     with opened(args) as analysis:
@@ -679,6 +703,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     made.add_argument("--top", type=int, default=10, help="how many functions to print")
     command("report", _report, "print the findings: raw system calls, system structures reached")
+    made = command(
+        "emulate",
+        _emulate,
+        "interpret the program inside ouro and print what it does; never runs it",
+    )
+    made.add_argument("--steps", type=int, default=1_000_000, help="the most steps to take")
+    made.add_argument(
+        "--begin", type=lambda text: int(text, 0), help="start here, not at the entry"
+    )
+    made.add_argument("--argument", action="append", default=[], help="an argument for the program")
+    made.add_argument("--only", action="append", help="print only events of this kind")
+    made.add_argument("--json", action="store_true", help="print the events as JSON")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
 

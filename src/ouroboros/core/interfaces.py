@@ -164,3 +164,27 @@ class View(Protocol):
     def reliability(self, ours: Any, theirs: Any) -> float:
         """From 0 to 1: how far comparing these two can be trusted, from what they hold."""
         ...
+
+
+@runtime_checkable
+class Observer(Protocol):
+    """Watches an emulated machine for a reader's sake, and never changes the run.
+
+    It is told of every event the engine records, and may record its own
+    through `engine.emit`. The engine and event are typed loosely here so that
+    this layer does not know the emulator.
+    """
+
+    name: str
+
+    def watch(self, engine: Any) -> None:
+        """Called once when the engine is made; the place to add hooks."""
+        ...
+
+    def see(self, engine: Any, event: Any) -> None:
+        """Called for each event as it is recorded."""
+        ...
+
+    def finish(self, engine: Any) -> None:
+        """Called once when a run ends; the place to report what only the end shows."""
+        ...

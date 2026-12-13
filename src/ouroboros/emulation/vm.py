@@ -380,6 +380,10 @@ class VM:
             # Floating point and the rarer operations are not modelled.
             self.assign(out, None)
 
+    def fetch(self, address: int) -> tuple[int, list[RawPcodeOp]]:
+        """The length and p-code of the instruction at `address`, from the file's bytes."""
+        return self.analysis.pcode(address)
+
     def run(self, start: int, stop: frozenset[int] | set[int] = frozenset()) -> str:
         """Run from `start` and say why the run ended. `pc` is the last address reached."""
         analysis = self.analysis
@@ -395,7 +399,7 @@ class VM:
             if any(hook(self, pc) is False for hook in self.pre):
                 return STOPPED
             try:
-                length, ops = analysis.pcode(pc)
+                length, ops = self.fetch(pc)
             except DecodeError:
                 return BAD
             if not ops and length == 0:

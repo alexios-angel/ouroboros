@@ -1,0 +1,122 @@
+"""Observers a defender wants: what the program decoded, ran, and reached for.
+
+Each watches the machine and writes events; none changes what the machine
+does. A new one is a class with `see` and `finish`, registered with
+`register_observer`.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from ouroboros.core.registry import register_observer
+from ouroboros.emulation.memory import READ, Fault
+
+if TYPE_CHECKING:
+    from ouroboros.emulation.engine import Engine, Event
+
+DECODED = "decoded text"
+RAN_WRITTEN = "ran written memory"
+INDICATOR = "indicator"
+
+TEXT = re.compile(rb"[\x20-\x7e]{5,}")
+QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
+ADDRESS = re.compile(r"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$")
+
+
+def runs(addresses: set[int]) -> list[tuple[int, int]]:
+    """Sorted addresses as (start, length) runs of neighbours."""
+    found: list[tuple[int, int]] = []
+    for address in sorted(addresses):
+        if found and found[-1][0] + found[-1][1] == address:
+            found[-1] = (found[-1][0], found[-1][1] + 1)
+        else:
+            found.append((address, 1))
+    return found
+
+
+@register_observer
+class DecodedText:
+    """Text in memory the program wrote that the file does not hold there: what it decoded."""
+
+    name = "decoded-text"
+
+    def watch(self, engine: Engine) -> None:
+        pass
+
+    def see(self, engine: Engine, event: Event) -> None:
+        pass
+
+    def finish(self, engine: Engine) -> None:
+        program = engine.analysis.program
+        seen: set[str] = set()
+        for start, length in runs(engine.cpu.written):
+            try:
+                data = engine.memory.read(start, length, READ)
+            except Fault:
+                continue
+            for match in TEXT.finditer(data):
+                text = match.group().decode("ascii")
+                at = start + match.start()
+                # A copy of text the file already holds at that place decoded nothing.
+                if text in seen or program.read(at, len(text)) == match.group():
+                    continue
+                seen.add(text)
+                engine.emit(DECODED, f"{at:#x}: {text!r}", "T1140")
+
+
+@register_observer
+class RanWritten:
+    """An instruction fetched from memory this run stored to: unpacked or built code."""
+
+    name = "ran-written"
+
+    def __init__(self) -> None:
+        self.told: set[int] = set()
+
+    def see(self, engine: Engine, event: Event) -> None:
+        pass
+
+    def watch(self, engine: Engine) -> None:
+        from ouroboros.emulation.engine import CODE
+
+        def check(engine: Engine, address: int) -> None:
+            if address in engine.cpu.written and address // 4096 not in self.told:
+                self.told.add(address // 4096)
+                engine.emit(
+                    RAN_WRITTEN, f"control reached {address:#x}, which this run wrote", "T1027.002"
+                )
+
+        engine.hook_add(CODE, check)
+
+    def finish(self, engine: Engine) -> None:
+        pass
+
+
+@register_observer
+class Indicators:
+    """The files, hosts and commands named in what the program asked the system for."""
+
+    name = "indicators"
+
+    def __init__(self) -> None:
+        self.found: dict[str, str] = {}
+
+    def watch(self, engine: Engine) -> None:
+        pass
+
+    def see(self, engine: Engine, event: Event) -> None:
+        if event.kind not in ("system call", "library call"):
+            return
+        for text in QUOTED.findall(event.detail):
+            if text.startswith("/"):
+                self.found.setdefault(text, "path")
+            elif ADDRESS.match(text):
+                self.found.setdefault(text, "address")
+            elif "." in text and " " not in text and len(text) > 4:
+                self.found.setdefault(text, "name")
+
+    def finish(self, engine: Engine) -> None:
+        for text, kind in self.found.items():
+            engine.emit(INDICATOR, f"{kind}: {text}")

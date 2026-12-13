@@ -266,6 +266,19 @@ def build_i386() -> None:
     print(f"  {rawsys.relative_to(ROOT)}")
 
 
+def build_emu() -> None:
+    """Programs for the emulator's tests: no C library, so they run from their first byte."""
+    compiler, _ = TARGETS["elf-x86_64"]
+    source = SRC / "emu" / "decode.c"
+    for folder, mode in (("emu-elf-x86_64", []), ("emu-elf-i386", ["-m32"])):
+        out = ROOT / "tests" / "corpus" / folder
+        out.mkdir(parents=True, exist_ok=True)
+        binary = out / "decode.O1"
+        flags = ["-O1", "-nostdlib", "-static", "-fno-stack-protector"]
+        run(*compiler, *mode, *flags, "-o", str(binary), str(source))
+        print(f"  {binary.relative_to(ROOT)}")
+
+
 def build_nosh() -> None:
     """A program with its section headers removed, the shape a packer leaves.
 
@@ -308,6 +321,7 @@ def main() -> int:
         "dbg",
         "i386",
         "nosh",
+        "emu",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
@@ -323,6 +337,9 @@ def main() -> int:
             continue
         if target == "i386":
             build_i386()
+            continue
+        if target == "emu":
+            build_emu()
             continue
         if target == "nosh":
             build_nosh()
