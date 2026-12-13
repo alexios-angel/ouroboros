@@ -12,7 +12,7 @@ import pytest
 from tests.support import CORPUS
 
 from ouroboros.__main__ import main
-from ouroboros.codegen import names
+from ouroboros.codegen import names, suggesters
 from ouroboros.codegen.names import Suggestion, content_hash, decide
 from ouroboros.core.registry import registry
 
@@ -208,3 +208,47 @@ def test_remote_suggester_needs_leave_and_only_proposes(tmp_path: Path, monkeypa
     text = out.read_text()
     assert "uint32_t sum_to(int32_t count)" in text
     assert "int main(){}" not in text and "uint32_t return;" not in text
+
+
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+asked = json.loads(sys.stdin.read())
+schema = json.loads(sys.argv[sys.argv.index("--json-schema") + 1])
+with (Path(__file__).parent / "seen.jsonl").open("a") as log:
+    log.write(json.dumps({"arguments": sys.argv[1:], "function": asked["function"]}) + "\\n")
+assert schema["additionalProperties"] is False
+print(json.dumps({"is_error": False, "structured_output": {"names": {"param_1": "count"}}}))
+"""
+
+
+def test_claude_code_suggester_asks_with_a_schema_and_no_tools(tmp_path: Path, monkeypatch) -> None:
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    fake = tools / "claude"
+    fake.write_text(FAKE_CLAUDE)
+    fake.chmod(0o755)
+    monkeypatch.setenv("OURO_CLAUDE", str(fake))
+    monkeypatch.setenv("OURO_SUGGEST_MODEL", "test-model")
+    binary = tmp_path / "basic.O0"
+    shutil.copy(CORPUS / "elf-x86_64" / "basic.O0", binary)
+    # Without leave nothing is asked.
+    assert main(["suggest", str(binary), "--provider", "claude-code"]) == 1
+    assert not (tools / "seen.jsonl").exists()
+    sidecar = tmp_path / "names.json"
+    asking = ["suggest", str(binary), "--provider", "claude-code", "--yes", "--export"]
+    assert main([*asking, str(sidecar)]) == 0
+    seen = [json.loads(line) for line in (tools / "seen.jsonl").read_text().splitlines()]
+    assert seen
+    for call in seen:
+        given = call["arguments"]
+        assert given[given.index("--tools") + 1] == ""
+        assert given[given.index("--model") + 1] == "test-model"
+        assert json.loads(given[given.index("--json-schema") + 1]) == suggesters.ANSWER_SCHEMA
+    out = tmp_path / "named.c"
+    assert main(["decompile", str(binary), "--names", str(sidecar), "-o", str(out)]) == 0
+    assert "uint32_t sum_to(int32_t count)" in out.read_text()
+    # A machine without the command says so and asks nothing.
+    monkeypatch.setenv("OURO_CLAUDE", str(tools / "absent"))
+    with pytest.raises(ValueError, match="claude"):
+        registry.get("suggesters", "claude-code").suggest({"function": "f"})

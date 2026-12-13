@@ -1,14 +1,18 @@
 """The suggesters that ship with the program.
 
 `rules` needs no model: it names things from what the code plainly shows.
-`http` asks a language model over the network, and is used only when the user
-names it. Both only propose; `codegen.names` decides what is kept.
+`http` asks a language model over the network and `claude-code` asks one
+through the user's own Claude Code; each is used only when the user names it.
+All only propose; `codegen.names` decides what is kept.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 import urllib.request
 from collections.abc import Mapping
 from typing import Any
@@ -97,3 +101,58 @@ class HttpSuggester:
         with urllib.request.urlopen(call, timeout=120) as reply:
             answer = json.load(reply)
         return str(answer["choices"][0]["message"]["content"])
+
+
+# The only shape an answer may have. Claude Code holds the model to it, so an
+# answer with anything else in it never comes back.
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "names": {"type": "object", "additionalProperties": {"type": "string"}},
+        "comment": {"type": "string"},
+    },
+    "required": ["names"],
+    "additionalProperties": False,
+}
+
+
+@register_suggester
+class ClaudeCodeSuggester:
+    """Asks the model behind the user's Claude Code subscription, one function at a time.
+
+    It runs the `claude` command with no tools and with `ANSWER_SCHEMA` as the
+    only answer allowed. `OURO_SUGGEST_MODEL` picks the model (default `sonnet`)
+    and `OURO_CLAUDE` the command. The decompiled function is sent to Anthropic.
+    """
+
+    name = "claude-code"
+    remote = True
+
+    @property
+    def model(self) -> str:
+        return os.environ.get("OURO_SUGGEST_MODEL", "sonnet")
+
+    def suggest(self, request: Mapping[str, Any]) -> str:
+        command = shutil.which(os.environ.get("OURO_CLAUDE", "claude"))
+        if command is None:
+            raise ValueError("the claude-code suggester needs the `claude` command on the path")
+        arguments = [command, "--print", "--model", self.model, "--tools", ""]
+        arguments += ["--system-prompt", INSTRUCTIONS, "--output-format", "json"]
+        arguments += ["--json-schema", json.dumps(ANSWER_SCHEMA)]
+        # An empty folder, so no project instructions of the user's are read in.
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run(
+                arguments,
+                input=json.dumps(dict(request), sort_keys=True),
+                capture_output=True,
+                text=True,
+                timeout=300,
+                cwd=folder,
+                check=False,
+            )
+        if done.returncode != 0:
+            raise ValueError(f"claude ended with status {done.returncode}: {done.stderr.strip()}")
+        reply = json.loads(done.stdout)
+        if reply.get("is_error") or "structured_output" not in reply:
+            raise ValueError(f"claude gave no answer: {reply.get('result', '')}")
+        return json.dumps(reply["structured_output"], sort_keys=True)

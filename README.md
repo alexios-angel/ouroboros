@@ -39,6 +39,9 @@ Work is kept in `program.ouro` beside the binary, so nothing is done twice.
 `ouro suggest` asks the built-in rule-based suggester by default and sends
 nothing anywhere. `--provider http` asks a language model at
 `OURO_SUGGEST_URL`; it sends each decompiled function there and asks first.
+`--provider claude-code` asks through your own Claude Code subscription (the
+`claude` command, no tools, answers held to a fixed JSON schema;
+`OURO_SUGGEST_MODEL` picks the model, `sonnet` by default).
 Either way a suggester only proposes names: `ouro` checks each one, and the
 code under the names is never changed.
 

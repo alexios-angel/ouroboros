@@ -340,10 +340,11 @@ def _agreed(analysis: Analysis, suggester: object, yes: bool) -> bool:
     if not getattr(suggester, "remote", False):
         return True
     program = analysis.program
-    key = f"suggest_consent:{getattr(suggester, 'name', '')}"
+    name = getattr(suggester, "name", "")
+    key = f"suggest_consent:{name}"
     if program.meta(key) == "yes":
         return True
-    say("this sends each decompiled function of the program to the service you configured")
+    say(f"this sends each decompiled function of the program to the {name} service")
     if not yes:
         if not sys.stdin.isatty():
             return False
