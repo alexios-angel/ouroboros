@@ -28,6 +28,7 @@ PLAIN_BINARIES = [
     "os-pe-x86_64/winblock.O1.exe",
     "unpack-elf-x86_64/selfdecode.O1",
     "crypto-elf-x86_64/digest.O1",
+    "os-elf-x86_64/rawsys.O1",
 ]
 
 
@@ -76,6 +77,20 @@ def test_the_noisy_fixture_is_labelled_with_every_sign_printed(tmp_path: Path, c
     capsys.readouterr()
     assert main(["report", str(binary), "--project", project]) == 0
     assert f"packing: {PACKED}" in capsys.readouterr().out
+
+
+def test_a_file_with_no_format_is_not_judged_by_permissions_it_does_not_state(
+    tmp_path: Path,
+) -> None:
+    from ouroboros.loaders.common import load_binary
+
+    for name in ("blob.bin", "blob.hex"):
+        binary = CORPUS / "raw-x86_64" / name
+        options = {"language": "x86:LE:64:default"}
+        load_binary(binary, tmp_path / f"{name}.ouro", options=options).close()
+        with analysed(tmp_path, binary) as analysis:
+            assert analysis.program.meta("packing") == PLAIN
+            assert _found(analysis, INDICATOR) == []
 
 
 @pytest.mark.parametrize("name", PLAIN_BINARIES)

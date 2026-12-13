@@ -72,6 +72,8 @@ OTHER_PROCESS_CALLS = frozenset(
     ]
 )
 
+FORMATLESS = frozenset({"raw", "ihex", "srec"})
+
 PLAIN = "plain"
 PACKED = "packed or compressed"
 PACKED_WITH_IMPORTS = "packed or encrypted, with imports that deserve a look"
@@ -92,16 +94,16 @@ def section_entropy(program: ProgramDB, segment: Segment) -> float:
     return entropy(counts)
 
 
-def section_signs(program: ProgramDB, segment: Segment) -> list[str]:
+def section_signs(program: ProgramDB, segment: Segment, rights: bool = True) -> list[str]:
     signs = []
     name = segment.name
     if segment.file_size >= SMALLEST and (bits := section_entropy(program, segment)) >= HIGH:
         signs.append(
             f"section {name} holds {bits:.2f} bits a byte, as packed or encrypted data does"
         )
-    if segment.writable and segment.executable:
+    if rights and segment.writable and segment.executable:
         signs.append(f"section {name} is both writable and executable")
-    if segment.executable and segment.size and not segment.file_size:
+    if rights and segment.executable and segment.size and not segment.file_size:
         signs.append(f"section {name} is code with nothing in the file: it is filled at run time")
     if name in PACKER_SECTIONS:
         signs.append(f"section {name} has a name {PACKER_SECTIONS[name]} leaves")
@@ -140,14 +142,17 @@ class Packing:
 
     def run(self, analysis: Analysis, address: int) -> None:
         program = analysis.program
+        # A file with no format says nothing of what may be written or run: its
+        # loader marks everything as both.
+        rights = program.meta("format") not in FORMATLESS
         count = 0
         for segment in program.segments():
-            for sign in section_signs(program, segment):
+            for sign in section_signs(program, segment, rights):
                 program.add_finding(segment.start, INDICATOR, sign)
                 count += 1
         entry = program.meta("entry")
         home = None if entry is None else program.segment_at(int(entry))
-        if home is not None and home.writable:
+        if rights and home is not None and home.writable:
             program.add_finding(int(entry), INDICATOR, f"the entry is in writable {home.name}")
             count += 1
         signs, reaching = import_signs(name for _, name, _ in program.imports())
