@@ -121,7 +121,18 @@ def build_group(group: str, *flags: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt", "sym", "lib", "env", "unpack"]
+    names = [
+        *TARGETS,
+        "raw-x86_64",
+        "obf-x86_64",
+        "os",
+        "mt",
+        "sym",
+        "lib",
+        "env",
+        "unpack",
+        "crypto",
+    ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
@@ -146,6 +157,11 @@ def main() -> int:
         if target == "unpack":
             # -fno-stack-protector keeps the decode loop simple to emulate.
             build_group("unpack", "-fno-stack-protector")
+            continue
+        if target == "crypto":
+            # Stripped (-s) so the functions have no names of their own, which
+            # is where recognising the algorithm earns its keep.
+            build_group("crypto", "-s")
             continue
         if target == "lib":
             # Without -fno-builtin the compiler does these calls itself.
