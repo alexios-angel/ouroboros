@@ -1,0 +1,134 @@
+"""Decides whether bit-vector conditions can hold together.
+
+The cheap answers come first: conditions that folded to a constant, then a
+few guessed values, then what is known of single bits. Only then are the
+conditions turned into clauses and searched. Every answer is one of three:
+they can hold (with values that make them hold), they cannot, or the step
+budget ran out. The last is never taken for either of the others.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Final
+
+from ouroboros.solver import expr as E
+from ouroboros.solver.blast import Blaster
+from ouroboros.solver.expr import Expr
+
+SAT: Final = "sat"
+UNSAT: Final = "unsat"
+UNKNOWN: Final = "unknown"
+BUDGET: Final = 2_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    status: str
+    # A value for every unknown in the question, when the status is `sat`.
+    model: dict[str, int] = field(default_factory=dict)
+    # Which layer answered: "fold", "guess", "bits", "search" or a plugin's name.
+    by: str = ""
+
+    def __bool__(self) -> bool:
+        raise TypeError("compare the status: an unknown answer is neither yes nor no")
+
+
+def known_bits(root: Expr) -> tuple[int, int]:
+    """Masks of the bits of `root` that are surely zero and surely one."""
+    known: dict[int, tuple[int, int]] = {}
+    for node in E.post_order([root]):
+        full = E.mask(node.width)
+        got = [known[arg.number] for arg in node.args]
+        zeros = ones = 0
+        op = node.op
+        if op == E.CONST:
+            zeros, ones = ~node.const & full, node.const
+        elif op == "and":
+            zeros, ones = got[0][0] | got[1][0], got[0][1] & got[1][1]
+        elif op == "or":
+            zeros, ones = got[0][0] & got[1][0], got[0][1] | got[1][1]
+        elif op == "xor":
+            zeros = (got[0][0] & got[1][0]) | (got[0][1] & got[1][1])
+            ones = (got[0][0] & got[1][1]) | (got[0][1] & got[1][0])
+        elif op == "not":
+            zeros, ones = got[0][1], got[0][0]
+        elif op in ("shl", "lshr") and node.args[1].is_const:
+            by = node.args[1].const
+            if op == "shl":
+                zeros, ones = (got[0][0] << by | E.mask(by)) & full, got[0][1] << by & full
+            else:
+                zeros, ones = got[0][0] >> by | (full & ~(full >> by)), got[0][1] >> by
+        elif op in ("add", "sub", "mul"):
+            # The low bits that are zero in both stay zero.
+            low = 0
+            while (got[0][0] >> low) & (got[1][0] >> low) & 1 and low < node.width:
+                low += 1
+            zeros = E.mask(low)
+        elif op == "ite":
+            zeros, ones = got[1][0] & got[2][0], got[1][1] & got[2][1]
+        elif op == "extract":
+            assert isinstance(node.value, int)
+            zeros, ones = got[0][0] >> node.value & full, got[0][1] >> node.value & full
+        elif op == "concat":
+            low_width = node.args[1].width
+            zeros, ones = got[0][0] << low_width | got[1][0], got[0][1] << low_width | got[1][1]
+        elif op == "zext":
+            zeros, ones = got[0][0] | (full & ~E.mask(node.args[0].width)), got[0][1]
+        elif op == "eq":
+            a, b = got
+            if (a[0] & b[1]) | (a[1] & b[0]):
+                zeros = 1
+        known[node.number] = (zeros & full, ones & full)
+    return known[root.number]
+
+
+def _guesses(names: dict[str, int]) -> list[dict[str, int]]:
+    ordered = sorted(names)
+    return [
+        {name: 0 for name in ordered},
+        {name: E.mask(names[name]) for name in ordered},
+        {name: 1 for name in ordered},
+        {name: (index + 2) & E.mask(names[name]) for index, name in enumerate(ordered)},
+    ]
+
+
+def widths(roots: Sequence[Expr]) -> dict[str, int]:
+    """The width of every unknown under `roots`."""
+    return {str(node.value): node.width for node in E.post_order(list(roots)) if node.op == E.VAR}
+
+
+def check(conditions: Sequence[Expr], budget: int = BUDGET) -> Answer:
+    """Whether the one-bit `conditions` can all be true at once."""
+    assert all(condition.width == 1 for condition in conditions)
+    live = [condition for condition in dict.fromkeys(conditions) if condition is not E.TRUE]
+    if any(condition is E.FALSE for condition in live):
+        return Answer(UNSAT, by="fold")
+    names = widths(live)
+    if not live:
+        return Answer(SAT, {}, "fold")
+    for guess in _guesses(names):
+        if all(E.evaluate(live, guess)):
+            return Answer(SAT, guess, "guess")
+    if any(known_bits(condition)[0] & 1 for condition in live):
+        return Answer(UNSAT, by="bits")
+    blaster = Blaster()
+    for condition in live:
+        blaster.sat.add([blaster.bits(condition)[0]])
+    found = blaster.sat.solve(budget)
+    if found is None:
+        return Answer(UNKNOWN, by="search")
+    if not isinstance(found, list):
+        return Answer(UNSAT, by="search")
+    model = {
+        name: sum(1 << at for at, bit in enumerate(bits) if found[bit])
+        for name, bits in sorted(blaster.unknowns.items())
+    }
+    assert all(E.evaluate(live, model)), "the search gave values that do not satisfy the question"
+    return Answer(SAT, model, "search")
+
+
+def same(a: Expr, b: Expr, budget: int = BUDGET) -> Answer:
+    """Asks whether `a` and `b` can differ: `unsat` means they are equal for every input."""
+    return check([E.ne(a, b)], budget)

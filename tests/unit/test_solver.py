@@ -1,0 +1,112 @@
+"""Bit-vector expressions and the solver."""
+
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from ouroboros.solver import expr as E
+from ouroboros.solver.solve import SAT, UNKNOWN, UNSAT, Answer, check, known_bits, same
+
+BINARY = (E.add, E.sub, E.mul, E.and_, E.or_, E.xor, E.shl, E.lshr, E.ashr, E.udiv, E.urem)
+TESTS = (E.eq, E.ult, E.slt, E.ule, E.sle, E.ne)
+
+
+def random_expr(rng: random.Random, width: int, depth: int) -> E.Expr:
+    if depth == 0 or rng.random() < 0.2:
+        if rng.random() < 0.3:
+            return E.const(rng.getrandbits(width), width)
+        return E.var(rng.choice("xyz") + str(width), width)
+    pick = rng.randrange(8)
+    if pick < 5:
+        op = rng.choice(BINARY)
+        return op(random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1))
+    if pick == 5:
+        return E.not_(random_expr(rng, width, depth - 1))
+    if pick == 6:
+        test = rng.choice(TESTS)(
+            random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1)
+        )
+        return E.ite(test, random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1))
+    wide = E.concat(random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1))
+    grown = rng.choice((E.zext, E.sext))(wide, 2 * width + 1)
+    return E.extract(grown, rng.randrange(width + 1), width)
+
+
+def test_same_expression_is_the_same_object() -> None:
+    x, y = E.var("x", 32), E.var("y", 32)
+    assert E.add(x, y) is E.add(y, x)
+    assert E.add(E.add(x, E.const(1, 32)), E.const(2, 32)) is E.add(x, E.const(3, 32))
+    assert E.xor(x, x) is E.const(0, 32) and E.and_(x, E.const(0xFFFFFFFF, 32)) is x
+    assert E.add(x, y).names == {"x", "y"}
+
+
+def test_an_answer_is_not_a_truth_value() -> None:
+    with pytest.raises(TypeError):
+        bool(Answer(UNKNOWN))
+
+
+@pytest.mark.parametrize("width", [1, 3, 4, 5])
+def test_search_agrees_with_trying_every_value(width: int) -> None:
+    # Whatever the expression, "can it equal this number" has the answer brute force gives.
+    rng = random.Random(width)
+    for _ in range(60):
+        tree = random_expr(rng, width, 3)
+        target = E.const(rng.getrandbits(width), width)
+        names = sorted(tree.names)
+        reachable = False
+        for packed in range(1 << (width * len(names))):
+            model = {n: packed >> (width * i) & E.mask(width) for i, n in enumerate(names)}
+            if E.evaluate([tree], model)[0] == target.const:
+                reachable = True
+                break
+        answer = check([E.eq(tree, target)])
+        assert answer.status == (SAT if reachable else UNSAT), tree
+        if reachable:
+            assert E.evaluate([tree], answer.model)[0] == target.const, tree
+
+
+def test_identities_are_proved_and_a_wrong_one_gets_a_witness() -> None:
+    x, y = E.var("x", 32), E.var("y", 32)
+    # Two ways to write a sum, with and without carries.
+    mixed = E.add(E.xor(x, y), E.shl(E.and_(x, y), E.const(1, 32)))
+    assert same(mixed, E.add(x, y)).status == UNSAT
+    assert same(E.sub(E.or_(x, y), E.and_(x, y)), E.xor(x, y)).status == UNSAT
+    wrong = same(E.or_(x, y), E.add(x, y))
+    assert wrong.status == SAT
+    a, b = wrong.model["x"], wrong.model["y"]
+    assert (a | b) != (a + b) & 0xFFFFFFFF
+
+
+def test_division_and_shifts_at_the_edges() -> None:
+    x, y = E.var("x", 8), E.var("y", 8)
+    # x = (x / y) * y + x % y whenever y is not zero.
+    whole = E.add(E.mul(E.udiv(x, y), y), E.urem(x, y))
+    assert check([E.ne(y, E.const(0, 8)), E.ne(whole, x)]).status == UNSAT
+    assert check([E.eq(y, E.const(0, 8)), E.ne(E.udiv(x, y), E.const(0xFF, 8))]).status == UNSAT
+    # A shift by the width or more leaves nothing, or the sign.
+    assert check([E.ule(E.const(8, 8), y), E.ne(E.shl(x, y), E.const(0, 8))]).status == UNSAT
+    filled = E.ite(E.slt(x, E.const(0, 8)), E.const(0xFF, 8), E.const(0, 8))
+    assert check([E.ule(E.const(8, 8), y), E.ne(E.ashr(x, y), filled)]).status == UNSAT
+
+
+def test_budget_gives_unknown_not_a_guess() -> None:
+    x, y = E.var("x", 32), E.var("y", 32)
+    hard = [E.eq(E.mul(x, y), E.const(0x7FFFFFFF, 32)), E.ult(E.const(1, 32), x), E.ult(x, y)]
+    assert check(hard, budget=50).status == UNKNOWN
+
+
+def test_same_question_same_model() -> None:
+    x, y = E.var("x", 16), E.var("y", 16)
+    question = [E.eq(E.add(E.mul(x, E.const(3, 16)), y), E.const(1000, 16)), E.ult(y, x)]
+    first, second = check(question), check(question)
+    assert first.status == SAT and first == second
+
+
+def test_known_bits_answer_without_a_search() -> None:
+    x = E.var("x", 8)
+    odd = E.or_(E.shl(x, E.const(1, 8)), E.const(1, 8))
+    assert known_bits(odd) == (0, 1)
+    answer = check([E.eq(odd, E.const(4, 8))])
+    assert answer.status == UNSAT and answer.by == "bits"
