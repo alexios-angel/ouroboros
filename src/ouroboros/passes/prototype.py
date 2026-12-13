@@ -14,6 +14,7 @@ from typing import Any
 from xdsl.dialects.builtin import StringAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue
 
+from ouroboros.abi.libraries import interfaces
 from ouroboros.abi.prototypes import LIBRARY, conversions
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
@@ -90,6 +91,14 @@ def argument_count(
             count += conversions(text) if text is not None else max(
                 0, _set_count(values) - count
             )  # fmt: skip
+        return min(count, len(values))
+    described = interfaces().functions.get(name or "")
+    if described is not None:
+        # A library's header says how many arguments there are; more may
+        # follow the fixed ones of a variadic function.
+        count = len(described.parameters)
+        if described.variadic:
+            count = max(count, _set_count(values))
         return min(count, len(values))
     return _set_count(values)
 

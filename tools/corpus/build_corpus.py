@@ -133,13 +133,16 @@ def build_packing() -> None:
 
 
 def build_libraries() -> None:
-    """A program with zlib linked in statically and no symbols, for x86-64."""
+    """Programs that use zlib, for x86-64: one with the library linked in and
+    no symbols, one that imports it."""
     out = ROOT / "tests" / "corpus" / "libs-elf-x86_64"
     out.mkdir(parents=True, exist_ok=True)
-    binary = out / "packs.O1"
     source = str(SRC / "libs" / "packs.c")
-    run("gcc", "-O1", "-s", "-o", str(binary), source, "-Wl,-Bstatic", "-lz", "-Wl,-Bdynamic")
-    print(f"  {binary.relative_to(ROOT)}")
+    static = ("-Wl,-Bstatic", "-lz", "-Wl,-Bdynamic")
+    run("gcc", "-O1", "-s", "-o", str(out / "packs.O1"), source, *static)
+    run("gcc", "-O1", "-o", str(out / "levels.O1"), str(SRC / "libs" / "levels.c"), "-lz")
+    for name in ("packs.O1", "levels.O1"):
+        print(f"  {(out / name).relative_to(ROOT)}")
 
 
 def build_group(group: str, *flags: str) -> None:

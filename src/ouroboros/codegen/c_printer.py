@@ -19,6 +19,7 @@ from xdsl.dialects import arith, cf, func, scf, ub
 from xdsl.dialects.builtin import IntegerType, ModuleOp
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 
+from ouroboros.abi.libraries import interfaces
 from ouroboros.core.registry import register_emitter
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -508,6 +509,16 @@ class _Emitter:
             callee = op.userop.data
             arguments = op.inputs
         written = [self.wrap(v, LOOSEST) for v in arguments]
+        described = interfaces().functions.get(callee) if isinstance(op, high.CallOp) else None
+        if described is not None:
+            # A constant passed where the library's header names constants is
+            # written by that name.
+            for index, names in described.constants.items():
+                number = constant(arguments[index]) if index < len(arguments) else None
+                if number is not None:
+                    bits = bits_of(arguments[index])
+                    signed = number - (1 << bits) if number >> (bits - 1) else number
+                    written[index] = names.get(signed, names.get(number, written[index]))
         if callee == "atomic_compare_exchange_strong":
             # C wants the expected value in a place it can write what it found to.
             written[1] = f"&({c_type(bits_of(arguments[1]))}){{{written[1]}}}"

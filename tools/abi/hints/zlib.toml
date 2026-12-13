@@ -1,0 +1,18 @@
+# What zlib's header cannot say: which of its `#define`d constants belong
+# together, and which parameter takes which group. A parameter is matched by
+# its name in the header, in any zlib function.
+library = "zlib"
+header = "zlib.h"
+link = ["-lz"]
+
+[constants]
+flush = ["Z_NO_FLUSH", "Z_PARTIAL_FLUSH", "Z_SYNC_FLUSH", "Z_FULL_FLUSH", "Z_FINISH", "Z_BLOCK", "Z_TREES"]
+level = ["Z_DEFAULT_COMPRESSION", "Z_NO_COMPRESSION", "Z_BEST_SPEED", "Z_BEST_COMPRESSION"]
+strategy = ["Z_DEFAULT_STRATEGY", "Z_FILTERED", "Z_HUFFMAN_ONLY", "Z_RLE", "Z_FIXED"]
+method = ["Z_DEFLATED"]
+
+[parameters]
+flush = "flush"
+level = "level"
+strategy = "strategy"
+method = "method"

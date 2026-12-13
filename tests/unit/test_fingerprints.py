@@ -1,0 +1,148 @@
+"""Library functions named from their code, and calls written with the library's interface."""
+
+from __future__ import annotations
+
+import importlib.util
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from tests.support import CORPUS, analysed
+
+from ouroboros.__main__ import main
+from ouroboros.abi.libraries import interfaces
+from ouroboros.analysis.fingerprints import (
+    LIBRARY_FUNCTION,
+    Features,
+    clear_winner,
+    consistent,
+    likeness,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+STRIPPED = CORPUS / "libs-elf-x86_64" / "packs.O1"
+IMPORTING = CORPUS / "libs-elf-x86_64" / "levels.O1"
+
+
+def _harvest():
+    spec = importlib.util.spec_from_file_location("harvest", ROOT / "tools/abi/harvest.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _as_features(name: str) -> Features:
+    profile = interfaces().profiles[name]
+    return Features(profile.shape, profile.size, profile.operations, profile.constants, ())
+
+
+def test_a_header_declaration_is_read_into_types_and_names() -> None:
+    read = _harvest().declaration
+    assert read("extern int deflate(z_streamp strm, int flush)") == {
+        "name": "deflate",
+        "returns": "int",
+        "parameters": [["z_streamp", "strm"], ["int", "flush"]],
+        "variadic": False,
+    }
+    unnamed = read("extern const char * zError(int)")
+    assert unnamed is not None
+    assert (unnamed["returns"], unnamed["parameters"]) == ("const char *", [["int", ""]])
+    variadic = read("extern int gzprintf(gzFile file, const char *format, ...)")
+    assert variadic is not None and variadic["variadic"] and len(variadic["parameters"]) == 2
+    assert read("extern const char * zlibVersion(void)")["parameters"] == []
+    libc = read(
+        "extern ssize_t read (int __fd, void *__buf, size_t __nbytes) "
+        "__attribute__ ((__access__ (__write_only__, 2, 3)))"
+    )
+    assert libc is not None and libc["parameters"][1] == ["void *", "buf"]
+    assert read("extern int (*signal(int, int (*)(int)))(int)") is None, "not read, not guessed"
+
+
+def test_the_committed_interface_says_what_the_header_says() -> None:
+    zlib = interfaces().functions
+    assert zlib["deflate"].declaration == "int deflate(z_streamp strm, int flush)"
+    assert zlib["deflate"].constants[1][4] == "Z_FINISH"
+    assert zlib["compress2"].constants[4] == {
+        -1: "Z_DEFAULT_COMPRESSION",
+        0: "Z_NO_COMPRESSION",
+        1: "Z_BEST_SPEED",
+        9: "Z_BEST_COMPRESSION",
+    }
+    assert zlib["gzprintf"].variadic and zlib["zlibVersion"].parameters == ()
+
+
+def test_likeness_is_whole_for_the_same_code_and_falls_as_it_differs() -> None:
+    deflate = interfaces().profiles["deflate"]
+    same = _as_features("deflate")
+    assert likeness(same, deflate) == pytest.approx(1.0)
+    other = _as_features("inflate")
+    assert likeness(other, deflate) < 0.9
+    fewer = {op: count for op, count in list(same.operations.items())[:-3]}
+    near = replace(same, operations=fewer, size=sum(fewer.values()))
+    assert likeness(other, deflate) < likeness(near, deflate) < 1.0
+
+
+def test_a_name_needs_a_clear_lead_and_a_profile_that_could_fit() -> None:
+    assert clear_winner({"a": 0.95, "b": 0.60}, 0.9) == "a"
+    assert clear_winner({"a": 0.95, "b": 0.93}, 0.9) is None, "two profiles too close to call"
+    assert clear_winner({"a": 0.80}, 0.9) is None
+    assert clear_winner({}, 0.0) is None
+    deflate = interfaces().profiles["deflate"]
+    same = _as_features("deflate")
+    assert consistent(same, deflate, set())
+    assert consistent(same, deflate, {deflate.calls[0]})
+    assert not consistent(same, deflate, {"printf"}), "it calls something deflate does not"
+    assert not consistent(replace(same, size=same.size * 2), deflate, set()), "twice the size"
+
+
+def test_a_stripped_library_gets_its_names_back(tmp_path: Path) -> None:
+    with analysed(tmp_path, STRIPPED) as analysis:
+        program = analysis.program
+        names = {function.name for function in program.functions()}
+        found = dict(
+            program.execute(
+                "SELECT detail, address FROM findings WHERE kind = ?", (LIBRARY_FUNCTION,)
+            ).fetchall()
+        )
+        leads = {
+            program.function_at(address).name
+            for detail, address in found.items()
+            if detail.startswith("may be")
+        }
+    wanted = {"deflate", "deflateEnd", "deflate_fast", "longest_match", "fill_window", "build_tree"}
+    assert wanted <= names
+    exact = "zlib deflate (exact): its code is this build's, operation for operation"
+    assert exact in found
+    # Too short to tell by its code, it is the one function `deflate` calls
+    # that was left without a name.
+    assert "adler32" in names
+    assert any(detail.startswith("zlib adler32 (deduced)") for detail in found)
+    # Likeness with nothing behind it is reported and names nothing.
+    assert any(detail.startswith("may be zlib compress2: ") for detail in found)
+    assert all(name.startswith("FUN_") for name in leads)
+    assert "compress2" not in names
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["elf-x86_64/basic.stripped", "crypto-elf-x86_64/digest.O1", "unpack-elf-x86_64/selfdecode.O1"],
+)
+def test_a_program_without_the_library_gets_no_names_from_it(name: str, tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / name) as analysis:
+        rows = analysis.program.execute(
+            "SELECT detail FROM findings WHERE kind = ?", (LIBRARY_FUNCTION,)
+        ).fetchall()
+    assert rows == []
+
+
+def test_calls_of_an_imported_library_are_written_as_its_header_would(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = ["--project", str(tmp_path / "p.ouro")]
+    assert main(["decompile", str(IMPORTING), *project]) == 0
+    text = capsys.readouterr().out
+    assert "compress2(param_2, param_3, param_1, local_1, Z_BEST_COMPRESSION);" in text
+    assert "deflate(param_1, Z_FINISH);" in text
+    assert 'deflateInit_(frame_188, Z_BEST_SPEED, "1.3", 112);' in text
+    assert "deflateEnd(param_1);" in text
