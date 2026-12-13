@@ -98,12 +98,22 @@ def analyse(analysis: Analysis) -> None:
     say(f"analysis: {done} items done, {scheduler.pending()} left")
 
 
+def _free_memory() -> int:
+    """Bytes of memory new processes can have, counting what the file cache would give up."""
+    meminfo = Path("/proc/meminfo")
+    if meminfo.exists():
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) << 10
+    return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+
+
 def jobs_of(args: argparse.Namespace) -> int:
     """How many processes to decompile with: what `-j` says, checked against free memory."""
     asked = getattr(args, "jobs", 1)
     jobs = (os.cpu_count() or 1) if asked == 0 else max(1, asked)
     try:
-        free = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        free = _free_memory()
     except (AttributeError, ValueError, OSError):
         return jobs  # This system does not say how much is free.
     if jobs > 1 and jobs * WORKER_BUDGET > free:
