@@ -326,6 +326,21 @@
         },
         "comment": "Gives 2 for an even number and 3 for an odd one; 99 cannot happen."
       }
+    },
+    "table": {
+      "say": {
+        "names": {
+          "param_1": "what",
+          "param_2": "n"
+        },
+        "comment": "Prints a word and a number."
+      },
+      "masked": {
+        "names": {
+          "param_1": "x"
+        },
+        "comment": "Prints a different thing for each value of the low three bits of x."
+      }
     }
   },
   "binaries": {

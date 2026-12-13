@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import DenseIntElementsAttr, ModuleOp, VectorType
-from xdsl.ir import Block, Region, SSAValue
+from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
@@ -299,6 +299,31 @@ def _read_again(index: SSAValue, block: Block) -> list[SSAValue]:
     return found
 
 
+def _masked(target: SSAValue, block: Block) -> tuple[SSAValue, int] | None:
+    """The value `target` is computed from in `block` that a mask keeps below a power of two.
+
+    Gives that value and the largest number it can be.
+    """
+    work, seen = [target], set()
+    while work:
+        value = work.pop()
+        if (
+            value in seen
+            or not isinstance(value.owner, Operation)
+            or value.owner.parent is not block
+        ):
+            continue
+        seen.add(value)
+        sides = match(value, "INT_AND")
+        if sides is not None:
+            for side in sides:
+                mask = constant(side)
+                if mask is not None and mask & (mask + 1) == 0 and 0 < mask < MOST_CASES:
+                    return value, mask
+        work.extend(value.owner.operands)
+    return None
+
+
 def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> bool:
     """Turn computed jumps through a table into `cf.switch`."""
     changed = False
@@ -306,12 +331,16 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
         jump = block.last_op
         if not isinstance(jump, BranchIndOp):
             continue
-        # ponytail: only a jump right behind its bounds test is recovered. A
-        # table reached without one needs the index's range from elsewhere.
+        # ponytail: the index's range comes from a bounds test right before
+        # the jump or from a mask in its block; value sets could give others.
         guard = _guard(block)
-        if guard is None or guard[2] >= MOST_CASES:
+        masked = None if guard is not None else _masked(jump.target, block)
+        if guard is not None and guard[2] < MOST_CASES:
+            test, index, largest, first_leaves = guard
+        elif masked is not None:
+            test, (index, largest), first_leaves = None, masked, False
+        else:
             continue
-        test, index, largest, first_leaves = guard
         ways = {
             address.data: dest for address, dest in zip(jump.targets.data, jump.dests, strict=True)
         }
@@ -325,7 +354,10 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
             cases.append(ways[target])
         if len(cases) != largest + 1:
             continue
-        if first_leaves:
+        if test is None:
+            # Every index has a case; the last one stands as the default.
+            default, handed = cases.pop(), ()
+        elif first_leaves:
             default, handed = test.then_block, tuple(test.then_arguments)
         else:
             default, handed = test.else_block, tuple(test.else_arguments)
@@ -340,7 +372,8 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
         made.attributes.update(jump.attributes)
         Rewriter.replace_op(jump, made)
         # The switch's default does what the test did.
-        Rewriter.replace_op(test, cf.BranchOp(block))
+        if test is not None:
+            Rewriter.replace_op(test, cf.BranchOp(block))
         changed = True
     return changed
 

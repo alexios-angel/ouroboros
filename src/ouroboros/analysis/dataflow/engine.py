@@ -17,13 +17,17 @@ def solve[S](
     join: Callable[[S, S], S],
     backward: bool = False,
     widen: Callable[[S, S], S] | None = None,
+    along: Callable[[Node, S, Point], S | None] | None = None,
 ) -> dict[Point, S]:
     """The state on entry to each node (on exit from it, when `backward`).
 
     `start` is the state at the function's entry, or at each of its exits.
     `transfer` gives the state past a node from the state before it and must
     not change its argument. `widen`, given the old and the new state of a
-    node visited too often, must give one that stops changing.
+    node visited too often, must give one that stops changing. `along`, given
+    a node, the state past it and one successor, gives the state that edge
+    carries (what a branch taken that way implies), or None when the edge
+    cannot be taken.
     """
     order = graph.order(backward)
     rank = {label: at for at, label in enumerate(order)}
@@ -39,8 +43,11 @@ def solve[S](
         for other in node.predecessors if backward else node.successors:
             if other not in rank:
                 continue
+            carried = after if along is None else along(node, after, other)
+            if carried is None:
+                continue
             old = before.get(other)
-            new = after if old is None else join(old, after)
+            new = carried if old is None else join(old, carried)
             if old is not None and new == old:
                 continue
             visits[other] = visits.get(other, 0) + 1

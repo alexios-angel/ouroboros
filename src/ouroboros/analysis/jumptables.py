@@ -8,7 +8,10 @@ the table has ended.
 
 from __future__ import annotations
 
+from ouroboros.analysis.dataflow.graph import function_graph
+from ouroboros.analysis.flow import function_containing
 from ouroboros.analysis.session import Analysis
+from ouroboros.analysis.vsa import ValueSets
 from ouroboros.core.registry import register_analyzer
 from ouroboros.emulation.vm import INDIRECT, VM
 from ouroboros.sleigh.types import Varnode
@@ -34,6 +37,45 @@ def _linear_predecessors(analysis: Analysis, address: int) -> list[int]:
     return found
 
 
+def _record(analysis: Analysis, address: int, targets: list[int]) -> None:
+    program = analysis.program
+    for target in targets:
+        program.add_xref(address, target, "jump")
+        analysis.schedule("disassemble", target)
+    row = program.execute(
+        "SELECT function FROM blocks WHERE start <= ? ORDER BY start DESC LIMIT 1", (address,)
+    ).fetchone()
+    if row is not None:
+        analysis.schedule("function", row[0])
+
+
+@register_analyzer
+class ValueSetJumps:
+    """Resolves a computed jump from the values its address can hold.
+
+    It runs after the functions are known, on the jumps the emulating
+    analyzer above could not bound: an index limited by a mask, say, with no
+    comparison to start from.
+    """
+
+    name = "valuesets"
+    priority = 21
+
+    def seed(self, analysis: Analysis) -> None:
+        pass
+
+    def run(self, analysis: Analysis, address: int) -> None:
+        program = analysis.program
+        if any(x.kind == "jump" for x in program.xrefs_from(address)):
+            return
+        entry = function_containing(analysis, address)
+        if entry is None:
+            return
+        targets = ValueSets(analysis, function_graph(analysis, entry)).jump_targets().get(address)
+        if targets and 2 <= len(targets) <= MAX_CASES:
+            _record(analysis, address, targets)
+
+
 @register_analyzer
 class JumpTableAnalyzer:
     name = "jumptable"
@@ -48,15 +90,10 @@ class JumpTableAnalyzer:
             return
         targets = self.targets(analysis, address)
         if len(targets) < 2:
+            # Left for the value sets, once the function around the jump is known.
+            analysis.schedule("valuesets", address)
             return
-        for target in targets:
-            program.add_xref(address, target, "jump")
-            analysis.schedule("disassemble", target)
-        row = program.execute(
-            "SELECT function FROM blocks WHERE start <= ? ORDER BY start DESC LIMIT 1", (address,)
-        ).fetchone()
-        if row is not None:
-            analysis.schedule("function", row[0])
+        _record(analysis, address, targets)
 
     def targets(self, analysis: Analysis, address: int) -> list[int]:
         """The distinct addresses the computed jump at `address` can reach, in index order."""
