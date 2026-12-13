@@ -184,3 +184,44 @@ def test_comparing_memory_is_zero_only_for_equal_bytes(tmp_path: Path) -> None:
         assert result is not None
         same = check([E.eq(result, E.const(0, 32))])
         assert same.status == SAT and same.model["x"] == 0x1234
+
+
+@pytest.mark.parametrize(
+    ("binary", "name"),
+    [("elf-x86_64/basic.O0", "classify"), ("sym-elf-x86_64/table.O1", "masked")],
+)
+def test_a_symbolic_walk_lists_a_jump_tables_targets(
+    tmp_path: Path, binary: str, name: str
+) -> None:
+    from ouroboros.symbolic.call import jump_targets
+
+    with analysed(tmp_path, CORPUS / binary) as analysis:
+        program = analysis.program
+        entry = program.symbol_named(name).address
+        rows = program.execute(
+            "SELECT address FROM instructions WHERE flow = 'J' AND address BETWEEN ? AND ?",
+            (entry, entry + 200),
+        ).fetchall()
+        tables = 0
+        for (address,) in rows:
+            known = sorted(x.target for x in program.xrefs_from(address) if x.kind == "jump")
+            if len(known) > 1:
+                assert jump_targets(analysis, entry, address) == known
+                tables += 1
+        assert tables == 1
+
+
+def test_the_flat_api_calls_a_function_without_running_it(tmp_path: Path) -> None:
+    import shutil
+
+    from ouroboros.__main__ import main
+    from ouroboros.api.flat import FlatProgramAPI
+
+    target = tmp_path / "calls"
+    shutil.copy(CORPUS / "lib-elf-x86_64" / "calls.O1", target)
+    assert main(["analyze", str(target)]) == 0
+    with FlatProgramAPI(f"{target}.ouro") as api:
+        assert api.callFunction(api.getFunction("length")) == 5
+        assert api.callFunction(api.getFunction("copied"), 0x7F000001) == 0x80
+        # Which path `stops` takes hangs on its argument.
+        assert api.callFunction(api.getFunction("stops")) is None

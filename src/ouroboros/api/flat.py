@@ -18,6 +18,7 @@ from typing import Literal, Self
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import Function, ProgramDB, Symbol, Xref
 from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.symbolic.call import call
 
 
 class FlatProgramAPI:
@@ -103,6 +104,17 @@ class FlatProgramAPI:
             if done == entry and isinstance(result, Exception):
                 raise result
         return self.program.output(entry, self.pipeline.emitter) or ""
+
+    def callFunction(self, function: Function | int, *arguments: int) -> int | None:
+        """What a function gives back for these arguments, worked out without running it.
+
+        None when the answer hangs on something unknown or on which path is taken.
+        """
+        entry = function if isinstance(function, int) else function.entry
+        results = call(self.analysis, entry, arguments)
+        if len(results) != 1 or not results[0][1].is_const:
+            return None
+        return results[0][1].const
 
     # Symbols and references
 

@@ -14,9 +14,15 @@ from typing import TYPE_CHECKING
 from ouroboros.sleigh.types import CONST_SPACE, Varnode
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
+from ouroboros.solver.solve import SAT, UNSAT, check
 
 if TYPE_CHECKING:
     from ouroboros.analysis.session import Analysis
+
+# The most places a read through a computed address is followed to, and the
+# solver budget for finding each.
+PLACES = 64
+PLACES_BUDGET = 200_000
 
 # A memory cell: the base it is measured from (None for a plain address) and the byte offset.
 Cell = tuple[Expr | None, int]
@@ -96,8 +102,43 @@ class State:
 
     # Memory
 
+    def _table(self, address: Expr, size: int) -> Expr | None:
+        """A read through a computed address that can only land in memory the
+        program cannot write: each place it can be, with what the file holds there."""
+        program = self.analysis.program
+        order = "big" if self.analysis.language.bigendian else "little"
+        places: list[tuple[int, int]] = []
+        conditions = list(self.path)
+        while True:
+            answer = check(conditions, PLACES_BUDGET)
+            if answer.status == UNSAT:
+                break
+            if answer.status != SAT or len(places) == PLACES:
+                return None
+            place = E.evaluate([address], answer.model)[0]
+            segment = program.segment_at(place)
+            data = program.read(place, size) if segment and not segment.writable else b""
+            if len(data) != size:
+                return None
+            places.append((place, int.from_bytes(data, order)))
+            conditions.append(E.ne(address, E.const(place, address.width)))
+        if not places:
+            return None
+        found = E.const(places[-1][1], 8 * size)
+        for place, stored in reversed(places[:-1]):
+            found = E.ite(
+                E.eq(address, E.const(place, address.width)), E.const(stored, 8 * size), found
+            )
+        return found
+
     def read_memory(self, address: Expr, size: int) -> Expr:
         base, offset = split(address)
+        if base is not None and base.op != E.VAR:
+            segment = self.analysis.program.segment_at(offset)
+            if segment is not None and not segment.writable:
+                table = self._table(address, size)
+                if table is not None:
+                    return table
         key = None if base is None else base.number
         bigendian = self.analysis.language.bigendian
         parts = [self._stored((key, offset + index)) for index in range(size)]

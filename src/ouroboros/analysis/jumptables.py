@@ -15,6 +15,7 @@ from ouroboros.analysis.vsa import ValueSets
 from ouroboros.core.registry import register_analyzer
 from ouroboros.emulation.vm import INDIRECT, VM
 from ouroboros.sleigh.types import Varnode
+from ouroboros.symbolic.call import jump_targets
 
 # How many instructions before the jump may belong to the switch.
 LOOKBACK = 12
@@ -69,9 +70,19 @@ class ValueSetJumps:
         if any(x.kind == "jump" for x in program.xrefs_from(address)):
             return
         entry = function_containing(analysis, address)
-        if entry is None:
+        function = None if entry is None else program.function_at(entry)
+        if entry is None or function is None or function.thunk is not None:
+            # A thunk's jump goes where the loader says, not through a table.
             return
         targets = ValueSets(analysis, function_graph(analysis, entry)).jump_targets().get(address)
+        if not targets:
+            # Last, walk the function with unknown arguments and ask the solver.
+            targets = jump_targets(analysis, entry, address)
+            executable = all(
+                (segment := program.segment_at(t)) is not None and segment.executable
+                for t in targets or ()
+            )
+            targets = targets if executable else None
         if targets and 2 <= len(targets) <= MAX_CASES:
             _record(analysis, address, targets)
 
