@@ -108,6 +108,13 @@ MIGRATIONS: list[str] = [
         source INTEGER NOT NULL, writer INTEGER NOT NULL,
         PRIMARY KEY (address)) WITHOUT ROWID;
     """,
+    # 7: what each function looks like through every similarity view.
+    """
+    -- `fingerprint` is of the code the sketches were made from; `data` is JSON, a
+    -- sketch for each view by the view's name.
+    CREATE TABLE sketches (
+        function INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

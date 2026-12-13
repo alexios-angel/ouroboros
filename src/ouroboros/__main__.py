@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ouroboros import __version__
 from ouroboros.abi import mangled
+from ouroboros.analysis import similarity
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api import workspace
@@ -377,6 +378,50 @@ def _describe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sketched(target: Path) -> list[similarity.Sketched]:
+    """Every function of a program as its similarity views see it, sketched where it was not."""
+    with opened(argparse.Namespace(target=target)) as analysis:
+        analyse(analysis)
+        made = similarity.sketch_all(analysis)
+        if made:
+            say(f"{target.name}: {made} functions sketched")
+        return list(similarity.stored(analysis.program))
+
+
+def _similar(args: argparse.Namespace) -> int:
+    """Print the functions most like one, with what each view said and how much it counted."""
+    own = _sketched(args.target)
+    wanted = [one for one in own if args.function in (one.name, f"{one.entry:#x}")]
+    if not wanted:
+        print(f"similar: no function {args.function}", file=sys.stderr)
+        return 1
+    others: list[Path] = []
+    for path in args.others:
+        # A workspace file names the project files of several programs.
+        listed = json.loads(path.read_text(encoding="utf-8")) if path.suffix == ".json" else None
+        others += [Path(project) for project in listed["projects"]] if listed else [path]
+    pool = [one for one in own if one is not wanted[0]]
+    pool += [one for path in others for one in _sketched(path)]
+    for likeness, other in similarity.Index(pool).nearest(wanted[0], args.top):
+        print(f"{likeness.score:.2f}  {other.project}:{other.name}  {likeness.explain()}")
+    return 0
+
+
+def _diff(args: argparse.Namespace) -> int:
+    """Match two programs function by function: matched, changed, added and removed."""
+    changes = similarity.diff(_sketched(args.old), _sketched(args.new))
+    for change in changes:
+        old = change.old.name if change.old else "-"
+        new = change.new.name if change.new else "-"
+        why = (
+            f"  {change.likeness.score:.2f}  {change.likeness.explain()}" if change.likeness else ""
+        )
+        print(f"{change.kind:8} {old}  {new}{why}")
+    counted = {kind: sum(change.kind == kind for change in changes) for kind in similarity.KINDS}
+    say("diff: " + ", ".join(f"{count} {kind}" for kind, count in counted.items()))
+    return 0
+
+
 def _decompile(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
@@ -580,6 +625,17 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("-o", "--output", type=Path, help="write the C here instead of printing")
     made = command("describe", _describe, "print what is at an address or symbol")
     made.add_argument("place", help="a 0x address, or a symbol's name")
+    made = command("similar", _similar, "list the functions most like one, and why")
+    made.add_argument("function", help="the function, by name or 0x address")
+    made.add_argument(
+        "--with",
+        dest="others",
+        type=Path,
+        action="append",
+        default=[],
+        help="another program to look in as well, or a workspace file; may be given again",
+    )
+    made.add_argument("--top", type=int, default=10, help="how many functions to print")
     command("report", _report, "print the findings: raw system calls, system structures reached")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
@@ -588,6 +644,12 @@ def build_parser() -> argparse.ArgumentParser:
     linked.add_argument("targets", type=Path, nargs="+", help="binaries or their project files")
     linked.add_argument("-o", "--output", type=Path, required=True, help="the workspace file")
     linked.set_defaults(run=_link)
+
+    text = "match two programs function by function: matched, changed, added and removed"
+    differ = commands.add_parser("diff", help=text, description=text)
+    differ.add_argument("old", type=Path, help="a binary, or its .ouro project file")
+    differ.add_argument("new", type=Path, help="the program to compare it with")
+    differ.set_defaults(run=_diff)
 
     text = "list the languages read and printed, their versions, and which pairs work"
     commands.add_parser("languages", help=text, description=text).set_defaults(run=_languages)

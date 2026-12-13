@@ -141,3 +141,26 @@ class Suggester(Protocol):
     def suggest(self, request: Mapping[str, Any]) -> str:
         """The raw answer for one function: JSON with `names` and, if wanted, `comment`."""
         ...
+
+
+@runtime_checkable
+class View(Protocol):
+    """One way of looking at a function, for saying how alike two functions are.
+
+    A fingerprint must survive being written as JSON and read back, since it
+    is stored in the project file.
+    """
+
+    name: str
+
+    def fingerprint(self, analysis: Analysis, entry: int) -> Any:
+        """What this view keeps of the function at `entry`."""
+        ...
+
+    def compare(self, ours: Any, theirs: Any) -> float:
+        """From 0 to 1: how alike two fingerprints of this view are."""
+        ...
+
+    def reliability(self, ours: Any, theirs: Any) -> float:
+        """From 0 to 1: how far comparing these two can be trusted, from what they hold."""
+        ...

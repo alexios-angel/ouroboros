@@ -21,6 +21,7 @@ from ouroboros.core.interfaces import (
     Solver,
     Suggester,
     TargetABI,
+    View,
 )
 
 T = TypeVar("T", bound=type)
@@ -35,6 +36,7 @@ KINDS: dict[str, type] = {
     "suggesters": Suggester,
     "solvers": Solver,
     "frontends": Frontend,
+    "views": View,
 }
 
 # Modules of this package that register plugins when imported. They are named
@@ -60,6 +62,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.analysis.languages",
     "ouroboros.analysis.packing",
     "ouroboros.analysis.fingerprints",
+    "ouroboros.analysis.similarity",
     "ouroboros.analysis.syscalls",
     "ouroboros.analysis.roots",
     "ouroboros.abi.profiles",
@@ -159,3 +162,4 @@ register_emitter = _decorator("emitters")
 register_suggester = _decorator("suggesters")
 register_solver = _decorator("solvers")
 register_frontend = _decorator("frontends")
+register_view = _decorator("views")
