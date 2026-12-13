@@ -46,6 +46,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.loaders.raw",
     "ouroboros.analysis.disassembler",
     "ouroboros.analysis.jumptables",
+    "ouroboros.analysis.environment",
     "ouroboros.analysis.flow",
     "ouroboros.analysis.signatures",
     "ouroboros.analysis.syscalls",

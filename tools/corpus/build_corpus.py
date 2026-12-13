@@ -87,6 +87,21 @@ def build_os() -> None:
         print(f"  {binary.relative_to(ROOT)}")
 
 
+def build_environment() -> None:
+    """The fixtures that ask about their surroundings and print the answers."""
+    for target, variant, source in (
+        ("elf-x86_64", "O1", "envlinux"),
+        ("pe-x86_64", "O1.exe", "envwin"),
+    ):
+        compiler, variants = TARGETS[target]
+        out = ROOT / "tests" / "corpus" / f"env-{target}"
+        out.mkdir(parents=True, exist_ok=True)
+        binary = out / f"{source}.{variant}"
+        flags = variants.get(variant, ["-O1"])
+        run(*compiler, *flags, "-o", str(binary), str(SRC / "env" / f"{source}.c"))
+        print(f"  {binary.relative_to(ROOT)}")
+
+
 def build_group(group: str, *flags: str) -> None:
     """A folder of fixtures of one kind, built at -O1 for both processors.
 
@@ -106,7 +121,7 @@ def build_group(group: str, *flags: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt", "sym", "lib"]
+    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt", "sym", "lib", "env"]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
@@ -124,6 +139,9 @@ def main() -> int:
             continue
         if target == "sym":
             build_group("sym")
+            continue
+        if target == "env":
+            build_environment()
             continue
         if target == "lib":
             # Without -fno-builtin the compiler does these calls itself.

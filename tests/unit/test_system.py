@@ -10,11 +10,12 @@ from tests.support import CORPUS, analysed
 from ouroboros.__main__ import main as ouro
 from ouroboros.abi import syscalls
 from ouroboros.abi.profiles import profile_for
+from ouroboros.analysis.environment import DECIDED
 from ouroboros.analysis.syscalls import MODE_SWITCH, RAW_CALL, UNKNOWN_SERVICE
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.system import BLOCK, FIXED, WRITTEN, describe
+from ouroboros.passes.system import BLOCK, ENVIRONMENT, FIXED, WRITTEN, describe
 
 X64 = "x86:LE:64:default"
 
@@ -183,3 +184,51 @@ def test_a_write_says_what_the_field_is_for() -> None:
     # Every link of the module list and every shown string has its line.
     for structure in ("PEB_LDR_DATA", "LDR_DATA_TABLE_ENTRY", "RTL_USER_PROCESS_PARAMETERS"):
         assert all(f.written for f in Windows64.structures[structure].values()), structure
+
+
+def _environment(tmp_path: Path, binary: str, *names: str) -> tuple[list[str], list[str]]:
+    """The environment checks found in `binary`, and what an answer decides."""
+    _, findings = decompiled(tmp_path, binary, *names)
+    checks = [detail.split(" (")[0] for kind, detail in findings if kind == ENVIRONMENT]
+    return checks, [detail for kind, detail in findings if kind == DECIDED]
+
+
+def test_environment_checks_on_windows_are_found(tmp_path: Path) -> None:
+    checks, decided = _environment(
+        tmp_path, "env-pe-x86_64/envwin.O1.exe", "debug_flag", "build_number"
+    )
+    for wanted in (
+        "debugger: calls IsDebuggerPresent",
+        "debugger: reads PEB.BeingDebugged",
+        "virtual machine: runs CPUID",
+        "virtual machine: holds 'VBoxGuest'",
+        "system version: reads KUSER_SHARED_DATA.NtBuildNumber",
+        "timing: calls GetTickCount",
+    ):
+        assert wanted in checks, wanted
+    # Only the function that branches on the answer is decided by it.
+    assert decided == ["the path taken depends on IsDebuggerPresent"]
+
+
+def test_environment_checks_on_linux_are_found(tmp_path: Path) -> None:
+    checks, decided = _environment(tmp_path, "env-elf-x86_64/envlinux.O1", "tracer")
+    assert "system version: calls uname" in checks
+    assert "debugger: holds '/proc/self/status'" in checks
+    assert "virtual machine: holds '/sys/class/dmi/id/sys_vendor'" in checks
+    assert decided == ["the path taken depends on uname"]
+
+
+def test_a_plain_program_asks_nothing(tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / "elf-x86_64" / "basic.O2") as analysis:
+        kinds = {kind for _, kind, _ in analysis.program.findings()}
+        assert ENVIRONMENT not in kinds and DECIDED not in kinds
+
+
+def test_both_sides_of_a_check_are_walked(tmp_path: Path) -> None:
+    from ouroboros.symbolic.call import call
+
+    with analysed(tmp_path, CORPUS / "env-pe-x86_64" / "envwin.O1.exe") as analysis:
+        greeting = analysis.program.function_named("greeting")
+        assert greeting is not None
+        results = {result.const for _, result in call(analysis, greeting.entry)}
+        assert len(results) == 2

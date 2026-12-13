@@ -22,6 +22,7 @@ from ouroboros.passes.ssa import register_key
 
 BLOCK = "direct access to a process or thread block"
 WRITTEN = "process or thread block written"
+ENVIRONMENT = "environment check"
 FIXED = "fixed kernel-shared address"
 # How far a fixed mapping is taken to reach.
 PAGE = 0x1000
@@ -181,6 +182,10 @@ def _member(
     _before(op, member)
     op.operands[0] = member.result
     found.append((where, *describe(op, structure, field, kind)))
+    asked = abi.environment_fields.get(f"{structure}.{field.name}")
+    if asked is not None and isinstance(op, LoadOp):
+        what = f"reads {structure}.{field.name}"
+        found.append((where, ENVIRONMENT, f"{asked.category}: {what} ({asked.tells})"))
 
 
 def describe(op: LoadOp | StoreOp, structure: str, field: Field, kind: str) -> tuple[str, str]:

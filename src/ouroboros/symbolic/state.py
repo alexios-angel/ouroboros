@@ -19,6 +19,9 @@ from ouroboros.solver.solve import SAT, UNSAT, check
 if TYPE_CHECKING:
     from ouroboros.analysis.session import Analysis
 
+# How the unknown held by an import's slot is named.
+IMPORT = "import:"
+
 # The most places a read through a computed address is followed to, and the
 # solver budget for finding each.
 PLACES = 64
@@ -153,6 +156,12 @@ class State:
         """What unwritten memory holds: the file's bytes if they cannot change, else an unknown."""
         if base is None:
             program = self.analysis.program
+            # Only an address inside the program can be a slot.
+            inside = program.segment_at(offset) is not None
+            imported = program.import_at(offset) if inside else None
+            if imported is not None:
+                # The loader puts the function's address here; its name stands for it.
+                return E.var(IMPORT + imported, 8 * size)
             segment = program.segment_at(offset)
             if segment is not None and (self.trust_writable or not segment.writable):
                 data = program.read(offset, size)

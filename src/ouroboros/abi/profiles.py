@@ -11,7 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from ouroboros.abi import syscalls
+from ouroboros.abi import environment, syscalls
+from ouroboros.abi.environment import Indicator
 from ouroboros.core.registry import register_abi, registry
 from ouroboros.sleigh.language import Language
 
@@ -216,6 +217,11 @@ class Profile:
     fixed: dict[int, tuple[str, str]] = {}  # noqa: RUF012
     # Functions the kernel maps at fixed addresses.
     fixed_functions: dict[int, str] = {}  # noqa: RUF012
+    # What asking about the surroundings looks like: section 19 of CLAUDE.md.
+    environment_calls: dict[str, Indicator] = environment.CALLS
+    environment_instructions: dict[str, Indicator] = environment.INSTRUCTIONS
+    environment_fields: dict[str, Indicator] = environment.FIELDS
+    environment_strings: dict[str, Indicator] = environment.STRINGS
     # Library functions that give back a pointer to a system structure.
     structure_functions: dict[str, str] = {}  # noqa: RUF012
 

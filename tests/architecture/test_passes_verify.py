@@ -24,6 +24,8 @@ BINARIES = sorted(
         "lib-elf-x86_64",
         "lib-elf-aarch64",
         "os-pe-x86_64",
+        "env-elf-x86_64",
+        "env-pe-x86_64",
     )
     for path in (CORPUS / folder).iterdir()
     if path.suffix in (".O0", ".O1", ".O2")

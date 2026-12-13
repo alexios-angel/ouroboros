@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
 from ouroboros.symbolic.engine import PathEnds
-from ouroboros.symbolic.state import State
+from ouroboros.symbolic.state import IMPORT, State
 
 # The longest run of bytes a summary reads or writes one by one.
 MOST = 4096
@@ -121,6 +121,9 @@ def _exit(state: State, args: Sequence[Expr]) -> Expr | None:
 
 def name_of(state: State, where: Expr) -> str | None:
     """The import a call to `where` reaches, if it reaches one."""
+    if where.op == E.VAR and str(where.value).startswith(IMPORT):
+        # A call through the slot the loader fills in.
+        return str(where.value)[len(IMPORT) :]
     if not where.is_const:
         return None
     function = state.analysis.program.function_at(where.const)

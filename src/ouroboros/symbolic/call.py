@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from ouroboros.solver import expr as E
@@ -18,7 +18,11 @@ if TYPE_CHECKING:
 
 
 def call(
-    analysis: Analysis, entry: int, arguments: Sequence[Expr | int] = (), loops: int = 16
+    analysis: Analysis,
+    entry: int,
+    arguments: Sequence[Expr | int] = (),
+    loops: int = 16,
+    steps: int = 10_000,
 ) -> list[tuple[State, Expr]]:
     """Every way the function at `entry` returns: the state there and the value it gives back.
 
@@ -32,7 +36,7 @@ def call(
         start.set_register(name, value)
     engine = Engine()
     engine.on_call = Summaries()
-    manager = Manager(engine, start, [loop_bound(loops)]).run()
+    manager = Manager(engine, start, [loop_bound(loops)]).run(steps)
     result = convention.integer_result
     assert result is not None, "the calling convention names no result register"
     return [(state, state.get_register(result)) for state in manager.stashes[RETURNED]]
@@ -98,3 +102,21 @@ def jump_targets(
         # Paths were left unwalked: the list may be short.
         return None
     return sorted(found) if reached else None
+
+
+def deciders(analysis: Analysis, entry: int, asked: Iterable[str]) -> list[str]:
+    """Which of the library functions `asked` decide the path the function at `entry` takes.
+
+    A function is named when a condition on some path rests on what a call of
+    it gave back. The walk is short, so a long function may name fewer.
+    """
+    wanted = set(asked)
+    found: set[str] = set()
+    for state, _ in call(analysis, entry, loops=2, steps=200):
+        for condition in state.path:
+            for unknown in condition.names:
+                # An unknown from a call is named after the callee and the place.
+                name = unknown.rsplit("_", 2)[0]
+                if name in wanted:
+                    found.add(name)
+    return sorted(found)
