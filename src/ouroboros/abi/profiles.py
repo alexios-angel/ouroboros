@@ -165,6 +165,40 @@ class Profile:
     thread_register = ""
     thread_block = ""
     thread_structure = ""
+    # Calls that start something running: the argument that carries the
+    # function, and what starts there.
+    creators: dict[str, tuple[int, str]] = {  # noqa: RUF012
+        "pthread_create": (2, "thread"),
+        "thrd_create": (1, "thread"),
+        "clone": (0, "thread"),
+        "CreateThread": (2, "thread"),
+        "_beginthreadex": (2, "thread"),
+        "_beginthread": (0, "thread"),
+        "QueueUserWorkItem": (0, "thread"),
+        "dispatch_async_f": (2, "thread"),
+        "signal": (1, "signal handler"),
+        "atexit": (0, "exit handler"),
+    }
+    # Calls that take a lock, each with the call that gives it back.
+    locks: dict[str, str] = {  # noqa: RUF012
+        "pthread_mutex_lock": "pthread_mutex_unlock",
+        "pthread_spin_lock": "pthread_spin_unlock",
+        "pthread_rwlock_wrlock": "pthread_rwlock_unlock",
+        "mtx_lock": "mtx_unlock",
+        "EnterCriticalSection": "LeaveCriticalSection",
+        "AcquireSRWLockExclusive": "ReleaseSRWLockExclusive",
+        "os_unfair_lock_lock": "os_unfair_lock_unlock",
+    }
+    # Calls that split the process in two, and calls that start another program.
+    forks: tuple[str, ...] = ("fork", "vfork")
+    starters: tuple[str, ...] = (
+        "execl", "execlp", "execle", "execv", "execvp", "execve", "posix_spawn",
+        "posix_spawnp", "system", "popen", "CreateProcessA", "CreateProcessW", "WinExec",
+    )  # fmt: skip
+    # How thread-local variables are laid out around the thread pointer: 1 when
+    # they follow a header of `tls_head` bytes, 2 when they end where it points.
+    tls_variant = 0
+    tls_head = 0
     # Structure layouts, by structure name and then by offset.
     structures: dict[str, dict[int, Field]] = {}  # noqa: RUF012
     # Memory the kernel maps at the same address in every process: its first
@@ -203,6 +237,7 @@ class SystemVAmd64(Profile):
     thread_register = "FS_OFFSET"
     thread_block = "((tcbhead_t *)__builtin_thread_pointer())"
     thread_structure = "tcbhead_t"
+    tls_variant = 2
     structures = {  # noqa: RUF012
         "tcbhead_t": {
             0x00: Field("tcb", 8, alias="__builtin_thread_pointer()", target="tcbhead_t"),
@@ -225,6 +260,7 @@ class MacAmd64(SystemVAmd64):
     systems = ("macos",)
     syscall_names = syscalls.XNU_X86_64
     thread_register = ""
+    tls_variant = 0
     fixed_functions = {}  # noqa: RUF012
     fixed = {0x7FFFFFE00000: ("((commpage_t *)_COMM_PAGE_START_ADDRESS)", "commpage_t")}  # noqa: RUF012
     structures = {  # noqa: RUF012
@@ -309,6 +345,8 @@ class LinuxAarch64(Profile):
     syscall_result = "x0"
     thread_register = "tpidr_el0"
     thread_block = "__builtin_thread_pointer()"
+    tls_variant = 1
+    tls_head = 16
 
 
 @register_abi

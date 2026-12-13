@@ -260,7 +260,8 @@ class ProgramDB:
         if row is None:
             row = self._db.execute(
                 "SELECT name FROM symbols WHERE address = ?"
-                " ORDER BY source = 'user' DESC, id LIMIT 1",
+                # A name that starts with `$` is a marker the assembler left.
+                " ORDER BY source = 'user' DESC, name LIKE '$%', id LIMIT 1",
                 (address,),
             ).fetchone()
         return None if row is None else row[0]
@@ -382,6 +383,20 @@ class ProgramDB:
             "SELECT text FROM comments WHERE address = ? AND kind = ?", (address, kind)
         ).fetchone()
         return None if row is None else row[0]
+
+    # Threads and processes
+
+    def add_thread_local(self, offset: int, name: str, size: int) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO thread_locals VALUES (?, ?, ?)", (offset, name, size)
+        )
+
+    def thread_local_at(self, offset: int) -> tuple[str, int] | None:
+        """The name and size of the thread-local variable at an offset of the thread's copy."""
+        row = self._db.execute(
+            "SELECT name, size FROM thread_locals WHERE offset = ?", (offset,)
+        ).fetchone()
+        return None if row is None else (row[0], row[1])
 
     # Findings
 

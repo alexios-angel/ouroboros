@@ -17,7 +17,8 @@ PIE_BASE = 0x100000
 SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_REL, SHT_DYNSYM = 2, 4, 8, 9, 11
 SHT_INIT_ARRAY, SHT_FINI_ARRAY, SHT_PREINIT_ARRAY = 14, 15, 16
 SHF_WRITE, SHF_ALLOC, SHF_EXEC = 1, 2, 4
-STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE = 1, 2, 3, 4
+STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE, STT_TLS = 1, 2, 3, 4, 6
+SHF_TLS = 0x400
 SYMBOL_KINDS = {STT_OBJECT: "object", STT_FUNC: "function"}
 
 # (machine, 64 bit, big endian) to the language that reads it.
@@ -49,6 +50,7 @@ class Section:
     size: int
     link: int
     entsize: int
+    align: int = 1
 
 
 @dataclass(slots=True, frozen=True)
@@ -87,16 +89,12 @@ class Elf:
             Section(self.string(names, int(entry[0])) if names else "", *entry[1:]) for entry in raw
         ]
 
-    def _section(self, at: int) -> tuple[int | str, int, int, int, int, int, int, int]:
-        if self.wide:
-            name, kind, flags, address, offset, size, link, _, _, entsize = self.buf.unpack_from(
-                f"{self.end}IIQQQQIIQQ", at
-            )
-        else:
-            name, kind, flags, address, offset, size, link, _, _, entsize = self.buf.unpack_from(
-                f"{self.end}IIIIIIIIII", at
-            )
-        return name, kind, flags, address, offset, size, link, entsize
+    def _section(self, at: int) -> tuple[int | str, int, int, int, int, int, int, int, int]:
+        layout = "IIQQQQIIQQ" if self.wide else "IIIIIIIIII"
+        name, kind, flags, address, offset, size, link, _, align, entsize = self.buf.unpack_from(
+            self.end + layout, at
+        )
+        return name, kind, flags, address, offset, size, link, entsize, align
 
     def string(self, table: Section | tuple[int | str, ...], at: int) -> str:
         offset = table.offset if isinstance(table, Section) else int(table[4])
@@ -174,6 +172,11 @@ class ElfLoader:
                 writable=bool(section.flags & SHF_WRITE),
                 executable=bool(section.flags & SHF_EXEC),
             )
+        template = [section for section in allocated if section.flags & SHF_TLS]
+        if template:
+            start = min(section.address for section in template)
+            program.set_meta("tls_size", max(s.address + s.size for s in template) - start)
+            program.set_meta("tls_align", max(section.align for section in template) or 1)
         if elf.entry:
             program.set_meta("entry", base + elf.entry)
             program.add_entry(base + elf.entry, "entry")
@@ -192,6 +195,13 @@ class ElfLoader:
                     if not symbol.name or not symbol.section or symbol.section >= 0xFF00:
                         continue
                     if symbol.type in (STT_SECTION, STT_FILE):
+                        continue
+                    if symbol.type == STT_TLS and symbol.name.startswith("$"):
+                        # A marker the assembler leaves, not a variable.
+                        continue
+                    if symbol.type == STT_TLS:
+                        # Its value is an offset into each thread's copy, not an address.
+                        program.add_thread_local(symbol.value, symbol.name, symbol.size)
                         continue
                     kind = SYMBOL_KINDS.get(symbol.type, "label")
                     program.add_symbol(base + symbol.value, symbol.name, kind, symbol.size)

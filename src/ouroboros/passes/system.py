@@ -92,6 +92,35 @@ def name_system(region: Region, abi: Profile, context: FunctionContext) -> None:
             _member(op, abi, context, found)
 
 
+def _signed(value: SSAValue) -> int:
+    number = constant(value) or 0
+    bits = 8 * size_of(value)
+    return number - (1 << bits) if number >> (bits - 1) else number
+
+
+def _thread_local(
+    abi: Profile, context: FunctionContext, offset: int, size: int, like: SSAValue
+) -> high.SymbolOp | None:
+    """The thread-local variable `offset` bytes from the thread pointer, when there is one."""
+    program = context.analysis.program
+    total = program.meta("tls_size")
+    if total is None or not abi.tls_variant:
+        return None
+    align = program.meta("tls_align", 1)
+    if abi.tls_variant == 2:
+        within = offset + -(-total // align) * align
+    else:
+        within = offset - -(-abi.tls_head // align) * align
+    if not within >= 0 or within + size > total:
+        return None
+    known = program.thread_local_at(within)
+    name = known[0] if known is not None else f"tls_{within:x}"
+    return high.SymbolOp.build(
+        properties={"address": IntAttr(within), "symbol": StringAttr(name)},
+        result_types=[like.type],
+    )
+
+
 def _member(
     op: LoadOp | StoreOp, abi: Profile, context: FunctionContext, found: list[tuple[int, str, str]]
 ) -> None:
@@ -109,13 +138,27 @@ def _member(
                 _before(op, made)
                 base, offset, kind = made.result, fixed - start, FIXED
     elif (sum_ := match(address, "INT_ADD")) is not None and constant(sum_[1]) is not None:
-        base, offset = sum_[0], constant(sum_[1]) or 0
+        base, offset = sum_[0], _signed(sum_[1])
+    elif (less := match(address, "INT_SUB")) is not None and constant(less[1]) is not None:
+        base, offset = less[0], -_signed(less[1])
     else:
         base = address
-    structure = _structure(base) if base is not None else ""
-    if base is None or not structure:
+    if base is None:
         return
     where = _where(op, context.entry)
+    owner = base.owner
+    if isinstance(owner, high.NamedOp) and owner.text.data == abi.thread_block:
+        variable = _thread_local(abi, context, offset, size, address)
+        if variable is not None:
+            _before(op, variable)
+            op.operands[0] = variable.result
+            context.notes.setdefault("thread_locals", set()).add(
+                (variable.symbol.data, variable.address.data, size)
+            )
+            return
+    structure = _structure(base)
+    if not structure:
+        return
     field: Field | None = abi.structures.get(structure, {}).get(offset)
     if field is None or field.size != size:
         found.append((where, kind, f"{structure}+{offset:#x}, {size} bytes: not a known field"))

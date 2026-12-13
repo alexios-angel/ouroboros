@@ -45,6 +45,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.analysis.flow",
     "ouroboros.analysis.signatures",
     "ouroboros.analysis.syscalls",
+    "ouroboros.analysis.roots",
     "ouroboros.abi.profiles",
     "ouroboros.passes.heritage",
     "ouroboros.passes.simplify",

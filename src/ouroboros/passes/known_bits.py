@@ -188,12 +188,27 @@ def value_of(
     return found
 
 
+# Sections the system's loader fills in once and then protects from writing.
+SETTLED = (".got", ".data.rel.ro")
+
+
 def read_only(program: ProgramDB, address: int, size: int, bigendian: bool) -> int | None:
     """The number stored at `address`, if the program cannot change it."""
     segment = program.segment_at(address)
-    if segment is None or segment.writable or address + size > segment.stop:
+    if segment is None or address + size > segment.stop:
         return None
-    return program.read_int(address, size, bigendian=bigendian)
+    if segment.writable:
+        # A slot of such a section that is not an import holds what the file
+        # says, or what the loader's relocation made of it.
+        if segment.name not in SETTLED or size != program.meta("pointer_size"):
+            return None
+        if program.import_at(address) is not None:
+            return None
+    stored = program.read_int(address, size, bigendian=bigendian)
+    if segment.writable and (not stored or program.segment_at(stored) is None):
+        # Empty, or not an address: something fills it in when the program starts.
+        return None
+    return stored
 
 
 def fold_loads(region: Region, program: ProgramDB, bigendian: bool) -> bool:

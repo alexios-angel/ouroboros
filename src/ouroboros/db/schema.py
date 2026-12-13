@@ -84,6 +84,22 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (address, kind, detail)) WITHOUT ROWID;
     CREATE TABLE services (address INTEGER PRIMARY KEY, number INTEGER NOT NULL);
     """,
+    # 5: programs with several threads and processes.
+    """
+    -- Variables each thread has a copy of, by offset into that copy.
+    CREATE TABLE thread_locals (
+        offset INTEGER PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL);
+    -- Where a thread, a process or a handler starts, and the call that makes it so.
+    CREATE TABLE roots (
+        site INTEGER NOT NULL, function INTEGER NOT NULL, kind TEXT NOT NULL,
+        PRIMARY KEY (site, function)) WITHOUT ROWID;
+    -- The globals each function reads and writes, found when it was decompiled.
+    -- `how` is empty, "atomic", or "lock <name>" for an access made holding that lock.
+    CREATE TABLE accesses (
+        function INTEGER NOT NULL, address INTEGER NOT NULL, size INTEGER NOT NULL,
+        write INTEGER NOT NULL, how TEXT NOT NULL,
+        PRIMARY KEY (function, address, write, how)) WITHOUT ROWID;
+    """,
 ]
 
 VERSION = len(MIGRATIONS)
