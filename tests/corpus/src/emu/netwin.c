@@ -43,5 +43,29 @@ int main(void) {
                                 NULL, &status, &size, NULL) && status == 200);
   CHECK(11, WinHttpReadData(request, text, sizeof text, &got) && got == 0);
   CHECK(12, WinHttpCloseHandle(request) && WinHttpCloseHandle(host) && WinHttpCloseHandle(session));
+
+  /* A URL split in place: each part asked for by a length that is not zero. */
+  static const WCHAR url[] = L"https://user:pw@example.org:8443/a/b?x=1";
+  URL_COMPONENTSW parts = {sizeof parts};
+  parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = 1;
+  parts.dwUserNameLength = parts.dwPasswordLength = 1;
+  CHECK(13, WinHttpCrackUrl(url, 0, 0, &parts) && parts.nScheme == INTERNET_SCHEME_HTTPS &&
+                parts.nPort == 8443 && parts.lpszHostName == url + 16 &&
+                parts.dwHostNameLength == 11 && parts.lpszUrlPath == url + 32 &&
+                parts.dwUrlPathLength == 4 && parts.lpszExtraInfo == url + 36 &&
+                parts.dwExtraInfoLength == 4 && parts.lpszUserName == url + 8 &&
+                parts.dwUserNameLength == 4 && parts.dwPasswordLength == 2);
+  /* The same into a buffer of the caller's, and the port a scheme implies. */
+  WCHAR name[16];
+  URL_COMPONENTSW copy = {sizeof copy};
+  copy.lpszHostName = name;
+  copy.dwHostNameLength = 16;
+  CHECK(14, WinHttpCrackUrl(L"http://example.net/x?y", 0, 0, &copy) && copy.nPort == 80 &&
+                copy.dwHostNameLength == 11 && name[0] == 'e' && name[10] == 't' && name[11] == 0);
+  copy.dwHostNameLength = 4;
+  CHECK(15, !WinHttpCrackUrl(L"http://example.net/", 0, 0, &copy) &&
+                GetLastError() == ERROR_INSUFFICIENT_BUFFER && copy.dwHostNameLength == 12);
+  CHECK(16, !WinHttpCrackUrl(L"ftp://example.net/", 0, 0, &copy) &&
+                GetLastError() == ERROR_WINHTTP_UNRECOGNIZED_SCHEME);
   return 0;
 }

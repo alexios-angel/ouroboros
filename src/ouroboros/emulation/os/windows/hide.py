@@ -133,6 +133,7 @@ TECHNIQUES = {
         (("URLDownloadToFile", "InternetOpenUrl", "InternetReadFile"), "T1105"),
         (("InternetOpen", "InternetConnect", "HttpOpenRequest", "HttpSendRequest",
           "WinHttpOpen", "WinHttpConnect", "WinHttpSendRequest"), "T1071.001"),
+        (("connect", "sendto", "WSAConnect"), "T1095"),
         (("CreateProcess", "WinExec", "ShellExecute", "ShellExecuteEx"), "T1106"),
         (("AdjustTokenPrivileges", "OpenProcessToken", "DuplicateTokenEx"), "T1134"),
         (("CreateService", "StartService", "OpenSCManager"), "T1543.003"),

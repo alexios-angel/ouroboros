@@ -1,0 +1,89 @@
+"""Winsock. Nothing is ever sent: each call is recorded and answered.
+
+A connection is a question with two answers (somebody is there, or the
+connection is refused), what is sent is taken, and nothing ever arrives.
+Return values and error codes follow Wine's dlls/ws2_32/socket.c.
+"""
+
+from __future__ import annotations
+
+from ouroboros.emulation.os.machine import LOCAL
+from ouroboros.emulation.os.windows.kernel32 import fail, windows
+from ouroboros.emulation.os.windows.model import Windows, quiet
+from ouroboros.emulation.vm import Value
+
+SOCKET_ERROR, NO_ADDRESS, REFUSED = 0xFFFFFFFF, 0xFFFFFFFF, 10061
+
+quiet({"bind": 3, "listen": 2, "setsockopt": 5, "ioctlsocket": 3, "shutdown": 2, "select": 5})
+quiet({"recv": 4, "recvfrom": 6})  # the other side has closed: nothing is there to read
+
+
+@windows("connect", 3)
+def _connect(os: Windows, _args: list[Value]) -> Value:
+    """Nothing is on the other end, so what the program is told is a choice: yes, or refused."""
+    return os.choose("does anyone answer (connect)", 0, 1) and fail(os, REFUSED, SOCKET_ERROR)
+
+
+@windows("send", 4)
+@windows("sendto", 6)
+def _send(_os: Windows, args: list[Value]) -> Value:
+    return args[2]
+
+
+@windows("htons", 1)
+@windows("ntohs", 1)
+def _swap16(_os: Windows, args: list[Value]) -> Value:
+    return (
+        None if args[0] is None else int.from_bytes((args[0] & 0xFFFF).to_bytes(2, "big"), "little")
+    )
+
+
+@windows("htonl", 1)
+@windows("ntohl", 1)
+def _swap32(_os: Windows, args: list[Value]) -> Value:
+    if args[0] is None:
+        return None
+    return int.from_bytes((args[0] & 0xFFFFFFFF).to_bytes(4, "big"), "little")
+
+
+@windows("inet_addr", 1)
+def _inet_addr(os: Windows, args: list[Value]) -> Value:
+    """Dotted text as the four bytes of an address, in the order they go on the wire."""
+    text = os.text(args[0]) if args[0] else None
+    if args[0] and text is None:
+        return None
+    parts = (text or "").split(".")
+    # ponytail: the four-part decimal form only; the shorter and hex forms are "no address".
+    if len(parts) != 4 or not all(part.isdecimal() and int(part) < 256 for part in parts):
+        return NO_ADDRESS
+    return int.from_bytes(bytes(map(int, parts)), "little")
+
+
+@windows("inet_ntoa", 1)
+def _inet_ntoa(os: Windows, args: list[Value]) -> Value:
+    if args[0] is None:
+        return None
+    at = os.allocate(16)
+    os.engine.write(at, ".".join(map(str, args[0].to_bytes(4, "little"))).encode() + b"\0")
+    return at
+
+
+@windows("getsockname", 3)
+def _getsockname(os: Windows, args: list[Value]) -> Value:
+    """The made-up machine's own address, as a program asks to learn which one it has."""
+    if args[1] is None:
+        return None
+    os.engine.write(args[1], b"\x02\x00" + (49152).to_bytes(2, "big") + bytes(LOCAL) + bytes(8))
+    os.put(args[2], 16)
+    return 0
+
+
+@windows("WSAGetLastError", 0)
+def _last(os: Windows, _args: list[Value]) -> Value:
+    return os.last_error
+
+
+@windows("WSASetLastError", 1)
+def _set_last(os: Windows, args: list[Value]) -> Value:
+    os.last_error = args[0] or 0
+    return 0

@@ -12,8 +12,6 @@ from ouroboros.emulation.vm import Value
 SERVICES, service = table()
 
 
-# The argument of each call that is a socket address.
-ADDRESSED = {"connect": 1, "bind": 1, "sendto": 4}
 # What 32-bit x86 numbers the socket calls by, inside its one service for them all, and
 # how many arguments each takes.
 SOCKET_CALLS = {
@@ -28,18 +26,6 @@ class Linux(Process):
     system = "linux"
     services = SERVICES
     techniques: ClassVar[dict[str, str]] = {"connect": "T1095"}
-
-    def shown(self, name: str, taken: list[Value]) -> list[str]:
-        """A socket address is shown as the host and port it names, so it is an indicator."""
-        out, place = super().shown(name, taken), ADDRESSED.get(name)
-        at = None if place is None or place >= len(taken) else taken[place]
-        if at is not None and self.engine.memory.region_at(at) is not None:
-            raw = self.engine.read(at, 8)
-            # ponytail: IPv4 only (family 2); other families stay a number.
-            if int.from_bytes(raw[:2], "little") == 2 and place is not None:
-                port = int.from_bytes(raw[2:4], "big")
-                out[place] = f'"{".".join(map(str, raw[4:8]))}:{port}"'
-        return out
 
     def start(self, arguments: tuple[str, ...]) -> None:
         engine = self.engine

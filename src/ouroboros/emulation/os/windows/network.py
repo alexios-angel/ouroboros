@@ -3,12 +3,17 @@
 A program is told a server is there (or, as the other answer, that nobody is),
 that it replied 200, and that the reply has no body. What it asked for (the
 host, the port, the path) is in the record, which is what a defender wants.
-Arguments and error codes follow Wine's dlls/winhttp/session.c and request.c.
+Arguments and error codes follow Wine's dlls/winhttp/session.c, request.c and url.c.
 """
 
 from __future__ import annotations
 
-from ouroboros.emulation.os.windows.kernel32 import fail, windows
+from ouroboros.emulation.os.windows.kernel32 import (
+    INSUFFICIENT_BUFFER,
+    INVALID_PARAMETER,
+    fail,
+    windows,
+)
 from ouroboros.emulation.os.windows.model import Windows, quiet
 from ouroboros.emulation.vm import Value
 
@@ -58,4 +63,112 @@ def _available(os: Windows, args: list[Value]) -> Value:
 @windows("WinHttpReadData", 4)
 def _read(os: Windows, args: list[Value]) -> Value:
     os.put(args[3], 0)  # the end of the reply: it has no body
+    return 1
+
+
+BAD_URL, BAD_SCHEME = 12005, 12006
+# The fields of URL_COMPONENTSW in order, each with its size in bytes (0 for a pointer).
+_FIELDS = (
+    ("size", 4), ("scheme", 0), ("scheme_length", 4), ("number", 4), ("host", 0),
+    ("host_length", 4), ("port", 2), ("user", 0), ("user_length", 4), ("password", 0),
+    ("password_length", 4), ("path", 0), ("path_length", 4), ("extra", 0), ("extra_length", 4),
+)  # fmt: skip
+
+
+def _layout(word: int) -> tuple[dict[str, tuple[int, int]], int]:
+    """Where each field sits, as C lays the structure out, and the structure's size."""
+    at, places = 0, {}
+    for name, size in _FIELDS:
+        size = size or word
+        at = -(-at // size) * size
+        places[name] = (at, size)
+        at += size
+    return places, -(-at // word) * word
+
+
+@windows("WinHttpCrackUrl", 4)
+def _crack(os: Windows, args: list[Value]) -> Value:
+    """Split a URL into the parts the caller asked for; the URL itself is in the record.
+
+    A part is asked for by a length that is not zero: with no buffer the
+    caller is pointed into its own URL, with one the part is copied there.
+    """
+    url, parts = args[0], args[3]
+    whole = os.text(url, wide=True) if url else None
+    if not url or not parts or whole is None:
+        return fail(os, INVALID_PARAMETER) if not (url and parts) else None
+    places, size = _layout(os.word)
+
+    def get(name: str) -> int:
+        at, width = places[name]
+        return int.from_bytes(os.engine.read(parts + at, width), "little")
+
+    def put(name: str, value: int) -> None:
+        os.put(parts + places[name][0], value, places[name][1])
+
+    if get("size") != size:
+        return fail(os, INVALID_PARAMETER)
+    # ponytail: the escape and decode flags are ignored; add when a program's URL needs them.
+    text = whole[: args[1]] if args[1] else whole
+    scheme, colon, rest = text.partition(":")
+    if not colon or scheme.lower() not in ("http", "https"):
+        return fail(os, BAD_SCHEME)
+    secure = scheme.lower() == "https"
+    if not rest.startswith("//") or len(rest) == 2:
+        return fail(os, BAD_URL)
+    start = len(scheme) + 3
+    rest = rest[2:]
+    # Each part as where it starts in the URL and how long it is; None is a part that is absent.
+    found: dict[str, tuple[int, int] | None] = {"scheme": (0, len(scheme)), "user": None}
+    found["password"] = None
+    login, at, _ = rest.partition("@")
+    if at and "/" not in login:
+        user, split, password = login.partition(":")
+        found["user"] = (start, len(user))
+        found["password"] = (start + len(user) + 1, len(password)) if split else None
+        start += len(login) + 1
+        rest = rest[len(login) + 1 :]
+    address, slash, tail = rest.partition("/")
+    host, split, digits = address.partition(":")
+    number = 0
+    for digit in digits:
+        if not "0" <= digit <= "9":
+            break
+        number = number * 10 + int(digit)
+    if number > 0xFFFF:
+        return fail(os, BAD_URL)
+    found["host"] = (start, len(host))
+    after = start + len(address)
+    query = (slash + tail).find("?")
+    if query >= 0 and get("extra_length"):
+        found["path"], found["extra"] = (
+            (after, query),
+            (after + query, len(rest) - len(address) - query),
+        )
+    else:
+        found["path"], found["extra"] = (after, len(text) - after), (len(text), 0)
+
+    overflow = False
+    for name, place in found.items():
+        buffer, room = get(name), get(name + "_length")
+        if buffer and not room:
+            return fail(os, INVALID_PARAMETER)
+        if not room:
+            continue
+        begin, length = place or (0, 0)
+        if not buffer:
+            put(name, url + 2 * begin if place else 0)
+            put(name + "_length", length)
+        elif length >= room:
+            put(name + "_length", length + 1)
+            overflow = True
+        else:
+            piece = text[begin : begin + length] + "\0"
+            os.engine.write(buffer, piece.encode("utf-16-le"))
+            put(name + "_length", length)
+    put("port", number if split and digits else (443 if secure else 80))
+    put("number", 2 if secure else 1)
+    if overflow:
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.last_error = 0
     return 1

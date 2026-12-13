@@ -540,3 +540,27 @@ def test_quoted_text_and_addresses_are_read_out_of_an_event_line() -> None:
     assert quoted('f("a\\"b", "") = "r"') == ['a\\"b', "", "r"] and quoted("none") == []
     assert is_address("8.8.8.8:53") and is_address("192.0.2.1")
     assert not any(map(is_address, ("1.2.3", "a.b.c.d", "1234.1.1.1", "1.1.1.1:")))
+
+
+def test_winsock_answers_and_names_functions_imported_by_number(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    assert system.import_names[system.gate_for("WS2_32.dll_Ordinal_9")] == "htons"
+    assert system.gate_for("WSOCK32.dll_Ordinal_4") == system.gate_for("connect")
+    assert ask("htons", 80) == 0x5000 and ask("ntohl", 0x01020304) == 0x04030201
+    at = system.allocate(0x1000)
+    engine.write(at, b"192.0.2.1\0not.an.address\0")
+    assert ask("inet_addr", at) == 0x010200C0 and ask("inet_addr", at + 10) == 0xFFFFFFFF
+    assert engine.text_at(ask("inet_ntoa", 0x010200C0)) == "192.0.2.1"
+    # An address is shown as the host and port it names, and a refusal sets Winsock's error.
+    engine.write(at + 0x100, b"\x02\x00\x00\x50\xc0\x00\x02\x01" + bytes(8))
+    assert system.shown("connect", [4, at + 0x100, 16])[1] == '"192.0.2.1:80"'
+    assert ask("connect", 4, at + 0x100, 16) == 0 and ask("send", 4, at, 7, 0) == 7
+    system.forced[("does anyone answer (connect)", 1)] = 1
+    assert ask("connect", 4, at + 0x100, 16) == 0xFFFFFFFF and system.last_error == 10061
+    assert system.techniques["connect"] == "T1095" and ask("recv", 4, at, 8, 0) == 0

@@ -86,6 +86,10 @@ def table() -> tuple[dict[str, Service], Callable[..., Callable[[Service], Servi
     return services, service
 
 
+# The argument of each call that is a socket address.
+ADDRESSED = {"connect": 1, "bind": 1, "sendto": 4}
+
+
 class Process:
     """One process over an engine: what Linux, Windows and macOS programs share.
 
@@ -313,8 +317,23 @@ class Process:
         return result
 
     def shown(self, name: str, taken: list[Value]) -> list[str]:
-        """The arguments of a call as the record shows them."""
-        return [self.show(value) for value in taken]
+        """The arguments of a call as the record shows them.
+
+        A socket address is shown as the host and port it names, so it is an indicator.
+        """
+        out, place = [self.show(value) for value in taken], ADDRESSED.get(name)
+        at = None if place is None or place >= len(taken) else taken[place]
+        if at is not None and self.engine.memory.region_at(at) is not None:
+            raw = self.engine.read(at, 8)
+            # ponytail: IPv4 only (family 2); other families stay a number.
+            if int.from_bytes(raw[:2], "little") == 2 and place is not None:
+                port = int.from_bytes(raw[2:4], "big")
+                out[place] = f'"{".".join(map(str, raw[4:8]))}:{port}"'
+        return out
+
+    def alias(self, name: str) -> str:
+        """The name a function is known by, for one a program's file names another way."""
+        return name
 
     def show(self, value: Value) -> str:
         if value is None:
@@ -369,6 +388,7 @@ class Process:
 
     def gate_for(self, name: str, library_name: str = "") -> int:
         """The address that stands for the library function `name`; a call of it is seen."""
+        name = self.alias(name)
         gate = self.import_gates.get(name)
         if gate is None:
             gate = self.import_gates[name] = IMPORTS + len(self.import_gates) * 16

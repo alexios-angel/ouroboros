@@ -338,6 +338,13 @@ class Windows(Process):
             self.engine.gates[gate] = self._exported
             self.import_libraries.setdefault(name, f"{key}.dll")
 
+    def alias(self, name: str) -> str:
+        """A Winsock function imported by number is known by its name."""
+        library_name, _, number = name.partition("_Ordinal_")
+        if number and library_name.lower() in ("ws2_32.dll", "wsock32.dll"):
+            return WINSOCK_ORDINALS.get(int(number), name)
+        return name
+
     def _exported(self, engine: Engine) -> int | None:
         """A call of a function at the address a library's export table gives for it."""
         name = self.import_names.get(engine.at, "?")
@@ -387,6 +394,16 @@ class Windows(Process):
         self.handles += 4
         return self.handles
 
+
+# The numbers `ws2_32.dll` exports its oldest functions by; programs often import by them.
+WINSOCK_ORDINALS = {
+    1: "accept", 2: "bind", 3: "closesocket", 4: "connect", 5: "getpeername", 6: "getsockname",
+    7: "getsockopt", 8: "htonl", 9: "htons", 10: "ioctlsocket", 11: "inet_addr", 12: "inet_ntoa",
+    13: "listen", 14: "ntohl", 15: "ntohs", 16: "recv", 17: "recvfrom", 18: "select", 19: "send",
+    20: "sendto", 21: "setsockopt", 22: "shutdown", 23: "socket", 52: "gethostbyname",
+    57: "gethostname", 111: "WSAGetLastError", 112: "WSASetLastError", 115: "WSAStartup",
+    116: "WSACleanup", 151: "__WSAFDIsSet",
+}  # fmt: skip
 
 # How many arguments each native service takes.
 NATIVE = {
@@ -783,9 +800,8 @@ quiet({
     "IsProcessorFeaturePresent": 1,
 }, 1)  # fmt: skip
 # Nothing is there to read, nobody answers, nothing is found.
-quiet({"InternetReadFile": 4, "recv": 4, "Process32First": 2, "Process32Next": 2,
+quiet({"InternetReadFile": 4, "Process32First": 2, "Process32Next": 2,
        "Process32FirstW": 2, "Process32NextW": 2, "gethostbyname": 1}, 0)  # fmt: skip
-quiet({"connect": 3, "send": 4}, 0xFFFFFFFF)  # fmt: skip
 
 # The C runtime's start-up.
 
