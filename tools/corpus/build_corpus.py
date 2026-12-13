@@ -261,6 +261,9 @@ def build_i386() -> None:
         linked = ["-no-pie", "-fno-pic", "-o", str(stubs), str(source / "stubs.c")]
         run(*compiler, *flags, *linked, f"-L{scratch}", "-lhelp")
     print(f"  {stubs.relative_to(ROOT)}")
+    rawsys = out / "rawsys.O1"
+    run(*compiler, *flags, "-static", "-o", str(rawsys), str(source / "rawsys.c"))
+    print(f"  {rawsys.relative_to(ROOT)}")
 
 
 def build_nosh() -> None:

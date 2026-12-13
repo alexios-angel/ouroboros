@@ -20,6 +20,28 @@ LINUX_X86_64: dict[int, str] = {
     262: "newfstatat", 318: "getrandom", 319: "memfd_create", 322: "execveat",
 }  # fmt: skip
 
+# 32-bit x86, entered with `int 0x80`. Sockets go through `socketcall` on older
+# kernels and C libraries, and have numbers of their own on newer ones.
+LINUX_I386: dict[int, str] = {
+    1: "exit", 2: "fork", 3: "read", 4: "write", 5: "open", 6: "close", 7: "waitpid",
+    10: "unlink", 11: "execve", 12: "chdir", 13: "time", 15: "chmod", 19: "lseek",
+    20: "getpid", 24: "getuid", 26: "ptrace", 27: "alarm", 29: "pause", 33: "access",
+    37: "kill", 38: "rename", 39: "mkdir", 40: "rmdir", 41: "dup", 42: "pipe", 45: "brk",
+    48: "signal", 54: "ioctl", 55: "fcntl", 57: "setpgid", 60: "umask", 63: "dup2",
+    64: "getppid", 66: "setsid", 67: "sigaction", 78: "gettimeofday", 82: "select",
+    85: "readlink", 90: "old_mmap", 91: "munmap", 102: "socketcall", 106: "stat",
+    108: "fstat", 114: "wait4", 119: "sigreturn", 120: "clone", 122: "uname",
+    125: "mprotect", 126: "sigprocmask", 140: "_llseek", 141: "getdents",
+    142: "_newselect", 146: "writev", 162: "nanosleep", 168: "poll", 172: "prctl",
+    173: "rt_sigreturn", 174: "rt_sigaction", 175: "rt_sigprocmask", 183: "getcwd",
+    190: "vfork", 192: "mmap2", 195: "stat64", 197: "fstat64", 199: "getuid32",
+    220: "getdents64", 221: "fcntl64", 224: "gettid", 240: "futex",
+    243: "set_thread_area", 252: "exit_group", 265: "clock_gettime", 270: "tgkill",
+    295: "openat", 355: "getrandom", 359: "socket", 361: "bind", 362: "connect",
+    363: "listen", 364: "accept4", 365: "getsockopt", 366: "setsockopt",
+    367: "getsockname", 369: "sendto", 371: "recvfrom", 373: "shutdown",
+}  # fmt: skip
+
 LINUX_AARCH64: dict[int, str] = {
     17: "getcwd", 23: "dup", 24: "dup3", 25: "fcntl", 29: "ioctl", 34: "mkdirat",
     35: "unlinkat", 48: "faccessat", 49: "chdir", 56: "openat", 57: "close", 59: "pipe2",
@@ -71,6 +93,11 @@ ARITY: dict[str, int] = {
     "futex": 6, "getdents64": 3, "clock_gettime": 2, "exit_group": 1, "openat": 4,
     "newfstatat": 4, "faccessat": 3, "getrandom": 3, "memfd_create": 2, "execveat": 5,
     "sysctl": 6, "stat64": 2, "fstat64": 2,
+    "waitpid": 3, "time": 1, "chmod": 2, "alarm": 1, "rename": 2, "rmdir": 1, "signal": 2,
+    "setpgid": 2, "umask": 1, "sigaction": 3, "select": 5, "old_mmap": 1, "socketcall": 2,
+    "sigprocmask": 3, "_llseek": 5, "getdents": 3, "_newselect": 5, "writev": 3, "poll": 3,
+    "prctl": 5, "mmap2": 6, "fcntl64": 3, "set_thread_area": 1, "tgkill": 3, "accept4": 4,
+    "getsockopt": 5, "setsockopt": 5, "getsockname": 3, "shutdown": 2,
     "NtReadFile": 9, "NtWriteFile": 9, "NtClose": 1, "NtAllocateVirtualMemory": 6,
     "NtQueryInformationProcess": 5, "NtOpenProcess": 4, "NtTerminateProcess": 2,
     "NtWriteVirtualMemory": 5, "NtProtectVirtualMemory": 5, "NtCreateFile": 11,

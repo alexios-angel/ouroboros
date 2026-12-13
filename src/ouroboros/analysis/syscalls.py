@@ -20,13 +20,26 @@ def service_number(analysis: Analysis, address: int) -> int | None:
     ).fetchone()
     if abi is None or row is None:
         return None
-    vm = VM(analysis)
-    vm.budget = 512
     # ponytail: only the block the instruction is in is run, so a number set
     # in an earlier block is not found. The decompiler's constant propagation
     # sees further.
-    if row[0] != address and (vm.run(row[0], {address}) != STOPPED or vm.pc != address):
-        return None
+    vm = VM(analysis)
+    vm.budget = 512
+    start = row[0]
+    while start != address:
+        if vm.run(start, {address}) == STOPPED and vm.pc == address:
+            break
+        # The run ended early, at a call or another system call. It gives its
+        # answer in the register the number goes in, so that is unknown now;
+        # the other registers a system call keeps. Go on after it.
+        after = analysis.program.execute(
+            "SELECT min(address) FROM instructions WHERE address > ? AND address <= ?",
+            (max(vm.pc, start), address),
+        ).fetchone()[0]
+        if after is None:
+            return None
+        vm.set_register(abi.syscall_number, None)
+        start = after
     return vm.get_register(abi.syscall_number)
 
 

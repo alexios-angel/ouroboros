@@ -198,6 +198,9 @@ class _Lifter:
 
         calls = any(op.opcode in (CALL, CALLIND) for op in ops)
 
+        # An interrupt that is a system call is one operation, not a lookup of
+        # a handler and a call of it.
+        entered_kernel = False
         for index, op in enumerate(ops):
             if index and index in leaders:
                 self.enter(label(index))
@@ -205,6 +208,8 @@ class _Lifter:
                 continue
             code = op.opcode
             inputs = op.inputs
+            if code == CALLIND and entered_kernel:
+                continue
             if code == BRANCH:
                 if inputs[0].space == CONST_SPACE:
                     self.end(branch(self.block(label(index + _step(inputs[0])))))
@@ -259,8 +264,10 @@ class _Lifter:
             elif code == CALLOTHER:
                 name = self.analysis.language.userop_name(inputs[0].offset)
                 abi = self.analysis.abi
-                if abi is not None and name in abi.syscall_userops and op.output is None:
+                known = self.program.service_at(address) is not None
+                if abi is not None and name in abi.syscall_userops and (op.output is None or known):
                     self.system_call(abi)
+                    entered_kernel = op.output is not None
                     continue
                 made = CallOtherOp.build(
                     operands=[[self.value(v) for v in inputs[1:]]],

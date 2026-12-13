@@ -273,6 +273,22 @@ class SystemVAmd64(Profile):
 
 
 @register_abi
+class LinuxI386(Profile):
+    name = "sysv-i386"
+    processor = "x86:LE:32"
+    systems = ("linux",)
+    compiler = "gcc"
+    # The interrupt's p-code gives a place to call; for this vector that place
+    # is the kernel, so the pair is one system call.
+    syscall_mnemonics = ("INT 0x80",)
+    syscall_number = "EAX"
+    syscall_arguments = ("EBX", "ECX", "EDX", "ESI", "EDI", "EBP")
+    syscall_names = syscalls.LINUX_I386
+    syscall_userops = ("swi",)
+    syscall_result = "EAX"
+
+
+@register_abi
 class MacAmd64(SystemVAmd64):
     name = "macos-amd64"
     systems = ("macos",)
