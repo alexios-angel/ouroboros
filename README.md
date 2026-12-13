@@ -1,17 +1,43 @@
 # Ouroboros (`ouro`)
 
-A reverse engineering and decompilation suite in 100% pure Python, modelled on
+A reverse engineering and decompilation suite in pure Python, modelled on
 Ghidra's architecture and written from scratch. No Java, C, C++ or Rust at
-runtime: only the Python standard library and [xDSL](https://xdsl.dev).
+runtime: only the Python standard library, [xDSL](https://xdsl.dev) and
+[lark](https://github.com/lark-parser/lark).
 
-**Status:** not started. Nothing here runs yet.
+**Status:** work in progress. It loads ELF, PE, Mach-O and raw files, lifts
+x86-64 and AArch64 to p-code from Ghidra's processor definitions, and
+decompiles to C. [CLAUDE.md](CLAUDE.md) lists the milestones;
+[DEVIATIONS.md](DEVIATIONS.md) says what does not work yet, and
+[HUMAN.md](HUMAN.md) what is left for a person to write.
+
+## Use
+
+```bash
+uv run ouro decompile program            # analyse, decompile, print C
+uv run ouro decompile program --function main
+uv run ouro status program               # what is done, left and failed
+uv run ouro resume program               # carry on after a stop or a kill
+uv run ouro suggest program --export names.json   # propose better names
+uv run ouro decompile program --names names.json  # print C under those names
+uv run ouro tui program                  # browse in the terminal
+```
+
+Work is kept in `program.ouro` beside the binary, so nothing is done twice.
+
+`ouro suggest` asks the built-in rule-based suggester by default and sends
+nothing anywhere. `--provider http` asks a language model at
+`OURO_SUGGEST_URL`; it sends each decompiled function there and asks first.
+Either way a suggester only proposes names: `ouro` checks each one, and the
+code under the names is never changed.
+
+Set `OURO_SLEIGH=source` to compile the processor definitions from their
+SLEIGH source here, instead of reading the files Ghidra's compiler wrote.
 
 ## Plan
 
 - [SPEC.md](SPEC.md): what is being built, and the six phases.
 - [CLAUDE.md](CLAUDE.md): the rules and milestone order for the agent doing the work.
-
-The first target is x86-64 on ELF.
 
 ## Development
 
@@ -20,4 +46,4 @@ uv sync
 uv run tools/check.py   # every gate; the project is done when this passes
 ```
 
-`tools/check.py` does not exist yet; milestone 1 creates it.
+A second viewer, built with Ink on bun, is in [tui/](tui/).

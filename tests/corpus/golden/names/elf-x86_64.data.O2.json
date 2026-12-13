@@ -1,0 +1,68 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"names\": {\"param_1\": \"argc\"}}",
+   "function": "0x1010a0",
+   "hash": "6eb783bc850d23aee11a7c04178866a8df8e2275ebb5aed003cc8b17fd79c983",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
+   "function": "0x1012c0",
+   "hash": "eefb68f8a823440fae56d22f7405628baedb2efa999706545e1ca05e35d535ec",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
+   "function": "0x1012d0",
+   "hash": "389b88a0730cf9c9fe1aec35119fb4971bcb6b33f8767009f0a36667cc0545ad",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
+   "function": "0x1012e0",
+   "hash": "c3b8dad7709f4dcaec37620764d7607ebbdc688497e94d3ff5d087ea93316752",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Dot product of two points.\", \"names\": {\"param_1\": \"p\", \"param_2\": \"q\"}}",
+   "function": "0x1012f0",
+   "hash": "1fabde3007288daad7de9a47daeb8641460a25bb632b5247a32547d086ce5b0b",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Adds up the lengths of the names in an array of records.\", \"names\": {\"param_1\": \"items\", \"param_2\": \"count\"}}",
+   "function": "0x101310",
+   "hash": "f03872bd0a5b0221144499e98a8a0e52f2e0f679fc0f089cff446ce61e926dfc",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Reverses a string in place.\", \"names\": {\"param_1\": \"text\"}}",
+   "function": "0x101360",
+   "hash": "2e1abfecbe8e596098acc4ffef6aa16ef1249c9487b18cbe2eb6b4a97db6c9c7",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Calls one of three operations picked from a table of function pointers.\", \"names\": {\"param_1\": \"which\", \"param_2\": \"a\", \"param_3\": \"b\"}}",
+   "function": "0x1013a0",
+   "hash": "44f1ffaa8afcda336d234aa6e421acac869343151dde9d46b8af9414755b9a6b",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"The largest of count integers.\", \"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
+   "function": "0x101430",
+   "hash": "ce1e61f43eb7df9a1f319e941efbcf395fbd2e2303b41943842885d2f5546243",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

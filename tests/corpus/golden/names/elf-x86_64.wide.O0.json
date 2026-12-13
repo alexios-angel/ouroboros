@@ -1,0 +1,61 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"64 by 64 bit multiply with a 128-bit result.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
+   "function": "0x101169",
+   "hash": "6fd36048461e6930795461f1ab5bd356dbd6db3f1fb069f16ad314135a39ec24",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"a times b over divisor, with a 128-bit product in between.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\", \"param_3\": \"divisor\"}}",
+   "function": "0x1011ad",
+   "hash": "5e78226ce41f8e5b88d7d2c44e1e18dce026472809c6e3799e000710ed58b2bb",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Adds two 128-bit integers passed as halves.\", \"names\": {\"param_1\": \"a_low\", \"param_2\": \"a_high\", \"param_3\": \"b_low\", \"param_4\": \"b_high\"}}",
+   "function": "0x10121c",
+   "hash": "fd0664426893dc356a87154d4c3a41a571608a369b9b963fd0fc7403af3724c0",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
+   "function": "0x101260",
+   "hash": "42b2afdd1c0b1ce58e784158e89fe6de0a058ac9b1e48eb955ee8db9e683afee",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Rotates a 32-bit value left.\", \"names\": {\"param_1\": \"value\", \"param_2\": \"shift\"}}",
+   "function": "0x101302",
+   "hash": "f48d928000ca672eab47f3fa77c9665f1c7edc2692473a95edab419a9dd555bf",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Counts set bits by clearing the lowest one each turn.\", \"names\": {\"local_1\": \"left\", \"local_2\": \"count\", \"param_1\": \"bits\"}}",
+   "function": "0x101334",
+   "hash": "cebe92671ee25033740ea8313ca278fb33ba27695a16184f9e628610b20e1dd7",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"FNV-1a hash of a string, 32 bits.\", \"names\": {\"local_1\": \"cursor\", \"local_2\": \"state\", \"param_1\": \"text\"}}",
+   "function": "0x101365",
+   "hash": "e7c2e1e69b26c7be852e8721291021c64753ece92851a0defbf6b5f272917705",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
+   "function": "0x1013ab",
+   "hash": "6ab483b6e24aa62c4974a8e7b8e4099579ff7c25c17c591561fa696e80c1b209",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

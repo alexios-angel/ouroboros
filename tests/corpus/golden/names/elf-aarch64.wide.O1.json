@@ -1,0 +1,61 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"64 by 64 bit multiply with a 128-bit result.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
+   "function": "0x1010694",
+   "hash": "6fd36048461e6930795461f1ab5bd356dbd6db3f1fb069f16ad314135a39ec24",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"a times b over divisor, with a 128-bit product in between.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\", \"param_3\": \"divisor\"}}",
+   "function": "0x10106a4",
+   "hash": "c3fecacd7f3b4949e29048248201fbd679043d83c955721e3ce20051fc988213",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Adds two 128-bit integers passed as halves.\", \"names\": {\"param_1\": \"a_low\", \"param_2\": \"a_high\", \"param_3\": \"b_low\"}}",
+   "function": "0x10106c8",
+   "hash": "b635e1199c1f28f63fe42d5a5656534133652ffbe4181455be899f465a5b8e2f",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
+   "function": "0x10106d4",
+   "hash": "67dc3526c40088fbf7ac0a48e76fcbdab99d37af65aec217fcb734d6f4609d54",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Rotates a 32-bit value left.\", \"names\": {\"param_1\": \"value\", \"param_2\": \"shift\"}}",
+   "function": "0x1010770",
+   "hash": "9d35ac868b6850ef0b78b25886b4c04b3216e8280f7b21a09a364953cb18a8f4",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Counts set bits by clearing the lowest one each turn.\", \"names\": {\"param_1\": \"bits\"}}",
+   "function": "0x101077c",
+   "hash": "62e7f2fc9105ab548b30ecbf3f05797a47bc466b263bc6e01d7b8f11efb0b211",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"FNV-1a hash of a string, 32 bits.\", \"names\": {\"param_1\": \"text\"}}",
+   "function": "0x1010790",
+   "hash": "58bd83721fc37fde0053bad3c3261468f8ca20964a613cd80c840543cec5d72b",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
+   "function": "0x10107c4",
+   "hash": "2f91f35111edfbb358aa88b395c11e5ad1f594263ea247c70df8a4f3f3b36e29",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

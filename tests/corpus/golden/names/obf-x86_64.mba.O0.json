@@ -1,0 +1,68 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"names\": {\"param_1\": \"x\", \"param_2\": \"y\"}}",
+   "function": "0x101169",
+   "hash": "c9011f7b8955e0183e8255cf5e10d17b670f863db91d6b719b957dc0d4d31206",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"x\", \"param_2\": \"y\"}}",
+   "function": "0x10118b",
+   "hash": "b9fa614a87cc5e352ca61ebe227da53419ad020189b705a1993dea2343ea14ae",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"x\", \"param_2\": \"y\"}}",
+   "function": "0x1011b1",
+   "hash": "8ed8e47cb8388bb6ed4efebecdb774d6647b1f0f245eaf61e47b5e9abd144646",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"x\", \"param_2\": \"y\"}}",
+   "function": "0x1011c7",
+   "hash": "fe6edb645a13f91563fd9e3bd6aeb95458ff39a2bf8d8f13325e1207d8449b89",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"x\", \"param_2\": \"y\"}}",
+   "function": "0x1011dd",
+   "hash": "edbd8b91f905950b65dc0bef5d0023c80da3dda354529dd3e6478ce7dc76ce55",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"x\", \"param_2\": \"y\", \"param_3\": \"z\"}}",
+   "function": "0x101249",
+   "hash": "39c2ee81c1c6895b8a233abd733fbf7dfe1b8deeaa10d45fe815c33e695bfff1",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Always 1: the test it makes cannot fail.\", \"names\": {\"param_1\": \"x\"}}",
+   "function": "0x101279",
+   "hash": "bc22971030db2c8ddfc632e115b14fddeabfe04e3f4d35510d9d48b214c8e90c",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Always the same value: the test it makes cannot fail.\", \"names\": {\"param_1\": \"x\"}}",
+   "function": "0x1012ab",
+   "hash": "0ab7066d41a64b7438c24b58d7f1fdc63cf1e3334fbffa2be997876e9f4e02ee",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
+   "function": "0x1012d2",
+   "hash": "d72604f519a82d4fafcbdb8be5efcc1721cbc2139fd1aceaa4acad9e24b35f31",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

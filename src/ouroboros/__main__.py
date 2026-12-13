@@ -17,6 +17,7 @@ from pathlib import Path
 from ouroboros import __version__
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
+from ouroboros.codegen import names
 from ouroboros.core.registry import KINDS, registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
@@ -98,21 +99,37 @@ def decompile(analysis: Analysis, pipeline: PassPipeline) -> None:
     say(f"decompile: {done} functions done, {failed} failed, {pipeline.pending(analysis)} left")
 
 
-def listing(analysis: Analysis, emitter: str, only: str | None = None) -> str:
-    """The stored output of every function, in address order."""
+def function_texts(analysis: Analysis, emitter: str) -> dict[int, str]:
+    """The stored output of every function, by entry address, in address order."""
     program = analysis.program
     failures = dict(
         program.execute("SELECT function, error FROM decompile_state WHERE error IS NOT NULL")
     )
-    parts = []
+    texts = {}
     for function in program.functions():
-        if function.thunk or (only and only not in (function.name, f"{function.entry:#x}")):
+        if function.thunk:
             continue
         text = program.output(function.entry, emitter)
         if function.entry in failures:
             text = f"/* {function.name}: not decompiled: {failures[function.entry]} */\n"
         if text is not None:
-            parts.append(text.rstrip("\n") + "\n")
+            texts[function.entry] = text.rstrip("\n") + "\n"
+    return texts
+
+
+def listing(
+    analysis: Analysis, emitter: str, only: str | None = None, naming: names.Naming | None = None
+) -> str:
+    """Every function's text in address order, under suggested names when some are given."""
+    parts = []
+    for entry, text in function_texts(analysis, emitter).items():
+        function = analysis.program.function_at(entry)
+        assert function is not None
+        if naming is not None:
+            text = naming.apply(entry, text)
+        if only and only not in (function.name, f"{entry:#x}", names.defined_name(text)):
+            continue
+        parts.append(text)
     return "\n".join(parts)
 
 
@@ -128,11 +145,73 @@ def _decompile(args: argparse.Namespace) -> int:
         pipeline = pipeline_of(analysis, args.passes)
         say(f"decompile: {pipeline.enqueue(analysis)} functions queued")
         decompile(analysis, pipeline)
-        text = listing(analysis, pipeline.emitter, args.function)
+        naming = None
+        if args.names is not None:
+            # Names are replayed from the file; no suggester is asked here.
+            texts = function_texts(analysis, pipeline.emitter)
+            naming = names.decide(texts, names.read_sidecar(args.names))
+        text = listing(analysis, pipeline.emitter, args.function, naming)
     if args.output is None:
         sys.stdout.write(text)
     else:
         args.output.write_text(text, encoding="utf-8")
+    return 0
+
+
+def _agreed(analysis: Analysis, suggester: object, yes: bool) -> bool:
+    """Whether the user lets this project's code go to a suggester that sends it away."""
+    if not getattr(suggester, "remote", False):
+        return True
+    program = analysis.program
+    key = f"suggest_consent:{getattr(suggester, 'name', '')}"
+    if program.meta(key) == "yes":
+        return True
+    say("this sends each decompiled function of the program to the service you configured")
+    if not yes:
+        if not sys.stdin.isatty():
+            return False
+        if input("send them? [y/N] ").strip().lower() not in ("y", "yes"):
+            return False
+    program.set_meta(key, "yes")
+    program.commit()
+    return True
+
+
+def _suggest(args: argparse.Namespace) -> int:
+    with opened(args) as analysis:
+        analyse(analysis)
+        pipeline = pipeline_of(analysis, None)
+        pipeline.enqueue(analysis)
+        decompile(analysis, pipeline)
+        program = analysis.program
+        suggester = registry.get("suggesters", args.provider)
+        if not _agreed(analysis, suggester, args.yes):
+            say("suggest: nothing sent; pass --yes to allow it")
+            return 1
+        texts = function_texts(analysis, pipeline.emitter)
+        have = {(s.function, s.model, s.prompt): s.hash for s in names.stored(program)}
+        asked = 0
+        for entry, text in texts.items():
+            digest = names.content_hash(text)
+            key = (entry, suggester.model, names.PROMPT_VERSION)
+            asking = names.request(text)
+            # A function already answered for this text, or with nothing to name, is skipped.
+            if not asking["slots"] or have.get(key) == digest:
+                continue
+            answer = suggester.suggest(asking)
+            names.store(
+                program,
+                names.Suggestion(entry, digest, suggester.model, names.PROMPT_VERSION, answer),
+            )
+            # One function, one transaction: a stopped run keeps what it was told.
+            program.commit()
+            asked += 1
+        kept = names.stored(program)
+        naming = names.decide(texts, kept)
+        count = len(naming.globals) + sum(len(found) for found in naming.locals.values())
+        say(f"suggest: {asked} functions asked, {count} names kept, {len(naming.dropped)} dropped")
+        if args.export is not None:
+            names.write_sidecar(args.export, kept)
     return 0
 
 
@@ -190,6 +269,11 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("--function", help="print only this function, by name or 0x address")
     made.add_argument("--passes", type=Path, help="a TOML file naming the passes and options")
     made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
+    made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
+    made = command("suggest", _suggest, "ask a suggester for better names, and store its answers")
+    made.add_argument("--provider", default="rules", help="the suggester plugin to ask")
+    made.add_argument("--yes", action="store_true", help="allow sending code to a remote service")
+    made.add_argument("--export", type=Path, help="also write every stored answer to this file")
     command("resume", _resume, "carry on with analysis and decompilation that was stopped")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")

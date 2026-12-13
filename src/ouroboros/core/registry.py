@@ -17,6 +17,7 @@ from ouroboros.core.interfaces import (
     CodeEmitter,
     DecompilerPass,
     PcodeInjector,
+    Suggester,
     TargetABI,
 )
 
@@ -29,6 +30,7 @@ KINDS: dict[str, type] = {
     "analyzers": AnalyzerPass,
     "passes": DecompilerPass,
     "emitters": CodeEmitter,
+    "suggesters": Suggester,
 }
 
 # Modules of this package that register plugins when imported. They are named
@@ -54,6 +56,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.merge",
     "ouroboros.codegen.c_printer",
     "ouroboros.codegen.mlir_printer",
+    "ouroboros.codegen.suggesters",
 ]
 
 
@@ -125,3 +128,4 @@ register_injector = _decorator("injectors")
 register_analyzer = _decorator("analyzers")
 register_pass = _decorator("passes")
 register_emitter = _decorator("emitters")
+register_suggester = _decorator("suggesters")

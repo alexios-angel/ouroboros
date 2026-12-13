@@ -1,0 +1,165 @@
+uint64_t _init(void)
+{
+    uint64_t local_1;
+    uint64_t local_2;
+    uint64_t local_3;
+
+    local_1 = DAT_00103fe8;
+    if (local_1 == 0) {
+        local_2 = local_1;
+    } else {
+        local_3 = __gmon_start__();
+        local_2 = local_3;
+    }
+    return local_2;
+}
+
+uint64_t FUN_00101020(void)
+{
+    uint64_t local_1;
+
+    local_1 = (*(code *)DAT_00103fc0)();
+    return local_1;
+}
+
+uint64_t FUN_00101030(void)
+{
+    uint64_t local_1;
+
+    local_1 = FUN_00101020();
+    return local_1;
+}
+
+uint64_t FUN_00101040(void)
+{
+    uint64_t local_1;
+
+    local_1 = FUN_00101020();
+    return local_1;
+}
+
+void entry(void)
+{
+    uint8_t stack_8[2147483640];
+    uint64_t local_1;
+    uint64_t local_2;
+
+    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_2 = local_1 - 8;
+    *(uint64_t *)local_2 = in_RAX;
+    *(uint64_t *)(local_1 - 16) = local_2;
+    __libc_start_main(main, stack_0, stack_8, 0, 0);
+}
+
+uint64_t deregister_tm_clones(void)
+{
+    return 0x104010;
+}
+
+uint64_t register_tm_clones(void)
+{
+    return 0;
+}
+
+uint64_t __do_global_dtors_aux(void)
+{
+    uint64_t local_1;
+    uint64_t local_2;
+
+    if (completed.0 != 0) {
+        local_1 = in_RAX;
+    } else {
+        if (DAT_00103ff8 != 0) {
+            __cxa_finalize(__dso_handle);
+        }
+        local_2 = deregister_tm_clones();
+        completed.0 = 1;
+        local_1 = local_2;
+    }
+    return local_1;
+}
+
+uint64_t frame_dummy(void)
+{
+    uint64_t local_1;
+
+    local_1 = register_tm_clones();
+    return local_1;
+}
+
+uint32_t mba_add(uint32_t x, uint32_t y)
+{
+    return x + y;
+}
+
+uint32_t mba_sub(uint32_t x, uint32_t y)
+{
+    return x - y;
+}
+
+uint32_t mba_xor(uint32_t x, uint32_t y)
+{
+    return x ^ y;
+}
+
+uint32_t mba_or(uint32_t x, uint32_t y)
+{
+    return x | y;
+}
+
+uint64_t mba_long(uint64_t x, uint64_t y)
+{
+    return (x & y) * 4;
+}
+
+uint32_t mba_three(uint32_t x, uint32_t y, uint32_t z)
+{
+    return z + (x + y);
+}
+
+/* Always 1: the test it makes cannot fail. */
+uint64_t opaque_even(uint64_t x)
+{
+    return 1;
+}
+
+/* Always the same value: the test it makes cannot fail. */
+uint64_t opaque_square(uint64_t x)
+{
+    return 5;
+}
+
+uint64_t main(int32_t argc, uint64_t argv)
+{
+    uint32_t local_1;
+    uint64_t local_2;
+    uint32_t local_3;
+    uint64_t local_4;
+    uint32_t local_5;
+    uint32_t local_6;
+    uint32_t local_7;
+    uint32_t local_8;
+
+    if (argc <= 1) {
+        local_1 = 7;
+    } else {
+        local_2 = atoi(*(uint64_t *)(argv + 8));
+        local_1 = (uint32_t)local_2;
+    }
+    local_3 = argc * 3;
+    opaque_square((uint64_t)local_3);
+    opaque_even((uint64_t)local_1);
+    mba_three(local_1, local_3, 5);
+    local_4 = mba_long((uint64_t)local_1, (uint64_t)local_3);
+    local_5 = mba_or(local_1, local_3);
+    local_6 = mba_xor(local_1, local_3);
+    local_7 = mba_sub(local_1, local_3);
+    local_8 = mba_add(local_1, local_3);
+    printf("%u %u %u %u %lu %u %d %d\n", (uint64_t)local_8, (uint64_t)local_7, (uint64_t)local_6, (uint64_t)local_5, local_4);
+    return 0;
+}
+
+void _fini(void)
+{
+    return;
+}

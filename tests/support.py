@@ -42,3 +42,13 @@ def decompile_binaries() -> list[Path]:
 
 def golden_c(binary: Path) -> Path:
     return CORPUS / "golden" / "c" / f"{binary.parent.name}.{binary.name}.c"
+
+
+def golden_names(binary: Path) -> Path:
+    """The stored name suggestions for a corpus binary."""
+    return CORPUS / "golden" / "names" / f"{binary.parent.name}.{binary.name}.json"
+
+
+def golden_named(binary: Path) -> Path:
+    """The C of a corpus binary with those suggestions applied."""
+    return CORPUS / "golden" / "c-named" / f"{binary.parent.name}.{binary.name}.c"

@@ -67,6 +67,14 @@ MIGRATIONS: list[str] = [
     CREATE TABLE decompile_state (
         function INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, error TEXT);
     """,
+    # 3: names a suggester proposed, kept as given so they can be replayed.
+    """
+    -- `hash` is of the function's unnamed text; an answer for other text is ignored.
+    CREATE TABLE suggestions (
+        function INTEGER NOT NULL, hash TEXT NOT NULL, model TEXT NOT NULL,
+        prompt INTEGER NOT NULL, answer TEXT NOT NULL,
+        PRIMARY KEY (function, model, prompt)) WITHOUT ROWID;
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

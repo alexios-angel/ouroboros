@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from tests.support import decompile_binaries, golden_c
+from tests.support import decompile_binaries, golden_c, golden_named, golden_names
 
-from ouroboros.__main__ import main
+from ouroboros.__main__ import function_texts, main, opened
+from ouroboros.codegen import names
 
 
 def ouro(*arguments: str) -> int:
@@ -34,3 +36,28 @@ def test_decompiled_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     assert ouro("decompile", str(binary), "--project", project, "-o", str(out)) == 0
     assert out.read_text() == golden.read_text()
     assert "not decompiled" not in out.read_text()
+
+
+@pytest.mark.parametrize("binary", decompile_binaries(), ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
+    """The stored suggestions, replayed, give the committed named C; no model is asked."""
+    sidecar, golden = golden_names(binary), golden_named(binary)
+    assert sidecar.exists() and golden.exists(), "see tools/golden/dump_names.py"
+    project = tmp_path / "p.ouro"
+    out = tmp_path / "out.c"
+    arguments = [str(binary), "--project", str(project), "--names", str(sidecar), "-o", str(out)]
+    assert ouro("decompile", *arguments) == 0
+    assert out.read_text() == golden.read_text()
+    assert out.read_text() != golden_c(binary).read_text()
+    if os.environ.get("OURO_ZIPAPP") is not None:
+        return
+    # Taking the names off again gives back the unnamed text, byte for byte.
+    with opened(argparse.Namespace(target=binary, project=project, loader=None)) as analysis:
+        texts = function_texts(analysis, "c")
+    naming = names.decide(texts, names.read_sidecar(sidecar))
+    assert naming.dropped == []
+    assert naming.locals or naming.globals
+    for entry, text in texts.items():
+        assert naming.strip(entry, naming.apply(entry, text)) == text
+    plain = "\n".join(texts.values())
+    assert plain == golden_c(binary).read_text()

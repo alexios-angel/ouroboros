@@ -1,0 +1,63 @@
+{
+ "model": "claude-fable-5-2",
+ "sources": {
+  "basic": {
+   "gcd": {"names": {"param_1": "a", "param_2": "b"}, "comment": "Greatest common divisor, by Euclid's remainders."},
+   "fib": {"names": {"param_1": "n"}, "comment": "The n-th Fibonacci number, by plain recursion."},
+   "classify": {"names": {"param_1": "c"}, "comment": "Sorts a small code into one of a few classes through a switch."},
+   "sum_to": {"names": {"param_1": "n"}, "comment": "The sum of 1 to n."},
+   "collatz": {"names": {"param_1": "n"}, "comment": "Counts the Collatz steps from n down to 1."},
+   "main": {"names": {"param_1": "argc", "param_2": "argv"}}
+  },
+  "data": {
+   "dot": {"names": {"param_1": "p", "param_2": "q"}, "comment": "Dot product of two points."},
+   "total_name_length": {"names": {"param_1": "items", "param_2": "count"}, "comment": "Adds up the lengths of the names in an array of records."},
+   "reverse": {"names": {"param_1": "text"}, "comment": "Reverses a string in place."},
+   "add": {"names": {"param_1": "a", "param_2": "b"}},
+   "sub": {"names": {"param_1": "a", "param_2": "b"}},
+   "mul": {"names": {"param_1": "a", "param_2": "b"}},
+   "apply": {"names": {"param_1": "which", "param_2": "a", "param_3": "b"}, "comment": "Calls one of three operations picked from a table of function pointers."},
+   "max_of": {"names": {"param_1": "values", "param_2": "count"}, "comment": "The largest of count integers."},
+   "main": {"names": {"param_1": "argc", "param_2": "argv"}}
+  },
+  "wide": {
+   "mul128": {"names": {"param_1": "a", "param_2": "b"}, "comment": "64 by 64 bit multiply with a 128-bit result."},
+   "muldiv": {"names": {"param_1": "a", "param_2": "b", "param_3": "divisor"}, "comment": "a times b over divisor, with a 128-bit product in between."},
+   "add128": {"names": {"param_1": "a_low", "param_2": "a_high", "param_3": "b_low", "param_4": "b_high"}, "comment": "Adds two 128-bit integers passed as halves."},
+   "average": {"names": {"param_1": "values", "param_2": "count"}},
+   "rotl": {"names": {"param_1": "value", "param_2": "shift"}, "comment": "Rotates a 32-bit value left."},
+   "popcount": {"names": {"param_1": "bits"}, "comment": "Counts set bits by clearing the lowest one each turn."},
+   "hash": {"names": {"param_1": "text"}, "comment": "FNV-1a hash of a string, 32 bits."},
+   "main": {"names": {"param_1": "argc", "param_2": "argv"}}
+  },
+  "mba": {
+   "mba_add": {"names": {"param_1": "x", "param_2": "y"}},
+   "mba_sub": {"names": {"param_1": "x", "param_2": "y"}},
+   "mba_xor": {"names": {"param_1": "x", "param_2": "y"}},
+   "mba_or": {"names": {"param_1": "x", "param_2": "y"}},
+   "mba_long": {"names": {"param_1": "x", "param_2": "y"}},
+   "mba_three": {"names": {"param_1": "x", "param_2": "y", "param_3": "z"}},
+   "opaque_even": {"names": {"param_1": "x"}, "comment": "Always 1: the test it makes cannot fail."},
+   "opaque_square": {"names": {"param_1": "x"}, "comment": "Always the same value: the test it makes cannot fail."},
+   "main": {"names": {"param_1": "argc", "param_2": "argv"}}
+  }
+ },
+ "binaries": {
+  "basic.O0": {
+   "gcd": {"names": {"param_1": "a", "param_2": "b", "local_1": "divisor", "local_2": "value", "local_3": "remainder"}, "comment": "Greatest common divisor, by Euclid's remainders."},
+   "sum_to": {"names": {"param_1": "n", "local_1": "total", "local_2": "i"}, "comment": "The sum of 1 to n."},
+   "collatz": {"names": {"param_1": "n", "local_1": "value", "local_2": "steps"}, "comment": "Counts the Collatz steps from n down to 1."}
+  },
+  "basic.stripped": {
+   "FUN_001012e0": {"names": {"FUN_001012e0": "fib", "param_1": "n"}, "comment": "The n-th Fibonacci number, by plain recursion."},
+   "main": {"names": {"param_1": "argc", "param_2": "argv"}}
+  },
+  "data.O0": {
+   "max_of": {"names": {"param_1": "values", "param_2": "count", "local_1": "best", "local_2": "i"}, "comment": "The largest of count integers."}
+  },
+  "wide.O0": {
+   "popcount": {"names": {"param_1": "bits", "local_1": "left", "local_2": "count"}, "comment": "Counts set bits by clearing the lowest one each turn."},
+   "hash": {"names": {"param_1": "text", "local_1": "cursor", "local_2": "state"}, "comment": "FNV-1a hash of a string, 32 bits."}
+  }
+ }
+}

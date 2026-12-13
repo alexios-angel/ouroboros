@@ -1,0 +1,61 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
+   "function": "0x101060",
+   "hash": "57a7546161cd07d10c55174c16581e7761cac96a769732d35631d205befedd0a",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"64 by 64 bit multiply with a 128-bit result.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
+   "function": "0x101260",
+   "hash": "3844f2db644ad485c64099273272ce38e3111aac314b811fc825f0b81f7a0eab",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"a times b over divisor, with a 128-bit product in between.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\", \"param_3\": \"divisor\"}}",
+   "function": "0x101270",
+   "hash": "5e78226ce41f8e5b88d7d2c44e1e18dce026472809c6e3799e000710ed58b2bb",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Adds two 128-bit integers passed as halves.\", \"names\": {\"param_1\": \"a_low\", \"param_2\": \"a_high\", \"param_3\": \"b_low\"}}",
+   "function": "0x1012a0",
+   "hash": "b635e1199c1f28f63fe42d5a5656534133652ffbe4181455be899f465a5b8e2f",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
+   "function": "0x1012c0",
+   "hash": "cd5d94553d720e62b4842b4a57010eea73c60cc2288a881352a876d00138ed82",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Rotates a 32-bit value left.\", \"names\": {\"param_1\": \"value\", \"param_2\": \"shift\"}}",
+   "function": "0x101340",
+   "hash": "428c797958f5e4418e7848bfc295e176ab5f95df9af1d6fe192e235bcb4e4b47",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Counts set bits by clearing the lowest one each turn.\", \"names\": {\"param_1\": \"bits\"}}",
+   "function": "0x101350",
+   "hash": "89e7dd42a23cf645a6b6d7600e67662f9f4730182e80079788521399377c33fe",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"FNV-1a hash of a string, 32 bits.\", \"names\": {\"param_1\": \"text\"}}",
+   "function": "0x101370",
+   "hash": "1b4570a34bf974eb0c47397c8d6a3d9772fba022728d104557e847e07d467dc9",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

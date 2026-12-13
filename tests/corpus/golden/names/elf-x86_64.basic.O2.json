@@ -1,0 +1,47 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
+   "function": "0x101080",
+   "hash": "1b3a6c1c4797afdd13365a118f9b710ef25f228266663a254b522751e5283535",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Greatest common divisor, by Euclid's remainders.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
+   "function": "0x1012b0",
+   "hash": "d6849ff00423ebdd613bf48418836087084307efd9d822509772fc65382b73f7",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"The n-th Fibonacci number, by plain recursion.\", \"names\": {\"param_1\": \"n\"}}",
+   "function": "0x1012e0",
+   "hash": "d5d0ec4f6167b3fe27ac99967caaba9e49490cdc8a09e92c944e53d2b5a5b8dd",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Sorts a small code into one of a few classes through a switch.\", \"names\": {\"param_1\": \"c\"}}",
+   "function": "0x101640",
+   "hash": "ec8e8a73158493b033d33d819b82bd0f8a48364c57a43227f12e22f36b8c4f55",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"The sum of 1 to n.\", \"names\": {\"param_1\": \"n\"}}",
+   "function": "0x101660",
+   "hash": "73903022ce9221226becbbb64dd8f8ba66ed5afcce8cdc03c937a81a87178cee",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Counts the Collatz steps from n down to 1.\", \"names\": {\"param_1\": \"n\"}}",
+   "function": "0x1016b0",
+   "hash": "25547c9650da1228876d28cf11bf5785ee85f7876fdba39c8f08d48beb62ba5b",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

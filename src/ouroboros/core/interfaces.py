@@ -6,10 +6,10 @@ makes one instance and checks it against the Protocol of its kind.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from ouroboros.analysis.session import Analysis
     from ouroboros.core.io import BinaryBuffer
@@ -82,3 +82,16 @@ class CodeEmitter(Protocol):
     name: str
 
     def emit(self, module: object, context: object) -> str: ...
+
+
+@runtime_checkable
+class Suggester(Protocol):
+    """Proposes names for one function. It never decides: every proposal is checked."""
+
+    name: str
+    # Recorded with each answer, so a stored answer says what gave it.
+    model: str
+
+    def suggest(self, request: Mapping[str, Any]) -> str:
+        """The raw answer for one function: JSON with `names` and, if wanted, `comment`."""
+        ...

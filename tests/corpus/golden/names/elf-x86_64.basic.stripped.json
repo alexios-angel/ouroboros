@@ -1,0 +1,19 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
+   "function": "0x101080",
+   "hash": "428b83a25e5bd1b130438f936953aaf3d27c8a15ab26a29e57a3b2aea10f2cc5",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"The n-th Fibonacci number, by plain recursion.\", \"names\": {\"FUN_001012e0\": \"fib\", \"param_1\": \"n\"}}",
+   "function": "0x1012e0",
+   "hash": "c7567803b9171b3a93f8576d35e3771001b94c65fe4c33c1981d49a67f5ddc09",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}
