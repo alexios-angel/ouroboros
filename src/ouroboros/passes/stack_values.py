@@ -23,6 +23,8 @@ from ouroboros.core.registry import register_pass
 from ouroboros.dialects.bytecode import (
     JvmFlow,
     JvmInstruction,
+    PythonFlow,
+    PythonInstruction,
     StackFlow,
     StackInstruction,
     ValueType,
@@ -35,7 +37,7 @@ STRING = "Ljava/lang/String;"
 KINDS = {"i": "I", "l": "J", "f": "F", "d": "D", "a": OBJECT, "b": "I", "c": "I", "s": "I"}
 ARITHMETIC = ("add", "sub", "mul", "div", "rem", "shl", "shr", "ushr", "and", "or", "xor")
 # Instructions that only rearrange the stack.
-SHUFFLES = ("dup", "dup_x1", "dup_x2", "dup2", "dup2_x1", "dup2_x2", "swap")
+SHUFFLES = ("dup", "dup_x1", "dup_x2", "dup2", "dup2_x1", "dup2_x2", "swap", "COPY", "SWAP")
 # The value a handler block starts with: what was thrown.
 CAUGHT = "caught"
 # Made-up instructions for a value that stays on the stack from one block to
@@ -45,7 +47,11 @@ KEPT = "kept"
 PLAIN: dict[type[StackInstruction], type[StackInstruction]] = {
     JvmInstruction: JvmInstruction,
     JvmFlow: JvmInstruction,
+    PythonInstruction: PythonInstruction,
+    PythonFlow: PythonInstruction,
 }
+# What the handler Python adds to every generator and coroutine looks like.
+GENERATOR_GUARD = ("CALL_INTRINSIC_1 INTRINSIC_STOPITERATION_ERROR", "RERAISE 1")
 
 
 class Unvalued(Exception):
@@ -136,8 +142,88 @@ def jvm_effect(mnemonic: str, argument: str) -> tuple[int, str | None]:
     raise Unvalued(f"`{mnemonic}` is not an instruction this table knows")
 
 
-type Effect = Callable[[str, str], tuple[int, str | None]]
-EFFECTS: dict[str, Effect] = {"jvm": jvm_effect}
+# What Python's values are called where a type is wanted: it has one kind.
+PYTHON = "object"
+# Python instructions that push or pop nothing.
+PY_NOTHING = (
+    "RESUME", "NOP", "NOT_TAKEN", "CACHE", "COPY_FREE_VARS", "MAKE_CELL", "SETUP_ANNOTATIONS",
+    "JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT", "EXTENDED_ARG",
+    "DELETE_FAST", "DELETE_NAME", "DELETE_GLOBAL", "DELETE_DEREF", "",
+)  # fmt: skip
+# How many values each of the others takes and gives, where its argument does not matter.
+PY_FIXED = {
+    "LOAD_CONST": (0, 1), "LOAD_SMALL_INT": (0, 1), "LOAD_FAST": (0, 1),
+    "LOAD_FAST_BORROW": (0, 1), "LOAD_FAST_CHECK": (0, 1), "LOAD_FAST_AND_CLEAR": (0, 1),
+    "LOAD_NAME": (0, 1), "LOAD_DEREF": (0, 1), "LOAD_LOCALS": (0, 1),
+    "LOAD_BUILD_CLASS": (0, 1), "PUSH_NULL": (0, 1), "LOAD_COMMON_CONSTANT": (0, 1),
+    "RETURN_GENERATOR": (0, 1), "LOAD_FAST_LOAD_FAST": (0, 2),
+    "LOAD_FAST_BORROW_LOAD_FAST_BORROW": (0, 2),
+    "LOAD_FROM_DICT_OR_DEREF": (1, 1), "LOAD_FROM_DICT_OR_GLOBALS": (1, 1),
+    "STORE_FAST": (1, 0), "STORE_NAME": (1, 0), "STORE_GLOBAL": (1, 0), "STORE_DEREF": (1, 0),
+    "POP_TOP": (1, 0), "POP_ITER": (1, 0), "END_FOR": (1, 0), "DELETE_ATTR": (1, 0),
+    "STORE_FAST_STORE_FAST": (2, 0), "STORE_FAST_LOAD_FAST": (1, 1), "STORE_ATTR": (2, 0),
+    "STORE_SUBSCR": (3, 0), "DELETE_SUBSCR": (2, 0), "STORE_SLICE": (4, 0),
+    "BINARY_SLICE": (3, 1), "BINARY_OP": (2, 1), "COMPARE_OP": (2, 1), "CONTAINS_OP": (2, 1),
+    "IS_OP": (2, 1), "UNARY_NEGATIVE": (1, 1), "UNARY_NOT": (1, 1), "UNARY_INVERT": (1, 1),
+    "TO_BOOL": (1, 1), "GET_ITER": (1, 1), "GET_YIELD_FROM_ITER": (1, 1),
+    "GET_AWAITABLE": (1, 1), "CONVERT_VALUE": (1, 1), "FORMAT_SIMPLE": (1, 1),
+    "FORMAT_WITH_SPEC": (2, 1), "CALL_INTRINSIC_1": (1, 1), "CALL_INTRINSIC_2": (2, 1),
+    "CALL_FUNCTION_EX": (4, 1), "MAKE_FUNCTION": (1, 1), "SET_FUNCTION_ATTRIBUTE": (2, 1),
+    "IMPORT_NAME": (2, 1), "RETURN_VALUE": (1, 0), "YIELD_VALUE": (1, 1),
+    "POP_JUMP_IF_FALSE": (1, 0), "POP_JUMP_IF_TRUE": (1, 0), "POP_JUMP_IF_NONE": (1, 0),
+    "POP_JUMP_IF_NOT_NONE": (1, 0), "RERAISE": (1, 0),
+    # These give back what they took as well as something new: the iterator
+    # and its next value, the module and one name from it, a thing and its length.
+    "FOR_ITER": (1, 2), "IMPORT_FROM": (1, 2), "GET_LEN": (1, 2),
+    "SEND": (2, 2), "END_SEND": (2, 1), "CLEANUP_THROW": (3, 2),
+}  # fmt: skip
+# Instructions that add to a collection lying deeper on the stack. One that
+# reaches just below itself takes the collection and gives the larger one.
+PY_GROWS = ("LIST_EXTEND", "SET_UPDATE", "DICT_UPDATE", "DICT_MERGE")
+
+
+def python_effect(mnemonic: str, argument: str) -> tuple[int, int]:
+    """How many values an instruction of Python 3.14 takes off the stack and puts on it."""
+    if mnemonic in PY_NOTHING:
+        return 0, 0
+    if mnemonic in PY_FIXED:
+        return PY_FIXED[mnemonic]
+    extra = int(argument.endswith(("+ NULL", "+ NULL|self")))
+    if mnemonic in ("LOAD_GLOBAL", "LOAD_ATTR", "LOAD_SUPER_ATTR"):
+        return {"LOAD_GLOBAL": 0, "LOAD_ATTR": 1, "LOAD_SUPER_ATTR": 3}[mnemonic], 1 + extra
+    if not argument.isdecimal():
+        raise Unvalued(f"`{mnemonic}` is not an instruction this table knows")
+    number = int(argument)
+    match mnemonic:
+        case "BUILD_LIST" | "BUILD_TUPLE" | "BUILD_SET" | "BUILD_STRING" | "BUILD_SLICE":
+            return number, 1
+        case "BUILD_MAP":
+            return 2 * number, 1
+        case "CALL" | "CALL_KW":
+            return number + 2 + int(mnemonic == "CALL_KW"), 1
+        case "UNPACK_SEQUENCE":
+            return 1, number
+        case "UNPACK_EX":
+            return 1, (number & 0xFF) + (number >> 8) + 1
+        case "RAISE_VARARGS":
+            return number, 0
+        case _ if mnemonic in PY_GROWS and number == 1:
+            return 2, 1
+    raise Unvalued(f"`{mnemonic} {argument}` is not an instruction this table knows")
+
+
+def _jvm(mnemonic: str, argument: str) -> tuple[int, list[str]]:
+    takes, gives = jvm_effect(mnemonic, argument)
+    return takes, [] if gives is None else [gives]
+
+
+def _python(mnemonic: str, argument: str) -> tuple[int, list[str]]:
+    takes, gives = python_effect(mnemonic, argument)
+    return takes, [PYTHON] * gives
+
+
+type Effect = Callable[[str, str], tuple[int, list[str]]]
+EFFECTS: dict[str, Effect] = {"jvm": _jvm, "python": _python}
 
 
 def _kind(value: SSAValue) -> str:
@@ -157,8 +243,17 @@ def _group(stack: list[SSAValue], below: int) -> int:
     return 1 if _wide(top) else 2
 
 
-def _shuffle(mnemonic: str, stack: list[SSAValue]) -> None:
-    """Rearrange `stack` as a Java stack instruction does, in places not values."""
+def _shuffle(mnemonic: str, stack: list[SSAValue], argument: str = "") -> None:
+    """Rearrange `stack` as a stack instruction does. Java's count places, not values."""
+    if mnemonic in ("COPY", "SWAP"):
+        depth = int(argument)
+        if not 0 < depth <= len(stack):
+            raise Unvalued(f"`{mnemonic} {argument}` reaches below the stack")
+        if mnemonic == "COPY":
+            stack.append(stack[-depth])
+        else:
+            stack[-1], stack[-depth] = stack[-depth], stack[-1]
+        return
     if mnemonic == "swap":
         stack[-2:] = stack[-1], stack[-2]
         return
@@ -198,11 +293,11 @@ def follow(block: Block, effect: Effect, entry: list[str], handler: bool) -> lis
         mnemonic = op.mnemonic.data.removeprefix("wide ")
         where = f"at {op.offset.data}"
         if mnemonic in SHUFFLES:
-            _shuffle(mnemonic, stack)
+            _shuffle(mnemonic, stack, op.argument.data)
             Rewriter.erase_op(op)
             continue
         if mnemonic == "pop2":
-            takes, gives = (1 if _wide(stack[-1]) else 2) if stack else 1, None
+            takes, gives = (1 if _wide(stack[-1]) else 2) if stack else 1, []
         else:
             takes, gives = effect(mnemonic, op.argument.data)
         if takes > len(stack):
@@ -218,8 +313,12 @@ def follow(block: Block, effect: Effect, entry: list[str], handler: bool) -> lis
     assert isinstance(last, StackFlow)
     for place, value in enumerate(stack):
         owner = value.owner
-        # A value the block found in this place and never moved is already there.
-        if isinstance(owner, StackInstruction) and owner.text == f"{KEPT} {place}":
+        # A value the block found in this place and never moved is already
+        # there; one the last instruction itself gives is for whoever prints
+        # that instruction to put there.
+        if owner is last or (
+            isinstance(owner, StackInstruction) and owner.text == f"{KEPT} {place}"
+        ):
             continue
         keep = plain(f"{KEEP} {place}", last.offset.data, args=[value])
         Rewriter.insert_op(keep, InsertPoint.before(last))
@@ -234,6 +333,17 @@ def to_values(module: ModuleOp, frontend: str) -> None:
     reached = {dest for block in blocks for op in block.ops for dest in op.successors}
     # Nothing jumps to a handler; the table that says what it guards is not read.
     handlers = {block for block in blocks[1:] if block not in reached}
+    if frontend == "python":
+        # What a Python handler finds on the stack is in that table, so only
+        # the one every generator has, which the language adds itself, is dropped.
+        for block in handlers:
+            if tuple(op.text for op in block.ops if isinstance(op, StackInstruction)) != (
+                GENERATOR_GUARD
+            ):
+                raise Unvalued("it handles exceptions, and Python's handlers are not followed yet")
+            body_of(module).detach_block(block)
+            blocks.remove(block)
+        handlers = set()
     entry: dict[Block, list[str]] = {block: [] for block in (blocks[0], *handlers)}
     work, done = list(entry), set[Block]()
     while work:

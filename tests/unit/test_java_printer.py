@@ -128,7 +128,7 @@ def test_a_value_left_for_another_block_is_kept_in_a_named_place() -> None:
     first = Block([JvmInstruction("iconst_1", 0), JvmFlow("goto 3", 1, [last])])
     module = ModuleOp([func.FuncOp("f", ((), ()), Region([first, last]))])
     with pytest.raises(Unvalued, match="not followed yet"):
-        to_values(module, "python")
+        to_values(module, "hermes")
     to_values(module, "jvm")
     module.verify()
     assert [op.text for op in first.ops] == ["iconst_1", "keep 0", "goto 3"]

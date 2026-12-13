@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dis
 import importlib.util
+import inspect
 import struct
 import sys
 import types
@@ -272,6 +273,24 @@ def module(buf: BinaryBuffer) -> types.CodeType:
     return compile(buf.read(0, len(buf)), buf.path.name, "exec", dont_inherit=True, optimize=0)
 
 
+def heading(code: types.CodeType) -> str:
+    """How a function is declared: `async` if it is a coroutine, and its parameters."""
+    names = list(code.co_varnames)
+    plain = code.co_argcount + code.co_kwonlyargcount
+    given = names[: code.co_argcount]
+    if code.co_posonlyargcount:
+        given.insert(code.co_posonlyargcount, "/")
+    if code.co_flags & inspect.CO_VARARGS:
+        given.append("*" + names[plain])
+    elif code.co_kwonlyargcount:
+        given.append("*")
+    given += names[code.co_argcount : plain]
+    if code.co_flags & inspect.CO_VARKEYWORDS:
+        given.append("**" + names[plain + bool(code.co_flags & inspect.CO_VARARGS)])
+    coroutine = code.co_flags & (inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR)
+    return f"{'async ' if coroutine else ''}({', '.join(given)})"
+
+
 def units(buf: BinaryBuffer) -> Iterator[Unit]:
     """The module and every function, class body and lambda in it, outermost first."""
     problems = (ValueError, TypeError, SyntaxError, struct.error, RecursionError, MemoryError)
@@ -288,7 +307,9 @@ def units(buf: BinaryBuffer) -> Iterator[Unit]:
                 f"{code.co_qualname}: bytecode that does not decode: {problem}"
             ) from None
         kinds = tuple(what for flag, what in KINDS.items() if code.co_flags & flag)
-        yield Unit(code.co_qualname, code.co_qualname, code.co_code, instructions, kinds)
+        yield Unit(
+            code.co_qualname, code.co_qualname, code.co_code, instructions, kinds, heading(code)
+        )
         waiting += [const for const in code.co_consts if isinstance(const, types.CodeType)]
 
 

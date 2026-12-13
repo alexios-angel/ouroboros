@@ -47,7 +47,8 @@ under) are read too: `ouro decompile Shapes.class` prints each method as a
 listing by block, with what it does with threads, monitors, generators and
 coroutines noted above it. `ouro decompile Shapes.class --to java` prints the
 methods as Java statements (what the bytecode does, not a class that compiles;
-see `DEVIATIONS.md`). Python is not printed as source yet.
+see `DEVIATIONS.md`). `--to python` does the same for Python compiled by CPython
+3.14, and for Python source, which is read by compiling it and never run.
 
 JavaScript source is read, never run: `ouro decompile script.js` prints it
 with constants built from pieces folded (`"ev" + "al"` becomes `"eval"`), and

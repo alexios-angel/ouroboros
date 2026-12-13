@@ -17,6 +17,8 @@ from tests.support import CORPUS
 BINARIES = ["Shapes.class", "Choice.class", "shapes.jar", "shapes.pyc"]
 # The ones also printed as Java source.
 JAVA = ["Shapes.class", "Choice.class"]
+# The ones also printed as Python source.
+PYTHON = ["shapes.pyc"]
 
 
 def golden_listing(name: str) -> Path:
@@ -25,6 +27,10 @@ def golden_listing(name: str) -> Path:
 
 def golden_java(name: str) -> Path:
     return CORPUS / "golden" / "bytecode" / f"{name}.java"
+
+
+def golden_python(name: str) -> Path:
+    return CORPUS / "golden" / "bytecode" / f"{name}.py"
 
 
 def same_python(name: str) -> bool:
@@ -55,4 +61,16 @@ def test_java_matches_golden(name: str, tmp_path: Path) -> None:
     out = tmp_path / "out.java"
     arguments = [str(CORPUS / "bytecode" / name), "--project", str(tmp_path / "p.ouro")]
     assert ouro("decompile", *arguments, "--to", "java", "-o", str(out)) == 0
+    assert out.read_text() == golden.read_text()
+
+
+@pytest.mark.parametrize("name", PYTHON)
+def test_python_matches_golden(name: str, tmp_path: Path) -> None:
+    if not same_python(name):
+        pytest.skip("the fixture was compiled by another Python")
+    golden = golden_python(name)
+    assert golden.exists(), f"no golden for {name}; see tools/golden/dump_bytecode.py"
+    out = tmp_path / "out.py"
+    arguments = [str(CORPUS / "bytecode" / name), "--project", str(tmp_path / "p.ouro")]
+    assert ouro("decompile", *arguments, "--to", "python", "-o", str(out)) == 0
     assert out.read_text() == golden.read_text()

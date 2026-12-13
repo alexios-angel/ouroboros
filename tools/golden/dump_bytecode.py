@@ -18,8 +18,10 @@ sys.path.insert(0, str(ROOT))
 from tests.decompile.test_bytecode_golden import (  # noqa: E402
     BINARIES,
     JAVA,
+    PYTHON,
     golden_java,
     golden_listing,
+    golden_python,
 )
 from tests.support import CORPUS  # noqa: E402
 
@@ -31,6 +33,7 @@ def main() -> int:
     parser.parse_args()
     wanted = [(name, golden_listing(name), []) for name in BINARIES]
     wanted += [(name, golden_java(name), ["--to", "java"]) for name in JAVA]
+    wanted += [(name, golden_python(name), ["--to", "python"]) for name in PYTHON]
     for name, golden, how in wanted:
         if golden.exists():
             print(f"kept   {golden.relative_to(ROOT)}")

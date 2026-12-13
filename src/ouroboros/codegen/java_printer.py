@@ -11,11 +11,10 @@ locals, generics and the original layout are not in a class file's code.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, SSAValue
 
+from ouroboros.codegen.stack_printer import INDENT, Held, Values
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction, ValueType
 from ouroboros.loaders.javaclass import SYNCHRONIZED, switch_cases
@@ -32,7 +31,6 @@ from ouroboros.passes.stack_values import (
     to_values,
 )
 
-INDENT = "    "
 PRIMITIVES = {
     "I": "int",
     "J": "long",
@@ -97,27 +95,11 @@ def described(value: SSAValue) -> str:
     return kind.descriptor.data if isinstance(kind, ValueType) else OBJECT
 
 
-@dataclass(slots=True)
-class Held:
-    """A value not yet written anywhere: its text, and what could make that text stale."""
-
-    text: str
-    # Whether it can stand as an operand without parentheses.
-    atom: bool
-    # How many of its uses are still to come.
-    left: int
-    # The local it reads, when it is only that; None for anything computed.
-    local: int | None = None
-    # Whether it is the same wherever it is written: a constant, `this`, a named value.
-    fixed: bool = False
-    # The class of an object made by `new` whose constructor has not run yet; it has no text.
-    fresh: str = ""
-
-
-class Method:
+class Method(Values):
     """One method being printed."""
 
     def __init__(self, module: ModuleOp, context: FunctionContext) -> None:
+        super().__init__()
         program = context.analysis.program
         function = program.function_at(context.entry)
         assert function is not None and function.signature
@@ -167,11 +149,6 @@ class Method:
                 self.locals.setdefault(index, described(op.args[0]))
             else:
                 self.locals.setdefault(index, KINDS.get(name[0], OBJECT))
-        self.lines: list[str] = []
-        self.depth = 1
-        self.held: dict[SSAValue, Held] = {}
-        self.named = 0
-        self.notes: list[str] = []
 
     @staticmethod
     def local_of(op: StackInstruction) -> int | None:
@@ -188,60 +165,11 @@ class Method:
         receiver = index == 0 and not self.static and 0 not in self.stored
         return "this" if receiver else f"local_{index}"
 
-    def line(self, text: str) -> None:
-        self.lines.append(INDENT * self.depth + text)
-
-    # Values
-
-    def take(self, value: SSAValue, tight: bool = False) -> str:
-        """The text of `value` for the use being written now."""
-        held = self.held[value]
-        held.left -= 1
-        if held.left <= 0:
-            del self.held[value]
-        return f"({held.text})" if tight and not held.atom else held.text
-
-    def settle(self, writes: int | None = None, calls: bool = True) -> None:
-        """Before a statement: write out what it could change the meaning of.
-
-        Something computed is given a name before any statement that does not
-        use it up, so it is still worked out first; a plain read of a local
-        only before a statement that writes that local.
-        """
-        for value, held in list(self.held.items()):
-            if held.fixed or held.fresh:
-                continue
-            if (held.local is None and calls) or (held.local is not None and held.local == writes):
-                self.name_it(value, held)
-
-    def name_it(self, value: SSAValue, held: Held) -> None:
-        """Give a held value a name of its own, and work it out here."""
+    def declared(self, value: SSAValue, held: Held, name: str) -> str:
         kind = described(value)
-        if held.local is not None:
+        if isinstance(held.local, int):
             kind = self.locals.get(held.local, kind)
-        name = f"value_{self.named}"
-        self.named += 1
-        self.line(f"{java_type(kind)} {name} = {held.text};")
-        self.held[value] = Held(name, True, held.left, fixed=True)
-
-    def hold(
-        self,
-        op: StackInstruction,
-        text: str,
-        atom: bool = False,
-        local: int | None = None,
-        fixed: bool = False,
-        fresh: str = "",
-    ) -> None:
-        value = op.outs[0]
-        uses = sum(1 for _ in value.uses)
-        held = Held(text, atom, uses, local, fixed, fresh)
-        self.held[value] = held
-        # Something computed and used more than once is worked out once, here.
-        if uses != 1 and local is None and not fixed and not fresh:
-            self.settle()
-            if not self.held[value].fixed:
-                self.name_it(value, held)
+        return f"{java_type(kind)} {name} = {held.text};"
 
     # Instructions
 
@@ -253,57 +181,59 @@ class Method:
         index = self.local_of(op)
         rest = name[1:].split("_")[0]
         if name == CAUGHT:
-            self.hold(op, "caught", True, fixed=True)
+            self.hold(op.outs[0], "caught", True, fixed=True)
         elif name == KEPT:
-            self.hold(op, f"kept_{argument}", True, local=-1 - int(argument))
+            self.hold(op.outs[0], f"kept_{argument}", True, local=-1 - int(argument))
         elif index is not None:
             text = self.local(index)
-            self.hold(op, text, True, local=index, fixed=text == "this")
+            self.hold(op.outs[0], text, True, local=index, fixed=text == "this")
         elif name == "aconst_null":
-            self.hold(op, "null", True, fixed=True)
+            self.hold(op.outs[0], "null", True, fixed=True)
         elif "const_" in name or name in ("bipush", "sipush"):
             number = name.rpartition("_")[2].replace("m1", "-1") if "const_" in name else argument
             suffix = {"J": "L", "F": "f", "D": ".0"}.get(gives, "")
-            self.hold(op, number + suffix, not number.startswith("-"), fixed=True)
+            self.hold(op.outs[0], number + suffix, not number.startswith("-"), fixed=True)
         elif name.startswith("ldc"):
             suffix = {"J": "L", "F": "f"}.get(gives, "")
             text = argument + suffix if gives != OBJECT else f"{class_name(argument)}.class"
-            self.hold(op, text, not text.startswith("-"), fixed=True)
+            self.hold(op.outs[0], text, not text.startswith("-"), fixed=True)
         elif name == "new":
-            self.hold(op, "", True, fresh=class_name(argument))
+            self.hold(op.outs[0], "", True, fresh=class_name(argument))
         elif name == "getstatic":
             owner, field, _ = member(argument)
-            self.hold(op, f"{class_name(owner)}.{field}", True)
+            self.hold(op.outs[0], f"{class_name(owner)}.{field}", True)
         elif name == "getfield":
-            self.hold(op, f"{self.take(op.args[0], True)}.{member(argument)[1]}", True)
+            self.hold(op.outs[0], f"{self.take(op.args[0], True)}.{member(argument)[1]}", True)
         elif name.startswith("invoke"):
-            self.hold(op, self.call(op), True)
+            self.hold(op.outs[0], self.call(op), True)
         elif name in ("newarray", "anewarray"):
-            self.hold(op, f"new {class_name(argument)}[{self.take(op.args[0])}]", True)
+            self.hold(op.outs[0], f"new {class_name(argument)}[{self.take(op.args[0])}]", True)
         elif name == "multianewarray":
             sizes = "".join(f"[{self.take(arg)}]" for arg in op.args)
             element = java_type(argument.rpartition(" ")[0].lstrip("["))
-            self.hold(op, f"new {element}{sizes}", True)
+            self.hold(op.outs[0], f"new {element}{sizes}", True)
         elif name == "arraylength":
-            self.hold(op, f"{self.take(op.args[0], True)}.length", True)
+            self.hold(op.outs[0], f"{self.take(op.args[0], True)}.length", True)
         elif name == "checkcast":
-            self.hold(op, f"({java_type(gives)}) {self.take(op.args[0], True)}")
+            self.hold(op.outs[0], f"({java_type(gives)}) {self.take(op.args[0], True)}")
         elif name == "instanceof":
-            self.hold(op, f"{self.take(op.args[0], True)} instanceof {class_name(argument)}")
+            self.hold(
+                op.outs[0], f"{self.take(op.args[0], True)} instanceof {class_name(argument)}"
+            )
         elif name in COMPARES:
             left, right = self.take(op.args[0]), self.take(op.args[1])
             # ponytail: `fcmpl` and `fcmpg` differ from this only when a side is not a number.
-            self.hold(op, f"{COMPARES[name]}.compare({left}, {right})", True)
+            self.hold(op.outs[0], f"{COMPARES[name]}.compare({left}, {right})", True)
         elif len(name) == 3 and name[1] == "2":
-            self.hold(op, f"({java_type(CONVERTS[name[2]])}) {self.take(op.args[0], True)}")
+            self.hold(op.outs[0], f"({java_type(CONVERTS[name[2]])}) {self.take(op.args[0], True)}")
         elif rest == "aload":
             array, at = self.take(op.args[0], True), self.take(op.args[1])
-            self.hold(op, f"{array}[{at}]", True)
+            self.hold(op.outs[0], f"{array}[{at}]", True)
         elif rest == "neg":
-            self.hold(op, f"-{self.take(op.args[0], True)}")
+            self.hold(op.outs[0], f"-{self.take(op.args[0], True)}")
         elif rest in OPERATORS:
             left, right = self.take(op.args[0], True), self.take(op.args[1], True)
-            self.hold(op, f"{left} {OPERATORS[rest]} {right}")
+            self.hold(op.outs[0], f"{left} {OPERATORS[rest]} {right}")
         else:
             raise PluginError(f"`{op.text}` has no Java spelling here yet")
 

@@ -195,7 +195,9 @@ def function_texts(analysis: Analysis, emitter: str) -> dict[int, str]:
             continue
         text = program.output(function.entry, emitter)
         if function.entry in failures:
-            text = f"/* {function.name}: not decompiled: {failures[function.entry]} */\n"
+            said = f"{function.name}: not decompiled: {failures[function.entry]}"
+            # Python has no comment that opens and closes.
+            text = f"# {said}\n" if emitter == "python" else f"/* {said} */\n"
         if text is not None:
             texts[function.entry] = text.rstrip("\n") + "\n"
     return texts

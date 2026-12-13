@@ -35,7 +35,11 @@ LANGUAGES: dict[str, Language] = {
         Language("rust", ("2015", "2018", "2021", "2024"), "2024", "rust", ("rs",)),
         Language("java", ("8", "11", "17", "21"), "17", "java"),
         Language(
-            "python", ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"), "3.12", None, ("py",)
+            "python",
+            ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"),
+            "3.12",
+            "python",
+            ("py",),
         ),
         Language(
             "javascript",

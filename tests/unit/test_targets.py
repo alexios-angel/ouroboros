@@ -123,7 +123,7 @@ def test_a_pair_that_is_not_built_is_refused_by_name(
     assert main(["decompile", str(tmp_path / BASIC.name), "--to", "java"]) == 1
     assert "machine code cannot be printed as java yet" in capsys.readouterr().err
     assert main(["decompile", str(tmp_path / BASIC.name), "--to", "python"]) == 1
-    assert "printing python is planned and not built yet" in capsys.readouterr().err
+    assert "machine code cannot be printed as python yet" in capsys.readouterr().err
     assert main(["decompile", str(tmp_path / BASIC.name), "--emitter", "bytecode"]) == 1
     assert "machine code cannot be printed as bytecode" in capsys.readouterr().err
     assert main(["decompile", str(tmp_path / BASIC.name), "--to", "c:c77"]) == 1
@@ -133,8 +133,10 @@ def test_a_pair_that_is_not_built_is_refused_by_name(
 def test_ouro_languages_prints_the_table(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["languages"]) == 0
     printed = capsys.readouterr().out
-    assert "prints as: c, c++, mlir, rust" in printed and "prints as: bytecode, mlir" in printed
-    assert "[c11]" in printed and "[2024]" in printed and "planned, not built" in printed
+    assert "prints as: c, c++, mlir, rust" in printed
+    assert "prints as: bytecode, java, mlir" in printed
+    assert "prints as: bytecode, mlir, python" in printed
+    assert "[c11]" in printed and "[2024]" in printed
 
 
 def test_every_printable_language_has_its_emitter() -> None:

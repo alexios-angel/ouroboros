@@ -46,7 +46,7 @@ class StackInstruction(IRDLOperation):
 
     As lifted it says only which instruction it is. Once the operand stack
     has been followed (`passes/stack_values.py`), `args` are the values it
-    takes off the stack and `outs` the one it puts there, if any.
+    takes off the stack and `outs` the ones it puts there.
     """
 
     mnemonic = prop_def(StringAttr)
@@ -62,12 +62,13 @@ class StackInstruction(IRDLOperation):
         offset: int,
         successors: Sequence[Block] = (),
         args: Sequence[SSAValue] = (),
-        gives: str | None = None,
+        gives: str | Sequence[str] | None = None,
     ) -> None:
         mnemonic, _, argument = text.partition(" ")
+        kinds = [gives] if isinstance(gives, str) else list(gives or ())
         super().__init__(
             operands=[list(args)],
-            result_types=[[] if gives is None else [ValueType(StringAttr(gives))]],
+            result_types=[[ValueType(StringAttr(kind)) for kind in kinds]],
             properties={
                 "mnemonic": StringAttr(mnemonic),
                 "argument": StringAttr(argument),
@@ -115,7 +116,7 @@ class PythonFlow(StackFlow):
 
 
 Jvm = Dialect("jvm", [JvmInstruction, JvmFlow], [ValueType])
-Pybc = Dialect("pybc", [PythonInstruction, PythonFlow])
+Pybc = Dialect("pybc", [PythonInstruction, PythonFlow], [ValueType])
 
 # Per front end: the operation for an instruction and the one for the end of a block.
 OPERATIONS: dict[str, tuple[type[StackInstruction], type[StackFlow]]] = {
