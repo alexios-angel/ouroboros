@@ -79,3 +79,6 @@ $RECYCLE.BIN/
 
 # Agent-local settings
 .claude/settings.local.json
+
+# Worktrees of helper agents.
+/.claude/worktrees/
