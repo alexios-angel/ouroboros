@@ -19,6 +19,9 @@ from ouroboros.sleigh.types import (
     RawPcodeOp,
 )
 
+# The kind of finding a call makes when it goes where no part of the file is.
+OUTSIDE = "call outside the program"
+
 
 @dataclass(slots=True)
 class Flow:
@@ -158,6 +161,11 @@ class Disassembler:
                 analysis.schedule(self.name, target)
             for target in calls:
                 program.add_xref(address, target, "call")
+                if program.segment_at(target) is None:
+                    # A weak function nothing defined, or a trick: there is nothing to decode.
+                    detail = f"calls {target:#x}, where the file maps nothing"
+                    program.add_finding(address, OUTSIDE, detail)
+                    continue
                 if program.add_function(target):
                     analysis.schedule("function", target)
                 analysis.schedule(self.name, target)

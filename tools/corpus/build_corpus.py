@@ -243,6 +243,25 @@ def build_trampolines() -> None:
         print(f"  {binary.relative_to(ROOT)}")
 
 
+def build_i386() -> None:
+    """A freestanding 32-bit x86 program that imports from a library of its own.
+
+    It links with nothing else, so building it needs no 32-bit C library.
+    """
+    compiler, _ = TARGETS["elf-x86_64"]
+    out = ROOT / "tests" / "corpus" / "elf-i386"
+    out.mkdir(parents=True, exist_ok=True)
+    source = SRC / "i386"
+    flags = ["-m32", "-O1", "-nostdlib"]
+    with tempfile.TemporaryDirectory() as scratch:
+        library = Path(scratch) / "libhelp.so"
+        run(*compiler, *flags, "-shared", "-fPIC", "-o", str(library), str(source / "help.c"))
+        stubs = out / "stubs.O1"
+        linked = ["-no-pie", "-fno-pic", "-o", str(stubs), str(source / "stubs.c")]
+        run(*compiler, *flags, *linked, f"-L{scratch}", "-lhelp")
+    print(f"  {stubs.relative_to(ROOT)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     names = [
@@ -262,6 +281,7 @@ def main() -> int:
         "bytecode",
         "tramp",
         "dbg",
+        "i386",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
@@ -274,6 +294,9 @@ def main() -> int:
             continue
         if target == "tramp":
             build_trampolines()
+            continue
+        if target == "i386":
+            build_i386()
             continue
         if target == "obf-x86_64":
             build_obfuscated()

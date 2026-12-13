@@ -184,10 +184,13 @@ class ElfLoader:
             program.set_meta("entry", base + elf.entry)
             program.add_entry(base + elf.entry, "entry")
         # Each entry of a procedure linkage table is a stub of its own, and
-        # nothing in the file points at the older, lazy-binding kind.
+        # nothing in the file points at the older, lazy-binding kind. A 32-bit
+        # x86 file says an entry is 4 bytes long; no stub is under 8, and its
+        # stubs are 16 like the rest.
         for section in allocated:
             if section.name.startswith(".plt") and section.flags & SHF_EXEC and section.entsize:
-                for offset in range(0, section.size, section.entsize):
+                stride = section.entsize if section.entsize >= 8 else 16
+                for offset in range(0, section.size, stride):
                     program.add_entry(base + section.address + offset, "")
 
         # Compilers sign their work in a section the program never loads.

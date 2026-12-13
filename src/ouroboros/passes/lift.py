@@ -333,6 +333,8 @@ class _Lifter:
         for block in self.blocks.values():
             if block.last_op is None:
                 block.add_op(ReturnOp.build(operands=[[]]))
+        if (self.entry, 0) not in self.blocks:
+            raise LookupError(f"no code was found at the function's entry, {self.entry:#x}")
         first = Block([branch(self.blocks[(self.entry, 0)])])
         ordered = [self.blocks[label] for label in sorted(self.blocks)]
         function = program.function_at(self.entry)
