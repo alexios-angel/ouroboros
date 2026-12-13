@@ -225,3 +225,72 @@ def test_the_flat_api_calls_a_function_without_running_it(tmp_path: Path) -> Non
         assert api.callFunction(api.getFunction("copied"), 0x7F000001) == 0x80
         # Which path `stops` takes hangs on its argument.
         assert api.callFunction(api.getFunction("stops")) is None
+
+
+def _explore(analysis, entry, techniques=(), select=None, steps=10_000):
+    """Run the exploration manager over the function at `entry`, like call() does
+    but with the techniques and selection order a test wants."""
+    from ouroboros.symbolic.engine import Engine
+    from ouroboros.symbolic.explore import Manager, newest
+    from ouroboros.symbolic.summaries import Summaries
+
+    start = State(analysis)
+    start.pc = entry
+    engine = Engine()
+    engine.on_call = Summaries()
+    return Manager(engine, start, techniques, select or newest).run(steps)
+
+
+def _returned_paths(manager):
+    from ouroboros.symbolic.explore import RETURNED
+
+    return [tuple(state.history) for state in manager.stashes[RETURNED]]
+
+
+def test_following_a_recorded_trace_keeps_only_that_path(tmp_path: Path) -> None:
+    from ouroboros.symbolic.explore import follow_trace
+
+    with analysed(tmp_path, CORPUS / "sym-elf-x86_64/gate.O1") as analysis:
+        gate = analysis.program.function_named("gate").entry
+        paths = _returned_paths(_explore(analysis, gate))
+        assert len(paths) > 1, "the fixture must fork for this test to mean anything"
+        trace = paths[0]
+        stayed = _explore(analysis, gate, [follow_trace(trace)])
+        # Only the lineage that walks the whole trace reaches a return.
+        assert _returned_paths(stayed) == [trace]
+
+
+def test_a_slice_cuts_every_block_outside_it(tmp_path: Path) -> None:
+    from ouroboros.symbolic.explore import slice_only
+
+    with analysed(tmp_path, CORPUS / "sym-elf-x86_64/gate.O1") as analysis:
+        gate = analysis.program.function_named("gate").entry
+        allowed = set(_returned_paths(_explore(analysis, gate))[0])
+        manager = _explore(analysis, gate, [slice_only(allowed)])
+        for stash in manager.stashes.values():
+            for state in stash:
+                assert set(state.history) <= allowed
+        assert _returned_paths(manager), "the sliced path still reaches a return"
+
+
+def test_random_order_repeats_and_finds_the_same_paths(tmp_path: Path) -> None:
+    from ouroboros.symbolic.explore import random_order
+
+    with analysed(tmp_path, CORPUS / "sym-elf-x86_64/gate.O1") as analysis:
+        gate = analysis.program.function_named("gate").entry
+        depth = set(_returned_paths(_explore(analysis, gate)))
+        once = _returned_paths(_explore(analysis, gate, select=random_order(7)))
+        twice = _returned_paths(_explore(analysis, gate, select=random_order(7)))
+        assert once == twice, "a fixed seed repeats bit for bit"
+        assert set(once) == depth, "order does not change which paths are found"
+
+
+def test_unique_first_repeats_and_finds_the_same_paths(tmp_path: Path) -> None:
+    from ouroboros.symbolic.explore import unique_first
+
+    with analysed(tmp_path, CORPUS / "sym-elf-x86_64/gate.O1") as analysis:
+        gate = analysis.program.function_named("gate").entry
+        depth = set(_returned_paths(_explore(analysis, gate)))
+        once = _returned_paths(_explore(analysis, gate, select=unique_first()))
+        twice = _returned_paths(_explore(analysis, gate, select=unique_first()))
+        assert once == twice and set(once) == depth

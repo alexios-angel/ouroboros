@@ -8,7 +8,8 @@ so a run repeats exactly.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import random
+from collections.abc import Callable, Iterable, Sequence
 from typing import Final
 
 from ouroboros.symbolic.engine import Engine
@@ -25,6 +26,9 @@ RETURNED: Final = "returned"
 
 # Looks at a state about to be stepped; gives the stash it goes to instead, or None.
 Technique = Callable[[State], str | None]
+
+# Picks which of the waiting active states to step next; gives its index.
+Selector = Callable[[list[State]], int]
 
 
 def find(addresses: Iterable[int]) -> Technique:
@@ -46,10 +50,65 @@ def length_limit(blocks: int) -> Technique:
     return lambda state: CUT if len(state.history) >= blocks else None
 
 
+def slice_only(blocks: Iterable[int]) -> Technique:
+    """Cuts a state about to step a block outside `blocks`, so only a slice runs."""
+    inside = frozenset(blocks)
+    return lambda state: None if state.pc in inside else CUT
+
+
+def follow_trace(trace: Sequence[int]) -> Technique:
+    """Cuts a state whose next block leaves a recorded run of block addresses.
+
+    `state.history` is the blocks already stepped, so the block about to run is
+    trace position `len(state.history)`; a state that has run the whole trace is
+    left to end on its own.
+    """
+    path = tuple(trace)
+
+    def technique(state: State) -> str | None:
+        step = len(state.history)
+        return CUT if step < len(path) and state.pc != path[step] else None
+
+    return technique
+
+
+# The default order: depth first, newest active state first (as run always did).
+def newest(active: list[State]) -> int:
+    return len(active) - 1
+
+
+def random_order(seed: int) -> Selector:
+    """Picks a waiting state at random, repeatably from `seed`."""
+    rng = random.Random(seed)
+    return lambda active: rng.randrange(len(active))
+
+
+def unique_first() -> Selector:
+    """Prefers the newest waiting state whose block has not been stepped before."""
+    seen: set[int] = set()
+
+    def select(active: list[State]) -> int:
+        index = next(
+            (i for i in range(len(active) - 1, -1, -1) if active[i].pc not in seen),
+            len(active) - 1,
+        )
+        seen.add(active[index].pc)
+        return index
+
+    return select
+
+
 class Manager:
-    def __init__(self, engine: Engine, start: State, techniques: Iterable[Technique] = ()) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        start: State,
+        techniques: Iterable[Technique] = (),
+        select: Selector = newest,
+    ) -> None:
         self.engine = engine
         self.techniques = list(techniques)
+        self.select = select
         self.stashes: dict[str, list[State]] = {
             name: []
             for name in (ACTIVE, FOUND, AVOIDED, ENDED, UNSAT, UNCONSTRAINED, CUT, RETURNED)
@@ -64,7 +123,7 @@ class Manager:
         for _ in range(steps):
             if not active or (until_found and len(self.stashes[FOUND]) >= until_found):
                 break
-            state = active.pop()
+            state = active.pop(self.select(active))
             moved = next((to for t in self.techniques if (to := t(state)) is not None), None)
             if moved is not None:
                 self.stashes[moved].append(state)
