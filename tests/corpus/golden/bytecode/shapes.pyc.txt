@@ -1,0 +1,280 @@
+<module>:  ; python: an operand stack and named locals, one set a call
+  ; uses threads (they share every object; one runs Python code at a time)
+  L0:
+       0  RESUME 0
+       2  LOAD_CONST "A small program that exercises branches, a loop, a class, a nested\nfunction, calls, a string constant, and Python's own ways of running things\nside by side: a thread, a generator and a coroutine."
+       4  STORE_NAME __doc__
+       6  LOAD_SMALL_INT 0
+       8  LOAD_CONST None
+      10  IMPORT_NAME threading
+      12  STORE_NAME threading
+      14  LOAD_CONST <code gcd>
+      16  MAKE_FUNCTION
+      18  STORE_NAME gcd
+      20  LOAD_CONST <code classify>
+      22  MAKE_FUNCTION
+      24  STORE_NAME classify
+      26  LOAD_BUILD_CLASS
+      28  PUSH_NULL
+      30  LOAD_CONST <code Square>
+      32  MAKE_FUNCTION
+      34  LOAD_CONST 'Square'
+      36  CALL 2
+      44  STORE_NAME Square
+      46  LOAD_CONST <code total>
+      48  MAKE_FUNCTION
+      50  STORE_NAME total
+      52  LOAD_CONST <code evens>
+      54  MAKE_FUNCTION
+      56  STORE_NAME evens
+      58  LOAD_CONST <code later>
+      60  MAKE_FUNCTION
+      62  STORE_NAME later
+      64  LOAD_NAME __name__
+      66  LOAD_CONST '__main__'
+      68  COMPARE_OP bool(==)
+      72  POP_JUMP_IF_FALSE 330  ; -> L2, L1
+  L1:
+      76  NOT_TAKEN
+      78  LOAD_NAME threading
+      80  LOAD_ATTR Thread
+     100  PUSH_NULL
+     102  LOAD_NAME print
+     104  LOAD_NAME list
+     106  PUSH_NULL
+     108  LOAD_NAME evens
+     110  PUSH_NULL
+     112  LOAD_SMALL_INT 6
+     114  CALL 1
+     122  CALL 1
+     130  BUILD_TUPLE 1
+     132  LOAD_CONST ('target', 'args')
+     134  CALL_KW 2
+     142  STORE_NAME worker
+     144  LOAD_NAME worker
+     146  LOAD_ATTR start + NULL|self
+     166  CALL 0
+     174  POP_TOP
+     176  LOAD_NAME worker
+     178  LOAD_ATTR join + NULL|self
+     198  CALL 0
+     206  POP_TOP
+     208  LOAD_NAME Square
+     210  PUSH_NULL
+     212  LOAD_NAME gcd
+     214  PUSH_NULL
+     216  LOAD_SMALL_INT 12
+     218  LOAD_SMALL_INT 18
+     220  CALL 2
+     228  CALL 1
+     236  STORE_NAME square
+     238  LOAD_NAME print
+     240  PUSH_NULL
+     242  LOAD_NAME classify
+     244  PUSH_NULL
+     246  LOAD_NAME square
+     248  LOAD_ATTR area + NULL|self
+     268  CALL 0
+     276  LOAD_SMALL_INT 5
+     278  BINARY_OP %
+     290  CALL 1
+     298  LOAD_NAME total
+     300  PUSH_NULL
+     302  BUILD_LIST 0
+     304  LOAD_CONST (1, 2, 3)
+     306  LIST_EXTEND 1
+     308  CALL 1
+     316  CALL 2
+     324  POP_TOP
+     326  LOAD_CONST None
+     328  RETURN_VALUE
+  L2:
+     330  LOAD_CONST None
+     332  RETURN_VALUE
+
+gcd:  ; python: an operand stack and named locals, one set a call
+  L0:
+       0  RESUME 0
+          ; falls into L1
+  L1:
+       2  LOAD_FAST_BORROW b
+       4  TO_BOOL
+      12  POP_JUMP_IF_FALSE 40  ; -> L3, L2
+  L2:
+      16  NOT_TAKEN
+      18  LOAD_FAST_LOAD_FAST b, a
+      20  LOAD_FAST_BORROW b
+      22  BINARY_OP %
+      34  STORE_FAST_STORE_FAST b, a
+      36  JUMP_BACKWARD 2  ; -> L1
+  L3:
+      40  LOAD_FAST_BORROW a
+      42  RETURN_VALUE
+
+classify:  ; python: an operand stack and named locals, one set a call
+  L0:
+       0  RESUME 0
+       2  LOAD_FAST_BORROW n
+       4  LOAD_SMALL_INT 0
+       6  COMPARE_OP bool(==)
+      10  POP_JUMP_IF_FALSE 20  ; -> L2, L1
+  L1:
+      14  NOT_TAKEN
+      16  LOAD_CONST 'zero'
+      18  RETURN_VALUE
+  L2:
+      20  LOAD_FAST_BORROW n
+      22  LOAD_SMALL_INT 1
+      24  COMPARE_OP bool(==)
+      28  POP_JUMP_IF_FALSE 38  ; -> L4, L3
+  L3:
+      32  NOT_TAKEN
+      34  LOAD_CONST 'one'
+      36  RETURN_VALUE
+  L4:
+      38  LOAD_CONST 'many'
+      40  RETURN_VALUE
+
+Square:  ; python: an operand stack and named locals, one set a call
+  L0:
+       0  MAKE_CELL __classdict__
+       2  RESUME 0
+       4  LOAD_NAME __name__
+       6  STORE_NAME __module__
+       8  LOAD_CONST 'Square'
+      10  STORE_NAME __qualname__
+      12  LOAD_SMALL_INT 22
+      14  STORE_NAME __firstlineno__
+      16  LOAD_LOCALS
+      18  STORE_DEREF __classdict__
+      20  LOAD_CONST <code Square.__init__>
+      22  MAKE_FUNCTION
+      24  STORE_NAME __init__
+      26  LOAD_CONST <code Square.area>
+      28  MAKE_FUNCTION
+      30  STORE_NAME area
+      32  LOAD_CONST ('side',)
+      34  STORE_NAME __static_attributes__
+      36  LOAD_FAST_BORROW __classdict__
+      38  STORE_NAME __classdictcell__
+      40  LOAD_CONST None
+      42  RETURN_VALUE
+
+total:  ; python: an operand stack and named locals, one set a call
+  L0:
+       0  MAKE_CELL double
+       2  RESUME 0
+       4  LOAD_CONST <code total.<locals>.double>
+       6  MAKE_FUNCTION
+       8  STORE_DEREF double
+      10  LOAD_GLOBAL sum + NULL
+      20  LOAD_FAST_BORROW double
+      22  BUILD_TUPLE 1
+      24  LOAD_CONST <code total.<locals>.<genexpr>>
+      26  MAKE_FUNCTION
+      28  SET_FUNCTION_ATTRIBUTE closure
+      30  LOAD_FAST_BORROW values
+      32  GET_ITER
+      34  CALL 0
+      42  CALL 1
+      50  RETURN_VALUE
+
+evens:  ; python: an operand stack and named locals, one set a call
+  ; generator: stops at each yield and goes on when asked
+  L0:
+       0  RETURN_GENERATOR
+       2  POP_TOP
+       4  RESUME 0
+       6  LOAD_GLOBAL range + NULL
+      16  LOAD_SMALL_INT 0
+      18  LOAD_FAST_BORROW limit
+      20  LOAD_SMALL_INT 2
+      22  CALL 3
+      30  GET_YIELD_FROM_ITER
+      32  LOAD_CONST None
+          ; falls into L1
+  L1:
+      34  SEND 44  ; -> L3, L2
+  L2:
+      38  YIELD_VALUE 1
+      40  RESUME 2
+      42  JUMP_BACKWARD_NO_INTERRUPT 34  ; -> L1
+  L3:
+      44  END_SEND
+      46  POP_TOP
+      48  LOAD_CONST None
+      50  RETURN_VALUE
+  L4:
+      52  CLEANUP_THROW
+      54  JUMP_BACKWARD_NO_INTERRUPT 44  ; -> L3
+  L5:
+      56  CALL_INTRINSIC_1 INTRINSIC_STOPITERATION_ERROR
+      58  RERAISE 1
+
+later:  ; python: an operand stack and named locals, one set a call
+  ; coroutine: gives control back at each await
+  L0:
+       0  RETURN_GENERATOR
+       2  POP_TOP
+       4  RESUME 0
+       6  LOAD_FAST_BORROW value
+       8  RETURN_VALUE
+  L1:
+      10  CALL_INTRINSIC_1 INTRINSIC_STOPITERATION_ERROR
+      12  RERAISE 1
+
+Square.__init__:  ; python: an operand stack and named locals, one set a call
+  L0:
+       0  RESUME 0
+       2  LOAD_FAST_BORROW_LOAD_FAST_BORROW side, self
+       4  STORE_ATTR side
+      14  LOAD_CONST None
+      16  RETURN_VALUE
+
+Square.area:  ; python: an operand stack and named locals, one set a call
+  L0:
+       0  RESUME 0
+       2  LOAD_FAST_BORROW self
+       4  LOAD_ATTR side
+      24  LOAD_FAST_BORROW self
+      26  LOAD_ATTR side
+      46  BINARY_OP *
+      58  RETURN_VALUE
+
+total.<locals>.double:  ; python: an operand stack and named locals, one set a call
+  L0:
+       0  RESUME 0
+       2  LOAD_FAST_BORROW value
+       4  LOAD_SMALL_INT 2
+       6  BINARY_OP *
+      18  RETURN_VALUE
+
+total.<locals>.<genexpr>:  ; python: an operand stack and named locals, one set a call
+  ; generator: stops at each yield and goes on when asked
+  L0:
+       0  COPY_FREE_VARS 1
+       2  RETURN_GENERATOR
+       4  POP_TOP
+       6  RESUME 0
+       8  LOAD_FAST .0
+          ; falls into L1
+  L1:
+      10  FOR_ITER 40  ; -> L3, L2
+  L2:
+      14  STORE_FAST value
+      16  LOAD_DEREF double
+      18  PUSH_NULL
+      20  LOAD_FAST_BORROW value
+      22  CALL 1
+      30  YIELD_VALUE 0
+      32  RESUME 5
+      34  POP_TOP
+      36  JUMP_BACKWARD 10  ; -> L1
+  L3:
+      40  END_FOR
+      42  POP_ITER
+      44  LOAD_CONST None
+      46  RETURN_VALUE
+  L4:
+      48  CALL_INTRINSIC_1 INTRINSIC_STOPITERATION_ERROR
+      50  RERAISE 1

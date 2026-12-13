@@ -12,6 +12,7 @@ libraries for those systems.
 from __future__ import annotations
 
 import argparse
+import py_compile
 import random
 import subprocess
 import tempfile
@@ -160,6 +161,30 @@ def build_languages() -> None:
         print(f"  {(out / name).relative_to(ROOT)}")
 
 
+def build_bytecode() -> None:
+    """The same small program as Java and as Python bytecode.
+
+    A compiled Python file is tied to the interpreter that wrote it, so this
+    one is written by the Python that runs this script, with no time or path
+    of this machine in it.
+    """
+    out = ROOT / "tests" / "corpus" / "bytecode"
+    out.mkdir(parents=True, exist_ok=True)
+    source = SRC / "bytecode"
+    run("javac", "-g:none", "-d", str(out), str(source / "Shapes.java"))
+    run("jar", "--create", "--file", str(out / "shapes.jar"), "--date", "2026-01-01T00:00:00Z",
+        "-C", str(out), "Shapes.class")  # fmt: skip
+    py_compile.compile(
+        str(source / "shapes.py"),
+        cfile=str(out / "shapes.pyc"),
+        dfile="shapes.py",
+        doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+    )
+    for name in ("Shapes.class", "shapes.jar", "shapes.pyc"):
+        print(f"  {(out / name).relative_to(ROOT)}")
+
+
 def build_group(group: str, *flags: str) -> None:
     """A folder of fixtures of one kind, built at -O1 for both processors.
 
@@ -193,12 +218,16 @@ def main() -> int:
         "libs",
         "lang",
         "packing",
+        "bytecode",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
         if target == "raw-x86_64":
             build_raw()
+            continue
+        if target == "bytecode":
+            build_bytecode()
             continue
         if target == "obf-x86_64":
             build_obfuscated()

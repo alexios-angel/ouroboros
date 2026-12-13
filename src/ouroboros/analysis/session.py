@@ -16,23 +16,31 @@ class Analysis:
     """One program open for analysis."""
 
     __slots__ = (
-        "abi", "contexts", "conventions", "decoder", "language", "pointer_size", "program",
+        "abi", "contexts", "conventions", "decoder", "frontend", "language", "pointer_size",
+        "program",
     )  # fmt: skip
 
     def __init__(self, program: ProgramDB) -> None:
         self.program = program
+        # Which kind of code this is. Only machine code has a processor
+        # language, a decoder and a calling convention; a bytecode program
+        # has none of them, and nothing that runs for it may ask.
+        self.frontend = str(program.meta("frontend", "machine"))
+        self.pointer_size = int(program.meta("pointer_size"))
+        if self.frontend != "machine":
+            return
         self.language = Language(program.meta("language"))
         self.decoder = Decoder(self.language)
         # ponytail: context commits are kept in memory only. A processor that
         # switches modes mid-program (ARM and Thumb) needs them stored in the
         # project so that a resumed run decodes the same way.
         self.contexts = ContextDatabase(self.language.default_context())
-        self.pointer_size = int(program.meta("pointer_size"))
         self.abi = profile_for(program.meta("language"), program.meta("os", "none"))
         self.conventions = conventions(self.language, program.meta("compiler", "default"))
 
     def close(self) -> None:
-        self.language.close()
+        if self.frontend == "machine":
+            self.language.close()
 
     def schedule(self, analyzer: str, address: int, priority: int | None = None) -> None:
         """Queue `address` for `analyzer`. An item already queued stays where it is."""

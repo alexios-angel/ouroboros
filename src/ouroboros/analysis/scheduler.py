@@ -24,6 +24,9 @@ class Scheduler:
         program = self.analysis.program
         for analyzer in sorted(registry.all("analyzers"), key=lambda a: (a.priority, a.name)):
             key = f"seeded.{analyzer.name}"
+            # An analyzer is for machine code unless it says which front ends it serves.
+            if self.analysis.frontend not in getattr(analyzer, "frontends", ("machine",)):
+                continue
             if not program.meta(key):
                 analyzer.seed(self.analysis)
                 program.set_meta(key, 1)

@@ -6,6 +6,7 @@ makes one instance and checks it against the Protocol of its kind.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -47,6 +48,35 @@ class PcodeInjector(Protocol):
     name: str
 
     def inject(self, context: object) -> Iterator[object]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class MachineModel:
+    """What the machine a front end reads code for is like, in plain words.
+
+    Machine code, the Java machine and the Python interpreter disagree on
+    all three, so nothing above a front end may assume one of them.
+    """
+
+    # Where values live while code runs: registers, or an operand stack.
+    values: str
+    # What memory is: bytes at addresses, or objects reached by reference.
+    memory: str
+    # How code runs side by side, and what keeps it apart.
+    concurrency: str
+
+
+@runtime_checkable
+class Frontend(Protocol):
+    """Turns one function of a program into IR, for one kind of code."""
+
+    name: str
+    model: MachineModel
+    # The passes and the emitter used when the user names none.
+    passes: tuple[str, ...]
+    emitter: str
+
+    def lift(self, analysis: Analysis, entry: int) -> object: ...
 
 
 @runtime_checkable

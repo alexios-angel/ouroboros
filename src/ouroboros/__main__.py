@@ -82,7 +82,13 @@ def pipeline_of(
         pipeline = PassPipeline.from_file(settings)
     else:
         stored = program.meta("pipeline")
-        pipeline = PassPipeline(**json.loads(stored)) if stored else PassPipeline()
+        # A program that has never been decompiled gets what its front end prefers.
+        frontend = registry.get("frontends", analysis.frontend)
+        pipeline = (
+            PassPipeline(**json.loads(stored))
+            if stored
+            else PassPipeline(passes=frontend.passes, emitter=frontend.emitter)
+        )
         pipeline.passes = tuple(pipeline.passes)
     if emitter is not None:
         registry.get("emitters", emitter)

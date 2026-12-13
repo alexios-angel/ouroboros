@@ -34,7 +34,6 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.lift import lift_function
 
 DEFAULT_PASSES = (
     "heritage",
@@ -89,7 +88,7 @@ class PassPipeline:
 
     def compute(self, analysis: Analysis, entry: int) -> Made:
         """Decompile the function at `entry`. Reads the project file and writes nothing."""
-        module = lift_function(analysis, entry)
+        module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         context = FunctionContext(analysis, entry, self.options)
         for name in self.passes:
             registry.get("passes", name).apply(module, context)

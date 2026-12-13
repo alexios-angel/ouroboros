@@ -16,6 +16,7 @@ from ouroboros.core.interfaces import (
     BinaryLoader,
     CodeEmitter,
     DecompilerPass,
+    Frontend,
     PcodeInjector,
     Solver,
     Suggester,
@@ -33,6 +34,7 @@ KINDS: dict[str, type] = {
     "emitters": CodeEmitter,
     "suggesters": Suggester,
     "solvers": Solver,
+    "frontends": Frontend,
 }
 
 # Modules of this package that register plugins when imported. They are named
@@ -45,6 +47,8 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.loaders.macho",
     "ouroboros.loaders.hexfile",
     "ouroboros.loaders.raw",
+    "ouroboros.loaders.javaclass",
+    "ouroboros.loaders.pyc",
     "ouroboros.analysis.disassembler",
     "ouroboros.analysis.jumptables",
     "ouroboros.analysis.environment",
@@ -72,6 +76,8 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.codegen.c_printer",
     "ouroboros.codegen.mlir_printer",
     "ouroboros.codegen.rust_printer",
+    "ouroboros.codegen.bytecode_printer",
+    "ouroboros.passes.frontends",
     "ouroboros.codegen.suggesters",
 ]
 
@@ -146,3 +152,4 @@ register_pass = _decorator("passes")
 register_emitter = _decorator("emitters")
 register_suggester = _decorator("suggesters")
 register_solver = _decorator("solvers")
+register_frontend = _decorator("frontends")

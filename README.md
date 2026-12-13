@@ -39,6 +39,11 @@ Work is kept in `program.ouro` beside the binary, so nothing is done twice.
 `ouro decompile program --emitter rust` prints Rust instead of C (raw
 pointers and `unsafe`; what the machine code does, not the original source).
 
+Java (`.class`, `.jar`) and Python (`.pyc`, written by the Python `ouro` runs
+under) are read too: `ouro decompile Shapes.class` prints each method as a
+listing by block, with what it does with threads, monitors, generators and
+coroutines noted above it. Source-level Java and Python are not printed yet.
+
 C++, Rust and Microsoft C++ names are read: a function is printed as
 `Square_area` with `/* Square::area() const */` above it, and `ouro report`
 says which languages the program was written in.
