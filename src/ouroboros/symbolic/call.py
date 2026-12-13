@@ -11,6 +11,7 @@ from ouroboros.solver.solve import SAT, Answer, check
 from ouroboros.symbolic.engine import Engine
 from ouroboros.symbolic.explore import RETURNED, Manager, loop_bound
 from ouroboros.symbolic.state import State
+from ouroboros.symbolic.summaries import Summaries
 
 if TYPE_CHECKING:
     from ouroboros.analysis.session import Analysis
@@ -29,7 +30,9 @@ def call(
     start.pc = entry
     for name, value in zip(convention.integer_arguments, arguments, strict=False):
         start.set_register(name, value)
-    manager = Manager(Engine(), start, [loop_bound(loops)]).run()
+    engine = Engine()
+    engine.on_call = Summaries()
+    manager = Manager(engine, start, [loop_bound(loops)]).run()
     result = convention.integer_result
     assert result is not None, "the calling convention names no result register"
     return [(state, state.get_register(result)) for state in manager.stashes[RETURNED]]

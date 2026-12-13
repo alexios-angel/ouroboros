@@ -94,7 +94,8 @@ def build_group(group: str, *flags: str) -> None:
     """A folder of fixtures of one kind, built at -O1 for both processors.
 
     `mt` holds the concurrency fixtures (threads, a lock, atomics, thread-local
-    storage, fork); `sym` holds the ones whose paths need particular inputs.
+    storage, fork); `sym` holds the ones whose paths need particular inputs; `lib`
+    holds calls of library functions the symbolic engine has to know.
     """
     for target in ("elf-x86_64", "elf-aarch64"):
         compiler, _ = TARGETS[target]
@@ -108,7 +109,7 @@ def build_group(group: str, *flags: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt", "sym"]
+    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os", "mt", "sym", "lib"]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
@@ -126,6 +127,10 @@ def main() -> int:
             continue
         if target == "sym":
             build_group("sym")
+            continue
+        if target == "lib":
+            # Without -fno-builtin the compiler does these calls itself.
+            build_group("lib", "-fno-builtin")
             continue
         compiler, variants = TARGETS[target]
         out = ROOT / "tests" / "corpus" / target

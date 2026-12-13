@@ -29,6 +29,7 @@ from ouroboros.sleigh.types import (
     RawPcodeOp,
     Varnode,
 )
+from ouroboros.symbolic.summaries import SUMMARIES
 
 if TYPE_CHECKING:
     from ouroboros.analysis.session import Analysis
@@ -397,13 +398,22 @@ class ValueSets:
             if first and second:
                 state.tests[out] = ("and" if name == "BOOL_AND" else "or", first, second)
 
+    def _leaves_memory(self, callee: Varnode | None) -> bool:
+        """Whether the call is of a library function known not to write memory."""
+        if callee is None or callee.space != self.ram:
+            return False
+        function = self.analysis.program.function_at(callee.offset)
+        known = SUMMARIES.get(function.thunk or "") if function is not None else None
+        return known is not None and not known.writes_memory
+
     def step(self, state: State, op: RawPcodeOp) -> None:
         code, out, inputs = op.opcode, op.output, op.inputs
         if code in (CALL, CALLIND):
             for key in self.killed:
                 self._set(state, key, None)
-            for key in [k for k in state.values if k[0] == self.ram]:
-                del state.values[key]
+            if not self._leaves_memory(inputs[0] if code == CALL else None):
+                for key in [k for k in state.values if k[0] == self.ram]:
+                    del state.values[key]
             if self.extra_pop:
                 now = state.values.get(self.sp)
                 moved = None

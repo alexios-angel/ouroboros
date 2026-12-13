@@ -84,6 +84,10 @@ def values_of(target: Expr, path: list[Expr], limit: int = TARGETS) -> tuple[lis
     return found, False
 
 
+class PathEnds(Exception):
+    """Raised by a call hook: the function called never comes back."""
+
+
 class Engine:
     """Steps states. `on_call` may deal with a call; it gets the state and the callee."""
 
@@ -173,9 +177,15 @@ class Engine:
                         if direct
                         else state.value(op.inputs[0])
                     )
-                    if code in (CALL, CALLIND) and self.on_call and self.on_call(state, where):
-                        at += 1
-                        continue
+                    if code in (CALL, CALLIND) and self.on_call:
+                        try:
+                            dealt = self.on_call(state, where)
+                        except PathEnds:
+                            found.ended.append((state, "exit"))
+                            return found
+                        if dealt:
+                            at += 1
+                            continue
                     if where.is_const:
                         state.pc = where.const
                         found.sat.append(state)

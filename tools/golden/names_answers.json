@@ -341,6 +341,28 @@
         },
         "comment": "Prints a different thing for each value of the low three bits of x."
       }
+    },
+    "calls": {
+      "length": {
+        "names": {},
+        "comment": "Gives the length of the word hello."
+      },
+      "copied": {
+        "names": {
+          "param_1": "x"
+        },
+        "comment": "Adds the lowest and the highest byte of x."
+      },
+      "fresh": {
+        "names": {},
+        "comment": "Stores 1 and 2 in two new blocks and adds them."
+      },
+      "stops": {
+        "names": {
+          "param_1": "x"
+        },
+        "comment": "Gives x back, and ends the program when x is 7."
+      }
     }
   },
   "binaries": {

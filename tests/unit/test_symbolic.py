@@ -136,3 +136,51 @@ def test_a_fork_costs_only_what_it_writes(tmp_path: Path) -> None:
         second.write_memory(slot, E.const(0x1122, 16))
         assert second.read_memory(slot, 2).const == 0x1122
         assert not first._memory, "the parent is untouched"
+
+
+LIBRARY = ["lib-elf-x86_64", "lib-elf-aarch64"]
+
+
+def _results(tmp_path: Path, folder: str, name: str) -> list[tuple[State, E.Expr]]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    with analysed(tmp_path, CORPUS / folder / "calls.O1") as analysis:
+        return call(analysis, analysis.program.symbol_named(name).address)
+
+
+@pytest.mark.parametrize("folder", LIBRARY)
+def test_library_summaries_give_the_values_the_functions_would(tmp_path: Path, folder: str) -> None:
+    for name, wanted in (("length", 5), ("fresh", 3)):
+        [(_, result)] = _results(tmp_path / name, folder, name)
+        assert E.extract(result, 0, 32).const == wanted, name
+
+
+@pytest.mark.parametrize("folder", LIBRARY)
+def test_bytes_copied_by_a_summary_can_be_solved_for(tmp_path: Path, folder: str) -> None:
+    [(state, result)] = _results(tmp_path, folder, "copied")
+    low = E.extract(result, 0, 32)
+    # The first and the fourth byte of the argument, added; the eighth stays zero.
+    assert check([*state.path, E.eq(low, E.const(0x1FE, 32))]).status == SAT
+    assert check([*state.path, E.eq(low, E.const(0x1FF, 32))]).status == UNSAT
+
+
+@pytest.mark.parametrize("folder", LIBRARY)
+def test_a_path_into_exit_does_not_return(tmp_path: Path, folder: str) -> None:
+    returned = _results(tmp_path, folder, "stops")
+    assert returned
+    for state, result in returned:
+        seven = E.eq(E.extract(result, 0, 32), E.const(7, 32))
+        assert check([*state.path, seven]).status == UNSAT
+
+
+def test_comparing_memory_is_zero_only_for_equal_bytes(tmp_path: Path) -> None:
+    from ouroboros.symbolic.summaries import SUMMARIES
+
+    with analysed(tmp_path, CORPUS / "lib-elf-x86_64" / "calls.O1") as analysis:
+        state = State(analysis)
+        a, b = E.var("a", 64), E.var("b", 64)
+        state.write_memory(a, E.var("x", 16))
+        state.write_memory(b, E.const(0x1234, 16))
+        result = SUMMARIES["memcmp"].model(state, [a, b, E.const(2, 64)])
+        assert result is not None
+        same = check([E.eq(result, E.const(0, 32))])
+        assert same.status == SAT and same.model["x"] == 0x1234
