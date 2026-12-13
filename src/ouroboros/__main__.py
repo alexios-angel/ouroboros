@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ouroboros import __version__
 from ouroboros.abi import mangled
-from ouroboros.analysis import similarity
+from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api import workspace
@@ -252,6 +252,8 @@ def listing(
 def _analyze(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
+        if args.superset:
+            superset.run(analysis, args.stack_depths, say)
     return 0
 
 
@@ -592,6 +594,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     analyze = command("analyze", _analyze, "load a binary and run the analyzers over it")
     analyze.add_argument("--loader", help="the loader to use instead of the one that fits best")
+    analyze.add_argument(
+        "--superset",
+        action="store_true",
+        help="also decode at every byte offset of the code and judge the function starts by it; "
+        "slow, and stored so that it is done once",
+    )
+    analyze.add_argument(
+        "--stack-depths",
+        type=int,
+        default=superset.K,
+        help="how many stack depths an offset keeps before the rest count as many",
+    )
     made = command("decompile", _decompile, "decompile what is new or changed, and print the C")
     made.add_argument("--function", help="print only this function, by name or 0x address")
     made.add_argument("--passes", type=Path, help="a TOML file naming the passes and options")

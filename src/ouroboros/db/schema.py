@@ -115,6 +115,14 @@ MIGRATIONS: list[str] = [
     CREATE TABLE sketches (
         function INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL);
     """,
+    # 8: what decoding at every byte offset of a window of code gave.
+    """
+    -- `record` is the packed arrays of `analysis/superset.py`, an entry an offset.
+    -- `hash` is of the window's bytes and the settings, so a changed window is decoded again.
+    CREATE TABLE superset (
+        start INTEGER PRIMARY KEY, size INTEGER NOT NULL, hash TEXT NOT NULL,
+        record BLOB NOT NULL);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)
