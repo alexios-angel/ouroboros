@@ -30,6 +30,10 @@ PLACES_BUDGET = 200_000
 # A memory cell: the base it is measured from (None for a plain address) and the byte offset.
 Cell = tuple[Expr | None, int]
 
+# One byte a state holds: whether it is memory, then the base number (None for
+# a plain address) or the register space, then the offset.
+Place = tuple[bool, int | None, int]
+
 
 def split(address: Expr) -> Cell:
     """An address as a base and an offset from it."""
@@ -176,6 +180,32 @@ class State:
         key = None if base is None else base.number
         for index, byte in enumerate(self._bytes(value, self.analysis.language.bigendian)):
             self._memory[(key, offset + index)] = byte
+
+    def held(self) -> dict[Place, Expr]:
+        """Every byte this state holds, with what the states it was made from hold."""
+        chain: list[State] = []
+        state: State | None = self
+        while state is not None:
+            chain.append(state)
+            state = state.parent
+        found: dict[Place, Expr] = {}
+        for state in reversed(chain):
+            found.update(
+                ((False, space, offset), byte) for (space, offset), byte in state._cells.items()
+            )
+            found.update(
+                ((True, base, offset), byte) for (base, offset), byte in state._memory.items()
+            )
+        return found
+
+    def put(self, place: Place, byte: Expr) -> None:
+        """Set one byte, named as `held` names it."""
+        memory, where, offset = place
+        if memory:
+            self._memory[(where, offset)] = byte
+        else:
+            assert where is not None
+            self._cells[(where, offset)] = byte
 
     # Registers and temporaries
 

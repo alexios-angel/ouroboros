@@ -23,6 +23,7 @@ from ouroboros.solver.solve import SAT, UNSAT, check
 from ouroboros.symbolic.call import call, inputs_for
 from ouroboros.symbolic.engine import execute
 from ouroboros.symbolic.state import State
+from ouroboros.symbolic.vpc import find_vpc, recover
 
 FLOW = {BRANCH, CBRANCH, BRANCHIND, CALL, CALLIND, RETURN}
 FOLDERS = ("sym-elf-x86_64", "sym-elf-aarch64")
@@ -294,3 +295,70 @@ def test_unique_first_repeats_and_finds_the_same_paths(tmp_path: Path) -> None:
         once = _returned_paths(_explore(analysis, gate, select=unique_first()))
         twice = _returned_paths(_explore(analysis, gate, select=unique_first()))
         assert once == twice and set(once) == depth
+
+
+# The bytecode programs of the virtualization fixture (tests/corpus/src/obf/vm.c):
+# where each instruction starts, and the edges between instructions.
+VIRTUAL = {
+    "gcd": (
+        [0, 3, 6, 9, 12, 15, 17],
+        {(0, 3), (0, 17), (3, 6), (6, 9), (9, 12), (12, 15), (15, 0)},
+    ),
+    "steps": ([0, 3, 6, 9, 12, 15, 18], {(0, 3), (3, 6), (6, 9), (9, 12), (12, 15), (15, 18)}),
+    "triple": (
+        [0, 3, 6, 9, 12, 15, 18, 20],
+        {(0, 3), (3, 6), (6, 9), (9, 12), (9, 20), (12, 15), (15, 18), (18, 9)},
+    ),
+}
+
+
+def virtual_edges(analysis, name: str, **options) -> set[tuple[int, int]]:
+    """The moves of the virtual program counter in `virt_<name>`, as offsets into its bytecode."""
+    program = analysis.program
+    entry = program.function_named(f"virt_{name}").entry
+    code = program.symbol_named(f"code_{name}").address
+    flat = recover(analysis, entry, find_vpc(analysis, entry), **options)
+    assert flat.complete
+    return {(a - code, b - code) for a, b in flat.virtual()}
+
+
+@pytest.mark.parametrize("name", VIRTUAL)
+def test_a_virtualized_function_gives_back_its_own_control_flow(name: str, tmp_path: Path) -> None:
+    # Where the counter sits in a register, its moves are the bytecode's edges exactly.
+    with analysed(tmp_path, CORPUS / "obf-x86_64/vm.O1") as analysis:
+        assert virtual_edges(analysis, name) == VIRTUAL[name][1]
+
+
+@pytest.mark.parametrize("name", VIRTUAL)
+def test_virtual_control_flow_has_the_plain_functions_shape(name: str, tmp_path: Path) -> None:
+    # Unoptimised, the counter sits on the stack and moves inside an instruction
+    # too, so the graph is finer; every instruction is still reached, and edges
+    # less blocks (the count of independent loops and branches) equals the plain
+    # function's own.
+    with analysed(tmp_path, CORPUS / "obf-x86_64/vm.O0") as analysis:
+        edges = virtual_edges(analysis, name)
+        reached = {offset for edge in edges for offset in edge}
+        assert set(VIRTUAL[name][0]) <= reached
+        plain = recover(analysis, analysis.program.function_named(f"plain_{name}").entry)
+        assert plain.complete and plain.vpc is None
+        assert len(edges) - len(reached) == len(plain.edges) - len(plain.nodes)
+
+
+def test_without_the_virtual_counter_only_the_interpreter_shows(tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / "obf-x86_64/vm.O1") as analysis:
+        entry = analysis.program.function_named("virt_gcd").entry
+        # A plain function has no counter to find.
+        assert find_vpc(analysis, analysis.program.function_named("plain_gcd").entry) is None
+        blind = recover(analysis, entry)
+        sighted = recover(analysis, entry, find_vpc(analysis, entry))
+        # The dispatcher is one block then, every instruction's state meets in
+        # it, and where it jumps next is no longer known.
+        assert not blind.complete and sighted.complete
+        assert not blind.virtual() and len(blind.nodes) < len(sighted.nodes)
+
+
+def test_without_symbolization_a_counted_loop_never_ends(tmp_path: Path) -> None:
+    # The loop count is a number, so its test goes one way until it is made an unknown.
+    with analysed(tmp_path, CORPUS / "obf-x86_64/vm.O1") as analysis:
+        edges = virtual_edges(analysis, "triple", symbolize=False)
+        assert (9, 20) not in edges and (18, 9) in edges
