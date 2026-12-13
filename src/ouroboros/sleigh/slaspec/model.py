@@ -5,7 +5,21 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from lark import Token, Tree
+
+from ouroboros.sleigh.slaspec.errors import SleighError
 from ouroboros.sleigh.slaspec.patterns import Pattern
+
+FIELD_KINDS = ("value", "context", "valuemap", "name", "varlist")
+# Symbols an operand can stand for without reading the instruction.
+FIXED_KINDS = ("varnode", "start", "end", "next2")
+# A context field with something attached keeps "context" in front of its kind.
+ATTACHED = ("contextvarlist", "contextvaluemap", "contextname")
+
+
+def number(token: Any) -> int:
+    return int(str(token), 0)
+
 
 # A pattern expression: ("int", value), ("field", Symbol), ("operand", Operand),
 # ("start",), ("end",), ("next2",), or (operator, expression[, expression]).
@@ -19,6 +33,8 @@ class Symbol:
     kind: str
     name: str
     ident: int = -1
+    # Where it comes in the order everything was created, which numbers the output.
+    born: int = 0
     # A varnode's place, and the place a context field lives in.
     space: int = 0
     offset: int = 0
@@ -32,6 +48,8 @@ class Symbol:
     token: str = ""
     flow: bool = True
     register: Symbol | None = None
+    # A context field's bits as the source wrote them; `low` and `high` are packed.
+    declared: tuple[int, int] = (0, 0)
     # What `attach` hung on a field: symbols, integers or names, with None for `_`.
     attached: list[Any] = field(default_factory=list)
     # A subtable's constructors, and what every one of them demands.
@@ -51,6 +69,8 @@ class Operand:
 
     name: str
     ident: int = -1
+    # Where it comes in the order everything was created, which numbers the output.
+    born: int = 0
     index: int = -1
     # The symbol that defines it, or the expression that does.
     symbol: Symbol | None = None
@@ -81,3 +101,33 @@ class Constructor:
     template: Any = None
     # The pattern as written, until every table it names has been read.
     equation: Any = None
+
+
+@dataclass(slots=True)
+class Specification:
+    """Everything a specification defines."""
+
+    big_endian: bool = False
+    alignment: int = 1
+    # (name, kind, address size, word size), in index order; the first three are built in.
+    spaces: list[tuple[str, str, int, int]] = field(default_factory=list)
+    default_space: str = ""
+    symbols: dict[str, Symbol] = field(default_factory=dict)
+    macros: dict[str, Tree[Token]] = field(default_factory=dict)
+    # A bit range of a register: name to (register, low bit, bit count).
+    bit_ranges: dict[str, tuple[Symbol, int, int]] = field(default_factory=dict)
+    source_files: list[str] = field(default_factory=list)
+    userops: int = 0
+    # The first offset in the unique space that no template uses.
+    unique_base: int = 0
+    # How many symbols and operands have been created.
+    born: int = 0
+
+    def space_index(self, name: str) -> int:
+        for index, space in enumerate(self.spaces):
+            if space[0] == name:
+                return index
+        raise SleighError(f"no address space named {name}")
+
+    def tables(self) -> list[Symbol]:
+        return [symbol for symbol in self.symbols.values() if symbol.kind == "subtable"]

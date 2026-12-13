@@ -16,15 +16,21 @@ from lark import Token, Tree
 
 from ouroboros.sleigh.slaspec.errors import SleighError
 from ouroboros.sleigh.slaspec.lexer import Line
-from ouroboros.sleigh.slaspec.model import Constructor, Expression, Operand, Symbol
+from ouroboros.sleigh.slaspec.model import (
+    ATTACHED,
+    FIELD_KINDS,
+    FIXED_KINDS,
+    Constructor,
+    Expression,
+    Operand,
+    Specification,
+    Symbol,
+    number,
+)
 from ouroboros.sleigh.slaspec.parser import parse
 from ouroboros.sleigh.slaspec.patterns import Case, Pattern, context_block, token_block
+from ouroboros.sleigh.slaspec.semantics import Semantics, mark_truncations, optimize
 
-FIELD_KINDS = ("value", "context", "valuemap", "name", "varlist")
-# Symbols an operand can stand for without reading the instruction.
-FIXED_KINDS = ("varnode", "start", "end", "next2")
-# A context field with something attached keeps "context" in front of its kind.
-ATTACHED = ("contextvarlist", "contextvaluemap", "contextname")
 _COMPARE = {
     "=": lambda a, b: a == b,
     "!=": lambda a, b: a != b,
@@ -47,10 +53,6 @@ _BINARY = {
 _UNARY = {"minus_exp": lambda a: -a, "not_exp": lambda a: ~a}
 
 
-def number(token: Any) -> int:
-    return int(str(token), 0)
-
-
 @dataclass(slots=True)
 class Equation:
     """A node of a constructor's pattern, with the pattern it comes to."""
@@ -71,30 +73,8 @@ class _Placing:
     size: int = 0
 
 
-@dataclass(slots=True)
-class Specification:
-    """Everything a specification defines."""
-
-    big_endian: bool = False
-    alignment: int = 1
-    # (name, kind, address size, word size), in index order; the first three are built in.
-    spaces: list[tuple[str, str, int, int]] = field(default_factory=list)
-    default_space: str = ""
-    symbols: dict[str, Symbol] = field(default_factory=dict)
-    macros: dict[str, Tree[Token]] = field(default_factory=dict)
-    # A bit range of a register: name to (register, low bit, bit count).
-    bit_ranges: dict[str, tuple[Symbol, int, int]] = field(default_factory=dict)
-    source_files: list[str] = field(default_factory=list)
-    userops: int = 0
-
-    def space_index(self, name: str) -> int:
-        for index, space in enumerate(self.spaces):
-            if space[0] == name:
-                return index
-        raise SleighError(f"no address space named {name}")
-
-    def tables(self) -> list[Symbol]:
-        return [symbol for symbol in self.symbols.values() if symbol.kind == "subtable"]
+# The items that lay out the processor, before anything uses the layout.
+_LAYOUT = ("endian", "alignment", "space", "varnodes", "token", "context", "bitranges")
 
 
 class Compiler:
@@ -118,6 +98,8 @@ class Compiler:
         # Enclosing `with` blocks: table name, pattern tree and context changes.
         self.within: list[tuple[str | None, Any, Any]] = []
         self.building: list[Symbol] = []
+        self.semantics: Semantics | None = None
+        self.context_fields: list[tuple[Symbol, Token]] = []
         self.recursive = False
 
     def where(self, token: Token | Tree[Token]) -> str:
@@ -130,6 +112,8 @@ class Compiler:
         if symbol.name in self.spec.symbols:
             raise SleighError(f"{self.where(at)}: {symbol.name} is defined twice")
         self.spec.symbols[symbol.name] = symbol
+        self.spec.born += 1
+        symbol.born = self.spec.born
         return symbol
 
     def lookup(self, name: Token, *kinds: str) -> Symbol:
@@ -153,12 +137,20 @@ class Compiler:
         for table in self.spec.tables():
             if table.name not in used and table.name != "instruction":
                 del self.spec.symbols[table.name]
+        exports: dict[str, int] = {}
         for table in self.spec.tables():
             self.table_pattern(table)
+            for made in table.constructors:
+                if made.template is not None:
+                    optimize(made, exports)
+                    mark_truncations(made.template)
+        self.spec.unique_base = self.meaning().unique
         return self.spec
 
     def items(self, items: list[Any]) -> None:
         for item in items:
+            if item.data not in _LAYOUT and self.context_fields:
+                self.lay_out_context()
             getattr(self, "do_" + item.data)(item)
 
     def do_endian(self, item: Any) -> None:
@@ -202,11 +194,17 @@ class Compiler:
         for entry in item.find_data("bitrange"):
             name, _, register, _, low, _, count, _ = entry.children
             assert isinstance(register, Token)
-            self.spec.bit_ranges[str(name)] = (
-                self.lookup(register, "varnode"),
-                number(low),
-                number(count),
+            whole = self.lookup(register, "varnode")
+            first, bits = number(low), number(count)
+            if first % 8 or bits % 8:
+                self.spec.bit_ranges[str(name)] = (whole, first, bits)
+                continue
+            # Whole bytes of a register are a register of their own.
+            skip = whole.size - (first + bits) // 8 if self.spec.big_endian else first // 8
+            part = Symbol(
+                "varnode", str(name), space=whole.space, offset=whole.offset + skip, size=bits // 8
             )
+            self.define(part, entry)
 
     def fields(self, item: Any) -> list[tuple[Token, int, int, set[str]]]:
         found = []
@@ -232,11 +230,32 @@ class Compiler:
     def do_context(self, item: Any) -> None:
         register = self.lookup(item.children[2], "varnode")
         for name, low, high, flags in self.fields(item):
-            self.define(
-                Symbol("context", str(name), low=low, high=high, signed="signed" in flags,
-                       flow="noflow" not in flags, register=register),
-                name,
-            )  # fmt: skip
+            symbol = Symbol("context", str(name), low=low, high=high, signed="signed" in flags,
+                            flow="noflow" not in flags, register=register)  # fmt: skip
+            self.context_fields.append((symbol, name))
+
+    def lay_out_context(self) -> None:
+        """Name the context fields, packed: bits no field uses take no room.
+
+        The reference does this once the layout is complete, in order of each
+        field's lowest bit. Fields that overlap keep their overlap.
+        """
+        fields = sorted(
+            self.context_fields,
+            key=lambda f: (f[0].register.name if f[0].register else "", f[0].low),
+        )
+        self.context_fields = []
+        packed = start = 0
+        top = -1
+        for symbol, at in fields:
+            if symbol.low > top:
+                # A new group begins where the last one ended.
+                packed += top - start + 1 if top >= 0 else 0
+                start = symbol.low
+            top = max(top, symbol.high)
+            symbol.declared = (symbol.low, symbol.high)
+            symbol.low, symbol.high = symbol.low - start + packed, symbol.high - start + packed
+            self.define(symbol, at)
 
     def do_pcodeop(self, item: Any) -> None:
         for name in self.names(item):
@@ -267,8 +286,14 @@ class Compiler:
             values.append(None if text == "_" else int(text, 0))
         self.attach(item, "valuemap", values)
 
+    def meaning(self) -> Semantics:
+        # Made at the first semantic block, when the address spaces are known.
+        if self.semantics is None:
+            self.semantics = Semantics(self.spec, self.where)
+        return self.semantics
+
     def do_macro(self, item: Any) -> None:
-        self.spec.macros[str(item.children[1])] = item
+        self.meaning().macro(item)
 
     def do_with_block(self, item: Any) -> None:
         _, table, _, pattern, changes, _, *inner, _ = item.children
@@ -363,6 +388,13 @@ class Compiler:
                 pieces.append(text)
         if pieces and pieces[-1] == " ":
             pieces.pop()
+        # Semantics are compiled in file order: temporaries are numbered as they are met.
+        # The reference creates the operands the display names first, then the rest.
+        shown = [piece for piece in pieces if isinstance(piece, Operand)]
+        for operand in shown + [o for o in made.operands if o not in shown]:
+            self.spec.born += 1
+            operand.born = self.spec.born
+        self.meaning().constructor(made)
 
     def operand_pattern(self, operand: Operand) -> Pattern:
         symbol = operand.symbol
@@ -388,7 +420,8 @@ class Compiler:
             for made in table.constructors:
                 self.recursive = False
                 self.solve(made.equation)
-                made.pattern = made.equation.pattern
+                # The reference simplifies a constructor's pattern once it is complete.
+                made.pattern = made.equation.pattern.simplified()
                 if self.recursive:
                     p = made.pattern
                     made.pattern = Pattern(p.cases, p.tokens, p.left, True)
@@ -453,7 +486,7 @@ class Compiler:
 
     def field_pattern(self, symbol: Symbol, value: int) -> Pattern:
         if symbol.on_context:
-            return Pattern((Case(context=context_block(symbol.low, symbol.high, value)),))
+            return Pattern((Case(context=context_block(symbol.low, symbol.high, value), kind="c"),))
         block = token_block(symbol.token_size, symbol.big, symbol.low, symbol.high, value)
         return Pattern((Case(instruction=block),), ((symbol.token, symbol.token_size),))
 

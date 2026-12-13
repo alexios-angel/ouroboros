@@ -9,7 +9,7 @@ more comes before one that demands less.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import log2
+from math import log
 
 from ouroboros.sleigh.slaspec.patterns import Case
 
@@ -44,7 +44,10 @@ def _bins(pairs: list[Pair], on_context: bool, start: int, size: int) -> list[li
 
 
 def _score(fields: list[tuple[int, int]], start: int, size: int, width: int) -> tuple[int, float]:
-    """How many patterns fix every bit of a field, and how evenly it spreads those."""
+    """How many patterns fix every bit of a field, and how evenly it spreads those.
+
+    The score is below zero when the field tells nothing apart.
+    """
     down = width - start - size
     full = (1 << size) - 1
     counts: dict[int, int] = {}
@@ -53,15 +56,28 @@ def _score(fields: list[tuple[int, int]], start: int, size: int, width: int) -> 
             key = (value >> down) & full
             counts[key] = counts.get(key, 0) + 1
     total = sum(counts.values())
-    if not total:
-        return 0, -1.0
-    return total, -sum(n / total * log2(n / total) for n in counts.values())
+    if not total or max(counts.values()) >= len(fields):
+        return total, -1.0
+    # Summed in order of the field's value and divided at the end, as the reference
+    # does, so that two fields that tie there tie here.
+    score = 0.0
+    for key in sorted(counts):
+        share = counts[key] / total
+        score -= share * log(share)
+    return total, score / log(2.0)
 
 
 def _choose(pairs: list[Pair]) -> tuple[bool, int, int] | None:
-    """The field to branch on: one fixed by the most patterns, then the most even."""
+    """The field to branch on, chosen the way the reference compiler chooses.
+
+    Single bits are tried first: a bit more patterns fix wins over one fewer
+    fix, and among equals the more even split wins. Wider fields, up to a
+    byte, are then taken when they split more evenly and no fewer patterns
+    fix them. The context is looked at before the instruction, and the first
+    of two equal fields is kept.
+    """
     sides = []
-    for on_context in (False, True):
+    for on_context in (True, False):
         blocks = [p[1].context if on_context else p[1].instruction for p in pairs]
         size = max(block.size for block in blocks)
         fields = [(b.mask, b.value) for b in (block.widened(size) for block in blocks)]
@@ -69,29 +85,36 @@ def _choose(pairs: list[Pair]) -> tuple[bool, int, int] | None:
             sum((mask >> (8 * size - 1 - bit)) & 1 for mask, _ in fields) for bit in range(8 * size)
         ]
         sides.append((on_context, 8 * size, fields, fixed))
-    most = max((max(fixed, default=0) for _, _, _, fixed in sides), default=0)
-    best: tuple[float, bool, int, int] | None = None
+    best: tuple[bool, int, int] | None = None
+    high = 0.0
+    most = 1
     for on_context, width, fields, fixed in sides:
         for start in range(width):
-            for size in range(1, min(WIDEST, width - start) + 1):
-                # A wider field is fixed by no more patterns than its scarcest bit.
-                if fixed[start + size - 1] < most:
-                    break
+            count = fixed[start]
+            if count < most:
+                continue
+            _, score = _score(fields, start, 1, width)
+            if (count > most and score > 0) or score > high:
+                high, most, best = score, max(count, most), (on_context, start, 1)
+    for on_context, width, fields, fixed in sides:
+        for size in range(2, WIDEST + 1):
+            for start in range(width - size + 1):
+                # A field is fixed by no more patterns than its scarcest bit.
+                if min(fixed[start : start + size]) < most:
+                    continue
                 count, score = _score(fields, start, size, width)
-                if count >= most and score > 0 and (best is None or score > best[0]):
-                    best = (score, on_context, start, size)
-    return None if best is None else best[1:]
+                if count >= most and score > high:
+                    high, best = score, (on_context, start, size)
+    return best if high > 0 else None
 
 
 def _ordered(pairs: list[Pair]) -> list[Pair]:
-    """Constructor order, but with a pattern ahead of every one it is a special case of."""
+    """Constructor order, but with a pattern ahead of the first one it is a special case of."""
     result: list[Pair] = []
     for pair in pairs:
-        if pair in result:
-            continue
         place = len(result)
         for index, other in enumerate(result):
-            if pair[1].specializes(other[1]) and not other[1].specializes(pair[1]):
+            if pair[1].specializes(other[1]):
                 place = index
                 break
         result.insert(place, pair)

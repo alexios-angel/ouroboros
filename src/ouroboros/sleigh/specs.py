@@ -93,15 +93,30 @@ def find_language(language_id: str) -> tuple[Traversable, str]:
     raise UnknownLanguageError(language_id)
 
 
-def psla_path(language_id: str) -> Path:
-    """The compiled database of `language_id`, building it if it is not cached."""
+def psla_path(language_id: str, from_source: bool | None = None) -> Path:
+    """The compiled database of `language_id`, building it if it is not cached.
+
+    With `from_source` the SLEIGH source is compiled here; otherwise the `.sla`
+    file Ghidra's compiler wrote is read. Left out, the environment decides:
+    `OURO_SLEIGH=source` asks for the source.
+    """
+    if from_source is None:
+        from_source = os.environ.get("OURO_SLEIGH") == "source"
     folder, ldefs = find_language(language_id)
     language = next(
         entry for entry in languages(folder.joinpath(ldefs)) if entry["id"] == language_id
     )
     digest = hashlib.sha256(f"{PSLA_VERSION}:{language_id}".encode())
-    names = [ldefs, language["slafile"], language["processorspec"]]
+    names = [ldefs, language["processorspec"]]
     names += [compiler["spec"] for compiler in language["compilers"]]
+    if from_source:
+        # Any source file of the folder may be included by the one compiled.
+        digest.update(b"source")
+        names += sorted(
+            entry.name for entry in folder.iterdir() if entry.name.endswith((".slaspec", ".sinc"))
+        )
+    else:
+        names.append(language["slafile"])
     for name in names:
         digest.update(folder.joinpath(name).read_bytes())
     stem = "".join(c if c.isalnum() else "-" for c in language_id)
@@ -111,7 +126,7 @@ def psla_path(language_id: str) -> Path:
         # Build beside the target and rename, so a reader never sees half a file.
         scratch = target.with_suffix(f".{os.getpid()}.tmp")
         try:
-            compile_language(folder, ldefs, language_id, scratch)
+            compile_language(folder, ldefs, language_id, scratch, from_source)
             os.replace(scratch, target)
         finally:
             scratch.unlink(missing_ok=True)

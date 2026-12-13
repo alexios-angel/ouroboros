@@ -10,9 +10,15 @@ from collections.abc import Iterator
 from typing import Any
 
 from ouroboros.sleigh.packed import Event
-from ouroboros.sleigh.slaspec.compiler import FIELD_KINDS, Specification
 from ouroboros.sleigh.slaspec.decision import Node, build
-from ouroboros.sleigh.slaspec.model import Constructor, Expression, Operand, Symbol
+from ouroboros.sleigh.slaspec.model import (
+    FIELD_KINDS,
+    Constructor,
+    Expression,
+    Operand,
+    Specification,
+    Symbol,
+)
 from ouroboros.sleigh.slaspec.patterns import Block
 
 FORMAT_VERSION = 4
@@ -90,9 +96,9 @@ def _decision(node: Node) -> Iterator[Event]:
     for index, case in node.pairs or []:
         instruction = element("instruct_pat", inner=_block(case.instruction))
         context = element("context_pat", inner=_block(case.context))
-        if not case.context.mask:
+        if case.kind == "i" or (case.kind == "b" and not case.context.mask):
             pattern = instruction
-        elif not case.instruction.mask:
+        elif case.kind == "c" or not case.instruction.mask:
             pattern = context
         else:
             pattern = element("combine_pat", inner=(*context, *instruction))
@@ -125,17 +131,18 @@ def _varnode(varnode: tuple[Any, ...] | None) -> Iterator[Event]:
 def _template(template: Any) -> Iterator[Event]:
     if template is None:
         return element("construct_tpl", inner=element("null"))
-    labels, handle, ops = template
     inner: list[Event] = []
-    if handle is None:
+    if template.result is None:
         inner += element("null")
     else:
+        handle = template.result
         inner += element("handle_tpl", inner=(e for const in handle for e in _const(const)))
-    for code, output, inputs in ops:
-        parts = [*_varnode(output)]
-        for varnode in inputs:
-            parts += _varnode(varnode)
-        inner += element("op_tpl", {"code": code}, parts)
+    for op in template.ops:
+        parts = [*_varnode(None if op.out is None else op.out.as_tuple())]
+        for varnode in op.ins:
+            parts += _varnode(varnode.as_tuple())
+        inner += element("op_tpl", {"code": op.code}, parts)
+    labels = template.labels
     return element("construct_tpl", {"labels": labels} if labels else None, inner)
 
 
@@ -166,27 +173,27 @@ def _head_kind(symbol: Symbol) -> str:
     return symbol.kind.removeprefix("context") or "context"
 
 
-def events(spec: Specification, unique_base: int = 0) -> Iterator[Event]:
+def events(spec: Specification) -> Iterator[Event]:
     """The whole compiled specification, in the order a `.sla` file has it."""
     emitted = [s for s in spec.symbols.values() if s.kind != "epsilon"]
-    ident = 0
-    for symbol in emitted:
-        symbol.ident = ident
-        ident += 1
-    operands: list[tuple[Operand, Constructor]] = []
-    for table in spec.tables():
-        for made in table.constructors:
-            for operand in made.operands:
-                operand.ident = ident
-                ident += 1
-                operands.append((operand, made))
+    operands: list[tuple[Operand, Constructor]] = [
+        (operand, made)
+        for table in spec.tables()
+        for made in table.constructors
+        for operand in made.operands
+    ]
+    # Symbols and operands are numbered together, in the order they were created.
+    everything: list[Symbol | Operand] = [*emitted, *(operand for operand, _ in operands)]
+    for ident, thing in enumerate(sorted(everything, key=lambda thing: thing.born)):
+        thing.ident = ident
+    ident = len(everything)
 
     yield ("start", "sleigh", None)
     for key, value in (
         ("version", FORMAT_VERSION),
         ("bigendian", spec.big_endian),
         ("align", spec.alignment),
-        ("uniqbase", unique_base),
+        ("uniqbase", spec.unique_base),
     ):
         yield ("attr", key, value)
     yield from element(
@@ -273,7 +280,7 @@ def _symbol(symbol: Symbol) -> Iterator[Event]:
     if kind == "context":
         assert symbol.register is not None
         attrs |= {
-            "varnode": symbol.register.ident, "low": symbol.low, "high": symbol.high,
+            "varnode": symbol.register.ident, "low": symbol.declared[0], "high": symbol.declared[1],
             "flow": symbol.flow,
         }  # fmt: skip
     for entry in symbol.attached:

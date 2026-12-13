@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from ouroboros.sleigh.decoder import DecodeError, Decoder, Language
+from ouroboros.sleigh.specs import psla_path
 from ouroboros.sleigh.types import LOAD, OPCODES, STORE, Varnode
 
 GOLDEN = Path(__file__).resolve().parents[1] / "corpus" / "golden" / "pcode"
@@ -24,8 +25,8 @@ FILES = sorted(GOLDEN.glob("*.jsonl.gz"))
 
 
 @cache
-def decoder(language_id: str) -> tuple[Decoder, int]:
-    language = Language(language_id)
+def decoder(language_id: str, from_source: bool) -> tuple[Decoder, int]:
+    language = Language(language_id, psla_path(language_id, from_source))
     return Decoder(language), language.default_context()
 
 
@@ -44,9 +45,12 @@ def lift(dec: Decoder, context: int, address: int, data: bytes) -> list[Any]:
     return ops
 
 
+# Each language is lifted twice: from the `.sla` file Ghidra's compiler wrote, and
+# from the SLEIGH source compiled here.
+@pytest.mark.parametrize("from_source", [False, True], ids=["sla", "source"])
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.name.removesuffix(".jsonl.gz"))
-def test_pcode_matches_ghidra(path: Path) -> None:
-    dec, context = decoder(LANGUAGES[path.name.split(".")[0]])
+def test_pcode_matches_ghidra(path: Path, from_source: bool) -> None:
+    dec, context = decoder(LANGUAGES[path.name.split(".")[0]], from_source)
     wrong = []
     total = 0
     with gzip.open(path, "rt", encoding="utf-8") as lines:

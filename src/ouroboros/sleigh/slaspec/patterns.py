@@ -78,16 +78,34 @@ class Case:
 
     instruction: Block = EMPTY
     context: Block = EMPTY
+    # What it was built from: "i" instruction bits only, "c" context bits only, "b" both.
+    # The reference keeps this apart from the bits, and it decides how a case that
+    # demands nothing is written.
+    kind: str = "i"
 
     def both(self, other: Case, shift: int = 0) -> Case | None:
         instruction = self.instruction.both(other.instruction.shifted(shift))
         context = self.context.both(other.context)
         if instruction is None or context is None:
             return None
-        return Case(instruction, context)
+        return Case(instruction, context, self.kind if self.kind == other.kind else "b")
 
     def common(self, other: Case) -> Case:
-        return Case(self.instruction.common(other.instruction), self.context.common(other.context))
+        kinds = self.kind + other.kind
+        kind = "i" if "i" in kinds else "c" if "c" in kinds else "b"
+        return Case(
+            self.instruction.common(other.instruction), self.context.common(other.context), kind
+        )
+
+    def simplified(self) -> Case:
+        """A case built from both that demands nothing of one side is of the other kind."""
+        if self.kind != "b" or (self.instruction.mask and self.context.mask):
+            return self
+        return Case(
+            self.instruction,
+            self.context,
+            "c" if self.instruction.mask == 0 != self.context.mask else "i",
+        )
 
     def specializes(self, other: Case) -> bool:
         return self.instruction.specializes(other.instruction) and self.context.specializes(
@@ -122,6 +140,10 @@ class Pattern:
             right = self.right if len(self.tokens) > len(other.tokens) else other.right
         tokens = self.tokens if len(self.tokens) >= len(other.tokens) else other.tokens
         return Pattern(cases, tokens, self.left or other.left, right)
+
+    def simplified(self) -> Pattern:
+        cases = tuple(case.simplified() for case in self.cases)
+        return Pattern(cases, self.tokens, self.left, self.right)
 
     def and_(self, other: Pattern) -> Pattern:
         cases = tuple(
