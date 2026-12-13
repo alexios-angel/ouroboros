@@ -170,7 +170,7 @@ class Debugger:
     def where(self, depth: int = 64) -> str:
         row = self.program.instruction_at(self.pc)
         lines = [f"step {self.now}  {self.name(self.pc)}" + (f"  {row.text}" if row else "")]
-        for callee, returns in reversed(self.engine.calls[-(depth - 1) :] if depth > 1 else []):
+        for callee, returns, _ in reversed(self.engine.calls[-(depth - 1) :] if depth > 1 else []):
             lines.append(f"  in {self.name(callee)}, to return to {self.name(returns)}")
         return "\n".join(lines)
 

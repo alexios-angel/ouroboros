@@ -11,9 +11,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import ouroboros.emulation.os.hide as hide
-from ouroboros.emulation.memory import READ, WRITE
+from ouroboros.emulation.engine import FAULT, Engine
+from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault
+from ouroboros.emulation.os.exceptions import ACCESS_VIOLATION, BREAKPOINT, raise_exception
 from ouroboros.emulation.os.process import (
     HEAP,
+    KERNEL,
     LIBRARY,
     RETURNED,
     STACK_TOP,
@@ -22,14 +25,16 @@ from ouroboros.emulation.os.process import (
     table,
 )
 from ouroboros.emulation.vm import Value
+from ouroboros.sleigh.types import RawPcodeOp
 
 SERVICES, service = table()
 
-TEB, PEB, LOADER, PARAMETERS, ENTRIES = (
+TEB, PEB, LOADER, PARAMETERS, RAISED, ENTRIES = (
     0x5000_0000,
     0x5000_2000,
     0x5000_3000,
     0x5000_4000,
+    0x5000_6000,
     0x5000_8000,
 )
 SHARED = 0x7FFE_0000
@@ -117,7 +122,10 @@ class Windows(Process):
         self.last_error = 0
         self.modules: dict[str, int] = {}
         program = self.analysis.program
-        base = int(program.meta("base", 0))
+        base = self.base = int(program.meta("base", 0))
+        self.record, self.vector = RAISED, 0
+        if word == 8:
+            engine.hook_add(FAULT, self._fault)
         # The file's headers sit at the image base, before the first section; start-up
         # code and anything that finds its own exports or resources reads them there.
         first = program.segments()[0].start
@@ -181,6 +189,40 @@ class Windows(Process):
         sp = STACK_TOP - 0x2000
         self.words(sp, RETURNED)
         engine.reg_write(self.analysis.conventions.stack_pointer, sp)
+
+    def thunk_name(self, address: int) -> str | None:
+        """The library function `address` stands for: a gate, or a jump through an import's slot."""
+        code = self.engine.read(address, 6)
+        if code[:2] == b"\xff\x25" and self.word == 8:
+            slot = address + 6 + int.from_bytes(code[2:], "little", signed=True)
+            address = int.from_bytes(self.engine.read(slot, 8), "little")
+        return self.import_names.get(address)
+
+    def _fault(self, engine: Engine, fault: Fault) -> bool:
+        """A load or store the map refuses is an access violation the program may catch."""
+        if fault.access == EXECUTE:
+            return False
+        pc, sp = engine.cpu.pc, engine.reg_read("RSP") or 0
+        wrote = 1 if fault.access == WRITE else 0
+        goes = raise_exception(self, ACCESS_VIOLATION, pc, [wrote, fault.address], (pc, sp), True)
+        if goes is not None:
+            engine.cpu.pc = goes
+        return goes is not None
+
+    def _userop(self, engine: Engine, name: str, op: RawPcodeOp) -> Value:
+        if name == "swi" and op.output is not None:
+            self.vector = engine.cpu.value(op.inputs[1]) or 0
+            return KERNEL
+        return super()._userop(engine, name, op)
+
+    def _interrupt(self, engine: Engine) -> int | None:
+        if self.vector != 3 or self.word != 8:
+            self.system_call()
+            return None
+        # A breakpoint instruction: an exception at it, to go on after it if a filter says so.
+        after, sp = engine.after, engine.reg_read("RSP") or 0
+        engine.calls.pop()
+        return raise_exception(self, BREAKPOINT, after - 1, [0], (after, sp), True)
 
     def counted(self, at: int, buffer: int, size: int) -> None:
         """Write a counted string's header at `at`: its length, its room, where its text is."""
@@ -548,6 +590,19 @@ def _length(os: Process, args: list[Value]) -> Value:
 def _wide_length(os: Process, args: list[Value]) -> Value:
     text = os.engine.wide_at(args[0])
     return None if text is None else len(text)
+
+
+@library("RaiseException", 4)
+def _raise(os: Process, args: list[Value]) -> Value:
+    assert isinstance(os, Windows)
+    engine = os.engine
+    code, _, count, given = args
+    sp = engine.reg_read("RSP") or 0
+    back = int.from_bytes(engine.read(sp, os.word), "little")
+    words = engine.read(given, 8 * min(count or 0, 15)) if given else b""
+    parameters = [int.from_bytes(words[i : i + 8], "little") for i in range(0, len(words), 8)]
+    os.goes = raise_exception(os, code or 0, back - 1, parameters, (back, sp + os.word), False)
+    return None
 
 
 @library("ExitProcess", 1)

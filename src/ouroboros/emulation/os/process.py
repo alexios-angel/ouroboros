@@ -118,6 +118,8 @@ class Process:
         self.x86 = str(self.analysis.program.meta("language")).startswith("x86")
         # Where a library model asked for control to go, in place of returning.
         self.goes: int | None = None
+        # What to do with the answer of a function of the program that a model called.
+        self.then: Callable[[Value], int | None] | None = None
         # Questions about the surroundings this run asked, how often each, and answers to
         # give in place of the usual one: (question, which asking) to the answer.
         self.choices: list[Choice] = []
@@ -160,10 +162,11 @@ class Process:
             list(self.pending),
             self.resume,
             self.answer,
+            self.then,
         )
 
     def reload(self, held: tuple[Any, ...]) -> None:
-        self.handles, self.top, asked, pending, self.resume, self.answer = held
+        self.handles, self.top, asked, pending, self.resume, self.answer, self.then = held
         self.asked, self.pending = dict(asked), list(pending)
 
     def choose(self, question: str, usual: Value, other: Value) -> Value:
@@ -242,7 +245,7 @@ class Process:
         # An interrupt gives the place its handler is at; the call that follows goes there.
         return KERNEL
 
-    def _interrupt(self, engine: Engine) -> None:
+    def _interrupt(self, engine: Engine) -> int | None:
         self.system_call()
 
     def system_call(self) -> None:
@@ -331,6 +334,9 @@ class Process:
     def _continue(self, engine: Engine) -> int | None:
         if not self.pending:
             result = self.analysis.conventions.default.integer_result
+            if self.then is not None:
+                then, self.then = self.then, None
+                return then(engine.reg_read(result) if result else None)
             if result:
                 engine.reg_write(result, self.answer)
             return self.resume

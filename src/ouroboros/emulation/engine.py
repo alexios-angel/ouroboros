@@ -87,7 +87,8 @@ class Engine:
         # Whether the last run was stopped by `pause`, to be gone on with, and not by its end.
         self.paused = False
         # The calls the program is inside: the function called and where it returns to.
-        self.calls: list[tuple[int, int]] = []
+        # and the stack pointer just after the call.
+        self.calls: list[tuple[int, int, int]] = []
         # Take a checkpoint every this many steps (0: never), to go back in time by.
         self.every = 0
         self.checkpoints: list[tuple[int, int, Any]] = []
@@ -266,7 +267,8 @@ class Engine:
             if why in (CALLED, INDIRECT, RETURNED) and cpu.target is not None:
                 if why == CALLED:
                     self.after = cpu.pc + cpu.fetch(cpu.pc)[0]
-                    self.calls.append((cpu.target, self.after))
+                    sp = self.reg_read(self.analysis.conventions.stack_pointer)
+                    self.calls.append((cpu.target, self.after, sp or 0))
                 elif why == RETURNED:
                     self._returned(cpu.target)
                 pc = cpu.target

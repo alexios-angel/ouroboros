@@ -280,6 +280,14 @@ def build_emu() -> None:
     watched = ROOT / "tests" / "corpus" / "emu-elf-x86_64" / "watched.O1"
     run(*compiler, *flags, "-o", str(watched), str(SRC / "emu" / "watched.c"))
     print(f"  {watched.relative_to(ROOT)}")
+    # A Windows program that raises exceptions and catches them, for 64-bit and 32-bit.
+    for folder, windows in (("emu-pe-x86_64", "x86_64-w64-mingw32-gcc"),):
+        out = ROOT / "tests" / "corpus" / folder
+        out.mkdir(parents=True, exist_ok=True)
+        binary = out / "sehwin.O1.exe"
+        source = str(SRC / "emu" / "sehwin.c")
+        run(windows, "-O1", "-Wl,--strip-debug", "-o", str(binary), source)
+        print(f"  {binary.relative_to(ROOT)}")
 
 
 def build_nosh() -> None:

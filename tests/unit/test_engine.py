@@ -286,3 +286,20 @@ def test_record_then_debug_from_a_file_of_commands(
     assert main(["debug", str(copy), "--commands", str(commands)]) == 0
     out = capsys.readouterr().out
     assert "is a tracer attached (ptrace): told 0" in out and "at the start of the recording" in out
+
+
+def test_windows_exceptions_reach_the_programs_own_handlers(tmp_path: Path) -> None:
+    engine, _, entry = machine(tmp_path, "emu-pe-x86_64/sehwin.O1.exe")
+    assert engine.start(entry, steps=50_000) == "the program exited with 0"
+    said = [call for call in told(engine, "library call") if call.startswith("puts(")]
+    assert said == [
+        'puts("caught what was raised") = 1',
+        'puts("caught the breakpoint") = 1',
+        'puts("caught the bad store") = 1',
+    ]
+    raised = [line.split(" at ")[0] for line in told(engine, "exception") if " at " in line]
+    assert raised[0::2] == [
+        "raised by the program (0xe0000001)",
+        "breakpoint (0x80000003)",
+        "access violation (0xc0000005)",
+    ]
