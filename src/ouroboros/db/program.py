@@ -92,6 +92,7 @@ class ProgramDB:
             self._buffer: BinaryBuffer | None = None
             self._segments: list[Segment] | None = None
             self._patched: bool | None = None
+            self._has_recovered: bool | None = None
         except BaseException:
             self._db.close()
             raise
@@ -185,6 +186,28 @@ class ProgramDB:
         self._db.execute("INSERT OR REPLACE INTO patches VALUES (?, ?)", (address, data))
         self._patched = True
 
+    def add_recovered(self, address: int, data: bytes, source: int, writer: int) -> None:
+        """Bytes the program unpacked into itself at run time, read back as code."""
+        self._db.execute(
+            "INSERT OR REPLACE INTO recovered VALUES (?, ?, ?, ?)", (address, data, source, writer)
+        )
+        self._has_recovered = True
+
+    def recovered(self) -> Iterator[tuple[int, bytes, int, int]]:
+        yield from self._rows(
+            "SELECT address, data, source, writer FROM recovered ORDER BY address"
+        )  # type: ignore[misc]
+
+    def is_recovered(self, address: int) -> bool:
+        """Whether unpacked code was stored over `address`, so it runs though its segment is data."""  # noqa: E501
+        return (
+            self._db.execute(
+                "SELECT 1 FROM recovered WHERE address <= ? AND address + length(data) > ?",
+                (address, address),
+            ).fetchone()
+            is not None
+        )
+
     def read(self, address: int, size: int) -> bytes:
         """Up to `size` bytes of memory at `address`; shorter at the end of a segment."""
         segment = self.segment_at(address)
@@ -200,6 +223,24 @@ class ProgramDB:
         data += bytes(size - len(data))
         if self._patched is None:
             self._patched = self._db.execute("SELECT 1 FROM patches LIMIT 1").fetchone() is not None
+        if self._has_recovered is None:
+            self._has_recovered = (
+                self._db.execute("SELECT 1 FROM recovered LIMIT 1").fetchone() is not None
+            )
+        for at, blob in (
+            self._db.execute(
+                "SELECT address, data FROM recovered"
+                " WHERE address < ? AND address + length(data) > ?",
+                (address + size, address),
+            ).fetchall()
+            if self._has_recovered
+            else ()
+        ):
+            image = bytearray(data)
+            start = at - address
+            piece = blob[max(0, -start) : size - start]
+            image[max(0, start) : max(0, start) + len(piece)] = piece
+            data = bytes(image)
         if self._patched:
             # No patch is longer than a pointer, so look that far back.
             patches = self._db.execute(

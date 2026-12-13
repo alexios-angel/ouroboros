@@ -205,6 +205,35 @@ def _slice(args: argparse.Namespace) -> int:
     return 0
 
 
+def _unpack(args: argparse.Namespace) -> int:
+    """Recover code the program unpacks into itself at run time, and show it."""
+    from ouroboros.analysis.unpack import UNPACKED, unpack_all
+
+    with opened(args) as analysis:
+        analyse(analysis)
+        recovered = unpack_all(analysis)
+        for base, data in recovered:
+            say(f"unpacked {len(data)} bytes at {base:#x}")
+        analysis.program.commit()
+        if not recovered:
+            say("nothing unpacked")
+            return 0
+        # unpack_all scheduled the recovered regions for disassembly; drain that.
+        analyse(analysis)
+        pipeline = pipeline_of(analysis, None)
+        say(f"decompile: {pipeline.enqueue(analysis)} functions queued")
+        decompile(analysis, pipeline, jobs_of(args))
+        for address, kind, detail in analysis.program.findings():
+            if kind == UNPACKED:
+                print(f"{address:#010x}  {detail}")
+        text = listing(analysis, pipeline.emitter, args.function, None)
+    if args.output is None:
+        sys.stdout.write(text)
+    else:
+        args.output.write_text(text, encoding="utf-8")
+    return 0
+
+
 def _report(args: argparse.Namespace) -> int:
     """Print what the analysis found that a reader should know about."""
     if args.target.suffix == ".json":
@@ -371,6 +400,9 @@ def build_parser() -> argparse.ArgumentParser:
     sliced.add_argument(
         "--forward", action="store_true", help="what depends on it, not what it depends on"
     )
+    made = command("unpack", _unpack, "recover and show code the program unpacks at run time")
+    made.add_argument("--function", help="print only this function, by name or 0x address")
+    made.add_argument("-o", "--output", type=Path, help="write the C here instead of printing")
     command("report", _report, "print the findings: raw system calls, system structures reached")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")

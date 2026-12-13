@@ -100,6 +100,14 @@ MIGRATIONS: list[str] = [
         write INTEGER NOT NULL, how TEXT NOT NULL,
         PRIMARY KEY (function, address, write, how)) WITHOUT ROWID;
     """,
+    # 6: code the program decrypts or decompresses into itself at run time,
+    # recovered by emulation and read back as if it were in the file.
+    """
+    CREATE TABLE recovered (
+        address INTEGER NOT NULL, data BLOB NOT NULL,
+        source INTEGER NOT NULL, writer INTEGER NOT NULL,
+        PRIMARY KEY (address)) WITHOUT ROWID;
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

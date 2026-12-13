@@ -165,7 +165,8 @@ class VM:
     """One emulated machine state over an analysed program."""
 
     __slots__ = (
-        "_cells", "_memory", "analysis", "budget", "on_call", "on_callother", "parent", "pc",
+        "_cells", "_memory", "analysis", "budget", "on_call", "on_callother", "on_store",
+        "parent", "pc",
         "post", "pre", "steps", "target", "trust_writable", "unknown_reads",
     )  # fmt: skip
 
@@ -191,6 +192,7 @@ class VM:
         self.on_callother: Callable[[VM, RawPcodeOp], Value] | None = (
             parent.on_callother if parent else None
         )
+        self.on_store: Callable[[VM, int, int], None] | None = parent.on_store if parent else None
         # When a list, every register or memory read that came back unknown is noted here.
         self.unknown_reads: list[Varnode] | None = None
 
@@ -204,6 +206,7 @@ class VM:
         made._memory = self._memory
         made.budget, made.trust_writable = self.budget, self.trust_writable
         made.on_call, made.on_callother = self.on_call, self.on_callother
+        made.on_store = self.on_store
         return made
 
     # Reading and writing
@@ -250,10 +253,14 @@ class VM:
         if value is None:
             for index in range(size):
                 self._memory[address + index] = None
+            if self.on_store is not None:
+                self.on_store(self, address, size)
             return
         order = "big" if self.analysis.language.bigendian else "little"
         for index, byte in enumerate(value.to_bytes(size, order)):
             self._memory[address + index] = byte
+        if self.on_store is not None:
+            self.on_store(self, address, size)
 
     def value(self, varnode: Varnode) -> Value:
         space, offset, size = varnode

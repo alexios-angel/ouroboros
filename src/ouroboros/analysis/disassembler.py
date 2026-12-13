@@ -135,7 +135,9 @@ class Disassembler:
                 # Either already decoded, or the middle of another instruction.
                 return
             segment = program.segment_at(address)
-            if segment is None or not segment.executable:
+            # Code the program unpacked into a data segment runs though the
+            # segment is not executable; disassemble it where it was stored.
+            if segment is None or (not segment.executable and not program.is_recovered(address)):
                 return
             try:
                 decoded = analysis.decode(address)
