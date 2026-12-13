@@ -80,14 +80,11 @@ def build_os() -> None:
     compiler, variants = TARGETS["pe-x86_64"]
     out = ROOT / "tests" / "corpus" / "os-pe-x86_64"
     out.mkdir(parents=True, exist_ok=True)
-    run(
-        *compiler,
-        *variants["O1.exe"],
-        "-o",
-        str(out / "winblock.O1.exe"),
-        str(SRC / "os" / "winblock.c"),
-    )
-    print(f"  {(out / 'winblock.O1.exe').relative_to(ROOT)}")
+    for name, libraries in (("winblock", ()), ("pebwrite", ("-lntdll",))):
+        binary = out / f"{name}.O1.exe"
+        source = str(SRC / "os" / f"{name}.c")
+        run(*compiler, *variants["O1.exe"], "-o", str(binary), source, *libraries)
+        print(f"  {binary.relative_to(ROOT)}")
 
 
 def build_group(group: str, *flags: str) -> None:

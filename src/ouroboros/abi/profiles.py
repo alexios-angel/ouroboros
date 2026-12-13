@@ -141,6 +141,9 @@ class Field:
     alias: str = ""
     # The structure the field points at.
     target: str = ""
+    # What the rest of the system takes from the field: said in a finding
+    # when a program writes it. Empty for a field nothing else goes by.
+    written: str = ""
 
 
 class Profile:
@@ -213,6 +216,8 @@ class Profile:
     fixed: dict[int, tuple[str, str]] = {}  # noqa: RUF012
     # Functions the kernel maps at fixed addresses.
     fixed_functions: dict[int, str] = {}  # noqa: RUF012
+    # Library functions that give back a pointer to a system structure.
+    structure_functions: dict[str, str] = {}  # noqa: RUF012
 
     def matches(self, processor: str, os_name: str) -> bool:
         return processor == self.processor and os_name in self.systems
@@ -282,6 +287,14 @@ class MacAmd64(SystemVAmd64):
         return syscalls.xnu_class(number)
 
 
+# What a write to a field of the Windows process block changes for everything
+# that reads the field afterwards.
+DEBUGGED = "what the system and the program itself go by to tell a debugger is attached"
+IMAGE = "where the program is taken to be loaded"
+MODULES = "the list of loaded modules, as the loader and other tools walk it"
+SHOWN = "the program path and command line other tools show for this process"
+
+
 @register_abi
 class Windows64(Profile):
     name = "windows-x64"
@@ -309,19 +322,52 @@ class Windows64(Profile):
             0x68: Field("LastErrorValue", 4, documented=False),
         },
         "PEB": {
-            0x02: Field("BeingDebugged", 1),
-            0x10: Field("ImageBaseAddress", 8, documented=False),
-            0x18: Field("Ldr", 8, target="PEB_LDR_DATA"),
-            0x20: Field("ProcessParameters", 8),
+            0x02: Field("BeingDebugged", 1, written=DEBUGGED),
+            0x10: Field("ImageBaseAddress", 8, documented=False, written=IMAGE),
+            0x18: Field("Ldr", 8, target="PEB_LDR_DATA", written=MODULES),
+            0x20: Field(
+                "ProcessParameters", 8, target="RTL_USER_PROCESS_PARAMETERS", written=SHOWN
+            ),
             0x30: Field("ProcessHeap", 8, documented=False),
-            0xBC: Field("NtGlobalFlag", 4, documented=False),
+            0xBC: Field("NtGlobalFlag", 4, documented=False, written=DEBUGGED),
+            0x2C0: Field("SessionId", 4),
             0x118: Field("OSMajorVersion", 4, documented=False),
             0x120: Field("OSBuildNumber", 2, documented=False),
         },
         "PEB_LDR_DATA": {
-            0x10: Field("InLoadOrderModuleList.Flink", 8, documented=False),
-            0x20: Field("InMemoryOrderModuleList.Flink", 8),
-            0x30: Field("InInitializationOrderModuleList.Flink", 8, documented=False),
+            0x10: Field(
+                "InLoadOrderModuleList.Flink",
+                8,
+                documented=False,
+                target="LDR_DATA_TABLE_ENTRY",
+                written=MODULES,
+            ),
+            0x18: Field("InLoadOrderModuleList.Blink", 8, documented=False, written=MODULES),
+            0x20: Field("InMemoryOrderModuleList.Flink", 8, written=MODULES),
+            0x28: Field("InMemoryOrderModuleList.Blink", 8, written=MODULES),
+            0x30: Field(
+                "InInitializationOrderModuleList.Flink", 8, documented=False, written=MODULES
+            ),
+        },
+        # An entry as the load-order list reaches it: the list's links come first.
+        "LDR_DATA_TABLE_ENTRY": {
+            0x00: Field(
+                "InLoadOrderLinks.Flink",
+                8,
+                documented=False,
+                target="LDR_DATA_TABLE_ENTRY",
+                written=MODULES,
+            ),
+            0x08: Field("InLoadOrderLinks.Blink", 8, documented=False, written=MODULES),
+            0x30: Field("DllBase", 8, written=MODULES),
+            0x50: Field("FullDllName.Buffer", 8, written=MODULES),
+            0x60: Field("BaseDllName.Buffer", 8, documented=False, written=MODULES),
+        },
+        "RTL_USER_PROCESS_PARAMETERS": {
+            0x60: Field("ImagePathName.Length", 2, written=SHOWN),
+            0x68: Field("ImagePathName.Buffer", 8, written=SHOWN),
+            0x70: Field("CommandLine.Length", 2, written=SHOWN),
+            0x78: Field("CommandLine.Buffer", 8, written=SHOWN),
         },
         "KUSER_SHARED_DATA": {
             0x08: Field("InterruptTime", 8, documented=False),
@@ -334,6 +380,7 @@ class Windows64(Profile):
         },
     }
     fixed = {0x7FFE0000: ("SharedUserData", "KUSER_SHARED_DATA")}  # noqa: RUF012
+    structure_functions = {"RtlGetCurrentPeb": "PEB", "NtCurrentTeb": "TEB"}  # noqa: RUF012
 
     def syscall_name(self, number: int, build: str = "") -> str | None:
         return syscalls.WINDOWS_NT.get(build, {}).get(number)

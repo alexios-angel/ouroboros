@@ -21,6 +21,7 @@ from ouroboros.passes.rules import match
 from ouroboros.passes.ssa import register_key
 
 BLOCK = "direct access to a process or thread block"
+WRITTEN = "process or thread block written"
 FIXED = "fixed kernel-shared address"
 # How far a fixed mapping is taken to reach.
 PAGE = 0x1000
@@ -33,9 +34,13 @@ def _named(text: str, structure: str, like: SSAValue) -> high.NamedOp:
     )
 
 
-def _structure(value: SSAValue) -> str:
+def _structure(value: SSAValue, abi: Profile, context: FunctionContext) -> str:
     """The structure `value` points at, or nothing."""
     owner = value.owner
+    if isinstance(owner, high.CallOp):
+        # The pointer a library function hands back: by now a call has the
+        # one result its callee gives.
+        return abi.structure_functions.get(owner.callee.data, "")
     if isinstance(owner, high.NamedOp):
         return owner.structure.data
     if isinstance(owner, LoadOp) and isinstance(owner.address.owner, high.MemberOp):
@@ -156,7 +161,7 @@ def _member(
                 (variable.symbol.data, variable.address.data, size)
             )
             return
-    structure = _structure(base)
+    structure = _structure(base, abi, context)
     if not structure:
         return
     field: Field | None = abi.structures.get(structure, {}).get(offset)
@@ -175,8 +180,20 @@ def _member(
     )
     _before(op, member)
     op.operands[0] = member.result
+    found.append((where, *describe(op, structure, field, kind)))
+
+
+def describe(op: LoadOp | StoreOp, structure: str, field: Field, kind: str) -> tuple[str, str]:
+    """The kind and the detail of the finding for an access of `field`."""
     detail = f"{structure}.{field.name}" + ("" if field.documented else " (undocumented)")
-    found.append((where, kind, detail))
+    if isinstance(op, LoadOp):
+        return kind, detail
+    stored = constant(op.value)
+    if stored is not None:
+        detail += f" = {stored:#x}"
+    if field.written:
+        detail += f": {field.written}"
+    return WRITTEN, detail
 
 
 @register_pass

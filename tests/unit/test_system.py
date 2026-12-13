@@ -14,7 +14,7 @@ from ouroboros.analysis.syscalls import MODE_SWITCH, RAW_CALL, UNKNOWN_SERVICE
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.system import BLOCK, FIXED
+from ouroboros.passes.system import BLOCK, FIXED, WRITTEN, describe
 
 X64 = "x86:LE:64:default"
 
@@ -150,3 +150,36 @@ def test_far_jump_is_reported(tmp_path: Path) -> None:
     with analysed(tmp_path, blob) as analysis:
         found = [(kind, detail) for _, kind, detail in analysis.program.findings()]
     assert [kind for kind, _ in found] == [MODE_SWITCH], found
+
+
+def test_writes_to_the_process_block_are_named_and_reported(tmp_path: Path) -> None:
+    names = ("set_session", "base_by_call", "set_heap_by_call")
+    text, findings = decompiled(tmp_path, "os-pe-x86_64/pebwrite.O1.exe", *names)
+    # Through the thread register.
+    assert "NtCurrentPeb()" in text["set_session"]
+    assert "->SessionId = param_1;" in text["set_session"]
+    # Through the system library: the pointer it gives back has the same fields.
+    assert "RtlGetCurrentPeb()" in text["base_by_call"]
+    assert "->ImageBaseAddress" in text["base_by_call"]
+    assert "->ProcessHeap = param_1;" in text["set_heap_by_call"]
+    written = [detail for kind, detail in findings if kind == WRITTEN]
+    assert written == ["PEB.SessionId", "PEB.ProcessHeap (undocumented)"]
+    read = [detail for kind, detail in findings if kind == BLOCK]
+    assert "PEB.ImageBaseAddress (undocumented)" in read
+
+
+def test_a_write_says_what_the_field_is_for() -> None:
+    from ouroboros.abi.profiles import Windows64
+    from ouroboros.dialects.pcode import ConstOp, LoadOp, StoreOp, int_type
+
+    field = Windows64.structures["PEB"][0x02]
+    address = ConstOp.of(0, 8).result
+    store = StoreOp.build(operands=[address, ConstOp.of(0, 1).result])
+    kind, detail = describe(store, "PEB", field, BLOCK)
+    assert kind == WRITTEN
+    assert detail.startswith("PEB.BeingDebugged = 0x0: ") and "debugger" in detail
+    load = LoadOp.build(operands=[address], result_types=[int_type(1)])
+    assert describe(load, "PEB", field, BLOCK) == (BLOCK, "PEB.BeingDebugged")
+    # Every link of the module list and every shown string has its line.
+    for structure in ("PEB_LDR_DATA", "LDR_DATA_TABLE_ENTRY", "RTL_USER_PROCESS_PARAMETERS"):
+        assert all(f.written for f in Windows64.structures[structure].values()), structure
