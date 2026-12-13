@@ -12,6 +12,7 @@ libraries for those systems.
 from __future__ import annotations
 
 import argparse
+import random
 import subprocess
 import tempfile
 from pathlib import Path
@@ -120,6 +121,17 @@ def build_environment() -> None:
         print(f"  {binary.relative_to(ROOT)}")
 
 
+def build_packing() -> None:
+    """A plain program carrying one section of fixed-seed noise, for x86-64."""
+    out = ROOT / "tests" / "corpus" / "packing-elf-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        (Path(scratch) / "noise.bin").write_bytes(random.Random(1).randbytes(8192))
+        source = str(SRC / "packing" / "noisy.c")
+        run("gcc", "-O1", f"-Wa,-I{scratch}", "-o", str(out / "noisy.O1"), source)
+    print(f"  {(out / 'noisy.O1').relative_to(ROOT)}")
+
+
 def build_libraries() -> None:
     """A program with zlib linked in statically and no symbols, for x86-64."""
     out = ROOT / "tests" / "corpus" / "libs-elf-x86_64"
@@ -161,6 +173,7 @@ def main() -> int:
         "unpack",
         "crypto",
         "libs",
+        "packing",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
@@ -186,6 +199,9 @@ def main() -> int:
         if target == "unpack":
             # -fno-stack-protector keeps the decode loop simple to emulate.
             build_group("unpack", "-fno-stack-protector")
+            continue
+        if target == "packing":
+            build_packing()
             continue
         if target == "libs":
             build_libraries()
