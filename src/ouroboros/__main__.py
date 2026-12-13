@@ -29,7 +29,7 @@ from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.emulation.engine import Engine
-from ouroboros.emulation.os.linux import Linux
+from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.shared import report_unguarded, shared_globals
@@ -393,12 +393,13 @@ def _report(args: argparse.Namespace) -> int:
 def _emulate(args: argparse.Namespace) -> int:
     """Interpret the program inside `ouro` and print what it did. Nothing runs on this machine."""
     with opened(args) as analysis:
-        if analysis.program.meta("os") != "linux" or analysis.abi is None:
-            # ponytail: Linux processes only; Windows, macOS and boards are the next layers.
-            say("emulate: only Linux programs have a system model so far")
+        system = SYSTEMS.get(str(analysis.program.meta("os")))
+        if system is None or analysis.abi is None:
+            # ponytail: processes of the three systems only; bare-metal boards are a later layer.
+            say("emulate: this program names no system there is a model of")
             return 2
         engine = Engine(analysis)
-        entry = Linux(engine).load((args.target.name, *args.argument))
+        entry = system(engine).load((args.target.name, *args.argument))
         reason = engine.start(args.begin if args.begin is not None else entry, steps=args.steps)
         events = [event for event in engine.events if not args.only or event.kind in args.only]
         if args.json:

@@ -16,7 +16,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.emulation.engine import CODE, WRITES, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault, Memory
-from ouroboros.emulation.os.linux import Linux
+from ouroboros.emulation.os import SYSTEMS, Process
 
 CORPUS = Path(__file__).parents[1] / "corpus"
 
@@ -46,12 +46,12 @@ def test_memory_snapshot_keeps_what_was_there() -> None:
     assert memory.read(0x1FFE, 4) == b"abcd"
 
 
-def machine(tmp_path: Path, binary: str) -> tuple[Engine, Linux, int]:
+def machine(tmp_path: Path, binary: str) -> tuple[Engine, Process, int]:
     copy = tmp_path / Path(binary).name
     shutil.copy(CORPUS / binary, copy)
     assert main(["analyze", str(copy)]) == 0
     engine = Engine(Analysis(ProgramDB(tmp_path / (copy.name + ".ouro"))))
-    system = Linux(engine)
+    system = SYSTEMS[engine.analysis.program.meta("os")](engine)
     return engine, system, system.load()
 
 
@@ -132,3 +132,23 @@ def test_the_command_prints_the_timeline(
     shutil.copy(CORPUS / "emu-elf-i386/decode.O1", copy)
     assert main(["emulate", str(copy), "--only", "decoded text"]) == 0
     assert "decoded text: " in capsys.readouterr().out
+
+
+def test_a_windows_program_runs_from_its_entry_and_reads_its_blocks(tmp_path: Path) -> None:
+    engine, _, entry = machine(tmp_path, "os-pe-x86_64/winblock.O1.exe")
+    # Its main adds one for each of: a process block, an image base, a process id, and a
+    # major version of 6 or more, each read from the blocks with no library call.
+    assert engine.start(entry, steps=50_000) == "the program exited with 4"
+    assert any(call.startswith("_initterm(") for call in told(engine, "library call"))
+
+
+@pytest.mark.parametrize("binary", ["macho-x86_64/basic.O1", "macho-arm64/basic.O1"])
+def test_a_macos_program_starts_at_main(tmp_path: Path, binary: str) -> None:
+    engine, _, entry = machine(tmp_path, binary)
+    assert engine.start(entry, steps=50_000) == "main returned 0"
+    assert "printf(...) = nobody knows (no model)" in told(engine, "library call")
+
+
+def test_every_system_shares_one_process_model() -> None:
+    assert set(SYSTEMS) == {"linux", "windows", "macos"}
+    assert all(issubclass(system, Process) for system in SYSTEMS.values())
