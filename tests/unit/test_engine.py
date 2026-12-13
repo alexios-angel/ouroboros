@@ -316,3 +316,14 @@ def test_a_macos_program_makes_mach_traps_and_reads_the_shared_page(
     assert calls[0] == "task_self_trap() = 0x103"
     assert calls[1].startswith("_kernelrpc_mach_vm_allocate_trap(0x103, ")
     assert calls[2] == 'write(1, "asked the kernel\\n", 0x11) = 0x11'
+
+
+def test_a_32_bit_windows_program_runs(tmp_path: Path) -> None:
+    engine, _, entry = machine(tmp_path, "emu-pe-i386/win32.O1.exe")
+    # Its thread block is reached through another register, and the functions it calls
+    # take their own arguments off the stack; a wrong count would lose the way back.
+    assert engine.start(entry, steps=50_000) == "the program exited with 0"
+    assert "PEB.BeingDebugged: read 0" in told(engine, "environment check")
+    calls = told(engine, "library call")
+    assert any(call.startswith('GetModuleHandleA("kernel32.dll") = ') for call in calls)
+    assert 'puts("no debugger") = 1' in calls

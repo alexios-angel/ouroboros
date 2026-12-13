@@ -397,7 +397,9 @@ def _emulate(args: argparse.Namespace) -> int:
     """Interpret the program inside `ouro` and print what it did. Nothing runs on this machine."""
     with opened(args) as analysis:
         system = SYSTEMS.get(str(analysis.program.meta("os")))
-        if system is None or analysis.abi is None:
+        # Windows programs reach the kernel through libraries, which are modelled by name,
+        # so one can be run with no profile of its raw services.
+        if system is None or (analysis.abi is None and system.system != "windows"):
             # ponytail: processes of the three systems only; bare-metal boards are a later layer.
             say("emulate: this program names no system there is a model of")
             return 2

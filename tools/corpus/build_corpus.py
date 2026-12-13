@@ -288,12 +288,16 @@ def build_emu() -> None:
         binary = out / "machtrap.O1"
         run(*mac, "-O1", "-o", str(binary), str(SRC / "emu" / "machtrap.c"))
         print(f"  {binary.relative_to(ROOT)}")
-    # A Windows program that raises exceptions and catches them, for 64-bit and 32-bit.
-    for folder, windows in (("emu-pe-x86_64", "x86_64-w64-mingw32-gcc"),):
+    # Windows programs: one that raises exceptions and catches them (64-bit), and a
+    # 32-bit one, whose thread block and calling convention differ.
+    for folder, windows, name in (
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "sehwin"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
+    ):
         out = ROOT / "tests" / "corpus" / folder
         out.mkdir(parents=True, exist_ok=True)
-        binary = out / "sehwin.O1.exe"
-        source = str(SRC / "emu" / "sehwin.c")
+        binary = out / f"{name}.O1.exe"
+        source = str(SRC / "emu" / f"{name}.c")
         run(windows, "-O1", "-Wl,--strip-debug", "-o", str(binary), source)
         print(f"  {binary.relative_to(ROOT)}")
 
