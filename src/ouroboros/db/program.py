@@ -279,6 +279,55 @@ class ProgramDB:
         )
         return [Symbol(*row) for row in rows]
 
+    def symbol_before(self, address: int) -> Symbol | None:
+        """The symbol at `address`, or the nearest one below it."""
+        row = self._db.execute(
+            "SELECT address, name, kind, size, source FROM symbols WHERE address <= ? "
+            "ORDER BY address DESC, id LIMIT 1",
+            (address,),
+        ).fetchone()
+        return None if row is None else Symbol(*row)
+
+    def function_containing(self, address: int) -> Function | None:
+        """The function one of whose blocks holds `address`."""
+        row = self._db.execute(
+            "SELECT function FROM blocks WHERE start <= ? AND stop > ? ORDER BY start DESC LIMIT 1",
+            (address, address),
+        ).fetchone()
+        return None if row is None else self.function_at(row[0])
+
+    def describe(self, address: int) -> list[str]:
+        """What is known about an address, one fact a line."""
+        segment = self.segment_at(address)
+        if segment is None:
+            return [f"{address:#x} is in no segment of the program"]
+        rights = "".join(
+            letter if allowed else "-"
+            for letter, allowed in zip(
+                "rwx", (segment.readable, segment.writable, segment.executable), strict=True
+            )
+        )
+        lines = [f"segment {segment.name} {rights}, {address - segment.start:#x} from its start"]
+        symbol = self.symbol_before(address)
+        if symbol is not None and self.segment_at(symbol.address) == segment:
+            distance = address - symbol.address
+            lines.append(f"symbol {symbol.name}" + (f" + {distance:#x}" if distance else ""))
+        function = self.function_containing(address)
+        if function is not None:
+            lines.append(f"function {function.name}, {address - function.entry:#x} from its entry")
+        text = self.string_at(address)
+        if text is not None:
+            lines.append(f"string {text!r}")
+        row = self._db.execute(
+            "SELECT text FROM instructions WHERE address = ?", (address,)
+        ).fetchone()
+        if row is not None:
+            lines.append(f"instruction {row[0]}")
+        lines += [
+            f"finding {kind}: {detail}" for at, kind, detail in self.findings() if at == address
+        ]
+        return lines
+
     def symbol_named(self, name: str) -> Symbol | None:
         row = self._db.execute(
             "SELECT address, name, kind, size, source FROM symbols WHERE name = ? ORDER BY id",

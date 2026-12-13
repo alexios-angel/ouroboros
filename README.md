@@ -17,7 +17,8 @@ decompiles to C. [CLAUDE.md](CLAUDE.md) lists the milestones;
 uv run ouro decompile program            # analyse, decompile, print C
 uv run ouro decompile program --function main
 uv run ouro status program               # what is done, left and failed
-uv run ouro report program               # raw system calls, system structures, known cryptography
+uv run ouro report program               # raw system calls, system structures, cryptography, libraries
+uv run ouro describe program 0x401000    # what is at an address or symbol
 uv run ouro profile program main          # what each block of a function costs symbolic execution
 uv run ouro unpack program               # recover and print code the program unpacks at run time
 uv run ouro decompile program -j 4       # the same output, on four cores

@@ -288,6 +288,20 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _describe(args: argparse.Namespace) -> int:
+    """Print what an address is: its segment, nearest symbol, function and contents."""
+    with opened(args) as analysis:
+        program = analysis.program
+        symbol = None if args.place.startswith("0x") else program.symbol_named(args.place)
+        if symbol is None and not args.place.startswith("0x"):
+            print(f"ouro: no symbol named {args.place}", file=sys.stderr)
+            return 1
+        address = _number(args.place) if symbol is None else symbol.address
+        print(f"{address:#010x}")
+        print("\n".join(f"  {line}" for line in program.describe(address)))
+    return 0
+
+
 def _decompile(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
@@ -451,6 +465,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--all", action="store_true", help="print every function, not only the recovered"
     )
     made.add_argument("-o", "--output", type=Path, help="write the C here instead of printing")
+    made = command("describe", _describe, "print what is at an address or symbol")
+    made.add_argument("place", help="a 0x address, or a symbol's name")
     command("report", _report, "print the findings: raw system calls, system structures reached")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
