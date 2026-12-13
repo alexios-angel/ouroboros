@@ -280,6 +280,14 @@ def build_emu() -> None:
     watched = ROOT / "tests" / "corpus" / "emu-elf-x86_64" / "watched.O1"
     run(*compiler, *flags, "-o", str(watched), str(SRC / "emu" / "watched.c"))
     print(f"  {watched.relative_to(ROOT)}")
+    # A macOS program that asks the kernel directly, for both processors.
+    for target in ("macho-x86_64", "macho-arm64"):
+        mac, _ = TARGETS[target]
+        out = ROOT / "tests" / "corpus" / f"emu-{target}"
+        out.mkdir(parents=True, exist_ok=True)
+        binary = out / "machtrap.O1"
+        run(*mac, "-O1", "-o", str(binary), str(SRC / "emu" / "machtrap.c"))
+        print(f"  {binary.relative_to(ROOT)}")
     # A Windows program that raises exceptions and catches them, for 64-bit and 32-bit.
     for folder, windows in (("emu-pe-x86_64", "x86_64-w64-mingw32-gcc"),):
         out = ROOT / "tests" / "corpus" / folder

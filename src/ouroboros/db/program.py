@@ -538,14 +538,17 @@ class ProgramDB:
         yield from self._rows("SELECT address, kind, detail FROM findings ORDER BY 1, 2, 3")
 
     def set_service(self, address: int, number: int) -> None:
-        self._db.execute("INSERT OR REPLACE INTO services VALUES (?, ?)", (address, number))
+        # A 64-bit number with its top bit set (a macOS Mach trap on AArch64) is kept as
+        # the negative number it is, since the file's integers are signed.
+        kept = number - (1 << 64) if number >> 63 else number
+        self._db.execute("INSERT OR REPLACE INTO services VALUES (?, ?)", (address, kept))
 
     def service_at(self, address: int) -> int | None:
         """The kernel service number the system call at `address` asks for, when known."""
         row = self._db.execute(
             "SELECT number FROM services WHERE address = ?", (address,)
         ).fetchone()
-        return None if row is None else row[0]
+        return None if row is None else row[0] % (1 << 64)
 
     def add_string(self, address: int, length: int, value: str) -> None:
         self._db.execute(

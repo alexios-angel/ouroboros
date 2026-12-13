@@ -303,3 +303,16 @@ def test_windows_exceptions_reach_the_programs_own_handlers(tmp_path: Path) -> N
         "breakpoint (0x80000003)",
         "access violation (0xc0000005)",
     ]
+
+
+@pytest.mark.parametrize("target", ["macho-x86_64", "macho-arm64"])
+def test_a_macos_program_makes_mach_traps_and_reads_the_shared_page(
+    tmp_path: Path, target: str
+) -> None:
+    engine, _, entry = machine(tmp_path, f"emu-{target}/machtrap.O1")
+    # It returns 0 only if it got a task port, a piece of memory and the page's first byte.
+    assert engine.start(entry, steps=50_000) == "main returned 0"
+    calls = told(engine, "system call")
+    assert calls[0] == "task_self_trap() = 0x103"
+    assert calls[1].startswith("_kernelrpc_mach_vm_allocate_trap(0x103, ")
+    assert calls[2] == 'write(1, "asked the kernel\\n", 0x11) = 0x11'
