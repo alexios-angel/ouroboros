@@ -70,6 +70,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.heritage",
     "ouroboros.passes.simplify",
     "ouroboros.passes.known_bits",
+    "ouroboros.passes.unflatten",
     "ouroboros.passes.mba",
     "ouroboros.passes.idioms",
     "ouroboros.passes.double_prec",

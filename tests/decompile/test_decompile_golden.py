@@ -48,7 +48,11 @@ def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     arguments = [str(binary), "--project", str(project), "--names", str(sidecar), "-o", str(out)]
     assert ouro("decompile", *arguments) == 0
     assert out.read_text() == golden.read_text()
-    assert out.read_text() != golden_c(binary).read_text()
+    # A binary that keeps its symbols (the flatten fixture) gives the suggester
+    # nothing to rename, so its named text equals the unnamed text; otherwise the
+    # applied names must have changed something.
+    if names.read_sidecar(sidecar):
+        assert out.read_text() != golden_c(binary).read_text()
     if os.environ.get("OURO_ZIPAPP") is not None:
         return
     # Taking the names off again gives back the unnamed text, byte for byte.
@@ -58,7 +62,8 @@ def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
         plain = listing(analysis, "c")
     naming = names.decide(texts, names.read_sidecar(sidecar))
     assert naming.dropped == []
-    assert naming.locals or naming.globals
+    # No suggestions for a symbol-keeping binary; otherwise some were applied.
+    assert not names.read_sidecar(sidecar) or naming.locals or naming.globals
     for entry, text in texts.items():
         assert naming.strip(entry, naming.apply(entry, text)) == text
     assert plain.endswith("\n".join(texts.values()))

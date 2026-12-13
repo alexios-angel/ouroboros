@@ -181,6 +181,42 @@ def test_without_the_mba_pass_the_obfuscation_stays(tmp_path: Path) -> None:
     assert "^" in text["mba_add"] and "&" in text["mba_add"]
 
 
+@pytest.mark.parametrize("build", ["O0", "O1"])
+def test_flattened_function_reads_like_the_plain_one(tmp_path: Path, build: str) -> None:
+    text = decompiled(
+        tmp_path,
+        f"obf-x86_64/flatten.{build}",
+        "plain_gcd",
+        "flat_gcd",
+        "plain_steps",
+        "flat_steps",
+    )
+    # The dispatcher and its state variable are gone: no switch, and the loop
+    # count matches the plainly written version.
+    assert "switch" not in text["flat_gcd"]
+    assert text["flat_gcd"].count("while (") == text["plain_gcd"].count("while (") == 1
+    # The straight-line flattened function collapses to one expression, like the plain one.
+    assert "switch" not in text["flat_steps"] and "while" not in text["flat_steps"]
+    assert "* 3" in text["flat_steps"] and "* 3" in text["plain_steps"]
+
+
+def test_unflatten_leaves_ordinary_control_flow_alone(tmp_path: Path) -> None:
+    # A real switch and a real loop that were never flattened are untouched.
+    text = decompiled(tmp_path, "elf-x86_64/basic.O0", "classify", "gcd")
+    assert "switch (param_1)" in text["classify"] and text["classify"].count("case ") == 7
+    assert "while (" in text["gcd"] and "goto" not in text["gcd"]
+
+
+@pytest.mark.parametrize("name", ["flat_gcd", "flat_steps"])
+def test_without_the_unflatten_pass_the_dispatcher_stays(tmp_path: Path, name: str) -> None:
+    passes = tuple(pass_name for pass_name in DEFAULT_PASSES if pass_name != "unflatten")
+    plain = name.replace("flat", "plain")
+    text = decompiled(tmp_path, "obf-x86_64/flatten.O0", name, plain, passes=passes)
+    # Left flattened, the function keeps a dispatcher the plain version never had.
+    assert text[name] != text[plain]
+    assert "switch" in text[name] or "while" in text[name]
+
+
 def test_strings_and_symbols_are_named(tmp_path: Path) -> None:
     text = decompiled(tmp_path, "elf-x86_64/basic.O2", "main")
     assert '"gcd=%u fib=%ld class=%d sum=%d collatz=%d\\n"' in text["main"]
