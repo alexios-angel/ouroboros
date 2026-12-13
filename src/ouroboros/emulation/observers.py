@@ -120,8 +120,11 @@ class Indicators:
         if event.kind not in ("system call", "library call"):
             return
         for text in QUOTED.findall(event.detail):
-            if text.startswith("/"):
+            text = text.replace("\\\\", "\\")  # as the program wrote it, not as it is shown
+            if text.startswith("/") or text[1:3] == ":\\":
                 self.found.setdefault(text, "path")
+            elif event.detail.startswith("Reg") and "\\" in text:
+                self.found.setdefault(text, "registry key")
             elif ADDRESS.match(text):
                 self.found.setdefault(text, "address")
             elif "." in text and " " not in text and len(text) > 4:

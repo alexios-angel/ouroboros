@@ -79,3 +79,68 @@ ENVIRONMENT = {
     "USERPROFILE": f"C:\\Users\\{USER}",
     "windir": "C:\\Windows",
 }
+
+# Where a program started with no directory of its own finds itself.
+HOME = ENVIRONMENT["USERPROFILE"]
+# What exists on the disk beyond what the program makes: lower-cased, no trailing backslash.
+DIRECTORIES = (
+    {"c:", "c:\\users", "c:\\program files", "c:\\programdata"}
+    | {value.lower() for value in ENVIRONMENT.values() if value.startswith("C:\\")}
+    | {SYSTEM.lower()}
+)
+FILES = {
+    f"{SYSTEM}\\{name}".lower()
+    for name in ("ntdll.dll", "kernel32.dll", "kernelbase.dll", "user32.dll", "advapi32.dll",
+                 "cmd.exe", "svchost.exe", "explorer.exe", "rundll32.exe", "drivers\\etc\\hosts")
+}  # fmt: skip
+# Parts of a file or key name that belong to a virtual machine or an analysis tool. Asking
+# for one is a question: not there on this machine, there on the other answer.
+MARKS = ("vbox", "virtualbox", "vmware", "vmtools", "qemu", "sandboxie", "\\wine",
+         "xenservice", "wireshark", "procmon", "x64dbg", "ollydbg", "idaq")  # fmt: skip
+# The registry of an ordinary machine: a key to its values. A made-up desk, the same each run.
+REGISTRY: dict[str, dict[str, str]] = {
+    "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion": {
+        "ProductName": "Windows 10 Pro",
+        "CurrentBuild": "19045",
+        "CurrentVersion": "6.3",
+        "RegisteredOwner": USER,
+    },
+    "HKLM\\SOFTWARE\\Microsoft\\Cryptography": {
+        "MachineGuid": "5a1c3e7d-2b4f-4c6a-9d8e-0f1a2b3c4d5e"
+    },
+    "HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS": {
+        "SystemManufacturer": "Dell Inc.",
+        "SystemProductName": "OptiPlex 7090",
+    },
+    "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run": {},
+    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run": {},
+}
+# The ends of the keys whose values Windows runs at each logon.
+STARTS = ("\\currentversion\\run", "\\currentversion\\runonce")
+# The ATT&CK technique a call is evidence of. An indicator, not a verdict: installers and
+# games make the same calls.
+TECHNIQUES = {
+    name + suffix: technique
+    for names, technique in (
+        (("CreateRemoteThread", "WriteProcessMemory", "VirtualAllocEx", "QueueUserAPC"), "T1055"),
+        (("CreateToolhelp32Snapshot", "Process32First", "Process32Next", "EnumProcesses"), "T1057"),
+        (("GetComputerName", "GetSystemInfo", "GetNativeSystemInfo", "GetVersionEx",
+          "GlobalMemoryStatusEx", "GetVolumeInformation"), "T1082"),
+        (("GetUserName",), "T1033"),
+        (("FindFirstFile", "FindFirstFileEx", "FindNextFile", "GetLogicalDrives"), "T1083"),
+        (("RegOpenKeyEx", "RegOpenKey", "RegQueryValueEx", "RegEnumKeyEx"), "T1012"),
+        (("RegSetValueEx", "RegCreateKeyEx", "RegDeleteValue", "RegDeleteKey"), "T1112"),
+        (("URLDownloadToFile", "InternetOpenUrl", "InternetReadFile"), "T1105"),
+        (("InternetOpen", "InternetConnect", "HttpOpenRequest", "HttpSendRequest",
+          "WinHttpOpen", "WinHttpConnect", "WinHttpSendRequest"), "T1071.001"),
+        (("CreateProcess", "WinExec", "ShellExecute", "ShellExecuteEx"), "T1106"),
+        (("AdjustTokenPrivileges", "OpenProcessToken", "DuplicateTokenEx"), "T1134"),
+        (("CreateService", "StartService", "OpenSCManager"), "T1543.003"),
+        (("SetWindowsHookEx", "GetAsyncKeyState", "GetKeyState"), "T1056.001"),
+        (("DeleteFile",), "T1070.004"),
+        (("GetClipboardData",), "T1115"),
+        (("BitBlt", "GetDC"), "T1113"),
+    )
+    for name in names
+    for suffix in ("", "A", "W")
+}  # fmt: skip

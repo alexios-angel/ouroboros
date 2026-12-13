@@ -1,0 +1,338 @@
+"""The files and the registry a Windows program is shown, and what it does to them.
+
+Nothing here touches the host: a file the program makes lives in the model
+(`Windows.store`) and is kept for the reader; the only file that is really
+read is the program itself, since programs read their own image. What exists
+beyond that is a short list in `hide.py`. A name that belongs to a virtual
+machine or an analysis tool is a question with a second answer.
+
+Return values, error codes and what is written were checked against Wine's
+`dlls/kernelbase/file.c` and `registry.c`; none of its code is used.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import ouroboros.emulation.os.hide as hide
+from ouroboros.emulation.os.kernel32 import both, encoded, fail, number, windows
+from ouroboros.emulation.os.windows import Windows
+from ouroboros.emulation.vm import Value
+
+FILE_NOT_FOUND, INVALID_HANDLE, FILE_EXISTS, ALREADY_EXISTS, MORE_DATA = 2, 6, 80, 183, 234
+CREATE_NEW, CREATE_ALWAYS, OPEN_EXISTING, OPEN_ALWAYS, TRUNCATE_EXISTING = 1, 2, 3, 4, 5
+DIRECTORY, ARCHIVE = 0x10, 0x20
+ROOTS = {0x80000000: "HKCR", 0x80000001: "HKCU", 0x80000002: "HKLM", 0x80000003: "HKU"}
+# ponytail: a file the program makes is kept whole in memory, up to this much.
+LARGEST = 1 << 24
+
+
+def invalid(os: Windows) -> int:
+    return (1 << 8 * os.word) - 1
+
+
+def marked(os: Windows, name: str) -> bool:
+    """Whether a name of a virtual machine or an analysis tool is said to be there."""
+    if not any(mark in name.lower() for mark in hide.MARKS):
+        return False
+    return bool(os.choose(f"is {name} there", 0, 1))
+
+
+# Files.
+
+
+def path_of(os: Windows, value: Value, wide: bool) -> str | None:
+    """The full path a program means by the text at `value`."""
+    text = os.text(value, wide)
+    if not text:
+        return None
+    text = text.removeprefix("\\\\?\\").replace("/", "\\")
+    return text if text[1:2] == ":" or text.startswith("\\\\") else f"{hide.HOME}\\{text}"
+
+
+def kind(os: Windows, path: str) -> int:
+    """What is at `path`: nothing (0), a directory or a file, as file attributes."""
+    low = path.lower().rstrip("\\")
+    if low in hide.DIRECTORIES or low in os.store.folders:
+        return DIRECTORY
+    made = low in os.store.files or low == os.path.lower() or low in hide.FILES
+    return ARCHIVE if made or marked(os, path) else 0
+
+
+def size_of(os: Windows, low: str) -> int:
+    made = os.store.files.get(low)
+    if made is not None:
+        return len(made)
+    binary = Path(str(os.analysis.program.meta("binary", "")))
+    return binary.stat().st_size if low == os.path.lower() and binary.is_file() else 0
+
+
+def read_at(os: Windows, low: str, position: int, count: int) -> bytes:
+    made = os.store.files.get(low)
+    if made is not None:
+        return bytes(made[position : position + count])
+    binary = Path(str(os.analysis.program.meta("binary", "")))
+    if low != os.path.lower() or not binary.is_file():
+        return b""
+    with binary.open("rb") as file:
+        file.seek(position)
+        return file.read(count)
+
+
+@both("CreateFile", 7)
+def _create_file(os: Windows, args: list[Value], wide: bool) -> Value:
+    path, how = path_of(os, args[0], wide), args[4]
+    if path is None or how is None:
+        return None
+    low, exists = path.lower(), bool(kind(os, path))
+    if not exists and how in (OPEN_EXISTING, TRUNCATE_EXISTING):
+        return fail(os, FILE_NOT_FOUND, invalid(os))
+    if exists and how == CREATE_NEW:
+        return fail(os, FILE_EXISTS, invalid(os))
+    os.last_error = ALREADY_EXISTS if exists and how in (CREATE_ALWAYS, OPEN_ALWAYS) else 0
+    if how in (CREATE_NEW, CREATE_ALWAYS, TRUNCATE_EXISTING) or not exists:
+        os.store.files[low] = bytearray()
+    handle = os.handle()
+    os.store.opened[handle] = [low, 0]
+    return handle
+
+
+@windows("WriteFile", 5)
+def _write_file(os: Windows, args: list[Value]) -> Value:
+    handle, buffer, count, written, _ = args
+    entry = os.store.opened.get(handle or 0)
+    if entry and buffer and count:
+        low, position = entry
+        file = os.store.files.setdefault(low, bytearray())
+        if position + count <= LARGEST:
+            file[position : position + count] = os.engine.read(buffer, count)
+        entry[1] = position + count
+    os.put(written, count or 0)  # everything asked for was written
+    return 1
+
+
+@windows("ReadFile", 5)
+def _read_file(os: Windows, args: list[Value]) -> Value:
+    handle, buffer, count, read, _ = args
+    entry = os.store.opened.get(handle or 0)
+    data = b""
+    if entry and buffer and count:
+        data = read_at(os, entry[0], entry[1], min(count, LARGEST))
+        os.engine.write(buffer, data)
+        entry[1] += len(data)
+    os.put(read, len(data))  # nothing more to read is the end of the file, not an error
+    return 1
+
+
+def _seek(os: Windows, handle: Value, distance: int, method: Value) -> int | None:
+    entry = os.store.opened.get(handle or 0)
+    if entry is None or method is None or method not in (0, 1, 2):
+        return None
+    start = (0, entry[1], size_of(os, entry[0]))[method]
+    entry[1] = max(0, start + distance)
+    return entry[1]
+
+
+def _signed(value: int, bits: int) -> int:
+    return value - (1 << bits) if value >> (bits - 1) else value
+
+
+@windows("SetFilePointer", 4)
+def _set_pointer(os: Windows, args: list[Value]) -> Value:
+    handle, low, high, method = args
+    upper = number(os, high, 4) if high else None
+    distance = _signed((low or 0) & 0xFFFFFFFF, 32) if upper is None else (low or 0) & 0xFFFFFFFF
+    distance = distance if upper is None else _signed(upper << 32 | distance, 64)
+    position = _seek(os, handle, distance, method)
+    if position is None:
+        return fail(os, INVALID_HANDLE, 0xFFFFFFFF)
+    os.put(high, position >> 32)
+    return position & 0xFFFFFFFF
+
+
+@windows("SetFilePointerEx", 5)
+def _set_pointer_ex(os: Windows, args: list[Value]) -> Value:
+    # A 64-bit distance is one argument to a 64-bit program and two to a 32-bit one.
+    if os.word == 8:
+        handle, distance, new, method = args[:4]
+    else:
+        handle, low, high, new, method = args
+        distance = None if low is None or high is None else high << 32 | low
+    if distance is None:
+        return None
+    position = _seek(os, handle, _signed(distance, 64), method)
+    if position is None:
+        return fail(os, INVALID_HANDLE)
+    os.put(new, position, 8)
+    return 1
+
+
+@windows("GetFileSize", 2)
+def _file_size(os: Windows, args: list[Value]) -> Value:
+    entry = os.store.opened.get(args[0] or 0)
+    if entry is None:
+        return fail(os, INVALID_HANDLE, 0xFFFFFFFF)
+    size = size_of(os, entry[0])
+    os.put(args[1], size >> 32)
+    return size & 0xFFFFFFFF
+
+
+@windows("GetFileSizeEx", 2)
+def _file_size_ex(os: Windows, args: list[Value]) -> Value:
+    entry = os.store.opened.get(args[0] or 0)
+    if entry is None:
+        return fail(os, INVALID_HANDLE)
+    os.put(args[1], size_of(os, entry[0]), 8)
+    return 1
+
+
+@both("GetFileAttributes", 1)
+def _attributes(os: Windows, args: list[Value], wide: bool) -> Value:
+    path = path_of(os, args[0], wide)
+    if path is None:
+        return None
+    return kind(os, path) or fail(os, FILE_NOT_FOUND, 0xFFFFFFFF)
+
+
+@both("DeleteFile", 1)
+def _delete(os: Windows, args: list[Value], wide: bool) -> Value:
+    path = path_of(os, args[0], wide)
+    if path is None:
+        return None
+    if not kind(os, path):
+        return fail(os, FILE_NOT_FOUND)
+    os.store.files.pop(path.lower(), None)
+    return 1
+
+
+@both("CreateDirectory", 2)
+def _create_directory(os: Windows, args: list[Value], wide: bool) -> Value:
+    path = path_of(os, args[0], wide)
+    if path is None:
+        return None
+    if kind(os, path):
+        return fail(os, ALREADY_EXISTS)
+    os.store.folders.add(path.lower().rstrip("\\"))
+    return 1
+
+
+def _given(function: str, text: str, room_first: bool) -> None:
+    """A fixed directory: its length when it fits, else the room it needs, as Windows answers."""
+
+    @both(function, 2)
+    def _directory(os: Windows, args: list[Value], wide: bool) -> Value:
+        room, buffer = args if room_first else args[::-1]
+        if buffer and (room or 0) > len(text):
+            os.engine.write(buffer, encoded(text, wide))
+            return len(text)
+        return len(text) + 1
+
+
+_given("GetTempPath", hide.ENVIRONMENT["TEMP"] + "\\", True)
+_given("GetCurrentDirectory", hide.HOME, True)
+_given("GetWindowsDirectory", hide.ENVIRONMENT["windir"], False)
+_given("GetSystemDirectory", hide.SYSTEM, False)
+windows("FlushFileBuffers", 1)(lambda _os, _: 1)
+# ponytail: a directory is never listed; a search finds nothing. A listing needs a tree of files.
+both("FindFirstFile", 2)(lambda os, _args, _wide: fail(os, FILE_NOT_FOUND, invalid(os)))
+both("FindFirstFileEx", 6)(lambda os, _args, _wide: fail(os, FILE_NOT_FOUND, invalid(os)))
+
+
+# The registry. Its functions answer with the error itself, not through the last error.
+
+
+def key_of(os: Windows, root: Value, sub: Value, wide: bool) -> str | None:
+    base = ROOTS.get((root or 0) & 0xFFFFFFFF) or os.store.keys_open.get(root or 0)
+    text = os.text(sub, wide) if sub else ""
+    if base is None or text is None:
+        return None
+    return f"{base}\\{text}".rstrip("\\")
+
+
+def key_there(os: Windows, name: str) -> bool:
+    low = name.lower()
+    known = (key.lower() for key in (*hide.REGISTRY, *os.store.keys))
+    return any(key == low or key.startswith(low + "\\") for key in known) or marked(os, name)
+
+
+def _open(os: Windows, name: str, out: Value) -> int:
+    handle = os.handle()
+    os.store.keys_open[handle] = name
+    os.put(out, handle, os.word)
+    return 0
+
+
+def _open_key(os: Windows, args: list[Value], wide: bool) -> Value:
+    name = key_of(os, args[0], args[1], wide)
+    if name is None:
+        return INVALID_HANDLE
+    return _open(os, name, args[4]) if key_there(os, name) else FILE_NOT_FOUND
+
+
+both("RegOpenKeyEx", 5)(_open_key)
+both("RegOpenKey", 3)(lambda os, args, wide: _open_key(os, [*args[:2], 0, 0, args[2]], wide))
+
+
+@both("RegCreateKeyEx", 9)
+def _create_key(os: Windows, args: list[Value], wide: bool) -> Value:
+    name = key_of(os, args[0], args[1], wide)
+    if name is None:
+        return INVALID_HANDLE
+    os.put(args[8], 2 if key_there(os, name) else 1)  # opened an existing key, or made a new one
+    os.store.keys.setdefault(name, {})
+    return _open(os, name, args[7])
+
+
+def _value(os: Windows, key: str, name: str, wide: bool) -> tuple[int, bytes] | None:
+    """A value's type and bytes: what the program stored, else what the machine is said to hold."""
+    stored = {k.lower(): v for k, v in os.store.keys.get(key, {}).items()}.get(name.lower())
+    if stored is not None:
+        return stored
+    known = {k.lower(): v for k, v in hide.REGISTRY.items()}.get(key.lower(), {})
+    text = {k.lower(): v for k, v in known.items()}.get(name.lower())
+    return None if text is None else (1, encoded(text, wide))
+
+
+@both("RegQueryValueEx", 6)
+def _query_value(os: Windows, args: list[Value], wide: bool) -> Value:
+    handle, name, _, kind_out, data, size = args
+    key = os.store.keys_open.get(handle or 0) or ROOTS.get((handle or 0) & 0xFFFFFFFF)
+    text = os.text(name, wide) if name else ""
+    if key is None or text is None:
+        return INVALID_HANDLE
+    found = _value(os, key, text, wide)
+    if found is None:
+        return FILE_NOT_FOUND
+    room = number(os, size, 4) if data and size else 0
+    os.put(kind_out, found[0])
+    os.put(size, len(found[1]))
+    if not data:
+        return 0
+    if room < len(found[1]):
+        return MORE_DATA
+    os.engine.write(data, found[1])
+    return 0
+
+
+@both("RegSetValueEx", 6)
+def _set_value(os: Windows, args: list[Value], wide: bool) -> Value:
+    handle, name, _, kind_in, data, size = args
+    key = os.store.keys_open.get(handle or 0)
+    text = os.text(name, wide) if name else ""
+    if key is None or text is None or kind_in is None:
+        return INVALID_HANDLE
+    held = os.engine.read(data, min(size or 0, 0x10000)) if data else b""
+    # ponytail: kept as the bytes given; a value set narrow and read wide is not converted.
+    os.store.keys.setdefault(key, {})[text] = (kind_in, held)
+    if key.lower().endswith(hide.STARTS):
+        os.engine.emit("persistence", f"set {key}\\{text}: runs at each logon", "T1547.001")
+    return 0
+
+
+@both("RegDeleteValue", 2)
+def _delete_value(os: Windows, args: list[Value], wide: bool) -> Value:
+    key = os.store.keys_open.get(args[0] or 0)
+    text = os.text(args[1], wide) if args[1] else ""
+    if key is None or text is None:
+        return INVALID_HANDLE
+    return 0 if os.store.keys.get(key, {}).pop(text, None) is not None else FILE_NOT_FOUND

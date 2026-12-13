@@ -216,7 +216,7 @@ def _file_type(os: Windows, args: list[Value]) -> Value:
     handle = args[0] or 0
     if _standard(handle):
         return 2  # a character device
-    if 12 < handle <= os.handles and handle % 4 == 0:
+    if handle in os.store.opened:
         return 1  # a file on a disk
     return fail(os, INVALID_HANDLE)
 
@@ -230,17 +230,10 @@ def _console_mode(os: Windows, args: list[Value]) -> Value:
     return 1
 
 
-@windows("WriteFile", 5)
 @windows("WriteConsoleA", 5)
 @windows("WriteConsoleW", 5)
 def _write(os: Windows, args: list[Value]) -> Value:
     os.put(args[3], args[2] or 0)  # everything asked for was written
-    return 1
-
-
-@windows("ReadFile", 5)
-def _read(os: Windows, args: list[Value]) -> Value:
-    os.put(args[3], 0)  # nothing is there to read: the end of the file
     return 1
 
 

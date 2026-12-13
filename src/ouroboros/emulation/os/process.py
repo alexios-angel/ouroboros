@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from ouroboros.emulation.engine import READS, USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
@@ -93,6 +93,9 @@ class Process:
 
     system = ""
     services: dict[str, Service] = {}  # noqa: RUF012
+
+    # The ATT&CK technique a call of a library function is evidence of, by its name.
+    techniques: ClassVar[dict[str, str]] = {}
 
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
@@ -293,7 +296,11 @@ class Process:
                 engine.emit(LIBRARY_CALL, f"{name}({', '.join(map(self.show, taken))})")
                 return goes
             shown = ", ".join(map(self.show, taken))
-            engine.emit(LIBRARY_CALL, f"{name}({shown}) = {self.show(result)}")
+            engine.emit(
+                LIBRARY_CALL,
+                f"{name}({shown}) = {self.show(result)}",
+                self.techniques.get(name, ""),
+            )
         if prototype.integer_result:
             engine.reg_write(prototype.integer_result, result)
         back = self.leave()

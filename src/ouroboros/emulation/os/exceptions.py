@@ -1,7 +1,13 @@
 """Structured exceptions on 64-bit Windows: the handler is found as the system finds it.
 
-An exception is a record and a context. The functions the program is inside
-are searched from the innermost out; each one's entry in the image's function
+An exception is a record and a context. The order is the system's (checked
+against Wine's `dlls/ntdll/exception.c` and `signal_x86_64.c`): the vectored
+handlers the program added, then the functions the program is inside, from the
+innermost out, then the filter it set for exceptions nobody handled. A handler
+that says to go on is obeyed as the context then reads, so one that moves the
+instruction pointer or changes a register has done so.
+
+For the functions the program is inside, each one's entry in the image's function
 table says whether it has a handler, and for the C handler the table of
 guarded ranges that follows names a filter and where to go on. A filter is the
 program's own code and is called in the model; its answer decides.
@@ -14,7 +20,7 @@ stack pointer is. Handlers other than the C one are skipped and said so.
 from __future__ import annotations
 
 import struct
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ouroboros.emulation.os.process import CONTINUE
 from ouroboros.emulation.vm import Value
@@ -33,6 +39,10 @@ NAMES = {
 }
 # A filter slot holding this means "run the handler" with no filter to ask.
 EXECUTE_HANDLER = 1
+# The general registers in the order a context holds them, from offset 0x78; the
+# instruction pointer follows.
+GENERAL = ("RAX", "RCX", "RDX", "RBX", "RSP", "RBP", "RSI", "RDI")
+GENERAL += tuple(f"R{n}" for n in range(8, 16))
 
 
 def _function(os: Windows, pc: int) -> tuple[int, int, int] | None:
@@ -89,8 +99,9 @@ def raise_exception(
     """Deliver an exception; gives where the run goes on, or None when nobody handles it.
 
     `resume` is where, and with what stack pointer, the program goes on if a
-    filter says to continue. `inside` says the exception arose at `address` in
-    running code; otherwise the innermost function is the caller of what raised it.
+    handler says to continue and leaves the context alone. `inside` says the
+    exception arose at `address` in running code; otherwise the innermost function
+    is the caller of what raised it.
     """
     engine, record, context, pointers = os.engine, os.record, os.record + 0x100, os.record + 0x600
     sp_name = os.analysis.conventions.stack_pointer
@@ -105,8 +116,11 @@ def raise_exception(
     )
     held = bytearray(0x4D0)
     held[0x30:0x34] = (0x10000B).to_bytes(4, "little")
-    held[0x98:0xA0] = sp.to_bytes(8, "little")
-    held[0xF8:0x100] = address.to_bytes(8, "little")
+    # What the context says of each register when the handlers are asked: a register
+    # nobody knows reads as zero, and is put back only if a handler changes it.
+    told = [engine.reg_read(name) or 0 for name in GENERAL] + [resume[0]]
+    told[GENERAL.index("RSP")] = resume[1]
+    held[0x78:0x100] = struct.pack("<17Q", *told)
     engine.write(context, bytes(held))
     engine.write(pointers, struct.pack("<QQ", record, context))
     # Each function the program is inside: an address in it, its stack pointer, and how
@@ -122,35 +136,52 @@ def raise_exception(
         for check, target in _guarded(os, pc)
     ]
 
-    def handle(at: int) -> int:
-        frame_sp, keep, _, target = found[at]
+    # Who is asked, in order: ("vectored", handler), ("frame", a guarded range), ("last", filter).
+    asks: list[tuple[str, Any]] = [("vectored", handler) for handler in os.vectored]
+    asks += [("frame", one) for one in found]
+    asks += [("last", os.unhandled)] if os.unhandled else []
+
+    def handle(frame: tuple[int, int, int, int]) -> int:
+        frame_sp, keep, _, target = frame
         del engine.calls[keep:]
         engine.reg_write(sp_name, frame_sp)
         engine.emit(EXCEPTION, f"handled: the run goes on at {target:#x}")
         return target
 
+    def go_on() -> int:
+        """Continue as the context now reads: a handler may have changed it."""
+        now = struct.unpack("<17Q", engine.read(context + 0x78, 0x88))
+        engine.reg_write(sp_name, resume[1])
+        for name, before, after in zip(GENERAL, told, now, strict=False):
+            if after != before:
+                engine.reg_write(name, after)
+        engine.emit(EXCEPTION, f"a handler said to go on at {now[16]:#x}")
+        return now[16]
+
     def decide(at: int, verdict: Value) -> int | None:
         if verdict is None:
-            engine.stop("a filter's answer to an exception is not known")
+            engine.stop("a handler's answer to an exception is not known")
             return None
+        kind, what = asks[at]
         answer = (verdict & 0xFFFFFFFF) - ((verdict & 0x80000000) << 1)
-        if answer > 0:
-            return handle(at)
         if answer < 0:
-            engine.reg_write(sp_name, resume[1])
-            engine.emit(EXCEPTION, f"a filter said to go on at {resume[0]:#x}")
-            return resume[0]
+            return go_on()
+        if kind == "frame" and answer > 0:
+            return handle(what)
         return search(at + 1)
 
     def search(first: int) -> int | None:
-        for at in range(first, len(found)):
-            check = found[at][2]
-            if check == EXECUTE_HANDLER:
-                return handle(at)
-            # Ask the program's own filter, on a part of the stack below everything in use.
+        for at in range(first, len(asks)):
+            kind, what = asks[at]
+            if kind == "frame" and what[2] == EXECUTE_HANDLER:
+                return handle(what)
+            # Ask the program's own code, on a part of the stack below everything in use.
             engine.reg_write(sp_name, ((sp - 0x400) & ~0xF) - 8)
             os.then = lambda verdict, at=at: decide(at, verdict)
-            os.enter(check, [pointers, found[at][0]], CONTINUE)
+            if kind == "frame":
+                os.enter(what[2], [pointers, what[0]], CONTINUE)
+            else:
+                os.enter(what, [pointers], CONTINUE)
             goes, os.goes = os.goes, None
             return goes
         engine.stop(f"exception {code:#x} at {address:#x} was not handled")

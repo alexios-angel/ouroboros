@@ -14,7 +14,12 @@ from ouroboros.emulation.observers import DECODED, INDICATOR, runs
 
 # A run of written bytes shorter than this is a variable, not something made.
 SMALLEST = 16
-STIX_KINDS = {"path": "file:name", "address": "ipv4-addr:value", "name": "file:name"}
+STIX_KINDS = {
+    "path": "file:name",
+    "address": "ipv4-addr:value",
+    "name": "file:name",
+    "registry key": "windows-registry-key:key",
+}
 NAMESPACE = uuid.UUID("7b0f6a54-0a3e-5d0c-9a55-6f75726f0001")
 
 

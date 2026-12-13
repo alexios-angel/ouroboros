@@ -9,9 +9,12 @@ build is the one below, and each answer is on the record.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
+from dataclasses import dataclass, field
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import ouroboros.emulation.os.hide as hide
 from ouroboros.emulation.engine import FAULT, Engine
@@ -44,7 +47,6 @@ SHARED = 0x7FFE_0000
 CELLS = PARAMETERS + 0x300
 # What the program is told about the system it is on: Windows 10, build 19045.
 MAJOR, MINOR, BUILD = 10, 0, 19045
-ERROR_FILE_NOT_FOUND = 2
 
 # Offsets that differ between 32-bit and 64-bit programs, by word size.
 LAYOUT = {
@@ -80,15 +82,45 @@ def arity() -> dict[str, int]:
     return json.loads(text) | extra
 
 
+@dataclass
+class Store:
+    """What a program made or opened: files and registry keys, kept in the model only."""
+
+    # A made file's bytes by its lower-cased path, and directories made.
+    files: dict[str, bytearray] = field(default_factory=dict)
+    folders: set[str] = field(default_factory=set)
+    # An open file's handle to its path and position.
+    opened: dict[int, list[Any]] = field(default_factory=dict)
+    # Keys the program made or changed, each value's type and bytes; open keys by handle.
+    keys: dict[str, dict[str, tuple[int, bytes]]] = field(default_factory=dict)
+    keys_open: dict[int, str] = field(default_factory=dict)
+
+
 class Windows(Process):
     system = "windows"
     services = SERVICES
+    techniques = hide.TECHNIQUES
+
+    def save(self) -> tuple[Any, ...]:
+        mine = (self.last_error, deepcopy(self.store), dict(self.modules))
+        return (*super().save(), *mine, list(self.vectored), self.unhandled)
+
+    def reload(self, held: tuple[Any, ...]) -> None:
+        *shared, self.last_error, store, modules, vectored, self.unhandled = held
+        self.vectored = list(vectored)
+        super().reload(tuple(shared))
+        self.store, self.modules = deepcopy(store), dict(modules)
 
     def start(self, arguments: tuple[str, ...]) -> None:
         engine, word = self.engine, self.word
         at = self.at = LAYOUT[word]
         self.build = str(BUILD)
         self.last_error = 0
+        self.store = Store()
+        # Handlers the program added for every exception, in the order they are asked,
+        # and the filter it set for one nobody handled.
+        self.vectored: list[int] = []
+        self.unhandled = 0
         self.modules: dict[str, int] = {}
         program = self.analysis.program
         base = self.base = int(program.meta("base", 0))
@@ -142,8 +174,8 @@ class Windows(Process):
             self.module(name)
         line = " ".join(arguments).encode("utf-16-le") + b"\0\0"
         engine.write(PARAMETERS + 0x100, line)
-        for field in (at["image_path"], at["command_line"]):
-            self.counted(PARAMETERS + field, PARAMETERS + 0x100, len(line) - 2)
+        for place in (at["image_path"], at["command_line"]):
+            self.counted(PARAMETERS + place, PARAMETERS + 0x100, len(line) - 2)
         shared = bytearray(0x1000)
         shared[0x26C:0x274] = MAJOR.to_bytes(4, "little") + MINOR.to_bytes(4, "little")
         shared[0x260:0x264] = BUILD.to_bytes(4, "little")
@@ -189,10 +221,11 @@ class Windows(Process):
         if self.vector != 3 or self.word != 8:
             self.system_call()
             return None
-        # A breakpoint instruction: an exception at it, to go on after it if a filter says so.
+        # A breakpoint instruction: an exception at it, and the context points at it too,
+        # so a handler that wants to go on must step over it itself.
         after, sp = engine.after, engine.reg_read("RSP") or 0
         engine.calls.pop()
-        return raise_exception(self, BREAKPOINT, after - 1, [0], (after, sp), True)
+        return raise_exception(self, BREAKPOINT, after - 1, [0], (after - 1, sp), True)
 
     def counted(self, at: int, buffer: int, size: int) -> None:
         """Write a counted string's header at `at`: its length, its room, where its text is."""
@@ -470,8 +503,6 @@ def _function(os: Process, args: list[Value]) -> Value:
 # Files, the registry, processes, the network: a handle or "not there", and a line in the record.
 
 
-@library("CreateFileA", 7)
-@library("CreateFileW", 7)
 @library("CreateMutexA", 3)
 @library("CreateMutexW", 3)
 @library("CreateEventA", 4)
@@ -490,14 +521,6 @@ def _function(os: Process, args: list[Value]) -> Value:
 def _handle(os: Process, _args: list[Value]) -> Value:
     assert isinstance(os, Windows)
     return os.handle()
-
-
-@library("RegOpenKeyExA", 5)
-@library("RegOpenKeyExW", 5)
-@library("RegQueryValueExA", 6)
-@library("RegQueryValueExW", 6)
-def _registry(_os: Process, _args: list[Value]) -> Value:
-    return ERROR_FILE_NOT_FOUND  # an empty registry: nothing asked for is there
 
 
 @library("GetLastError", 0)
@@ -550,6 +573,32 @@ def _wide_length(os: Process, args: list[Value]) -> Value:
     return None if text is None else len(text)
 
 
+@library("AddVectoredExceptionHandler", 2)
+def _add_vectored(os: Process, args: list[Value]) -> Value:
+    assert isinstance(os, Windows)
+    first, handler = args
+    if not handler:
+        return 0
+    os.vectored.insert(0 if first else len(os.vectored), handler)
+    return handler  # the handle to take it away again by
+
+
+@library("RemoveVectoredExceptionHandler", 1)
+def _remove_vectored(os: Process, args: list[Value]) -> Value:
+    assert isinstance(os, Windows)
+    if args[0] not in os.vectored:
+        return 0
+    os.vectored.remove(args[0])
+    return 1
+
+
+@library("SetUnhandledExceptionFilter", 1)
+def _set_unhandled(os: Process, args: list[Value]) -> Value:
+    assert isinstance(os, Windows)
+    before, os.unhandled = os.unhandled, args[0] or 0
+    return before
+
+
 @library("RaiseException", 4)
 def _raise(os: Process, args: list[Value]) -> Value:
     assert isinstance(os, Windows)
@@ -572,7 +621,7 @@ def _exit_process(os: Process, args: list[Value]) -> Value:
 
 
 quiet({
-    "SetUnhandledExceptionFilter": 1, "InitializeCriticalSection": 1, "EnterCriticalSection": 1,
+    "InitializeCriticalSection": 1, "EnterCriticalSection": 1,
     "LeaveCriticalSection": 1, "DeleteCriticalSection": 1, "Sleep": 1, "SetErrorMode": 1,
     "WSACleanup": 0, "WSAStartup": 2, "RegCloseKey": 1, "FreeLibrary": 1,
 })  # fmt: skip
@@ -584,8 +633,7 @@ quiet({
 # Nothing is there to read, nobody answers, nothing is found.
 quiet({"InternetReadFile": 4, "recv": 4, "Process32First": 2, "Process32Next": 2,
        "Process32FirstW": 2, "Process32NextW": 2, "gethostbyname": 1}, 0)  # fmt: skip
-quiet({"connect": 3, "send": 4, "GetFileAttributesA": 1, "GetFileAttributesW": 1},
-      0xFFFFFFFF)  # fmt: skip
+quiet({"connect": 3, "send": 4}, 0xFFFFFFFF)  # fmt: skip
 
 # The C runtime's start-up.
 

@@ -337,3 +337,27 @@ def test_windows_start_up_functions_answer_as_windows_does(tmp_path: Path, folde
     engine, _, entry = machine(tmp_path, f"{folder}/winapi.O1.exe")
     assert engine.start(entry, steps=100_000) == "the program exited with 0"
     assert not [call for call in told(engine, "library call") if "nobody knows" in call]
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_windows_files_and_registry_live_in_the_model(tmp_path: Path, folder: str) -> None:
+    # The program makes a file and a registry key, checks 26 answers itself and exits with
+    # the number of the first that is wrong. Nothing it makes reaches the host.
+    engine, _, entry = machine(tmp_path, f"{folder}/winfs.O1.exe")
+    assert engine.start(entry, steps=100_000) == "the program exited with 0"
+    calls = told(engine, "library call")
+    assert not [call for call in calls if "nobody knows" in call]
+    assert any(call.startswith("RegSetValueExA(") and call.endswith(" = 0") for call in calls)
+    techniques = {event.technique for event in engine.events}
+    assert {"T1012", "T1112", "T1070.004"} <= techniques
+    assert "registry key: Software\\OuroFixture" in told(engine, "indicator")
+    assert not list(tmp_path.rglob("ouro-fixture.txt"))
+
+
+def test_a_vectored_handler_steps_over_a_breakpoint(tmp_path: Path) -> None:
+    # The handler is asked before any frame's, moves the instruction pointer past the
+    # breakpoint and leaves a number in a register; the run goes on as the context reads.
+    engine, _, entry = machine(tmp_path, "emu-pe-x86_64/vehwin.O1.exe")
+    assert engine.start(entry, steps=100_000) == "the program exited with 0"
+    assert any(line.startswith("a handler said to go on at") for line in told(engine, "exception"))
+    assert 'puts("the handler stepped over the breakpoint") = 1' in told(engine, "library call")
