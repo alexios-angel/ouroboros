@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ouroboros import __version__
+from ouroboros.abi import mangled
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api import workspace
@@ -185,7 +186,14 @@ def listing(
             text = naming.apply(entry, text)
         if only and only not in (function.name, f"{entry:#x}", names.defined_name(text)):
             continue
-        parts.append(once(text, declared))
+        text = once(text, declared)
+        written = analysis.program.meta(f"mangled.{function.name}")
+        readable = mangled.read(written) if written and emitter == "c" else None
+        if readable is not None:
+            # The name as its own language writes it, right above the C spelling of it.
+            cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
+            text = f"{text[:cut]}/* {readable.demangled} */\n{text[cut:]}"
+        parts.append(text)
     return "\n".join(parts)
 
 

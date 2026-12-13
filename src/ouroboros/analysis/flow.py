@@ -9,6 +9,7 @@ control does not come back.
 
 from __future__ import annotations
 
+from ouroboros.abi import mangled
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
 from ouroboros.emulation.vm import INDIRECT, VM
@@ -25,6 +26,11 @@ NORETURN_NAMES = frozenset({
 
 # An import read by the emulator comes back as its slot's address with this tag on top.
 IMPORT_TAG_SHIFT = 4
+
+
+def never_returns(name: str | None) -> bool:
+    """Whether a library function is known not to return, by its plain or its mangled name."""
+    return name in NORETURN_NAMES or mangled.never_returns(name or "")
 
 
 def import_tag(pointer_size: int) -> int:
@@ -82,12 +88,14 @@ class FunctionAnalyzer:
         thunk = thunk_target(analysis, entry)
         if thunk is not None and function.thunk != thunk:
             program.set_function(entry, thunk=thunk)
-            if function.name != thunk:
-                program.rename_function(entry, thunk)
+            # A mangled import goes by the identifier chosen for it.
+            shown = program.meta(f"cname.{thunk}", thunk)
+            if function.name != shown:
+                program.rename_function(entry, shown)
 
         body: set[int] = set()
         leaders = {entry}
-        returns = thunk is not None and thunk not in NORETURN_NAMES
+        returns = thunk is not None and not never_returns(thunk)
         work = [entry]
         while work:
             address = work.pop()
@@ -118,7 +126,7 @@ class FunctionAnalyzer:
                     callee = program.function_at(targets["call"])
                     stops = stops or (callee is not None and callee.noreturn)
                 if "C" in row.flow and "slot" in targets:
-                    stops = stops or program.import_at(targets["slot"]) in NORETURN_NAMES
+                    stops = stops or never_returns(program.import_at(targets["slot"]))
                 if stops:
                     break
                 address += row.length
@@ -146,7 +154,9 @@ class FunctionAnalyzer:
             self._block(analysis, start, previous, entry)
 
         analysis.schedule("sweep", 0)
-        noreturn = not returns
+        # A runtime's own panic and throw helpers are known by name.
+        written = program.meta(f"mangled.{function.name}")
+        noreturn = not returns or (written is not None and mangled.never_returns(written))
         if noreturn != function.noreturn:
             program.set_function(entry, noreturn=noreturn)
             # Callers were analysed on the old answer.

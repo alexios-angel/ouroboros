@@ -211,13 +211,17 @@ def test_remote_suggester_needs_leave_and_only_proposes(tmp_path: Path, monkeypa
 
 
 FAKE_CLAUDE = """#!/usr/bin/env python3
-import json, sys
+import argparse, json, sys
 from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("--print", action="store_true")
+for option in ("--model", "--tools", "--system-prompt", "--output-format", "--json-schema"):
+    parser.add_argument(option)
+given = parser.parse_args()
 asked = json.loads(sys.stdin.read())
-schema = json.loads(sys.argv[sys.argv.index("--json-schema") + 1])
 with (Path(__file__).parent / "seen.jsonl").open("a") as log:
-    log.write(json.dumps({"arguments": sys.argv[1:], "function": asked["function"]}) + "\\n")
-assert schema["additionalProperties"] is False
+    log.write(json.dumps({"given": vars(given), "function": asked["function"]}) + "\\n")
+assert json.loads(given.json_schema)["additionalProperties"] is False
 print(json.dumps({"is_error": False, "structured_output": {"names": {"param_1": "count"}}}))
 """
 
@@ -241,10 +245,10 @@ def test_claude_code_suggester_asks_with_a_schema_and_no_tools(tmp_path: Path, m
     seen = [json.loads(line) for line in (tools / "seen.jsonl").read_text().splitlines()]
     assert seen
     for call in seen:
-        given = call["arguments"]
-        assert given[given.index("--tools") + 1] == ""
-        assert given[given.index("--model") + 1] == "test-model"
-        assert json.loads(given[given.index("--json-schema") + 1]) == suggesters.ANSWER_SCHEMA
+        given = call["given"]
+        assert given["print"] and given["tools"] == "" and given["model"] == "test-model"
+        assert given["output_format"] == "json"
+        assert json.loads(given["json_schema"]) == suggesters.ANSWER_SCHEMA
     out = tmp_path / "named.c"
     assert main(["decompile", str(binary), "--names", str(sidecar), "-o", str(out)]) == 0
     assert "uint32_t sum_to(int32_t count)" in out.read_text()

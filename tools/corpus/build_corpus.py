@@ -145,6 +145,21 @@ def build_libraries() -> None:
         print(f"  {(out / name).relative_to(ROOT)}")
 
 
+def build_languages() -> None:
+    """The same small program in C++ and in Rust, for x86-64, with their symbols.
+
+    The Rust one uses the shared standard library, so the file holds the
+    program's own functions and imports the rest.
+    """
+    out = ROOT / "tests" / "corpus" / "lang-elf-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    run("g++", "-O1", "-o", str(out / "shapes.cpp.O1"), str(SRC / "lang" / "shapes.cpp"))
+    rust = ("-C", "opt-level=1", "-C", "prefer-dynamic", "-C", "debuginfo=0")
+    run("rustc", *rust, "-o", str(out / "shapes.rs.O1"), str(SRC / "lang" / "shapes.rs"))
+    for name in ("shapes.cpp.O1", "shapes.rs.O1"):
+        print(f"  {(out / name).relative_to(ROOT)}")
+
+
 def build_group(group: str, *flags: str) -> None:
     """A folder of fixtures of one kind, built at -O1 for both processors.
 
@@ -176,6 +191,7 @@ def main() -> int:
         "unpack",
         "crypto",
         "libs",
+        "lang",
         "packing",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
@@ -208,6 +224,8 @@ def main() -> int:
             continue
         if target == "libs":
             build_libraries()
+        if target == "lang":
+            build_languages()
             continue
         if target == "crypto":
             # Stripped (-s) so the functions have no names of their own, which

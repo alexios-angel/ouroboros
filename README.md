@@ -36,6 +36,10 @@ uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->
 
 Work is kept in `program.ouro` beside the binary, so nothing is done twice.
 
+C++, Rust and Microsoft C++ names are read: a function is printed as
+`Square_area` with `/* Square::area() const */` above it, and `ouro report`
+says which languages the program was written in.
+
 `ouro suggest` asks the built-in rule-based suggester by default and sends
 nothing anywhere. `--provider http` asks a language model at
 `OURO_SUGGEST_URL`; it sends each decompiled function there and asks first.

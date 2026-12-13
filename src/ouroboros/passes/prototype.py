@@ -14,6 +14,7 @@ from typing import Any
 from xdsl.dialects.builtin import StringAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue
 
+from ouroboros.abi import mangled
 from ouroboros.abi.libraries import interfaces
 from ouroboros.abi.prototypes import LIBRARY, conversions
 from ouroboros.db.program import ProgramDB
@@ -100,6 +101,12 @@ def argument_count(
         if described.variadic:
             count = max(count, _set_count(values))
         return min(count, len(values))
+    written = mangled.read(program.meta(f"mangled.{name}") or name or "")
+    if written is not None and written.parameters is not None:
+        # A C++ name states its parameters. It does not say whether an object
+        # comes first, so one more is kept when the caller set one more.
+        count = len(written.parameters)
+        return min(count + (_set_count(values) > count), len(values))
     return _set_count(values)
 
 
@@ -121,7 +128,8 @@ def trim_calls(region: Region, context: FunctionContext, integers: list[Key]) ->
         if name is not None:
             made = high.CallOp.build(
                 operands=[kept],
-                properties={"callee": StringAttr(name)},
+                # A mangled import is written under the identifier chosen for it.
+                properties={"callee": StringAttr(program.meta(f"cname.{name}", name))},
                 attributes=dict(op.attributes),
                 result_types=[results],
             )

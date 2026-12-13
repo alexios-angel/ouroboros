@@ -21,7 +21,7 @@ LAYERS = [
     {"codegen", "api", "ui"},
 ]
 LAYER_OF = {name: index for index, names in enumerate(LAYERS) for name in names}
-ALLOWED_THIRD_PARTY = {"xdsl", "lark"}
+ALLOWED_THIRD_PARTY = {"xdsl", "lark", "demangle"}
 NATIVE_SUFFIXES = {".so", ".pyd", ".dll", ".dylib", ".c", ".cc", ".cpp", ".h", ".rs", ".java"}
 
 

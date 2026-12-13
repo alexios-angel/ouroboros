@@ -52,6 +52,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.analysis.signatures",
     "ouroboros.analysis.crypto",
     "ouroboros.analysis.libraries",
+    "ouroboros.analysis.languages",
     "ouroboros.analysis.packing",
     "ouroboros.analysis.fingerprints",
     "ouroboros.analysis.syscalls",
