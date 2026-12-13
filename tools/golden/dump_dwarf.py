@@ -12,7 +12,9 @@ import argparse
 import json
 from pathlib import Path
 
-from ouroboros.loaders.dwarf import from_elf
+from ouroboros.core.io import BinaryBuffer
+from ouroboros.loaders.dwarf import read_dwarf
+from ouroboros.loaders.elf import Elf
 
 
 def main() -> int:
@@ -20,7 +22,9 @@ def main() -> int:
     parser.add_argument("binary", type=Path, help="an ELF file built with -g (DWARF 4)")
     parser.add_argument("--json", action="store_true", help="write JSON instead of a listing")
     args = parser.parse_args()
-    functions = from_elf(args.binary)
+    with BinaryBuffer(args.binary) as buf:
+        sections = {s.name: buf.read(s.offset, s.size) for s in Elf(buf).sections}
+    functions = read_dwarf(sections)
     if args.json:
         print(
             json.dumps(

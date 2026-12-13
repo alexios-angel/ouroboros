@@ -8,6 +8,7 @@ from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import LoaderError, made_by
+from ouroboros.loaders.dwarf import read_dwarf
 
 MAGIC = b"\x7fELF"
 ET_DYN = 3
@@ -217,6 +218,27 @@ class ElfLoader:
                     program.add_symbol(base + symbol.value, symbol.name, kind, symbol.size)
                     if kind == "function":
                         program.add_entry(base + symbol.value, symbol.name)
+
+        # A -g build names its functions in DWARF too; use those only where the
+        # symbol table left a function unnamed (a build stripped of .symtab but
+        # not of .debug_*). Parameter names and types wait for a types table.
+        # ponytail: whole .debug_* read into memory; fine for -g builds, and
+        # only one covering function is kept per address.
+        debug = {
+            s.name: buf.read(s.offset, s.size) for s in elf.sections if s.name.startswith(".debug")
+        }
+        if ".debug_info" in debug and ".debug_abbrev" in debug:
+            try:
+                subprograms = read_dwarf(debug)
+            except ValueError:
+                subprograms = []
+            for function in subprograms:
+                address = base + function.low
+                if function.name and not program.symbols_at(address):
+                    program.add_symbol(
+                        address, function.name, "function", function.high - function.low, "dwarf"
+                    )
+                    program.add_entry(address, function.name)
 
         order = "big" if elf.big else "little"
         actions = RELOCATIONS.get(elf.machine, {})

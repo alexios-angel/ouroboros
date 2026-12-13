@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 
 # The few DWARF tags, attributes and forms this reader needs.
 TAG_ARRAY = 0x01
@@ -333,18 +332,3 @@ def read_dwarf(sections: Mapping[str, bytes]) -> list[Subprogram]:
     except _Unsupported as unsupported:
         raise ValueError(str(unsupported)) from None
     return out
-
-
-def from_elf(path: Path | str) -> list[Subprogram]:
-    """The debug information of an ELF file on disk, read without running it."""
-    from ouroboros.core.io import BinaryBuffer
-    from ouroboros.loaders.elf import Elf
-
-    with BinaryBuffer(path) as buf:
-        elf = Elf(buf)
-        sections = {
-            section.name: buf.read(section.offset, section.size)
-            for section in elf.sections
-            if section.name.startswith(".debug")
-        }
-    return read_dwarf(sections)
