@@ -165,6 +165,14 @@ def readability() -> str:
     return f"readability per 100 lines of {lines}: {per}"
 
 
+def structure() -> str:
+    """Complexity of the same goldens `readability` reads. Reported, not gated."""
+    from ouroboros.codegen import complexity
+
+    text = "".join(p.read_text() for p in sorted((ROOT / "tests/corpus/golden/c").glob("*.c")))
+    return complexity.summary(text)
+
+
 GATES = {
     "pcode": pcode,
     "decompile": decompile,
@@ -188,6 +196,7 @@ def main() -> int:
             print(f"    failed: {name}")
     print(f"expected failures: {sum(gate.expected_failures for gate in results)}")
     print(readability())
+    print(structure())
     complete = len(results) == len(GATES) and all(gate.ok for gate in results)
     print("OURO CHECK: ALL PASS" if complete else "OURO CHECK: NOT DONE")
     return 0 if complete else 1

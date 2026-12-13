@@ -68,6 +68,16 @@ class Function:
 
 
 @dataclass(slots=True, frozen=True)
+class Trampoline:
+    entry: int
+    kind: str
+    target: int | None
+    final: int | None
+    register: str
+    chain: str
+
+
+@dataclass(slots=True, frozen=True)
 class Xref:
     source: int
     target: int
@@ -425,6 +435,18 @@ class ProgramDB:
     def function_at(self, entry: int) -> Function | None:
         row = self._db.execute("SELECT * FROM functions WHERE entry = ?", (entry,)).fetchone()
         return None if row is None else Function(row[0], row[1], bool(row[2]), *row[3:])
+
+    def trampoline_at(self, entry: int) -> Trampoline | None:
+        """What is known of the function at `entry` if it only passes control on."""
+        row = self._db.execute("SELECT * FROM trampolines WHERE entry = ?", (entry,)).fetchone()
+        return None if row is None else Trampoline(*row)
+
+    def call_target(self, address: int) -> int:
+        """Where a call of `address` really goes: past any trampolines, to the function."""
+        row = self._db.execute(
+            "SELECT final FROM trampolines WHERE entry = ?", (address,)
+        ).fetchone()
+        return address if row is None or row[0] is None else row[0]
 
     def function_named(self, name: str) -> Function | None:
         row = self._db.execute("SELECT * FROM functions WHERE name = ?", (name,)).fetchone()

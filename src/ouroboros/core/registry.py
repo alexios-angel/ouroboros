@@ -56,6 +56,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.analysis.jumptables",
     "ouroboros.analysis.environment",
     "ouroboros.analysis.flow",
+    "ouroboros.analysis.trampolines",
     "ouroboros.analysis.signatures",
     "ouroboros.analysis.crypto",
     "ouroboros.analysis.libraries",

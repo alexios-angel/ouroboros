@@ -123,6 +123,15 @@ MIGRATIONS: list[str] = [
         start INTEGER PRIMARY KEY, size INTEGER NOT NULL, hash TEXT NOT NULL,
         record BLOB NOT NULL);
     """,
+    # 9: functions that only pass control on.
+    """
+    -- `target` is where one goes next and `final` where the chain of them ends;
+    -- `register` is set instead when it ends in a jump through a register the
+    -- caller set. `chain` is every address on the way, as a JSON list.
+    CREATE TABLE trampolines (
+        entry INTEGER PRIMARY KEY, kind TEXT NOT NULL, target INTEGER, final INTEGER,
+        register TEXT NOT NULL DEFAULT '', chain TEXT NOT NULL DEFAULT '[]');
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

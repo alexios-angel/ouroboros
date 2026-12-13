@@ -155,7 +155,8 @@ class PassPipeline:
             digest.update(f"{start:x}:".encode() + program.read(start, stop - start))
             # What the code refers to: a callee's signature, a name, a string.
             for xref in program.xrefs_within(start, stop):
-                callee = program.function_at(xref.target)
+                # A trampoline's caller reads the signature of where it ends.
+                callee = program.function_at(program.call_target(xref.target))
                 seen = (
                     xref.kind,
                     xref.target,
@@ -320,7 +321,9 @@ def _refers_to(analysis: Analysis, entry: int) -> list[int]:
         " WHERE blocks.function = ?",
         (entry,),
     )
-    return [target for (target,) in rows]
+    # A call of a trampoline reads what is stored for the function it ends at.
+    targets = [target for (target,) in rows]
+    return targets + [final for t in targets if (final := analysis.program.call_target(t)) != t]
 
 
 def callers_of(analysis: Analysis, entry: int) -> list[int]:
@@ -331,8 +334,9 @@ def callers_of(analysis: Analysis, entry: int) -> list[int]:
     rows = analysis.program.execute(
         "SELECT DISTINCT blocks.function FROM xrefs JOIN blocks"
         " ON xrefs.source >= blocks.start AND xrefs.source < blocks.stop"
-        " WHERE xrefs.target = ? ORDER BY 1",
-        (entry,),
+        " WHERE xrefs.target = ? OR xrefs.target IN"
+        " (SELECT entry FROM trampolines WHERE final = ?) ORDER BY 1",
+        (entry, entry),
     )
     return [caller for (caller,) in rows]
 

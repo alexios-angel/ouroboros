@@ -154,6 +154,7 @@ class FunctionAnalyzer:
             self._block(analysis, start, previous, entry)
 
         analysis.schedule("sweep", 0)
+        analysis.schedule("trampolines", entry)
         # A runtime's own panic and throw helpers are known by name.
         written = program.meta(f"mangled.{function.name}")
         noreturn = not returns or (written is not None and mangled.never_returns(written))

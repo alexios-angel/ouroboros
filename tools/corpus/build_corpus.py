@@ -202,6 +202,27 @@ def build_group(group: str, *flags: str) -> None:
             print(f"  {binary.relative_to(ROOT)}")
 
 
+def build_trampolines() -> None:
+    """Stubs that only pass control on, for x86-64.
+
+    They are not position independent, so that an address can be an immediate
+    operand. A table of jump stubs has no names of its own, so two are taken out.
+    """
+    compiler, _ = TARGETS["elf-x86_64"]
+    out = ROOT / "tests" / "corpus" / "tramp-elf-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    source = SRC / "tramp"
+    stubs = out / "stubs.O1"
+    run(*compiler, "-O1", "-no-pie", "-o", str(stubs), str(source / "stubs.c"))
+    run("objcopy", "--strip-symbol=slot_square", "--strip-symbol=slot_chain", str(stubs))
+    # A retpoline build cannot also carry control-flow protection.
+    flags = ["-mindirect-branch=thunk", "-fcf-protection=none"]
+    retpoline = out / "retpoline.O1"
+    run(*compiler, "-O1", "-no-pie", *flags, "-o", str(retpoline), str(source / "retpoline.c"))
+    for binary in (stubs, retpoline):
+        print(f"  {binary.relative_to(ROOT)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     names = [
@@ -219,6 +240,7 @@ def main() -> int:
         "lang",
         "packing",
         "bytecode",
+        "tramp",
     ]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
@@ -228,6 +250,9 @@ def main() -> int:
             continue
         if target == "bytecode":
             build_bytecode()
+            continue
+        if target == "tramp":
+            build_trampolines()
             continue
         if target == "obf-x86_64":
             build_obfuscated()

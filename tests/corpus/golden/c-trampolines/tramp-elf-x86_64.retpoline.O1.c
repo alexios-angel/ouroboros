@@ -1,0 +1,105 @@
+uint64_t _init(void)
+{
+    uint64_t local_1;
+    uint64_t local_2;
+    uint64_t local_3;
+
+    local_1 = DAT_00403fe0;
+    if (local_1 == 0) {
+        local_2 = local_1;
+    } else {
+        local_3 = __gmon_start__();
+        local_2 = local_3;
+    }
+    return local_2;
+}
+
+uint64_t FUN_00401020(void)
+{
+    uint64_t local_1;
+
+    local_1 = (*(code *)DAT_00403ff8)();
+    return local_1;
+}
+
+void entry(void)
+{
+    uint8_t stack_8[2147483640];
+    uint64_t local_1;
+    uint64_t local_2;
+
+    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_2 = local_1 - 8;
+    *(uint64_t *)local_2 = in_RAX;
+    *(uint64_t *)(local_1 - 16) = local_2;
+    __libc_start_main(main, stack_0, stack_8, 0, 0);
+}
+
+void _dl_relocate_static_pie(void)
+{
+    return;
+}
+
+uint64_t deregister_tm_clones(void)
+{
+    return 0x404018;
+}
+
+uint64_t register_tm_clones(void)
+{
+    return 0;
+}
+
+uint64_t __do_global_dtors_aux(void)
+{
+    uint64_t local_1;
+    uint64_t local_2;
+
+    if (completed.0 != 0) {
+        local_1 = in_RAX;
+    } else {
+        local_2 = deregister_tm_clones();
+        completed.0 = 1;
+        local_1 = local_2;
+    }
+    return local_1;
+}
+
+uint64_t frame_dummy(void)
+{
+    uint64_t local_1;
+
+    local_1 = register_tm_clones();
+    return local_1;
+}
+
+uint32_t twice(uint64_t param_1)
+{
+    return (uint32_t)(param_1 + param_1);
+}
+
+uint64_t apply(uint64_t param_1, uint32_t param_2)
+{
+    uint64_t local_1;
+
+    local_1 = (*(code *)param_1)((uint64_t)param_2);
+    return local_1;
+}
+
+uint64_t main(uint32_t param_1)
+{
+    uint64_t local_1;
+
+    local_1 = apply(twice, param_1);
+    return local_1;
+}
+
+void FUN_00401180(void)
+{
+    return;
+}
+
+void _fini(void)
+{
+    return;
+}

@@ -26,7 +26,7 @@ from ouroboros.codegen.c_printer import thread_local
 from ouroboros.core.interfaces import Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import Function, ProgramDB
 from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.shared import report_unguarded, shared_globals
@@ -184,8 +184,26 @@ def decompile(analysis: Analysis, pipeline: PassPipeline, jobs: int = 1) -> None
     say(f"decompile: {done} functions done, {failed} failed, {pipeline.pending(analysis)} left")
 
 
-def function_texts(analysis: Analysis, emitter: str) -> dict[int, str]:
-    """The stored output of every function, by entry address, in address order."""
+def thunk_text(program: ProgramDB, function: Function, emitter: str) -> str:
+    """One line for a function that only passes control on: what it is and where it goes."""
+    hop = program.trampoline_at(function.entry)
+    kind = "import" if hop is None else hop.kind
+    if hop is not None and hop.final is None and hop.register:
+        body = f"void {function.name}(void) {{ (*{hop.register})(); }}"
+    elif kind == "import":
+        body = f"extern {function.thunk}();"
+    else:
+        body = f"void {function.name}(void) {{ {function.thunk}(); }}"
+    said = f"{kind} trampoline at {function.entry:#x}"
+    # Python has no comment that opens and closes.
+    return f"# {said}: {body}\n" if emitter == "python" else f"{body} /* {said} */\n"
+
+
+def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> dict[int, str]:
+    """The stored output of every function, by entry address, in address order.
+
+    Functions that only pass control on are left out unless `thunks` asks for them.
+    """
     program = analysis.program
     failures = dict(
         program.execute("SELECT function, error FROM decompile_state WHERE error IS NOT NULL")
@@ -193,6 +211,8 @@ def function_texts(analysis: Analysis, emitter: str) -> dict[int, str]:
     texts = {}
     for function in program.functions():
         if function.thunk:
+            if thunks:
+                texts[function.entry] = thunk_text(program, function, emitter)
             continue
         text = program.output(function.entry, emitter)
         if function.entry in failures:
@@ -221,6 +241,7 @@ def listing(
     only: str | None = None,
     naming: names.Naming | None = None,
     version: str = "",
+    thunks: bool = False,
 ) -> str:
     """Every function's text in address order, under suggested names when some are given."""
     parts = []
@@ -231,7 +252,7 @@ def listing(
         if declared:
             parts.append("\n".join(declared) + "\n")
     declared: set[str] = set()
-    for entry, text in function_texts(analysis, emitter).items():
+    for entry, text in function_texts(analysis, emitter, thunks).items():
         function = analysis.program.function_at(entry)
         assert function is not None
         if naming is not None:
@@ -435,7 +456,9 @@ def _decompile(args: argparse.Namespace) -> int:
             # Names are replayed from the file; no suggester is asked here.
             texts = function_texts(analysis, pipeline.emitter)
             naming = names.decide(texts, names.read_sidecar(args.names))
-        text = listing(analysis, pipeline.emitter, args.function, naming, pipeline.version)
+        text = listing(
+            analysis, pipeline.emitter, args.function, naming, pipeline.version, args.thunks
+        )
     if args.output is None:
         sys.stdout.write(text)
     else:
@@ -616,6 +639,11 @@ def build_parser() -> argparse.ArgumentParser:
         "(see `ouro languages`)",
     )
     made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
+    made.add_argument(
+        "--thunks",
+        action="store_true",
+        help="also print, one line each, the functions that only pass control on",
+    )
     made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
     made = command("suggest", _suggest, "ask a suggester for better names, and store its answers")
     made.add_argument("--provider", default="rules", help="the suggester plugin to ask")

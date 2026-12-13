@@ -157,12 +157,26 @@ class _Lifter:
         """What ends a block that jumps to `target`: a branch, or a call and a return."""
         if (target, 0) in self.blocks:
             return branch(self.blocks[(target, 0)])
-        self.add(_call(target), note=True)
+        self.add(self.call(target), note=True)
         return ReturnOp.build(operands=[[]])
+
+    def call(self, target: int) -> Operation:
+        """A call of the function at `target`, or of what it passes control on to."""
+        hop = self.program.trampoline_at(target)
+        if hop is None:
+            return _call(target)
+        if hop.final is not None:
+            return _call(hop.final)
+        found = self.analysis.language.register(hop.register) if hop.register else None
+        if found is None:
+            return _call(target)
+        # The stub jumps to whatever the caller left in this register.
+        where = self.value(Varnode(*found))
+        return CallIndOp.build(operands=[where, []], result_types=[[]])
 
     def no_return(self, address: int, direct: int | None) -> bool:
         if direct is not None:
-            callee = self.program.function_at(direct)
+            callee = self.program.function_at(self.program.call_target(direct))
             return callee is not None and (callee.noreturn or callee.thunk in NORETURN_NAMES)
         slots = [x.target for x in self.program.xrefs_from(address) if x.kind == "slot"]
         return any(self.program.import_at(slot) in NORETURN_NAMES for slot in slots)
@@ -233,7 +247,7 @@ class _Lifter:
             elif code in (CALL, CALLIND):
                 if code == CALL:
                     direct: int | None = inputs[0].offset
-                    made: Operation = _call(inputs[0].offset)
+                    made: Operation = self.call(inputs[0].offset)
                 else:
                     direct = None
                     made = CallIndOp.build(operands=[self.value(inputs[0]), []], result_types=[[]])
