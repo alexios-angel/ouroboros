@@ -71,6 +71,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.merge",
     "ouroboros.codegen.c_printer",
     "ouroboros.codegen.mlir_printer",
+    "ouroboros.codegen.rust_printer",
     "ouroboros.codegen.suggesters",
 ]
 

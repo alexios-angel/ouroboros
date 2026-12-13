@@ -21,7 +21,7 @@ from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api import workspace
 from ouroboros.codegen import names
-from ouroboros.core.registry import KINDS, registry
+from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
@@ -73,7 +73,9 @@ def say(text: str) -> None:
     print(text, file=sys.stderr)
 
 
-def pipeline_of(analysis: Analysis, settings: Path | None) -> PassPipeline:
+def pipeline_of(
+    analysis: Analysis, settings: Path | None, emitter: str | None = None
+) -> PassPipeline:
     """The pipeline a file names, or the one this project was last decompiled with."""
     program = analysis.program
     if settings is not None:
@@ -82,6 +84,9 @@ def pipeline_of(analysis: Analysis, settings: Path | None) -> PassPipeline:
         stored = program.meta("pipeline")
         pipeline = PassPipeline(**json.loads(stored)) if stored else PassPipeline()
         pipeline.passes = tuple(pipeline.passes)
+    if emitter is not None:
+        registry.get("emitters", emitter)
+        pipeline.emitter = emitter
     program.set_meta(
         "pipeline",
         json.dumps(
@@ -188,7 +193,7 @@ def listing(
             continue
         text = once(text, declared)
         written = analysis.program.meta(f"mangled.{function.name}")
-        readable = mangled.read(written) if written and emitter == "c" else None
+        readable = mangled.read(written) if written and emitter in ("c", "rust") else None
         if readable is not None:
             # The name as its own language writes it, right above the C spelling of it.
             cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
@@ -327,7 +332,7 @@ def _describe(args: argparse.Namespace) -> int:
 def _decompile(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
-        pipeline = pipeline_of(analysis, args.passes)
+        pipeline = pipeline_of(analysis, args.passes, args.emitter)
         say(f"decompile: {pipeline.enqueue(analysis)} functions queued")
         decompile(analysis, pipeline, jobs_of(args))
         naming = None
@@ -477,6 +482,7 @@ def build_parser() -> argparse.ArgumentParser:
     made = command("decompile", _decompile, "decompile what is new or changed, and print the C")
     made.add_argument("--function", help="print only this function, by name or 0x address")
     made.add_argument("--passes", type=Path, help="a TOML file naming the passes and options")
+    made.add_argument("--emitter", help="the language to print: c (the default), rust or mlir")
     made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
     made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
     made = command("suggest", _suggest, "ask a suggester for better names, and store its answers")
@@ -524,7 +530,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         say("stopped; `ouro resume` carries on from here")
         return INTERRUPTED
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, PluginError) as error:
         say(f"ouro: {error}")
         return 1
     return result

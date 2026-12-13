@@ -36,6 +36,9 @@ uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->
 
 Work is kept in `program.ouro` beside the binary, so nothing is done twice.
 
+`ouro decompile program --emitter rust` prints Rust instead of C (raw
+pointers and `unsafe`; what the machine code does, not the original source).
+
 C++, Rust and Microsoft C++ names are read: a function is printed as
 `Square_area` with `/* Square::area() const */` above it, and `ouro report`
 says which languages the program was written in.
