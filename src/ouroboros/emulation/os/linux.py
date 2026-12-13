@@ -107,3 +107,9 @@ def _start_main(os: Process, args: list[Value]) -> Value:
         return None
     os.enter(args[0], [args[1], args[2], 0], RETURNED)
     return None
+
+
+@service("ptrace")
+def _ptrace(os: Process, _args: list[Value]) -> Value:
+    # A program that asks to be traced is refused when something traces it already.
+    return os.choose("is a tracer attached (ptrace)", 0, (1 << (8 * os.word)) - 1)

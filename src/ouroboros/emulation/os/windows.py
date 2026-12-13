@@ -82,8 +82,8 @@ class Windows(Process):
 
 
 @library("IsDebuggerPresent", 0)
-def _debugger(_os: Process, _args: list[Value]) -> Value:
-    return 0
+def _debugger(os: Process, _args: list[Value]) -> Value:
+    return os.choose("is a debugger attached (IsDebuggerPresent)", 0, 1)
 
 
 @library("GetCurrentProcessId", 0)

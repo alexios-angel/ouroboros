@@ -28,6 +28,7 @@ from ouroboros.core.interfaces import Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import Function, ProgramDB
+from ouroboros.emulation import both, report
 from ouroboros.emulation.engine import Engine
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, load_binary
@@ -399,8 +400,13 @@ def _emulate(args: argparse.Namespace) -> int:
             say("emulate: this program names no system there is a model of")
             return 2
         engine = Engine(analysis)
-        entry = system(engine).load((args.target.name, *args.argument))
-        reason = engine.start(args.begin if args.begin is not None else entry, steps=args.steps)
+        process = system(engine)
+        entry = process.load((args.target.name, *args.argument))
+        begin: int = entry if args.begin is None else args.begin
+        reason = engine.start(begin, steps=args.steps)
+        if args.stix:
+            print(json.dumps(report.stix(engine.events), indent=1))
+            return 0
         events = [event for event in engine.events if not args.only or event.kind in args.only]
         if args.json:
             print(json.dumps([dataclasses.asdict(event) for event in events], indent=1))
@@ -409,6 +415,22 @@ def _emulate(args: argparse.Namespace) -> int:
             label = f"  [{event.technique}]" if event.technique else ""
             print(f"{event.step:>8}  {event.address:#010x}  {event.kind}: {event.detail}{label}")
         say(f"emulate: {engine.cpu.steps} steps, stopped because {reason}")
+        if args.techniques:
+            for technique, count, example in report.techniques(engine.events):
+                print(f"{technique:<10} {count:>4}  {example}")
+        if args.artefacts:
+            for made in report.artefacts(engine, args.artefacts):
+                say(f"emulate: wrote {made['file']} ({made['size']} bytes from {made['region']})")
+        if args.both:
+            for difference in both.both(engine, process, args.steps):
+                print(f"asked: {difference.question}")
+                for answer, lines in (
+                    (difference.usual, difference.only_usual),
+                    (difference.other, difference.only_other),
+                ):
+                    print(f"  only when told {answer}:" + ("" if lines else " nothing"))
+                    for line in lines:
+                        print(f"    {line}")
     return 0
 
 
@@ -716,6 +738,14 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("--argument", action="append", default=[], help="an argument for the program")
     made.add_argument("--only", action="append", help="print only events of this kind")
     made.add_argument("--json", action="store_true", help="print the events as JSON")
+    made.add_argument("--stix", action="store_true", help="print the indicators as a STIX bundle")
+    made.add_argument("--techniques", action="store_true", help="print ATT&CK techniques seen")
+    made.add_argument("--artefacts", type=Path, help="write the bytes the program made here")
+    made.add_argument(
+        "--both",
+        action="store_true",
+        help="run again with the other answer to each environment check and print what differs",
+    )
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
 

@@ -41,7 +41,8 @@ class Processor(VM):
         # Addresses holding a value nobody knows (the answer of a call with no model).
         self.unknown: set[int] = set()
         # Addresses this run stored to.
-        self.written: set[int] = set()
+        # Each byte this run stored, and the address of the instruction that stored it last.
+        self.written: dict[int, int] = {}
         self._decoded: dict[int, tuple[int, list[RawPcodeOp]]] = {}
         self._decoded_on: dict[int, set[int]] = {}
         # Told of each data access: (address, size, wrote).
@@ -70,7 +71,7 @@ class Processor(VM):
             self.unknown.update(span)
         elif self.unknown:
             self.unknown.difference_update(span)
-        self.written.update(span)
+        self.written.update(dict.fromkeys(span, self.pc))
         # An instruction decoded from these bytes is no longer what is there.
         for page in {address // PAGE, (address + size - 1) // PAGE}:
             for at in self._decoded_on.pop(page, ()):

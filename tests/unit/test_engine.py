@@ -14,6 +14,8 @@ import pytest
 from ouroboros.__main__ import main
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
+from ouroboros.emulation import report
+from ouroboros.emulation.both import both
 from ouroboros.emulation.engine import CODE, WRITES, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault, Memory
 from ouroboros.emulation.os import SYSTEMS, Process
@@ -152,3 +154,52 @@ def test_a_macos_program_starts_at_main(tmp_path: Path, binary: str) -> None:
 def test_every_system_shares_one_process_model() -> None:
     assert set(SYSTEMS) == {"linux", "windows", "macos"}
     assert all(issubclass(system, Process) for system in SYSTEMS.values())
+
+
+def test_decoded_text_names_the_code_that_stored_it(tmp_path: Path) -> None:
+    engine, _, entry = machine(tmp_path, "emu-elf-x86_64/decode.O1")
+    engine.start(entry, steps=20_000)
+    (line,) = told(engine, "decoded text")
+    writer = int(line.rsplit(" ", 1)[1], 16)
+    assert "stored by code at" in line
+    assert engine.analysis.program.function_containing(writer) is not None
+
+
+def test_rewind_goes_back_to_an_earlier_step(tmp_path: Path) -> None:
+    engine, _, entry = machine(tmp_path, "emu-elf-x86_64/decode.O1")
+    engine.every = 100
+    engine.start(entry, steps=20_000)
+    end = engine.cpu.steps
+    assert len(engine.checkpoints) > 3
+    engine.rewind(end // 2)
+    # Half-way through, the greeting is not yet written out; going forward again writes it.
+    assert engine.cpu.steps <= end // 2 + 1
+    assert not told(engine, "system call")
+    engine.start(engine.cpu.pc, steps=20_000)
+    assert told(engine, "system call")[0].startswith('write(1, "hello from the table')
+
+
+def test_both_answers_to_a_check_show_what_it_decides(tmp_path: Path) -> None:
+    engine, process, entry = machine(tmp_path, "emu-elf-x86_64/watched.O1")
+    engine.start(entry, steps=5_000)
+    before = list(engine.events)
+    (difference,) = both(engine, process, 5_000)
+    assert difference.question == "is a tracer attached (ptrace)"
+    assert any("nobody is watching" in line for line in difference.only_usual)
+    assert any("someone is watching" in line for line in difference.only_other)
+    assert engine.events == before  # the first run's record is left as it was
+    (asked,) = [event for event in before if event.kind == "environment check"]
+    assert asked.technique == "T1497"
+
+
+def test_artefacts_and_reports(tmp_path: Path) -> None:
+    engine, _, entry = machine(tmp_path, "unpack-elf-x86_64/selfdecode.O1")
+    engine.start(entry, steps=20_000)
+    listed = report.artefacts(engine, tmp_path / "made")
+    (unpacked,) = [made for made in listed if made["ran"]]
+    data = (tmp_path / "made" / str(unpacked["file"])).read_bytes()
+    assert data[:4] == bytes.fromhex("8d472ac3")  # lea eax, [rdi+0x2a]; ret
+    assert not (tmp_path / "made" / str(unpacked["file"])).stat().st_mode & 0o111
+    assert [row[0] for row in report.techniques(engine.events)] == ["T1027.002"]
+    bundle = report.stix(engine.events)
+    assert bundle["type"] == "bundle" and bundle == report.stix(engine.events)

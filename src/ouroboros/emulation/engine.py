@@ -53,6 +53,10 @@ REASONS = {
 Gate = Callable[["Engine"], int | None]
 
 
+# How many checkpoints a run keeps.
+KEPT = 64
+
+
 @dataclass(slots=True, frozen=True)
 class Event:
     """One thing the machine did that a reader would want to know."""
@@ -80,6 +84,14 @@ class Engine:
         self._hooks: dict[str, dict[int, tuple[Callable[..., Any], int, int]]] = {}
         self._handles = 0
         self._stop: str | None = None
+        # Take a checkpoint every this many steps (0: never), to go back in time by.
+        self.every = 0
+        self.checkpoints: list[tuple[int, int, Any]] = []
+        self._marked = 0
+        # Where the run loop is: the gate being answered, or where the processor set off from.
+        self.at = 0
+        # Things beside the processor that a snapshot must hold: each has save() and reload().
+        self.parts: list[Any] = []
         # With `strict`, running memory that is not executable ends the run, as hardware would.
         self.strict = False
         for observer in self.observers:
@@ -159,6 +171,8 @@ class Engine:
             observer.see(self, event)
 
     def _before(self, _vm: object, address: int) -> bool:
+        if self.every and self.cpu.steps - self._marked >= self.every:
+            self.checkpoint(address)
         self._fire(CODE, address, address)
         return self._stop is None
 
@@ -188,6 +202,7 @@ class Engine:
                 return self._ended(REACHED)
             first = False
             gate = self.gates.get(pc)
+            self.at = pc
             if gate is not None:
                 cpu.steps += 1
                 went = gate(self)
@@ -232,24 +247,53 @@ class Engine:
 
     # Saving and restoring
 
+    def checkpoint(self, pc: int) -> None:
+        """Keep the machine as it is now, about to run `pc`, to rewind to."""
+        if len(self.checkpoints) >= KEPT:
+            # Thin the old ones out, so a long run keeps a spread of its whole past.
+            del self.checkpoints[1::2]
+        self._marked = self.cpu.steps
+        self.checkpoints.append((self.cpu.steps, pc, self.snapshot()))
+
+    def rewind(self, step: int) -> str:
+        """Put the machine back as it was at `step`, by re-running from the checkpoint before it."""
+        before = [held for held in self.checkpoints if held[0] <= step]
+        if not before:
+            raise ValueError(f"no checkpoint at or before step {step}")
+        taken, pc, saved = before[-1]
+        self.checkpoints = [held for held in self.checkpoints if held[0] <= taken]
+        self.restore(saved)
+        self._marked = taken
+        return self.start(pc, steps=step - taken) if step > taken else "rewound"
+
+    def writer(self, address: int) -> int | None:
+        """The instruction that last stored the byte at `address`, if this run stored it."""
+        return self.cpu.written.get(address)
+
     def snapshot(self) -> Any:
         """The whole machine, to go back to with `restore`."""
         cpu = self.cpu
         return (
             dict(cpu._cells),
             set(cpu.unknown),
-            set(cpu.written),
+            dict(cpu.written),
             self.memory.snapshot(),
             cpu.steps,
+            len(self.events),
+            self.after,
+            [part.save() for part in self.parts],
         )
 
     def restore(self, saved: Any) -> None:
-        cells, unknown, written, memory, steps = saved
+        cells, unknown, written, memory, steps, events, self.after, parts = saved
+        del self.events[events:]
+        for part, held in zip(self.parts, parts, strict=True):
+            part.reload(held)
         cpu = self.cpu
         cpu._cells, cpu.unknown, cpu.written, cpu.steps = (
             dict(cells),
             set(unknown),
-            set(written),
+            dict(written),
             steps,
         )
         cpu._decoded.clear()

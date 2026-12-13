@@ -13,7 +13,8 @@ unknown and recorded as such.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
 
 from ouroboros.emulation.engine import USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
@@ -37,6 +38,22 @@ RETURNED = 0xFFFF_E000
 IMPORTS = 0xFFFF_0000
 
 Service = Callable[["Process", list[Value]], Value]
+# How many questions with two answers one run remembers.
+CHOICES = 16
+
+
+@dataclass(slots=True)
+class Choice:
+    """A question about its surroundings a program asked, and the machine at that moment."""
+
+    question: str
+    count: int
+    usual: Value
+    other: Value
+    pc: int
+    saved: Any
+
+
 # A library function's model: how many arguments it takes, and its answer.
 LIBRARY: dict[str, tuple[int, Service]] = {}
 
@@ -89,6 +106,12 @@ class Process:
         self.x86 = str(self.analysis.program.meta("language")).startswith("x86")
         # Where a library model asked for control to go, in place of returning.
         self.goes: int | None = None
+        # Questions about the surroundings this run asked, how often each, and answers to
+        # give in place of the usual one: (question, which asking) to the answer.
+        self.choices: list[Choice] = []
+        self.asked: dict[str, int] = {}
+        self.forced: dict[tuple[str, int], Value] = {}
+        engine.parts.append(self)
 
     # The process image
 
@@ -117,6 +140,31 @@ class Process:
         engine.gates[RETURNED] = self._returned
         engine.hook_add(USEROP, self._userop)
         return self.entry
+
+    def save(self) -> tuple[int, int, dict[str, int]]:
+        return self.handles, self.top, dict(self.asked)
+
+    def reload(self, held: tuple[int, int, dict[str, int]]) -> None:
+        self.handles, self.top, asked = held
+        self.asked = dict(asked)
+
+    def choose(self, question: str, usual: Value, other: Value) -> Value:
+        """Answer a question about the surroundings, and remember it has another answer.
+
+        The machine is kept as it was when asked, so the run can be done again
+        from here with the other answer (`emulation/both.py`).
+        """
+        engine = self.engine
+        count = self.asked.get(question, 0)
+        forced = self.forced.get((question, count))
+        if forced is None and len(self.choices) < CHOICES:
+            # A model asked from a gate is asked again there; one asked by an instruction, at it.
+            pc = engine.at if engine.at in engine.gates else engine.cpu.pc
+            self.choices.append(Choice(question, count, usual, other, pc, engine.snapshot()))
+        self.asked[question] = count + 1
+        answer = usual if forced is None else forced
+        engine.emit("environment check", f"{question}: told {self.show(answer)}", "T1497")
+        return answer
 
     def allocate(self, size: Value) -> int:
         """Fresh zeroed memory of at least `size` bytes, a whole number of pages."""
@@ -184,7 +232,7 @@ class Process:
 
     def _imported(self, engine: Engine) -> int | None:
         """A call of a library function: answered by its model, or recorded and left unknown."""
-        name = self.import_names.get(engine.cpu.target or 0, "?")
+        name = self.import_names.get(engine.at, "?")
         prototype = self.analysis.conventions.default
         model = LIBRARY.get(name)
         if model is None:

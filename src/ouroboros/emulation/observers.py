@@ -8,6 +8,7 @@ does. A new one is a class with `see` and `finish`, registered with
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from ouroboros.core.registry import register_observer
@@ -25,7 +26,7 @@ QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 ADDRESS = re.compile(r"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$")
 
 
-def runs(addresses: set[int]) -> list[tuple[int, int]]:
+def runs(addresses: Iterable[int]) -> list[tuple[int, int]]:
     """Sorted addresses as (start, length) runs of neighbours."""
     found: list[tuple[int, int]] = []
     for address in sorted(addresses):
@@ -63,7 +64,9 @@ class DecodedText:
                 if text in seen or program.read(at, len(text)) == match.group():
                     continue
                 seen.add(text)
-                engine.emit(DECODED, f"{at:#x}: {text!r}", "T1140")
+                by = engine.writer(at)
+                where = "" if by is None else f", stored by code at {by:#x}"
+                engine.emit(DECODED, f"{at:#x}: {text!r}{where}", "T1140")
 
 
 @register_observer
@@ -89,6 +92,13 @@ class RanWritten:
                 )
 
         engine.hook_add(CODE, check)
+        engine.parts.append(self)
+
+    def save(self) -> set[int]:
+        return set(self.told)
+
+    def reload(self, held: set[int]) -> None:
+        self.told = set(held)
 
     def finish(self, engine: Engine) -> None:
         pass
