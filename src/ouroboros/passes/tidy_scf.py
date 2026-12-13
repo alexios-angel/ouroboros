@@ -153,10 +153,12 @@ def tidy_while(op: scf.WhileOp) -> bool:
             return False
         if not returned[index].uses and not carried[index].uses:
             return True
-        # The value goes round only to be handed round again.
-        return all(use.operation is forward for use in returned[index].uses) and all(
-            use.operation is condition and passed[index] is carried[index]
-            for use in carried[index].uses
+        # The value goes round only to be handed round again, in its own place:
+        # handed on in another place, it is what that place reads.
+        return all(
+            use.operation is forward and use.index == index for use in returned[index].uses
+        ) and all(
+            use.operation is condition and use.index == index + 1 for use in carried[index].uses
         )
 
     # Dropping a result must not move what the remaining results are tied to,

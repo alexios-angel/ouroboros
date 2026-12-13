@@ -47,7 +47,9 @@ def opened(args: argparse.Namespace) -> Generator[Analysis]:
     if project.exists():
         program = ProgramDB(project)
     else:
-        program = load_binary(target, project, getattr(args, "loader", None))
+        build = getattr(args, "os_build", None)
+        options: dict[str, str | int] = {"os_build": build} if build else {}
+        program = load_binary(target, project, getattr(args, "loader", None), options)
     analysis = Analysis(program)
     try:
         yield analysis
@@ -136,6 +138,15 @@ def listing(
 def _analyze(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
+    return 0
+
+
+def _report(args: argparse.Namespace) -> int:
+    """Print what the analysis found that a reader should know about."""
+    with opened(args) as analysis:
+        program = analysis.program
+        for address, kind, detail in program.findings():
+            print(f"{address:#010x}  {kind}: {detail}")
     return 0
 
 
@@ -260,6 +271,11 @@ def build_parser() -> argparse.ArgumentParser:
         made = commands.add_parser(name, help=text, description=text)
         made.add_argument("target", type=Path, help="a binary, or its .ouro project file")
         made.add_argument("--project", type=Path, help="the project file, if not beside the binary")
+        made.add_argument(
+            "--os-build",
+            help="the build of the system the program is for, where service numbers depend on it; "
+            "read only when the project file is made",
+        )
         made.set_defaults(run=run)
         return made
 
@@ -275,6 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("--yes", action="store_true", help="allow sending code to a remote service")
     made.add_argument("--export", type=Path, help="also write every stored answer to this file")
     command("resume", _resume, "carry on with analysis and decompilation that was stopped")
+    command("report", _report, "print the findings: raw system calls, system structures reached")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
 

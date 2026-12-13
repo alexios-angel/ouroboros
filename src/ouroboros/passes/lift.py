@@ -11,6 +11,7 @@ from xdsl.dialects import func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
+from ouroboros.abi.profiles import Profile
 from ouroboros.analysis.flow import NORETURN_NAMES
 from ouroboros.analysis.session import Analysis
 from ouroboros.dialects.pcode import (
@@ -114,6 +115,34 @@ class _Lifter:
         where = VarnodeAttr.of(self.names[varnode.space], varnode.offset, varnode.size)
         return self.add(ReadOp.build(properties={"varnode": where}, result_types=[kind])).results[0]
 
+    def system_call(self, abi: Profile) -> None:
+        """A raw system call, as a call of the service by name with its arguments."""
+        language = self.analysis.language
+        program = self.analysis.program
+
+        def register(name: str) -> Varnode:
+            found = language.register(name)
+            assert found is not None, name
+            return Varnode(*found)
+
+        number = program.service_at(self.address)
+        if number is None:
+            # Nobody could say which service, so the number is shown as it is.
+            label = "syscall"
+            taken = [abi.syscall_number]
+        else:
+            build = program.meta("option.os_build", "")
+            label = abi.syscall_name(number, build) or f"syscall_{number:#x}"
+            taken = list(abi.syscall_arguments[: abi.syscall_arity(label)])
+        result = register(abi.syscall_result)
+        made = CallOtherOp.build(
+            operands=[[self.value(register(name)) for name in taken]],
+            properties={"userop": StringAttr(label)},
+            result_types=[[int_type(result.size)]],
+        )
+        self.add(made, note=True)
+        self.assign(result, made.results[0])
+
     def assign(self, varnode: Varnode, value: SSAValue) -> None:
         if varnode.space == self.ram:
             address = self.add(ConstOp.of(varnode.offset, self.analysis.pointer_size))
@@ -215,6 +244,10 @@ class _Lifter:
                 self.end(ReturnOp.build(operands=[[]]))
             elif code == CALLOTHER:
                 name = self.analysis.language.userop_name(inputs[0].offset)
+                abi = self.analysis.abi
+                if abi is not None and name in abi.syscall_userops and op.output is None:
+                    self.system_call(abi)
+                    continue
                 made = CallOtherOp.build(
                     operands=[[self.value(v) for v in inputs[1:]]],
                     properties={"userop": StringAttr(name)},

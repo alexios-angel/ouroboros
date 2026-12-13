@@ -16,12 +16,17 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
+from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     BoolOp,
     BranchIndOp,
+    CallIndOp,
+    CallOp,
+    CallOtherOp,
     Compute,
     ConstOp,
     LoadOp,
+    StoreOp,
     constant,
     opcode_of,
     size_of,
@@ -265,6 +270,20 @@ def _hops_to(block: Block, dest: Block) -> bool:
     return isinstance(hop, cf.BranchOp) and hop.successors[0] is dest and not hop.operands
 
 
+def _read_again(index: SSAValue, block: Block) -> list[SSAValue]:
+    """The reads in `block` of the memory `index` was read from, before anything could change it."""
+    first = index.owner
+    if not isinstance(first, LoadOp):
+        return []
+    found: list[SSAValue] = []
+    for op in block.ops:
+        if isinstance(op, StoreOp | CallOp | CallIndOp | CallOtherOp | high.CallOp):
+            break
+        if isinstance(op, LoadOp) and op.address is first.address and op.result.type == index.type:
+            found.append(op.result)
+    return found
+
+
 def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> bool:
     """Turn computed jumps through a table into `cf.switch`."""
     changed = False
@@ -282,8 +301,10 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
             address.data: dest for address, dest in zip(jump.targets.data, jump.dests, strict=True)
         }
         cases: list[Block] = []
+        again = _read_again(index, block)
         for number in range(largest + 1):
-            target = value_of(jump.target, {index: number}, program, bigendian)
+            given = {index: number, **dict.fromkeys(again, number)}
+            target = value_of(jump.target, given, program, bigendian)
             if target not in ways:
                 break
             cases.append(ways[target])

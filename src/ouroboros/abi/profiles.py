@@ -129,6 +129,20 @@ def conventions(language: Language, compiler: str) -> Conventions:
     return Conventions(default, prototypes, stack_pointer, fixups)
 
 
+@dataclass(slots=True, frozen=True)
+class Field:
+    """One field of a structure the operating system keeps."""
+
+    name: str
+    size: int
+    # Whether the system's maker documents it.
+    documented: bool = True
+    # What reading the field is written as, when C has a name for just that.
+    alias: str = ""
+    # The structure the field points at.
+    target: str = ""
+
+
 class Profile:
     """Base of the built-in profiles. A plugin needs only the `TargetABI` members."""
 
@@ -143,12 +157,35 @@ class Profile:
     syscall_number = ""
     syscall_arguments: tuple[str, ...] = ()
     syscall_names: dict[int, str] = {}  # noqa: RUF012 - a constant table
+    # The p-code operations that enter the kernel, and the register the answer comes back in.
+    syscall_userops: tuple[str, ...] = ()
+    syscall_result = ""
+    # The register that points at the running thread's block, the C text for
+    # its value, and the structure found there.
+    thread_register = ""
+    thread_block = ""
+    thread_structure = ""
+    # Structure layouts, by structure name and then by offset.
+    structures: dict[str, dict[int, Field]] = {}  # noqa: RUF012
+    # Memory the kernel maps at the same address in every process: its first
+    # address, the C text of a pointer to it, and the structure found there.
+    fixed: dict[int, tuple[str, str]] = {}  # noqa: RUF012
+    # Functions the kernel maps at fixed addresses.
+    fixed_functions: dict[int, str] = {}  # noqa: RUF012
 
     def matches(self, processor: str, os_name: str) -> bool:
         return processor == self.processor and os_name in self.systems
 
-    def syscall_name(self, number: int) -> str | None:
+    def syscall_name(self, number: int, build: str = "") -> str | None:
+        """The name of a kernel service. `build` is the system's build, where numbers move."""
         return self.syscall_names.get(number)
+
+    def syscall_note(self, number: int) -> str:
+        """What else the number says, as words."""
+        return ""
+
+    def syscall_arity(self, name: str) -> int:
+        return syscalls.ARITY.get(name, 0)
 
 
 @register_abi
@@ -161,6 +198,25 @@ class SystemVAmd64(Profile):
     syscall_number = "RAX"
     syscall_arguments = ("RDI", "RSI", "RDX", "R10", "R8", "R9")
     syscall_names = syscalls.LINUX_X86_64
+    syscall_userops = ("syscall",)
+    syscall_result = "RAX"
+    thread_register = "FS_OFFSET"
+    thread_block = "((tcbhead_t *)__builtin_thread_pointer())"
+    thread_structure = "tcbhead_t"
+    structures = {  # noqa: RUF012
+        "tcbhead_t": {
+            0x00: Field("tcb", 8, alias="__builtin_thread_pointer()", target="tcbhead_t"),
+            0x10: Field("self", 8),
+            0x28: Field("stack_guard", 8),
+            0x30: Field("pointer_guard", 8),
+        }
+    }
+    # ponytail: the old vsyscall page only; the vDSO moves and is found by symbol.
+    fixed_functions = {  # noqa: RUF012
+        0xFFFFFFFFFF600000: "vsyscall_gettimeofday",
+        0xFFFFFFFFFF600400: "vsyscall_time",
+        0xFFFFFFFFFF600800: "vsyscall_getcpu",
+    }
 
 
 @register_abi
@@ -168,6 +224,19 @@ class MacAmd64(SystemVAmd64):
     name = "macos-amd64"
     systems = ("macos",)
     syscall_names = syscalls.XNU_X86_64
+    thread_register = ""
+    fixed_functions = {}  # noqa: RUF012
+    fixed = {0x7FFFFFE00000: ("((commpage_t *)_COMM_PAGE_START_ADDRESS)", "commpage_t")}  # noqa: RUF012
+    structures = {  # noqa: RUF012
+        "commpage_t": {
+            0x1E: Field("version", 2, documented=False),
+            0x20: Field("cpu_capabilities", 4, documented=False),
+            0x22: Field("ncpus", 1, documented=False),
+        }
+    }
+
+    def syscall_note(self, number: int) -> str:
+        return syscalls.xnu_class(number)
 
 
 @register_abi
@@ -179,11 +248,52 @@ class Windows64(Profile):
     syscall_mnemonics = ("SYSCALL",)
     syscall_number = "EAX"
     syscall_arguments = ("R10", "RDX", "R8", "R9")
+    syscall_userops = ("syscall",)
+    syscall_result = "RAX"
     # Thread and process blocks, reached through the GS segment.
-    teb_register = "GS_OFFSET"
-    teb_fields = {0x30: "TEB.Self", 0x60: "TEB.ProcessEnvironmentBlock"}  # noqa: RUF012
-    peb_fields = {0x10: "PEB.ImageBaseAddress", 0x18: "PEB.Ldr"}  # noqa: RUF012
-    syscall_names = syscalls.WINDOWS_NT
+    thread_register = "GS_OFFSET"
+    thread_block = "NtCurrentTeb()"
+    thread_structure = "TEB"
+    structures = {  # noqa: RUF012
+        "TEB": {
+            0x08: Field("NtTib.StackBase", 8),
+            0x10: Field("NtTib.StackLimit", 8),
+            0x30: Field("NtTib.Self", 8, alias="NtCurrentTeb()", target="TEB"),
+            0x40: Field("ClientId.UniqueProcess", 8, documented=False),
+            0x48: Field("ClientId.UniqueThread", 8, documented=False),
+            0x58: Field("ThreadLocalStoragePointer", 8),
+            0x60: Field("ProcessEnvironmentBlock", 8, alias="NtCurrentPeb()", target="PEB"),
+            0x68: Field("LastErrorValue", 4, documented=False),
+        },
+        "PEB": {
+            0x02: Field("BeingDebugged", 1),
+            0x10: Field("ImageBaseAddress", 8, documented=False),
+            0x18: Field("Ldr", 8, target="PEB_LDR_DATA"),
+            0x20: Field("ProcessParameters", 8),
+            0x30: Field("ProcessHeap", 8, documented=False),
+            0xBC: Field("NtGlobalFlag", 4, documented=False),
+            0x118: Field("OSMajorVersion", 4, documented=False),
+            0x120: Field("OSBuildNumber", 2, documented=False),
+        },
+        "PEB_LDR_DATA": {
+            0x10: Field("InLoadOrderModuleList.Flink", 8, documented=False),
+            0x20: Field("InMemoryOrderModuleList.Flink", 8),
+            0x30: Field("InInitializationOrderModuleList.Flink", 8, documented=False),
+        },
+        "KUSER_SHARED_DATA": {
+            0x08: Field("InterruptTime", 8, documented=False),
+            0x14: Field("SystemTime", 8, documented=False),
+            0x260: Field("NtBuildNumber", 4, documented=False),
+            0x26C: Field("NtMajorVersion", 4, documented=False),
+            0x270: Field("NtMinorVersion", 4, documented=False),
+            0x2D4: Field("KdDebuggerEnabled", 1, documented=False),
+            0x320: Field("TickCountQuad", 8, documented=False),
+        },
+    }
+    fixed = {0x7FFE0000: ("SharedUserData", "KUSER_SHARED_DATA")}  # noqa: RUF012
+
+    def syscall_name(self, number: int, build: str = "") -> str | None:
+        return syscalls.WINDOWS_NT.get(build, {}).get(number)
 
 
 @register_abi
@@ -195,6 +305,10 @@ class LinuxAarch64(Profile):
     syscall_number = "x8"
     syscall_arguments = ("x0", "x1", "x2", "x3", "x4", "x5")
     syscall_names = syscalls.LINUX_AARCH64
+    syscall_userops = ("CallSupervisor",)
+    syscall_result = "x0"
+    thread_register = "tpidr_el0"
+    thread_block = "__builtin_thread_pointer()"
 
 
 @register_abi
@@ -203,6 +317,12 @@ class MacAarch64(LinuxAarch64):
     systems = ("macos",)
     syscall_number = "x16"
     syscall_names = syscalls.XNU_ARM64
+    fixed = {0xFFFFFC000: ("((commpage_t *)_COMM_PAGE_START_ADDRESS)", "commpage_t")}  # noqa: RUF012
+    structures = MacAmd64.structures
+    thread_register = ""
+
+    def syscall_note(self, number: int) -> str:
+        return syscalls.xnu_class(number, 64)
 
 
 def profile_for(language_id: str, os_name: str) -> Profile | None:

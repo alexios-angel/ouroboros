@@ -1,0 +1,33 @@
+{
+ "suggestions": [
+  {
+   "answer": "{\"comment\": \"Writes text to standard output with a raw write system call.\", \"names\": {\"local_1\": \"written\", \"param_1\": \"text\", \"param_2\": \"length\"}}",
+   "function": "0x101129",
+   "hash": "210f55aa7c4b613b855e10d97a36b9fc54899fd6e494919dcdea127ecd40ea12",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Asks the kernel for the process id directly.\", \"names\": {\"local_1\": \"pid\"}}",
+   "function": "0x101141",
+   "hash": "8c4f5947da1095a07eea34ceb8421d4fc87af7cb8961363af9bfefac2f6703a5",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"comment\": \"Asks for a service number the kernel does not have.\", \"names\": {\"local_1\": \"answer\"}}",
+   "function": "0x101158",
+   "hash": "6c2faac13dc475ce8032b43cb8b1d23c087d94ae45fa20ae3c19cd88d5581279",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  },
+  {
+   "answer": "{\"names\": {\"local_1\": \"pid\", \"local_2\": \"answer\"}}",
+   "function": "0x10117d",
+   "hash": "9e11afc042afe62f2aea93b5b99ea61d06d44ca5ce46cd7dc97afa7fec018a53",
+   "model": "claude-fable-5-2",
+   "prompt": 1
+  }
+ ],
+ "version": 1
+}

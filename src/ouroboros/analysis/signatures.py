@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 
 from ouroboros.analysis.flow import import_vm, imported_name
-from ouroboros.analysis.patterns import LONGEST, FunctionStarts, pattern_regex
+from ouroboros.analysis.patterns import LONGEST, FunctionStarts, byte_pattern
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
 from ouroboros.db.program import Segment
@@ -132,7 +132,7 @@ class KnownFunctions:
         program = analysis.program
         processor = ":".join(program.meta("language").split(":")[:3])
         known = [
-            (name, re.compile(pattern_regex(pattern), re.DOTALL))
+            (name, byte_pattern(pattern))
             for name, pattern in KNOWN_FUNCTIONS.get((processor, program.meta("compiler")), [])
         ]
         if not known:
@@ -141,7 +141,7 @@ class KnownFunctions:
         for entry in unnamed:
             start = program.read(entry, LONGEST)
             for name, pattern in known:
-                if pattern.match(start) and program.function_named(name) is None:
+                if pattern.at(start, 0) and program.function_named(name) is None:
                     program.rename_function(entry, name)
                     break
 

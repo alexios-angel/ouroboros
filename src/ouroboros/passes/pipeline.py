@@ -36,13 +36,14 @@ DEFAULT_PASSES = (
     "double_prec",
     "mba",
     "known_bits",
+    "system",
     "types",
     "structuring",
     "merge",
 )
 
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 1
+PASS_SET_VERSION = 2
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 
@@ -80,6 +81,9 @@ class PassPipeline:
         text = registry.get("emitters", self.emitter).emit(module, context)
         program = analysis.program
         program.store_output(entry, self.emitter, text)
+        program.clear_findings(entry)
+        for address, kind, detail in context.notes.get("findings", ()):
+            program.add_finding(address, kind, detail, entry)
         if "signature" in context.notes:
             program.set_function(entry, signature=json.dumps(context.notes["signature"]))
         del module, context

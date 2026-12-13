@@ -383,6 +383,33 @@ class ProgramDB:
         ).fetchone()
         return None if row is None else row[0]
 
+    # Findings
+
+    def add_finding(
+        self, address: int, kind: str, detail: str, function: int | None = None
+    ) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?)", (address, kind, detail, function)
+        )
+
+    def clear_findings(self, function: int) -> None:
+        """Forget what decompiling `function` found."""
+        self._db.execute("DELETE FROM findings WHERE function = ?", (function,))
+
+    def findings(self) -> Iterator[tuple[int, str, str]]:
+        """Every finding as address, kind and detail, in address order."""
+        yield from self._rows("SELECT address, kind, detail FROM findings ORDER BY 1, 2, 3")
+
+    def set_service(self, address: int, number: int) -> None:
+        self._db.execute("INSERT OR REPLACE INTO services VALUES (?, ?)", (address, number))
+
+    def service_at(self, address: int) -> int | None:
+        """The kernel service number the system call at `address` asks for, when known."""
+        row = self._db.execute(
+            "SELECT number FROM services WHERE address = ?", (address,)
+        ).fetchone()
+        return None if row is None else row[0]
+
     def add_string(self, address: int, length: int, value: str) -> None:
         self._db.execute(
             "INSERT OR REPLACE INTO strings VALUES (?, ?, ?)", (address, length, value)

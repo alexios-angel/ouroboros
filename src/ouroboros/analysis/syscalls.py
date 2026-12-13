@@ -6,6 +6,10 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
 from ouroboros.emulation.vm import STOPPED, VM
 
+RAW_CALL = "raw system call"
+UNKNOWN_SERVICE = "unknown service number"
+MODE_SWITCH = "processor mode switch"
+
 
 def service_number(analysis: Analysis, address: int) -> int | None:
     """The service number in force at the system call at `address`, when it is a constant."""
@@ -50,6 +54,18 @@ class Syscalls:
             for site in found:
                 number = service_number(analysis, site)
                 if number is None:
+                    program.add_finding(site, UNKNOWN_SERVICE, "the number is not a constant")
                     continue
-                name = abi.syscall_name(number) or "service"
-                program.set_comment(site, f"{name} ({number})", "syscall")
+                program.set_service(site, number)
+                name = abi.syscall_name(number, program.meta("option.os_build", ""))
+                note = abi.syscall_note(number)
+                detail = f"{name or 'service'} ({number:#x})" + (f", {note}" if note else "")
+                program.set_comment(site, f"{name or 'service'} ({number})", "syscall")
+                program.add_finding(site, RAW_CALL if name else UNKNOWN_SERVICE, detail)
+        for site, text in program.execute(
+            "SELECT address, text FROM instructions WHERE text LIKE 'JMPF %' "
+            "OR text LIKE 'CALLF %' OR text = 'RETF' OR text LIKE 'RETF %'"
+        ).fetchall():
+            # ponytail: reported only. Decoding the far side in the other mode
+            # needs a second language loaded for the same program.
+            program.add_finding(site, MODE_SWITCH, text)

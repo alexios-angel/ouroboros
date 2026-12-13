@@ -1,0 +1,152 @@
+"""Programs that reach the operating system without its library."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from tests.support import CORPUS, analysed
+
+from ouroboros.__main__ import main as ouro
+from ouroboros.abi import syscalls
+from ouroboros.abi.profiles import profile_for
+from ouroboros.analysis.syscalls import MODE_SWITCH, RAW_CALL, UNKNOWN_SERVICE
+from ouroboros.db.program import ProgramDB
+from ouroboros.loaders.common import load_binary
+from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.system import BLOCK, FIXED
+
+X64 = "x86:LE:64:default"
+
+
+def decompiled(tmp_path: Path, binary: str, *names: str) -> tuple[dict[str, str], list]:
+    """The C of the named functions, and every finding of the program."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    with analysed(tmp_path, CORPUS / binary) as analysis:
+        program = analysis.program
+        pipeline = PassPipeline(debug=True)
+        found = {}
+        for name in names:
+            function = program.function_named(name)
+            assert function is not None, name
+            found[name] = pipeline.decompile(analysis, function.entry)
+        return found, [(kind, detail) for _, kind, detail in program.findings()]
+
+
+def body(text: str) -> list[str]:
+    """The statements of a function, without its declarations."""
+    lines = [line.strip() for line in text.splitlines()[2:-1]]
+    return [line for line in lines if line and not line.startswith(("uint", "int"))]
+
+
+def test_raw_system_calls_are_named(tmp_path: Path) -> None:
+    for binary in ("os-elf-x86_64/rawsys.O1", "os-elf-aarch64/rawsys.O1"):
+        text, findings = decompiled(tmp_path / binary, binary, "say", "my_pid", "no_such_service")
+        assert "local_1 = write(1, param_1, param_2);" in body(text["say"]), binary
+        assert "local_1 = getpid();" in body(text["my_pid"]), binary
+        # A number nobody knows is printed as it is, and reported.
+        assert "local_1 = syscall_0x1f3();" in body(text["no_such_service"]), binary
+        kinds = [kind for kind, _ in findings]
+        assert kinds.count(RAW_CALL) == 2 and kinds.count(UNKNOWN_SERVICE) == 1, binary
+        assert (UNKNOWN_SERVICE, "service (0x1f3)") in findings
+
+
+def test_thread_pointer_is_named(tmp_path: Path) -> None:
+    for binary in ("os-elf-x86_64/rawsys.O1", "os-elf-aarch64/rawsys.O1"):
+        text, findings = decompiled(tmp_path / binary, binary, "thread_block")
+        assert body(text["thread_block"]) == ["return __builtin_thread_pointer();"], binary
+        assert BLOCK in [kind for kind, _ in findings]
+
+
+def test_windows_blocks_and_shared_page(tmp_path: Path) -> None:
+    names = ("process_block", "image_base", "my_process_id", "major_version")
+    text, findings = decompiled(tmp_path, "os-pe-x86_64/winblock.O1.exe", *names)
+    assert body(text["process_block"]) == ["return NtCurrentPeb();"]
+    assert body(text["image_base"]) == ["return NtCurrentPeb()->ImageBaseAddress;"]
+    assert body(text["my_process_id"]) == ["return NtCurrentTeb()->ClientId.UniqueProcess;"]
+    assert body(text["major_version"]) == ["return SharedUserData->NtMajorVersion;"]
+    assert (BLOCK, "TEB.ProcessEnvironmentBlock") in findings, "a documented field is not marked"
+    assert (BLOCK, "PEB.ImageBaseAddress (undocumented)") in findings
+    assert (FIXED, "KUSER_SHARED_DATA.NtMajorVersion (undocumented)") in findings
+
+
+def test_findings_follow_the_function(tmp_path: Path) -> None:
+    """Doing a function over replaces what it found instead of adding to it."""
+    with analysed(tmp_path, CORPUS / "os-pe-x86_64/winblock.O1.exe") as analysis:
+        program = analysis.program
+        entry = program.function_named("image_base").entry  # ty: ignore[possibly-missing-attribute]
+        pipeline = PassPipeline()
+        pipeline.decompile(analysis, entry)
+        once = list(program.findings())
+        pipeline.decompile(analysis, entry)
+        assert list(program.findings()) == once and len(once) >= 2
+
+
+def test_report_command(tmp_path: Path, capsys) -> None:
+    binary = tmp_path / "rawsys"
+    shutil.copy(CORPUS / "os-elf-x86_64/rawsys.O1", binary)
+    assert ouro(["decompile", str(binary), "-o", str(tmp_path / "out.c")]) == 0
+    capsys.readouterr()
+    assert ouro(["report", str(binary)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any(line.endswith("raw system call: write (0x1)") for line in lines)
+    assert any("tcbhead_t.tcb" in line for line in lines)
+    assert lines == sorted(lines), "in address order"
+
+
+def test_service_tables() -> None:
+    windows = profile_for(X64, "windows")
+    assert windows is not None
+    # Windows numbers hold for one build only.
+    assert windows.syscall_name(0x18, "19045") == "NtAllocateVirtualMemory"
+    assert windows.syscall_name(0x18) is None and windows.syscall_name(0x18, "7601") is None
+    assert windows.syscall_arity("NtClose") == 1
+    mac = profile_for(X64, "macos")
+    assert mac is not None
+    assert mac.syscall_name(0x2000004) == "write" and mac.syscall_note(0x2000004) == "BSD"
+    assert mac.syscall_note(0x100001F) == "Mach trap"
+    assert mac.syscall_note(0x3000003) == "machine-dependent"
+    assert syscalls.xnu_class(0xFFFFFFFFFFFFFFE6, 64) == "Mach trap", "negative on AArch64"
+    assert syscalls.xnu_class(4, 64) == "BSD"
+    # Every service with a name has an argument count, so none loses its arguments.
+    named = {
+        *syscalls.LINUX_X86_64.values(),
+        *syscalls.LINUX_AARCH64.values(),
+        *syscalls.XNU_ARM64.values(),
+        *(name for table in syscalls.WINDOWS_NT.values() for name in table.values()),
+    }
+    assert named <= syscalls.ARITY.keys(), sorted(named - syscalls.ARITY.keys())
+
+
+def test_build_option_names_windows_services(tmp_path: Path) -> None:
+    """mov r10, rcx; mov eax, 0x18; syscall; ret, as ntdll writes it."""
+    blob = tmp_path / "stub.bin"
+    blob.write_bytes(bytes.fromhex("4c8bd1 b818000000 0f05 c3"))
+    for build, wanted in (("19045", "NtAllocateVirtualMemory("), ("", "syscall_0x18(")):
+        options: dict[str, str | int] = {"language": X64, "os": "windows", "compiler": "windows"}
+        if build:
+            options["os_build"] = build
+        project = tmp_path / f"stub{build}.ouro"
+        load_binary(blob, project, "raw", options).close()
+        with ProgramDB(project, blob) as program:
+            from ouroboros.analysis.scheduler import Scheduler
+            from ouroboros.analysis.session import Analysis
+
+            analysis = Analysis(program)
+            Scheduler(analysis).run()
+            text = PassPipeline(debug=True).decompile(analysis, program.meta("entry"))
+            kinds = [kind for _, kind, _ in program.findings()]
+            analysis.close()
+        assert wanted in text, text
+        assert kinds == [RAW_CALL if build else UNKNOWN_SERVICE]
+
+
+def test_far_jump_is_reported(tmp_path: Path) -> None:
+    """jmp far [rax] leaves for another code segment, which may be another mode."""
+    blob = tmp_path / "far.bin"
+    blob.write_bytes(bytes.fromhex("ff28"))
+    project = tmp_path / "far.bin.ouro"
+    load_binary(blob, project, "raw", {"language": X64, "os": "linux"}).close()
+    with analysed(tmp_path, blob) as analysis:
+        found = [(kind, detail) for _, kind, detail in analysis.program.findings()]
+    assert [kind for kind, _ in found] == [MODE_SWITCH], found

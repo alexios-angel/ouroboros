@@ -44,7 +44,45 @@ XNU_ARM64: dict[int, str] = {
 # On x86-64 the BSD services carry class 2 in the top byte of the number.
 XNU_X86_64: dict[int, str] = {0x2000000 | number: name for number, name in XNU_ARM64.items()}
 
-# ponytail: Windows renumbers its services with every build, so there is no
-# table that holds for all of them. Fill this per build if raw Windows system
-# calls ever need names.
-WINDOWS_NT: dict[int, str] = {}
+# Windows renumbers its services from build to build, so its tables are kept
+# per build. None of these numbers is documented by Microsoft.
+# ponytail: one build and a handful of services. Add a build by adding a table.
+WINDOWS_NT: dict[str, dict[int, str]] = {
+    # Windows 10 22H2.
+    "19045": {
+        0x06: "NtReadFile", 0x08: "NtWriteFile", 0x0F: "NtClose",
+        0x18: "NtAllocateVirtualMemory", 0x19: "NtQueryInformationProcess",
+        0x26: "NtOpenProcess", 0x2C: "NtTerminateProcess", 0x3A: "NtWriteVirtualMemory",
+        0x50: "NtProtectVirtualMemory", 0x55: "NtCreateFile",
+    },
+}  # fmt: skip
+
+# How many arguments each service takes. A service that is not here is printed
+# without arguments.
+ARITY: dict[str, int] = {
+    "read": 3, "write": 3, "open": 3, "close": 1, "stat": 2, "fstat": 2, "lseek": 3,
+    "mmap": 6, "mprotect": 3, "munmap": 2, "brk": 1, "rt_sigaction": 4, "rt_sigprocmask": 4,
+    "ioctl": 3, "access": 2, "pipe": 1, "pipe2": 2, "dup": 1, "dup2": 2, "dup3": 3,
+    "nanosleep": 2, "getpid": 0, "socket": 3, "connect": 3, "accept": 3, "sendto": 6,
+    "recvfrom": 6, "bind": 3, "listen": 2, "clone": 5, "fork": 0, "vfork": 0, "execve": 3,
+    "exit": 1, "wait4": 4, "kill": 2, "uname": 1, "fcntl": 3, "getcwd": 2, "chdir": 1,
+    "mkdir": 2, "mkdirat": 3, "unlink": 1, "unlinkat": 3, "readlink": 3, "readlinkat": 4,
+    "gettimeofday": 2, "ptrace": 4, "getuid": 0, "getppid": 0, "arch_prctl": 2, "gettid": 0,
+    "futex": 6, "getdents64": 3, "clock_gettime": 2, "exit_group": 1, "openat": 4,
+    "newfstatat": 4, "faccessat": 3, "getrandom": 3, "memfd_create": 2, "execveat": 5,
+    "sysctl": 6, "stat64": 2, "fstat64": 2,
+    "NtReadFile": 9, "NtWriteFile": 9, "NtClose": 1, "NtAllocateVirtualMemory": 6,
+    "NtQueryInformationProcess": 5, "NtOpenProcess": 4, "NtTerminateProcess": 2,
+    "NtWriteVirtualMemory": 5, "NtProtectVirtualMemory": 5, "NtCreateFile": 11,
+}  # fmt: skip
+
+# macOS puts a class in the top byte of a service number on x86-64. On AArch64
+# a negative number is a Mach trap.
+XNU_CLASSES = {1: "Mach trap", 2: "BSD", 3: "machine-dependent", 4: "diagnostic"}
+
+
+def xnu_class(number: int, width: int = 32) -> str:
+    """The class of a macOS service number, as words."""
+    if number >> (width - 1):
+        return "Mach trap"
+    return XNU_CLASSES.get(number >> 24, "BSD" if number < 1 << 24 else "unknown class")

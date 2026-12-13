@@ -1,0 +1,146 @@
+"""Names what a function reaches in the operating system without calling it.
+
+A read through the thread register at a known offset is a field of the
+thread's block, and what such a field points at has fields of its own; memory
+the kernel maps at a fixed address is named with its fields too. The layouts
+come from the target's profile. What is found is printed by name and noted as
+a finding; an offset nobody knows is left exactly as it was and noted as well.
+"""
+
+from __future__ import annotations
+
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
+from xdsl.ir import Operation, Region, SSAValue
+
+from ouroboros.abi.profiles import Field, Profile
+from ouroboros.core.registry import register_pass
+from ouroboros.dialects import high
+from ouroboros.dialects.pcode import AT, CallOp, InputOp, LoadOp, StoreOp, constant, size_of
+from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.rules import match
+from ouroboros.passes.ssa import register_key
+
+BLOCK = "direct access to a process or thread block"
+FIXED = "fixed kernel-shared address"
+# How far a fixed mapping is taken to reach.
+PAGE = 0x1000
+
+
+def _named(text: str, structure: str, like: SSAValue) -> high.NamedOp:
+    return high.NamedOp.build(
+        properties={"text": StringAttr(text), "structure": StringAttr(structure)},
+        result_types=[like.type],
+    )
+
+
+def _structure(value: SSAValue) -> str:
+    """The structure `value` points at, or nothing."""
+    owner = value.owner
+    if isinstance(owner, high.NamedOp):
+        return owner.structure.data
+    if isinstance(owner, LoadOp) and isinstance(owner.address.owner, high.MemberOp):
+        return owner.address.owner.target.data
+    return ""
+
+
+def _before(op: Operation, made: Operation) -> None:
+    block = op.parent_block()
+    assert block is not None
+    block.insert_op_before(made, op)
+
+
+def _where(op: Operation, entry: int) -> int:
+    """The address of the instruction `op` came from."""
+    at: Operation | None = op
+    while at is not None:
+        if AT in at.attributes:
+            noted = at.attributes[AT]
+            assert isinstance(noted, IntAttr)
+            return noted.data
+        at = at.next_op
+    return entry
+
+
+def name_system(region: Region, abi: Profile, context: FunctionContext) -> None:
+    language = context.analysis.language
+    found: list[tuple[int, str, str]] = context.notes.setdefault("findings", [])
+    thread = register_key(language, abi.thread_register) if abi.thread_register else None
+    for op in tuple(region.walk()):
+        if isinstance(op, InputOp) and op.varnode.key == thread:
+            made = _named(abi.thread_block, abi.thread_structure, op.result)
+            _before(op, made)
+            op.result.replace_all_uses_with(made.result)
+            op.detach()
+            op.erase()
+            if not abi.thread_structure:
+                found.append((_where(made, context.entry), BLOCK, "the thread pointer"))
+        elif isinstance(op, CallOp) and op.target.data in abi.fixed_functions:
+            name = abi.fixed_functions[op.target.data]
+            call = high.CallOp.build(
+                operands=[list(op.arguments)],
+                properties={"callee": StringAttr(name)},
+                attributes=dict(op.attributes),
+                result_types=[[r.type for r in op.results]],
+            )
+            _before(op, call)
+            for old, new in zip(op.results, call.results, strict=True):
+                old.replace_all_uses_with(new)
+            op.detach()
+            op.erase()
+            found.append((_where(call, context.entry), FIXED, name))
+        elif isinstance(op, LoadOp | StoreOp):
+            _member(op, abi, context, found)
+
+
+def _member(
+    op: LoadOp | StoreOp, abi: Profile, context: FunctionContext, found: list[tuple[int, str, str]]
+) -> None:
+    """Write the address `op` uses as a field of a structure, when it is one."""
+    address = op.address
+    size = size_of(op.result if isinstance(op, LoadOp) else op.value)
+    base: SSAValue | None = None
+    offset = 0
+    kind = BLOCK
+    fixed = constant(address)
+    if fixed is not None:
+        for start, (text, structure) in abi.fixed.items():
+            if start <= fixed < start + PAGE:
+                made = _named(text, structure, address)
+                _before(op, made)
+                base, offset, kind = made.result, fixed - start, FIXED
+    elif (sum_ := match(address, "INT_ADD")) is not None and constant(sum_[1]) is not None:
+        base, offset = sum_[0], constant(sum_[1]) or 0
+    else:
+        base = address
+    structure = _structure(base) if base is not None else ""
+    if base is None or not structure:
+        return
+    where = _where(op, context.entry)
+    field: Field | None = abi.structures.get(structure, {}).get(offset)
+    if field is None or field.size != size:
+        found.append((where, kind, f"{structure}+{offset:#x}, {size} bytes: not a known field"))
+        return
+    member = high.MemberOp.build(
+        operands=[base],
+        properties={
+            "field": StringAttr(field.name),
+            "size": IntAttr(field.size),
+            "alias": StringAttr(field.alias),
+            "target": StringAttr(field.target),
+        },
+        result_types=[address.type],
+    )
+    _before(op, member)
+    op.operands[0] = member.result
+    detail = f"{structure}.{field.name}" + ("" if field.documented else " (undocumented)")
+    found.append((where, kind, detail))
+
+
+@register_pass
+class System:
+    name = "system"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        abi = context.analysis.abi
+        if isinstance(abi, Profile):
+            name_system(body_of(module), abi, context)

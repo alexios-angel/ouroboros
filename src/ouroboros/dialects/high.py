@@ -106,4 +106,44 @@ class ArrayIndexOp(IRDLOperation):
     traits = traits_def(Pure())
 
 
-High = Dialect("high", [VarOp, SymbolOp, CallOp, PtrCastOp, FieldAccessOp, ArrayIndexOp], [])
+@irdl_op_definition
+class NamedOp(IRDLOperation):
+    """A value the operating system gives a name to, such as the thread's block.
+
+    `text` is how C writes it. `structure` names what it points at, if known.
+    """
+
+    name = "high.named"
+
+    text = prop_def(StringAttr)
+    structure = prop_def(StringAttr)
+    result = result_def(IntegerType)
+
+    traits = traits_def(Pure())
+
+
+@irdl_op_definition
+class MemberOp(IRDLOperation):
+    """The address of a named field of the structure `base` points at.
+
+    `alias` is what reading the field is written as, when C has a name for just
+    that, and `target` the structure the field points at; both may be empty.
+    """
+
+    name = "high.member"
+
+    field = prop_def(StringAttr)
+    size = prop_def(IntAttr)
+    alias = prop_def(StringAttr)
+    target = prop_def(StringAttr)
+    base = operand_def(IntegerType)
+    result = result_def(IntegerType)
+
+    traits = traits_def(Pure())
+
+
+High = Dialect(
+    "high",
+    [VarOp, SymbolOp, CallOp, PtrCastOp, FieldAccessOp, ArrayIndexOp, NamedOp, MemberOp],
+    [],
+)

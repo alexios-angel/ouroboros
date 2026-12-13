@@ -84,7 +84,10 @@ STATEMENTS = (
 )  # fmt: skip
 # Operations that only say how a truth value is to be read.
 TRANSPARENT = (BoolOp, arith.TruncIOp, arith.XOrIOp, IndexCastUIOp)
-LEAVES = (ConstOp, arith.ConstantOp, ub.PoisonOp, UndefOp, InputOp, high.VarOp, high.SymbolOp)
+LEAVES = (
+    ConstOp, arith.ConstantOp, ub.PoisonOp, UndefOp, InputOp,
+    high.VarOp, high.SymbolOp, high.NamedOp,
+)  # fmt: skip
 FLOATS = frozenset(name for name in OPCODES.values() if name.startswith("FLOAT_"))
 
 
@@ -382,6 +385,10 @@ class _Emitter:
             return self.expression(op.input)
         if isinstance(op, LoadOp):
             return self.place(op.address, bits)
+        if isinstance(op, high.NamedOp):
+            return op.text.data, PRIMARY
+        if isinstance(op, high.MemberOp):
+            return f"&{self.wrap(op.base, PRIMARY)}->{op.field.data}", UNARY
         if isinstance(op, high.FieldAccessOp):
             return f"{self.wrap(op.base, ADD)} + {op.offset.data}", ADD
         if isinstance(op, high.ArrayIndexOp):
@@ -462,6 +469,10 @@ class _Emitter:
             name = self.local(owner)
             if 8 * owner.size.data == bits:
                 return name, PRIMARY
+        if isinstance(owner, high.MemberOp) and 8 * owner.size.data == bits:
+            if owner.alias.data:
+                return owner.alias.data, PRIMARY
+            return f"{self.wrap(owner.base, PRIMARY)}->{owner.field.data}", PRIMARY
         if isinstance(owner, high.SymbolOp) and owner.text is None:
             # A global is written by its name, taken to have the width it is read with.
             return owner.symbol.data, PRIMARY

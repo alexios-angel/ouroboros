@@ -1,6 +1,5 @@
 import gzip
 import json
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -8,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ouroboros.abi.profiles import conventions, profile_for
-from ouroboros.analysis.patterns import FunctionStarts, pattern_regex
+from ouroboros.analysis.patterns import FunctionStarts, byte_pattern, read_pattern
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
@@ -50,12 +49,19 @@ def golden(name: str) -> dict[int, str]:
 
 
 def test_pattern_notation() -> None:
-    pattern = re.compile(pattern_regex("0x4883c4 ....1000 0xc3"), re.DOTALL)
-    assert pattern.fullmatch(b"\x48\x83\xc4\x18\xc3")
-    assert not pattern.fullmatch(b"\x48\x83\xc4\x19\xc3"), "the low bits are fixed"
-    assert re.fullmatch(pattern_regex("0xe9........"), b"\xe9\n\x00\xff\x01", re.DOTALL)
+    pattern = byte_pattern("0x4883c4 ....1000 0xc3")
+    assert pattern.size == 5 and pattern.at(b"\x48\x83\xc4\x18\xc3", 0)
+    assert not pattern.at(b"\x48\x83\xc4\x19\xc3", 0), "the low bits are fixed"
+    assert byte_pattern("0xe9........").at(b"\xe9\n\x00\xff\x01", 0)
+    assert list(pattern.offsets(b"\x00\x48\x83\xc4\x18\xc3\x48\x83\xc4\x28\xc3")) == [1, 6]
+    assert list(byte_pattern("....0101").offsets(b"\x05\x06\x15")) == [0, 2], "no fixed byte"
     with pytest.raises(ValueError, match="byte pattern"):
-        pattern_regex("0x4")
+        byte_pattern("0x4")
+    with pytest.raises(ValueError, match="byte pattern"):
+        byte_pattern("0x48 zz")
+    # A star says where the start is; what stands before it has to precede it.
+    lead, start = read_pattern("0x909090 * 0x4883ec")
+    assert lead is not None and lead.size == 3 and start.at(b"\x48\x83\xec", 0)
 
 
 def test_function_start_needs_what_comes_before() -> None:

@@ -68,9 +68,31 @@ def build_obfuscated() -> None:
             print(f"  {binary.relative_to(ROOT)}")
 
 
+def build_os() -> None:
+    """The operating-system fixtures: each reaches the system without its library."""
+    linux = SRC / "os" / "rawsys.c"
+    for target, name in (("elf-x86_64", "O1"), ("elf-aarch64", "O1")):
+        compiler, variants = TARGETS[target]
+        out = ROOT / "tests" / "corpus" / f"os-{target}"
+        out.mkdir(parents=True, exist_ok=True)
+        run(*compiler, *variants.get(name, ["-O1"]), "-o", str(out / f"rawsys.{name}"), str(linux))
+        print(f"  {(out / f'rawsys.{name}').relative_to(ROOT)}")
+    compiler, variants = TARGETS["pe-x86_64"]
+    out = ROOT / "tests" / "corpus" / "os-pe-x86_64"
+    out.mkdir(parents=True, exist_ok=True)
+    run(
+        *compiler,
+        *variants["O1.exe"],
+        "-o",
+        str(out / "winblock.O1.exe"),
+        str(SRC / "os" / "winblock.c"),
+    )
+    print(f"  {(out / 'winblock.O1.exe').relative_to(ROOT)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    names = [*TARGETS, "raw-x86_64", "obf-x86_64"]
+    names = [*TARGETS, "raw-x86_64", "obf-x86_64", "os"]
     parser.add_argument("targets", nargs="*", default=names, choices=names)
     args = parser.parse_args()
     for target in args.targets:
@@ -79,6 +101,9 @@ def main() -> int:
             continue
         if target == "obf-x86_64":
             build_obfuscated()
+            continue
+        if target == "os":
+            build_os()
             continue
         compiler, variants = TARGETS[target]
         out = ROOT / "tests" / "corpus" / target

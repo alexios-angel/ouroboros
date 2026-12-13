@@ -20,6 +20,9 @@ LANGUAGES = {
     "elf-x86_64": "x86:LE:64:default",
     "obf-x86_64": "x86:LE:64:default",
     "elf-aarch64": "AARCH64:LE:64:v8A",
+    "os-elf-x86_64": "x86:LE:64:default",
+    "os-elf-aarch64": "AARCH64:LE:64:v8A",
+    "os-pe-x86_64": "x86:LE:64:default",
 }
 FILES = sorted(GOLDEN.glob("*.jsonl.gz"))
 

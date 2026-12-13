@@ -75,6 +75,15 @@ MIGRATIONS: list[str] = [
         prompt INTEGER NOT NULL, answer TEXT NOT NULL,
         PRIMARY KEY (function, model, prompt)) WITHOUT ROWID;
     """,
+    # 4: things worth a reader's attention, and the kernel service each raw call asks for.
+    """
+    -- `function` is set when decompiling that function found it, so that doing
+    -- the function over replaces what it found.
+    CREATE TABLE findings (
+        address INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, function INTEGER,
+        PRIMARY KEY (address, kind, detail)) WITHOUT ROWID;
+    CREATE TABLE services (address INTEGER PRIMARY KEY, number INTEGER NOT NULL);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)
