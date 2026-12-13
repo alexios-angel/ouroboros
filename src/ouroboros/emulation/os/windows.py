@@ -8,6 +8,9 @@ build is the one below, and each answer is on the record.
 
 from __future__ import annotations
 
+import json
+from functools import cache
+from importlib.resources import files
 from pathlib import Path
 
 import ouroboros.emulation.os.hide as hide
@@ -17,7 +20,6 @@ from ouroboros.emulation.os.exceptions import ACCESS_VIOLATION, BREAKPOINT, rais
 from ouroboros.emulation.os.process import (
     HEAP,
     KERNEL,
-    LIBRARY,
     RETURNED,
     STACK_TOP,
     Process,
@@ -64,51 +66,18 @@ LAYOUT = {
 # Libraries whose functions leave their arguments on the stack for the caller (C's convention);
 # on 32-bit Windows every other library's functions take them off themselves.
 C_RUNTIME = ("msvcr", "msvcp", "ucrt", "api-ms-win-crt", "vcruntime", "crtdll")
-# How many arguments well-known functions take, for the ones that have no model:
-# a 32-bit caller's stack is right again only if this is known.
-ARITY = {
-    "CreateFileA": 7, "CreateFileW": 7, "ReadFile": 5, "WriteFile": 5, "SetFilePointer": 4,
-    "GetFileSize": 2, "DeleteFileA": 1, "DeleteFileW": 1, "CopyFileA": 3, "CopyFileW": 3,
-    "MoveFileA": 2, "MoveFileW": 2, "CreateDirectoryA": 2, "CreateDirectoryW": 2,
-    "FindFirstFileA": 2, "FindFirstFileW": 2, "FindNextFileA": 2, "FindNextFileW": 2,
-    "FindClose": 1, "GetFileAttributesA": 1, "GetFileAttributesW": 1,
-    "GetTempPathA": 2, "GetTempPathW": 2, "GetWindowsDirectoryA": 2, "GetWindowsDirectoryW": 2,
-    "GetSystemDirectoryA": 2, "GetSystemDirectoryW": 2, "GetModuleFileNameA": 3,
-    "GetModuleFileNameW": 3, "CreateProcessA": 10, "CreateProcessW": 10, "WinExec": 2,
-    "ShellExecuteA": 6, "ShellExecuteW": 6, "CreateThread": 6, "CreateRemoteThread": 7,
-    "OpenProcess": 3, "WriteProcessMemory": 5, "ReadProcessMemory": 5, "VirtualAllocEx": 5,
-    "VirtualFree": 3, "VirtualQuery": 3, "WaitForSingleObject": 2, "CreateMutexA": 3,
-    "CreateMutexW": 3, "OpenMutexA": 3, "OpenMutexW": 3, "CreateEventA": 4, "CreateEventW": 4,
-    "RegOpenKeyExA": 5, "RegOpenKeyExW": 5, "RegQueryValueExA": 6, "RegQueryValueExW": 6,
-    "RegSetValueExA": 6, "RegSetValueExW": 6, "RegCreateKeyExA": 9, "RegCreateKeyExW": 9,
-    "RegCloseKey": 1, "RegDeleteValueA": 2, "RegDeleteValueW": 2,
-    "WSAStartup": 2, "WSACleanup": 0, "socket": 3, "connect": 3, "send": 4, "recv": 4,
-    "closesocket": 1, "bind": 3, "listen": 2, "accept": 3, "gethostbyname": 1, "inet_addr": 1,
-    "htons": 1, "InternetOpenA": 5, "InternetOpenW": 5, "InternetOpenUrlA": 6,
-    "InternetOpenUrlW": 6, "InternetConnectA": 8, "InternetConnectW": 8, "HttpOpenRequestA": 8,
-    "HttpOpenRequestW": 8, "HttpSendRequestA": 5, "HttpSendRequestW": 5, "InternetReadFile": 4,
-    "InternetCloseHandle": 1, "URLDownloadToFileA": 5, "URLDownloadToFileW": 5,
-    "GetSystemInfo": 1, "GetVersionExA": 1, "GetVersionExW": 1, "GetComputerNameA": 2,
-    "GetComputerNameW": 2, "GetUserNameA": 2, "GetUserNameW": 2, "GetSystemTimeAsFileTime": 1,
-    "QueryPerformanceCounter": 1, "QueryPerformanceFrequency": 1, "GetLocalTime": 1,
-    "GetSystemTime": 1, "MultiByteToWideChar": 6, "WideCharToMultiByte": 8, "lstrcmpA": 2,
-    "lstrcmpW": 2, "lstrcmpiA": 2, "lstrcmpiW": 2, "MessageBoxA": 4, "MessageBoxW": 4,
-    "GetEnvironmentVariableA": 3, "GetEnvironmentVariableW": 3, "SetErrorMode": 1,
-    "FreeLibrary": 1, "TlsAlloc": 0, "TlsSetValue": 2, "TlsFree": 1, "FlsAlloc": 1,
-    "FlsSetValue": 2, "FlsGetValue": 1, "InitializeCriticalSectionAndSpinCount": 2,
-    "GetStartupInfoA": 1, "GetStartupInfoW": 1, "GetStdHandle": 1, "GetFileType": 1,
-    "SetHandleCount": 1, "GetACP": 0, "GetOEMCP": 0, "GetCPInfo": 2, "IsValidCodePage": 1,
-    "UnhandledExceptionFilter": 1, "RtlUnwind": 4, "InterlockedIncrement": 1,
-    "InterlockedDecrement": 1, "InterlockedExchange": 2, "HeapCreate": 3, "HeapDestroy": 1,
-    "HeapReAlloc": 4, "HeapSize": 3, "LocalAlloc": 2, "LocalFree": 1, "GlobalAlloc": 2,
-    "GlobalFree": 1, "IsProcessorFeaturePresent": 1, "CreateToolhelp32Snapshot": 2,
-    "Process32First": 2, "Process32Next": 2, "Process32FirstW": 2, "Process32NextW": 2,
-    "AdjustTokenPrivileges": 6, "OpenProcessToken": 3, "LookupPrivilegeValueA": 3,
-    "LookupPrivilegeValueW": 3, "CryptAcquireContextA": 5, "CryptAcquireContextW": 5,
-    "CryptGenRandom": 3, "CryptReleaseContext": 2, "CryptCreateHash": 5, "CryptHashData": 4,
-    "CryptDeriveKey": 5, "CryptEncrypt": 7, "CryptDecrypt": 6, "CryptDestroyKey": 1,
-    "CryptDestroyHash": 1,
-}  # fmt: skip
+
+
+@cache
+def arity() -> dict[str, int]:
+    """How many arguments each Win32 function takes, harvested from the import libraries.
+
+    A 32-bit caller's stack is right again only if this is known, model or no model.
+    """
+    text = files("ouroboros.emulation.os").joinpath("win32_arity.json").read_text()
+    # Three the import libraries leave to the compiler, which old programs still import.
+    extra = {"InterlockedIncrement": 1, "InterlockedDecrement": 1, "InterlockedExchange": 2}
+    return json.loads(text) | extra
 
 
 class Windows(Process):
@@ -166,6 +135,7 @@ class Windows(Process):
         self.lists = [LOADER + at["lists"] + 2 * word * index for index in range(3)]
         for head in self.lists:
             self.words(head, head, head)
+        self.path = f"C:\\Users\\{hide.USER}\\{names[0]}"
         self.modules[names[0].lower()] = base
         self.link(names[0], base)
         for name in names[1:]:
@@ -258,7 +228,7 @@ class Windows(Process):
     def popped(self, name: str, count: int | None) -> int:
         if self.word != 4 or self.import_libraries.get(name, "").lower().startswith(C_RUNTIME):
             return 0
-        count = ARITY.get(name) if count is None else count
+        count = arity().get(name) if count is None else count
         if count is None:
             self.engine.stop(
                 f"{name} takes its arguments off the stack and how many is not known here"
@@ -449,21 +419,10 @@ def _virtual_alloc_ex(os: Process, args: list[Value]) -> Value:
     return os.allocate(args[2])
 
 
-@library("HeapAlloc", 3)
-@library("RtlAllocateHeap", 3)
-def _heap_alloc(os: Process, args: list[Value]) -> Value:
-    return os.allocate(args[2])
-
-
 @library("LocalAlloc", 2)
 @library("GlobalAlloc", 2)
 def _local_alloc(os: Process, args: list[Value]) -> Value:
     return os.allocate(args[1])
-
-
-@library("GetProcessHeap", 0)
-def _process_heap(_os: Process, _args: list[Value]) -> Value:
-    return HEAP
 
 
 @native("NtAllocateVirtualMemory")
@@ -528,7 +487,6 @@ def _function(os: Process, args: list[Value]) -> Value:
 @library("HttpOpenRequestA", 8)
 @library("HttpOpenRequestW", 8)
 @library("socket", 3)
-@library("GetStdHandle", 1)
 def _handle(os: Process, _args: list[Value]) -> Value:
     assert isinstance(os, Windows)
     return os.handle()
@@ -619,14 +577,13 @@ quiet({
     "WSACleanup": 0, "WSAStartup": 2, "RegCloseKey": 1, "FreeLibrary": 1,
 })  # fmt: skip
 quiet({
-    "CloseHandle": 1, "WriteFile": 5, "InitializeCriticalSectionAndSpinCount": 2,
-    "closesocket": 1, "InternetCloseHandle": 1, "FindClose": 1, "TlsSetValue": 2,
+    "CloseHandle": 1, "InitializeCriticalSectionAndSpinCount": 2,
+    "closesocket": 1, "InternetCloseHandle": 1, "FindClose": 1,
     "IsProcessorFeaturePresent": 1,
 }, 1)  # fmt: skip
 # Nothing is there to read, nobody answers, nothing is found.
-quiet({"ReadFile": 5, "InternetReadFile": 4, "recv": 4, "Process32First": 2, "Process32Next": 2,
-       "Process32FirstW": 2, "Process32NextW": 2, "GetEnvironmentVariableA": 3,
-       "GetEnvironmentVariableW": 3, "gethostbyname": 1}, 0)  # fmt: skip
+quiet({"InternetReadFile": 4, "recv": 4, "Process32First": 2, "Process32Next": 2,
+       "Process32FirstW": 2, "Process32NextW": 2, "gethostbyname": 1}, 0)  # fmt: skip
 quiet({"connect": 3, "send": 4, "GetFileAttributesA": 1, "GetFileAttributesW": 1},
       0xFFFFFFFF)  # fmt: skip
 
@@ -646,7 +603,7 @@ quiet({
     "_crt_atexit": 1, "setvbuf": 4, "_configure_narrow_argv": 1, "_set_app_type": 1,
     "_initialize_narrow_environment": 0, "_set_new_mode": 1, "_configthreadlocale": 1,
     "__setusermatherr": 1, "_set_invalid_parameter_handler": 1, "signal": 2, "_cexit": 0,
-    "fflush": 1, "TlsGetValue": 1, "__set_app_type": 1, "_controlfp": 2, "_onexit": 1,
+    "fflush": 1, "__set_app_type": 1, "_controlfp": 2, "_onexit": 1,
     "__dllonexit": 3, "_lock": 1, "_unlock": 1,
 })  # fmt: skip
 
@@ -669,6 +626,3 @@ def _initterm(os: Process, args: list[Value]) -> Value:
     ]
     os.call_each([entry for entry in entries if entry])
     return 0
-
-
-assert set(ARITY).isdisjoint(()) and LIBRARY  # the tables are filled when this module is read

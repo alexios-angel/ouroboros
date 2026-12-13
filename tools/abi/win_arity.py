@@ -1,0 +1,81 @@
+#!/usr/bin/env -S uv run
+"""Write how many arguments each Win32 function takes, from the 32-bit import libraries.
+
+On 32-bit Windows a function of the system takes its own arguments off the
+stack, and its name in an import library says how many bytes: `_CreateFileA@28`.
+The emulator needs that count to give a call of a function it has no model of
+the right way back. mingw-w64's import libraries are read with `nm`; the result
+is one JSON object, name to argument count, committed as data.
+"""
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+
+OUT = Path(__file__).parents[2] / "src/ouroboros/emulation/os/win32_arity.json"
+# The libraries a program is likely to import from; the C runtime is left out, since
+# its functions leave their arguments for the caller.
+LIBRARIES = [
+    "kernel32",
+    "ntdll",
+    "user32",
+    "advapi32",
+    "ws2_32",
+    "wininet",
+    "shell32",
+    "ole32",
+    "crypt32",
+    "shlwapi",
+    "psapi",
+    "iphlpapi",
+    "winhttp",
+    "urlmon",
+    "gdi32",
+    "netapi32",
+    "wtsapi32",
+    "userenv",
+    "oleaut32",
+    "version",
+    "secur32",
+    "dnsapi",
+    "bcrypt",
+    "ncrypt",
+    "rpcrt4",
+    "setupapi",
+    "mpr",
+    "winmm",
+    "imagehlp",
+    "dbghelp",
+    "wintrust",
+    "comctl32",
+    "comdlg32",
+]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", default="i686-w64-mingw32-gcc")
+    parser.add_argument("-o", "--output", type=Path, default=OUT)
+    args = parser.parse_args()
+    counts: dict[str, int] = {}
+    for library in LIBRARIES:
+        archive = subprocess.run(
+            [args.compiler, f"-print-file-name=lib{library}.a"],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()  # fmt: skip
+        listing = subprocess.run(
+            [args.compiler.removesuffix("gcc") + "nm", archive],
+            check=True, capture_output=True, text=True,
+        ).stdout  # fmt: skip
+        for line in listing.splitlines():
+            # A line is an address, the letter T and the name: "00000000 T _CreateFileA@28".
+            name, at, size = line.rpartition(" T _")[2].rpartition("@")
+            if " T _" in line and at and size.isdecimal():
+                counts.setdefault(name, int(size) // 4)
+    args.output.write_text(json.dumps(dict(sorted(counts.items())), separators=(",", ":")))
+    print(f"{len(counts)} functions -> {args.output}")
+
+
+if __name__ == "__main__":
+    main()

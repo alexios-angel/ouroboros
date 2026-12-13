@@ -327,3 +327,13 @@ def test_a_32_bit_windows_program_runs(tmp_path: Path) -> None:
     calls = told(engine, "library call")
     assert any(call.startswith('GetModuleHandleA("kernel32.dll") = ') for call in calls)
     assert 'puts("no debugger") = 1' in calls
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_windows_start_up_functions_answer_as_windows_does(tmp_path: Path, folder: str) -> None:
+    # The program checks 25 answers itself (thread-local slots, the heap, text between
+    # encodings, code pages, handles, its own name, the environment) and exits with the
+    # number of the first that is wrong.
+    engine, _, entry = machine(tmp_path, f"{folder}/winapi.O1.exe")
+    assert engine.start(entry, steps=100_000) == "the program exited with 0"
+    assert not [call for call in told(engine, "library call") if "nobody knows" in call]

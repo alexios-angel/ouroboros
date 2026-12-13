@@ -1,5 +1,7 @@
 """Models of operating systems: what a program is given and what it is answered."""
 
+# Read for the models it registers.
+import ouroboros.emulation.os.kernel32  # noqa: F401
 from ouroboros.emulation.os.linux import Linux
 from ouroboros.emulation.os.macos import MacOS
 from ouroboros.emulation.os.process import Process

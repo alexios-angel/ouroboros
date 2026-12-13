@@ -293,6 +293,8 @@ def build_emu() -> None:
     for folder, windows, name in (
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "sehwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "winapi"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "winapi"),
     ):
         out = ROOT / "tests" / "corpus" / folder
         out.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,374 @@
+"""The kernel32 functions a C runtime calls while it starts, answered as Windows answers them.
+
+Each model was checked against Wine's implementation of the same function for
+what it returns, the error it sets and what it writes: `dlls/kernelbase/`
+(`thread.c`, `locale.c`, `process.c`, `loader.c`, `file.c`, `console.c`,
+`memory.c`) and `dlls/ntdll/` (`heap.c`, `rtl.c`). None of Wine's code is
+used: these are a few lines each over the model's own memory.
+
+What the program is told about the machine (names, the environment, how many
+processors) is data in `hide.py`, and a question a sandbox check asks is an
+event with a second answer, like the debugger checks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import cast
+
+import ouroboros.emulation.os.hide as hide
+from ouroboros.emulation.os.process import HEAP, Process, library
+from ouroboros.emulation.os.windows import TEB, Windows, ask
+from ouroboros.emulation.vm import Value
+
+Model = Callable[[Windows, list[Value]], Value]
+
+INVALID_HANDLE, INVALID_PARAMETER, INSUFFICIENT_BUFFER = 6, 87, 122
+MOD_NOT_FOUND, ENVVAR_NOT_FOUND, NO_MORE_ITEMS = 126, 203, 259
+# The thread block's own thread-local slots, by word size, and how many there are.
+TLS_SLOTS, SLOTS = {8: 0x1480, 4: 0xE10}, 64
+# Free room in the thread block's page for the count of slots handed out and for the
+# fiber-local values, so a snapshot of memory holds them.
+TLS_COUNT, FLS_COUNT, FLS_VALUES = TEB + 0x1F00, TEB + 0x1F08, TEB + 0x1A00
+# The numbers a program names the standard streams by, and the handles they are.
+STANDARD = {0xFFFFFFF6: 4, 0xFFFFFFF5: 8, 0xFFFFFFF4: 12}
+# ponytail: Latin code pages and UTF-8 only; a row per code page when a program asks for another.
+CODE_PAGES = {0: "cp1252", 1: "cp437", 1252: "cp1252", 437: "cp437", 65001: "utf-8"}
+COOKIE = 0x5A5A5A5A
+
+
+def windows(name: str, count: int) -> Callable[[Model], Model]:
+    """Register a model that is only ever asked on Windows."""
+
+    def register(model: Model) -> Model:
+        library(name, count)(lambda os, args: model(cast("Windows", os), args))
+        return model
+
+    return register
+
+
+def both(name: str, count: int) -> Callable[[Callable[[Windows, list[Value], bool], Value]], None]:
+    """Register one model as the narrow (`A`) and the wide (`W`) form of a function."""
+
+    def register(model: Callable[[Windows, list[Value], bool], Value]) -> None:
+        windows(name + "A", count)(lambda os, args: model(os, args, False))
+        windows(name + "W", count)(lambda os, args: model(os, args, True))
+
+    return register
+
+
+def fail(os: Windows, error: int, answer: int = 0) -> int:
+    os.last_error = error
+    return answer
+
+
+def number(os: Process, at: int, size: int = 0) -> int:
+    return int.from_bytes(os.engine.read(at, size or os.word), "little")
+
+
+def encoded(text: str, wide: bool) -> bytes:
+    return text.encode("utf-16-le") + b"\0\0" if wide else text.encode("cp1252", "replace") + b"\0"
+
+
+# Thread-local and fiber-local slots.
+
+
+def _slot(os: Windows, count_at: int, values: int) -> Value:
+    count = number(os, count_at)
+    if count >= SLOTS:
+        return fail(os, NO_MORE_ITEMS, 0xFFFFFFFF)
+    os.words(count_at, count + 1)
+    os.words(values + count * os.word, 0)
+    return count
+
+
+def _get(os: Windows, values: int, index: Value) -> Value:
+    if index is None or index >= SLOTS:
+        return fail(os, INVALID_PARAMETER)
+    os.last_error = 0  # so a stored zero can be told from a failure
+    return number(os, values + index * os.word)
+
+
+def _set(os: Windows, values: int, args: list[Value]) -> Value:
+    index, value = args
+    if index is None or index >= SLOTS:
+        return fail(os, INVALID_PARAMETER)
+    if value is None:
+        return None
+    os.words(values + index * os.word, value)
+    return 1
+
+
+windows("TlsAlloc", 0)(lambda os, _: _slot(os, TLS_COUNT, TEB + TLS_SLOTS[os.word]))
+windows("TlsGetValue", 1)(lambda os, args: _get(os, TEB + TLS_SLOTS[os.word], args[0]))
+windows("TlsSetValue", 2)(lambda os, args: _set(os, TEB + TLS_SLOTS[os.word], args))
+windows("FlsAlloc", 1)(lambda os, _: _slot(os, FLS_COUNT, FLS_VALUES))
+windows("FlsGetValue", 1)(lambda os, args: _get(os, FLS_VALUES, args[0]))
+windows("FlsSetValue", 2)(lambda os, args: _set(os, FLS_VALUES, args))
+# ponytail: a freed slot is not handed out again; 64 allocations in one run is the ceiling.
+windows("TlsFree", 1)(lambda _os, _: 1)
+windows("FlsFree", 1)(lambda _os, _: 1)
+
+
+@windows("EncodePointer", 1)
+@windows("DecodePointer", 1)
+@windows("RtlEncodePointer", 1)
+@windows("RtlDecodePointer", 1)
+def _encode(_os: Windows, args: list[Value]) -> Value:
+    """A pointer is kept exclusive-ored with a cookie, so encoding twice gives it back."""
+    return None if args[0] is None else args[0] ^ COOKIE
+
+
+# The heap. A block's size is kept in the word before it.
+
+
+@windows("HeapAlloc", 3)
+@windows("RtlAllocateHeap", 3)
+def _heap_alloc(os: Windows, args: list[Value]) -> Value:
+    size = args[2]
+    if size is None:
+        return None
+    block = os.allocate(size + 16)
+    os.words(block, size)
+    return block + 16
+
+
+@windows("HeapSize", 3)
+@windows("RtlSizeHeap", 3)
+def _heap_size(os: Windows, args: list[Value]) -> Value:
+    return number(os, args[2] - 16) if args[2] else fail(os, INVALID_PARAMETER, 0xFFFFFFFF)
+
+
+@windows("HeapReAlloc", 4)
+@windows("RtlReAllocateHeap", 4)
+def _heap_realloc(os: Windows, args: list[Value]) -> Value:
+    heap, flags, block, size = args
+    if not block or size is None:
+        return None
+    grown = _heap_alloc(os, [heap, flags, size])
+    assert grown is not None
+    os.engine.write(grown, os.engine.read(block, min(number(os, block - 16), size)))
+    return grown
+
+
+# Text between encodings.
+
+
+def _convert(os: Windows, args: list[Value], wide_in: bool) -> Value:
+    page, _, source, length, target, room = args[:6]
+    codec = CODE_PAGES.get(-1 if page is None else page)
+    if not source or not length or codec is None:
+        return fail(os, INVALID_PARAMETER)
+    if length & 0x8000_0000:  # minus one: up to the terminator, which is converted too
+        text = os.text(source, wide_in)
+        if text is None:
+            return None
+        text += "\0"
+    else:
+        data = os.engine.read(source, length * (2 if wide_in else 1))
+        text = data.decode("utf-16-le" if wide_in else codec, "replace")
+    out = text.encode(codec, "replace") if wide_in else text.encode("utf-16-le")
+    count = len(out) // (1 if wide_in else 2)
+    if not room:
+        return count
+    if room < count or not target:
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.engine.write(target, out)
+    return count
+
+
+windows("MultiByteToWideChar", 6)(lambda os, args: _convert(os, args, False))
+windows("WideCharToMultiByte", 8)(lambda os, args: _convert(os, args, True))
+windows("GetACP", 0)(lambda _os, _: 1252)
+windows("GetOEMCP", 0)(lambda _os, _: 437)
+windows("GetConsoleCP", 0)(lambda _os, _: 437)
+windows("GetConsoleOutputCP", 0)(lambda _os, _: 437)
+windows("IsValidCodePage", 1)(lambda _os, args: int((args[0] or 0) > 1 and args[0] in CODE_PAGES))
+
+
+@windows("GetCPInfo", 2)
+def _code_page(os: Windows, args: list[Value]) -> Value:
+    page, info = args
+    if not info or page not in CODE_PAGES:
+        return fail(os, INVALID_PARAMETER)
+    # The longest character in bytes, the default character, and no lead bytes.
+    longest = 4 if page == 65001 else 1
+    os.engine.write(info, longest.to_bytes(4, "little") + b"?\0" + bytes(12))
+    return 1
+
+
+# Handles and the console.
+
+
+def _standard(handle: Value) -> int | None:
+    """Which standard stream `handle` is (4, 8 or 12), by the number it is named by or itself."""
+    handle = STANDARD.get((handle or 0) & 0xFFFFFFFF, handle)
+    return handle if handle in STANDARD.values() else None
+
+
+@windows("GetStdHandle", 1)
+def _std_handle(os: Windows, args: list[Value]) -> Value:
+    return _standard(args[0]) or fail(os, INVALID_HANDLE, (1 << 8 * os.word) - 1)
+
+
+@windows("GetFileType", 1)
+def _file_type(os: Windows, args: list[Value]) -> Value:
+    handle = args[0] or 0
+    if _standard(handle):
+        return 2  # a character device
+    if 12 < handle <= os.handles and handle % 4 == 0:
+        return 1  # a file on a disk
+    return fail(os, INVALID_HANDLE)
+
+
+@windows("GetConsoleMode", 2)
+def _console_mode(os: Windows, args: list[Value]) -> Value:
+    stream = _standard(args[0])
+    if stream is None:
+        return fail(os, INVALID_HANDLE)
+    os.put(args[1], 7 if stream == 4 else 3)
+    return 1
+
+
+@windows("WriteFile", 5)
+@windows("WriteConsoleA", 5)
+@windows("WriteConsoleW", 5)
+def _write(os: Windows, args: list[Value]) -> Value:
+    os.put(args[3], args[2] or 0)  # everything asked for was written
+    return 1
+
+
+@windows("ReadFile", 5)
+def _read(os: Windows, args: list[Value]) -> Value:
+    os.put(args[3], 0)  # nothing is there to read: the end of the file
+    return 1
+
+
+# What the process was started with.
+
+
+@windows("GetStartupInfoA", 1)
+@windows("GetStartupInfoW", 1)
+def _startup(os: Windows, args: list[Value]) -> Value:
+    size = 0x68 if os.word == 8 else 0x44
+    if args[0]:
+        os.engine.write(args[0], size.to_bytes(4, "little") + bytes(size - 4))
+    return 0
+
+
+@both("GetModuleFileName", 3)
+def _module_file(os: Windows, args: list[Value], wide: bool) -> Value:
+    module, buffer, room = args
+    path = os.path
+    if module and module != os.base:
+        named = [name for name, base in os.modules.items() if base == module]
+        if not named:
+            return fail(os, MOD_NOT_FOUND)
+        path = f"{hide.SYSTEM}\\{named[0]}.dll"
+    if not buffer or not room:
+        return None if room is None else 0
+    if len(path) < room:
+        os.engine.write(buffer, encoded(path, wide))
+        return len(path)
+    # Too small: as much as fits, ended, and the room given back with an error.
+    os.engine.write(buffer, encoded(path[: room - 1], wide))
+    return fail(os, INSUFFICIENT_BUFFER, room)
+
+
+@both("GetModuleHandleEx", 3)
+def _module_ex(os: Windows, args: list[Value], wide: bool) -> Value:
+    _, name, out = args
+    text = os.text(name, wide) if name else None
+    os.put(out, os.module(text.rsplit("\\", 1)[-1]) if text else os.base, os.word)
+    return 1
+
+
+@windows("GetEnvironmentStringsW", 0)
+def _environment(os: Windows, _args: list[Value]) -> Value:
+    block = "".join(f"{name}={value}\0" for name, value in hide.ENVIRONMENT.items()) + "\0"
+    at = os.allocate(2 * len(block))
+    os.engine.write(at, block.encode("utf-16-le"))
+    return at
+
+
+windows("FreeEnvironmentStringsW", 1)(lambda _os, _: 1)
+
+
+@both("GetEnvironmentVariable", 3)
+def _variable(os: Windows, args: list[Value], wide: bool) -> Value:
+    name, buffer, room = args
+    asked = os.text(name, wide)
+    if asked is None:
+        return None
+    found = {key.upper(): value for key, value in hide.ENVIRONMENT.items()}.get(asked.upper())
+    if found is None:
+        return fail(os, ENVVAR_NOT_FOUND)
+    # Too small or no buffer: the room needed, with the terminator, and nothing written.
+    if not buffer or (room or 0) <= len(found):
+        return len(found) + 1
+    os.engine.write(buffer, encoded(found, wide))
+    return len(found)
+
+
+def _named(function: str, text: str, extra: int) -> None:
+    @both(function, 2)
+    def _name(os: Windows, args: list[Value], wide: bool) -> Value:
+        buffer, size = args
+        if not buffer or not size:
+            return fail(os, INVALID_PARAMETER)
+        os.engine.write(buffer, encoded(text, wide))
+        os.put(size, len(text) + extra)
+        return 1
+
+
+_named("GetComputerName", hide.COMPUTER, 0)
+_named("GetUserName", hide.USER, 1)
+
+
+# What the machine is like: questions a program asks to tell a sandbox from a desk.
+
+
+@windows("GetSystemInfo", 1)
+@windows("GetNativeSystemInfo", 1)
+def _system_info(os: Windows, args: list[Value]) -> Value:
+    processors = ask(os, "how many processors (GetSystemInfo)") or 1
+    word, wide = os.word, os.word == 8
+    parts = [
+        ((9 if wide else 0), 4), (0x1000, 4), (0x10000, word),
+        (0x7FFF_FFFE_FFFF if wide else 0x7FFE_FFFF, word), ((1 << processors) - 1, word),
+        (processors, 4), (8664 if wide else 586, 4), (0x10000, 4), (0, 4),
+    ]  # fmt: skip
+    if args[0]:
+        os.engine.write(args[0], b"".join(value.to_bytes(size, "little") for value, size in parts))
+    return 0
+
+
+@windows("GlobalMemoryStatusEx", 1)
+def _memory_status(os: Windows, args: list[Value]) -> Value:
+    if not args[0]:
+        return fail(os, INVALID_PARAMETER)
+    total = ask(os, "how much memory (GlobalMemoryStatusEx)") or 0
+    # After the structure's own length: the load in percent, then total and free memory.
+    numbers = (30).to_bytes(4, "little") + total.to_bytes(8, "little")
+    os.engine.write(args[0] + 4, numbers + (total * 7 // 10).to_bytes(8, "little"))
+    return 1
+
+
+# Lists and locks a runtime sets up.
+
+
+@windows("InitializeSListHead", 1)
+def _list_head(os: Windows, args: list[Value]) -> Value:
+    if args[0]:
+        os.engine.write(args[0], bytes(2 * os.word))
+    return 0
+
+
+@windows("QueryDepthSList", 1)
+def _list_depth(os: Windows, args: list[Value]) -> Value:
+    """The depth: the first 16 bits of a 64-bit header, after the pointer in a 32-bit one."""
+    return None if not args[0] else number(os, args[0] + (0 if os.word == 8 else 4), 2)
+
+
+windows("InitializeCriticalSectionEx", 3)(lambda _os, _: 1)
+windows("GetProcessHeap", 0)(lambda _os, _: HEAP)

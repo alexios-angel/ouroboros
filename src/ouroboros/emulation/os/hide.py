@@ -30,6 +30,9 @@ ANSWERS: dict[str, tuple[int, int]] = {
     "is there a window of an analysis tool (FindWindow)": (0, 0x10010),
     "did the debug string reach a debugger (OutputDebugString)": (0, 1),
     "is the debug filter settable (NtSetDebugFilterState)": (0xC0000022, SUCCESS),
+    # What a desk has and a small sandbox often has not.
+    "how many processors (GetSystemInfo)": (4, 1),
+    "how much memory (GlobalMemoryStatusEx)": (8 << 30, 1 << 30),
 }
 
 # Fields of the process block a program reads for the same reason, by word size:
@@ -55,3 +58,24 @@ DEBUG_PORT, DEBUG_OBJECT, DEBUG_FLAGS = 7, 0x1E, 0x1F
 HIDE_THREAD = 0x11
 # System information class for the kernel debugger's state.
 KERNEL_DEBUGGER = 0x23
+
+# What the program is told of the machine and the person at it: plain names, no tool's.
+COMPUTER, USER, SYSTEM = "DESKTOP-7F3K2Q1", "m.keller", "C:\\Windows\\System32"
+ENVIRONMENT = {
+    "ALLUSERSPROFILE": "C:\\ProgramData",
+    "APPDATA": f"C:\\Users\\{USER}\\AppData\\Roaming",
+    "COMPUTERNAME": COMPUTER,
+    "ComSpec": f"{SYSTEM}\\cmd.exe",
+    "LOCALAPPDATA": f"C:\\Users\\{USER}\\AppData\\Local",
+    "NUMBER_OF_PROCESSORS": "4",
+    "OS": "Windows_NT",
+    "Path": f"{SYSTEM};C:\\Windows",
+    "PROCESSOR_ARCHITECTURE": "AMD64",
+    "SystemDrive": "C:",
+    "SystemRoot": "C:\\Windows",
+    "TEMP": f"C:\\Users\\{USER}\\AppData\\Local\\Temp",
+    "TMP": f"C:\\Users\\{USER}\\AppData\\Local\\Temp",
+    "USERNAME": USER,
+    "USERPROFILE": f"C:\\Users\\{USER}",
+    "windir": "C:\\Windows",
+}

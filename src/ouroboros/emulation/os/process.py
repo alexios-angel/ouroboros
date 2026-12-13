@@ -453,3 +453,37 @@ def _memcpy(os: Process, args: list[Value]) -> Value:
         return None
     os.engine.write(target, os.engine.read(source, size))
     return target
+
+
+def _order(left: bytes, right: bytes) -> int:
+    """How C orders two runs of bytes: negative, zero or positive, as a 32-bit number."""
+    return ((left > right) - (left < right)) & 0xFFFFFFFF
+
+
+@library("strcmp", 2)
+@library("strncmp", 3)
+def _strcmp(os: Process, args: list[Value]) -> Value:
+    first, second, *rest = args
+    if first is None or second is None or None in rest:
+        return None
+    limit = rest[0] or 0 if rest else 0x1000
+    read = os.engine.memory.read
+    left, right = (read(at, limit, READ, short=True).split(b"\0", 1)[0] for at in (first, second))
+    return _order(left, right)
+
+
+@library("memcmp", 3)
+def _memcmp(os: Process, args: list[Value]) -> Value:
+    left, right, size = args
+    if left is None or right is None or size is None or size > 0x10_0000:
+        return None
+    return _order(os.engine.read(left, size), os.engine.read(right, size))
+
+
+@library("memset", 3)
+def _memset(os: Process, args: list[Value]) -> Value:
+    target, value, size = args
+    if target is None or value is None or size is None or size > 0x10_0000:
+        return None
+    os.engine.write(target, bytes([value & 0xFF]) * size)
+    return target
