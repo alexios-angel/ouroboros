@@ -55,6 +55,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.atomics",
     "ouroboros.passes.system",
     "ouroboros.passes.types",
+    "ouroboros.passes.shared",
     "ouroboros.passes.structuring",
     "ouroboros.passes.merge",
     "ouroboros.codegen.c_printer",

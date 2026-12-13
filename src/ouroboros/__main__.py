@@ -22,6 +22,7 @@ from ouroboros.core.registry import KINDS, registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.shared import report_unguarded, shared_globals
 from ouroboros.ui import tui
 
 SQLITE_MAGIC = b"SQLite format 3\0"
@@ -98,6 +99,9 @@ def decompile(analysis: Analysis, pipeline: PassPipeline) -> None:
     for _entry, result in pipeline.work(analysis):
         done += 1
         failed += isinstance(result, Exception)
+    if done:
+        report_unguarded(analysis.program)
+        analysis.program.commit()
     say(f"decompile: {done} functions done, {failed} failed, {pipeline.pending(analysis)} left")
 
 
@@ -124,6 +128,11 @@ def listing(
 ) -> str:
     """Every function's text in address order, under suggested names when some are given."""
     parts = []
+    if not only and emitter == "c":
+        # What several threads share, and what each has its own copy of, is declared first.
+        declared = [place.declaration() for place in shared_globals(analysis.program)]
+        if declared:
+            parts.append("\n".join(declared) + "\n")
     for entry, text in function_texts(analysis, emitter).items():
         function = analysis.program.function_at(entry)
         assert function is not None

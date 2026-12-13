@@ -39,12 +39,13 @@ DEFAULT_PASSES = (
     "atomics",
     "system",
     "types",
+    "shared",
     "structuring",
     "merge",
 )
 
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 3
+PASS_SET_VERSION = 4
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 
@@ -85,6 +86,12 @@ class PassPipeline:
         program.clear_findings(entry)
         for address, kind, detail in context.notes.get("findings", ()):
             program.add_finding(address, kind, detail, entry)
+        program.execute("DELETE FROM accesses WHERE function = ?", (entry,))
+        for address, size, write, how in context.notes.get("accesses", ()):
+            program.execute(
+                "INSERT OR REPLACE INTO accesses VALUES (?, ?, ?, ?, ?)",
+                (entry, address, size, write, how),
+            )
         if "signature" in context.notes:
             program.set_function(entry, signature=json.dumps(context.notes["signature"]))
         del module, context

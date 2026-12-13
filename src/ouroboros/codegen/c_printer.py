@@ -636,6 +636,12 @@ class _Emitter:
         otherwise = self.nested(op.false_region, op.results)
         if not then and not otherwise:
             return
+        sides = self.fork_sides(op.cond)
+        if sides is not None:
+            # After a fork the same code runs twice; the test tells which copy this is.
+            indent = INDENT * (self.depth + 1)
+            then = [f"{indent}/* in the {sides[0]} process */", *then]
+            otherwise = [f"{indent}/* in the {sides[1]} process */", *otherwise]
         negate = not then
         if negate:
             then, otherwise = otherwise, []
@@ -645,6 +651,33 @@ class _Emitter:
             self.line("} else {")
             self.lines += otherwise
         self.line("}")
+
+    def fork_sides(self, cond: SSAValue) -> tuple[str, str] | None:
+        """Which process each side of a test on the result of `fork` runs in."""
+        abi = self.context.analysis.abi
+        forks = getattr(abi, "forks", ())
+        flipped = False
+        value = cond
+        while isinstance(value.owner, TRANSPARENT):
+            flipped ^= isinstance(value.owner, arith.XOrIOp)
+            value = value.owner.operands[0]
+        owner = value.owner
+        name = OPCODES.get(opcode_of(owner) or 0) if isinstance(owner, Compute) else None
+        if not isinstance(owner, Compute) or name not in ("INT_EQUAL", "INT_NOTEQUAL"):
+            return None
+        tested, other = owner.inputs
+        if constant(tested) == 0:
+            tested, other = other, tested
+        if constant(other) != 0:
+            return None
+        while isinstance(tested.owner, Compute) and OPCODES[opcode_of(tested.owner) or 0] in (
+            "SUBPIECE", "INT_ZEXT", "INT_SEXT",
+        ):  # fmt: skip
+            tested = tested.owner.inputs[0]
+        if not isinstance(tested.owner, high.CallOp) or tested.owner.callee.data not in forks:
+            return None
+        zero_is_true = (name == "INT_EQUAL") != flipped
+        return ("child", "parent") if zero_is_true else ("parent", "child")
 
     def switch(self, op: scf.IndexSwitchOp) -> None:
         self.line(f"switch ({self.wrap(op.arg, LOOSEST)}) {{")

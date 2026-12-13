@@ -13,19 +13,37 @@ from ouroboros.emulation.vm import STOPPED, VM
 
 
 def argument_at(analysis: Analysis, site: int, index: int) -> int | None:
-    """The value of argument `index` at the call at `site`, when its block alone settles it."""
+    """The value of argument `index` at the call at `site`, when running up to it settles it."""
     registers = analysis.conventions.default.integer_arguments
     row = analysis.program.execute(
-        "SELECT start FROM blocks WHERE start <= ? AND ? < stop ORDER BY start DESC LIMIT 1",
+        "SELECT start, function FROM blocks WHERE start <= ? AND ? < stop"
+        " ORDER BY start DESC LIMIT 1",
         (site, site),
     ).fetchone()
     if row is None or index >= len(registers):
         return None
+    start, function = row
     vm = VM(analysis)
     vm.budget = 512
-    # ponytail: only the block the call is in is run; an argument set in an
-    # earlier block, or passed on the stack, is not found.
-    if row[0] != site and (vm.run(row[0], {site}) != STOPPED or vm.pc != site):
+    if start == site or (vm.run(start, {site}) == STOPPED and vm.pc == site):
+        found = vm.get_register(registers[index])
+        if found is not None:
+            return found
+    # Set further back, in a register that calls leave alone: run from the
+    # function's start, stepping over calls and forgetting what they may change.
+    vm = VM(analysis)
+    vm.budget = 4096
+
+    def step_over(machine: VM, callee: int | None) -> bool:
+        for name in (*registers, analysis.conventions.default.integer_result):
+            if name:
+                machine.set_register(name, None)
+        return True
+
+    vm.on_call = step_over
+    # ponytail: stops at the first branch on something unknown, so a call
+    # behind such a branch is not reached this way.
+    if vm.run(function, {site}) != STOPPED or vm.pc != site:
         return None
     return vm.get_register(registers[index])
 
