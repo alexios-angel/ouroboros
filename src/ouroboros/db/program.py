@@ -199,7 +199,7 @@ class ProgramDB:
         )  # type: ignore[misc]
 
     def is_recovered(self, address: int) -> bool:
-        """Whether unpacked code was stored over `address`, so it runs though its segment is data."""  # noqa: E501
+        """Whether code the program unpacked at run time was stored over `address`."""
         return (
             self._db.execute(
                 "SELECT 1 FROM recovered WHERE address <= ? AND address + length(data) > ?",

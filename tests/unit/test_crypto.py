@@ -13,7 +13,7 @@ import pytest
 from tests.support import CORPUS, analysed
 
 from ouroboros.__main__ import main
-from ouroboros.analysis.crypto import CRYPTO, SIGNATURES, _words_be, _words_le
+from ouroboros.analysis.crypto import CHUNK, CRYPTO, LONGEST, SIGNATURES, matches, words
 
 
 def _algorithms(analysis) -> set[str]:
@@ -69,10 +69,22 @@ def test_no_cryptography_found_in_the_plain_corpus(tmp_path: Path) -> None:
             assert _algorithms(analysis) == set(), f"false positive in {binary.name}"
 
 
-def test_table_signatures_cover_both_byte_orders() -> None:
-    # A constant table is matched whichever way the target stores its words.
-    words = (0x428A2F98, 0x71374491)
-    assert _words_le(words) == bytes.fromhex("982f8a42 91443771".replace(" ", ""))
-    assert _words_be(words) == bytes.fromhex("428a2f98 71374491".replace(" ", ""))
-    sha = next(s for s in SIGNATURES if s.name == "sha256_transform")
-    assert _words_le(words) in sha.patterns[0]
+def test_a_table_is_matched_in_either_byte_order() -> None:
+    little, big = words(0x428A2F98, 0x71374491)
+    assert little == bytes.fromhex("982f8a4291443771")
+    assert big == bytes.fromhex("428a2f9871374491")
+    for signature in SIGNATURES:
+        for pattern in signature.patterns:
+            assert [found.name for _, found in matches(b"\0" * 5 + pattern)] == [signature.name]
+
+
+def test_a_constant_across_two_pieces_is_seen_once() -> None:
+    # A piece of data is read LONGEST bytes past its end, so a constant that
+    # starts in one piece and ends in the next is whole in the first, and the
+    # second, which starts after it began, does not hold its start at all.
+    sbox = SIGNATURES[0].patterns[0]
+    start = CHUNK - 10
+    data = bytes(start) + sbox + bytes(CHUNK)
+    first, second = data[: CHUNK + LONGEST], data[CHUNK : 2 * CHUNK + LONGEST]
+    assert [at for at, _ in matches(first) if at < CHUNK] == [start]
+    assert [at for at, _ in matches(second) if at < CHUNK] == []

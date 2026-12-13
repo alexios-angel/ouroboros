@@ -9,147 +9,135 @@ region is the recovered code. It is stored as an overlay (section 20 of
 CLAUDE.md) so the ordinary disassembler and decompiler read it like any other
 code, and a finding records where it came from.
 
-This is generic unpacking for analysis on harmless fixtures; packers, benign
-licence checks and installers all do it, so a finding describes what the
-program does to its own code and never judges it (section 11 item 8).
+Packers, licence checks and installers all do this, so a finding describes
+what the program does to its own code and never judges it.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ouroboros.analysis.flow import function_containing
 from ouroboros.analysis.session import Analysis
-from ouroboros.core.registry import register_analyzer
 from ouroboros.emulation.vm import CALLED, INDIRECT, VM
 
 UNPACKED = "code unpacked at run time"
 PACKED = "packed, not unpacked"
 # How many layers of a stub-unpacks-a-stub chain to follow.
-DEPTH = 4
+LAYERS = 4
 # The most bytes one recovered region may hold.
-MOST = 0x10000
+LARGEST = 0x10000
+
+# Every byte a run wrote, by address; None where the value was not known.
+Written = dict[int, int | None]
 
 
-def _region(written: dict[int, int | None], entry: int) -> tuple[int, bytes] | None:
-    """The contiguous written bytes around `entry`, or None if any byte is unknown."""
+@dataclass(frozen=True, slots=True)
+class Recovered:
+    """One piece of code the program wrote and then ran."""
+
+    address: int
+    data: bytes
+    entry: int
+    writer: int
+
+    @property
+    def name(self) -> str:
+        return f"unpacked_{self.entry:#x}"
+
+
+def written_region(written: Written, entry: int) -> tuple[int, bytes] | None:
+    """The unbroken run of written bytes around `entry`, or None if one is unknown."""
     low = entry
     while low - 1 in written:
         low -= 1
     data = bytearray()
-    at = low
-    while at in written and len(data) < MOST:
-        byte = written[at]
+    while (byte := written.get(low + len(data), -1)) != -1 and len(data) < LARGEST:
         if byte is None:
             return None
         data.append(byte)
-        at += 1
-    return (low, bytes(data)) if low <= entry < at else None
+    return (low, bytes(data)) if low <= entry < low + len(data) else None
 
 
-def recover(analysis: Analysis, entry: int, depth: int = DEPTH) -> list[tuple[int, bytes]]:
-    """Emulate the unpacker at `entry` and return each (address, bytes) it writes then runs.
+def _follow(analysis: Analysis, start: int) -> tuple[Written, int | None]:
+    """Emulate from `start`; give what was written and the written address control entered."""
+    written: Written = {}
+    entered: list[int] = []
 
-    Each recovered region is stored as an overlay and scheduled for
-    disassembly; a finding records the writer and the entry into it.
+    def note(vm: VM, address: int, size: int) -> None:
+        for at in range(address, address + size):
+            written[at] = vm.read_memory(at, 1)
+
+    def before(vm: VM, pc: int) -> bool:
+        # Stop when the next instruction is one the program itself wrote.
+        if pc in written:
+            entered.append(pc)
+        return pc not in written
+
+    vm = VM(analysis)
+    vm.trust_writable = True
+    vm.on_store = note
+    vm.pre.append(before)
+    why = vm.run(start)
+    if entered:
+        return written, entered[0]
+    # A call or computed jump stops the run first, with the destination in `target`.
+    if why in (CALLED, INDIRECT) and vm.target in written:
+        return written, vm.target
+    return written, None
+
+
+def recover(analysis: Analysis, start: int, layers: int = LAYERS) -> list[Recovered]:
+    """Follow the unpacker at `start` and store each piece of code it writes then runs.
+
+    Each piece becomes an overlay of the project file and a function queued
+    for disassembly, with a finding that names its writer and its entry.
     """
     program = analysis.program
-    found: list[tuple[int, bytes]] = []
-    start = entry
-    seen: set[int] = set()
-    for _ in range(depth):
-        vm = VM(analysis)
-        vm.trust_writable = True
-        written: dict[int, int | None] = {}
-        entered: list[int] = []
-
-        def note(_vm: VM, address: int, size: int, store: dict[int, int | None] = written) -> None:
-            for index in range(size):
-                store[address + index] = _vm.read_memory(address + index, 1)
-
-        def arrived(
-            _vm: VM, pc: int, store: dict[int, int | None] = written, seen: list[int] = entered
-        ) -> bool:
-            # Control about to run a byte the program itself wrote: unpacked code.
-            if pc in store:
-                seen.append(pc)
-                return False
-            return True
-
-        vm.on_store = note
-        vm.pre.append(arrived)
-        why = vm.run(start)
-        # A branch into the code is caught by the hook; a call or computed jump
-        # stops the run first, with the destination in `target`.
-        if entered:
-            target = entered[0]
-        elif why in (CALLED, INDIRECT) and vm.target is not None and vm.target in written:
-            target = vm.target
-        else:
+    found: list[Recovered] = []
+    seen = {start}
+    for _ in range(layers):
+        written, entry = _follow(analysis, start)
+        if entry is None:
             break
-        region = _region(written, target)
+        region = written_region(written, entry)
         if region is None:
-            program.add_finding(start, PACKED, f"the code at {target:#x} is written with unknowns")
+            program.add_finding(start, PACKED, f"the code at {entry:#x} is written with unknowns")
             break
-        base, data = region
-        program.add_recovered(base, data, source=start, writer=start)
-        writer = function_containing(analysis, start)
+        writer = function_containing(analysis, start) or start
+        piece = Recovered(*region, entry, writer)
+        program.add_recovered(piece.address, piece.data, source=start, writer=writer)
         program.add_finding(
-            target, UNPACKED, f"{len(data)} bytes written by {writer or start:#x}, entered here"
+            entry, UNPACKED, f"{len(piece.data)} bytes written by {writer:#x}, entered here"
         )
-        name = f"unpacked_{target:#x}"
-        program.add_symbol(target, name, "function")
-        program.add_entry(target, name)
-        # A call target in data may already be a function named after the data
-        # symbol (e.g. the buffer it is written into); its name is now the code.
-        if not program.add_function(target, name):
-            program.rename_function(target, name)
-        analysis.schedule("disassemble", target)
-        analysis.schedule("function", target)
-        found.append((base, data))
-        if target in seen:
+        program.add_symbol(entry, piece.name, "function")
+        program.add_entry(entry, piece.name)
+        # A call target in data may already be a function named after the
+        # buffer it is written into; now that it holds code, it is named as code.
+        if not program.add_function(entry, piece.name):
+            program.rename_function(entry, piece.name)
+        analysis.schedule("disassemble", entry)
+        analysis.schedule("function", entry)
+        found.append(piece)
+        if entry in seen:
             break
-        seen.add(target)
-        start = target
+        seen.add(entry)
+        # The recovered code may itself unpack another layer.
+        start = entry
     return found
 
 
-@register_analyzer
-class Unpack:
-    """Recovers code written and then run, for functions that write and jump indirectly."""
+def unpack_all(analysis: Analysis) -> list[Recovered]:
+    """Unpack from every function that calls or jumps into writable memory.
 
-    name = "unpack"
-    priority = 58
-
-    def seed(self, analysis: Analysis) -> None:
-        # Emulating a function is not cheap, so plain analysis does not unpack;
-        # `ouro unpack` asks for it. This keeps section 12's "nothing slows
-        # plain decompilation" rule.
-        pass
-
-    def run(self, analysis: Analysis, address: int) -> None:
-        pass
-
-
-def unpack_all(analysis: Analysis) -> list[tuple[int, bytes]]:
-    """Try to unpack from every function that transfers control through a value.
-
-    A function with only ordinary calls and jumps writes nothing it runs, so
-    `recover` returns at once; the cost falls on the few that compute a target.
+    Code is not in the file there, so something has to write it first. Other
+    functions are not emulated, which keeps this cheap.
     """
-    program = analysis.program
-    found: list[tuple[int, bytes]] = []
-    candidates = {
-        row[0]
-        for row in program.execute(
-            # A call or jump to an address in a writable segment: real code
-            # is not in the file there, so something writes it first.
-            "SELECT b.function FROM instructions i"
-            " JOIN blocks b ON b.start <= i.address AND i.address < b.stop"
-            " JOIN xrefs x ON x.source = i.address AND x.kind IN ('call', 'jump')"
-            " JOIN segments g ON g.start <= x.target AND x.target < g.start + g.size"
-            " WHERE g.writable = 1"
-        ).fetchall()
-        if row[0] is not None
-    }
-    for function in sorted(candidates):
-        found.extend(recover(analysis, function))
-    return found
+    rows = analysis.program.execute(
+        "SELECT DISTINCT b.function FROM xrefs x"
+        " JOIN blocks b ON b.start <= x.source AND x.source < b.stop"
+        " JOIN segments g ON g.start <= x.target AND x.target < g.start + g.size"
+        " WHERE x.kind IN ('call', 'jump') AND g.writable = 1 AND b.function IS NOT NULL"
+        " ORDER BY b.function"
+    ).fetchall()
+    return [piece for (function,) in rows for piece in recover(analysis, function)]

@@ -15,7 +15,7 @@ from tests.support import CORPUS, analysed
 
 from ouroboros.__main__ import main
 from ouroboros.analysis.scheduler import Scheduler
-from ouroboros.analysis.unpack import PACKED, UNPACKED, _region, unpack_all
+from ouroboros.analysis.unpack import UNPACKED, unpack_all, written_region
 
 # Per fixture: the entry the code is unpacked to, its raw bytes, and the
 # instructions they decode to (the file never holds these; the run writes them).
@@ -29,9 +29,9 @@ FIXTURES = {
 def test_recovered_bytes_equal_the_hidden_function(folder: str, tmp_path: Path) -> None:
     entry, want_hex, _ = FIXTURES[folder]
     with analysed(tmp_path, CORPUS / folder / "selfdecode.O1") as analysis:
-        found = dict(unpack_all(analysis))
-    assert entry in found
-    assert found[entry].hex() == want_hex
+        found = {piece.entry: piece for piece in unpack_all(analysis)}
+    assert found[entry].data.hex() == want_hex
+    assert found[entry].name == f"unpacked_{entry:#x}"
 
 
 @pytest.mark.parametrize("folder", FIXTURES)
@@ -63,25 +63,11 @@ def test_finding_names_writer_and_entry(folder: str, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("folder", FIXTURES)
 def test_recovered_function_decompiles_to_its_golden(folder: str, tmp_path: Path) -> None:
-    entry, _, _ = FIXTURES[folder]
     golden = CORPUS / "golden" / "c-unpacked" / f"{folder}.selfdecode.O1.c"
     binary = CORPUS / folder / "selfdecode.O1"
     out = tmp_path / "out.c"
-    assert (
-        main(
-            [
-                "unpack",
-                str(binary),
-                "--project",
-                str(tmp_path / "p.ouro"),
-                "--function",
-                f"unpacked_{entry:#x}",
-                "-o",
-                str(out),
-            ]
-        )
-        == 0
-    )
+    # With no function named, the recovered code alone is printed.
+    assert main(["unpack", str(binary), "--project", str(tmp_path / "p.ouro"), "-o", str(out)]) == 0
     assert out.read_text() == golden.read_text(encoding="utf-8")
 
 
@@ -89,6 +75,5 @@ def test_a_region_whose_key_is_unknown_is_not_decoded() -> None:
     # The decision that separates recoverable from not: a written byte the
     # emulator could not resolve leaves the region unknown, so it is reported
     # as packed, never guessed into instructions.
-    assert _region({0x100: 0x90, 0x101: None, 0x102: 0x90}, 0x100) is None
-    assert _region({0x100: 0x90, 0x101: 0x91}, 0x100) == (0x100, b"\x90\x91")
-    assert PACKED != UNPACKED
+    assert written_region({0x100: 0x90, 0x101: None, 0x102: 0x90}, 0x100) is None
+    assert written_region({0x100: 0x90, 0x101: 0x91}, 0x101) == (0x100, b"\x90\x91")
