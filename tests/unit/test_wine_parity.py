@@ -795,3 +795,15 @@ def test_a_wmi_query_gives_the_made_up_machines_rows(system: Process) -> None:
     assert call(system, "IWbemServices::ExecQuery", services, wql, empty, 0x30, 0, out)[0] == 0
     rows = int.from_bytes(system.engine.read(out, 8), "little")
     assert call(system, "IEnumWbemClassObject::Next", rows, MINUS, 1, out, got)[0] == 1
+
+
+def test_there_is_no_file_redirection_to_turn_off(system: Process) -> None:
+    """kernel32/tests/path.c shape: outside WoW64 both calls fail with error 1, and the
+    program is told it is not a WoW64 one."""
+    old, told = filled(system, 8), filled(system, 4)
+    assert call(system, "Wow64DisableWow64FsRedirection", old) == (0, 1)
+    assert call(system, "Wow64RevertWow64FsRedirection", 0) == (0, 1)
+    system.put(told, 7)
+    assert call(system, "IsWow64Process", MINUS, told) == (1, UNSET)
+    assert int.from_bytes(system.engine.read(told, 4), "little") == 0
+    assert call(system, "IsWow64Process", 0x7777, told) == (0, 6)

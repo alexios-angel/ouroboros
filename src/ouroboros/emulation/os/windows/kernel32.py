@@ -1137,3 +1137,22 @@ def _compares(fold: bool) -> Callable[[Windows, list[Value], bool], Value]:
 
 both("StrCmp", 2)(_compares(False))
 both("StrCmpI", 2)(_compares(True))
+
+
+@windows("IsWow64Process", 2)
+def _is_wow64(os: Windows, args: list[Value]) -> Value:
+    """No: the made-up machine runs each program as its own word size (Wine's
+    dlls/kernelbase/process.c). Error 6 for a handle that is no process."""
+    handle, to = args
+    if handle is None or not to:
+        return None
+    if handle & 0xFFFFFFFF != 0xFFFFFFFF and handle not in os.store.processes | os.store.started:
+        return fail(os, 6)
+    os.put(to, 0)
+    return 1
+
+
+# With no WoW64 layer there is no file redirection to turn off: these fail with error 1,
+# as Wine's RtlWow64EnableFsRedirectionEx does outside WoW64 (dlls/ntdll/process.c).
+for _name in ("Wow64DisableWow64FsRedirection", "Wow64RevertWow64FsRedirection"):
+    windows(_name, 1)(lambda os, args: fail(os, 1))
