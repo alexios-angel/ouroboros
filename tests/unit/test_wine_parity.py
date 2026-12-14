@@ -950,6 +950,10 @@ def test_the_token_names_its_user_and_privileges_have_numbers(system: Process) -
     args = (0, to + 16, name, rooms, domain, rooms + 4, use)
     assert call(system, "LookupAccountSidA", *args) == (1, UNSET)
     assert (held(system, name), held(system, domain)) == ("m.keller", "DESKTOP-7F3K2Q1")
+    assert call(system, "ConvertSidToStringSidA", to + 16, out) == (1, UNSET)
+    shown = held(system, int.from_bytes(system.engine.read(out, 8), "little"))
+    assert shown == "S-1-5-21-1004336348-1177238915-682003330-1001"
+    assert call(system, "ConvertSidToStringSidA", 0, out) == (0, INVALID_PARAMETER)
     luid = filled(system, 8)
     debug = text(system, "sedebugprivilege", False)
     assert call(system, "LookupPrivilegeValueA", 0, debug, luid) == (1, UNSET)

@@ -361,6 +361,20 @@ PRIVILEGES = {
 NO_SUCH_PRIVILEGE, NOT_ALL_ASSIGNED = 1313, 1300
 
 
+@both("ConvertSidToStringSid", 2)
+def _sid_as_text(os: Windows, args: list[Value], wide: bool) -> Value:
+    """An identifier as `S-1-5-...` in memory the caller frees (Wine: advapi32/security.c)."""
+    if None in args:
+        return None
+    if not args[0] or not args[1]:
+        return fail(os, INVALID_PARAMETER)
+    data = encoded(sid_text(os, args[0]), wide)
+    at = os.allocate(len(data))
+    os.engine.write(at, data)
+    os.put(args[1], at, os.word)
+    return 1
+
+
 @windows("OpenProcessToken", 3)
 def _open_token(os: Windows, args: list[Value]) -> Value:
     if not args[0] or not args[2]:
