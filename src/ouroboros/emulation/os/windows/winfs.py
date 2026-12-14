@@ -205,6 +205,64 @@ def _delete(os: Windows, args: list[Value], wide: bool) -> Value:
     return 1
 
 
+def _copy(os: Windows, source: Value, target: Value, wide: bool, keep: bool, move: bool) -> Value:
+    """Copy or move a file inside the model. Errors follow Wine's dlls/kernelbase/file.c.
+
+    ponytail: the bytes are copied whole, and the program's own file stays where it is
+    when moved; a made file is moved for real.
+    """
+    old, new = path_of(os, source, wide), path_of(os, target, wide)
+    if old is None or new is None:
+        return None
+    if kind(os, old) != ARCHIVE:
+        return fail(os, FILE_NOT_FOUND)
+    if keep and kind(os, new):
+        return fail(os, ALREADY_EXISTS if move else FILE_EXISTS)
+    low = old.lower()
+    os.store.files[new.lower()] = bytearray(read_at(os, low, 0, size_of(os, low)))
+    if move:
+        os.store.files.pop(low, None)
+    return 1
+
+
+both("CopyFile", 3)(lambda os, args, wide: _copy(os, args[0], args[1], wide, bool(args[2]), False))
+both("CopyFileEx", 6)(
+    lambda os, args, wide: _copy(os, args[0], args[1], wide, bool((args[5] or 0) & 1), False)
+)
+both("MoveFile", 2)(lambda os, args, wide: _copy(os, args[0], args[1], wide, True, True))
+both("MoveFileEx", 3)(
+    lambda os, args, wide: _copy(os, args[0], args[1], wide, not (args[2] or 0) & 1, True)
+)
+
+
+@windows("SetFileInformationByHandle", 4)
+def _set_information(os: Windows, args: list[Value]) -> Value:
+    """A change asked through an open file: a new name or stream name, or its deletion.
+
+    A program renames its own main stream and then marks the file for deletion to
+    remove itself while it runs; both steps are recorded. ponytail: the program's own
+    file stays in the model after it; times, attributes and sizes are accepted unchanged.
+    """
+    handle, what, at, _ = args
+    opened = os.store.opened.get(handle or 0)
+    if opened is None:
+        return fail(os, 6)
+    if what is None or not at:
+        return None
+    low = opened[0]
+    if what == 3:
+        # FILE_RENAME_INFO: the name's length in bytes, then the name.
+        name = os.engine.read(at + 20, number(os, at + 16, 4)).decode("utf-16-le", "replace")
+        os.engine.emit("file renamed", f"{low} to {name}", "T1070.004" if name[:1] == ":" else "")
+        if name[:1] != ":" and low in os.store.files:
+            os.store.files[name.lower()] = os.store.files.pop(low)
+            opened[0] = name.lower()
+    elif what in (4, 21) and number(os, at, 1 if what == 4 else 4) & 1:
+        os.engine.emit("file deleted", f"{low}, marked through its handle", "T1070.004")
+        os.store.files.pop(low, None)
+    return 1
+
+
 @both("CreateDirectory", 2)
 def _create_directory(os: Windows, args: list[Value], wide: bool) -> Value:
     path = path_of(os, args[0], wide)

@@ -1031,3 +1031,31 @@ def test_a_snapshot_lists_an_ordinary_desktops_processes(tmp_path: Path) -> None
     # The program's parent is the desktop shell, and no analysis tool is listed.
     assert int.from_bytes(engine.read(at + 32, 4), "little") == hide.SHELL
     assert not any(mark in name.lower() for name in names for mark in hide.MARKS)
+
+
+def test_files_are_copied_moved_and_changed_through_a_handle(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    for place, text in ((0, system.path), (0x200, "C:\\a.bin"), (0x400, "C:\\b.bin")):
+        engine.write(at + place, (text + "\0").encode("utf-16-le"))
+    assert ask("CopyFileW", at + 0x400, at + 0x200, 0) == 0 and system.last_error == 2
+    assert ask("CopyFileW", at, at + 0x200, 1) == 1
+    assert bytes(system.store.files["c:\\a.bin"][:2]) == b"MZ"
+    assert ask("CopyFileW", at, at + 0x200, 1) == 0 and system.last_error == 80
+    assert ask("MoveFileW", at + 0x200, at + 0x400) == 1
+    assert "c:\\a.bin" not in system.store.files and "c:\\b.bin" in system.store.files
+    # A stream renamed and the file marked for deletion through its handle are both told.
+    handle = ask("CreateFileW", at + 0x400, 0x10000, 7, 0, 3, 0x80, 0)
+    engine.write(at + 0x600, bytes(16) + (8).to_bytes(4, "little") + ":wtf".encode("utf-16-le"))
+    assert ask("SetFileInformationByHandle", handle, 3, at + 0x600, 32) == 1
+    engine.write(at + 0x700, b"\x01")
+    assert ask("SetFileInformationByHandle", handle, 4, at + 0x700, 1) == 1
+    assert told(engine, "file renamed") == ["c:\\b.bin to :wtf"]
+    assert told(engine, "file deleted") and "c:\\b.bin" not in system.store.files
+    assert ask("SetFileInformationByHandle", 0x9999, 4, at + 0x700, 1) == 0
