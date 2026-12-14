@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import ouroboros.emulation.os.windows.hide as hide
+from ouroboros.emulation import floating
 from ouroboros.emulation.engine import FAULT, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault
 from ouroboros.emulation.os.process import (
@@ -1074,6 +1075,21 @@ quiet({
 @library("__acrt_iob_func", 1)
 def _stream(_os: Process, args: list[Value]) -> Value:
     return None if args[0] is None else CELLS + 0x80 + 8 * args[0]
+
+
+@library("_ftol", 0)
+@library("_ftol2", 0)
+def _ftol(os: Process, args: list[Value]) -> Value:
+    """The top of the x87 stack as a whole number in EDX:EAX, cut toward zero, and popped.
+
+    Wine: msvcrt/math.c `_ftol`. The argument is in ST0, not on the stack.
+    """
+    top = os.engine.reg_read("ST0")
+    for index in range(7):
+        os.engine.reg_write(f"ST{index}", os.engine.reg_read(f"ST{index + 1}"))
+    whole = None if top is None else floating.operate("TRUNC", [top], [10], 8)
+    os.engine.reg_write("EDX", None if whole is None else whole >> 32)
+    return None if whole is None else whole & 0xFFFFFFFF
 
 
 @library("_local_unwind2", 2)

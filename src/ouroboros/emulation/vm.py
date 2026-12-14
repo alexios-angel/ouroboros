@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
+from ouroboros.emulation import floating
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import (
     BRANCH,
@@ -121,6 +122,7 @@ _BINARY_CODES = frozenset(
         "BOOL_AND", "BOOL_OR", "INT_DIV", "INT_REM", "INT_SDIV", "INT_SREM",
     )
 )  # fmt: skip
+_FLOAT_CODES = frozenset(_OP[name] for name in floating.NAMES)
 _SAME_IS_ZERO = frozenset({_OP["INT_XOR"], _OP["INT_SUB"]})
 _COPY, _ZEXT, _SEXT = _OP["COPY"], _OP["INT_ZEXT"], _OP["INT_SEXT"]
 _NEG, _NOT, _BOOL_NOT = _OP["INT_2COMP"], _OP["INT_NEGATE"], _OP["BOOL_NEGATE"]
@@ -343,6 +345,15 @@ class VM:
         if code == CALLOTHER:
             self.assign(out, self.on_callother(self, op) if self.on_callother else None)
             return
+        if code in _FLOAT_CODES:
+            values = [self.value(varnode) for varnode in inputs]
+            known = [value for value in values if value is not None]
+            sizes = [varnode.size for varnode in inputs]
+            done = len(known) == len(values)
+            self.assign(
+                out, floating.operate(_NAMES[code], known, sizes, out.size) if done else None
+            )
+            return
         if code in _BINARY_CODES:
             if code in _SAME_IS_ZERO and inputs[0] == inputs[1]:
                 # `xor eax, eax` clears a register whatever it held.
@@ -382,7 +393,7 @@ class VM:
             low = self.value(inputs[1])
             self.assign(out, None if low is None else (a << (8 * inputs[1].size)) | low)
         else:
-            # Floating point and the rarer operations are not modelled.
+            # The rarer operations are not modelled.
             self.assign(out, None)
 
     def fetch(self, address: int) -> tuple[int, list[RawPcodeOp]]:

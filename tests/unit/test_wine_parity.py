@@ -1069,3 +1069,31 @@ def test_the_old_cpp_string_grows_is_assigned_and_is_destroyed(tmp_path: Path) -
     assert call(system, "?_Grow@" + WIDE_STRING + "AAE_NI_N@Z", 0, 0)[0] == 0 and fields()[1] == 0
     call(system, "??1" + WIDE_STRING + "QAE@XZ")
     assert fields() == (0, 0, 0)
+
+
+def test_floating_point_is_computed_and_ftol_cuts_toward_zero(tmp_path: Path) -> None:
+    # Wine: msvcrt/tests/misc.c style expectations for `_ftol`; IEEE for the arithmetic.
+    from ouroboros.emulation import floating
+
+    def run(name: str, *numbers: float, size: int = 8, out: int = 8) -> int | None:
+        bits = [floating.encode(n, size) or 0 for n in numbers]
+        return floating.operate(name, bits, [size] * len(bits), out)
+
+    for size in (4, 8, 10):
+        assert floating.decode(floating.encode(-2.5, size) or 0, size) == -2.5
+    assert floating.encode(1.0, 10) == 0x3FFF << 64 | 1 << 63
+    assert run("FLOAT_ADD", 1.5, 2.25) == floating.encode(3.75, 8)
+    assert run("FLOAT_DIV", 1.0, 0.0) == floating.encode(float("inf"), 8)
+    assert run("FLOAT_LESS", -1.0, 2.0, size=10, out=1) == 1
+    assert run("FLOAT_NAN", float("nan"), out=1) == 1
+    assert run("TRUNC", -3.7, out=4) == 0xFFFFFFFD
+    assert run("ROUND", 2.5) == floating.encode(3.0, 8)
+    assert floating.operate("INT2FLOAT", [0xFFFFFFFE], [4], 10) == floating.encode(-2.0, 10)
+    assert run("TRUNC", float("nan"), out=4) is None
+
+    system = machine(tmp_path, "emu-pe-i386/win32.O1.exe")[1]
+    system.engine.reg_write("ST0", floating.encode(-300.9, 10))
+    system.engine.reg_write("ST1", floating.encode(7.0, 10))
+    assert call(system, "_ftol")[0] == 0xFFFFFED4
+    assert system.engine.reg_read("EDX") == 0xFFFFFFFF
+    assert system.engine.reg_read("ST0") == floating.encode(7.0, 10)

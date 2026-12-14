@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ouroboros.emulation import floating
 from ouroboros.sleigh.types import OPCODE_NUMBERS as OP
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
@@ -52,6 +53,14 @@ def compute(code: int, args: Sequence[Expr], width: int) -> Expr | None:
     """The result of operation `code`, `width` bits wide, or None when it is not modelled."""
     name = _NAMES[code]
     a = args[0]
+    if name in floating.NAMES:
+        # Floating point is computed on numbers only; with an unknown in it, it is unknown.
+        if not all(arg.is_const for arg in args):
+            return None
+        bits = floating.operate(
+            name, [arg.const for arg in args], [arg.width // 8 for arg in args], width // 8
+        )
+        return None if bits is None else E.const(bits, width)
     if name in _TWO:
         b = args[1]
         if name in ("INT_LEFT", "INT_RIGHT", "INT_SRIGHT"):
