@@ -141,6 +141,10 @@ class Store:
     bound: dict[int, tuple[int, int]] = field(default_factory=dict)
     # How far along the process list each snapshot has been read.
     walks: dict[int, int] = field(default_factory=dict)
+    # What each open search of a directory found, as (name, attributes, size) rows.
+    searches: dict[int, list[tuple[str, int, int]]] = field(default_factory=dict)
+    # Files of the made-up disk the program deleted or moved away, by lower-cased path.
+    gone: set[str] = field(default_factory=set)
     # The service each open handle stands for (the manager itself is the empty name),
     # and the state of each service the program made, started, stopped or found.
     services: dict[int, str] = field(default_factory=dict)
@@ -956,11 +960,11 @@ quiet({
 })  # fmt: skip
 quiet({
     "CloseHandle": 1, "InitializeCriticalSectionAndSpinCount": 2,
-    "closesocket": 1, "InternetCloseHandle": 1, "FindClose": 1,
+    "InternetCloseHandle": 1, "FindClose": 1, "SetFileTime": 4,
     "IsProcessorFeaturePresent": 1,
 }, 1)  # fmt: skip
 # Nothing is there to read, nobody answers, nothing is found.
-quiet({"gethostbyname": 1}, 0)
+quiet({"gethostbyname": 1, "closesocket": 1}, 0)
 
 # The C runtime's start-up.
 

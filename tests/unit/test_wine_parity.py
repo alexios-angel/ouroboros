@@ -641,3 +641,39 @@ def test_a_snapshot_lists_modules_and_threads_and_ids_are_counted(system: Proces
     assert 1000 in listed and 4 in listed
     assert call(system, "EnumProcesses", ids, 8, used)[0] == 1
     assert int.from_bytes(system.engine.read(used, 4), "little") == 8
+
+
+def test_a_directory_of_the_made_up_disk_is_listed(system: Process) -> None:
+    """kernel32/tests/file.c (test_FindFirstFileA): the root lists without `.`; a missing
+    file is error 2 and so is a trailing backslash; a missing directory is error 3; a walk
+    ends with error 18. A deleted file is gone from the next listing."""
+    data, invalid = filled(system, 600), (1 << 64) - 1
+    handle = call(system, "FindFirstFileA", text(system, "C:\\*", False), data)[0]
+    assert isinstance(handle, int) and handle != invalid
+    names = [held(system, data + 44)]
+    while call(system, "FindNextFileA", handle, data)[0] == 1:
+        names.append(held(system, data + 44))
+    assert "." not in names and "users" in [name.lower() for name in names]
+    assert call(system, "FindNextFileA", handle, data) == (0, 18)
+    assert call(system, "FindFirstFileA", text(system, "C:\\nope.xyz", False), data) == (invalid, 2)
+    assert call(system, "FindFirstFileA", text(system, "C:\\", False), data) == (invalid, 2)
+    assert call(system, "FindFirstFileA", text(system, "C:\\nul\\*", False), data) == (invalid, 3)
+    documents = "C:\\Users\\m.keller\\Documents\\"
+    handle = call(system, "FindFirstFileW", text(system, documents + "*.*", True), data)[0]
+    assert system.engine.read(data + 44, 4) == b".\0\0\0"
+    assert int.from_bytes(system.engine.read(data, 4), "little") == 0x10
+    sizes = {}
+    while call(system, "FindNextFileW", handle, data)[0] == 1:
+        name = bytes(system.engine.read(data + 44, 80)).decode("utf-16-le").split("\0", 1)[0]
+        sizes[name] = int.from_bytes(system.engine.read(data + 32, 4), "little")
+    assert sizes[".."] == 0 and sizes["notes.txt"] > 0 and "budget 2024.xlsx" in sizes
+    notes = text(system, documents + "notes.txt", False)
+    opened = call(system, "CreateFileA", notes, 0x80000000, 1, 0, 3, 0, 0)[0]
+    read = filled(system, 4)
+    assert call(system, "ReadFile", opened, data, 16, read, 0)[0] == 1
+    assert system.engine.read(data, 16) == b"A made-up file o"
+    assert call(system, "DeleteFileA", notes)[0] == 1
+    assert call(system, "GetFileAttributesA", notes) == (0xFFFFFFFF, 2)
+    only = text(system, documents + "*.txt", False)
+    assert call(system, "FindFirstFileA", only, data) == (invalid, 2)
+    assert call(system, "closesocket", 0x55)[0] == 0

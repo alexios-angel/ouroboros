@@ -652,9 +652,6 @@ def _lock_resource(_os: Windows, args: list[Value]) -> Value:
 quiet({"CoInitialize": 1, "CoInitializeEx": 2, "CoUninitialize": 0})
 quiet({"SetStdHandle": 2, "HeapValidate": 3}, 1)
 
-NO_MORE_FILES = 18
-both("FindNextFile", 2)(lambda os, _args, _wide: fail(os, NO_MORE_FILES))
-
 
 def _upper(code: int) -> int:
     """A character in upper case, which is how Windows folds case to compare.

@@ -62,14 +62,22 @@ def kind(os: Windows, path: str) -> int:
     low = path.lower().rstrip("\\")
     if low in hide.DIRECTORIES or low in os.store.folders:
         return DIRECTORY
-    made = low in os.store.files or low == os.path.lower() or low in hide.FILES
-    return ARCHIVE if made or marked(os, path) else 0
+    if low in os.store.files:
+        return ARCHIVE
+    fixed = low == os.path.lower() or low in hide.FILES or low in FIXED
+    return ARCHIVE if (fixed and low not in os.store.gone) or marked(os, path) else 0
+
+
+# The made-up user's files by lower-cased path, each with the name as it is spelled.
+FIXED = {path.lower(): (path, data) for path, data in hide.DOCUMENTS.items()}
 
 
 def size_of(os: Windows, low: str) -> int:
     made = os.store.files.get(low)
     if made is not None:
         return len(made)
+    if low in FIXED:
+        return len(FIXED[low][1])
     binary = Path(str(os.analysis.program.meta("binary", "")))
     return binary.stat().st_size if low == os.path.lower() and binary.is_file() else 0
 
@@ -78,6 +86,8 @@ def read_at(os: Windows, low: str, position: int, count: int) -> bytes:
     made = os.store.files.get(low)
     if made is not None:
         return bytes(made[position : position + count])
+    if low in FIXED:
+        return FIXED[low][1][position : position + count]
     binary = Path(str(os.analysis.program.meta("binary", "")))
     if low != os.path.lower() or not binary.is_file():
         return b""
@@ -110,7 +120,8 @@ def _write_file(os: Windows, args: list[Value]) -> Value:
     entry = os.store.opened.get(handle or 0)
     if entry and buffer and count:
         low, position = entry
-        file = os.store.files.setdefault(low, bytearray())
+        # A file of the made-up disk is written over where it was, not from nothing.
+        file = os.store.files.setdefault(low, bytearray(read_at(os, low, 0, LARGEST)))
         if position + count <= LARGEST:
             file[position : position + count] = os.engine.read(buffer, count)
         entry[1] = position + count
@@ -235,6 +246,7 @@ def _delete(os: Windows, args: list[Value], wide: bool) -> Value:
     if not kind(os, path):
         return fail(os, FILE_NOT_FOUND)
     os.store.files.pop(path.lower(), None)
+    os.store.gone.add(path.lower())
     return 1
 
 
@@ -253,8 +265,10 @@ def _copy(os: Windows, source: Value, target: Value, wide: bool, keep: bool, mov
         return fail(os, ALREADY_EXISTS if move else FILE_EXISTS)
     low = old.lower()
     os.store.files[new.lower()] = bytearray(read_at(os, low, 0, size_of(os, low)))
+    os.store.gone.discard(new.lower())
     if move:
         os.store.files.pop(low, None)
+        os.store.gone.add(low)
     return 1
 
 
@@ -327,9 +341,85 @@ windows("FlushFileBuffers", 1)(lambda _os, _: 1)
 # ponytail: the directory asked for is accepted and not remembered, so the current
 # directory stays the home folder; keep it on the process when a program reads it back.
 both("SetCurrentDirectory", 1)(lambda _os, _args, _wide: 1)
-# ponytail: a directory is never listed; a search finds nothing. A listing needs a tree of files.
-both("FindFirstFile", 2)(lambda os, _args, _wide: fail(os, FILE_NOT_FOUND, invalid(os)))
-both("FindFirstFileEx", 6)(lambda os, _args, _wide: fail(os, FILE_NOT_FOUND, invalid(os)))
+
+
+def children(os: Windows, folder: str) -> dict[str, tuple[str, int, int]]:
+    """What a directory of the made-up disk holds: each name's spelling, attributes and size.
+
+    The disk is the fixed directories and files, the made-up user's files, the program's
+    own file, and whatever the program made, less what it deleted."""
+    # ponytail: every known path is looked at for each listing; index by folder if a
+    # program lists thousands of directories. Fixed system files are listed in lower case.
+    low = folder.lower().rstrip("\\") + "\\"
+    found: dict[str, tuple[str, int, int]] = {}
+    folders = [*hide.DIRECTORIES, *os.store.folders]
+    files = [os.path, *hide.FILES, *(spelled for spelled, _ in FIXED.values()), *os.store.files]
+    for path, is_folder in (*((p, True) for p in folders), *((p, False) for p in files)):
+        if not path.lower().startswith(low) or not kind(os, path):
+            continue
+        name, _, deeper = path[len(low) :].partition("\\")
+        if name and (deeper or is_folder):
+            found.setdefault(name.lower(), (name, DIRECTORY, 0))
+        elif name:
+            found[name.lower()] = (name, ARCHIVE, size_of(os, path.lower()))
+    return found
+
+
+def _find_data(os: Windows, at: int, row: tuple[str, int, int], wide: bool) -> None:
+    """One WIN32_FIND_DATA: attributes, three times, the size, then the name at 44."""
+    name, attributes, size = row
+    os.engine.write(at, struct.pack("<I3Q4I", attributes, MADE, MADE, MADE, size >> 32, size, 0, 0))
+    os.engine.write(at + 44, encoded(name, wide) + encoded("", wide))
+
+
+def _find_first(os: Windows, pattern: Value, data: Value, wide: bool) -> Value:
+    """Checked against Wine's `dlls/kernel32/tests/file.c`: a directory that is not there is
+    error 3, nothing that fits (a trailing backslash too) is error 2, and a directory below
+    the root lists `.` and `..` first."""
+    path = path_of(os, pattern, wide) if pattern else None
+    if path is None or not data:
+        return None
+    folder, wanted = ntpath.split(path)
+    if kind(os, folder) != DIRECTORY and folder.rstrip("\\").lower() != "c:":
+        return fail(os, 3, invalid(os))
+    rows = sorted(children(os, folder).values(), key=lambda row: row[0].lower())
+    if len(folder.rstrip("\\")) > 2:
+        rows = [(".", DIRECTORY, 0), ("..", DIRECTORY, 0), *rows]
+    # `*.*` fits a name with no dot too, as it always has on Windows.
+    wanted = "*" if wanted == "*.*" else wanted.lower().replace("[", "[[]")
+    rows = [row for row in rows if fnmatchcase(row[0].lower(), wanted)]
+    if not rows:
+        return fail(os, FILE_NOT_FOUND, invalid(os))
+    handle = os.handle()
+    os.store.searches[handle] = rows
+    os.store.walks[handle] = 0
+    _find_data(os, data, rows[0], wide)
+    return handle
+
+
+both("FindFirstFile", 2)(lambda os, args, wide: _find_first(os, args[0], args[1], wide))
+both("FindFirstFileEx", 6)(lambda os, args, wide: _find_first(os, args[0], args[2], wide))
+
+
+@both("FindNextFile", 2)
+def _find_next(os: Windows, args: list[Value], wide: bool) -> Value:
+    # ponytail: a handle that is no search is "no more files", as it was before directories
+    # were listed and as an existing test holds; Windows says error 6 there.
+    rows = os.store.searches.get(args[0] or 0)
+    if rows is None or not args[1]:
+        return fail(os, 18)
+    index = os.store.walks[args[0] or 0] = os.store.walks.get(args[0] or 0, 0) + 1
+    if index >= len(rows):
+        return fail(os, 18)
+    _find_data(os, args[1], rows[index], wide)
+    return 1
+
+
+@windows("AppPolicyGetProcessTerminationMethod", 2)
+def _termination(os: Windows, args: list[Value]) -> Value:
+    """An ordinary desktop program ends by ExitProcess (0), as Wine's kernelbase answers."""
+    os.put(args[1], 0)
+    return 0
 
 
 # The registry. Its functions answer with the error itself, not through the last error.

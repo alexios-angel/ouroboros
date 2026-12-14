@@ -158,6 +158,17 @@ FILES = {
     for name in ("ntdll.dll", "kernel32.dll", "kernelbase.dll", "user32.dll", "advapi32.dll",
                  "cmd.exe", "svchost.exe", "explorer.exe", "rundll32.exe", "drivers\\etc\\hosts")
 }  # fmt: skip
+# A made-up user's own files, so that a program which walks the disk has something to find.
+# Each is a few plain bytes; none is a real document.
+DOCUMENTS = {
+    f"{HOME}\\{name}": f"A made-up file of the emulated desk: {name}\r\n".encode() * 8
+    for name in (
+        "Desktop\\todo.txt", "Documents\\budget 2024.xlsx", "Documents\\notes.txt",
+        "Documents\\letter.docx", "Documents\\backup.zip", "Pictures\\holiday.jpg",
+        "Downloads\\setup.exe", "Documents\\customers.sql",
+    )
+}  # fmt: skip
+DIRECTORIES |= {path.rsplit("\\", 1)[0].lower() for path in DOCUMENTS}
 # Parts of a file or key name that belong to a virtual machine or an analysis tool. Asking
 # for one is a question: not there on this machine, there on the other answer.
 MARKS = ("vbox", "virtualbox", "vmware", "vmtools", "qemu", "sandboxie", "\\wine",
