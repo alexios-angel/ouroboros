@@ -837,3 +837,21 @@ def test_the_programs_modules_are_listed_and_named(system: Process) -> None:
     assert system.text(to, True) == "\\Device\\HarddiskVolume2\\Windows\\explorer.exe"
     assert length == len(system.text(to, True))
     assert call(system, "GetProcessImageFileNameW", shell, to, 5) == (0, 122)
+
+
+def test_the_one_network_card_is_listed(system: Process) -> None:
+    """iphlpapi/tests/iphlpapi.c (testGetAdaptersInfo): no size is 87, no room is 111 with
+    the room needed, and then one Ethernet card with a six-byte address."""
+    size, to = filled(system, 4), filled(system, 800)
+    assert call(system, "GetAdaptersInfo", 0, 0)[0] == 87
+    system.put(size, 0)
+    assert call(system, "GetAdaptersInfo", 0, size)[0] == 111
+    needed = int.from_bytes(system.engine.read(size, 4), "little")
+    assert needed in (648, 704)
+    assert call(system, "GetAdaptersInfo", to, size)[0] == 0
+    word = system.word
+    assert int.from_bytes(system.engine.read(to, word), "little") == 0  # no next card
+    assert held(system, to + word + 4).startswith("{")
+    assert int.from_bytes(system.engine.read(to + word + 396, 4), "little") == 6
+    assert int.from_bytes(system.engine.read(to + word + 412, 4), "little") == 6
+    assert held(system, to + (440 if word == 8 else 428) + word) == "192.0.2.77"

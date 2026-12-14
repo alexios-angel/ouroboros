@@ -9,6 +9,7 @@ Arguments and error codes follow Wine's dlls/winhttp/session.c, request.c and ur
 from __future__ import annotations
 
 import ouroboros.emulation.os.windows.hide as hide
+from ouroboros.emulation.os.machine import LOCAL
 from ouroboros.emulation.os.windows.kernel32 import (
     INSUFFICIENT_BUFFER,
     INVALID_PARAMETER,
@@ -572,3 +573,45 @@ def _arp(os: Windows, args: list[Value]) -> Value:
         return 87
     os.engine.emit("neighbours asked for", "the ARP table", "T1016")
     return 232
+
+
+# The made-up machine's one network card: a locally administered address, so it names no maker.
+CARD = bytes.fromhex("02005e107f4d")
+CARD_NAME = "{6F1C2A54-9B3E-4D07-A2C8-51E0B7D94F3A}"
+
+
+@windows("GetAdaptersInfo", 2)
+def _adapters(os: Windows, args: list[Value]) -> Value:
+    """The machine's one Ethernet card as an IP_ADAPTER_INFO (iptypes.h): no size is error
+    87, too little room is 111 with the room needed left behind (Wine's
+    `dlls/iphlpapi/iphlpapi_main.c`).
+
+    ponytail: one card, a fixed address, no DHCP or WINS servers; on a 32-bit program the
+    two lease times are taken as eight bytes each.
+    """
+    to, size = args
+    if not size:
+        return INVALID_PARAMETER
+    wide = os.word == 8
+    needed = 704 if wide else 648
+    if not to or number(os, size, 4) < needed:
+        os.put(size, needed)
+        return 111
+    os.engine.emit("network cards asked for", "the adapter list", "T1016")
+    os.engine.write(to, bytes(needed))
+    at = to + os.word
+    os.put(at, 1)  # ComboIndex
+    os.engine.write(at + 4, encoded(CARD_NAME, False))
+    os.engine.write(at + 264, encoded("Intel(R) Ethernet Connection I219-LM", False))
+    os.put(at + 396, len(CARD))
+    os.engine.write(at + 400, CARD)
+    os.put(at + 408, 7)  # Index
+    os.put(at + 412, 6)  # MIB_IF_TYPE_ETHERNET
+    lists = to + (440 if wide else 428)
+    step = 48 if wide else 40
+    address = ".".join(map(str, LOCAL))
+    gateway = ".".join(map(str, (*LOCAL[:3], 1)))
+    for place, (ip, mask) in enumerate(((address, "255.255.255.0"), (gateway, "255.255.255.255"))):
+        os.engine.write(lists + place * step + os.word, encoded(ip, False))
+        os.engine.write(lists + place * step + os.word + 16, encoded(mask, False))
+    return 0
