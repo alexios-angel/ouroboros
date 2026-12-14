@@ -1069,3 +1069,16 @@ def test_a_write_over_a_library_function_is_told_once(tmp_path: Path) -> None:
         engine.cpu.write_memory(gate, 1, 0xC3)
     assert told(engine, "library code written") == ["the first bytes of AmsiScanBuffer"]
     assert engine.events[-1].technique == "T1562.001" and engine.read(gate, 1) == b"\xc3"
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_a_library_is_attached_as_the_loader_does_and_an_export_is_called(
+    tmp_path: Path, folder: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine, _, entry = machine(tmp_path, f"{folder}/dllwin.O1.dll")
+    assert engine.start(entry, steps=2_000_000) == "main returned 1"
+    assert any("dllwin-attached" in line for line in told(engine, "library call"))
+    # Started at the export by name, with no attach before it.
+    copy = tmp_path / "dllwin.O1.dll"
+    assert main(["emulate", str(copy), "--begin", "answer", "--steps", "100000"]) == 0
+    assert "main returned 7" in capsys.readouterr().err

@@ -261,6 +261,14 @@ class Windows(Process):
         sp = STACK_TOP - 0x2000
         self.words(sp, RETURNED)
         engine.reg_write(self.analysis.conventions.stack_pointer, sp)
+        # The file's header says whether it is a library (its Characteristics field).
+        head = binary.read_bytes()[:0x1000] if binary.is_file() else b""
+        flags = int.from_bytes(head[0x3C:0x40], "little") + 22
+        if int.from_bytes(head[flags : flags + 2], "little") & 0x2000:
+            # A library's entry is called as the loader calls it: its base, that the
+            # process is attaching (1), and nothing.
+            self.enter(self.entry, [base, 1, 0], RETURNED)
+            self.goes = None
 
     def thunk_name(self, address: int) -> str | None:
         """The library function `address` stands for: a gate, or a jump through an import's slot."""
@@ -343,7 +351,9 @@ class Windows(Process):
 
     def loaded(self, name: str) -> int | None:
         """The base of the library called `name` if the process holds it; asking loads nothing."""
-        return self.modules.get(name.rsplit("\\", 1)[-1].lower().removesuffix(".dll"))
+        low = name.rsplit("\\", 1)[-1].lower()
+        # The program itself is kept under its whole file name, a library without `.dll`.
+        return self.modules.get(low.removesuffix(".dll")) or self.modules.get(low)
 
     def image(self, key: str, base: int) -> None:
         """Map a library as a program finds it in memory: headers and an export table.
@@ -877,6 +887,9 @@ quiet({"InternetReadFile": 4, "gethostbyname": 1}, 0)
 # The C runtime's start-up.
 
 SEED = CELLS + 0x60
+# A library's own table of functions to run when it is unloaded: accepted.
+# ponytail: the functions registered are never run, as the process's end is the run's end.
+quiet({"_initialize_onexit_table": 1, "_register_onexit_function": 2, "_execute_onexit_table": 1})
 
 
 @library("srand", 1)

@@ -307,6 +307,25 @@ def build_emu() -> None:
         binary = out / "fds.O1"
         run(*mac, "-O1", "-o", str(binary), str(SRC / "emu" / "fds.c"))
         print(f"  {binary.relative_to(ROOT)}")
+    # A Windows library, whose entry the loader calls and whose export is called by name.
+    for folder, windows in (
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc"),
+    ):
+        out = ROOT / "tests" / "corpus" / folder
+        out.mkdir(parents=True, exist_ok=True)
+        binary = out / "dllwin.O1.dll"
+        # The base is given so the 32-bit library does not land on the model's heap.
+        run(
+            windows,
+            "-O1",
+            "-shared",
+            "-Wl,--image-base,0x10000000",
+            "-o",
+            str(binary),
+            str(SRC / "emu" / "dllwin.c"),
+        )
+        print(f"  {binary.relative_to(ROOT)}")
     # Windows programs: one that raises exceptions and catches them (64-bit), and a
     # 32-bit one, whose thread block and calling convention differ.
     for folder, windows, name in (

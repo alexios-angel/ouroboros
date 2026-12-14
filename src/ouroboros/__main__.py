@@ -406,7 +406,11 @@ def _emulate(args: argparse.Namespace) -> int:
         engine = Engine(analysis)
         process = system(engine)
         entry = process.load((args.target.name, *args.argument))
-        begin: int = entry if args.begin is None else args.begin
+        begin: int = entry
+        if args.begin is not None:
+            # An address, or the name of a function (an export of a library).
+            named = analysis.program.symbol_named(args.begin)
+            begin = named.address if named else int(args.begin, 0)
         if getattr(args, "resume", None):
             begin = keep.read(engine, process, args.resume)
             say(f"emulate: going on from step {engine.cpu.steps}, as {args.resume.name} kept it")
@@ -787,9 +791,7 @@ def build_parser() -> argparse.ArgumentParser:
         "interpret the program inside ouro and print what it does; never runs it",
     )
     made.add_argument("--steps", type=int, default=1_000_000, help="the most steps to take")
-    made.add_argument(
-        "--begin", type=lambda text: int(text, 0), help="start here, not at the entry"
-    )
+    made.add_argument("--begin", help="start at this address or named function, not at the entry")
     made.add_argument("--argument", action="append", default=[], help="an argument for the program")
     made.add_argument("--only", action="append", help="print only events of this kind")
     made.add_argument("--keep", type=Path, help="keep the machine a little before the end, here")
@@ -810,7 +812,7 @@ def build_parser() -> argparse.ArgumentParser:
         made = command(name, handler, text)
         made.add_argument("--steps", type=int, default=1_000_000, help="the most steps to take")
         made.add_argument(
-            "--begin", type=lambda text: int(text, 0), help="start here, not at the entry"
+            "--begin", help="start at this address or named function, not at the entry"
         )
         made.add_argument(
             "--argument", action="append", default=[], help="an argument for the program"
