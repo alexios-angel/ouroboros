@@ -853,6 +853,16 @@ def _set_end(os: Windows, args: list[Value]) -> Value:
     return 1
 
 
+@windows("GetFileTime", 4)
+def _file_time(os: Windows, args: list[Value]) -> Value:
+    """Made, last read and last written: every file has the one fixed time (see `MADE`)."""
+    if (args[0] or 0) not in os.store.opened:
+        return None if args[0] is None else fail(os, INVALID_HANDLE)
+    for at in args[1:]:
+        os.put(at, MADE, 8)
+    return 1
+
+
 @both("GetTempFileName", 4)
 def _temporary(os: Windows, args: list[Value], wide: bool) -> Value:
     """A name for a temporary file in a folder that exists; with no number given, one is

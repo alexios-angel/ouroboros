@@ -1019,6 +1019,11 @@ def test_a_temporary_file_is_named_and_made(system: Process) -> None:
     assert call(system, "GetFileAttributesA", to)[0] == MINUS  # a number given: not made
     made = call(system, "GetTempFileNameA", folder, prefix, 0, to)[0]
     assert made and call(system, "GetFileAttributesA", to)[0] != MINUS
+    opened = call(system, "CreateFileA", to, 0x80000000, 0, 0, 3, 0, 0)[0]
+    times = filled(system, 24)
+    assert call(system, "GetFileTime", opened, times, times + 8, times + 16) == (1, UNSET)
+    assert system.engine.read(times, 8) == system.engine.read(times + 16, 8) != b"x" * 8
+    assert call(system, "GetFileTime", 0xFFFF, times, 0, 0) == (0, 6)
     missing = text(system, "C:\\no\\such\\folder", False)
     assert call(system, "GetTempFileNameA", missing, prefix, 0, to) == (0, 267)
 
