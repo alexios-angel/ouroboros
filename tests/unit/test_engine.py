@@ -1315,3 +1315,30 @@ def test_a_rex_byte_before_another_prefix_is_passed_over() -> None:
     assert _ignored(bytes.fromhex("4c4b434b48660f1f0400")) == 5
     # A REX byte directly before the operation code is the instruction's own.
     assert _ignored(bytes.fromhex("48895c2418")) == 0 and _ignored(b"\x90") == 0
+
+
+def test_a_library_image_has_the_c_names_and_winsocks_own_numbers(tmp_path: Path) -> None:
+    """What a program that walks an export table itself must find there."""
+    import struct
+
+    engine, system, _ = machine(tmp_path, "emu-pe-i386/comset.O1.exe")
+
+    def table(base: int) -> tuple[list[int], dict[str, int]]:
+        new = struct.unpack("<I", engine.read(base + 0x3C, 4))[0]
+        at = base + struct.unpack("<I", engine.read(base + new + 0x18 + 96, 4))[0]
+        count, functions, pointers, ordinals = struct.unpack("<I3I", engine.read(at + 24, 16))
+        gates = list(struct.unpack(f"<{count}I", engine.read(base + functions, 4 * count)))
+        places = struct.unpack(f"<{count}I", engine.read(base + pointers, 4 * count))
+        slots = struct.unpack(f"<{count}H", engine.read(base + ordinals, 2 * count))
+        names = [engine.read(base + place, 64).split(b"\0")[0].decode() for place in places]
+        return gates, dict(zip(names, slots, strict=True))
+
+    base = system.module("ws2_32")
+    gates, slots = table(base)
+    # Ordinal 115 is WSAStartup and 15 is ntohs, whatever the names' order.
+    assert slots["WSAStartup"] == 114 and slots["ntohs"] == 14
+    assert system.import_names[base + gates[114]] == "WSAStartup"
+    assert sorted(slots.values()) == list(range(len(slots)))
+    _, c = table(system.module("ntdll"))
+    assert "_snwprintf" in c and "memcpy" in c and "NtClose" in c
+    assert system.popped("_snwprintf", None) == 0

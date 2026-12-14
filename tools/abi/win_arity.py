@@ -52,6 +52,9 @@ LIBRARIES = [
     "wintrust",
     "comctl32",
     "comdlg32",
+    "msvcrt",
+    # The C functions the system library exports too; mingw keeps them apart.
+    "ntdllcrt",
 ]
 
 

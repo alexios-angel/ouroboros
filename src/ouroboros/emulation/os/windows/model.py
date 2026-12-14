@@ -94,6 +94,12 @@ def exports() -> dict[str, list[str]]:
     )
 
 
+@cache
+def c_names() -> frozenset[str]:
+    """The C functions the system library exports, which leave their arguments to the caller."""
+    return frozenset(exports().get("ntdllcrt", ()))
+
+
 # Where a library's image keeps its export table and the places its functions are at,
 # from its base, and how much room an image takes.
 EXPORTS, GATES, IMAGE = 0x1000, 0x8_0000, 0x10_0000
@@ -373,11 +379,20 @@ class Windows(Process):
         exports, in the real order, and each address is a gate: a call of it is seen and
         answered like a call of an import. The layout is the PE format's.
 
-        ponytail: no code, resources or forwarded exports in the image; a function is
-        found by name only, each library's ordinals start at one in name order.
+        ponytail: no code, resources or forwarded exports in the image; ordinals start at
+        one in name order, but for Winsock's, whose real numbers are kept.
         """
         names, wide = exports().get(key, []), self.word == 8
+        if key == "ntdll":
+            names = sorted({*names, *c_names()})
         count = len(names)
+        # A Winsock function is often taken by its number, so those keep their real ones;
+        # the rest fill the numbers left over, in name order.
+        fixed = {name: number - 1 for number, name in WINSOCK_ORDINALS.items() if name in names}
+        free = iter(sorted(set(range(count)) - set(fixed.values()))) if key == "ws2_32" else None
+        slots = [index if free is None else fixed.get(name, -1) for index, name in enumerate(names)]
+        slots = [next(free) if free is not None and slot < 0 else slot for slot in slots]
+        gates = dict(zip(slots, range(count), strict=True))
         functions = EXPORTS + 40
         pointers = functions + 4 * count
         ordinals = pointers + 4 * count
@@ -388,9 +403,9 @@ class Windows(Process):
             blob += name.encode() + b"\0"
         table = (
             struct.pack("<2I2H7I", 0, 0, 0, 0, text, 1, count, count, functions, pointers, ordinals)
-            + struct.pack(f"<{count}I", *(GATES + 16 * index for index in range(count)))
+            + struct.pack(f"<{count}I", *(GATES + 16 * gates[slot] for slot in range(count)))
             + struct.pack(f"<{count}I", *places)
-            + struct.pack(f"<{count}H", *range(count))
+            + struct.pack(f"<{count}H", *slots)
             + bytes(blob)
         )
         head, new, optional = bytearray(EXPORTS), 0x80, 0x98
@@ -435,6 +450,7 @@ class Windows(Process):
             self.word != 4
             or name in ("wsprintfA", "wsprintfW")
             or self.import_libraries.get(name, "").lower().startswith(C_RUNTIME)
+            or name in c_names()
         ):
             return 0
         count = arity().get(name) if count is None else count
