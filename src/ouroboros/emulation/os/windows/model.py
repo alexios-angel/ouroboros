@@ -127,6 +127,8 @@ class Store:
     # port and key each file or socket was tied to.
     ports: dict[int, list[tuple[int, int, int, int]]] = field(default_factory=dict)
     bound: dict[int, tuple[int, int]] = field(default_factory=dict)
+    # How far along the process list each snapshot has been read.
+    walks: dict[int, int] = field(default_factory=dict)
 
 
 class Windows(Process):
@@ -783,7 +785,7 @@ def _set_last_error(os: Process, args: list[Value]) -> Value:
 
 @library("GetCurrentProcessId", 0)
 def _process_id(_os: Process, _args: list[Value]) -> Value:
-    return 1000
+    return hide.PID
 
 
 @library("GetCurrentThreadId", 0)
@@ -870,8 +872,7 @@ quiet({
     "IsProcessorFeaturePresent": 1,
 }, 1)  # fmt: skip
 # Nothing is there to read, nobody answers, nothing is found.
-quiet({"InternetReadFile": 4, "Process32First": 2, "Process32Next": 2,
-       "Process32FirstW": 2, "Process32NextW": 2, "gethostbyname": 1}, 0)  # fmt: skip
+quiet({"InternetReadFile": 4, "gethostbyname": 1}, 0)
 
 # The C runtime's start-up.
 

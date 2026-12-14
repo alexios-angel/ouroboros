@@ -61,6 +61,18 @@ KERNEL_DEBUGGER = 0x23
 
 # What the program is told of the machine and the person at it: plain names, no tool's.
 COMPUTER, USER, SYSTEM = "DESKTOP-7F3K2Q1", "m.keller", "C:\\Windows\\System32"
+# The program's own process, and the others a snapshot lists on an ordinary desktop with
+# no analysis tool running: (id, parent, threads, name). The program comes last, started
+# from the desktop shell.
+PID, SHELL = 1000, 3464
+PROCESSES = (
+    (0, 0, 4, "[System Process]"), (4, 0, 164, "System"), (348, 4, 2, "smss.exe"),
+    (452, 440, 11, "csrss.exe"), (528, 440, 1, "wininit.exe"), (536, 520, 13, "csrss.exe"),
+    (616, 520, 5, "winlogon.exe"), (660, 528, 7, "services.exe"), (680, 528, 9, "lsass.exe"),
+    (792, 660, 14, "svchost.exe"), (848, 660, 9, "svchost.exe"), (1124, 660, 21, "svchost.exe"),
+    (1380, 616, 15, "dwm.exe"), (2096, 660, 8, "spoolsv.exe"), (2912, 660, 12, "MsMpEng.exe"),
+    (SHELL, 3420, 68, "explorer.exe"), (4020, 792, 6, "RuntimeBroker.exe"),
+)  # fmt: skip
 ENVIRONMENT = {
     "ALLUSERSPROFILE": "C:\\ProgramData",
     "APPDATA": f"C:\\Users\\{USER}\\AppData\\Roaming",

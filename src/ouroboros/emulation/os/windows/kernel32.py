@@ -271,6 +271,37 @@ def _module_file(os: Windows, args: list[Value], wide: bool) -> Value:
     return fail(os, INSUFFICIENT_BUFFER, room)
 
 
+def _listed(os: Windows, args: list[Value], wide: bool, first: bool) -> Value:
+    """The next process of a snapshot, as a PROCESSENTRY32; error 18 when there are no more.
+
+    The layout is tlhelp32.h's. ponytail: every snapshot lists processes; threads, modules
+    and heaps (Thread32First and the rest) have no model.
+    """
+    handle, entry = args
+    if handle is None or not entry:
+        return None
+    rows = (*hide.PROCESSES, (hide.PID, hide.SHELL, 1, os.path.rsplit("\\", 1)[-1]))
+    index = 0 if first else os.store.walks.get(handle, 0) + 1
+    os.store.walks[handle] = index
+    if index >= len(rows):
+        return fail(os, 18)
+    pid, parent, threads, name = rows[index]
+    wider = os.word == 8
+    os.put(entry + 8, pid)
+    os.words(entry + (16 if wider else 12), 0)
+    at = entry + (24 if wider else 16)
+    for place, value in enumerate((0, threads, parent, 8, 0)):
+        os.put(at + 4 * place, value)
+    os.engine.write(at + 20, encoded(name, wide))
+    return 1
+
+
+for _name, _wide in (("Process32First", False), ("Process32FirstW", True)):
+    windows(_name, 2)(lambda os, args, wide=_wide: _listed(os, args, wide, True))
+for _name, _wide in (("Process32Next", False), ("Process32NextW", True)):
+    windows(_name, 2)(lambda os, args, wide=_wide: _listed(os, args, wide, False))
+
+
 @both("GetModuleHandleEx", 3)
 def _module_ex(os: Windows, args: list[Value], wide: bool) -> Value:
     flags, name, out = args

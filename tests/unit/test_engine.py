@@ -1007,3 +1007,27 @@ def test_completion_ports_extension_functions_and_module_handles(tmp_path: Path)
     assert ask("ConnectEx", socket, at + 0x140, 16, 0, 0, 0, 0x4000) == 0
     assert ask("GetQueuedCompletionStatusEx", port, at + 0x200, 4, at + 0x80, 0, 0) == 1
     assert (word(at + 0x200), word(at + 0x208), word(at + 0x210)) == (0x77, 0x4000, 0)
+
+
+def test_a_snapshot_lists_an_ordinary_desktops_processes(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+    from ouroboros.emulation.os.windows import hide
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    snapshot, names, ids = ask("CreateToolhelp32Snapshot", 2, 0), [], []
+    found = ask("Process32FirstW", snapshot, at)
+    while found:
+        ids.append(int.from_bytes(engine.read(at + 8, 4), "little"))
+        names.append(engine.read(at + 44, 520).decode("utf-16-le").split("\0")[0])
+        found = ask("Process32NextW", snapshot, at)
+    assert system.last_error == 18 and len(names) == len(hide.PROCESSES) + 1
+    assert names[1] == "System" and "explorer.exe" in names and names[-1] == "netwin.O1.exe"
+    assert ids[-1] == ask("GetCurrentProcessId") == hide.PID
+    # The program's parent is the desktop shell, and no analysis tool is listed.
+    assert int.from_bytes(engine.read(at + 32, 4), "little") == hide.SHELL
+    assert not any(mark in name.lower() for name in names for mark in hide.MARKS)
