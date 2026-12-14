@@ -637,3 +637,73 @@ def _split(os: Windows, args: list[Value]) -> Value:
         place += 2 * len(part) + 2
     os.put(args[1], len(parts))
     return at
+
+
+# Threads. A new thread runs at once and to its end, on its creator's stack, and
+# then its creator goes on: one order, the same every run.
+# ponytail: no scheduler. A thread that never returns uses up the step budget, a thread
+# made while another function called by a model is still running is recorded and not run,
+# and `ExitThread` has no model. Per-thread registers and time slices replace this.
+SUSPENDED, STILL_ACTIVE = 4, 259
+
+
+def _starts(os: Windows, start: Value, parameter: Value, flags: Value, tid: Value) -> Value:
+    if start is None or flags is None:
+        return None
+    handle = os.handle()
+    os.threads[handle] = None
+    os.put(tid, handle)
+    runs = not flags & SUSPENDED and not os.pending and os.then is None
+    how = "run now" if runs else "not run"
+    os.engine.emit("thread", f"made at {start:#x} with {os.show(parameter)}: {how}", "T1106")
+    if runs:
+        _run(os, handle, start, parameter, handle, os.popped("CreateThread", 6))
+    else:
+        os.waiting[handle] = (start, parameter)
+    return handle
+
+
+def _run(
+    os: Windows, handle: int, start: int, parameter: Value, answer: Value, popped: int
+) -> None:
+    """Have the caller's thread run `start` to its end and then be answered `answer`."""
+
+    def ended(result: Value) -> int | None:
+        os.threads[handle] = result
+        register = os.analysis.conventions.default.integer_result
+        if register:
+            os.engine.reg_write(register, answer)
+        return os.resume
+
+    os.then = ended
+    os.call_each([start], answer, (parameter,), popped)
+
+
+@windows("CreateThread", 6)
+@windows("_beginthreadex", 6)
+def _create_thread(os: Windows, args: list[Value]) -> Value:
+    return _starts(os, args[2], args[3], args[4], args[5])
+
+
+@windows("_beginthread", 3)
+def _begin_thread(os: Windows, args: list[Value]) -> Value:
+    return _starts(os, args[0], args[2], 0, 0)
+
+
+@windows("ResumeThread", 1)
+def _resume_thread(os: Windows, args: list[Value]) -> Value:
+    """Start a thread that was made suspended; the answer is how often it had been suspended."""
+    held = os.waiting.pop(args[0] or 0, None)
+    if held is None or os.pending or os.then is not None:
+        return 0 if held is None else 1
+    _run(os, args[0] or 0, held[0], held[1], 1, os.popped("ResumeThread", 1))
+    return 1
+
+
+@windows("GetExitCodeThread", 2)
+def _exit_code(os: Windows, args: list[Value]) -> Value:
+    if args[0] not in os.threads:
+        return fail(os, INVALID_HANDLE)
+    code = os.threads[args[0]]
+    os.put(args[1], STILL_ACTIVE if code is None else code & 0xFFFFFFFF)
+    return 1

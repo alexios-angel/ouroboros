@@ -117,6 +117,11 @@ class Process:
         self.import_libraries: dict[str, str] = {}
         # Functions still to call in turn, where to go after the last, and what to answer.
         self.pending: list[int] = []
+        self.passes: list[Value] = []
+        # What each thread the program made returned, by its handle; None until it has run.
+        self.threads: dict[int, Value] = {}
+        # Threads made suspended: where each starts and what it is given.
+        self.waiting: dict[int, tuple[int, Value]] = {}
         self.resume = 0
         self.answer: Value = 0
         # The build of the system, where service numbers depend on it.
@@ -182,14 +187,19 @@ class Process:
             self.top,
             dict(self.asked),
             list(self.pending),
+            list(self.passes),
+            dict(self.threads),
+            dict(self.waiting),
             self.resume,
             self.answer,
             self.then,
         )
 
     def reload(self, held: tuple[Any, ...]) -> None:
-        self.handles, self.top, asked, pending, self.resume, self.answer, self.then = held
+        self.handles, self.top, asked, pending, passes, threads, waiting, *rest = held
+        self.resume, self.answer, self.then = rest
         self.asked, self.pending = dict(asked), list(pending)
+        self.passes, self.threads, self.waiting = list(passes), dict(threads), dict(waiting)
 
     def choose(self, question: str, usual: Value, other: Value) -> Value:
         """Answer a question about the surroundings, and remember it has another answer.
@@ -398,12 +408,26 @@ class Process:
             self.import_libraries[name] = library_name
         return gate
 
-    def call_each(self, functions: list[int], answer: Value = 0) -> None:
-        """From a library model: call `functions` in turn, then return `answer` to its caller."""
+    def call_each(
+        self,
+        functions: list[int],
+        answer: Value = 0,
+        arguments: tuple[Value, ...] = (),
+        popped: int = 0,
+    ) -> None:
+        """From a library model: call `functions` in turn, then return `answer` to its caller.
+
+        Each is given `arguments`. `popped` is the bytes of its own arguments the
+        model's function takes off the stack, which must go before anything is called.
+        """
         back = self.leave()
         if back is None:
             return
+        if popped:
+            sp_name = self.analysis.conventions.stack_pointer
+            self.engine.reg_write(sp_name, (self.engine.reg_read(sp_name) or 0) + popped)
         self.pending, self.resume, self.answer, self.goes = list(functions), back, answer, CONTINUE
+        self.passes = list(arguments)
 
     def _continue(self, engine: Engine) -> int | None:
         if not self.pending:
@@ -418,7 +442,7 @@ class Process:
             # Room for the return address `enter` puts in place.
             sp_name = self.analysis.conventions.stack_pointer
             engine.reg_write(sp_name, (engine.reg_read(sp_name) or 0) - self.word)
-        self.enter(self.pending.pop(0), [], CONTINUE)
+        self.enter(self.pending.pop(0), self.passes, CONTINUE)
         goes, self.goes = self.goes, None
         return goes
 

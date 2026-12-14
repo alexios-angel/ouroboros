@@ -598,6 +598,10 @@ def test_c_comparisons_and_number_parsing_answer_as_c_does(tmp_path: Path) -> No
     engine.write(at + 0x300, "77\0".encode("utf-16-le"))
     assert ask("_wtoi", at + 0x300) == 77
     assert ask("WaitForSingleObject", 4, 1000) == 0 and ask("FindNextFileW", 4, at) == 0
+    # No COM class exists on the made-up machine; the one asked for is on the record.
+    engine.write(at + 0x400, bytes.fromhex("11f8904576a1d011891c00a0c9054129"))
+    assert ask("CoCreateInstance", at + 0x400, 0, 1, at + 0x410, at + 0x420) == 0x80040154
+    assert "{4590F811-A176-11D0-891C-00A0C9054129}" in told(engine, "object asked for")[0]
     assert system.last_error == 18
 
 
@@ -625,3 +629,12 @@ def test_a_command_line_is_split_as_windows_splits_it(tmp_path: Path) -> None:
     places = [int.from_bytes(engine.read(array + 8 * i, 8), "little") for i in range(4)]
     assert [engine.wide_at(place) for place in places[:3]] == ["p.exe", "-x", "two words"]
     assert places[3] == 0
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_a_thread_runs_to_its_end_when_made_or_resumed(tmp_path: Path, folder: str) -> None:
+    engine, _system, entry = machine(tmp_path, f"{folder}/threadwin.O1.exe")
+    assert engine.start(entry, steps=20_000) == "the program exited with 0"
+    made = told(engine, "thread")
+    assert len(made) == 2 and made[0].endswith("with 5: run now")
+    assert made[1].endswith("with 0x1e: not run")

@@ -305,6 +305,8 @@ def build_emu() -> None:
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "reswin"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "netwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "netwin"),
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "threadwin"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "threadwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "winapi"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "winapi"),
