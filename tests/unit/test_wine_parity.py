@@ -260,3 +260,76 @@ def test_the_service_manager_opens_only_this_machines_active_database(system: Pr
     assert call(system, "OpenServiceA", manager, text(system, "deadbeef", False), 1) == (0, 1060)
     assert call(system, "CloseServiceHandle", 0) == (0, 6)
     assert call(system, "CloseServiceHandle", manager)[0] == 1
+
+
+def held(system: Process, at: int) -> str:
+    return system.engine.read(at, 64).split(b"\0", 1)[0].decode("latin-1")
+
+
+# shlwapi/tests/path.c: a pattern list against one file name.
+FILE = "c:\\foo\\bar\\filename.ext"
+PATTERNS = [
+    (".ext", 0), ("*.ext", 1), ("*.ext ", 0), ("  *.ext", 1), ("* . ext", 0), ("*.e?t", 1),
+    ("filename.ext", 0), ("*bar\\filename.ext", 1), (" foo; *.ext", 1), ("*.ext;*.bar", 1),
+    ("*bar*", 1),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("pattern", "answer"), PATTERNS)
+def test_a_file_name_is_matched_against_patterns(
+    system: Process, pattern: str, answer: int
+) -> None:
+    name, spec = text(system, FILE, False), text(system, pattern, False)
+    assert call(system, "PathMatchSpecA", name, spec) == (answer, UNSET)
+
+
+# shlwapi/tests/path.c: a folder and a file put together (None is a null pointer).
+COMBINED = [
+    ("C:\\", None, "C:\\"), ("C:\\", "", "C:\\"), ("", "", "\\"),
+    (None, "one\\two\\three", "one\\two\\three"), (None, "", "\\"),
+    ("C:", "one\\two\\three", "C:\\one\\two\\three"),
+    ("C:\\", "one\\two\\three", "C:\\one\\two\\three"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("folder", "file", "joined"), COMBINED)
+def test_a_folder_and_a_file_are_put_together(
+    system: Process, folder: str | None, file: str | None, joined: str
+) -> None:
+    to = filled(system, 64)
+    parts = [0 if part is None else text(system, part, False) for part in (folder, file)]
+    assert call(system, "PathCombineA", to, *parts) == (to, UNSET) and held(system, to) == joined
+
+
+def test_path_functions_point_into_the_path_they_were_given(system: Process) -> None:
+    """shlwapi/tests/path.c: extensions, relative paths, backslashes, and no path at all."""
+    assert call(system, "PathCombineA", 0, text(system, "C:\\", False), 0) == (0, UNSET)
+    to = filled(system, 64)
+    assert call(system, "PathCombineA", to, 0, 0) == (0, UNSET) and held(system, to) == ""
+    for path, place in (("", 0), ("file", 4), ("file.txt", 4), ("file.txt.doc", 8)):
+        at = text(system, path, False)
+        assert call(system, "PathFindExtensionA", at) == (at + place, UNSET)
+    assert call(system, "PathFindExtensionA", 0) == (0, UNSET)
+    relative = [
+        ("", 1), ("test.txt", 1), ("\\\\folder\\test.txt", 0), ("file://folder/test.txt", 1),
+        ("C:\\test.txt", 0), ("file:///C:/test.txt", 1),
+    ]  # fmt: skip
+    for path, answer in relative:
+        assert call(system, "PathIsRelativeA", text(system, path, False))[0] == answer
+    assert call(system, "PathIsRelativeA", 0)[0] == 1
+    assert call(system, "PathAddBackslashA", 0) == (0, UNSET)
+    for path, grown in (("", ""), ("one\\two", "one\\two\\"), ("one\\..\\two", "one\\..\\two\\")):
+        at = text(system, path + "\0\0", False)
+        assert call(system, "PathAddBackslashA", at) == (at + len(grown), UNSET)
+        assert held(system, at) == grown
+    at = text(system, "short//path\\file.txt", False)
+    call(system, "PathStripPathA", at)
+    assert held(system, at) == "file.txt"
+
+
+def test_a_path_is_asked_whether_it_is_there(system: Process) -> None:
+    """shlwapi/tests/path.c: a made-up file is not there, and no path is no file."""
+    missing = text(system, "C:\\nobody\\made\\this.xyz", False)
+    assert call(system, "PathFileExistsA", missing)[0] == 0
+    assert call(system, "PathFileExistsA", 0)[0] == 0
+    assert call(system, "PathIsDirectoryA", missing)[0] == 0
