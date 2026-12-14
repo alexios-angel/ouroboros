@@ -5,6 +5,7 @@ import ouroboros.emulation.os.windows.cng
 import ouroboros.emulation.os.windows.com
 import ouroboros.emulation.os.windows.crypt
 import ouroboros.emulation.os.windows.kernel32
+import ouroboros.emulation.os.windows.msvcp
 import ouroboros.emulation.os.windows.network
 import ouroboros.emulation.os.windows.threading
 import ouroboros.emulation.os.windows.winfs

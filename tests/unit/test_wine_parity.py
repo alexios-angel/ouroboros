@@ -1034,3 +1034,33 @@ def test_a_counted_copy_pads_and_a_counted_append_ends(system: Process) -> None:
     assert held(system, to) == "abcd"
     assert call(system, "wcsncpy", to, text(system, "wide", True), 2)[0] == to
     assert system.engine.read(to, 4) == "wi".encode("utf-16-le")
+
+
+WIDE_STRING = "?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@"
+
+
+def test_the_old_cpp_string_grows_is_assigned_and_is_destroyed(tmp_path: Path) -> None:
+    """msvcp60/tests/string.c (test_basic_string_wchar): assign, a piece of itself, the end."""
+    system = machine(tmp_path, "emu-pe-i386/win32.O1.exe")[1]  # the 32-bit names are modelled
+    this = system.allocate(16)
+    system.engine.reg_write("ECX", this)
+
+    def fields() -> tuple[int, ...]:
+        return tuple(
+            int.from_bytes(system.engine.read(this + 4 * i, 4), "little") for i in (1, 2, 3)
+        )
+
+    source = text(system, "hello world", True)
+    assert call(system, "?assign@" + WIDE_STRING + "QAEAAV12@PBGI@Z", source, 5)[0] == this
+    at, size, room = fields()
+    assert (size, room) == (5, 5)
+    assert system.engine.read(at, 12).decode("utf-16-le") == "hello\0"
+    assert call(system, "?assign@" + WIDE_STRING + "QAEAAV12@PBGI@Z", at + 2, 3)[0] == this
+    at, size, _ = fields()
+    assert size == 3 and system.engine.read(at, 8).decode("utf-16-le") == "ell\0"
+    assert call(system, "?_Grow@" + WIDE_STRING + "AAE_NI_N@Z", 40, 0)[0] == 1
+    at, size, room = fields()
+    assert (size, room) == (3, 47) and system.engine.read(at, 6).decode("utf-16-le") == "ell"
+    assert call(system, "?_Grow@" + WIDE_STRING + "AAE_NI_N@Z", 0, 0)[0] == 0 and fields()[1] == 0
+    call(system, "??1" + WIDE_STRING + "QAE@XZ")
+    assert fields() == (0, 0, 0)

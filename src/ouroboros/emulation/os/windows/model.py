@@ -72,6 +72,7 @@ LAYOUT = {
 }  # fmt: skip
 # Libraries whose functions leave their arguments on the stack for the caller (C's convention);
 # on 32-bit Windows every other library's functions take them off themselves.
+THISCALL = ("@@QAE", "@@AAE", "@@UAE", "@@IAE", "@@QBE", "@@ABE", "@@UBE", "@@IBE")
 C_RUNTIME = ("msvcr", "msvcp", "ucrt", "api-ms-win-crt", "vcruntime", "crtdll")
 
 
@@ -334,6 +335,13 @@ class Windows(Process):
             "__argc": int.from_bytes(self.engine.read(CELLS, 4), "little"),
             "__argv": PARAMETERS + 0x400,
             "_adjust_fdiv": 0,
+            # The old C++ library's two string constants: "not found", and an empty string.
+            **{
+                f"?npos@?$basic_string@{c}U?$char_traits@{c}@std@@V?$allocator@{c}@2@@std@@2IB": (
+                    0xFFFFFFFF
+                )
+                for c in "DG"
+            },
             "_fmode": 0,
             "_commode": 0,
         }
@@ -455,6 +463,10 @@ class Windows(Process):
     def popped(self, name: str, count: int | None) -> int:
         # The C runtime's functions, and the two of Windows' own that take any number of
         # arguments, leave them for the caller to take off.
+        # A C++ member function's name says it takes `this` in a register and its
+        # arguments off the stack itself, whichever library it is in.
+        if self.word == 4 and name.startswith("?") and any(mark in name for mark in THISCALL):
+            return (count or 0) * 4
         if (
             self.word != 4
             or name in ("wsprintfA", "wsprintfW")
@@ -886,7 +898,11 @@ def _function(os: Process, args: list[Value]) -> Value:
     held = next((key for key, base in os.modules.items() if base == args[0]), None)
     if held is not None:
         os.import_libraries.setdefault(name, held if "." in held else f"{held}.dll")
-    return os.gate_for(name)
+    gate = os.gate_for(name)
+    value = os.variables().get(name)
+    if value is not None:  # a variable: its place holds its value, as for an import
+        os.engine.write(gate, value.to_bytes(os.word, "little"))
+    return gate
 
 
 # Files, the registry, processes, the network: a handle or "not there", and a line in the record.
