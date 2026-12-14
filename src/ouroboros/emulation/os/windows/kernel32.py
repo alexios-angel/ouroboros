@@ -22,7 +22,17 @@ from typing import cast
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.memory import READ
 from ouroboros.emulation.os.process import HEAP, LIBRARY, Process, library
-from ouroboros.emulation.os.windows.model import CELLS, PARAMETERS, TEB, Windows, ask, quiet
+from ouroboros.emulation.os.windows.model import (
+    BUILD,
+    CELLS,
+    MAJOR,
+    MINOR,
+    PARAMETERS,
+    TEB,
+    Windows,
+    ask,
+    quiet,
+)
 from ouroboros.emulation.vm import Value
 
 Model = Callable[[Windows, list[Value]], Value]
@@ -829,3 +839,35 @@ def _queried(os: Windows, args: list[Value]) -> Value:
 
 windows("VirtualQuery", 3)(_queried)
 windows("VirtualQueryEx", 4)(lambda os, args: _queried(os, args[1:]))
+
+
+def _version(os: Windows, at: Value, wide: bool) -> bool | None:
+    """Fill a version record by the size its first field states; whether that size is one
+    of the two there are. Follows Wine's `dlls/ntdll/version.c` (RtlGetVersion)."""
+    if not at:
+        return None
+    size = int.from_bytes(os.engine.read(at, 4), "little")
+    plain = 20 + 128 * (1 + wide)
+    if size not in (plain, plain + 8):
+        return False
+    os.engine.write(at + 4, struct.pack("<4I", MAJOR, MINOR, BUILD, 2) + bytes(plain - 20))
+    if size > plain:
+        # No service pack; a workstation, of a single-user terminal-services kind.
+        os.engine.write(at + plain, struct.pack("<3H2B", 0, 0, 0x100, 1, 0))
+    return True
+
+
+@both("GetVersionEx", 1)
+def _version_ex(os: Windows, args: list[Value], wide: bool) -> Value:
+    done = _version(os, args[0], wide)
+    return None if done is None else 1 if done else fail(os, INSUFFICIENT_BUFFER)
+
+
+@windows("RtlGetVersion", 1)
+def _native_version(os: Windows, args: list[Value]) -> Value:
+    return None if _version(os, args[0], True) is None else 0
+
+
+@windows("GetVersion", 0)
+def _packed_version(_os: Windows, _args: list[Value]) -> Value:
+    return MAJOR | MINOR << 8 | BUILD << 16

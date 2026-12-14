@@ -435,3 +435,22 @@ def test_a_process_is_opened_and_asked_its_file(system: Process) -> None:
         "C:\\Windows\\explorer.exe"
     )
     assert call(system, "QueryFullProcessImageNameW", 0x7777, 0, to, counted) == (0, 6)
+
+
+def test_the_systems_version_is_given_by_record_size(system: Process) -> None:
+    """kernel32/tests/version.c: a record of a size there is none of is refused."""
+    to = filled(system, 300)
+    system.put(to, 284)
+    assert call(system, "GetVersionExW", to)[0] == 1
+    major, minor, build, platform = (
+        int.from_bytes(system.engine.read(to + 4 + 4 * index, 4), "little") for index in range(4)
+    )
+    assert (major, minor, platform) == (10, 0, 2) and build > 10000
+    assert system.engine.read(to + 282, 1) == b"\x01"
+    system.put(to, 148)
+    assert call(system, "GetVersionExA", to)[0] == 1
+    system.put(to, 100)
+    assert call(system, "GetVersionExW", to) == (0, 122)
+    system.put(to, 276)
+    assert call(system, "RtlGetVersion", to)[0] == 0
+    assert call(system, "GetVersion")[0] & 0xFFFF == 10
