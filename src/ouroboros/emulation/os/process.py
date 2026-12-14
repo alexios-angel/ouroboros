@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 import ouroboros.emulation.os.machine as machine
 import ouroboros.emulation.os.printf as printf
 from ouroboros.abi.syscalls import ARITY
-from ouroboros.emulation.engine import READS, USEROP, WRITES, Engine
+from ouroboros.emulation.engine import OWN, READS, USEROP, WRITES, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
 from ouroboros.emulation.os.descriptors import ENOTTY, Descriptors, Terminal, number_of
 from ouroboros.emulation.os.threads import Again, Threads
@@ -201,7 +201,8 @@ class Process:
         # An import may be a variable, not a function: the gates can be read, and hold
         # zero or what the system's model says the variable holds.
         # The region is as large as gates made later may need (a function found by name).
-        engine.map(IMPORTS, GATES, READ | WRITE, "imports")
+        # Executable, since a program may write its own code over a function and call it.
+        engine.map(IMPORTS, GATES, READ | WRITE | EXECUTE, "imports")
         engine.hook_add(WRITES, self._patched, IMPORTS, IMPORTS + GATES - 1)
         for name, value in self.variables().items():
             if name in self.import_gates:
@@ -306,8 +307,7 @@ class Process:
     def _patched(self, engine: Engine, address: int, _size: int) -> None:
         """The program wrote over a library function's first bytes: told once for each.
 
-        ponytail: the bytes are kept but never run; the function goes on answering as
-        its model does, so what a patch would change in later calls is not shown.
+        From then on a call of it runs those bytes (`_imported`).
         """
         name = self.import_names.get(address & ~15)
         if name and name not in self.overwritten:
@@ -461,6 +461,13 @@ class Process:
         # macOS marks a variant of a function after a dollar sign (`fstat$INODE64`).
         name = self.import_names.get(engine.at, "?")
         name = name.partition("$")[0] if self.posix else name
+        if IMPORTS <= engine.at < IMPORTS + GATES and any(engine.read(engine.at, 16)):
+            # The program wrote over this function, and what it wrote is what runs.
+            # ponytail: a patch that jumps back into the function it replaced (a detour
+            # that calls the original) finds no original bytes there; give each gate
+            # bytes of its own that reach the model if a sample needs that.
+            engine.emit(LIBRARY_CALL, f"{name}(...) runs the bytes the program wrote over it")
+            return OWN
         prototype = self.analysis.conventions.default
         mine = None if name in LIBRARY and name not in SOCKETS else self._libc(name)
         model = mine or LIBRARY.get(name)

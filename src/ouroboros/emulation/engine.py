@@ -51,6 +51,8 @@ REASONS = {
 }
 
 Gate = Callable[["Engine"], int | None]
+# A gate's answer when the bytes at its address are to be run as they stand.
+OWN = -1
 
 
 # How many checkpoints a run keeps.
@@ -247,9 +249,9 @@ class Engine:
             first = False
             gate = self.gates.get(pc)
             self.at = pc
-            if gate is not None:
+            went = None if gate is None else gate(self)
+            if gate is not None and went != OWN:
                 cpu.steps += 1
-                went = gate(self)
                 if self._stop is not None or cpu.steps > cpu.budget:
                     return self._ended(self._stop or REASONS[BUDGET])
                 pc = self.after if went is None else went

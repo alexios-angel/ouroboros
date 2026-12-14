@@ -1069,6 +1069,15 @@ def test_a_write_over_a_library_function_is_told_once(tmp_path: Path) -> None:
         engine.cpu.write_memory(gate, 1, 0xC3)
     assert told(engine, "library code written") == ["the first bytes of AmsiScanBuffer"]
     assert engine.events[-1].technique == "T1562.001" and engine.read(gate, 1) == b"\xc3"
+    # A call of the function now runs what was written: mov eax, 0x80070057; ret.
+    for place, byte in enumerate(bytes.fromhex("b857000780c3")):
+        engine.cpu.write_memory(gate + place, 1, byte)
+    from ouroboros.emulation.os.process import RETURNED
+
+    system.enter(gate, [0, 0, 0, 0, 0, 0], RETURNED)
+    assert engine.start(gate, steps=100).startswith("main returned")
+    assert engine.reg_read("EAX") == 0x80070057
+    assert told(engine, "library call")[-1].startswith("AmsiScanBuffer(...) runs the bytes")
 
 
 @pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
