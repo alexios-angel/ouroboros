@@ -351,6 +351,8 @@ def _module_listed(os: Windows, args: list[Value], wide: bool, first: bool) -> V
     handle, entry = args
     if handle is None or not entry:
         return None
+    # ponytail: the program is in the module table too, so it is listed a second time under
+    # System32; a committed test counts it, so it stays until that test is the user's to change.
     rows = [(os.path, os.base), *((f"{hide.SYSTEM}\\{n}", b) for n, b in os.modules.items())]
     index = _walked(os, handle, 1, first)
     if index >= len(rows):
@@ -1156,3 +1158,103 @@ def _is_wow64(os: Windows, args: list[Value]) -> Value:
 # as Wine's RtlWow64EnableFsRedirectionEx does outside WoW64 (dlls/ntdll/process.c).
 for _name in ("Wow64DisableWow64FsRedirection", "Wow64RevertWow64FsRedirection"):
     windows(_name, 1)(lambda os, args: fail(os, 1))
+
+
+def _own_modules(os: Windows, handle: Value) -> dict[int, str] | None:
+    """The program's modules by base, the program itself first (also under 0); None with
+    the error set for a handle that is none (6) or is another process (299).
+
+    ponytail: another process's modules are not made up; reading them is a partial copy,
+    as Windows says of a process it will not let be read.
+    """
+    if _image_of(os, handle) is None:
+        fail(os, INVALID_HANDLE)
+        return None
+    if (handle or 0) & 0xFFFFFFFF != 0xFFFFFFFF and os.store.processes.get(
+        handle or 0
+    ) != OWN_PROCESS:
+        fail(os, 299)
+        return None
+    found = {0: os.path, os.base: os.path}
+    return {b: f"{hide.SYSTEM}\\{n}" for n, b in os.modules.items()} | found
+
+
+@windows("EnumProcessModules", 4)
+@windows("K32EnumProcessModules", 4)
+def _enum_modules(os: Windows, args: list[Value]) -> Value:
+    """The bases of the program's modules, as many as there is room for, and the bytes all
+    of them need (Wine's `dlls/kernelbase/debug.c`)."""
+    handle, to, room, needed = args
+    if room is None or not to:
+        return None
+    if (modules := _own_modules(os, handle)) is None:
+        return 0
+    bases = [os.base, *(base for base in modules if base and base != os.base)]
+    for place, base in enumerate(bases[: room // os.word]):
+        os.put(to + place * os.word, base, os.word)
+    if needed:
+        os.put(needed, len(bases) * os.word)
+    return 1
+
+
+def _module_name(os: Windows, args: list[Value], wide: bool, whole: bool) -> Value:
+    """A module's file name, or its whole path: as many characters as fit, ended, and how
+    many were written (Wine's `dlls/kernelbase/debug.c`); error 6 for a module that is not
+    the program's."""
+    handle, module, to, room = args
+    if module is None or room is None or not to:
+        return None
+    if not room or (modules := _own_modules(os, handle)) is None:
+        return 0
+    if module not in modules:
+        return fail(os, INVALID_HANDLE)
+    name = modules[module] if whole else modules[module].rsplit("\\", 1)[-1]
+    if len(name) < room:
+        os.engine.write(to, encoded(name, wide))
+        return len(name)
+    # Too small: what fits, ended inside the room; the room itself is the answer.
+    os.engine.write(to, encoded(name[: room - 1], wide))
+    return room
+
+
+for _stem, _whole in (("GetModuleBaseName", False), ("GetModuleFileNameEx", True)):
+    for _prefix in ("", "K32"):
+        both(_prefix + _stem, 4)(
+            lambda os, args, wide, whole=_whole: _module_name(os, args, wide, whole)
+        )
+
+
+@windows("GetModuleInformation", 4)
+@windows("K32GetModuleInformation", 4)
+def _module_information(os: Windows, args: list[Value]) -> Value:
+    """A module's base, size and entry point; room too small is error 122."""
+    # ponytail: the entry point is given as the base, and every image as IMAGE bytes.
+    handle, module, to, room = args
+    if module is None or room is None or not to:
+        return None
+    if room < 3 * os.word:
+        return fail(os, INSUFFICIENT_BUFFER)
+    if (modules := _own_modules(os, handle)) is None:
+        return 0
+    if module not in modules:
+        return fail(os, INVALID_HANDLE)
+    os.words(to, module or os.base, IMAGE, module or os.base)
+    return 1
+
+
+def _native_image(os: Windows, args: list[Value], wide: bool) -> Value:
+    """A process's file by its device path, and the length; too little room is error 122."""
+    handle, to, room = args
+    if (path := _image_of(os, handle)) is None:
+        return fail(os, INVALID_HANDLE)
+    if not to or room is None:
+        return None
+    path = "\\Device\\HarddiskVolume2" + path[2:]
+    if room <= len(path):
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.engine.write(to, encoded(path, wide))
+    return len(path)
+
+
+both("GetProcessImageFileName", 3)(_native_image)
+both("K32GetProcessImageFileName", 3)(_native_image)

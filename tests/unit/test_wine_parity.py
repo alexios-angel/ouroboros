@@ -807,3 +807,33 @@ def test_there_is_no_file_redirection_to_turn_off(system: Process) -> None:
     assert call(system, "IsWow64Process", MINUS, told) == (1, UNSET)
     assert int.from_bytes(system.engine.read(told, 4), "little") == 0
     assert call(system, "IsWow64Process", 0x7777, told) == (0, 6)
+
+
+def test_the_programs_modules_are_listed_and_named(system: Process) -> None:
+    """psapi/tests/psapi_main.c shape: module bases, names by base, a short buffer, the
+    device path of the image, and handles that are none or another process's."""
+    word = system.word
+    bases, needed, to = filled(system, 64 * word), filled(system, 4), filled(system, 600)
+    assert call(system, "EnumProcessModules", MINUS, bases, 64 * word, needed) == (1, UNSET)
+    count = int.from_bytes(system.engine.read(needed, 4), "little") // word
+    assert count >= 1
+    first = int.from_bytes(system.engine.read(bases, word), "little")
+    assert first == system.base
+    name = system.path.rsplit("\\", 1)[-1]
+    assert call(system, "GetModuleBaseNameW", MINUS, 0, to, 260) == (len(name), UNSET)
+    assert system.text(to, True) == name
+    assert call(system, "GetModuleFileNameExA", MINUS, first, to, 260)[0] == len(system.path)
+    assert system.text(to, False) == system.path
+    assert call(system, "GetModuleFileNameExA", MINUS, first, to, 4)[0] == 4
+    assert system.text(to, False) == system.path[:3]
+    assert call(system, "GetModuleBaseNameA", MINUS, 0x1234, to, 260) == (0, 6)
+    assert call(system, "GetModuleInformation", MINUS, 0, to, 4) == (0, 122)
+    assert call(system, "GetModuleInformation", MINUS, 0, to, 3 * word)[0] == 1
+    assert int.from_bytes(system.engine.read(to, word), "little") == system.base
+    assert call(system, "EnumProcessModules", 0x7777, bases, 64 * word, needed) == (0, 6)
+    shell = call(system, "OpenProcess", 0x1000, 0, 3464)[0]
+    assert call(system, "EnumProcessModules", shell, bases, 64 * word, needed) == (0, 299)
+    length = call(system, "GetProcessImageFileNameW", shell, to, 260)[0]
+    assert system.text(to, True) == "\\Device\\HarddiskVolume2\\Windows\\explorer.exe"
+    assert length == len(system.text(to, True))
+    assert call(system, "GetProcessImageFileNameW", shell, to, 5) == (0, 122)
