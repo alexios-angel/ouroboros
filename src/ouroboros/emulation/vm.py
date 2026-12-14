@@ -165,7 +165,7 @@ class VM:
     """One emulated machine state over an analysed program."""
 
     __slots__ = (
-        "_cells", "_memory", "analysis", "budget", "on_call", "on_callother", "on_store",
+        "_cells", "_memory", "_named", "analysis", "budget", "on_call", "on_callother", "on_store",
         "parent", "pc",
         "post", "pre", "steps", "target", "trust_writable", "unknown_reads",
     )  # fmt: skip
@@ -175,6 +175,8 @@ class VM:
         self.parent = parent
         # One entry per byte: registers and temporaries by (space, offset), memory by address.
         self._cells: dict[tuple[int, int], Value] = {}
+        # Where each register asked for by name lives, so a model's lookups are not queries.
+        self._named: dict[str, Varnode] = {}
         self._memory: dict[int, Value] = {}
         self.budget = parent.budget if parent else DEFAULT_BUDGET
         self.steps = 0
@@ -301,10 +303,13 @@ class VM:
             self._cells[(space, offset + index)] = byte
 
     def register(self, name: str) -> Varnode:
-        found = self.analysis.language.register(name)
-        if found is None:
-            raise KeyError(name)
-        return Varnode(*found)
+        known = self._named.get(name)
+        if known is None:
+            found = self.analysis.language.register(name)
+            if found is None:
+                raise KeyError(name)
+            known = self._named[name] = Varnode(*found)
+        return known
 
     def get_register(self, name: str) -> Value:
         return self.value(self.register(name))

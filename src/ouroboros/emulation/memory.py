@@ -43,10 +43,12 @@ class Region:
 
 
 class Memory:
-    __slots__ = ("pages", "regions")
+    __slots__ = ("_last", "pages", "regions")
 
     def __init__(self) -> None:
         self.regions: list[Region] = []
+        # The region the last lookup found; most lookups land in it again.
+        self._last: Region | None = None
         # Only pages something wrote to, by page number.
         self.pages: dict[int, bytearray] = {}
 
@@ -64,6 +66,7 @@ class Memory:
             raise ValueError(f"{start:#x}+{size:#x} overlaps a mapped region")
         made = Region(start, size, permissions, name, source)
         self.regions.insert(bisect_right(self.regions, start, key=lambda r: r.start), made)
+        self._last = None
         return made
 
     def _exact(self, start: int) -> Region:
@@ -77,6 +80,7 @@ class Memory:
     def unmap(self, start: int) -> None:
         region = self._exact(start)
         self.regions.remove(region)
+        self._last = None
         for page in range(region.start // PAGE, (region.stop - 1) // PAGE + 1):
             if not any(r.start < (page + 1) * PAGE and page * PAGE < r.stop for r in self.regions):
                 self.pages.pop(page, None)
@@ -85,9 +89,13 @@ class Memory:
         self._exact(start).permissions = permissions
 
     def region_at(self, address: int) -> Region | None:
+        last = self._last
+        if last is not None and last.start <= address < last.stop:
+            return last
         at = bisect_right(self.regions, address, key=lambda r: r.start)
         if at and address < self.regions[at - 1].stop:
-            return self.regions[at - 1]
+            self._last = self.regions[at - 1]
+            return self._last
         return None
 
     def _fresh(self, page: int) -> bytearray:
@@ -140,4 +148,5 @@ class Memory:
     def restore(self, saved: tuple[list[Region], dict[int, bytes]]) -> None:
         regions, pages = saved
         self.regions = [Region(r.start, r.size, r.permissions, r.name, r.source) for r in regions]
+        self._last = None
         self.pages = {page: bytearray(data) for page, data in pages.items()}
