@@ -26,6 +26,7 @@ from ouroboros.emulation.os.threads import Waitable
 from ouroboros.emulation.os.windows.model import (
     BUILD,
     CELLS,
+    IMAGE,
     MAJOR,
     MINOR,
     PARAMETERS,
@@ -313,8 +314,8 @@ def _module_file(os: Windows, args: list[Value], wide: bool) -> Value:
 def _listed(os: Windows, args: list[Value], wide: bool, first: bool) -> Value:
     """The next process of a snapshot, as a PROCESSENTRY32; error 18 when there are no more.
 
-    The layout is tlhelp32.h's. ponytail: every snapshot lists processes; threads, modules
-    and heaps (Thread32First and the rest) have no model.
+    The layout is tlhelp32.h's. ponytail: every snapshot lists processes, whatever its
+    flags; heaps (Heap32First and the rest) have no model.
     """
     handle, entry = args
     if handle is None or not entry:
@@ -332,6 +333,76 @@ def _listed(os: Windows, args: list[Value], wide: bool, first: bool) -> Value:
     for place, value in enumerate((0, threads, parent, 8, 0)):
         os.put(at + 4 * place, value)
     os.engine.write(at + 20, encoded(name, wide))
+    return 1
+
+
+def _walked(os: Windows, handle: int, kind: int, first: bool) -> int:
+    """Where a snapshot's walk of one kind of thing now stands."""
+    key = handle + (kind << 40)
+    index = os.store.walks[key] = 0 if first else os.store.walks.get(key, 0) + 1
+    return index
+
+
+def _module_listed(os: Windows, args: list[Value], wide: bool, first: bool) -> Value:
+    """The next module of the program, as a MODULEENTRY32 (tlhelp32.h): the program itself,
+    then the libraries it has loaded; error 18 when there are no more."""
+    # ponytail: whatever process the snapshot was taken of, the program's own modules are
+    # listed, and every image is said to be as big as a library's room.
+    handle, entry = args
+    if handle is None or not entry:
+        return None
+    rows = [(os.path, os.base), *((f"{hide.SYSTEM}\\{n}", b) for n, b in os.modules.items())]
+    index = _walked(os, handle, 1, first)
+    if index >= len(rows):
+        return fail(os, 18)
+    path, base = rows[index]
+    os.put(entry + 4, 1)
+    os.put(entry + 8, hide.PID)
+    os.put(entry + 12, 0xFFFF)
+    os.put(entry + 16, 0xFFFF)
+    at = entry + (24 if os.word == 8 else 20)
+    os.put(at, base, os.word)
+    os.put(at + os.word, IMAGE)
+    os.put(at + 2 * os.word, base, os.word)
+    os.engine.write(at + 3 * os.word, encoded(path.rsplit("\\", 1)[-1], wide))
+    os.engine.write(at + 3 * os.word + (512 if wide else 256), encoded(path, wide))
+    return 1
+
+
+def _thread_listed(os: Windows, args: list[Value], first: bool) -> Value:
+    """The next thread, as a THREADENTRY32: the program's own threads, owned by it."""
+    # ponytail: the threads of the machine's other processes are not listed.
+    handle, entry = args
+    if handle is None or not entry:
+        return None
+    index = _walked(os, handle, 2, first)
+    if index >= len(os.threads.all):
+        return fail(os, 18)
+    for place, value in enumerate((0, os.threads.all[index].id, hide.PID, 8, 0, 0)):
+        os.put(entry + 4 + 4 * place, value)
+    return 1
+
+
+for _name, _wide in (("Module32First", False), ("Module32FirstW", True)):
+    windows(_name, 2)(lambda os, args, wide=_wide: _module_listed(os, args, wide, True))
+for _name, _wide in (("Module32Next", False), ("Module32NextW", True)):
+    windows(_name, 2)(lambda os, args, wide=_wide: _module_listed(os, args, wide, False))
+windows("Thread32First", 2)(lambda os, args: _thread_listed(os, args, True))
+windows("Thread32Next", 2)(lambda os, args: _thread_listed(os, args, False))
+
+
+@windows("EnumProcesses", 3)
+@windows("K32EnumProcesses", 3)
+def _enum_processes(os: Windows, args: list[Value]) -> Value:
+    """The ids of the machine's processes, as many as there is room for, and the bytes
+    used (Wine's `dlls/kernelbase/debug.c`)."""
+    to, room, used = args
+    if not to or room is None:
+        return None
+    ids = [row[0] for row in hide.PROCESSES] + [hide.PID]
+    ids = ids[: room // 4]
+    os.engine.write(to, b"".join(pid.to_bytes(4, "little") for pid in ids))
+    os.put(used, 4 * len(ids))
     return 1
 
 

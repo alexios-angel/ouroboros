@@ -603,3 +603,41 @@ def test_a_program_asked_for_is_recorded_and_told_it_ended(system: Process) -> N
     assert int.from_bytes(system.engine.read(ask + 56, 8), "little") == 33
     started = system.store.started  # ty: ignore[unresolved-attribute]
     assert int.from_bytes(system.engine.read(ask + 0x68, 8), "little") in started
+
+
+def test_a_folder_is_found_by_its_identifier(system: Process) -> None:
+    """shell32/tests/shellpath.c: a known identifier gives wide text the caller frees; one
+    nobody knows is "file not found" and leaves NULL."""
+    out = filled(system, 8)
+    roaming = system.allocate(16)
+    system.engine.write(roaming, bytes.fromhex("db85b63ef965f64ca03ae3ef65729f3d"))
+    assert call(system, "SHGetKnownFolderPath", roaming, 0, 0, out)[0] == 0
+    at = int.from_bytes(system.engine.read(out, 8), "little")
+    found = bytes(system.engine.read(at, 120)).decode("utf-16-le").split("\0", 1)[0]
+    assert found.endswith("\\AppData\\Roaming")
+    assert call(system, "SHGetKnownFolderPath", filled(system, 16), 0, 0, out)[0] == 0x80070002
+    assert int.from_bytes(system.engine.read(out, 8), "little") == 0
+
+
+def test_a_snapshot_lists_modules_and_threads_and_ids_are_counted(system: Process) -> None:
+    """kernel32/tests/toolhelp.c shape: the program is the first module, a walk ends with
+    error 18, the running thread is listed; psapi: the bytes used are four an id."""
+    entry = filled(system, 0x440)
+    assert call(system, "Module32First", 0x900, entry)[0] == 1
+    base = int.from_bytes(system.engine.read(entry + 24, 8), "little")
+    assert base == system.base  # ty: ignore[unresolved-attribute]
+    assert held(system, entry + 48).lower().endswith(".exe")
+    walked = 1
+    while call(system, "Module32Next", 0x900, entry)[0] == 1:
+        walked += 1
+    assert walked == 1 + len(system.modules)  # ty: ignore[unresolved-attribute]
+    assert call(system, "Module32Next", 0x900, entry) == (0, 18)
+    assert call(system, "Thread32First", 0x900, entry)[0] == 1
+    assert int.from_bytes(system.engine.read(entry + 12, 4), "little") == 1000
+    ids, used = filled(system, 400), filled(system, 4)
+    assert call(system, "EnumProcesses", ids, 400, used)[0] == 1
+    count = int.from_bytes(system.engine.read(used, 4), "little") // 4
+    listed = [int.from_bytes(system.engine.read(ids + 4 * n, 4), "little") for n in range(count)]
+    assert 1000 in listed and 4 in listed
+    assert call(system, "EnumProcesses", ids, 8, used)[0] == 1
+    assert int.from_bytes(system.engine.read(used, 4), "little") == 8

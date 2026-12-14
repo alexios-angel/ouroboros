@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ntpath
 import struct
+import uuid
 from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -501,6 +502,24 @@ def _folder(os: Windows, number: Value, at: Value, wide: bool) -> bool:
 @both("SHGetFolderPath", 5)
 def _shell_folder(os: Windows, args: list[Value], wide: bool) -> Value:
     return 0 if _folder(os, args[1], args[4], wide) else 0x80070057
+
+
+@windows("SHGetKnownFolderPath", 4)
+def _known_folder(os: Windows, args: list[Value]) -> Value:
+    """A folder by its identifier, as wide text the caller frees. One nobody knows is
+    "file not found" as an HRESULT and leaves NULL (Wine's `dlls/shell32/shellpath.c`)."""
+    identifier, _flags, _token, out = args
+    if not identifier or not out:
+        return 0x80070057
+    key = str(uuid.UUID(bytes_le=bytes(os.engine.read(identifier, 16))))
+    path = hide.KNOWN_FOLDERS.get(key)
+    if path is None:
+        os.put(out, 0, os.word)
+        return 0x80070002
+    at = os.allocate(2 * len(path) + 2)
+    os.engine.write(at, encoded(path, True))
+    os.put(out, at, os.word)
+    return 0
 
 
 @both("SHGetSpecialFolderPath", 4)

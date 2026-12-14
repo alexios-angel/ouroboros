@@ -115,6 +115,38 @@ FOLDERS = {
     0x28: HOME, 0x29: "C:\\Windows\\SysWOW64", 0x2A: "C:\\Program Files (x86)",
     0x2B: "C:\\Program Files\\Common Files", 0x2E: "C:\\Users\\Public\\Documents",
 }  # fmt: skip
+# The shell's folders by their newer identifiers (knownfolders.h), as the text of each one.
+KNOWN_FOLDERS = {
+    "b4bfcc3a-db2c-424c-b029-7fe99a87c641": FOLDERS[0x00],
+    "a77f5d77-2e2b-44c3-a6a2-aba601054a51": FOLDERS[0x02],
+    "fdd39ad0-238f-46af-adb4-6c85480369c7": FOLDERS[0x05],
+    "1777f761-68ad-4d8a-87bd-30b759fa33dd": FOLDERS[0x06],
+    "b97d20bb-f46a-4c97-ba10-5e3608430854": FOLDERS[0x07],
+    "625b53c3-ab48-4ec1-ba1f-a1ef4146fc19": FOLDERS[0x0B],
+    "4bd8d571-6d19-48d3-be97-422220080e43": FOLDERS[0x0D],
+    "18989b1d-99b5-455b-841c-ab7c74e4ddfc": FOLDERS[0x0E],
+    "fd228cb7-ae11-4ae3-864c-16f3910ab8fe": FOLDERS[0x14],
+    "a63293e8-664e-48db-a079-df759e0509f7": FOLDERS[0x15],
+    "82a5ea35-d9cd-47c5-9629-e15d2f714e6e": FOLDERS[0x18],
+    "3eb685db-65f9-4cf6-a03a-e3ef65729f3d": FOLDERS[0x1A],
+    "f1b32785-6fba-4fcf-9d55-7b8e7f157091": FOLDERS[0x1C],
+    "352481e8-33be-4251-ba85-6007caedcf9d": FOLDERS[0x20],
+    "2b0f765d-c0e9-4171-908e-08a611b84ff6": FOLDERS[0x21],
+    "d9dc8a3b-b784-432e-a781-5a1130a75963": FOLDERS[0x22],
+    "62ab5d82-fdc1-4dc3-a9dd-070d1d495d97": FOLDERS[0x23],
+    "f38bf404-1d43-42f2-9305-67de0b28fc23": FOLDERS[0x24],
+    "1ac14e77-02e7-4e5d-b744-2eb1ae5198b7": FOLDERS[0x25],
+    "905e63b6-c1bf-494e-b29c-65b732d3d21a": FOLDERS[0x26],
+    "33e28130-4e1e-4676-835a-98395c3bc3bb": FOLDERS[0x27],
+    "5e6c858f-0e22-4760-9afe-ea3317b67173": FOLDERS[0x28],
+    "d65231b0-b2f1-4857-a4ce-a8e7c6ea7d27": FOLDERS[0x29],
+    "7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e": FOLDERS[0x2A],
+    "374de290-123f-4565-9164-39c4925e467b": HOME + "\\Downloads",
+    "dfdf76a2-c82a-4d63-906a-5644ac457385": "C:\\Users\\Public",
+    "a520a1a4-1780-4ff6-bd18-167343c5af16": HOME + "\\AppData\\LocalLow",
+    "ae50c081-ebd2-438a-8655-8a092e34987a": ROAMING + "\\Microsoft\\Windows\\Recent",
+    "8983036c-27c0-404b-8f08-102d10dcfd74": ROAMING + "\\Microsoft\\Windows\\SendTo",
+}
 # What exists on the disk beyond what the program makes: lower-cased, no trailing backslash.
 DIRECTORIES = (
     {"c:", "c:\\users", "c:\\program files", "c:\\programdata"}
