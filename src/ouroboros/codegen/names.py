@@ -21,6 +21,7 @@ from typing import Any
 
 from lark import Lark
 
+from ouroboros.core.grammar import compiled
 from ouroboros.db.program import ProgramDB
 
 # Raised whenever the request sent to a suggester, or what is asked of it, changes.
@@ -42,7 +43,6 @@ RESERVED = frozenset(_RESERVED_WORDS.split())
 
 _C_TOKENS = r"""
 start: (IDENT | NUMBER | STRING | COMMENT | SPACE | MARK)*
-IDENT: ("_" | LETTER) ("_" | LETTER | DIGIT)*
 NUMBER: DIGIT ("_" | "." | LETTER | DIGIT)*
 STRING: ESCAPED_STRING
 COMMENT: C_COMMENT
@@ -50,12 +50,13 @@ SPACE: WS
 MARK: ";" | "=" | "(" | ")" | "{" | "}" | "*" | "+" | "," | ">" | "<" | "-" | "!" | "&" | "%"
     | ":" | "|" | "[" | "]" | "/" | "." | "^" | "~" | "?" | "#" | "'" | "\\" | "@" | "$" | "`"
 %import common (LETTER, DIGIT, WS, ESCAPED_STRING, C_COMMENT)
+%import ouro.NAME -> IDENT
 """
 
 
 @cache
 def _lexer() -> Lark:
-    return Lark(_C_TOKENS, parser=None, lexer="basic")
+    return compiled(_C_TOKENS, parser=None, lexer="basic")
 
 
 def tokens(text: str) -> list[tuple[str, str]]:

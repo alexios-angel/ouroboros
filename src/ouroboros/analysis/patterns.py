@@ -16,9 +16,10 @@ from fnmatch import fnmatchcase
 from functools import lru_cache
 from typing import NamedTuple
 
-from lark import Lark, Token, Transformer
+from lark import Token, Transformer
 from lark.exceptions import LarkError
 
+from ouroboros.core.grammar import compiled
 from ouroboros.sleigh.specs import pattern_folder
 
 # The longest pattern in the shipped files is well under this many bytes.
@@ -108,7 +109,7 @@ class _Read(Transformer[Token, tuple[BytePattern | None, BytePattern]]):
         return (_pattern(first) if first else None), _pattern(second)
 
 
-_PARSER = Lark(GRAMMAR, parser="lalr", transformer=_Read())
+_PARSER = compiled(GRAMMAR, transformer=_Read())
 
 
 @lru_cache(maxsize=512)

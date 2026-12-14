@@ -1,0 +1,32 @@
+// Pieces of grammar that more than one grammar in ouroboros uses. A grammar built with
+// `ouroboros.core.grammar.compiled` takes them with `%import ouro (NAME, BLANK)`, or
+// under a name of its own with `%import ouro.OPEN_QUOTED -> QUOTED`.
+//
+// A regular expression stands only where lark's syntax has no way to say it: "any
+// character but these".
+
+%import common (LETTER, DIGIT, INT, WS_INLINE, CR, ESCAPED_STRING, C_COMMENT, CPP_COMMENT, SH_COMMENT)
+
+// A name as C writes one. DOLLAR_NAME also takes `$`, as JavaScript does.
+NAME: ("_" | LETTER) ("_" | LETTER | DIGIT)*
+DOLLAR_NAME: ("_" | "$" | LETTER) ("_" | "$" | LETTER | DIGIT)*
+
+// A whole number that may be negative.
+NUMBER: "-"? INT
+
+// Text between quotes on one line, where a backslash keeps the next character.
+SINGLE_QUOTED: "'" (/[^'\\\n]/ | "\\" /./)* "'"
+DOUBLE_QUOTED: "\"" (/[^"\\\n]/ | "\\" /./)* "\""
+
+// Text in double quotes as a Windows command line holds it: nothing inside is special,
+// and the closing quote may be missing at the end.
+OPEN_QUOTED: "\"" /[^"]/* "\""?
+
+// A caret and the character it makes plain text, as `cmd.exe` reads it.
+CARET_ESCAPED: "^" /./
+
+// A comment of C, of C++ or of a shell, whichever comes.
+ANY_COMMENT: C_COMMENT | CPP_COMMENT | SH_COMMENT
+
+// Spaces, tabs and carriage returns: what stands between the words of a line.
+BLANK: (WS_INLINE | CR)+

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import struct
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from datetime import datetime, timedelta
 from functools import cache, partial
 from importlib.resources import files
@@ -157,6 +157,12 @@ class Store:
     # and the state of each service the program made, started, stopped or found.
     services: dict[int, str] = field(default_factory=dict)
     service_states: dict[str, int] = field(default_factory=dict)
+    # Attributes a file was given, by lower-cased path; processes ended, by lower-cased
+    # name; and what commands made or changed that has no model of its own (a task, an
+    # account, a boot setting): a kind to each name and what was said of it.
+    attributes: dict[str, int] = field(default_factory=dict)
+    ended: set[str] = field(default_factory=set)
+    made: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 class Windows(Process):
@@ -202,6 +208,10 @@ class Windows(Process):
         self.vectored = list(vectored)
         super().reload(tuple(shared))
         self.store, self.modules = deepcopy(store), dict(modules)
+        # A machine kept by an older build has a store without the newer fields.
+        for one in fields(Store):
+            if not hasattr(self.store, one.name) and one.default_factory is not MISSING:
+                setattr(self.store, one.name, one.default_factory())
 
     def start(self, arguments: tuple[str, ...]) -> None:
         engine, word = self.engine, self.word

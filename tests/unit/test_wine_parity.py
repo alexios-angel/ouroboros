@@ -1231,4 +1231,127 @@ def test_reg_add_is_done_and_an_encoded_command_is_decoded(system: Process) -> N
     )
     told = {event.kind: event for event in system.engine.events[seen:]}
     assert "DownloadString" in told["decoded command"].detail
-    assert told["living off the land"].technique == "T1105"
+    # The decoded text is read as PowerShell too, so the download is one event of several.
+    assert "T1105" in {
+        event.technique
+        for event in system.engine.events[seen:]
+        if event.kind == "living off the land"
+    }
+
+
+@pytest.fixture(scope="module")
+def land(tmp_path_factory: pytest.TempPathFactory) -> Process:
+    """A machine of its own: these commands end processes and delete shadow copies."""
+    return machine(tmp_path_factory.mktemp("land"), "emu-pe-x86_64/netwin.O1.exe")[1]
+
+
+def started(land: Process, line: str) -> None:
+    call(land, "WinExec", text(land, line, False), 0)
+
+
+HOME = "c:\\users\\m.keller"
+BATCH = r"""@echo off
+set N=two
+echo one> %TEMP%\a.txt
+echo %N%>> %TEMP%\a.txt
+if exist %TEMP%\a.txt (echo yes> b.txt) else (echo no> b.txt)
+for %%i in (x y) do echo %%i>> c.txt
+for /l %%n in (1,1,3) do echo n%%n>> d.txt
+if not defined MISSING echo %N:~0,2%> e.txt
+if /i "%N%"=="TWO" echo same> g.txt
+goto end
+echo skipped> f.txt
+:end
+type %TEMP%\a.txt > h.txt & del %TEMP%\a.txt
+"""
+
+
+def test_a_batch_file_is_followed_as_cmd_follows_it(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd (set, if, for, goto, redirection)."""
+    from ouroboros.emulation.os.windows import winfs
+
+    files = land.store.files  # ty: ignore[unresolved-attribute]
+    winfs.write_path(land, HOME + "\\1.bat", BATCH.replace("\n", "\r\n").encode())
+    started(land, "cmd.exe /c 1.bat")
+    assert files[HOME + "\\b.txt"] == b"yes\r\n"
+    assert files[HOME + "\\c.txt"] == b"x\r\ny\r\n"
+    assert files[HOME + "\\d.txt"] == b"n1\r\nn2\r\nn3\r\n"
+    assert files[HOME + "\\e.txt"] == b"tw\r\n"
+    assert files[HOME + "\\g.txt"] == b"same\r\n"
+    assert files[HOME + "\\h.txt"] == b"one\r\ntwo\r\n"
+    assert HOME + "\\f.txt" not in files
+    assert HOME + "\\appdata\\local\\temp\\a.txt" not in files
+    # A word that only starts like `for` or `if` is a program's name.
+    seen = len(land.engine.events)
+    started(land, 'cmd /c forfiles /m 1.bat /c "cmd /c echo @file> i.txt"')
+    assert files[HOME + "\\i.txt"] == b'"1.bat"\r\n'
+    assert any("forfiles" in event.detail for event in land.engine.events[seen:])
+
+
+def test_commands_change_the_made_up_machine(land: Process) -> None:
+    """Wine: programs/sc, programs/net, programs/taskkill, programs/attrib, programs/schtasks
+    (what each leaves behind); certutil's `-decode` is base64 between two marker lines."""
+    import base64
+
+    from ouroboros.emulation.os.windows import com, kernel32, winfs
+
+    store = land.store  # ty: ignore[unresolved-attribute]
+    started(land, 'cmd /c sc create upd binPath= "C:\\x.exe" & sc start upd')
+    assert store.service_states["upd"] == 4
+    started(land, "net stop upd")
+    assert store.service_states["upd"] == 1
+    started(land, "taskkill /f /im MsMpEng.exe")
+    assert "MsMpEng.exe" not in {one[3] for one in kernel32.alive(land)}
+    notes = HOME + "\\notes.txt"
+    winfs.write_path(land, notes, b"x")
+    started(land, f"attrib +h +s {notes}")
+    assert call(land, "GetFileAttributesA", text(land, notes, False))[0] == 0x26
+    assert com.instances(land, "win32_shadowcopy")
+    started(
+        land,
+        "cmd.exe /c vssadmin delete shadows /all /quiet"
+        " & bcdedit /set {default} recoveryenabled no",
+    )
+    assert com.instances(land, "win32_shadowcopy") == []
+    assert store.made["boot setting"] == {"recoveryenabled": "no"}
+    started(land, "schtasks /create /tn upd /tr calc.exe /sc onlogon")
+    started(land, "net user helper Passw0rd /add")
+    assert "upd" in store.made["task"] and "helper" in store.made["account"]
+    body = (
+        b"-----BEGIN CERTIFICATE-----\r\n"
+        + base64.b64encode(b"hello")
+        + b"\r\n-----END CERTIFICATE-----\r\n"
+    )
+    winfs.write_path(land, HOME + "\\in.txt", body)
+    started(land, "certutil -decode in.txt out.bin")
+    assert store.files[HOME + "\\out.bin"] == b"hello"
+
+
+def test_powershell_and_script_host_text_is_read(land: Process) -> None:
+    """PowerShell's aliases, joined strings and encoded text; a script's objects and calls."""
+    import base64
+
+    from ouroboros.emulation.os.windows import winfs
+
+    store = land.store  # ty: ignore[unresolved-attribute]
+    started(land, "powershell -c \"sc 'C:\\Users\\m.keller\\p.txt' ('h'+'i'); kill -Name lsass\"")
+    assert store.files[HOME + "\\p.txt"] == b"hi\r\n"
+    assert "lsass.exe" in store.ended
+    inner = base64.b64encode(b"cmd /c echo deep> q.txt").decode()
+    seen = len(land.engine.events)
+    started(
+        land,
+        "powershell I`EX ([Text.Encoding]::UTF8.GetString("
+        f"[Convert]::FromBase64String('{inner}')))",
+    )
+    assert store.files[HOME + "\\q.txt"] == b"deep\r\n"
+    assert "decoded command" in {event.kind for event in land.engine.events[seen:]}
+    script = 'Set s = CreateObject("WScript.Shell")\r\ns.Run "cmd /c echo vb> v.txt", 0\r\n'
+    winfs.write_path(land, HOME + "\\a.vbs", script.encode())
+    started(land, "wscript //nologo a.vbs")
+    assert store.files[HOME + "\\v.txt"] == b"vb\r\n"
+    started(
+        land,
+        'mshta vbscript:CreateObject("WScript.Shell").Run("cmd /c echo m> m.txt",0)(window.close)',
+    )
+    assert store.files[HOME + "\\m.txt"] == b"m\r\n"

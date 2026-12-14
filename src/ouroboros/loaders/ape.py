@@ -21,8 +21,9 @@ from __future__ import annotations
 import struct
 from typing import Any
 
-from lark import Lark, Token
+from lark import Token
 
+from ouroboros.core.grammar import compiled
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
@@ -35,7 +36,7 @@ PAGE, HEADER = 8192, 64
 MACHINES = {"x86": 62, "AARCH64": 183}
 
 
-ESCAPES = Lark(
+ESCAPES = compiled(
     r"""
     start: (ESCAPE | PLAIN)*
     // A backslash and one to three octal digits; a backslash before anything else is itself.
@@ -43,7 +44,6 @@ ESCAPES = Lark(
     OCT: "0".."7"
     PLAIN: /./s
     """,
-    parser="lalr",
 )
 
 

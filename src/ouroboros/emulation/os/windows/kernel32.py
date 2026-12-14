@@ -320,7 +320,7 @@ def _listed(os: Windows, args: list[Value], wide: bool, first: bool) -> Value:
     handle, entry = args
     if handle is None or not entry:
         return None
-    rows = (*hide.PROCESSES, (hide.PID, hide.SHELL, 1, os.path.rsplit("\\", 1)[-1]))
+    rows = (*alive(os), (hide.PID, hide.SHELL, 1, os.path.rsplit("\\", 1)[-1]))
     index = 0 if first else os.store.walks.get(handle, 0) + 1
     os.store.walks[handle] = index
     if index >= len(rows):
@@ -334,6 +334,11 @@ def _listed(os: Windows, args: list[Value], wide: bool, first: bool) -> Value:
         os.put(at + 4 * place, value)
     os.engine.write(at + 20, encoded(name, wide))
     return 1
+
+
+def alive(os: Windows) -> list[tuple[int, int, int, str]]:
+    """The made-up machine's other processes, less those a command ended."""
+    return [row for row in hide.PROCESSES if row[3].lower() not in os.store.ended]
 
 
 def _walked(os: Windows, handle: int, kind: int, first: bool) -> int:
@@ -401,7 +406,7 @@ def _enum_processes(os: Windows, args: list[Value]) -> Value:
     to, room, used = args
     if not to or room is None:
         return None
-    ids = [row[0] for row in hide.PROCESSES] + [hide.PID]
+    ids = [row[0] for row in alive(os)] + [hide.PID]
     ids = ids[: room // 4]
     os.engine.write(to, b"".join(pid.to_bytes(4, "little") for pid in ids))
     os.put(used, 4 * len(ids))
@@ -849,7 +854,7 @@ def _open_process(os: Windows, args: list[Value]) -> Value:
     Wine's `dlls/kernelbase/process.c` passes on from the kernel."""
     if args[2] is None:
         return None
-    if args[2] != OWN_PROCESS and args[2] not in {row[0] for row in hide.PROCESSES[1:]}:
+    if args[2] != OWN_PROCESS and args[2] not in {row[0] for row in alive(os)[1:]}:
         return fail(os, INVALID_PARAMETER)
     handle = os.handle()
     os.store.processes[handle] = args[2]
@@ -861,7 +866,7 @@ def _session(os: Windows, args: list[Value]) -> Value:
     """Every process of the made-up machine is in session 1; an id that is none is error 87."""
     if args[0] is None or not args[1]:
         return None
-    if args[0] != OWN_PROCESS and args[0] not in {row[0] for row in hide.PROCESSES[1:]}:
+    if args[0] != OWN_PROCESS and args[0] not in {row[0] for row in alive(os)[1:]}:
         return fail(os, INVALID_PARAMETER)
     os.put(args[1], 1)
     return 1

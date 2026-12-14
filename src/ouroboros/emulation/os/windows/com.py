@@ -469,7 +469,7 @@ def _query_wmi(os: Windows, args: list[Value]) -> Value:
     words = asked.replace(",", " ").split()
     after = [w for prior, w in pairwise(words) if prior.lower() == "from"]
     name = (after[0] if after else asked).lower()
-    found = len(hide.WMI.get(name, ()))
+    found = len(instances(os, name))
     told = f"given {found} of the made-up machine's" if found else "told there is nothing"
     os.engine.emit("wmi", f"query: {asked}: {told}", _shadow(asked))
     rows = made(os, "IEnumWbemClassObject")
@@ -573,11 +573,17 @@ def _wmi_run(os: Windows, args: list[Value]) -> Value:
     return 0
 
 
+def instances(os: Windows, name: str) -> list[dict[str, str]]:
+    """What WMI holds of a class: the made-up machine's, less shadow copies once deleted."""
+    gone = name == "win32_shadowcopy" and "shadow copies" in os.store.made
+    return [] if gone else list(hide.WMI.get(name, ()))
+
+
 @method("IEnumWbemClassObject::Next")
 def _next(os: Windows, args: list[Value]) -> Value:
     """The next instance a query found, one a call, then "no more" (1)."""
     state = _set(os, args[0])
-    rows = hide.WMI.get(state.get("__class", ""), [])
+    rows = instances(os, state.get("__class", ""))
     index = int(state.get("__next", "0"))
     if index >= len(rows) or not args[2] or not args[3]:
         os.put(args[4], 0)

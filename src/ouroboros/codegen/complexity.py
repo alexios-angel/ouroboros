@@ -41,6 +41,8 @@ from itertools import pairwise
 
 from lark import Lark, Token, Tree
 
+from ouroboros.core.grammar import compiled
+
 _GRAMMAR = r"""
 start: (definition | declaration)*
 definition: head? block
@@ -88,7 +90,7 @@ _LOOPS = frozenset({"while_", "do_", "for_", "switch_"})
 
 @cache
 def _parser() -> Lark:
-    return Lark(_GRAMMAR, parser="lalr", keep_all_tokens=True, propagate_positions=True)
+    return compiled(_GRAMMAR, keep_all_tokens=True, propagate_positions=True)
 
 
 @dataclass(frozen=True, slots=True)

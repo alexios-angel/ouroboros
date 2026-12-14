@@ -16,8 +16,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import lru_cache
 
-from lark import Lark, Token, Transformer, Tree
+from lark import Token, Transformer, Tree
 from lark.exceptions import LarkError
+
+from ouroboros.core.grammar import compiled
 
 GRAMMAR = r"""
     start: (PLAIN | percent | number | string | char | pointer)*
@@ -45,7 +47,7 @@ GRAMMAR = r"""
     PLAIN: /[^%]+/
 """
 
-_PARSER = Lark(GRAMMAR, parser="lalr")
+_PARSER = compiled(GRAMMAR)
 _parse: Callable[[str], Tree[Token]] = lru_cache(maxsize=512)(_PARSER.parse)
 
 

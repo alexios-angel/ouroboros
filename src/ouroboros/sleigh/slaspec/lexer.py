@@ -9,14 +9,15 @@ from __future__ import annotations
 from collections.abc import Iterator
 from importlib.resources.abc import Traversable
 
-from lark import Lark, Token, Transformer, Tree
+from lark import Token, Transformer, Tree
 from lark.exceptions import LarkError
 
+from ouroboros.core.grammar import compiled
 from ouroboros.sleigh.slaspec.errors import SleighError
 
 Line = tuple[str, str, int]
 
-_DIRECTIVES = Lark(
+_DIRECTIVES = compiled(
     r"""
     start: "@define" NAME [value]         -> define
         | "@undef" NAME                   -> undef
@@ -38,12 +39,11 @@ _DIRECTIVES = Lark(
         | value "!=" value -> unequal
     NAME: ("_" | "." | LETTER | DIGIT)+
     STRING: ESCAPED_STRING
-    %import common (LETTER, DIGIT, ESCAPED_STRING, SH_COMMENT, WS_INLINE)
-    %ignore WS_INLINE
-    %ignore "\r"
+    %import common (LETTER, DIGIT, ESCAPED_STRING, SH_COMMENT)
+    %import ouro.BLANK
+    %ignore BLANK
     %ignore SH_COMMENT
     """,
-    parser="lalr",
 )
 
 

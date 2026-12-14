@@ -16,11 +16,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import lru_cache
 
-from lark import Lark, Tree
+from lark import Tree
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
+from ouroboros.core.grammar import compiled
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.bytecode import (
     JvmFlow,
@@ -61,7 +62,7 @@ class Unvalued(Exception):
 
 
 # A method descriptor, as the Java virtual machine's specification writes it.
-DESCRIPTOR = Lark(
+DESCRIPTOR = compiled(
     r"""
     start: "(" field* ")" (field | VOID)
     field: ARRAY* (BASE | "L" CLASS ";")
@@ -71,7 +72,6 @@ DESCRIPTOR = Lark(
     // A class's name runs to its semicolon; lark has no built-in for "any character but".
     CLASS: /[^;\[.]+/
     """,
-    parser="lalr",
     propagate_positions=True,
 )
 

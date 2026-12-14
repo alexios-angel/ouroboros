@@ -11,9 +11,10 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from lark import Lark, Token
+from lark import Token
 from lark.exceptions import LarkError
 
+from ouroboros.core.grammar import compiled
 from ouroboros.core.registry import register_observer
 from ouroboros.emulation.memory import READ, Fault
 
@@ -29,22 +30,20 @@ TEXT = re.compile(rb"[\x20-\x7e]{5,}")
 # this long to be told.
 BINARY, LONG = 256, 12
 # The quoted pieces of a line such as `connect(3, "192.0.2.1:80", 0x10) = 0`.
-QUOTED = Lark(
+QUOTED = compiled(
     r"""
     start: (ESCAPED_STRING | REST)*
     REST: /[^"]+/
     %import common.ESCAPED_STRING
     """,
-    parser="lalr",
 )
 # An IPv4 address, with or without a port.
-ADDRESS = Lark(
+ADDRESS = compiled(
     r"""
     start: octet "." octet "." octet "." octet (":" INT)?
     octet: DIGIT DIGIT? DIGIT?
     %import common (DIGIT, INT)
     """,
-    parser="lalr",
 )
 
 

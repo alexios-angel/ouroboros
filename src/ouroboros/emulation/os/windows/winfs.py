@@ -255,7 +255,7 @@ def _attributes(os: Windows, args: list[Value], wide: bool) -> Value:
     path = path_of(os, args[0], wide)
     if path is None:
         return None
-    return kind(os, path) or fail(os, FILE_NOT_FOUND, 0xFFFFFFFF)
+    return attributes(os, path) or fail(os, FILE_NOT_FOUND, 0xFFFFFFFF)
 
 
 @both("DeleteFile", 1)
@@ -263,11 +263,45 @@ def _delete(os: Windows, args: list[Value], wide: bool) -> Value:
     path = path_of(os, args[0], wide)
     if path is None:
         return None
-    if not kind(os, path):
-        return fail(os, FILE_NOT_FOUND)
+    return 1 if delete_path(os, path) else fail(os, FILE_NOT_FOUND)
+
+
+def attributes(os: Windows, path: str) -> int:
+    """A file's attributes: those it was given, else what its kind says."""
+    found = kind(os, path)
+    given = os.store.attributes.get(path.lower().rstrip("\\"))
+    return found if given is None or not found else given | (found & DIRECTORY)
+
+
+def delete_path(os: Windows, path: str) -> bool:
+    """Delete the file at `path` from the made-up disk; false when none is there."""
+    if kind(os, path) != ARCHIVE:
+        return False
     os.store.files.pop(path.lower(), None)
     os.store.gone.add(path.lower())
-    return 1
+    return True
+
+
+def write_path(os: Windows, path: str, data: bytes, append: bool = False) -> None:
+    """Make the file at `path` hold `data`, or end with it."""
+    low = path.lower()
+    old = read_at(os, low, 0, size_of(os, low)) if append and kind(os, path) else b""
+    os.store.files[low] = bytearray(old + data)
+    os.store.gone.discard(low)
+    os.store.used += len(data)
+
+
+def copy_path(os: Windows, old: str, new: str, move: bool = False) -> bool:
+    """Copy or move a file by its path; false when there is none to copy."""
+    if kind(os, old) != ARCHIVE:
+        return False
+    low = old.lower()
+    os.store.files[new.lower()] = bytearray(read_at(os, low, 0, size_of(os, low)))
+    os.store.gone.discard(new.lower())
+    if move:
+        os.store.files.pop(low, None)
+        os.store.gone.add(low)
+    return True
 
 
 def _copy(os: Windows, source: Value, target: Value, wide: bool, keep: bool, move: bool) -> Value:
@@ -283,12 +317,7 @@ def _copy(os: Windows, source: Value, target: Value, wide: bool, keep: bool, mov
         return fail(os, FILE_NOT_FOUND)
     if keep and kind(os, new):
         return fail(os, ALREADY_EXISTS if move else FILE_EXISTS)
-    low = old.lower()
-    os.store.files[new.lower()] = bytearray(read_at(os, low, 0, size_of(os, low)))
-    os.store.gone.discard(new.lower())
-    if move:
-        os.store.files.pop(low, None)
-        os.store.gone.add(low)
+    copy_path(os, old, new, move)
     return 1
 
 
@@ -403,8 +432,20 @@ def children(os: Windows, folder: str) -> dict[str, tuple[str, int, int]]:
         if name and (deeper or is_folder):
             found.setdefault(name.lower(), (name, DIRECTORY, 0))
         elif name:
-            found[name.lower()] = (name, ARCHIVE, size_of(os, path.lower()))
+            found[name.lower()] = (name, attributes(os, path), size_of(os, path.lower()))
     return found
+
+
+def matching(os: Windows, path: str, folders: bool = False) -> list[str]:
+    """The files (or directories) a path names, its last part with `*` and `?` followed."""
+    folder, wanted = ntpath.split(path.rstrip("\\"))
+    wanted = "*" if wanted == "*.*" else wanted.lower().replace("[", "[[]")
+    want = DIRECTORY if folders else ARCHIVE
+    return [
+        f"{folder.rstrip(chr(92))}\\{name}"
+        for name, held, _ in sorted(children(os, folder).values(), key=lambda row: row[0].lower())
+        if bool(held & DIRECTORY) == bool(want & DIRECTORY) and fnmatchcase(name.lower(), wanted)
+    ]
 
 
 def _find_data(os: Windows, at: int, row: tuple[str, int, int], wide: bool) -> None:
@@ -859,12 +900,14 @@ def _path_is_folder(os: Windows, args: list[Value], wide: bool) -> Value:
 
 @both("SetFileAttributes", 2)
 def _set_attributes(os: Windows, args: list[Value], wide: bool) -> Value:
-    """Accepted for a file that is there, error 2 for one that is not."""
-    # ponytail: the attributes given are not kept, so a file made hidden still lists as it was.
+    """Kept for a file that is there, error 2 for one that is not."""
     path = path_of(os, args[0], wide) if args[0] else None
-    if path is None:
+    if path is None or args[1] is None:
         return None
-    return 1 if kind(os, path) else fail(os, FILE_NOT_FOUND)
+    if not kind(os, path):
+        return fail(os, FILE_NOT_FOUND)
+    os.store.attributes[path.lower().rstrip("\\")] = args[1] & 0xFFFF
+    return 1
 
 
 @both("GetFileAttributesEx", 3)
@@ -873,7 +916,7 @@ def _attributes_ex(os: Windows, args: list[Value], wide: bool) -> Value:
     path = path_of(os, args[0], wide) if args[0] else None
     if path is None or not args[2]:
         return None
-    found = kind(os, path)
+    found = attributes(os, path)
     if not found:
         return fail(os, FILE_NOT_FOUND)
     size = size_of(os, path.lower())
