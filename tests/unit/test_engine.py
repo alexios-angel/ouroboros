@@ -809,3 +809,16 @@ def test_the_debugger_changes_the_model_and_runs_commands_at_a_stop(tmp_path: Pa
     assert "IsDebuggerPresent() = 1 (patched)" in told(engine, "library call")
     assert 'puts("no debugger") = 1' not in told(engine, "library call")
     assert len(debugger.command("patches").splitlines()) == 4
+
+
+def test_random_bytes_asked_of_windows_are_the_models_own_and_said_so(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, process, _entry = machine(tmp_path, "env-pe-x86_64/envwin.O1.exe")
+    at = process.allocate(64)
+    _count, generate = LIBRARY["CryptGenRandom"]
+    assert generate(process, [7, 16, at]) == 1 and generate(process, [7, 16, at + 16]) == 1
+    first, second = engine.read(at, 16), engine.read(at + 16, 16)
+    assert first != second and len(set(first)) > 8
+    assert told(engine, "random")[0].startswith("16 bytes asked for")
+    assert LIBRARY["BCryptGenRandom"][1](process, [0, at, 8, 0]) == 0
