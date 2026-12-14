@@ -31,5 +31,10 @@ CARET_ESCAPED: "^" /./
 // A comment of C, of C++ or of a shell, whichever comes.
 ANY_COMMENT: C_COMMENT | CPP_COMMENT | SH_COMMENT
 
+// One of a list of words that is read as one text, a NUL after each word
+// (`ouroboros.core.grammar.Words`). A grammar writes a keyword as `"add"i Z`.
+Z: "\x00"
+WORD: /[^\x00]/* Z
+
 // Spaces, tabs and carriage returns: what stands between the words of a line.
 BLANK: (WS_INLINE | CR)+

@@ -19,7 +19,10 @@ import unicodedata
 from collections.abc import Callable
 from typing import cast
 
+from lark import Token, Transformer, v_args
+
 import ouroboros.emulation.os.windows.hide as hide
+from ouroboros.core.grammar import Grammar
 from ouroboros.emulation.memory import READ
 from ouroboros.emulation.os.process import HEAP, LIBRARY, Process, library
 from ouroboros.emulation.os.threads import Waitable
@@ -706,55 +709,98 @@ both("CompareString", 6)(
 )
 
 
-def arguments_of(line: str) -> list[str]:
-    """A command line as the arguments Windows splits it into.
+# A command line as the C runtime cuts it into arguments. The rules are the ones Wine's
+# dlls/shcore/main.c states: the program's name ends at the next quote or space whatever
+# is in it; after that, spaces separate arguments outside quotes, 2n backslashes before a
+# quote are n backslashes and the quote delimits, 2n+1 are n and a literal quote, and
+# inside quotes a run of quotes is a third as many of them.
+#
+# `ARGUMENT` is one argument as written. `_PIECES` then reads it for what it holds. A run
+# of quotes is read the same everywhere, the longest of up to three; what it means is the
+# rule's: outside quotes one opens, two are nothing and three are one quote of text;
+# inside, one closes, two are a quote of text and close, three are a quote of text.
+_ARGUMENT = r"""
+    ARGUMENT: (_SLASHES | /[^ \t"\\]/ | _QUOTED_PART)+
+    _SLASHES: "\\"+ /(?!["\\])/ | ("\\\\")* "\\\"" | ("\\\\")+ /(?=")/
+    _QUOTED_PART: "\"" (_SLASHES | /[^"\\]/ | "\"\"\"")* ("\"\"" | "\"")?
+"""
 
-    The rules are the ones Wine's dlls/shcore/main.c states: the program's
-    name ends at the next quote or space whatever is in it; after that,
-    spaces separate arguments outside quotes, 2n backslashes before a quote
-    are n backslashes and the quote delimits, 2n+1 are n and a literal
-    quote, and inside quotes a run of quotes is a third as many of them.
+
+@v_args(inline=True)
+class _Unquoted(Transformer[Token, str]):
+    def start(self, *parts: str) -> str:
+        return "".join(parts)
+
+    def empty(self, pair: Token) -> str:
+        return ""
+
+
+_PIECES = Grammar(
+    r"""
+    start: (_piece | empty | _quoted)*
+    empty: PAIR
+    _quoted: _QUOTE _piece* (PAIR | _QUOTE)?
+    _piece: TEXT | ESCAPED | HALVED | KEPT | TRIPLE
+    TEXT: /[^"\\]+/
+    ESCAPED: ("\\\\")* "\\\""
+    HALVED: ("\\\\")+ /(?=")/
+    KEPT: "\\"+ /(?!["\\])/
+    TRIPLE: "\"\"\""
+    PAIR: "\"\""
+    _QUOTE: "\""
+    """,
+    transformer=_Unquoted(),
+    lexer_callbacks={
+        "ESCAPED": lambda token: token.update(value="\\" * (len(token) // 2 - 1) + '"'),
+        "HALVED": lambda token: token.update(value="\\" * (len(token) // 2)),
+        "TRIPLE": lambda token: token.update(value='"'),
+        "PAIR": lambda token: token.update(value='"'),
+    },
+)
+
+
+@v_args(inline=True)
+class _Cut(Transformer[Token, list[str]]):
+    def named(self, name: str, *arguments: Token) -> list[str]:
+        return [name, *map(str, arguments)]
+
+    def nameless(self, *arguments: Token) -> list[str]:
+        return ["", *map(str, arguments)]
+
+    def after(self, *arguments: Token) -> list[str]:
+        return [str(one) for one in arguments]
+
+    def name(self, text: Token | None) -> str:
+        return str(text or "")
+
+
+_LINE = Grammar(
+    r"""
+    ?line: named | nameless
+    named: name ARGUMENT? (_GAP ARGUMENT)* _GAP?
+    nameless: (_GAP ARGUMENT)* _GAP?
+    after: ARGUMENT? (_GAP ARGUMENT)* _GAP?
+    name: _QUOTE [QUOTED] _QUOTE? | BARE
+    _QUOTE.2: "\""
+    QUOTED.2: /[^"]+/
+    BARE: /[^ \t"][^ \t]*/
+    _GAP: (" " | "\t")+
     """
-    if line[:1] == '"':
-        name, _, rest = line[1:].partition('"')
-    else:
-        end = next((i for i, c in enumerate(line) if c in " \t"), len(line))
-        name, rest = line[:end], line[end:]
-    out, rest = [name], rest.lstrip(" \t")
-    now: list[str] = []
-    quotes = slashes = at = 0
-    while at < len(rest):
-        c = rest[at]
-        at += 1
-        if c in " \t" and not quotes:
-            out.append("".join(now))
-            now, slashes = [], 0
-            while rest[at : at + 1] in (" ", "\t") and at < len(rest):
-                at += 1
-        elif c == "\\":
-            now.append(c)
-            slashes += 1
-        elif c == '"':
-            del now[len(now) - (slashes + 1) // 2 :]
-            if slashes & 1:
-                now.append(c)
-            else:
-                quotes += 1
-            slashes = 0
-            while rest[at : at + 1] == '"':
-                at += 1
-                quotes += 1
-                if quotes == 3:
-                    now.append(c)
-                    quotes = 0
-            if quotes == 2:
-                quotes = 0
-        else:
-            now.append(c)
-            slashes = 0
-    if rest and (now or rest[-1] not in " \t" or quotes):
-        out.append("".join(now))
-    return out
+    + _ARGUMENT,
+    start=["line", "after"],
+    transformer=_Cut(),
+    lexer_callbacks={"ARGUMENT": lambda token: token.update(value=_PIECES.parse(token))},
+)
+
+
+def arguments_of(line: str) -> list[str]:
+    """A command line as the arguments Windows cuts it into, the program's name first."""
+    return _LINE.parse(line, "line")
+
+
+def arguments_in(rest: str) -> list[str]:
+    """The arguments in the text that follows a program's name."""
+    return _LINE.parse(rest, "after")
 
 
 @windows("CommandLineToArgvW", 2)
