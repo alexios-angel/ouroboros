@@ -158,6 +158,22 @@ FILES = {
     for name in ("ntdll.dll", "kernel32.dll", "kernelbase.dll", "user32.dll", "advapi32.dll",
                  "cmd.exe", "svchost.exe", "explorer.exe", "rundll32.exe", "drivers\\etc\\hosts")
 }  # fmt: skip
+# What WMI holds about the made-up machine: a class (lower case) to its instances, each a
+# property to its text. Ordinary hardware, and one shadow copy for a program to find.
+WMI: dict[str, list[dict[str, str]]] = {
+    "win32_shadowcopy": [{
+        "ID": "{3A7C91E2-5B4D-4F60-9A1E-2D8C6B7F0A13}",
+        "VolumeName": "\\\\?\\Volume{5c1e0f6a-0000-0000-0000-100000000000}\\",
+        "InstallDate": "20240312093015.000000-000",
+    }],
+    # ponytail: Win32_OperatingSystem stays empty, as a committed fixture expects; give it
+    # rows together with a fixture that reads them.
+    "win32_computersystem": [{
+        "Name": COMPUTER, "Manufacturer": "Dell Inc.", "Model": "OptiPlex 7080",
+        "Domain": "WORKGROUP", "UserName": f"{COMPUTER}\\{USER}",
+    }],
+    "win32_bios": [{"Manufacturer": "Dell Inc.", "SerialNumber": "7F3K2Q1", "Version": "DELL - 2"}],
+}  # fmt: skip
 # A made-up user's own files, so that a program which walks the disk has something to find.
 # Each is a few plain bytes; none is a real document.
 DOCUMENTS = {

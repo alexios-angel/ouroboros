@@ -21,8 +21,10 @@ wbemcli.idl, taskschd.idl, netfw.idl and dlls/combase/combase.c.
 from __future__ import annotations
 
 import uuid
+from itertools import pairwise
 from typing import NamedTuple
 
+import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.process import library
 from ouroboros.emulation.os.windows.kernel32 import windows
 from ouroboros.emulation.os.windows.model import WIDE, Windows, quiet
@@ -462,8 +464,17 @@ def _query_wmi(os: Windows, args: list[Value]) -> Value:
     if not out:
         return None if out is None else BAD_POINTER
     asked = _wide(os, args[2] if len(args) == 6 else args[1])
-    os.engine.emit("wmi", f"query: {asked}: told there is nothing", "T1047")
-    os.put(out, made(os, "IEnumWbemClassObject"), os.word)
+    # ponytail: the class after FROM decides the rows; a WHERE clause and the list of
+    # properties asked for are not read, so every instance comes back whole.
+    words = asked.replace(",", " ").split()
+    after = [w for prior, w in pairwise(words) if prior.lower() == "from"]
+    name = (after[0] if after else asked).lower()
+    found = len(hide.WMI.get(name, ()))
+    told = f"given {found} of the made-up machine's" if found else "told there is nothing"
+    os.engine.emit("wmi", f"query: {asked}: {told}", _shadow(asked))
+    rows = made(os, "IEnumWbemClassObject")
+    os.store.properties[rows] = {"__class": name, "__next": "0"}
+    os.put(out, rows, os.word)
     return 0
 
 
@@ -527,8 +538,19 @@ def _wmi_put(os: Windows, args: list[Value]) -> Value:
 
 @method("IWbemClassObject::Get")
 def _wmi_get(os: Windows, args: list[Value]) -> Value:
-    # ponytail: only the result of a method run can be read back, and it is "it worked".
-    if _wide(os, args[1]) != "ReturnValue" or "ReturnValue" not in _set(os, args[0]):
+    # ponytail: a method's result is "it worked"; every other property is text (a BSTR),
+    # whatever type the real class gives it.
+    name, held = _wide(os, args[1]), _set(os, args[0])
+    if name != "ReturnValue" and name in held and not name.startswith("__"):
+        raw = held[name].encode("utf-16-le")
+        at = os.allocate(len(raw) + 6)
+        os.engine.write(at, len(raw).to_bytes(4, "little") + raw + b"\0\0")
+        if args[3]:
+            os.engine.write(args[3], (8).to_bytes(8, "little") + bytes(os.word))
+            os.put(args[3] + 8, at + 4, os.word)
+        os.put(args[4], 8)
+        return 0
+    if name != "ReturnValue" or "ReturnValue" not in held:
         return WBEM_NOT_FOUND
     if args[3]:
         os.engine.write(args[3], (3).to_bytes(8, "little") + bytes(8))
@@ -553,8 +575,19 @@ def _wmi_run(os: Windows, args: list[Value]) -> Value:
 
 @method("IEnumWbemClassObject::Next")
 def _next(os: Windows, args: list[Value]) -> Value:
-    os.put(args[4], 0)
-    return WBEM_FALSE
+    """The next instance a query found, one a call, then "no more" (1)."""
+    state = _set(os, args[0])
+    rows = hide.WMI.get(state.get("__class", ""), [])
+    index = int(state.get("__next", "0"))
+    if index >= len(rows) or not args[2] or not args[3]:
+        os.put(args[4], 0)
+        return WBEM_FALSE
+    state["__next"] = str(index + 1)
+    thing = made(os, "IWbemClassObject")
+    os.store.properties[thing] = dict(rows[index])
+    os.put(args[3], thing, os.word)
+    os.put(args[4], 1)
+    return 0 if args[2] == 1 else WBEM_FALSE
 
 
 # Shortcuts: what is set on the link is kept, and saving it is the line in the record.

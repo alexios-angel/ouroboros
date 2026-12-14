@@ -766,3 +766,32 @@ def test_a_wmi_context_is_made_and_what_is_put_on_it_is_recorded(system: Process
     name, before = text(system, "__ProviderArchitecture", True), len(system.engine.events)
     assert call(system, "IWbemContext::SetValue", context, name, 0, value)[0] == 0
     assert "__ProviderArchitecture = 64" in system.engine.events[before].detail
+
+
+def test_a_wmi_query_gives_the_made_up_machines_rows(system: Process) -> None:
+    """wbemprox/tests/query.c shape: a query gives an enumerator, Next one object then "no
+    more" (1), Get a property as a BSTR and "not found" for one that is none."""
+    from ouroboros.emulation.os.windows.com import made
+
+    out, got = filled(system, 8), filled(system, 24)
+    services = made(system, "IWbemServices")  # ty: ignore[invalid-argument-type]
+    query = text(system, "SELECT * FROM Win32_ShadowCopy", True)
+    wql = text(system, "WQL", True)
+    assert call(system, "IWbemServices::ExecQuery", services, wql, query, 0x30, 0, out)[0] == 0
+    rows = int.from_bytes(system.engine.read(out, 8), "little")
+    assert call(system, "IEnumWbemClassObject::Next", rows, MINUS, 1, out, got)[0] == 0
+    copy = int.from_bytes(system.engine.read(out, 8), "little")
+    assert int.from_bytes(system.engine.read(got, 4), "little") == 1
+    name = text(system, "ID", True)
+    assert call(system, "IWbemClassObject::Get", copy, name, 0, got, got + 16, 0)[0] == 0
+    assert int.from_bytes(system.engine.read(got, 2), "little") == 8
+    at = int.from_bytes(system.engine.read(got + 8, 8), "little")
+    assert bytes(system.engine.read(at, 8)).decode("utf-16-le") == "{3A7"
+    assert int.from_bytes(system.engine.read(at - 4, 4), "little") == 76
+    none = text(system, "Nope", True)
+    assert call(system, "IWbemClassObject::Get", copy, none, 0, got, 0, 0)[0] == 0x80041002
+    assert call(system, "IEnumWbemClassObject::Next", rows, MINUS, 1, out, got)[0] == 1
+    empty = text(system, "SELECT * FROM Win32_Fan", True)
+    assert call(system, "IWbemServices::ExecQuery", services, wql, empty, 0x30, 0, out)[0] == 0
+    rows = int.from_bytes(system.engine.read(out, 8), "little")
+    assert call(system, "IEnumWbemClassObject::Next", rows, MINUS, 1, out, got)[0] == 1
