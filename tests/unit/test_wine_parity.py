@@ -1021,3 +1021,16 @@ def test_a_temporary_file_is_named_and_made(system: Process) -> None:
     assert made and call(system, "GetFileAttributesA", to)[0] != MINUS
     missing = text(system, "C:\\no\\such\\folder", False)
     assert call(system, "GetTempFileNameA", missing, prefix, 0, to) == (0, 267)
+
+
+def test_a_counted_copy_pads_and_a_counted_append_ends(system: Process) -> None:
+    """msvcrt/tests/string.c (strncpy, wcsncpy, strncat): no end when the count is filled."""
+    to = filled(system, 16)
+    assert call(system, "strncpy", to, text(system, "abcdef", False), 4)[0] == to
+    assert system.engine.read(to, 6) == b"abcdxx"
+    assert call(system, "strncpy", to, text(system, "ab", False), 5)[0] == to
+    assert system.engine.read(to, 6) == b"ab\0\0\0x"
+    assert call(system, "strncat", to, text(system, "cdef", False), 2)[0] == to
+    assert held(system, to) == "abcd"
+    assert call(system, "wcsncpy", to, text(system, "wide", True), 2)[0] == to
+    assert system.engine.read(to, 4) == "wi".encode("utf-16-le")

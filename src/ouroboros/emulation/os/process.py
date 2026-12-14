@@ -971,6 +971,33 @@ for _name, _unit, _after in (
     library(_name, 2)(_copies(_unit, _after))
 
 
+def _counted_copies(unit: int, after: bool) -> Service:
+    """`strncpy` and `strncat`, narrow or wide: at most a count of characters.
+
+    The copy fills what is left of the count with zeros and adds no end of its own
+    when the source fills it; the append always ends what it wrote.
+    """
+
+    def model(os: Process, args: list[Value]) -> Value:
+        to, source_at, count = args
+        before = _text(os, to, unit) if after else b""
+        source = _text(os, source_at, unit)
+        if to is None or before is None or source is None or count is None or count > 0x10_0000:
+            return None
+        piece = source[: count * unit]
+        piece += bytes(unit) if after else bytes(count * unit - len(piece))
+        os.engine.write(to + len(before), piece)
+        return to
+
+    return model
+
+
+for _name, _unit, _after in (
+    ("strncpy", 1, False), ("wcsncpy", 2, False), ("strncat", 1, True), ("wcsncat", 2, True),
+):  # fmt: skip
+    library(_name, 3)(_counted_copies(_unit, _after))
+
+
 def _prints(first: int, wide: bool) -> Service:
     """A model of a function that formats into a buffer; its template is argument `first`."""
     unit, code = (2, "utf-16-le") if wide else (1, "cp1252")
