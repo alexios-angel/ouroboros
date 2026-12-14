@@ -320,6 +320,8 @@ def build_emu() -> None:
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "poolwin"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "comwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "comwin"),
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "comset"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "comset"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "winapi"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "winapi"),
@@ -342,6 +344,8 @@ def build_emu() -> None:
                 sources.append("-lsynchronization")
             if name == "comwin":
                 sources += ["-lole32", "-loleaut32", "-lwbemuuid"]
+            if name == "comset":
+                sources += ["-lole32", "-loleaut32", "-lwbemuuid", "-ltaskschd", "-luuid"]
             run(windows, "-O1", "-Wl,--strip-debug", "-o", str(binary), *sources)
         print(f"  {binary.relative_to(ROOT)}")
 

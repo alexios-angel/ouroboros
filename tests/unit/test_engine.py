@@ -680,6 +680,43 @@ def test_a_com_object_is_a_table_of_gates_and_wmi_is_recorded(tmp_path: Path, fo
 
 
 @pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_what_a_program_sets_up_through_com_is_recorded(tmp_path: Path, folder: str) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+    from ouroboros.emulation.os.windows import com
+
+    engine, system, entry = machine(tmp_path, f"{folder}/comset.O1.exe")
+    # The fixture checks interface identity, refusals and by-value arguments itself.
+    assert engine.start(entry, steps=50_000) == "the program exited with 0"
+    assert told(engine, "shortcut") == [
+        "shortcut saved as ouro-fixture.lnk "
+        '(Path="C:\\\\Windows\\\\notepad.exe", Arguments="readme.txt"): nothing written'
+    ]
+    task, gone = told(engine, "scheduled task")
+    assert task.startswith("task ouro fixture registered (") and "notepad.exe" in task
+    assert gone == "DeleteTask ouro fixture: nothing done, told it is not there"
+    assert told(engine, "wmi")[-1] == (
+        'ExecMethod Win32_Process Create (CommandLine="notepad.exe"): nothing done, told it worked'
+    )
+    assert sum(told(engine, "object asked for")[n].endswith("told it has none") for n in (1, 3))
+    # Switching the firewall off, and adding a rule, carry the technique; neither is done.
+    policy = com.made(system, "INetFwPolicy2")
+    assert LIBRARY["INetFwPolicy2::put_FirewallEnabled"][1](system, [policy, 1, 0]) == 0
+    assert (engine.events[-1].detail, engine.events[-1].technique) == (
+        "switched off: nothing done, told it worked",
+        "T1562.004",
+    )
+    rule = com.made(system, "INetFwRule")
+    LIBRARY["INetFwRule::put_LocalPorts"][1](system, [rule, 4444])
+    assert LIBRARY["INetFwRules::Add"][1](system, [com.made(system, "INetFwRules"), rule]) == 0
+    assert engine.events[-1].detail.startswith("rule added (LocalPorts=0x115c)")
+    # Every table has its interface's whole line of methods, the first three first.
+    assert [slot.name for slot in com._slots("IExecAction")][:7] == [
+        "QueryInterface", "AddRef", "Release",
+        "GetTypeInfoCount", "GetTypeInfo", "GetIDsOfNames", "Invoke",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
 def test_sleeps_priorities_conditions_pool_work_and_fibers(tmp_path: Path, folder: str) -> None:
     engine, system, entry = machine(tmp_path, f"{folder}/poolwin.O1.exe")
     # The fixture checks each itself and exits with the number of the first that fails.

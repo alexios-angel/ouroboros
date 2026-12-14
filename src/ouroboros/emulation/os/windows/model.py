@@ -113,6 +113,12 @@ class Store:
     named: dict[str, int] = field(default_factory=dict)
     # The table of gates made for each COM interface handed out.
     vtables: dict[str, int] = field(default_factory=dict)
+    # A COM object's first face and interface; what was put on it; the object it was got
+    # from; and the faces and property objects already made for it, by name.
+    objects: dict[int, tuple[int, str]] = field(default_factory=dict)
+    properties: dict[int, dict[str, str]] = field(default_factory=dict)
+    parents: dict[int, int] = field(default_factory=dict)
+    kept: dict[tuple[int, str], int] = field(default_factory=dict)
     # Work made for the thread pool by its handle: the callback, its context, its threads.
     pool: dict[int, list[Any]] = field(default_factory=dict)
 
@@ -401,7 +407,7 @@ class Windows(Process):
                 f"{name} takes its arguments off the stack and how many is not known here"
             )
             return 0
-        return count * 4
+        return (count + WIDE.get(name, 0)) * 4
 
     def service_arguments(self, name: str) -> list[Value]:
         """A native service's arguments: four in registers, the rest above the shadow space."""
@@ -463,6 +469,10 @@ def native(name: str):
 
 def ask(os: Process, question: str) -> Value:
     return os.choose(question, *hide.ANSWERS[question])
+
+
+# How many more 32-bit stack words a function's by-value arguments take than its count says.
+WIDE: dict[str, int] = {}
 
 
 def quiet(names: dict[str, int], answer: int = 0) -> None:
