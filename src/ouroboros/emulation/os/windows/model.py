@@ -457,7 +457,18 @@ class Windows(Process):
         return taken
 
     def text(self, value: Value, wide: bool = False) -> str | None:
-        return self.engine.wide_at(value) if wide else self.engine.text_at(value)
+        """The string at `value` exactly as a function would read it, an empty one included.
+
+        Nothing when the address is unknown or unmapped, or no end is found.
+        """
+        if value is None or self.engine.memory.region_at(value) is None:
+            return None
+        unit = 2 if wide else 1
+        data = self.engine.memory.read(value, 0x2000 * unit, READ, short=True)
+        end = next((i for i in range(0, len(data), unit) if not any(data[i : i + unit])), None)
+        if end is None:
+            return None
+        return data[:end].decode("utf-16-le" if wide else "cp1252", "replace")
 
     def put(self, at: Value, value: int, size: int = 4) -> None:
         """Store a number where a function was asked to leave one, if it was told where."""

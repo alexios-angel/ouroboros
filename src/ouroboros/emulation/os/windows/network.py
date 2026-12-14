@@ -8,6 +8,7 @@ Arguments and error codes follow Wine's dlls/winhttp/session.c, request.c and ur
 
 from __future__ import annotations
 
+import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.windows.kernel32 import (
     INSUFFICIENT_BUFFER,
     INVALID_PARAMETER,
@@ -319,14 +320,29 @@ def _service_status(os: Windows, name: str, at: Value, more: bool = False) -> No
         os.engine.write(at, b"".join(word.to_bytes(4, "little") for word in words))
 
 
-both("OpenSCManager", 3)(lambda os, _args, _wide: _service_opened(os, ""))
+@both("OpenSCManager", 3)
+def _manager_open(os: Windows, args: list[Value], wide: bool) -> Value:
+    """This machine's active database is the only one there is to open."""
+    machine, database = (os.text(at, wide) if at else "" for at in args[:2])
+    if machine is None or database is None:
+        return None
+    if database.lower() == "servicesfailed":
+        return fail(os, 1065)  # ERROR_DATABASE_DOES_NOT_EXIST
+    if database and database.lower() != "servicesactive":
+        return fail(os, 123)  # ERROR_INVALID_NAME
+    if machine.lstrip("\\").lower() not in ("", hide.COMPUTER.lower()):
+        return fail(os, 1722)  # RPC_S_SERVER_UNAVAILABLE
+    os.last_error = 0
+    return _service_opened(os, "")
 
 
 @both("OpenService", 3)
 def _service_open(os: Windows, args: list[Value], wide: bool) -> Value:
-    name = os.text(args[1], wide) if args[1] else None
-    if args[0] not in os.store.services or name is None:
+    if args[0] not in os.store.services:
         return fail(os, 6)
+    name = os.text(args[1], wide) if args[1] else None
+    if name is None:
+        return fail(os, 487)  # ERROR_INVALID_ADDRESS
     name = name.lower()
     if name not in os.store.service_states:
         if not os.choose(f"is there a service named {name}", 0, 1):

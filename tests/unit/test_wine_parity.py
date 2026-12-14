@@ -241,3 +241,22 @@ def test_a_symmetric_key_is_made_and_chains_from_call_to_call(system: Process) -
         assert word(size, 4) == 16 and engine.read(out, 16).hex() == expected
         if vector is not None:
             assert engine.read(ivbuf, 16) == engine.read(out, 16)
+
+
+def test_the_service_manager_opens_only_this_machines_active_database(system: Process) -> None:
+    """advapi32/tests/service.c: opening the manager, a service, and closing a handle."""
+    missing, failed, active = (
+        text(system, name, False) for name in ("DoesNotExist", "ServicesFailed", "ServicesActive")
+    )
+    far, here = text(system, "DOESNOTEXIST", False), text(system, "", False)
+    assert call(system, "OpenSCManagerA", 0, missing, 1) == (0, 123)
+    assert call(system, "OpenSCManagerA", 0, failed, 1) == (0, 1065)
+    assert call(system, "OpenSCManagerA", far, active, 1) == (0, 1722)
+    assert call(system, "OpenSCManagerA", here, active, 1)[0]
+    manager, error = call(system, "OpenSCManagerA", 0, 0, 1)
+    assert isinstance(manager, int) and manager and error == 0
+    assert call(system, "OpenServiceA", 0, 0, 0) == (0, 6)
+    assert call(system, "OpenServiceA", manager, 0, 0x8000_0000) == (0, 487)
+    assert call(system, "OpenServiceA", manager, text(system, "deadbeef", False), 1) == (0, 1060)
+    assert call(system, "CloseServiceHandle", 0) == (0, 6)
+    assert call(system, "CloseServiceHandle", manager)[0] == 1
