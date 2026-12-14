@@ -632,9 +632,22 @@ def test_a_command_line_is_split_as_windows_splits_it(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
-def test_a_thread_runs_to_its_end_when_made_or_resumed(tmp_path: Path, folder: str) -> None:
+def test_threads_take_turns_wait_for_each_other_and_repeat(tmp_path: Path, folder: str) -> None:
     engine, _system, entry = machine(tmp_path, f"{folder}/threadwin.O1.exe")
-    assert engine.start(entry, steps=20_000) == "the program exited with 0"
-    made = told(engine, "thread")
-    assert len(made) == 2 and made[0].endswith("with 5: run now")
-    assert made[1].endswith("with 0x1e: not run")
+    # The machine is kept every so often, the first time while two threads share a lock.
+    engine.every = 50_000
+    assert engine.start(entry, steps=900_000) == "the program exited with 0"
+    _taken, pc, kept = engine.checkpoints[1]
+    seen = kept[5]
+    threads = told(engine, "thread")
+    assert threads[0].endswith("with 5, to run") and "ended with 0xc" in threads[1]
+    assert any(line.endswith("with 0x1e, suspended") for line in threads)
+    calls = told(engine, "library call")
+    assert "WaitForSingleObject(7, 0xffffffff) = waits" in calls
+    # The two counting threads each had more than one turn: a turn ends on the lock.
+    assert sum("goes on: its wait gave 0" in line for line in threads) >= 6
+    # From the kept state the rest of the run is the same, event for event.
+    first = [(e.step, e.kind, e.detail) for e in engine.events[seen:]]
+    engine.restore(kept)
+    assert engine.start(pc, steps=900_000) == "the program exited with 0"
+    assert [(e.step, e.kind, e.detail) for e in engine.events[seen:]] == first

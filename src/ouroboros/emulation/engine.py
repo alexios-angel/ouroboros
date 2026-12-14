@@ -95,6 +95,11 @@ class Engine:
         self._marked = 0
         # Where the run loop is: the gate being answered, or where the processor set off from.
         self.at = 0
+        # With threads: called when the running one's turn is over, with where it stopped,
+        # and gives where to go on; and the step count at which the turn is over.
+        self.on_slice: Callable[[int], int] | None = None
+        self.slice_end = 0
+        self._yield = False
         # Things beside the processor that a snapshot must hold: each has save() and reload().
         self.parts: list[Any] = []
         # With `strict`, running memory that is not executable ends the run, as hardware would.
@@ -193,7 +198,9 @@ class Engine:
         if self.every and self.cpu.steps - self._marked >= self.every:
             self.checkpoint(address)
         self._fire(CODE, address, address)
-        return self._stop is None
+        if self.on_slice is not None and self.cpu.steps >= self.slice_end:
+            self._yield = True
+        return self._stop is None and not self._yield
 
     def _access(self, address: int, size: int, wrote: bool) -> None:
         self._fire(WRITES if wrote else READS, address, address, size)
@@ -208,6 +215,10 @@ class Engine:
     def stop(self, reason: str = STOPPED) -> None:
         """End the run at the next instruction."""
         self._stop = self._stop or reason
+
+    def give_way(self) -> None:
+        """Have the running thread's turn end before the next instruction."""
+        self._yield = True
 
     def pause(self) -> None:
         """Stop before the next instruction, quietly: the run is to be gone on with."""
@@ -241,6 +252,12 @@ class Engine:
                     return self._ended(self._stop or REASONS[BUDGET])
                 pc = self.after if went is None else went
                 self._returned(pc)
+                if self.on_slice is not None and (self._yield or cpu.steps >= self.slice_end):
+                    self._yield = False
+                    pc = self.on_slice(pc)
+                    if self._stop is not None:
+                        return self._ended(self._stop)
+                self._yield = False
                 continue
             try:
                 why = cpu.run(pc, frozenset() if until is None else {until})
@@ -264,6 +281,14 @@ class Engine:
                 return self._ended(str(fault))
             if self._stop is not None:
                 return self._ended(self._stop)
+            if self._yield:
+                # The turn ended before the instruction at `cpu.pc`, which has not been run.
+                self._yield = False
+                if self.on_slice is not None:
+                    pc = self.on_slice(cpu.pc)
+                    if self._stop is not None:
+                        return self._ended(self._stop)
+                    continue
             if why in (CALLED, INDIRECT, RETURNED) and cpu.target is not None:
                 if why == CALLED:
                     self.after = cpu.pc + cpu.fetch(cpu.pc)[0]

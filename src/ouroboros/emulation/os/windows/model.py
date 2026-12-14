@@ -109,6 +109,8 @@ class Store:
     # Keys the program made or changed, each value's type and bytes; open keys by handle.
     keys: dict[str, dict[str, tuple[int, bytes]]] = field(default_factory=dict)
     keys_open: dict[int, str] = field(default_factory=dict)
+    # Events, mutexes and semaphores the program named, each by its handle.
+    named: dict[str, int] = field(default_factory=dict)
 
 
 class Windows(Process):
@@ -116,12 +118,36 @@ class Windows(Process):
     services = SERVICES
     techniques = hide.TECHNIQUES
 
+    main_thread = 1004
+
+    def hold(self) -> tuple[Any, ...]:
+        return (*super().hold(), self.last_error, self.teb)
+
+    def take(self, held: tuple[Any, ...]) -> None:
+        super().take(held)
+        self.last_error, self.teb = held[5:7]
+
+    def fresh(self) -> tuple[Any, ...]:
+        return (*super().fresh(), 0, self.teb)
+
+    def thread_block(self, identity: int, low: int, high: int) -> None:
+        """A thread block for a new thread: its own stack limits, number and empty slots."""
+        engine, word, at = self.engine, self.word, self.at
+        block = self.teb = self.allocate(0x2000)
+        self.words(block + at["stack"], high, low)
+        self.words(block + at["self"], block)
+        self.words(block + at["ids"], 1000, identity)
+        self.words(block + at["peb"], PEB)
+        if word == 4:
+            self.words(block, 0xFFFFFFFF)  # the end of the chain of exception handlers
+        engine.reg_write("GS_OFFSET" if word == 8 else "FS_OFFSET", block)
+
     def save(self) -> tuple[Any, ...]:
-        mine = (self.last_error, deepcopy(self.store), dict(self.modules))
+        mine = (self.last_error, deepcopy(self.store), dict(self.modules), self.teb)
         return (*super().save(), *mine, list(self.vectored), self.unhandled)
 
     def reload(self, held: tuple[Any, ...]) -> None:
-        *shared, self.last_error, store, modules, vectored, self.unhandled = held
+        *shared, self.last_error, store, modules, self.teb, vectored, self.unhandled = held
         self.vectored = list(vectored)
         super().reload(tuple(shared))
         self.store, self.modules = deepcopy(store), dict(modules)
@@ -131,6 +157,8 @@ class Windows(Process):
         at = self.at = LAYOUT[word]
         self.build = str(BUILD)
         self.last_error = 0
+        # The running thread's block.
+        self.teb = TEB
         self.store = Store()
         # Handlers the program added for every exception, in the order they are asked,
         # and the filter it set for one nobody handled.
@@ -524,7 +552,7 @@ def _get_context(os: Process, args: list[Value]) -> Value:
     return hide.SUCCESS
 
 
-quiet({"BlockInput": 1, "NtYieldExecution": 0, "SwitchToThread": 0}, 1)
+quiet({"BlockInput": 1}, 1)
 
 # Clocks advance with the step count, so the time between two readings is that of a fast machine.
 
@@ -678,10 +706,6 @@ def _function(os: Process, args: list[Value]) -> Value:
 # Files, the registry, processes, the network: a handle or "not there", and a line in the record.
 
 
-@library("CreateMutexA", 3)
-@library("CreateMutexW", 3)
-@library("CreateEventA", 4)
-@library("CreateEventW", 4)
 @library("OpenProcess", 3)
 @library("CreateToolhelp32Snapshot", 2)
 @library("InternetOpenA", 5)
@@ -717,8 +741,9 @@ def _process_id(_os: Process, _args: list[Value]) -> Value:
 
 
 @library("GetCurrentThreadId", 0)
-def _thread_id(_os: Process, _args: list[Value]) -> Value:
-    return 1004
+def _thread_id(os: Process, _args: list[Value]) -> Value:
+    running = os.threads.current
+    return os.main_thread if running is None else running.id
 
 
 @library("GetCurrentProcess", 0)
@@ -790,8 +815,7 @@ def _exit_process(os: Process, args: list[Value]) -> Value:
 
 
 quiet({
-    "InitializeCriticalSection": 1, "EnterCriticalSection": 1,
-    "LeaveCriticalSection": 1, "DeleteCriticalSection": 1, "Sleep": 1, "SetErrorMode": 1,
+    "InitializeCriticalSection": 1, "DeleteCriticalSection": 1, "SetErrorMode": 1,
     "WSACleanup": 0, "WSAStartup": 2, "RegCloseKey": 1, "FreeLibrary": 1,
 })  # fmt: skip
 quiet({

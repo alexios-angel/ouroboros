@@ -103,8 +103,8 @@ def _set(os: Windows, values: int, args: list[Value]) -> Value:
 
 
 windows("TlsAlloc", 0)(lambda os, _: _slot(os, TLS_COUNT, TEB + TLS_SLOTS[os.word]))
-windows("TlsGetValue", 1)(lambda os, args: _get(os, TEB + TLS_SLOTS[os.word], args[0]))
-windows("TlsSetValue", 2)(lambda os, args: _set(os, TEB + TLS_SLOTS[os.word], args))
+windows("TlsGetValue", 1)(lambda os, args: _get(os, os.teb + TLS_SLOTS[os.word], args[0]))
+windows("TlsSetValue", 2)(lambda os, args: _set(os, os.teb + TLS_SLOTS[os.word], args))
 windows("FlsAlloc", 1)(lambda os, _: _slot(os, FLS_COUNT, FLS_VALUES))
 windows("FlsGetValue", 1)(lambda os, args: _get(os, FLS_VALUES, args[0]))
 windows("FlsSetValue", 2)(lambda os, args: _set(os, FLS_VALUES, args))
@@ -514,22 +514,8 @@ def _lock_resource(_os: Windows, args: list[Value]) -> Value:
     return args[0]  # the data is already in memory, so its handle is its address
 
 
-# Waiting and signalling. There is one thread, so whatever is waited for has already
-# happened: a wait returns at once saying the first thing waited for is ready.
-# ponytail: no other thread ever runs; a wait that should time out does not. Threads change this.
-quiet(
-    {
-        "WaitForSingleObject": 2, "WaitForSingleObjectEx": 3, "WaitForMultipleObjects": 4,
-        "WaitForMultipleObjectsEx": 5, "CoInitialize": 1, "CoInitializeEx": 2, "CoUninitialize": 0,
-    }
-)  # fmt: skip
-quiet(
-    {
-        "SetEvent": 1, "ResetEvent": 1, "ReleaseMutex": 1, "ReleaseSemaphore": 3,
-        "SetStdHandle": 2, "HeapValidate": 3,
-    },
-    1,
-)  # fmt: skip
+quiet({"CoInitialize": 1, "CoInitializeEx": 2, "CoUninitialize": 0})
+quiet({"SetStdHandle": 2, "HeapValidate": 3}, 1)
 
 NO_MORE_FILES = 18
 both("FindNextFile", 2)(lambda os, _args, _wide: fail(os, NO_MORE_FILES))
@@ -637,73 +623,3 @@ def _split(os: Windows, args: list[Value]) -> Value:
         place += 2 * len(part) + 2
     os.put(args[1], len(parts))
     return at
-
-
-# Threads. A new thread runs at once and to its end, on its creator's stack, and
-# then its creator goes on: one order, the same every run.
-# ponytail: no scheduler. A thread that never returns uses up the step budget, a thread
-# made while another function called by a model is still running is recorded and not run,
-# and `ExitThread` has no model. Per-thread registers and time slices replace this.
-SUSPENDED, STILL_ACTIVE = 4, 259
-
-
-def _starts(os: Windows, start: Value, parameter: Value, flags: Value, tid: Value) -> Value:
-    if start is None or flags is None:
-        return None
-    handle = os.handle()
-    os.threads[handle] = None
-    os.put(tid, handle)
-    runs = not flags & SUSPENDED and not os.pending and os.then is None
-    how = "run now" if runs else "not run"
-    os.engine.emit("thread", f"made at {start:#x} with {os.show(parameter)}: {how}", "T1106")
-    if runs:
-        _run(os, handle, start, parameter, handle, os.popped("CreateThread", 6))
-    else:
-        os.waiting[handle] = (start, parameter)
-    return handle
-
-
-def _run(
-    os: Windows, handle: int, start: int, parameter: Value, answer: Value, popped: int
-) -> None:
-    """Have the caller's thread run `start` to its end and then be answered `answer`."""
-
-    def ended(result: Value) -> int | None:
-        os.threads[handle] = result
-        register = os.analysis.conventions.default.integer_result
-        if register:
-            os.engine.reg_write(register, answer)
-        return os.resume
-
-    os.then = ended
-    os.call_each([start], answer, (parameter,), popped)
-
-
-@windows("CreateThread", 6)
-@windows("_beginthreadex", 6)
-def _create_thread(os: Windows, args: list[Value]) -> Value:
-    return _starts(os, args[2], args[3], args[4], args[5])
-
-
-@windows("_beginthread", 3)
-def _begin_thread(os: Windows, args: list[Value]) -> Value:
-    return _starts(os, args[0], args[2], 0, 0)
-
-
-@windows("ResumeThread", 1)
-def _resume_thread(os: Windows, args: list[Value]) -> Value:
-    """Start a thread that was made suspended; the answer is how often it had been suspended."""
-    held = os.waiting.pop(args[0] or 0, None)
-    if held is None or os.pending or os.then is not None:
-        return 0 if held is None else 1
-    _run(os, args[0] or 0, held[0], held[1], 1, os.popped("ResumeThread", 1))
-    return 1
-
-
-@windows("GetExitCodeThread", 2)
-def _exit_code(os: Windows, args: list[Value]) -> Value:
-    if args[0] not in os.threads:
-        return fail(os, INVALID_HANDLE)
-    code = os.threads[args[0]]
-    os.put(args[1], STILL_ACTIVE if code is None else code & 0xFFFFFFFF)
-    return 1

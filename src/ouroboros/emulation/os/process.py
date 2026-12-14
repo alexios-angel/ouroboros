@@ -20,6 +20,7 @@ import ouroboros.emulation.os.machine as machine
 import ouroboros.emulation.os.printf as printf
 from ouroboros.emulation.engine import READS, USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
+from ouroboros.emulation.os.threads import Threads
 from ouroboros.emulation.vm import Value
 from ouroboros.sleigh.types import RawPcodeOp
 
@@ -118,10 +119,8 @@ class Process:
         # Functions still to call in turn, where to go after the last, and what to answer.
         self.pending: list[int] = []
         self.passes: list[Value] = []
-        # What each thread the program made returned, by its handle; None until it has run.
-        self.threads: dict[int, Value] = {}
-        # Threads made suspended: where each starts and what it is given.
-        self.waiting: dict[int, tuple[int, Value]] = {}
+        self.threads = Threads(self)
+        self.waits = False
         self.resume = 0
         self.answer: Value = 0
         # The build of the system, where service numbers depend on it.
@@ -188,18 +187,49 @@ class Process:
             dict(self.asked),
             list(self.pending),
             list(self.passes),
-            dict(self.threads),
-            dict(self.waiting),
+            self.threads.save(),
             self.resume,
             self.answer,
             self.then,
         )
 
     def reload(self, held: tuple[Any, ...]) -> None:
-        self.handles, self.top, asked, pending, passes, threads, waiting, *rest = held
+        self.handles, self.top, asked, pending, passes, threads, *rest = held
         self.resume, self.answer, self.then = rest
         self.asked, self.pending = dict(asked), list(pending)
-        self.passes, self.threads, self.waiting = list(passes), dict(threads), dict(waiting)
+        self.passes = list(passes)
+        self.threads.reload(threads)
+
+    # What is kept apart for each thread
+
+    # The number the thread the program starts as is known by.
+    main_thread = 1
+
+    def hold(self) -> tuple[Any, ...]:
+        """What of this model belongs to the running thread, to put back at its next turn."""
+        return (list(self.pending), list(self.passes), self.resume, self.answer, self.then)
+
+    def take(self, held: tuple[Any, ...]) -> None:
+        pending, passes, self.resume, self.answer, self.then = held[:5]
+        self.pending, self.passes = list(pending), list(passes)
+
+    def fresh(self) -> tuple[Any, ...]:
+        """What `hold` gives for a thread that has not run yet."""
+        return ([], [], 0, 0, None)
+
+    def thread_block(self, identity: int, low: int, high: int) -> None:
+        """Give the thread being made (its registers are the processor's now) a block of its own."""
+
+    def result(self) -> Value:
+        """What the function that just returned gave back."""
+        register = self.analysis.conventions.default.integer_result
+        return self.engine.reg_read(register) if register else None
+
+    def answer_with(self, value: Value) -> None:
+        """Have the call the running thread is coming back from give `value`."""
+        register = self.analysis.conventions.default.integer_result
+        if register:
+            self.engine.reg_write(register, value)
 
     def choose(self, question: str, usual: Value, other: Value) -> Value:
         """Answer a question about the surroundings, and remember it has another answer.
@@ -372,9 +402,11 @@ class Process:
                 engine.emit(LIBRARY_CALL, f"{name}({', '.join(map(self.show, taken))})")
                 return goes
             shown = ", ".join(map(self.show, taken))
+            # A wait that set its thread aside has no answer yet; it is said when it comes.
+            given, self.waits = "waits" if self.waits else self.show(result), False
             engine.emit(
                 LIBRARY_CALL,
-                f"{name}({shown}) = {self.show(result)}",
+                f"{name}({shown}) = {given}",
                 self.techniques.get(name, ""),
             )
         if prototype.integer_result:

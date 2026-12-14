@@ -4,6 +4,7 @@
 import ouroboros.emulation.os.windows.com
 import ouroboros.emulation.os.windows.kernel32
 import ouroboros.emulation.os.windows.network
+import ouroboros.emulation.os.windows.threading
 import ouroboros.emulation.os.windows.winfs
 import ouroboros.emulation.os.windows.winsock  # noqa: F401
 from ouroboros.emulation.os.windows.model import Windows
