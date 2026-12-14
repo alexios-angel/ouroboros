@@ -1124,3 +1124,91 @@ def test_decoded_text_leaves_out_chance_bytes_and_what_the_model_gave(tmp_path: 
     lines = told(engine, "decoded text")
     assert any("https://example.invalid/gate" in text for text in lines)
     assert not any("Ab3xZ" in text or hide.USER in text for text in lines) and len(lines) < 4
+
+
+def test_the_newer_crypto_interface_ciphers_and_hashes(tmp_path: Path) -> None:
+    import hashlib
+
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    def word(place: int, size: int = 8) -> int:
+        return int.from_bytes(engine.read(place, size), "little")
+
+    def wide(place: int, text: str) -> int:
+        engine.write(at + place, (text + "\0").encode("utf-16-le"))
+        return at + place
+
+    # AES-128 in CBC: the block of FIPS-197 appendix C.1 with a zero IV, there and back.
+    assert ask("BCryptOpenAlgorithmProvider", at, wide(0x40, "AES"), 0, 0) == 0
+    aes = word(at)
+    assert (
+        ask(
+            "BCryptSetProperty",
+            aes,
+            wide(0x80, "ChainingMode"),
+            wide(0xC0, "ChainingModeGCM"),
+            32,
+            0,
+        )
+        == 0xC00000BB
+    )
+    assert ask("BCryptGetProperty", aes, wide(0x80, "ObjectLength"), at + 8, 4, at + 16, 0) == 0
+    engine.write(at + 0x100, bytes(range(16)))
+    assert ask("BCryptGenerateSymmetricKey", aes, at + 8, 0, 0, at + 0x100, 16, 0) == 0
+    key = word(at + 8)
+    plain = bytes.fromhex("00112233445566778899aabbccddeeff")
+    engine.write(at + 0x200, plain)
+    engine.write(at + 0x240, bytes(16))
+    cipher = (key, at + 0x200, 16, 0, at + 0x240, 16, at + 0x280, 16, at + 16, 0)
+    assert ask("BCryptEncrypt", *cipher) == 0
+    assert engine.read(at + 0x280, 16).hex() == "69c4e0d86a7b0430d8cdb78070b4c55a"
+    engine.write(at + 0x240, bytes(16))
+    assert (
+        ask("BCryptDecrypt", key, at + 0x280, 16, 0, at + 0x240, 16, at + 0x2C0, 16, at + 16, 0)
+        == 0
+    )
+    assert engine.read(at + 0x2C0, 16) == plain and told(engine, "key") and told(engine, "cipher")
+    assert ask("BCryptDecrypt", 0x9999, at, 16, 0, 0, 0, at, 16, at + 16, 0) == 0xC0000008
+
+    assert ask("BCryptOpenAlgorithmProvider", at, wide(0x40, "SHA256"), 0, 0) == 0
+    assert ask("BCryptCreateHash", word(at), at + 8, 0, 0, 0, 0, 0) == 0
+    engine.write(at + 0x300, b"abc")
+    assert ask("BCryptHashData", word(at + 8), at + 0x300, 3, 0) == 0
+    assert ask("BCryptFinishHash", word(at + 8), at + 0x340, 32, 0) == 0
+    assert engine.read(at + 0x340, 32) == hashlib.sha256(b"abc").digest()
+    assert ask("BCryptOpenAlgorithmProvider", at, wide(0x40, "ECDH_P256"), 0, 0) == 0xC00000BB
+
+
+def test_security_identifiers_are_built_named_and_asked_about(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    engine.write(at, bytes([0, 0, 0, 0, 0, 5]))
+    assert ask("AllocateAndInitializeSid", at, 2, 32, 544, 0, 0, 0, 0, 0, 0, at + 8) == 1
+    sid = int.from_bytes(engine.read(at + 8, 8), "little")
+    system.put(at + 0x10, 64)
+    system.put(at + 0x18, 64)
+    assert (
+        ask("LookupAccountSidW", 0, sid, at + 0x100, at + 0x10, at + 0x200, at + 0x18, at + 0x20)
+        == 1
+    )
+    assert system.text(at + 0x100, True) == "Administrators"
+    assert system.text(at + 0x200, True) == "BUILTIN"
+    assert (
+        ask("CheckTokenMembership", 0, sid, at + 0x28) == 1 and engine.read(at + 0x28, 1) == b"\0"
+    )
+    system.words(at + 0x40, sid)
+    engine.write(at + 0x300, "Administrators\0".encode("utf-16-le"))
+    assert ask("NetLocalGroupAddMembers", 0, at + 0x300, 0, at + 0x40, 1) == 0
+    assert told(engine, "account asked for") == ["['S-1-5-32-544'] into group 'Administrators'"]

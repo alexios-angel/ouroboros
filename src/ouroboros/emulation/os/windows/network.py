@@ -11,7 +11,10 @@ from __future__ import annotations
 from ouroboros.emulation.os.windows.kernel32 import (
     INSUFFICIENT_BUFFER,
     INVALID_PARAMETER,
+    both,
+    encoded,
     fail,
+    number,
     windows,
 )
 from ouroboros.emulation.os.windows.model import Windows, quiet
@@ -198,10 +201,12 @@ def _group_add(os: Windows, args: list[Value]) -> Value:
     _, group, level, members, count = args
     if not members:
         return None
-    names = [
-        os.text(int.from_bytes(os.engine.read(members + index * os.word, os.word), "little"), True)
-        for index in range(min(count or 0, 16) if level == 3 else 0)
+    # Level 3 names each member as text; level 0 gives each as a security identifier.
+    places = [
+        int.from_bytes(os.engine.read(members + index * os.word, os.word), "little")
+        for index in range(min(count or 0, 16) if level in (0, 3) else 0)
     ]
+    names = [os.text(at, True) if level == 3 else sid_text(os, at) for at in places]
     os.engine.emit(
         "account asked for", f"{names or 'members'} into group {os.text(group, True)!r}", "T1098"
     )
@@ -209,3 +214,68 @@ def _group_add(os: Windows, args: list[Value]) -> Value:
 
 
 quiet({"NetApiBufferFree": 1, "NetUserDel": 2})
+
+
+# Security identifiers: built and named as text, so a record shows which group was meant.
+
+KNOWN = {
+    "S-1-1-0": ("Everyone", ""),
+    "S-1-5-18": ("SYSTEM", "NT AUTHORITY"),
+    "S-1-5-32-544": ("Administrators", "BUILTIN"),
+    "S-1-5-32-545": ("Users", "BUILTIN"),
+    "S-1-5-32-555": ("Remote Desktop Users", "BUILTIN"),
+}
+NONE_MAPPED = 1332
+
+
+def sid_text(os: Windows, at: int) -> str:
+    """A security identifier in memory as `S-1-5-32-544`."""
+    head = os.engine.read(at, 8)
+    parts = [int.from_bytes(head[2:8], "big")]
+    parts += [int.from_bytes(os.engine.read(at + 8 + 4 * i, 4), "little") for i in range(head[1])]
+    return "-".join(["S", str(head[0]), *map(str, parts)])
+
+
+@windows("AllocateAndInitializeSid", 11)
+def _make_sid(os: Windows, args: list[Value]) -> Value:
+    authority, count, *parts, out = args
+    if not authority or count is None or count > 8 or None in parts[:count]:
+        return None
+    at = os.allocate(8 + 4 * count)
+    os.engine.write(at, bytes([1, count]) + os.engine.read(authority, 6))
+    for index, part in enumerate(parts[:count]):
+        os.put(at + 8 + 4 * index, part or 0)
+    os.put(out, at, os.word)
+    return 1
+
+
+@both("LookupAccountSid", 7)
+def _name_of(os: Windows, args: list[Value], wide: bool) -> Value:
+    """The name and domain of a well-known identifier; any other is told to map to none."""
+    _, sid, name_at, name_room, domain_at, domain_room, use = args
+    if not sid or not name_room or not domain_room:
+        return None
+    known = KNOWN.get(sid_text(os, sid))
+    if known is None:
+        return fail(os, NONE_MAPPED)
+    fits = True
+    for text, at, room in ((known[0], name_at, name_room), (known[1], domain_at, domain_room)):
+        fits &= bool(at) and number(os, room, 4) > len(text)
+        os.put(room, len(text) + (0 if fits else 1))
+    if not fits:
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.engine.write(name_at or 0, encoded(known[0], wide))
+    os.engine.write(domain_at or 0, encoded(known[1], wide))
+    os.put(use, 4)  # an alias, as the built-in groups are
+    return 1
+
+
+@windows("CheckTokenMembership", 3)
+def _member(os: Windows, args: list[Value]) -> Value:
+    """Whether the user is in a group: an ordinary, unelevated user is not, by default."""
+    group = sid_text(os, args[1]) if args[1] else "nobody knows"
+    os.put(args[2], os.choose(f"is the user in {KNOWN.get(group, (group,))[0]}", 0, 1) or 0)
+    return 1
+
+
+quiet({"FreeSid": 1})
