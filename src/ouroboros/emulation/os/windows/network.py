@@ -375,6 +375,62 @@ def _sid_as_text(os: Windows, args: list[Value], wide: bool) -> Value:
     return 1
 
 
+# Who may use a thing. Nothing has rules of its own here: a thing's list is empty, a new
+# list is made empty too, and what the program asked to grant is on the record.
+# Checked against Wine's dlls/advapi32/security.c and its tests.
+def _empty_list(os: Windows) -> int:
+    at = os.allocate(8)
+    os.engine.write(at, bytes([2, 0, 8, 0, 0, 0, 0, 0]))  # revision 2, eight bytes, no entries
+    return at
+
+
+@windows("GetSecurityInfo", 8)
+def _security(os: Windows, args: list[Value]) -> Value:
+    _, _, _, owner, group, list_at, audit, descriptor = args
+    if None in args:
+        return None
+    user = os.allocate(32)
+    os.engine.write(user, bytes([1, len(USER_SID) - 1, 0, 0, 0, 0, 0, USER_SID[0]]))
+    os.engine.write(user + 8, b"".join(part.to_bytes(4, "little") for part in USER_SID[1:]))
+    os.put(owner, user, os.word)
+    os.put(group, user, os.word)
+    os.put(list_at, _empty_list(os), os.word)
+    os.put(audit, 0, os.word)
+    os.put(descriptor, os.allocate(40), os.word)
+    return 0
+
+
+@both("SetEntriesInAcl", 4)
+def _entries(os: Windows, args: list[Value], wide: bool) -> Value:
+    count, entries, _, new = args
+    if count is None or None in (entries, new) or count > 64:
+        return None
+    if not new:
+        return INVALID_PARAMETER
+    # An entry: rights, how (grant is 1), inheritance, then who, whose kind and name end it.
+    size, form, name = (32, 20, 28) if os.word == 4 else (48, 28, 40)
+    for index in range(count):
+        at = (entries or 0) + index * size
+        who = number(os, at + name, os.word)
+        if number(os, at + form, 4) == 0:  # named by identifier
+            text = sid_text(os, who)
+            shown = KNOWN.get(text, (text,))[0]
+        else:
+            shown = os.text(who, wide) or "nobody knows"
+        mode = {1: "grant", 2: "set", 3: "deny", 4: "revoke"}.get(number(os, at + 4, 4), "change")
+        os.engine.emit(
+            "access rule asked for", f"{mode} {number(os, at, 4):#x} to {shown}", "T1222"
+        )
+    os.put(new, _empty_list(os), os.word)
+    return 0
+
+
+@windows("SetSecurityInfo", 7)
+def _set_security(os: Windows, args: list[Value]) -> Value:
+    os.engine.emit("access rules set", f"on handle {args[0] or 0:#x}; recorded, nothing changed")
+    return 0
+
+
 @windows("OpenProcessToken", 3)
 def _open_token(os: Windows, args: list[Value]) -> Value:
     if not args[0] or not args[2]:

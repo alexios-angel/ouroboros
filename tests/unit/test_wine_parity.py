@@ -970,3 +970,19 @@ def test_a_named_mutex_is_opened_only_once_it_is_made(system: Process) -> None:
     assert call(system, "OpenMutexA", 0x1F0001, 0, name) == (made, UNSET)
     assert call(system, "OpenMutexA", 0x1F0001, 0, 0) == (0, INVALID_PARAMETER)
     assert call(system, "OpenEventA", 0x1F0003, 0, name) == (0, 6)
+
+
+def test_access_rules_are_given_and_taken_without_error(system: Process) -> None:
+    """advapi32/tests/security.c (test_GetSecurityInfo, test_SetEntriesInAclA); msvcrt time."""
+    made = call(system, "CreateMutexA", 0, 0, 0)[0]
+    assert isinstance(made, int)
+    out = filled(system, 16)
+    assert call(system, "GetSecurityInfo", made, 6, 4, 0, 0, out, 0, out + 8)[0] == 0
+    acl = int.from_bytes(system.engine.read(out, 8), "little")
+    assert acl and int.from_bytes(system.engine.read(out + 8, 8), "little")
+    assert call(system, "SetEntriesInAclA", 0, 0, acl, out)[0] == 0
+    assert int.from_bytes(system.engine.read(out, 8), "little")
+    assert call(system, "SetEntriesInAclA", 0, 0, acl, 0)[0] == INVALID_PARAMETER
+    assert call(system, "SetSecurityInfo", made, 6, 4, 0, 0, acl, 0)[0] == 0
+    now = call(system, "time", out)[0]
+    assert now == int.from_bytes(system.engine.read(out, 8), "little") > 1_700_000_000

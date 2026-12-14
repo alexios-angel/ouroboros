@@ -27,6 +27,7 @@ from ouroboros.emulation.os.process import (
     RETURNED,
     STACK_TOP,
     Process,
+    Service,
     library,
     table,
 )
@@ -647,6 +648,23 @@ quiet({"BlockInput": 1}, 1)
 @library("timeGetTime", 0)
 def _ticks(os: Process, _args: list[Value]) -> Value:
     return 600_000 + os.threads.clock() // 1000
+
+
+def _seconds(size: int | None) -> Service:
+    """C's `time`: seconds since 1970 on the same clock as the system time, stored too if asked."""
+
+    def model(os: Process, args: list[Value]) -> Value:
+        assert isinstance(os, Windows)
+        now = (133_480_000_000_000_000 - 116_444_736_000_000_000) // 10_000_000
+        now += os.threads.clock() // 1_000_000
+        os.put(args[0], now, size or os.word)
+        return now
+
+    return model
+
+
+for _name, _size in (("time", None), ("_time32", 4), ("_time64", 8)):
+    library(_name, 1)(_seconds(_size))
 
 
 @library("QueryPerformanceCounter", 1)
