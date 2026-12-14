@@ -13,13 +13,16 @@ unknown and recorded as such.
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import ouroboros.emulation.os.machine as machine
 import ouroboros.emulation.os.printf as printf
+from ouroboros.abi.syscalls import ARITY
 from ouroboros.emulation.engine import READS, USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
+from ouroboros.emulation.os.descriptors import ENOTTY, Descriptors, Terminal, number_of
 from ouroboros.emulation.os.threads import Threads
 from ouroboros.emulation.vm import Value
 from ouroboros.sleigh.types import RawPcodeOp
@@ -62,6 +65,14 @@ class Choice:
 
 # A library function's model: how many arguments it takes, and its answer.
 LIBRARY: dict[str, tuple[int, Service]] = {}
+# Names Windows' socket library shares with POSIX: there the system's own call answers.
+SOCKETS = frozenset({
+    "socket", "connect", "bind", "listen", "accept", "send", "sendto", "recv", "recvfrom",
+    "shutdown", "setsockopt", "getsockname", "select", "ioctl",
+})  # fmt: skip
+# The C library's names for calls the kernel names otherwise.
+LIBC = {"pread": "pread64", "pwrite": "pwrite64", "eventfd": "eventfd2", "open64": "open",
+        "lseek64": "lseek", "__fstat": "fstat", "_exit": "exit_group"}  # fmt: skip
 
 
 def library(name: str, count: int) -> Callable[[Service], Service]:
@@ -101,6 +112,8 @@ class Process:
     system = ""
     services: dict[str, Service] = {}  # noqa: RUF012
 
+    # Whether the C library's functions are the system's calls under their own names.
+    posix = False
     # The ATT&CK technique a call of a library function is evidence of, by its name.
     techniques: ClassVar[dict[str, str]] = {}
 
@@ -109,6 +122,7 @@ class Process:
         self.analysis: Analysis = engine.analysis
         self.abi = self.analysis.abi
         self.word = self.analysis.pointer_size
+        self.files = Descriptors()
         self.handles = 3
         self.top = HEAP
         self.entry = 0
@@ -131,6 +145,8 @@ class Process:
             "big" if self.analysis.language.bigendian else "little"
         )
         self.x86 = str(self.analysis.program.meta("language")).startswith("x86")
+        # Functions whose variable arguments all go on the stack, with how many are fixed.
+        self.stacked: dict[str, int] = {}
         # Where a library model asked for control to go, in place of returning.
         self.goes: int | None = None
         # What to do with the answer of a function of the program that a model called.
@@ -184,7 +200,7 @@ class Process:
 
     def save(self) -> tuple[Any, ...]:
         return (
-            self.handles,
+            (deepcopy(self.files), self.handles),
             self.top,
             dict(self.asked),
             list(self.pending),
@@ -196,7 +212,8 @@ class Process:
         )
 
     def reload(self, held: tuple[Any, ...]) -> None:
-        self.handles, self.top, asked, pending, passes, threads, *rest = held
+        files, self.top, asked, pending, passes, threads, *rest = held
+        self.files, self.handles = deepcopy(files[0]), files[1]
         self.resume, self.answer, self.then = rest
         self.asked, self.pending = dict(asked), list(pending)
         self.passes = list(passes)
@@ -395,15 +412,20 @@ class Process:
 
     def _imported(self, engine: Engine) -> int | None:
         """A call of a library function: answered by its model, or recorded and left unknown."""
+        # macOS marks a variant of a function after a dollar sign (`fstat$INODE64`).
         name = self.import_names.get(engine.at, "?")
+        name = name.partition("$")[0] if self.posix else name
         prototype = self.analysis.conventions.default
-        model = LIBRARY.get(name)
+        mine = None if name in LIBRARY and name not in SOCKETS else self._libc(name)
+        model = mine or LIBRARY.get(name)
         if model is None:
             engine.emit(LIBRARY_CALL, f"{name}(...) = nobody knows (no model)")
             result: Value = None
         else:
             count, answer = model
-            taken = [self.argument(index) for index in range(count)]
+            fixed = self.stacked.get(name, count)
+            taken = [self.argument(index) for index in range(min(count, fixed))]
+            taken += [self._stacked(index) for index in range(count - len(taken))]
             result = answer(self, taken)
             if self.goes is not None:
                 goes, self.goes = self.goes, None
@@ -425,6 +447,35 @@ class Process:
             sp_name = self.analysis.conventions.stack_pointer
             engine.reg_write(sp_name, (engine.reg_read(sp_name) or 0) + popped)
         return back
+
+    def _libc(self, name: str) -> tuple[int, Service] | None:
+        """The system call the C library's function `name` is, answered the library's way.
+
+        The kernel answers an error as a small negative number; the library hands the
+        program -1 and leaves the number where `errno` is.
+        """
+        real = LIBC.get(name, name)
+        model, count = self.services.get(real), ARITY.get(real)
+        if not self.posix or model is None or count is None:
+            return None
+        most = (1 << 8 * self.word) - 1
+
+        def answer(os: Process, taken: list[Value]) -> Value:
+            os.serving = real
+            result = model(os, taken)
+            if result is None or result <= most - 4096:
+                return result
+            os.engine.write(os.errno_at(), (most + 1 - result).to_bytes(4, "little"))
+            return most
+
+        return count, answer
+
+    def errno_at(self) -> int:
+        """Where the C library keeps the number of the last error."""
+        # ponytail: one place for every thread; a place per thread when a program with
+        # threads is seen to read another's error.
+        self.files.errno_at = self.files.errno_at or self.allocate(16)
+        return self.files.errno_at
 
     def popped(self, name: str, count: int | None) -> int:
         """The bytes of arguments the function called `name` takes off the stack itself."""
@@ -485,6 +536,13 @@ class Process:
         self.enter(self.pending.pop(0), self.passes, CONTINUE)
         goes, self.goes = self.goes, None
         return goes
+
+    def _stacked(self, index: int) -> Value:
+        """A variable argument where the system passes them all on the stack."""
+        sp = self.engine.reg_read(self.analysis.conventions.stack_pointer)
+        if sp is None:
+            return None
+        return int.from_bytes(self.engine.read(sp + index * self.word, self.word), self.order)
 
     def argument(self, index: int) -> Value:
         """The argument at `index` of the call a gate was entered by."""
@@ -846,3 +904,19 @@ def _memset(os: Process, args: list[Value]) -> Value:
         return None
     os.engine.write(target, bytes([value & 0xFF]) * size)
     return target
+
+
+@library("__errno_location", 0)
+@library("__error", 0)
+def _errno(os: Process, _args: list[Value]) -> Value:
+    return os.errno_at()
+
+
+@library("isatty", 1)
+def _isatty(os: Process, args: list[Value]) -> Value:
+    if args[0] is None:
+        return None
+    if isinstance(os.files.open.get(number_of(os, args[0])), Terminal):
+        return 1
+    os.engine.write(os.errno_at(), ENOTTY.to_bytes(4, "little"))
+    return 0

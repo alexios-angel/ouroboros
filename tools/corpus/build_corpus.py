@@ -289,6 +289,10 @@ def build_emu() -> None:
     posix = watched.with_name("pthreads.O1")
     run(*compiler, "-O1", "-o", str(posix), str(SRC / "emu" / "pthreads.c"), "-lpthread")
     print(f"  {raw.relative_to(ROOT)}\n  {posix.relative_to(ROOT)}")
+    # Files, pipes, sockets, counters, timers and polls, all through descriptors.
+    fds = watched.with_name("fds.O1")
+    run(*compiler, "-O1", "-o", str(fds), str(SRC / "emu" / "fds.c"), "-lpthread")
+    print(f"  {fds.relative_to(ROOT)}")
     # A macOS program that asks the kernel directly, for both processors.
     for target in ("macho-x86_64", "macho-arm64"):
         mac, _ = TARGETS[target]
@@ -299,6 +303,9 @@ def build_emu() -> None:
         print(f"  {binary.relative_to(ROOT)}")
         binary = out / "pthreads.O1"
         run(*mac, "-O1", "-o", str(binary), str(SRC / "emu" / "pthreads.c"))
+        print(f"  {binary.relative_to(ROOT)}")
+        binary = out / "fds.O1"
+        run(*mac, "-O1", "-o", str(binary), str(SRC / "emu" / "fds.c"))
         print(f"  {binary.relative_to(ROOT)}")
     # Windows programs: one that raises exceptions and catches them (64-bit), and a
     # 32-bit one, whose thread block and calling convention differ.

@@ -43,11 +43,16 @@ TRAPS: dict[int, tuple[str, int, Callable[[Process, list[Value]], Value] | None]
 
 class MacOS(Process):
     system = "macos"
+    posix = True
     # The BSD calls keep their POSIX names, so the models written for Linux answer them.
     services = SERVICES
 
     def start(self, arguments: tuple[str, ...]) -> None:
         engine = self.engine
+        if not self.x86:
+            # Apple's ARM64 convention: variable arguments never travel in registers.
+            # ponytail: the descriptor calls only; the printf family joins when a sample needs it.
+            self.stacked = {"open": 2, "openat": 3, "fcntl": 2, "ioctl": 2}
         places = self.strings(STACK_TOP - 0x1000, arguments)
         vector = STACK_TOP - 0x1800
         self.words(vector, *places, 0, 0)

@@ -18,6 +18,7 @@ through this module and says what a wait answers.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -39,6 +40,13 @@ NEVER = -1
 # ponytail: Windows raises a starved thread's priority after about four seconds; this is
 # a count of turns, which keeps a run the same on every machine.
 STARVED = 10
+# What a wait is answered with: a value, or how to work it out when the wait ends (a read
+# that waited for bytes does its reading then).
+Answer = Value | Callable[[], Value]
+
+
+def _now(answer: Answer | None) -> Value:
+    return answer if answer is None or isinstance(answer, int) else answer()
 
 
 @dataclass(slots=True)
@@ -76,10 +84,10 @@ class Thread:
     waits: tuple[int, ...] = ()
     every: bool = False
     deadline: int | None = None
-    answer: Value | None = field(default=None)
+    answer: Answer | None = field(default=None)
     answered: bool = False
     # What a wait that was let through answers, when that is not which thing let it through.
-    gives: Value | None = None
+    gives: Answer | None = None
     # A wait nobody needs told about in the record (a sleep, a lock).
     quiet: bool = False
     # Where to leave the result of the thread waited for, and that thread's number.
@@ -257,7 +265,7 @@ class Threads:
         ready = [self._ready(handle, thread) for handle in thread.waits]
         return ready if (all(ready) if thread.every else any(ready)) else None
 
-    def _passes(self, thread: Thread) -> Value | None:
+    def _passes(self, thread: Thread) -> Answer | None:
         """The answer of `thread`'s wait if it can end now: which thing let it through."""
         ready = self._through(thread)
         if ready is None:
@@ -273,8 +281,8 @@ class Threads:
         handles: list[int],
         every: bool,
         milliseconds: Value,
-        timed_out: int,
-        gives: Value | None = None,
+        timed_out: Answer,
+        gives: Answer | None = None,
         quiet: bool = False,
     ) -> Value:
         """Wait for `handles`: the answer now, or the running thread is set aside for it.
@@ -290,21 +298,21 @@ class Threads:
         if answer is not None or not milliseconds or self.current is None:
             thread.waits, thread.gives = (), None
             if answer is not None:
-                return answer
+                return _now(answer)
             if milliseconds == FOREVER:
                 # With one thread nothing can ever change what it waits for; a wait with
                 # no end is let through, as `switch` does when every thread waits.
-                return 0 if gives is None else gives
+                return 0 if gives is None else _now(gives)
             # Nothing else can run, so the time asked for is taken as gone by.
             self.skipped += (milliseconds or 0) * STEPS_PER_MS
-            return timed_out
+            return _now(timed_out)
         thread.deadline = (
             None if milliseconds == FOREVER else self.clock() + milliseconds * STEPS_PER_MS
         )
         thread.answer, thread.answered, thread.quiet = timed_out, False, quiet
         self.os.waits = not quiet
         self.os.engine.give_way()
-        return timed_out
+        return None if callable(timed_out) else timed_out
 
     def sleep(self, milliseconds: Value) -> None:
         """The running thread does nothing for so long; with no time, it only gives way."""
@@ -332,8 +340,8 @@ class Threads:
         key: int,
         lock: int = 0,
         milliseconds: Value = FOREVER,
-        timed_out: int = 0,
-        gives: Value = 0,
+        timed_out: Answer = 0,
+        gives: Answer = 0,
     ) -> Value:
         """Wait until another thread wakes those waiting at `key`.
 
@@ -445,6 +453,7 @@ class Threads:
         os.take(chosen.held)
         if chosen.answered:
             chosen.answered = False
+            chosen.answer = _now(chosen.answer)
             os.answer_with(chosen.answer)
             if not chosen.quiet:
                 gave = os.show(chosen.answer)

@@ -26,6 +26,11 @@ def sysv() -> dict[str, Any]:
 # How many arguments each service takes. A name is only given to a call whose count is
 # here, so that no call is printed without its arguments.
 ARITY: dict[str, int] = {
+    "eventfd": 1, "eventfd2": 2, "epoll_create": 1, "epoll_create1": 1, "epoll_ctl": 4,
+    "epoll_wait": 4, "epoll_pwait": 6, "ppoll": 5, "pselect6": 6, "socketpair": 4,
+    "timerfd_create": 2, "timerfd_settime": 4, "readv": 3, "pread64": 4, "pwrite64": 4,
+    "sendfile": 4, "signalfd4": 4, "inotify_init1": 1, "ftruncate": 2, "lstat": 2, "creat": 2,
+    "send": 4, "recv": 4, "kqueue": 0,
     "read": 3, "write": 3, "open": 3, "close": 1, "stat": 2, "fstat": 2, "lseek": 3,
     "mmap": 6, "mprotect": 3, "munmap": 2, "brk": 1, "rt_sigaction": 4, "rt_sigprocmask": 4,
     "ioctl": 3, "access": 2, "pipe": 1, "pipe2": 2, "dup": 1, "dup2": 2, "dup3": 3,

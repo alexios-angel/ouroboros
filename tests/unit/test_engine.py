@@ -748,3 +748,28 @@ def test_posix_threads_and_a_raw_clone_run_on_the_scheduler(
     if "cloneraw" in binary:
         calls = told(engine, "system call")
         assert "futex(0x407004, 0, 0, 0, 0, 0) = waits" in calls and "exit(0) = 0" in calls
+
+
+@pytest.mark.parametrize("folder", ["emu-elf-x86_64", "emu-macho-x86_64", "emu-macho-arm64"])
+def test_everything_is_a_descriptor_and_a_kept_machine_keeps_its_table(
+    tmp_path: Path, folder: str
+) -> None:
+    engine, _system, entry = machine(tmp_path, f"{folder}/fds.O1")
+    engine.every = 200_000
+    assert engine.start(entry, steps=900_000) == "main returned 0"
+    calls = told(engine, "library call")
+    # A file, a pipe and a socket pair answer the same read and write.
+    assert 'read(3, "world", 5) = 5' in calls
+    assert any(line.startswith('recv(4, "ping"') for line in calls)
+    # A read with nothing to take sets its thread aside until another writes.
+    assert any(line.startswith("read(") and line.endswith("= waits") for line in calls)
+    if "elf" in folder:
+        assert any(line.startswith("epoll_wait(") and line.endswith("= waits") for line in calls)
+        assert any("/proc/self/status" in line for line in told(engine, "environment check"))
+    # From a kept machine, open files and half-read pipes included, the rest repeats.
+    _taken, pc, kept = engine.checkpoints[-1]
+    seen = kept[5]
+    first = [(e.step, e.kind, e.detail) for e in engine.events[seen:]]
+    engine.restore(kept)
+    assert engine.start(pc, steps=900_000) == "main returned 0"
+    assert [(e.step, e.kind, e.detail) for e in engine.events[seen:]] == first

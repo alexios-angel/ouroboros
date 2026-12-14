@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ouroboros.emulation.memory import READ, WRITE
+from ouroboros.emulation.os.descriptors import CALLS, File, number_of
 from ouroboros.emulation.os.machine import LOCAL
 from ouroboros.emulation.os.process import RETURNED, STACK_TOP, THREAD, Process, library, table
 from ouroboros.emulation.os.threads import FOREVER, spot
@@ -25,6 +26,7 @@ SOCKET_CALLS = {
 
 class Linux(Process):
     system = "linux"
+    posix = True
     services = SERVICES
     techniques: ClassVar[dict[str, str]] = {"connect": "T1095"}
 
@@ -55,9 +57,9 @@ def _zero(_os: Process, _args: list[Value]) -> Value:
 
 
 for _name in (
-    "close", "bind", "listen", "ioctl", "prctl", "kill", "rt_sigaction", "shutdown",
+    "bind", "listen", "prctl", "kill", "rt_sigaction", "shutdown",
     "rt_sigprocmask", "sigaction", "sigprocmask", "signal", "setsid", "chdir",
-    "munmap", "mprotect", "fcntl", "fcntl64", "setsockopt", "unlink", "access",
+    "munmap", "mprotect", "setsockopt", "unlink", "access",
     "arch_prctl", "set_thread_area", "umask", "setpgid",
 ):  # fmt: skip
     SERVICES[_name] = _zero
@@ -92,22 +94,6 @@ def _socketcall(os: Process, args: list[Value]) -> Value:
         int.from_bytes(os.engine.read(at + 4 * index, 4), "little") for index in range(count)
     ]
     return os.serve(name, taken)
-
-
-@service("write", "sendto", "send")
-def _write(_os: Process, args: list[Value]) -> Value:
-    return args[2]
-
-
-@service("read", "recvfrom", "recv")
-def _read(_os: Process, _args: list[Value]) -> Value:
-    return 0  # the end of the input: nothing is there to read
-
-
-@service("open", "openat", "socket", "dup", "accept4")
-def _handle(os: Process, _args: list[Value]) -> Value:
-    os.handles += 1
-    return os.handles - 1
 
 
 @service("gettid", "set_tid_address")
@@ -202,7 +188,14 @@ def _brk(os: Process, args: list[Value]) -> Value:
 
 @service("mmap", "mmap2")
 def _mmap(os: Process, args: list[Value]) -> Value:
-    return os.allocate(args[1])
+    """Fresh memory, holding a file's bytes when a descriptor of one is given."""
+    at = os.allocate(args[1])
+    thing = None if args[4] is None else os.files.open.get(number_of(os, args[4]))
+    if isinstance(thing, File) and args[1]:
+        # ponytail: a copy from the file's start; what the program then stores is not
+        # written back to the file, and a place further in is not read.
+        os.engine.write(at, bytes(thing.data[: args[1]]))
+    return at
 
 
 @service("exit", "exit_group")
@@ -230,3 +223,7 @@ def _start_main(os: Process, args: list[Value]) -> Value:
 def _ptrace(os: Process, _args: list[Value]) -> Value:
     # A program that asks to be traced is refused when something traces it already.
     return os.choose("is a tracer attached (ptrace)", 0, (1 << (8 * os.word)) - 1)
+
+
+# Whatever a program opens is a descriptor, and these calls serve every kind.
+SERVICES.update(CALLS)
