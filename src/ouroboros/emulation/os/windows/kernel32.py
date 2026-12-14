@@ -27,6 +27,7 @@ from ouroboros.emulation.vm import Value
 Model = Callable[[Windows, list[Value]], Value]
 
 INVALID_HANDLE, INVALID_PARAMETER, INSUFFICIENT_BUFFER = 6, 87, 122
+INVALID_FLAGS = 1004
 MOD_NOT_FOUND, ENVVAR_NOT_FOUND, NO_MORE_ITEMS = 126, 203, 259
 # The thread block's own thread-local slots, by word size, and how many there are.
 TLS_SLOTS, SLOTS = {8: 0x1480, 4: 0xE10}, 64
@@ -158,10 +159,18 @@ def _heap_realloc(os: Windows, args: list[Value]) -> Value:
 
 
 def _convert(os: Windows, args: list[Value], wide_in: bool) -> Value:
-    page, _, source, length, target, room = args[:6]
+    """Checked against Wine's `dlls/kernelbase/locale.c` and its code-page tests."""
+    page, flags, source, length, target, room = args[:6]
     codec = CODE_PAGES.get(-1 if page is None else page)
-    if not source or not length or codec is None:
+    if flags is None or length is None or room is None:
+        return None
+    target = target or 0
+    room &= 0xFFFFFFFF
+    if not source or not length or codec is None or room & 0x8000_0000 or (room and not target):
         return fail(os, INVALID_PARAMETER)
+    # The flags each direction knows; any other bit is refused.
+    if flags & 0xFFFFFFFF & ~(0x6F0 if wide_in else 0xF):
+        return fail(os, INVALID_FLAGS)
     if length & 0x8000_0000:  # minus one: up to the terminator, which is converted too
         text = os.text(source, wide_in)
         if text is None:
@@ -174,7 +183,9 @@ def _convert(os: Windows, args: list[Value], wide_in: bool) -> Value:
     count = len(out) // (1 if wide_in else 2)
     if not room:
         return count
-    if room < count or not target:
+    if room < count:
+        # What fits is written all the same.
+        os.engine.write(target, out[: room * (1 if wide_in else 2)])
         return fail(os, INSUFFICIENT_BUFFER)
     os.engine.write(target, out)
     return count

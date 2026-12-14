@@ -747,7 +747,6 @@ def _strcmp(os: Process, args: list[Value]) -> Value:
 @library("_stricmp", 2)
 @library("_strcmpi", 2)
 @library("stricmp", 2)
-@library("lstrcmpiA", 2)
 def _stricmp(os: Process, args: list[Value]) -> Value:
     if None in args:
         return None
@@ -783,10 +782,16 @@ def _units(data: bytes, unit: int) -> list[int]:
     return [int.from_bytes(data[i : i + unit], "little") for i in range(0, len(data), unit)]
 
 
-def _compares(unit: int, fold: bool, counted: bool) -> Service:
-    """A model of one of C's string comparisons: narrow or wide, any case or not, counted or not."""
+def _compares(unit: int, fold: bool, counted: bool, missing: bool = False) -> Service:
+    """A model of one of C's string comparisons: narrow or wide, any case or not, counted or not.
+
+    `missing` is for Windows' `lstrcmp` family, which takes a null string as the least
+    there is and does not fault (Wine's dlls/kernelbase/locale.c and its locale tests).
+    """
 
     def model(os: Process, args: list[Value]) -> Value:
+        if missing and 0 in args[:2]:
+            return ((args[0] != 0) - (args[1] != 0)) & 0xFFFFFFFF
         left, right = (_text(os, at, unit) for at in args[:2])
         if left is None or right is None or (counted and args[2] is None):
             return None
@@ -803,14 +808,17 @@ def _compares(unit: int, fold: bool, counted: bool) -> Service:
 # whether two strings are equal and on the order of plain ASCII text.
 for _names, _unit, _fold, _counted in (
     (("lstrcmpA",), 1, False, False),
+    (("lstrcmpiA",), 1, True, False),
+    (("lstrcmpiW",), 2, True, False),
     (("_strnicmp", "strncasecmp", "_strncmpi"), 1, True, True),
     (("wcscmp", "lstrcmpW"), 2, False, False),
-    (("_wcsicmp", "wcsicmp", "lstrcmpiW"), 2, True, False),
+    (("_wcsicmp", "wcsicmp"), 2, True, False),
     (("wcsncmp",), 2, False, True),
     (("_wcsnicmp",), 2, True, True),
 ):
     for _name in _names:
-        library(_name, 3 if _counted else 2)(_compares(_unit, _fold, _counted))
+        _model = _compares(_unit, _fold, _counted, _name.startswith("lstrcmp"))
+        library(_name, 3 if _counted else 2)(_model)
 
 
 def _parses(unit: int, based: bool, bits: int = 32) -> Service:
