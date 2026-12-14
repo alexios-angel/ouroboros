@@ -18,6 +18,7 @@ refused as the real provider refuses an algorithm it lacks, never guessed.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import struct
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -127,9 +128,14 @@ class Hash:
     # ponytail: what was hashed is kept whole, so a kept machine can be gone back to;
     # a running digest if a sample hashes more than memory likes.
     data: bytearray = field(default_factory=bytearray)
+    # A keyed hash (HMAC) holds its secret; a plain one holds none.
+    secret: bytes | None = None
 
     def value(self) -> bytes:
-        return hashlib.new(HASHES[self.algorithm], bytes(self.data)).digest()
+        name = HASHES[self.algorithm]
+        if self.secret is not None:
+            return hmac.new(self.secret, bytes(self.data), name).digest()
+        return hashlib.new(name, bytes(self.data)).digest()
 
 
 @dataclass

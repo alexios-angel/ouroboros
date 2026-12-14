@@ -8,6 +8,7 @@ what Windows does, so a case is added whenever a model is written or changed.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -855,3 +856,29 @@ def test_the_one_network_card_is_listed(system: Process) -> None:
     assert int.from_bytes(system.engine.read(to + word + 396, 4), "little") == 6
     assert int.from_bytes(system.engine.read(to + word + 412, 4), "little") == 6
     assert held(system, to + (440 if word == 8 else 428) + word) == "192.0.2.77"
+
+
+def test_a_keyed_hash_is_an_hmac_and_a_plain_provider_ignores_the_secret(system: Process) -> None:
+    """bcrypt/tests/bcrypt.c (test_sha1 with the HMAC flag), on RFC 2202's second vector."""
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine = system.engine
+    at = filled(system, 0x400)
+    engine.write(at + 0x100, "SHA1".encode("utf-16-le") + b"\0\0")
+    engine.write(at + 0x200, b"Jefe")
+    engine.write(at + 0x240, b"what do ya want for nothing?")
+
+    def ask(name: str, *arguments: int) -> object:
+        return LIBRARY[name][1](system, list(arguments))
+
+    def digest(flags: int) -> bytes:
+        assert ask("BCryptOpenAlgorithmProvider", at, at + 0x100, 0, flags) == 0
+        provider = int.from_bytes(engine.read(at, 8), "little")
+        assert ask("BCryptCreateHash", provider, at + 8, 0, 0, at + 0x200, 4, 0) == 0
+        made = int.from_bytes(engine.read(at + 8, 8), "little")
+        assert ask("BCryptHashData", made, at + 0x240, 28, 0) == 0
+        assert ask("BCryptFinishHash", made, at + 0x300, 20, 0) == 0
+        return engine.read(at + 0x300, 20)
+
+    assert digest(8).hex() == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+    assert digest(0) == hashlib.sha1(b"what do ya want for nothing?").digest()

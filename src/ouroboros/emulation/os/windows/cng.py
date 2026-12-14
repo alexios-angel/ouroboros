@@ -50,6 +50,8 @@ class Provider:
 
     name: str
     mode: int = CBC
+    # Opened with the HMAC flag: its hashes are keyed with the secret they are made with.
+    keyed: bool = False
 
 
 def cng(name: str, count: int) -> Callable[[Callable[..., Value]], Callable[..., Value]]:
@@ -71,14 +73,14 @@ def cng(name: str, count: int) -> Callable[[Callable[..., Value]], Callable[...,
 
 
 @cng("BCryptOpenAlgorithmProvider", 4)
-def _open(os: Windows, at: Value, name_at: int, _implementation: Value, _flags: Value) -> Value:
+def _open(os: Windows, at: Value, name_at: int, _implementation: Value, flags: Value) -> Value:
     name = os.text(name_at, wide=True)
     if name is None:
         return None
     if name not in DIGESTS and name not in ("AES", "RC4", "RNG"):
         return NOT_SUPPORTED
     handle = os.handle()
-    os.store.crypto[handle] = Provider(name)
+    os.store.crypto[handle] = Provider(name, keyed=bool((flags or 0) & 8))
     os.put(at, handle, os.word)
     return 0
 
@@ -226,13 +228,16 @@ def _create(
     _o: Value,
     _n: Value,
     secret: Value,
-    _c: Value,
+    count: Value,
     _f: Value,
 ):
+    """A hash, keyed when its provider was opened for HMAC; a plain provider takes no
+    notice of a secret (Wine's `dlls/bcrypt/bcrypt_main.c`)."""
     made = os.store.crypto[provider or 0]
-    if not isinstance(made, Provider) or made.name not in DIGESTS or secret:
+    if not isinstance(made, Provider) or made.name not in DIGESTS:
         return NOT_SUPPORTED
-    make(os, at, Hash(DIGESTS[made.name]))
+    key = os.engine.read(secret, count or 0) if made.keyed and secret else None
+    make(os, at, Hash(DIGESTS[made.name], secret=b"" if made.keyed and key is None else key))
     return 0
 
 
