@@ -882,6 +882,10 @@ def _function(os: Process, args: list[Value]) -> Value:
     if name is None:
         return None  # asked for by number, which only the real library can answer
     os.engine.emit("resolved", f"the address of {name}, asked for by name", "T1106")
+    # Which library it was asked of says who takes the arguments off the stack.
+    held = next((key for key, base in os.modules.items() if base == args[0]), None)
+    if held is not None:
+        os.import_libraries.setdefault(name, held if "." in held else f"{held}.dll")
     return os.gate_for(name)
 
 

@@ -19,6 +19,7 @@ from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+import ouroboros.emulation.os.printf as printf
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.windows.kernel32 import both, encoded, fail, number, windows
 from ouroboros.emulation.os.windows.model import Windows
@@ -949,6 +950,36 @@ def _stream_line(os: Windows, args: list[Value]) -> Value:
         return 0
     os.engine.write(buffer, line + b"\0")
     return buffer
+
+
+@windows("fprintf", 2)
+def _stream_prints(os: Windows, args: list[Value]) -> Value:
+    """Text formatted into a stream; one that is not a file here (the console) takes it too."""
+    template = os.text(args[1], False)
+    if args[0] is None or template is None:
+        return None
+    places = iter(range(2, 256))
+    text = printf.render(
+        template,
+        lambda: os.argument(next(places)),
+        lambda at, unit: (
+            None
+            if (found := os.text(at, unit == 2)) is None
+            else found.encode("utf-16-le" if unit == 2 else "cp1252", "replace")
+        ),
+        word=os.word,
+        windows=True,
+        wide=False,
+    )
+    if text is None:
+        return None
+    data = text.encode("cp1252", "replace")
+    if args[0] in os.store.opened:
+        at = os.allocate(len(data) + 1)
+        os.engine.write(at, data)
+        _write_file(os, [args[0], at, len(data), 0, 0])
+        os.release(at)
+    return len(data)
 
 
 @windows("fputs", 2)

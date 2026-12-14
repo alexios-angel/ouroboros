@@ -986,3 +986,18 @@ def test_access_rules_are_given_and_taken_without_error(system: Process) -> None
     assert call(system, "SetSecurityInfo", made, 6, 4, 0, 0, acl, 0)[0] == 0
     now = call(system, "time", out)[0]
     assert now == int.from_bytes(system.engine.read(out, 8), "little") > 1_700_000_000
+
+
+def test_text_is_formatted_into_a_stream_and_a_c_function_is_known_by_its_library(
+    system: Process,
+) -> None:
+    """msvcrt/tests/file.c (test_fprintf): the count written is the answer."""
+    name = text(system, "C:\\Users\\m.keller\\printed.txt", False)
+    stream = call(system, "fopen", name, text(system, "wb", False))[0]
+    assert isinstance(stream, int)
+    assert call(system, "fprintf", stream, text(system, "simple test\n", False))[0] == 12
+    assert call(system, "ftell", stream)[0] == 12
+    base = call(system, "LoadLibraryA", text(system, "msvcrt.dll", False))[0]
+    assert isinstance(base, int)
+    call(system, "GetProcAddress", base, text(system, "fprintf", False))
+    assert system.import_libraries["fprintf"] == "msvcrt.dll"
