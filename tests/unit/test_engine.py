@@ -1342,3 +1342,17 @@ def test_a_library_image_has_the_c_names_and_winsocks_own_numbers(tmp_path: Path
     _, c = table(system.module("ntdll"))
     assert "_snwprintf" in c and "memcpy" in c and "NtClose" in c
     assert system.popped("_snwprintf", None) == 0
+
+
+def test_no_moment_is_kept_after_a_call_with_no_model(tmp_path: Path) -> None:
+    """A kept machine must not hold an answer that a model written later would change."""
+    from ouroboros.emulation import keep
+
+    engine, system, entry = machine(tmp_path, "emu-pe-i386/comset.O1.exe")
+    keep.watch(engine)
+    engine.every = 50
+    engine.start(entry, steps=400)
+    engine.held = engine.cpu.steps
+    engine.start(engine.cpu.pc, steps=400)
+    assert engine.checkpoints[-1][0] <= engine.held
+    assert (keep.write(engine, system, tmp_path / "kept") or 0) <= engine.held

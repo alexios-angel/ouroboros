@@ -479,6 +479,7 @@ class Process:
             engine.emit(LIBRARY_CALL, f"{name}({shown}) = {self.show(result)} (patched)")
         elif model is None:
             engine.emit(LIBRARY_CALL, f"{name}(...) = nobody knows (no model)")
+            engine.held = engine.held or engine.cpu.steps
             result: Value = None
         else:
             count, answer = model

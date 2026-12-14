@@ -96,6 +96,9 @@ class Engine:
         # How many kept moments there may be before the older ones are thinned out.
         self.kept = KEPT
         self.checkpoints: list[tuple[int, int, Any]] = []
+        # The step of the first call that had no model (0: none yet). No moment is kept
+        # after it, so a kept machine holds no answer that a new model would change.
+        self.held = 0
         self._marked = 0
         # Where the run loop is: the gate being answered, or where the processor set off from.
         self.at = 0
@@ -199,7 +202,7 @@ class Engine:
             observer.see(self, event)
 
     def _before(self, _vm: object, address: int) -> bool:
-        if self.every and self.cpu.steps - self._marked >= self.every:
+        if self.every and not self.held and self.cpu.steps - self._marked >= self.every:
             self.checkpoint(address)
         self._fire(CODE, address, address)
         if self.on_slice is not None and self.cpu.steps >= self.slice_end:

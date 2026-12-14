@@ -13,6 +13,7 @@ Return values, error codes and what is written were checked against Wine's
 from __future__ import annotations
 
 import ntpath
+import struct
 from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -22,6 +23,8 @@ from ouroboros.emulation.os.windows.kernel32 import both, encoded, fail, number,
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 
+# When every file of the made-up machine was made: 2021-01-01, as a file time.
+MADE = 132_539_328_000_000_000
 FILE_NOT_FOUND, INVALID_HANDLE, FILE_EXISTS, ALREADY_EXISTS, MORE_DATA = 2, 6, 80, 183, 234
 CREATE_NEW, CREATE_ALWAYS, OPEN_EXISTING, OPEN_ALWAYS, TRUNCATE_EXISTING = 1, 2, 3, 4, 5
 DIRECTORY, ARCHIVE = 0x10, 0x20
@@ -186,6 +189,32 @@ def _file_size_ex(os: Windows, args: list[Value]) -> Value:
     if entry is None:
         return fail(os, INVALID_HANDLE)
     os.put(args[1], size_of(os, entry[0]), 8)
+    return 1
+
+
+@windows("GetFileInformationByHandleEx", 4)
+def _file_information(os: Windows, args: list[Value]) -> Value:
+    """Checked against Wine's `dlls/kernelbase/file.c`: a record too small is error 24.
+
+    ponytail: the basic and the standard record; the made-up machine's files all carry one
+    date, and the other classes are nobody-knows until a program asks.
+    """
+    handle, wanted, to, room = args
+    entry = os.store.opened.get(handle or 0)
+    if entry is None:
+        return fail(os, INVALID_HANDLE)
+    if wanted is None or room is None or not to:
+        return None
+    size, folder = size_of(os, entry[0]), kind(os, entry[0]) == DIRECTORY
+    if wanted == 0:
+        record = struct.pack("<4QI4x", *4 * [MADE], kind(os, entry[0]) or ARCHIVE)
+    elif wanted == 1:
+        record = struct.pack("<2QI2B2x", -size % 4096 + size, size, 1, 0, folder)
+    else:
+        return None
+    if room < len(record):
+        return fail(os, 24)
+    os.engine.write(to, record)
     return 1
 
 

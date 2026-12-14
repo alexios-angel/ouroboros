@@ -371,3 +371,21 @@ def test_text_is_mapped_to_another_case(system: Process) -> None:
     assert call(system, "LCMapStringW", 0x400, 0x100, upper, 0xFFFFFFFF, to, 4) == (0, 122)
     assert call(system, "LCMapStringEx", 0, 0x200, to, 5, to, 64, 0, 0, 0)[0] == 5
     assert system.engine.read(to, 10).decode("utf-16-le") == "\tJUST"
+
+
+def test_a_files_record_is_given_by_handle(system: Process) -> None:
+    """kernel32/tests/file.c (GetFileInformationByHandleEx): bad handle, short room, records."""
+    to = filled(system, 64)
+    assert call(system, "GetFileInformationByHandleEx", 0xFFFFFFFF, 0, to, 40) == (0, 6)
+    name = text(system, "C:\\Users\\m.keller\\made.bin", False)
+    handle = call(system, "CreateFileA", name, 0xC0000000, 0, 0, 2, 0x80, 0)[0]
+    assert handle not in (0, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF)
+    assert call(system, "GetFileInformationByHandleEx", handle, 1, to, 8) == (0, 24)
+    assert call(system, "GetFileInformationByHandleEx", handle, 1, to, 24)[0] == 1
+    # A new file: no bytes, one link, not a directory.
+    assert (
+        system.engine.read(to + 8, 8) == bytes(8)
+        and system.engine.read(to + 16, 6) == b"\1\0\0\0\0\0"
+    )
+    assert call(system, "GetFileInformationByHandleEx", handle, 0, to, 40)[0] == 1
+    assert int.from_bytes(system.engine.read(to + 32, 4), "little") & 0x10 == 0

@@ -52,8 +52,9 @@ def watch(engine: Engine) -> None:
 
 
 def write(engine: Engine, process: Process, path: Path) -> int | None:
-    """Keep the latest moment that is a little before the end; the step it is at."""
-    end = engine.cpu.steps
+    """Keep the latest moment a little before the end, or before the first call that had
+    no model if there was one; the step it is at."""
+    end = engine.held or engine.cpu.steps
     for taken, pc, saved in reversed(engine.checkpoints):
         if taken > end - MARGIN and taken != engine.checkpoints[0][0]:
             continue
