@@ -773,6 +773,8 @@ for _name in ("NtProtectVirtualMemory", "NtWriteFile", "NtReadFile", "NtDelayExe
 # ponytail: accepted and not kept; an exception raised in code a program loaded for
 # itself is dispatched without these tables, so only its vectored handlers see it.
 quiet({"RtlAddFunctionTable": 3, "RtlDeleteFunctionTable": 1}, 1)
+quiet({"RtlFreeHeap": 3}, 1)
+quiet({"NtFlushInstructionCache": 3, "ZwFlushInstructionCache": 3})
 
 # Modules and functions found by name.
 

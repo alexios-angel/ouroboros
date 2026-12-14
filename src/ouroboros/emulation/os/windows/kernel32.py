@@ -671,3 +671,72 @@ def _split(os: Windows, args: list[Value]) -> Value:
         place += 2 * len(part) + 2
     os.put(args[1], len(parts))
     return at
+
+
+@both("lstrcpyn", 3)
+def _copy_counted(os: Windows, args: list[Value], wide: bool) -> Value:
+    """Checked against Wine's `dlls/kernelbase/string.c`: at most `count - 1` characters
+    and always an ending zero; the count is taken as unsigned, and none writes nothing."""
+    to, source, count = args
+    text = os.text(source, wide)
+    if not to or text is None or count is None:
+        return None
+    if count & 0xFFFFFFFF:
+        os.engine.write(to, encoded(text[: (count & 0xFFFFFFFF) - 1], wide))
+    return to
+
+
+LOCALES = frozenset({0, 0x7F, 0x400, 0x409, 0x800, 0x1000})
+
+
+def _lower(code: int) -> int:
+    low = chr(code).lower()
+    return ord(low) if len(low) == 1 else code
+
+
+def _mapped(os: Windows, flags: Value, args: list[Value], wide: bool) -> Value:
+    """Text in another case, as `LCMapString` gives it (Wine's `dlls/kernelbase/locale.c`).
+
+    A count of -1 takes the ending zero with it; no room asks how much is needed.
+
+    ponytail: upper case, lower case and a plain copy; sort keys, widths and kana are
+    nobody-knows until a program asks.
+    """
+    source, count, to, room = args
+    if flags is None or count is None or room is None:
+        return None
+    if not source or not count or not (to or not room):
+        return fail(os, INVALID_PARAMETER)
+    if flags & 0x300 == 0x300:
+        return fail(os, INVALID_FLAGS)
+    if flags & ~0x300:
+        return None
+    unit, code = (2, "utf-16-le") if wide else (1, "cp1252")
+    if count & 0x8000_0000:
+        whole = os.text(source, wide)
+        if whole is None:
+            return None
+        text = whole + "\0"
+    else:
+        text = os.engine.read(source, unit * count).decode(code, "replace")
+    change = _upper if flags & 0x200 else _lower if flags & 0x100 else int
+    made = "".join(chr(change(ord(character))) for character in text).encode(code, "replace")
+    if not room:
+        return len(made) // unit
+    if room * unit < len(made):
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.engine.write(to or 0, made)
+    return len(made) // unit
+
+
+@both("LCMapString", 6)
+def _map_string(os: Windows, args: list[Value], wide: bool) -> Value:
+    if args[0] is not None and args[0] & 0xFFFFFFFF not in LOCALES:
+        return fail(os, INVALID_PARAMETER)
+    return _mapped(os, args[1], args[2:], wide)
+
+
+@windows("LCMapStringEx", 9)
+def _map_string_named(os: Windows, args: list[Value]) -> Value:
+    # ponytail: every locale name is taken as the user's own.
+    return _mapped(os, args[1], args[2:6], True)

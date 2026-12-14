@@ -342,3 +342,32 @@ def test_a_library_is_loaded_under_its_whole_name(system: Process) -> None:
     assert base and call(system, "LoadLibraryA", narrow)[0] == base
     assert call(system, "GetModuleHandleW", wide)[0] == base
     assert call(system, "GetModuleHandleA", text(system, "s.dll", False)) == (0, 126)
+
+
+def test_a_counted_copy_always_ends_its_text(system: Process) -> None:
+    """kernel32/tests/string.c: `lstrcpyn` copies one fewer than its count and ends it."""
+    source = text(system, "abcdef", True)
+    to = filled(system, 32)
+    assert call(system, "lstrcpynW", to, source, 4) == (to, UNSET)
+    assert system.engine.read(to, 10) == "abc\0".encode("utf-16-le") + b"xx"
+    to = filled(system, 32)
+    assert call(system, "lstrcpynW", to, source, 0)[0] == to
+    assert system.engine.read(to, 2) == b"xx"
+    assert call(system, "lstrcpynA", to, text(system, "abcdef", False), 1)[0] == to
+    assert system.engine.read(to, 2) == b"\0x"
+
+
+def test_text_is_mapped_to_another_case(system: Process) -> None:
+    """kernel32/tests/locale.c: LCMapStringW and LCMapStringEx."""
+    upper = text(system, "\tJUST! A, TEST; STRING 1/*+-.\r\n", True)
+    to = filled(system, 128)
+    assert call(system, "LCMapStringW", 0xFFFFFFFF, 0x100, upper, 0xFFFFFFFF, to, 64) == (0, 87)
+    assert call(system, "LCMapStringW", 0xDEAD, 0x100, upper, 0xFFFFFFFF, to, 64) == (0, 87)
+    assert call(system, "LCMapStringW", 0x400, 0x300, upper, 0xFFFFFFFF, to, 64) == (0, 1004)
+    assert call(system, "LCMapStringW", 0x400, 0x100, upper, 0xFFFFFFFF, to, 64)[0] == 32
+    assert system.text(to, True) == "\tjust! a, test; string 1/*+-.\r\n"
+    assert call(system, "LCMapStringW", 0x400, 0x100, upper, 0xFFFFFFFF, 0, 0)[0] == 32
+    assert call(system, "LCMapStringW", 0x400, 0x100, upper, 0, to, 64) == (0, 87)
+    assert call(system, "LCMapStringW", 0x400, 0x100, upper, 0xFFFFFFFF, to, 4) == (0, 122)
+    assert call(system, "LCMapStringEx", 0, 0x200, to, 5, to, 64, 0, 0, 0)[0] == 5
+    assert system.engine.read(to, 10).decode("utf-16-le") == "\tJUST"
