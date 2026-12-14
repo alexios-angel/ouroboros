@@ -70,6 +70,10 @@ INTERFACES: dict[str, tuple[str, str, tuple[Slot, ...]]] = {
         m("GetTypeInfoCount", 2) + m("GetTypeInfo", 4) + m("GetIDsOfNames", 6) + m("Invoke", 9)),
     # WMI.
     "IWbemLocator": ("IUnknown", "DC12A687-737F-11CF-884D-00AA004B2E24", m("ConnectServer", 9)),
+    "IWbemContext": ("IUnknown", "44ACA674-E8FC-11D0-A07C-00C04FB68820",
+        m("Clone", 2) + m("GetNames", 3) + m("BeginEnumeration", 2) + m("Next", 4)
+        + m("EndEnumeration", 1) + m("SetValue", 4) + m("GetValue", 4) + m("DeleteValue", 3)
+        + m("DeleteAll", 1)),
     "IWbemServices": ("IUnknown", "9556DC99-828C-11CF-A37E-00AA003240C7",
         m("OpenNamespace", 6) + m("CancelAsyncCall", 2) + m("QueryObjectSink", 3)
         + m("GetObject", 6) + m("GetObjectAsync", 5) + m("PutClass", 5) + m("PutClassAsync", 5)
@@ -196,6 +200,7 @@ IIDS = {identifier: name for name, (_parent, identifier, _own) in INTERFACES.ite
 CLASSES: dict[str, tuple[str, str]] = {
     "4590F811-1D3A-11D0-891F-00AA004B2E24": ("WbemLocator", "IWbemLocator"),
     "CB8555CC-9128-11D1-AD9B-00C04FD8FDFF": ("WbemAdministrativeLocator", "IWbemLocator"),
+    "674B6698-EE92-11D0-AD71-00C04FD8FDFF": ("WbemContext", "IWbemContext"),
     "00021401-0000-0000-C000-000000000046": ("ShellLink", "IShellLinkW"),
     "0F87369F-A4E5-4CFC-BD3E-73E6154572DD": ("TaskScheduler", "ITaskService"),
     "E2B3C97F-6AE1-41AC-817A-F6F92166D7DD": ("NetFwPolicy2", "INetFwPolicy2"),
@@ -459,6 +464,23 @@ def _query_wmi(os: Windows, args: list[Value]) -> Value:
     asked = _wide(os, args[2] if len(args) == 6 else args[1])
     os.engine.emit("wmi", f"query: {asked}: told there is nothing", "T1047")
     os.put(out, made(os, "IEnumWbemClassObject"), os.word)
+    return 0
+
+
+@method("IWbemContext::SetValue")
+def _context_value(os: Windows, args: list[Value]) -> Value:
+    """A value a program puts on its WMI requests, such as which provider architecture to
+    ask; the name, and the value when it is a whole number, are the record."""
+    # ponytail: the value is recorded and not kept, so GetValue has no model.
+    value = args[3] or 0
+    kind = int.from_bytes(os.engine.read(value, 2), "little") if value else 0
+    held = int.from_bytes(os.engine.read(value + 8, 4), "little") if kind in (2, 3, 19) else "?"
+    os.engine.emit("wmi", f"context value {_wide(os, args[1])} = {held}", "T1047")
+    return 0
+
+
+@method("IWbemContext::DeleteAll")
+def _context_clear(_os: Windows, _args: list[Value]) -> Value:
     return 0
 
 

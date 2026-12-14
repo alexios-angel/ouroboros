@@ -751,3 +751,18 @@ def test_the_shells_string_search_finds_whatever_the_case(system: Process) -> No
     wide = text(system, "abc", True)
     assert call(system, "wcsstr", wide, text(system, "", True))[0] == wide
     assert call(system, "wcsstr", wide, text(system, "c", True))[0] == wide + 4
+
+
+def test_a_wmi_context_is_made_and_what_is_put_on_it_is_recorded(system: Process) -> None:
+    """wbemprox/tests/services.c shape: the context class is created by its identifier and
+    SetValue of a whole number succeeds; the name and number are on the record."""
+    ids, out, value = system.allocate(32), filled(system, 8), system.allocate(24)
+    system.engine.write(ids, bytes.fromhex("98664b6792eed011ad7100c04fd8fdff"))
+    system.engine.write(ids + 16, bytes.fromhex("74a6ac44fce8d011a07c00c04fb68820"))
+    assert call(system, "CoCreateInstance", ids, 0, 1, ids + 16, out)[0] == 0
+    context = int.from_bytes(system.engine.read(out, 8), "little")
+    system.put(value, 3)
+    system.put(value + 8, 64)
+    name, before = text(system, "__ProviderArchitecture", True), len(system.engine.events)
+    assert call(system, "IWbemContext::SetValue", context, name, 0, value)[0] == 0
+    assert "__ProviderArchitecture = 64" in system.engine.events[before].detail
