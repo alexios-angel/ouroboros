@@ -16,6 +16,25 @@ from ouroboros.emulation.memory import EXECUTE, PAGE, READ, Memory
 from ouroboros.emulation.vm import VM, Value
 from ouroboros.sleigh.types import CALLOTHER, RawPcodeOp
 
+# The bytes that come before an x86 operation code: segments, sizes, lock, repeats.
+PREFIXES = frozenset(b"\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3")
+
+
+def _ignored(data: bytes) -> int:
+    """How many leading REX bytes of a 64-bit instruction the processor passes over.
+
+    Only a REX byte directly before the operation code counts; one with a prefix or
+    another REX byte after it does nothing, and junk code is padded with them.
+    """
+    count = 0
+    while count + 1 < len(data) and data[count] & 0xF0 == 0x40:
+        following = data[count + 1]
+        if following not in PREFIXES and following & 0xF0 != 0x40:
+            break
+        count += 1
+    return count
+
+
 if TYPE_CHECKING:
     from ouroboros.analysis.session import Analysis
 
@@ -83,14 +102,20 @@ class Processor(VM):
         if found is None:
             analysis = self.analysis
             data = self.memory.read(address, 16, EXECUTE, short=True)
-            decoded = analysis.decoder.decode(data, address, analysis.contexts.get(address))
+            # A REX byte with another prefix after it is passed over by the processor.
+            skipped = (
+                _ignored(data) if analysis.program.meta("language").startswith("x86:LE:64") else 0
+            )
+            decoded = analysis.decoder.decode(
+                data[skipped:], address + skipped, analysis.contexts.get(address)
+            )
             for target, mask, value in decoded.commits:
                 analysis.contexts.set(target, mask, value)
             if len(self._decoded) >= CACHED:
                 self._decoded.clear()
                 self._decoded_on.clear()
-            found = self._decoded[address] = (decoded.length, decoded.pcode())
-            for page in {address // PAGE, (address + decoded.length - 1) // PAGE}:
+            found = self._decoded[address] = (skipped + decoded.length, decoded.pcode())
+            for page in {address // PAGE, (address + found[0] - 1) // PAGE}:
                 self._decoded_on.setdefault(page, set()).add(address)
         return found
 

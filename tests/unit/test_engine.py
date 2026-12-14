@@ -1301,3 +1301,13 @@ def test_the_shells_folders_are_an_ordinary_desktops(tmp_path: Path) -> None:
     assert engine.read(at, 11) == b"C:\\Windows\0"
     # A number no folder has.
     assert LIBRARY["SHGetFolderPathA"][1](system, [0, 0xF0, 0, 0, at]) == 0x80070057
+
+
+def test_a_rex_byte_before_another_prefix_is_passed_over() -> None:
+    """Padding seen in a real loader: `4c 66 90` is a no-operation three bytes long."""
+    from ouroboros.emulation.cpu import _ignored
+
+    assert _ignored(bytes.fromhex("4c6690")) == 1
+    assert _ignored(bytes.fromhex("4c4b434b48660f1f0400")) == 5
+    # A REX byte directly before the operation code is the instruction's own.
+    assert _ignored(bytes.fromhex("48895c2418")) == 0 and _ignored(b"\x90") == 0
