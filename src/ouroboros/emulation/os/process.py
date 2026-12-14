@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 import ouroboros.emulation.os.machine as machine
 import ouroboros.emulation.os.printf as printf
 from ouroboros.abi.syscalls import ARITY
-from ouroboros.emulation.engine import READS, USEROP, Engine
+from ouroboros.emulation.engine import READS, USEROP, WRITES, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
 from ouroboros.emulation.os.descriptors import ENOTTY, Descriptors, Terminal, number_of
 from ouroboros.emulation.os.threads import Again, Threads
@@ -44,6 +44,12 @@ RETURNED = 0xFFFF_E000
 # Where control comes back to between the functions of a list being called in turn.
 CONTINUE = 0xFFFF_D000
 IMPORTS = 0xFFF0_0000
+GATES = 0xF_0000
+# Functions a program overwrites to blind a scanner or the event log.
+SILENCED = frozenset({
+    "AmsiScanBuffer", "AmsiScanString", "AmsiOpenSession", "EtwEventWrite", "EtwEventWriteFull",
+    "NtTraceEvent",
+})  # fmt: skip
 
 Service = Callable[["Process", list[Value]], Value]
 # How many questions with two answers one run remembers.
@@ -130,6 +136,7 @@ class Process:
         self.import_gates: dict[str, int] = {}
         # The library each imported name comes from, as the file says it.
         self.import_libraries: dict[str, str] = {}
+        self.overwritten: set[str] = set()
         # Functions still to call in turn, where to go after the last, and what to answer.
         self.pending: list[int] = []
         self.passes: list[Value] = []
@@ -193,7 +200,9 @@ class Process:
                 engine.write(slot, gate.to_bytes(self.word, self.order))
         # An import may be a variable, not a function: the gates can be read, and hold
         # zero or what the system's model says the variable holds.
-        engine.map(IMPORTS, max(len(self.import_gates) * 16, 16), READ | WRITE, "imports")
+        # The region is as large as gates made later may need (a function found by name).
+        engine.map(IMPORTS, GATES, READ | WRITE, "imports")
+        engine.hook_add(WRITES, self._patched, IMPORTS, IMPORTS + GATES - 1)
         for name, value in self.variables().items():
             if name in self.import_gates:
                 engine.write(self.import_gates[name], value.to_bytes(self.word, self.order))
@@ -289,6 +298,18 @@ class Process:
         answer = usual if forced is None else forced
         engine.emit("environment check", f"{question}: told {self.show(answer)}", "T1497")
         return answer
+
+    def _patched(self, engine: Engine, address: int, _size: int) -> None:
+        """The program wrote over a library function's first bytes: told once for each.
+
+        ponytail: the bytes are kept but never run; the function goes on answering as
+        its model does, so what a patch would change in later calls is not shown.
+        """
+        name = self.import_names.get(address & ~15)
+        if name and name not in self.overwritten:
+            self.overwritten.add(name)
+            technique = "T1562.001" if name in SILENCED else "T1574"
+            engine.emit("library code written", f"the first bytes of {name}", technique)
 
     def watch_field(self, address: int, size: int, question: str, other: int) -> None:
         """Treat a read of the field at `address` as a question whose other answer is `other`."""

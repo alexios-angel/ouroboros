@@ -1059,3 +1059,13 @@ def test_files_are_copied_moved_and_changed_through_a_handle(tmp_path: Path) -> 
     assert told(engine, "file renamed") == ["c:\\b.bin to :wtf"]
     assert told(engine, "file deleted") and "c:\\b.bin" not in system.store.files
     assert ask("SetFileInformationByHandle", 0x9999, 4, at + 0x700, 1) == 0
+
+
+def test_a_write_over_a_library_function_is_told_once(tmp_path: Path) -> None:
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    gate = system.gate_for("AmsiScanBuffer", "amsi.dll")
+    # As the processor stores: the patch lands, and the record names the function.
+    for _ in range(2):
+        engine.cpu.write_memory(gate, 1, 0xC3)
+    assert told(engine, "library code written") == ["the first bytes of AmsiScanBuffer"]
+    assert engine.events[-1].technique == "T1562.001" and engine.read(gate, 1) == b"\xc3"
