@@ -307,6 +307,8 @@ def build_emu() -> None:
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "netwin"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "threadwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "threadwin"),
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "comwin"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "comwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "winapi"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "winapi"),
@@ -325,6 +327,8 @@ def build_emu() -> None:
                 run(windows.removesuffix("gcc") + "windres", str(resources), "-o", sources[-1])
             if name == "netwin":
                 sources.append("-lwinhttp")
+            if name == "comwin":
+                sources += ["-lole32", "-loleaut32", "-lwbemuuid"]
             run(windows, "-O1", "-Wl,--strip-debug", "-o", str(binary), *sources)
         print(f"  {binary.relative_to(ROOT)}")
 

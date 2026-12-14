@@ -111,6 +111,8 @@ class Store:
     keys_open: dict[int, str] = field(default_factory=dict)
     # Events, mutexes and semaphores the program named, each by its handle.
     named: dict[str, int] = field(default_factory=dict)
+    # The table of gates made for each COM interface handed out.
+    vtables: dict[str, int] = field(default_factory=dict)
 
 
 class Windows(Process):

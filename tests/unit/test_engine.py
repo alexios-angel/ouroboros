@@ -651,3 +651,26 @@ def test_threads_take_turns_wait_for_each_other_and_repeat(tmp_path: Path, folde
     engine.restore(kept)
     assert engine.start(pc, steps=900_000) == "the program exited with 0"
     assert [(e.step, e.kind, e.detail) for e in engine.events[seen:]] == first
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_a_com_object_is_a_table_of_gates_and_wmi_is_recorded(tmp_path: Path, folder: str) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, entry = machine(tmp_path, f"{folder}/comwin.O1.exe")
+    assert engine.start(entry, steps=20_000) == "the program exited with 0"
+    asked = told(engine, "object asked for")
+    assert asked[0].endswith("told it is not there") and asked[1].endswith("(WbemLocator): made")
+    assert told(engine, "wmi") == [
+        "namespace ROOT\\CIMV2 opened",
+        "query: SELECT Caption FROM Win32_OperatingSystem: told there is nothing",
+    ]
+    calls = told(engine, "library call")
+    assert any(call.startswith("IEnumWbemClassObject::Next(") for call in calls)
+    # Deleting shadow copies is recorded with its technique, and nothing is deleted.
+    at = system.allocate(0x100)
+    engine.write(at, "Win32_ShadowCopy.ID='x'\0".encode("utf-16-le"))
+    system.import_names[0] = "IWbemServices::DeleteInstance"
+    engine.at = 0
+    assert LIBRARY["IWbemServices::DeleteInstance"][1](system, [1, at, 0, 0, 0]) == 0x80041002
+    assert engine.events[-1].technique == "T1490" and "nothing done" in engine.events[-1].detail
