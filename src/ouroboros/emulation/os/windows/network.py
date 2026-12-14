@@ -510,3 +510,65 @@ def _service_change(os: Windows, args: list[Value], wide: bool) -> Value:
 both("ChangeServiceConfig2", 3)(lambda os, args, _wide: int(bool(_service(os, args[0]))))
 # A program started by hand, not by the manager, is told it is no service.
 both("StartServiceCtrlDispatcher", 1)(lambda os, _args, _wide: fail(os, NOT_A_SERVICE))
+
+
+# The Restart Manager (rstrtmgr.dll): who holds a file open. A program asks before it
+# writes over files other programs use. Nobody holds any file of the made-up machine, as
+# Wine's `dlls/rstrtmgr/main.c` answers.
+
+
+@windows("RmStartSession", 3)
+def _rm_start(os: Windows, args: list[Value]) -> Value:
+    os.put(args[0], os.handle())
+    return 0
+
+
+@windows("RmRegisterResources", 7)
+def _rm_register(os: Windows, args: list[Value]) -> Value:
+    """The files asked about are the indicators."""
+    _session, count, names = args[:3]
+    for index in range(min(count or 0, 64) if names else 0):
+        assert names is not None
+        at = number(os, names + index * os.word, os.word)
+        os.engine.emit("who holds a file asked", os.text(at, True) or "", "T1489")
+    return 0
+
+
+@windows("RmGetList", 5)
+def _rm_list(os: Windows, args: list[Value]) -> Value:
+    for at in (args[1], args[2], args[4]):
+        os.put(at, 0)
+    return 0
+
+
+quiet({"RmEndSession": 1, "RmShutdown": 3, "RmRestart": 3})
+
+
+@windows("NetShareEnum", 7)
+def _shares(os: Windows, args: list[Value]) -> Value:
+    """The machine asked about shares nothing: no entries, and success."""
+    # ponytail: a real machine lists its hidden shares (ADMIN$, C$, IPC$); none here, so a
+    # program that spreads over shares finds no place to go.
+    server = os.text(args[0], True) if args[0] else "this machine"
+    os.engine.emit("shares asked for", f"of {server}", "T1135")
+    os.put(args[2], 0, os.word)
+    os.put(args[4], 0)
+    os.put(args[5], 0)
+    return 0
+
+
+@windows("WNetOpenEnum", 5)
+def _net_enum(os: Windows, _args: list[Value]) -> Value:
+    """There is no network to list: error 1222."""
+    os.engine.emit("network resources asked for", "", "T1135")
+    return 1222
+
+
+@windows("GetIpNetTable", 3)
+def _arp(os: Windows, args: list[Value]) -> Value:
+    """The neighbours the machine has talked to: none, which is error 232, and no size is
+    error 87 (Wine's `dlls/iphlpapi/iphlpapi_main.c`)."""
+    if not args[1]:
+        return 87
+    os.engine.emit("neighbours asked for", "the ARP table", "T1016")
+    return 232

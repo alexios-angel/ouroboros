@@ -813,3 +813,40 @@ def _path_exists(os: Windows, args: list[Value], wide: bool) -> Value:
 def _path_is_folder(os: Windows, args: list[Value], wide: bool) -> Value:
     found = _found(os, args[0], wide) if args[0] else 0xFFFFFFFF
     return None if found is None else int(found & 0xFFFFFFFF != 0xFFFFFFFF and bool(found & 0x10))
+
+
+@both("SetFileAttributes", 2)
+def _set_attributes(os: Windows, args: list[Value], wide: bool) -> Value:
+    """Accepted for a file that is there, error 2 for one that is not."""
+    # ponytail: the attributes given are not kept, so a file made hidden still lists as it was.
+    path = path_of(os, args[0], wide) if args[0] else None
+    if path is None:
+        return None
+    return 1 if kind(os, path) else fail(os, FILE_NOT_FOUND)
+
+
+@both("GetFileAttributesEx", 3)
+def _attributes_ex(os: Windows, args: list[Value], wide: bool) -> Value:
+    """WIN32_FILE_ATTRIBUTE_DATA: attributes, three times, the size's high and low halves."""
+    path = path_of(os, args[0], wide) if args[0] else None
+    if path is None or not args[2]:
+        return None
+    found = kind(os, path)
+    if not found:
+        return fail(os, FILE_NOT_FOUND)
+    size = size_of(os, path.lower())
+    os.engine.write(args[2], struct.pack("<I3Q2I", found, MADE, MADE, MADE, size >> 32, size))
+    return 1
+
+
+@windows("SetEndOfFile", 1)
+def _set_end(os: Windows, args: list[Value]) -> Value:
+    """The file ends where its handle now stands: cut there, or filled with zeros up to it."""
+    entry = os.store.opened.get(args[0] or 0)
+    if entry is None:
+        return fail(os, INVALID_HANDLE)
+    low, position = entry
+    if position <= LARGEST:
+        file = os.store.files.setdefault(low, bytearray(read_at(os, low, 0, LARGEST)))
+        file[position:] = bytes(max(0, position - len(file)))
+    return 1

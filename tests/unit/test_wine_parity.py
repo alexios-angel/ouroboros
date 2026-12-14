@@ -677,3 +677,38 @@ def test_a_directory_of_the_made_up_disk_is_listed(system: Process) -> None:
     only = text(system, documents + "*.txt", False)
     assert call(system, "FindFirstFileA", only, data) == (invalid, 2)
     assert call(system, "closesocket", 0x55)[0] == 0
+
+
+def test_nobody_holds_a_file_and_the_network_lists_nothing(system: Process) -> None:
+    """rstrtmgr/tests/rstrtmgr.c shape: a session starts, files register, the list is empty.
+    iphlpapi: no size is error 87 and an empty ARP table is error 232."""
+    session, names, out = filled(system, 4), system.allocate(8), filled(system, 12)
+    assert call(system, "RmStartSession", session, 0, filled(system, 80))[0] == 0
+    system.put(names, text(system, "C:\\data.db", True), 8)
+    before = len(system.engine.events)
+    assert call(system, "RmRegisterResources", 1, 1, names, 0, 0, 0, 0)[0] == 0
+    assert "C:\\data.db" in system.engine.events[before].detail
+    assert call(system, "RmGetList", 1, out, out + 4, 0, out + 8)[0] == 0
+    assert system.engine.read(out, 12) == bytes(12)
+    assert call(system, "RmEndSession", 1)[0] == 0
+    assert call(system, "GetIpNetTable", 0, 0, 0)[0] == 87
+    assert call(system, "GetIpNetTable", 0, out, 0)[0] == 232
+    assert call(system, "NetShareEnum", 0, 1, out, MINUS, out + 8, out + 8, 0)[0] == 0
+
+
+def test_a_file_is_cut_where_its_handle_stands(system: Process) -> None:
+    """kernel32/tests/file.c shape: SetEndOfFile cuts at the position; the attributes record
+    carries the size; attributes of a missing file are error 2."""
+    path = text(system, "C:\\Users\\m.keller\\cut.bin", False)
+    handle = call(system, "CreateFileA", path, 0xC0000000, 0, 0, 2, 0, 0)[0]
+    data, done = filled(system, 100), filled(system, 4)
+    assert call(system, "WriteFile", handle, data, 100, done, 0)[0] == 1
+    assert call(system, "SetFilePointer", handle, 40, 0, 0)[0] == 40
+    assert call(system, "SetEndOfFile", handle)[0] == 1
+    record = filled(system, 36)
+    assert call(system, "GetFileAttributesExA", path, 0, record)[0] == 1
+    assert int.from_bytes(system.engine.read(record + 32, 4), "little") == 40
+    assert call(system, "SetFileAttributesA", path, 2)[0] == 1
+    missing = text(system, "C:\\none.bin", False)
+    assert call(system, "SetFileAttributesA", missing, 2) == (0, 2)
+    assert call(system, "GetFileAttributesExA", missing, 0, record) == (0, 2)
