@@ -510,3 +510,46 @@ def test_a_native_thread_is_made_here_and_refused_elsewhere(system: Process) -> 
     assert system.threads.by_handle(handle).suspended
     assert int.from_bytes(system.engine.read(out + 8, system.word), "little") == 1000
     assert call(system, "RtlCreateUserThread", 0x1234, *arguments)[0] == 0xC0000022
+
+
+def test_the_user_agent_is_handed_out_only_into_room_for_it(system: Process) -> None:
+    """urlmon/tests/misc.c, test_user_agent."""
+    size, text_at = system.allocate(4), filled(system, 256)
+    assert call(system, "ObtainUserAgentString", 0, 0, 0)[0] == 0x80070057
+    system.put(size, 100)
+    assert call(system, "ObtainUserAgentString", 0, 0, size)[0] == 0x80070057
+    assert int.from_bytes(system.engine.read(size, 4), "little") == 100
+    system.put(size, 2)
+    assert call(system, "ObtainUserAgentString", 0, text_at, size)[0] == 0x8007000E
+    needed = int.from_bytes(system.engine.read(size, 4), "little")
+    assert needed > 0 and system.engine.read(text_at, 1) == b"x"
+    assert call(system, "ObtainUserAgentString", 0, text_at, size)[0] == 0
+    told = system.engine.read(text_at, 256).split(b"\0", 1)[0].decode()
+    assert told.startswith("Mozilla/4.0 (compatible; MSIE ") and needed == len(told) + 1
+
+
+def test_a_native_event_lets_one_wait_through_each_time_it_is_set(system: Process) -> None:
+    """ntdll/tests/om.c and sync.c shape: statuses, and an event that resets itself."""
+    out, none = system.allocate(8), filled(system, 8)
+    system.engine.write(none, bytes(8))  # a time of nothing: do not wait
+    assert call(system, "NtCreateEvent", out, 0x1F0003, 0, 1, 0)[0] == 0
+    event = int.from_bytes(system.engine.read(out, system.word), "little")
+    assert call(system, "NtWaitForSingleObject", event, 0, none)[0] == 0x102
+    assert call(system, "NtSetEvent", event, 0)[0] == 0
+    assert call(system, "NtWaitForSingleObject", event, 0, none)[0] == 0
+    assert call(system, "NtWaitForSingleObject", event, 0, none)[0] == 0x102
+    assert call(system, "NtSetEvent", 0x7FF0, 0)[0] == 0xC0000008
+
+
+def test_a_request_is_answered_200_with_no_body(system: Process) -> None:
+    """wininet/tests/http.c: the status as a number is four bytes; other headers are absent."""
+    at, size = filled(system, 16), system.allocate(4)
+    system.put(size, 4)
+    assert call(system, "HttpQueryInfoA", 1, 19 | 0x20000000, at, size, 0)[0] == 1
+    assert int.from_bytes(system.engine.read(at, 4), "little") == 200
+    system.put(size, 16)
+    assert call(system, "HttpQueryInfoA", 1, 19, at, size, 0)[0] == 1
+    assert held(system, at) == "200" and int.from_bytes(system.engine.read(size, 4), "little") == 3
+    assert call(system, "HttpQueryInfoA", 1, 1, at, size, 0) == (0, 12150)
+    assert call(system, "InternetReadFile", 1, at, 16, size)[0] == 1
+    assert int.from_bytes(system.engine.read(size, 4), "little") == 0

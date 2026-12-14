@@ -401,6 +401,66 @@ def _wait_many(os: Windows, args: list[Value]) -> Value:
     return _wait(os, handles, bool(args[2]), args[3])
 
 
+# The native forms answer a status: 0, 0x102 when the time ran out, 0xC0000008 for a
+# handle that is none (Wine's dlls/ntdll/sync.c and unix/sync.c).
+
+BAD_HANDLE, STATUS_TIMEOUT = 0xC0000008, 0x102
+
+
+def _native(name: str, count: int):
+    return lambda model: windows(name, count)(windows("Zw" + name[2:], count)(model))
+
+
+@_native("NtCreateEvent", 5)
+def _native_event(os: Windows, args: list[Value]) -> Value:
+    """An event by type (0 stays set until reset, 1 lets one waiter through) and first state."""
+    # ponytail: a name in the object attributes is not read, so two such events never
+    # meet; read it through `_named` when a program shares one by name this way.
+    if not args[0] or args[3] is None or args[4] is None:
+        return None
+    handle = os.handle()
+    os.threads.things[handle] = Waitable("event", set=bool(args[4] & 0xFF), manual=args[3] == 0)
+    os.put(args[0], handle, os.word)
+    return 0
+
+
+@_native("NtSetEvent", 2)
+@_native("NtResetEvent", 2)
+@_native("NtClearEvent", 1)
+def _native_set(os: Windows, args: list[Value]) -> Value:
+    thing = _signal(os, args[0], "event")
+    if thing is None:
+        return BAD_HANDLE
+    if len(args) > 1 and args[1]:
+        os.put(args[1], int(thing.set))
+    thing.set = os.import_names.get(os.engine.at, "")[2:] not in ("ResetEvent", "ClearEvent")
+    return 0
+
+
+@_native("NtResumeThread", 2)
+def _native_resume(os: Windows, args: list[Value]) -> Value:
+    thread = os.threads.by_handle(args[0])
+    if thread is None:
+        return BAD_HANDLE
+    if args[1]:
+        os.put(args[1], int(thread.suspended))
+    thread.suspended = False
+    return 0
+
+
+@_native("NtWaitForSingleObject", 3)
+def _native_wait(os: Windows, args: list[Value]) -> Value:
+    """The time is a pointer: none is for ever, a negative count of 100 ns is from now."""
+    if not args[0]:
+        return BAD_HANDLE
+    time = FOREVER
+    if args[2]:
+        # ponytail: a positive time is a date; it is taken as "do not wait".
+        ticks = int.from_bytes(os.engine.read(args[2], 8), "little", signed=True)
+        time = min(max(-ticks, 0) // 10_000, FOREVER - 1)
+    return os.threads.wait([args[0]], False, time, STATUS_TIMEOUT)
+
+
 # Condition variables and waits on a word of memory: each is known by its address.
 
 quiet({"InitializeConditionVariable": 1, "InitializeSRWLock": 1})

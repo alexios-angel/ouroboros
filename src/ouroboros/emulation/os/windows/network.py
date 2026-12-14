@@ -48,6 +48,64 @@ def _send(os: Windows, _args: list[Value]) -> Value:
     return sent or fail(os, CANNOT_CONNECT)
 
 
+# WinINet's request calls get the same answers (Wine's dlls/wininet/http.c and internet.c).
+
+
+def _inet_send(os: Windows, _args: list[Value], _wide: bool) -> Value:
+    sent = os.choose("does anyone answer (HttpSendRequest)", 1, 0)
+    return sent or fail(os, CANNOT_CONNECT)
+
+
+both("HttpSendRequest", 5)(_inet_send)
+both("HttpSendRequestEx", 5)(_inet_send)
+
+
+@both("HttpQueryInfo", 5)
+def _inet_headers(os: Windows, args: list[Value], wide: bool) -> Value:
+    """The status, as a number or as text; no other header came with the made-up reply."""
+    asked, at, room = args[1] or 0, args[2], args[3]
+    if asked & 0xFFFF != STATUS_CODE or not room:
+        return fail(os, HEADER_NOT_FOUND)
+    answer = (200).to_bytes(4, "little") if asked & AS_NUMBER else encoded("200", wide)
+    # The size told is the text's without its end, as for every text WinINet hands back.
+    told = len(answer) if asked & AS_NUMBER else len(answer) - (2 if wide else 1)
+    if not at or number(os, room, 4) < len(answer):
+        os.put(room, len(answer))
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.engine.write(at, answer)
+    os.put(room, told)
+    return 1
+
+
+@windows("InternetReadFile", 4)
+def _inet_read(os: Windows, args: list[Value]) -> Value:
+    os.put(args[3], 0)  # the end of the reply: it has no body
+    return 1
+
+
+quiet({"HttpEndRequestA": 4, "HttpEndRequestW": 4, "InternetSetOptionA": 4, "InternetSetOptionW": 4,
+       "HttpAddRequestHeadersA": 4, "HttpAddRequestHeadersW": 4}, 1)  # fmt: skip
+
+AGENT = (
+    "Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 10.0; WOW64; Trident/7.0; .NET4.0C; .NET4.0E)"
+)
+INVALID_ARGUMENT, OUT_OF_MEMORY = 0x80070057, 0x8007000E
+
+
+@windows("ObtainUserAgentString", 3)
+def _agent(os: Windows, args: list[Value]) -> Value:
+    """The browser's name for itself, as Wine's dlls/urlmon/session.c hands it out: the
+    size with its end is always told, and the text only when there is room for it."""
+    _, at, room = args
+    if not at or not room:
+        return INVALID_ARGUMENT
+    fits = number(os, room, 4) >= len(AGENT) + 1
+    if fits:
+        os.engine.write(at, encoded(AGENT, False))
+    os.put(room, len(AGENT) + 1)
+    return 0 if fits else OUT_OF_MEMORY
+
+
 @windows("WinHttpQueryHeaders", 6)
 def _headers(os: Windows, args: list[Value]) -> Value:
     asked = args[1] or 0

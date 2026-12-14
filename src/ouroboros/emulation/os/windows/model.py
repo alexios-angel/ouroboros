@@ -960,7 +960,7 @@ quiet({
     "IsProcessorFeaturePresent": 1,
 }, 1)  # fmt: skip
 # Nothing is there to read, nobody answers, nothing is found.
-quiet({"InternetReadFile": 4, "gethostbyname": 1}, 0)
+quiet({"gethostbyname": 1}, 0)
 
 # The C runtime's start-up.
 
