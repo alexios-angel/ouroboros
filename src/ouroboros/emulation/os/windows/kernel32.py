@@ -557,6 +557,16 @@ NO_MORE_FILES = 18
 both("FindNextFile", 2)(lambda os, _args, _wide: fail(os, NO_MORE_FILES))
 
 
+def _upper(code: int) -> int:
+    """A character in upper case, which is how Windows folds case to compare.
+
+    ponytail: Python's own table, for a character whose upper case is one character;
+    Windows has a table of its own, which differs for a few letters past ASCII.
+    """
+    upper = chr(code).upper() if code < 0xD800 else ""
+    return ord(upper) if len(upper) == 1 else code
+
+
 def _compared(os: Windows, args: list[Value], unit: int, fold: bool) -> Value:
     """Two counted strings ordered: 1 for less, 2 for equal, 3 for greater, as Windows answers.
 
@@ -573,12 +583,14 @@ def _compared(os: Windows, args: list[Value], unit: int, fold: bool) -> Value:
         codes = [int.from_bytes(data[i : i + unit], "little") for i in range(0, len(data), unit)]
         if signed < 0 and 0 in codes:
             codes = codes[: codes.index(0)]
-        texts.append([c + 32 if fold and 65 <= c <= 90 else c for c in codes])
+        texts.append([_upper(c) for c in codes] if fold else codes)
     return 2 + (texts[0] > texts[1]) - (texts[0] < texts[1])
 
 
 @windows("CompareStringOrdinal", 5)
 def _compare_ordinal(os: Windows, args: list[Value]) -> Value:
+    if args[0] == 0 or args[2] == 0:
+        return fail(os, INVALID_PARAMETER)
     return _compared(os, args, 2, bool(args[4]))
 
 

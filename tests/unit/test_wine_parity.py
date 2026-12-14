@@ -142,3 +142,102 @@ def test_memory_asked_for_at_an_address_is_there_or_nowhere(system: Process) -> 
     # Committing inside the reservation gives the page asked for, and it can be written.
     assert call(system, "VirtualAlloc", 0x3000_3010, 0x20, commit, 4)[0] == 0x3000_3000
     system.engine.write(0x3000_3000, b"ok")
+
+
+# kernel32/tests/locale.c: (first, its length, second, its length, any case?) -> answer.
+ORDINALS = [
+    ("test", MINUS, "test", MINUS, 0, EQUAL),
+    ("test", MINUS, "TeSt", MINUS, 0, GREATER),
+    ("TeSt", MINUS, "test", MINUS, 0, LESS),
+    ("test", MINUS, "TeSt", MINUS, 1, EQUAL),
+    ("test", 3, "TeSt", MINUS, 1, LESS),
+    ("test", MINUS, "TeSt", 3, 1, GREATER),
+    ("a\0a", 3, "a\0b", 3, 0, LESS),
+    ("a\0a", 3, "a\0b", 3, 1, LESS),
+    ("test", 5, "test3", 5, 0, LESS),
+    ("test", 4, "test", 5, 0, LESS),
+    ("bill's", MINUS, "bills", MINUS, 0, LESS),
+    ("coop", MINUS, "co-op", MINUS, 0, GREATER),
+    ("\u0102", MINUS, "\u0201", MINUS, 0, LESS),
+    ("\u0102", MINUS, "\u0201", MINUS, 1, LESS),
+]
+
+
+@pytest.mark.parametrize(("first", "size", "second", "other", "fold", "answer"), ORDINALS)
+def test_strings_compare_by_their_characters_alone(
+    system: Process, first: str, size: int, second: str, other: int, fold: int, answer: int
+) -> None:
+    one, two = text(system, first, True), text(system, second, True)
+    assert call(system, "CompareStringOrdinal", one, size, two, other, fold) == (answer, UNSET)
+
+
+def test_an_ordinal_comparison_needs_both_strings_and_folds_to_upper_case(
+    system: Process,
+) -> None:
+    some = text(system, "test", True)
+    refused = (0, INVALID_PARAMETER)
+    assert call(system, "CompareStringOrdinal", 0, 0, 0, 0, 0) == refused
+    assert call(system, "CompareStringOrdinal", some, MINUS, 0, 0, 0) == refused
+    assert call(system, "CompareStringOrdinal", 0, 0, some, MINUS, 0) == refused
+    # Every pair of ASCII characters: by number, and by the number of its upper case.
+    one, two = system.allocate(4), system.allocate(4)
+    for first in range(128):
+        for second in range(128):
+            system.engine.write(one, first.to_bytes(2, "little"))
+            system.engine.write(two, second.to_bytes(2, "little"))
+            for fold in (0, 1):
+                left, right = (ord(chr(c).upper()) if fold else c for c in (first, second))
+                want = 2 + (left > right) - (left < right)
+                assert call(system, "CompareStringOrdinal", one, 1, two, 1, fold)[0] == want
+
+
+def test_a_symmetric_key_is_made_and_chains_from_call_to_call(system: Process) -> None:
+    """bcrypt/tests/bcrypt.c: making an AES key, its strength, and CBC carried between calls."""
+    engine, at = system.engine, system.allocate(0x400)
+    names = {0x100: "AES", 0x140: "ChainingMode", 0x180: "ChainingModeCBC", 0x1C0: "KeyStrength"}
+    for place, name in names.items():
+        engine.write(at + place, (name + "\0").encode("utf-16-le"))
+    plain = bytes(range(16))
+    secret, ivbuf, out, size = at + 0x200, at + 0x220, at + 0x240, at + 0x260
+    engine.write(secret, plain)
+
+    def ask(name: str, *arguments: int) -> object:
+        return LIBRARY[name][1](system, list(arguments))
+
+    def word(place: int, count: int = 8) -> int:
+        return int.from_bytes(engine.read(place, count), "little")
+
+    assert ask("BCryptOpenAlgorithmProvider", at, at + 0x100, 0, 0) == 0
+    aes = word(at)
+    # No provider, or a secret of a length AES has no key for: refused, the handle untouched.
+    engine.write(at + 8, UNSET.to_bytes(8, "little"))
+    assert ask("BCryptGenerateSymmetricKey", 0, at + 8, 0, 0, secret, 16, 0) == 0xC0000008
+    for length in (1, 17):
+        refused = ask("BCryptGenerateSymmetricKey", aes, at + 8, 0, 0, secret, length, 0)
+        assert refused == 0xC000000D
+    assert word(at + 8) == UNSET
+    assert ask("BCryptGenerateSymmetricKey", aes, at + 8, 0, 0, secret, 16, 0) == 0
+    key = word(at + 8)
+    assert ask("BCryptGetProperty", key, at + 0x1C0, at + 0x10, 4, size, 0) == 0
+    assert (word(at + 0x10, 4), word(size, 4)) == (128, 4)
+    assert ask("BCryptSetProperty", key, at + 0x140, at + 0x180, 0, 0) == 0
+    # Nothing to encipher needs no room; asking for the room changes nothing.
+    assert ask("BCryptEncrypt", key, 0, 0, 0, 0, 0, 0, 0, size, 0) == 0 and word(size, 4) == 0
+    engine.write(ivbuf, plain)
+    assert ask("BCryptEncrypt", key, secret, 16, 0, ivbuf, 16, 0, 0, size, 0) == 0
+    assert word(size, 4) == 16 and engine.read(ivbuf, 16) == plain
+    # With the vector given; then with none, which goes on from the last block; then with
+    # the vector's first byte raised by one.
+    steps = [
+        (plain, "c6a13b37878f5b826f4f8162a1c8d879"),
+        (None, "b58a1064d8aca99bd9b0405b8545f5bb"),
+        (bytes([1]) + plain[1:], "e37cd363dd7c87a09aff0e3e60e09c82"),
+    ]
+    for vector, expected in steps:
+        if vector is not None:
+            engine.write(ivbuf, vector)
+        given = (ivbuf, 16) if vector is not None else (0, 0)
+        assert ask("BCryptEncrypt", key, secret, 16, 0, *given, out, 16, size, 0) == 0
+        assert word(size, 4) == 16 and engine.read(out, 16).hex() == expected
+        if vector is not None:
+            assert engine.read(ivbuf, 16) == engine.read(out, 16)

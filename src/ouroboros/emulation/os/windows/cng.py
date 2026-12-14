@@ -113,7 +113,7 @@ def _get(os: Windows, handle: Value, name_at: int, at: Value, room: int, got: Va
     if digest in HASHES:
         answers["HashDigestLength"] = len(Hash(digest).value())
     if isinstance(thing, Key):
-        answers["KeyLength"] = len(thing.material) * 8
+        answers["KeyLength"] = answers["KeyStrength"] = len(thing.material) * 8
     if name not in answers:
         return NOT_SUPPORTED
     os.put(got, 4)
