@@ -85,7 +85,10 @@ def arity() -> dict[str, int]:
     """
     text = files("ouroboros.emulation.os.windows").joinpath("win32_arity.json").read_text()
     # Three the import libraries leave to the compiler, which old programs still import.
-    extra = {"InterlockedIncrement": 1, "InterlockedDecrement": 1, "InterlockedExchange": 2}
+    extra = {
+        "InterlockedIncrement": 1, "InterlockedDecrement": 1, "InterlockedExchange": 2,
+        "InterlockedExchangeAdd": 2, "InterlockedCompareExchange": 3,
+    }  # fmt: skip
     return json.loads(text) | extra
 
 
@@ -654,6 +657,26 @@ def _get_context(os: Process, args: list[Value]) -> Value:
 
 
 quiet({"BlockInput": 1}, 1)
+SET_WALLPAPER = 0x14
+
+
+@library("SystemParametersInfoA", 4)
+@library("SystemParametersInfoW", 4)
+def _parameters(os: Process, args: list[Value]) -> Value:
+    """A desktop setting read or changed (Wine: win32u/sysparams.c).
+
+    ponytail: only setting the wallpaper is answered, since that is what a defender
+    wants to see; every other setting is nobody knows. Add a table of settings when a
+    program reads one and acts on it.
+    """
+    assert isinstance(os, Windows)
+    action, _, value, _ = args
+    if action != SET_WALLPAPER:
+        return None
+    wide = os.import_names.get(os.engine.at, "").endswith("W")
+    os.engine.emit("desktop wallpaper set", repr(os.text(value, wide) or ""), "T1491.001")
+    return 1
+
 
 # Clocks advance with the step count, so the time between two readings is that of a fast machine.
 

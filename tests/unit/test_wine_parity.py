@@ -1141,3 +1141,31 @@ def test_the_disk_fills_as_files_are_written_and_a_repeat_is_counted(system: Pro
     assert len(engine.events) == listed + REPEATS and engine.repeats[key] == REPEATS + 50
     engine.restore(saved)
     assert len(engine.events) == listed and key not in engine.repeats
+
+
+def test_interlocked_numbers_a_full_path_and_the_wallpaper(system: Process) -> None:
+    """kernel32/tests/sync.c (Interlocked*), path.c (GetFullPathNameA); user32/tests/sysparams.c."""
+    at = filled(system, 8)
+    system.engine.write(at, (5).to_bytes(4, "little"))
+    assert call(system, "InterlockedIncrement", at)[0] == 6
+    assert call(system, "InterlockedExchange", at, 9)[0] == 6
+    assert call(system, "InterlockedExchangeAdd", at, 0xFFFFFFFF)[0] == 9
+    assert call(system, "InterlockedCompareExchange", at, 1, 7)[0] == 8
+    assert call(system, "InterlockedCompareExchange", at, 1, 8)[0] == 8
+    assert call(system, "InterlockedDecrement", at)[0] == 0
+
+    to, part = filled(system, 64), filled(system, 8)
+    name = text(system, "notes\\a.txt", False)
+    assert call(system, "GetFullPathNameA", name, 64, to, part)[0] == len(
+        "C:\\Users\\m.keller\\notes\\a.txt"
+    )
+    assert held(system, to) == "C:\\Users\\m.keller\\notes\\a.txt"
+    last = int.from_bytes(system.engine.read(part, system.word), "little")
+    assert held(system, last) == "a.txt"
+    assert call(system, "GetFullPathNameA", name, 4, to, part)[0] == len(held(system, to)) + 1
+
+    picture = text(system, "C:\\Users\\m.keller\\b.bmp", True)
+    seen = len(system.engine.events)
+    assert call(system, "SystemParametersInfoW", 0x14, 0, picture, 1)[0] == 1
+    assert system.engine.events[seen].kind == "desktop wallpaper set"
+    assert call(system, "SystemParametersInfoW", 0x30, 0, picture, 0)[0] is None

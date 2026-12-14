@@ -355,6 +355,28 @@ def _given(function: str, text: str, room_first: bool) -> None:
 
 _given("GetTempPath", hide.ENVIRONMENT["TEMP"] + "\\", True)
 _given("GetCurrentDirectory", hide.HOME, True)
+
+
+@both("GetFullPathName", 4)
+def _full_path(os: Windows, args: list[Value], wide: bool) -> Value:
+    """A name as a whole path, and where its last part starts (Wine: kernelbase/path.c).
+
+    ponytail: `.` and `..` parts are left as written; fold them when a program is seen
+    to compare the result with something.
+    """
+    name, room, buffer, part = args
+    path = path_of(os, name, wide)
+    if path is None:
+        return fail(os, 123)  # ERROR_INVALID_NAME
+    if not buffer or (room or 0) <= len(path):
+        return len(path) + 1
+    unit = 2 if wide else 1
+    os.engine.write(buffer, encoded(path, wide))
+    last = path.rfind("\\") + 1
+    os.put(part, buffer + last * unit if last < len(path) else 0, os.word)
+    return len(path)
+
+
 _given("GetWindowsDirectory", hide.ENVIRONMENT["windir"], False)
 _given("GetSystemDirectory", hide.SYSTEM, False)
 windows("FlushFileBuffers", 1)(lambda _os, _: 1)

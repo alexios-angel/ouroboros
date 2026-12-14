@@ -11,6 +11,7 @@ dlls/ntdll/sync.c, the pool and timer callbacks dlls/ntdll/threadpool.c
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ouroboros.emulation.os.threads import FOREVER, Again, Waitable, spot
@@ -238,6 +239,32 @@ def _slist(os: Windows, args: list[Value]) -> Value:
     if args[0]:
         os.engine.write(args[0], bytes(2 * os.word))
     return 0
+
+
+def _interlocked(name: str, count: int, change: Callable[[int, list[int]], int], new: bool) -> None:
+    """A 32-bit number changed in one step (Wine: kernel32/sync.c). Threads here take
+    turns between instructions, so the change is whole without more being done."""
+
+    @windows(name, count)
+    def _changed(os: Windows, args: list[Value]) -> Value:
+        if not args[0] or None in args:
+            return None
+        old = int.from_bytes(os.engine.read(args[0], 4), "little")
+        result = change(old, [arg or 0 for arg in args[1:]]) & 0xFFFFFFFF
+        os.put(args[0], result)
+        return result if new else old
+
+
+_interlocked("InterlockedIncrement", 1, lambda old, _: old + 1, True)
+_interlocked("InterlockedDecrement", 1, lambda old, _: old - 1, True)
+_interlocked("InterlockedExchange", 2, lambda _, given: given[0], False)
+_interlocked("InterlockedExchangeAdd", 2, lambda old, given: old + given[0], False)
+_interlocked(
+    "InterlockedCompareExchange",
+    3,
+    lambda old, given: given[0] if old == given[1] & 0xFFFFFFFF else old,
+    False,
+)
 
 
 @windows("InterlockedPushEntrySList", 2)
