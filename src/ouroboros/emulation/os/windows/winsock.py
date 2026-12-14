@@ -92,3 +92,15 @@ def _set_last(os: Windows, args: list[Value]) -> Value:
 # The newer way to make a socket: answered like `socket`, its three extra settings unread.
 for _name in ("WSASocketA", "WSASocketW"):
     windows(_name, 6)(lambda os, _args: os.handle())
+
+
+@windows("WSAIoctl", 9)
+def _control(os: Windows, args: list[Value]) -> Value:
+    """A control asked of a socket: recorded with its code, and told the socket has no such.
+
+    ponytail: no control is carried out (no address list, no extension function is
+    given); each joins here by its code when a run is seen to need it.
+    """
+    code = args[1]
+    os.engine.emit("socket control", "code nobody knows" if code is None else f"code {code:#x}")
+    return fail(os, 10045, SOCKET_ERROR)
