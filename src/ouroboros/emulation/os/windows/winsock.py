@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.machine import LOCAL
 from ouroboros.emulation.os.windows.kernel32 import fail, windows
 from ouroboros.emulation.os.windows.model import Windows, quiet
@@ -152,3 +153,33 @@ def _accept_ex(os: Windows, _args: list[Value]) -> Value:
 
 
 quiet({"GetAcceptExSockaddrs": 8})
+
+
+@windows("gethostname", 2)
+def _host_name(os: Windows, args: list[Value]) -> Value:
+    """The machine's name; no room for it, or nowhere to put it, is WSAEFAULT (Wine's
+    `dlls/ws2_32/protocol.c`)."""
+    name = hide.COMPUTER.encode() + b"\0"
+    if not args[0] or args[1] is None or args[1] < len(name):
+        return fail(os, 10014, SOCKET_ERROR)
+    os.engine.write(args[0], name)
+    return 0
+
+
+@windows("gethostbyname", 1)
+def _host_by_name(os: Windows, args: list[Value]) -> Value:
+    """The machine's own name, `localhost` and nothing give its own address as a hostent;
+    any other name is looked up nowhere and not found (11001). The name is the indicator."""
+    name = (os.text(args[0], False) or "") if args[0] else ""
+    if name.lower() not in ("", "localhost", hide.COMPUTER.lower()):
+        os.engine.emit("name looked up", name, "T1071.004")
+        return fail(os, 11001)
+    word = os.word
+    at = os.allocate(6 * word + 4 + len(hide.COMPUTER) + 1)
+    address, text = at + 6 * word, at + 6 * word + 4
+    os.engine.write(address, bytes(LOCAL))
+    os.engine.write(text, hide.COMPUTER.encode() + b"\0")
+    # Four words: h_name, h_aliases, h_addrtype with h_length, h_addr_list. Then the list
+    # of one address and its end, which is the empty list of other names too.
+    os.words(at, text, at + 5 * word, 2 | 4 << 16, at + 4 * word, address, 0)
+    return at

@@ -964,7 +964,7 @@ quiet({
     "IsProcessorFeaturePresent": 1,
 }, 1)  # fmt: skip
 # Nothing is there to read, nobody answers, nothing is found.
-quiet({"gethostbyname": 1, "closesocket": 1}, 0)
+quiet({"closesocket": 1}, 0)
 
 # The C runtime's start-up.
 

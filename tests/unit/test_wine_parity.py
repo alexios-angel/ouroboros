@@ -712,3 +712,20 @@ def test_a_file_is_cut_where_its_handle_stands(system: Process) -> None:
     missing = text(system, "C:\\none.bin", False)
     assert call(system, "SetFileAttributesA", missing, 2) == (0, 2)
     assert call(system, "GetFileAttributesExA", missing, 0, record) == (0, 2)
+
+
+def test_the_machine_knows_its_own_name_and_address(system: Process) -> None:
+    """ws2_32/tests/sock.c (test_gethostname): nowhere to put the name, or too little room,
+    is WSAEFAULT; the name then resolves to one address of four bytes; a stranger's does not."""
+    at = filled(system, 64)
+    assert call(system, "gethostname", 0, 64) == (MINUS, 10014)
+    assert call(system, "gethostname", at, 2) == (MINUS, 10014)
+    assert call(system, "gethostname", at, 64)[0] == 0
+    entry = call(system, "gethostbyname", at)[0]
+    assert isinstance(entry, int) and entry
+    kind, length = (int.from_bytes(system.engine.read(entry + 16 + n, 2), "little") for n in (0, 2))
+    assert (kind, length) == (2, 4)
+    first = int.from_bytes(system.engine.read(entry + 24, 8), "little")
+    assert int.from_bytes(system.engine.read(first, 8), "little")
+    assert int.from_bytes(system.engine.read(first + 8, 8), "little") == 0
+    assert call(system, "gethostbyname", text(system, "c2.example", False)) == (0, 11001)
