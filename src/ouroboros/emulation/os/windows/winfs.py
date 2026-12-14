@@ -853,6 +853,28 @@ def _set_end(os: Windows, args: list[Value]) -> Value:
     return 1
 
 
+@both("GetTempFileName", 4)
+def _temporary(os: Windows, args: list[Value], wide: bool) -> Value:
+    """A name for a temporary file in a folder that exists; with no number given, one is
+    found that is free and the empty file is made (Wine: dlls/kernelbase/file.c)."""
+    folder_at, prefix_at, unique, to = args
+    if unique is None or None in (folder_at, prefix_at, to):
+        return None
+    folder = path_of(os, folder_at, wide) if folder_at else None
+    if folder is None or not to:
+        return fail(os, 87)
+    if kind(os, folder) != DIRECTORY:
+        return fail(os, 267)  # not a directory
+    start = folder.rstrip("\\") + "\\" + ((os.text(prefix_at, wide) or "")[:3] if prefix_at else "")
+    unique &= 0xFFFF
+    if not unique:
+        # ponytail: the first free number from 1, where Windows starts from its tick count.
+        unique = next(n for n in range(1, 0x10000) if not kind(os, f"{start}{n:X}.tmp"))
+        os.store.files[f"{start}{unique:X}.tmp".lower()] = bytearray()
+    os.engine.write(to, encoded(f"{start}{unique:X}.tmp", wide))
+    return unique
+
+
 # The C runtime's streams (`FILE *`), on the same made-up disk as handles. A stream is a
 # block of the program's own memory, so its pointer is real, kept with [path, position,
 # end met]. Checked against Wine's dlls/msvcrt/file.c.

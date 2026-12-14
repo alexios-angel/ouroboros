@@ -1008,3 +1008,16 @@ def test_the_old_wide_format_takes_no_count(system: Process) -> None:
     to = filled(system, 64)
     assert call(system, "swprintf", to, text(system, "no count", True))[0] == 8
     assert system.engine.read(to, 18).decode("utf-16-le") == "no count\0"
+
+
+def test_a_temporary_file_is_named_and_made(system: Process) -> None:
+    """kernel32/tests/path.c (test_GetTempFileNameA) and file.c: prefix cut to three, hex number."""
+    to, folder = filled(system, 64), text(system, "C:\\Users\\m.keller", False)
+    prefix = text(system, "prefix", False)
+    assert call(system, "GetTempFileNameA", folder, prefix, 0xABCD, to) == (0xABCD, UNSET)
+    assert held(system, to) == "C:\\Users\\m.keller\\preABCD.tmp"
+    assert call(system, "GetFileAttributesA", to)[0] == MINUS  # a number given: not made
+    made = call(system, "GetTempFileNameA", folder, prefix, 0, to)[0]
+    assert made and call(system, "GetFileAttributesA", to)[0] != MINUS
+    missing = text(system, "C:\\no\\such\\folder", False)
+    assert call(system, "GetTempFileNameA", missing, prefix, 0, to) == (0, 267)
