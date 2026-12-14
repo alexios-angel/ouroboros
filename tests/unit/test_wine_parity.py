@@ -553,3 +553,19 @@ def test_a_request_is_answered_200_with_no_body(system: Process) -> None:
     assert call(system, "HttpQueryInfoA", 1, 1, at, size, 0) == (0, 12150)
     assert call(system, "InternetReadFile", 1, at, 16, size)[0] == 1
     assert int.from_bytes(system.engine.read(size, 4), "little") == 0
+
+
+def test_freed_heap_memory_is_handed_out_again_zeroed(system: Process) -> None:
+    """kernel32/tests/heap.c shape: free answers 1, and a long run does not use the heap up."""
+    first = call(system, "HeapAlloc", 0x60000000, 8, 100)[0]
+    assert isinstance(first, int)
+    system.engine.write(first, b"left behind")
+    top = system.top
+    assert call(system, "HeapFree", 0x60000000, 0, first)[0] == 1
+    assert call(system, "HeapFree", 0x60000000, 0, first)[0] == 1  # twice: left alone
+    again = call(system, "HeapAlloc", 0x60000000, 8, 100)[0]
+    assert again == first and system.top == top
+    assert system.engine.read(first, 11) == bytes(11)
+    assert call(system, "HeapSize", 0x60000000, 0, again)[0] == 100
+    assert call(system, "HeapAlloc", 0x60000000, 8, 100)[0] != first
+    assert call(system, "LocalFree", call(system, "LocalAlloc", 0x40, 32)[0])[0] == 0

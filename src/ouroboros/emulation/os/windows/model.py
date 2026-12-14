@@ -782,8 +782,7 @@ def _nt_allocate(os: Process, args: list[Value]) -> Value:
     return hide.SUCCESS
 
 
-quiet({"VirtualProtect": 4, "VirtualFree": 3, "HeapFree": 3, "LocalFree": 1, "GlobalFree": 1,
-       "FlushInstructionCache": 3, "VirtualProtectEx": 5}, 1)  # fmt: skip
+quiet({"VirtualProtect": 4, "VirtualFree": 3, "FlushInstructionCache": 3, "VirtualProtectEx": 5}, 1)
 for _name in ("NtProtectVirtualMemory", "NtWriteFile", "NtReadFile", "NtDelayExecution",
               "NtSetInformationProcess", "NtSetContextThread"):  # fmt: skip
     native(_name)(lambda _os, _args: hide.SUCCESS)
@@ -791,7 +790,6 @@ for _name in ("NtProtectVirtualMemory", "NtWriteFile", "NtReadFile", "NtDelayExe
 # ponytail: accepted and not kept; an exception raised in code a program loaded for
 # itself is dispatched without these tables, so only its vectored handlers see it.
 quiet({"RtlAddFunctionTable": 3, "RtlDeleteFunctionTable": 1}, 1)
-quiet({"RtlFreeHeap": 3}, 1)
 quiet({"NtFlushInstructionCache": 3, "ZwFlushInstructionCache": 3})
 
 # Modules and functions found by name.

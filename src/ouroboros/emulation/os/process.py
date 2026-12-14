@@ -131,6 +131,9 @@ class Process:
         self.files = Descriptors()
         self.handles = 3
         self.top = HEAP
+        # What `allocate` handed out and still stands, and what came back, by size.
+        self.blocks: dict[int, int] = {}
+        self.freed: dict[int, list[int]] = {}
         self.entry = 0
         self.import_names: dict[int, str] = {}
         self.import_gates: dict[str, int] = {}
@@ -216,7 +219,7 @@ class Process:
     def save(self) -> tuple[Any, ...]:
         return (
             (deepcopy(self.files), self.handles),
-            self.top,
+            (self.top, dict(self.blocks), {size: list(at) for size, at in self.freed.items()}),
             dict(self.asked),
             list(self.pending),
             list(self.passes),
@@ -245,7 +248,11 @@ class Process:
         """Before a machine kept in a file is put back: map again what it mapped as it ran."""
 
     def reload(self, held: tuple[Any, ...]) -> None:
-        files, self.top, asked, pending, passes, threads, *rest = held
+        files, heap, asked, pending, passes, threads, *rest = held
+        # A machine kept before freed memory was handed out again holds only the top.
+        self.top, blocks, freed = heap if isinstance(heap, tuple) else (heap, {}, {})
+        self.blocks = dict(blocks)
+        self.freed = {size: list(at) for size, at in freed.items()}
         self.files, self.handles = deepcopy(files[0]), files[1]
         self.resume, self.answer, self.then = rest
         self.asked, self.pending = dict(asked), list(pending)
@@ -342,9 +349,25 @@ class Process:
 
     def allocate(self, size: Value) -> int:
         """Fresh zeroed memory of at least `size` bytes, a whole number of pages."""
-        self.top = (self.top + 0xFFF) & ~0xFFF
-        self.top += ((size or 0x1000) + 0xFFF) & ~0xFFF
-        return self.top - (((size or 0x1000) + 0xFFF) & ~0xFFF)
+        pages = ((size or 0x1000) + 0xFFF) & ~0xFFF
+        spare = self.freed.get(pages)
+        if spare:
+            at = spare.pop()
+            self.engine.write(at, bytes(pages))
+        else:
+            # ponytail: the heap is 256 MiB and its end is not checked; a program that
+            # keeps more than that alive ends with a read of unmapped memory.
+            at = (self.top + 0xFFF) & ~0xFFF
+            self.top = at + pages
+        self.blocks[at] = pages
+        return at
+
+    def release(self, at: Value) -> None:
+        """Take back what `allocate` handed out at `at`, to hand it out again; an address
+        it did not hand out, or one already taken back, is left alone."""
+        pages = self.blocks.pop(at or 0, None)
+        if pages is not None:
+            self.freed.setdefault(pages, []).append(at or 0)
 
     def start(self, arguments: tuple[str, ...]) -> None:
         """Lay out the stack and the thread block as this system starts a program."""
@@ -713,7 +736,8 @@ def _calloc(os: Process, args: list[Value]) -> Value:
 @library("_ZdlPv", 1)
 @library("_ZdaPv", 1)
 @library("free", 1)
-def _free(_os: Process, _args: list[Value]) -> Value:
+def _free(os: Process, args: list[Value]) -> Value:
+    os.release(args[0])
     return 0
 
 

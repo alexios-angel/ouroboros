@@ -148,6 +148,21 @@ def _heap_alloc(os: Windows, args: list[Value]) -> Value:
     return block + 16
 
 
+@windows("HeapFree", 3)
+@windows("RtlFreeHeap", 3)
+def _heap_free(os: Windows, args: list[Value]) -> Value:
+    if args[2]:
+        os.release(args[2] - 16)
+    return 1
+
+
+@windows("LocalFree", 1)
+@windows("GlobalFree", 1)
+def _local_free(os: Windows, args: list[Value]) -> Value:
+    os.release(args[0])
+    return 0  # nothing is the answer when it worked (Wine's dlls/kernelbase/memory.c)
+
+
 @windows("HeapSize", 3)
 @windows("RtlSizeHeap", 3)
 def _heap_size(os: Windows, args: list[Value]) -> Value:
@@ -163,6 +178,7 @@ def _heap_realloc(os: Windows, args: list[Value]) -> Value:
     grown = _heap_alloc(os, [heap, flags, size])
     assert grown is not None
     os.engine.write(grown, os.engine.read(block, min(number(os, block - 16), size)))
+    os.release(block - 16)
     return grown
 
 
