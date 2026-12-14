@@ -70,13 +70,15 @@ head: _atom+
 _atom: paren | index | NAME | NUMBER | STRING | CHAR | OP | QUESTION
 
 LABEL.2: /(?!(?:default|case)\b)[A-Za-z_]\w*(?=\s*:(?!:))/
-NAME: /[A-Za-z_]\w*/
-NUMBER: /\d[\w.]*/
-STRING: /"(\\.|[^"\\])*"/
-CHAR: /'(\\.|[^'\\])*'/
 QUESTION: "?"
-OP: /->|\+\+|--|<<=|>>=|<<|>>|<=|>=|==|!=|&&|\|\||[-+*\/%&|^]=|[-+*\/%&|^~!<>=.,]/
-COMMENT: /\/\*(.|\n)*?\*\// | /\/\/[^\n]*/ | /#[^\n]*/
+OP: "->" | "++" | "--" | "<<=" | ">>=" | "<<" | ">>" | "<=" | ">=" | "==" | "!=" | "&&" | "||"
+    | "-=" | "+=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
+    | "-" | "+" | "*" | "/" | "%" | "&" | "|" | "^" | "~" | "!" | "<" | ">" | "=" | "." | ","
+%import ouro.NAME
+%import ouro.C_NUMBER -> NUMBER
+%import ouro.DOUBLE_QUOTED -> STRING
+%import ouro.SINGLE_QUOTED -> CHAR
+%import ouro.ANY_COMMENT -> COMMENT
 %import common.WS
 %ignore WS
 %ignore COMMENT

@@ -9,6 +9,7 @@ from importlib.resources.abc import Traversable
 from lark import Lark, Token, Tree
 from lark.exceptions import UnexpectedInput
 
+from ouroboros.core.grammar import compiled
 from ouroboros.sleigh.slaspec.errors import SleighError
 from ouroboros.sleigh.slaspec.lexer import Line, lines
 
@@ -16,7 +17,7 @@ from ouroboros.sleigh.slaspec.lexer import Line, lines
 @cache
 def _grammar() -> Lark:
     text = files("ouroboros.sleigh.slaspec").joinpath("sleigh.lark").read_text(encoding="utf-8")
-    return Lark(text, parser="lalr", lexer="contextual", maybe_placeholders=True)
+    return compiled(text, lexer="contextual", maybe_placeholders=True)
 
 
 def parse(folder: Traversable, name: str) -> tuple[Tree[Token], list[Line]]:

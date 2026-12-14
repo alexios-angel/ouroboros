@@ -43,14 +43,14 @@ RESERVED = frozenset(_RESERVED_WORDS.split())
 
 _C_TOKENS = r"""
 start: (IDENT | NUMBER | STRING | COMMENT | SPACE | MARK)*
-NUMBER: DIGIT ("_" | "." | LETTER | DIGIT)*
 STRING: ESCAPED_STRING
 COMMENT: C_COMMENT
 SPACE: WS
 MARK: ";" | "=" | "(" | ")" | "{" | "}" | "*" | "+" | "," | ">" | "<" | "-" | "!" | "&" | "%"
     | ":" | "|" | "[" | "]" | "/" | "." | "^" | "~" | "?" | "#" | "'" | "\\" | "@" | "$" | "`"
-%import common (LETTER, DIGIT, WS, ESCAPED_STRING, C_COMMENT)
+%import common (WS, ESCAPED_STRING, C_COMMENT)
 %import ouro.NAME -> IDENT
+%import ouro.C_NUMBER -> NUMBER
 """
 
 

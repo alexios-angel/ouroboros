@@ -37,7 +37,6 @@ GRAMMAR = r"""
     FLAG: "-" | "+" | " " | "#"
     ZERO: "0"
     NONZERO: "1".."9"
-    DIGIT: "0".."9"
     DOT: "."
     SIZE: "I64" | "I32" | "ll" | "hh" | "h" | "l" | "w" | "z" | "t" | "j"
     NUMBER: "d" | "i" | "u" | "x" | "X" | "o"
@@ -45,6 +44,7 @@ GRAMMAR = r"""
     CHAR: "c" | "C"
     // Everything up to the next conversion; lark has no built-in for "any character but".
     PLAIN: /[^%]+/
+    %import common.DIGIT
 """
 
 _PARSER = compiled(GRAMMAR)

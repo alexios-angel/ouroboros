@@ -11,6 +11,9 @@
 NAME: ("_" | LETTER) ("_" | LETTER | DIGIT)*
 DOLLAR_NAME: ("_" | "$" | LETTER) ("_" | "$" | LETTER | DIGIT)*
 
+// A number as C writes one, with its base, its point and its suffix: `0x1fUL`, `1.5e3`.
+C_NUMBER: DIGIT ("_" | "." | LETTER | DIGIT)*
+
 // A whole number that may be negative.
 NUMBER: "-"? INT
 
