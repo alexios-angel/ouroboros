@@ -127,3 +127,18 @@ def test_lstrcmp_takes_a_missing_string_as_the_least(system: Process) -> None:
     for one, two, answer in ((empty, empty, 0), (0, 0, 0), (empty, 0, 1), (0, empty, -1)):
         got = call(system, "lstrcmpA", one, two)[0]
         assert isinstance(got, int) and got & MINUS == answer & MINUS
+
+
+def test_memory_asked_for_at_an_address_is_there_or_nowhere(system: Process) -> None:
+    """kernel32/tests/virtual.c: an address asked for is the one given, or the call fails."""
+    reserve, commit, invalid_address = 0x2000, 0x1000, 487
+    # Committing what nobody reserved is refused; reserving grants the address itself.
+    assert call(system, "VirtualAlloc", 0x3000_0000, 0x66000, commit, 4) == (0, invalid_address)
+    asked = call(system, "VirtualAlloc", 0x3000_0000, 0x66000, reserve | commit, 4)
+    assert asked == (0x3000_0000, UNSET)
+    # An address inside a 64 KiB step is rounded down to it; memory in use is refused.
+    assert call(system, "VirtualAlloc", 0x3200_1234, 0x1000, reserve, 4)[0] == 0x3200_0000
+    assert call(system, "VirtualAlloc", 0x3006_0000, 0x10_0000, reserve, 4) == (0, invalid_address)
+    # Committing inside the reservation gives the page asked for, and it can be written.
+    assert call(system, "VirtualAlloc", 0x3000_3010, 0x20, commit, 4)[0] == 0x3000_3000
+    system.engine.write(0x3000_3000, b"ok")

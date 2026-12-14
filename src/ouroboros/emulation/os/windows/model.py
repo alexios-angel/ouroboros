@@ -693,14 +693,43 @@ def _frequency(os: Process, args: list[Value]) -> Value:
 # Memory.
 
 
+def _placed(os: Process, address: Value, size: Value, kind: Value) -> Value:
+    """Memory at an address of the program's choosing: that address, or none at all.
+
+    Windows never answers with another address than the one asked for (Wine's
+    dlls/ntdll/unix/virtual.c): a reservation is granted where it is free, at a multiple
+    of 64 KiB, and committing alone succeeds only over memory already there. A loader
+    that asks for its image's own base relies on this to know whether to relocate.
+    """
+    assert isinstance(os, Windows)
+    if not address:
+        return os.allocate(size)
+    if size is None or kind is None:
+        return None
+    memory = os.engine.memory
+    start, stop = address & ~0xFFF, (address + (size or 1) + 0xFFF) & ~0xFFF
+    # ponytail: "already there" is one region holding the whole range; a range laid
+    # over several regions is refused, which Windows would grant.
+    held = memory.region_at(start)
+    if held is not None and stop <= held.stop:
+        return start
+    start &= ~0xFFFF
+    taken = any(region.start < stop and start < region.stop for region in memory.regions)
+    if taken or not kind & 0x2000:
+        os.last_error = 487  # ERROR_INVALID_ADDRESS
+        return 0
+    memory.map(start, stop - start, READ | WRITE, "allocated")
+    return start
+
+
 @library("VirtualAlloc", 4)
 def _virtual_alloc(os: Process, args: list[Value]) -> Value:
-    return os.allocate(args[1])
+    return _placed(os, args[0], args[1], args[2])
 
 
 @library("VirtualAllocEx", 5)
 def _virtual_alloc_ex(os: Process, args: list[Value]) -> Value:
-    return os.allocate(args[2])
+    return _placed(os, args[1], args[2], args[3])
 
 
 @library("LocalAlloc", 2)
@@ -712,9 +741,13 @@ def _local_alloc(os: Process, args: list[Value]) -> Value:
 @native("NtAllocateVirtualMemory")
 def _nt_allocate(os: Process, args: list[Value]) -> Value:
     assert isinstance(os, Windows)
-    _, base, _, size, _, _ = args
+    _, base, _, size, kind, _ = args
     wanted = None if not size else int.from_bytes(os.engine.read(size, os.word), "little")
-    os.put(base, os.allocate(wanted), os.word)
+    asked = int.from_bytes(os.engine.read(base, os.word), "little") if base else 0
+    got = _placed(os, asked, wanted, kind)
+    if not got:
+        return None if got is None else 0xC0000018  # STATUS_CONFLICTING_ADDRESSES
+    os.put(base, got, os.word)
     return hide.SUCCESS
 
 
