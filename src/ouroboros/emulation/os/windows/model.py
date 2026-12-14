@@ -121,6 +121,8 @@ class Store:
     kept: dict[tuple[int, str], int] = field(default_factory=dict)
     # Work made for the thread pool by its handle: the callback, its context, its threads.
     pool: dict[int, list[Any]] = field(default_factory=dict)
+    # Keys and hashes of the cryptographic provider, by handle.
+    crypto: dict[int, Any] = field(default_factory=dict)
 
 
 class Windows(Process):

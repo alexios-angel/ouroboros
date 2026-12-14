@@ -822,3 +822,78 @@ def test_random_bytes_asked_of_windows_are_the_models_own_and_said_so(tmp_path: 
     assert first != second and len(set(first)) > 8
     assert told(engine, "random")[0].startswith("16 bytes asked for")
     assert LIBRARY["BCryptGenRandom"][1](process, [0, at, 8, 0]) == 0
+
+
+def test_the_windows_provider_computes_hashes_keys_and_ciphers(tmp_path: Path) -> None:
+    import hashlib
+
+    from ouroboros.emulation.os.process import LIBRARY
+    from ouroboros.emulation.os.windows import crypt
+
+    # The published vectors for one block of AES-128 and AES-256, and for RC4.
+    plain = bytes.fromhex("00112233445566778899aabbccddeeff")
+    for size, wanted in (
+        (16, "69c4e0d86a7b0430d8cdb78070b4c55a"),
+        (32, "8ea2b7ca516745bfeafc49904b496089"),
+    ):
+        keys = crypt.schedule(bytes(range(size)))
+        assert crypt.aes_block(keys, plain).hex() == wanted
+        assert crypt.aes_block(keys, bytes.fromhex(wanted), True) == plain
+    assert crypt.Key(crypt.RC4, b"Key").rc4(b"Plaintext").hex() == "bbf316e8d940af0ad3"
+
+    engine, process, _entry = machine(tmp_path, "env-pe-x86_64/envwin.O1.exe")
+    at = process.allocate(4096)
+    out, size = at + 2048, at + 3072
+
+    def call(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](process, list(args))
+
+    def handle() -> int:
+        return int.from_bytes(engine.read(out, 8), "little")
+
+    def sized(count: int) -> None:
+        engine.write(size, count.to_bytes(4, "little"))
+
+    # A hash, then a key derived from it: longer than the hash, so stretched.
+    engine.write(at, b"abc")
+    assert call("CryptCreateHash", 7, 0x8004, 0, 0, out) == 1
+    digest = handle()
+    assert call("CryptHashData", digest, at, 3, 0) == 1
+    sized(64)
+    assert call("CryptGetHashParam", digest, 2, at + 64, size, 0) == 1
+    assert engine.read(at + 64, 20) == hashlib.sha1(b"abc").digest()
+    assert call("CryptCreateHash", 7, 0x1234, 0, 0, out) == 0 and process.last_error == 0x80090008
+    assert call("CryptDeriveKey", 7, 0x6610, digest, 0, out) == 1
+    key = handle()
+    padded = hashlib.sha1(b"abc").digest().ljust(64, b"\0")
+    wanted = b"".join(hashlib.sha1(bytes(p ^ b for b in padded)).digest() for p in (0x36, 0x5C))
+    assert process.store.crypto[key].material == wanted[:32]
+    # Twenty bytes are enciphered to two blocks and come back as they were.
+    message = b"twenty bytes of text"
+    engine.write(at, message)
+    sized(20)
+    assert call("CryptEncrypt", key, 0, 1, 0, 0, size, 0) == 1
+    assert int.from_bytes(engine.read(size, 4), "little") == 32
+    sized(20)
+    assert call("CryptEncrypt", key, 0, 1, 0, at, size, 16) == 0 and process.last_error == 234
+    sized(20)
+    assert call("CryptEncrypt", key, 0, 1, 0, at, size, 64) == 1
+    assert engine.read(at, 20) != message and "T1486" in [e.technique for e in engine.events]
+    assert call("CryptDecrypt", key, 0, 1, 0, at, size) == 1
+    assert engine.read(at, 20) == message and int.from_bytes(engine.read(size, 4), "little") == 20
+    # A session key leaves wrapped by an RSA key and comes back through its private half.
+    assert call("CryptGenKey", 7, 1, 512 << 16, out) == 1
+    pair = handle()
+    sized(1024)
+    assert call("CryptExportKey", key, pair, 1, 0, at, size) == 1
+    length = int.from_bytes(engine.read(size, 4), "little")
+    assert length == 12 + 64
+    assert call("CryptImportKey", 7, at, length, pair, 0, out) == 1
+    assert process.store.crypto[handle()].material == wanted[:32]
+    sized(1024)
+    assert call("CryptExportKey", pair, 0, 7, 0, at, size) == 1
+    assert call("CryptImportKey", 7, at, 1024, 0, 0, out) == 1
+    assert process.store.crypto[handle()].d == process.store.crypto[pair].d
+    kinds = " ".join(told(engine, "key"))
+    assert "derived from a sha1 hash" in kinds and "512-bit RSA, private" in kinds
+    assert call("CryptDestroyKey", key) == 1 and call("CryptDecrypt", key, 0, 1, 0, at, size) == 0

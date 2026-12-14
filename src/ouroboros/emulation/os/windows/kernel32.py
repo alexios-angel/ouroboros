@@ -623,36 +623,3 @@ def _split(os: Windows, args: list[Value]) -> Value:
         place += 2 * len(part) + 2
     os.put(args[1], len(parts))
     return at
-
-
-# The cryptographic provider: handed out, asked for random bytes, given back.
-# ponytail: keys, hashing and encryption (CryptImportKey, CryptEncrypt and the rest)
-# have no models; add them when a sample's run needs to get past them.
-
-
-def _provider(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
-    os.put(args[0], os.handle(), os.word)
-    return 1
-
-
-library("CryptAcquireContextA", 5)(_provider)
-library("CryptAcquireContextW", 5)(_provider)
-library("CryptReleaseContext", 2)(lambda _os, _args: 1)
-
-
-def _random(os: Process, at: Value, count: Value) -> Value:
-    """Fill a buffer with the model's own bytes: the same in every run, and said to be."""
-    if at is None or count is None:
-        return None
-    drawn = os.files.drawn
-    os.files.drawn += count
-    os.engine.write(at, bytes((drawn + n) * 167 + 13 & 0xFF for n in range(count)))
-    os.engine.emit("random", f"{count} bytes asked for at {at:#x}: given the model's fixed bytes")
-    return 1
-
-
-library("CryptGenRandom", 3)(lambda os, args: _random(os, args[2], args[1]))
-# `RtlGenRandom` by its exported name; `BCryptGenRandom` answers 0 for success.
-library("SystemFunction036", 2)(lambda os, args: _random(os, args[0], args[1]))
-library("BCryptGenRandom", 4)(lambda os, args: _random(os, args[1], args[2]) and 0)
