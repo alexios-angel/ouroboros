@@ -117,6 +117,8 @@ class Store:
     # Keys the program made or changed, each value's type and bytes; open keys by handle.
     keys: dict[str, dict[str, tuple[int, bytes]]] = field(default_factory=dict)
     keys_open: dict[int, str] = field(default_factory=dict)
+    # The process each handle `OpenProcess` gave stands for, by its id.
+    processes: dict[int, int] = field(default_factory=dict)
     # Events, mutexes and semaphores the program named, each by its handle.
     named: dict[str, int] = field(default_factory=dict)
     # The table of gates made for each COM interface handed out.
@@ -841,7 +843,6 @@ def _function(os: Process, args: list[Value]) -> Value:
 # Files, the registry, processes, the network: a handle or "not there", and a line in the record.
 
 
-@library("OpenProcess", 3)
 @library("CreateToolhelp32Snapshot", 2)
 @library("InternetOpenA", 5)
 @library("InternetOpenW", 5)

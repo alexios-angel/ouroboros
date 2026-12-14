@@ -14,6 +14,7 @@ event with a second answer, like the debugger checks.
 from __future__ import annotations
 
 import string
+import struct
 import unicodedata
 from collections.abc import Callable
 from typing import cast
@@ -740,3 +741,91 @@ def _map_string(os: Windows, args: list[Value], wide: bool) -> Value:
 def _map_string_named(os: Windows, args: list[Value]) -> Value:
     # ponytail: every locale name is taken as the user's own.
     return _mapped(os, args[1], args[2:6], True)
+
+
+OWN_PROCESS = 1000
+
+
+@windows("OpenProcess", 3)
+def _open_process(os: Windows, args: list[Value]) -> Value:
+    """A handle of a process on the made-up machine's list; any other id is error 87, as
+    Wine's `dlls/kernelbase/process.c` passes on from the kernel."""
+    if args[2] is None:
+        return None
+    if args[2] != OWN_PROCESS and args[2] not in {row[0] for row in hide.PROCESSES[1:]}:
+        return fail(os, INVALID_PARAMETER)
+    handle = os.handle()
+    os.store.processes[handle] = args[2]
+    return handle
+
+
+def _image_of(os: Windows, handle: Value) -> str | None:
+    """The file a process was started from: the program's own, or a system file's."""
+    if handle is not None and handle & 0xFFFFFFFF == 0xFFFFFFFF:
+        return os.path
+    identity = os.store.processes.get(handle or 0)
+    if identity is None:
+        return None
+    if identity == OWN_PROCESS:
+        return os.path
+    name = next(row[3] for row in hide.PROCESSES if row[0] == identity)
+    # ponytail: the shell from the Windows folder, every other process from System32.
+    folder = "C:\\Windows\\" if name == "explorer.exe" else "C:\\Windows\\System32\\"
+    return folder + name
+
+
+@both("QueryFullProcessImageName", 4)
+def _process_image(os: Windows, args: list[Value], wide: bool) -> Value:
+    """Checked against Wine's `dlls/kernelbase/process.c`: the room is given and the length
+    is left in characters, and too little room is error 122."""
+    handle, _flags, to, counted = args
+    path = _image_of(os, handle)
+    if path is None:
+        return fail(os, INVALID_HANDLE)
+    if not to or not counted:
+        return fail(os, INVALID_PARAMETER)
+    room = int.from_bytes(os.engine.read(counted, 4), "little")
+    if room <= len(path):
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.engine.write(to, encoded(path, wide))
+    os.put(counted, len(path))
+    return 1
+
+
+# What Windows calls a region's protection, by what may be done there (execute, write, read).
+PROTECTION = {0: 1, 4: 2, 6: 4, 2: 4, 1: 0x10, 5: 0x20, 7: 0x40, 3: 0x40}
+
+
+def _queried(os: Windows, args: list[Value]) -> Value:
+    """Checked against Wine's `dlls/kernelbase/memory.c` and `kernel32/tests/virtual.c`:
+    the record of the region an address is in, or of the free room it is in; a record too
+    small is error 24, and the answer is the record's size.
+
+    ponytail: a whole mapped region is one record, as if every page of it were alike.
+    """
+    address, to, room = args
+    if address is None or room is None or not to:
+        return None
+    wide = os.word == 8
+    if room < (48 if wide else 28):
+        return fail(os, 24)
+    memory, page = os.engine.memory, address & ~0xFFF
+    region = memory.region_at(address)
+    if region is None:
+        above = min((r.start for r in memory.regions if r.start > address), default=1 << 47)
+        fields = (page, 0, 0, above - page, 0x10000, 1, 0)
+    else:
+        kind = 0x1000000 if region.name.endswith((".dll", ".exe")) or region.source else 0x20000
+        protection = PROTECTION[region.permissions & 7]
+        fields = (page, region.start, protection, region.stop - page, 0x1000, protection, kind)
+    base, allocation, first, size, state, now, kind = fields
+    if wide:
+        record = struct.pack("<2QI4xQ3I4x", base, allocation, first, size, state, now, kind)
+    else:
+        record = struct.pack("<7I", base, allocation, first, size, state, now, kind)
+    os.engine.write(to, record)
+    return len(record)
+
+
+windows("VirtualQuery", 3)(_queried)
+windows("VirtualQueryEx", 4)(lambda os, args: _queried(os, args[1:]))

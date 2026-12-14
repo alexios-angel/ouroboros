@@ -389,3 +389,49 @@ def test_a_files_record_is_given_by_handle(system: Process) -> None:
     )
     assert call(system, "GetFileInformationByHandleEx", handle, 0, to, 40)[0] == 1
     assert int.from_bytes(system.engine.read(to + 32, 4), "little") & 0x10 == 0
+
+
+def test_memory_is_asked_what_it_is(system: Process) -> None:
+    """kernel32/tests/virtual.c: VirtualQuery on committed and on free memory."""
+    import struct
+
+    wide = system.word == 8
+    size, shape = (48, "<2QI4xQ3I4x") if wide else (28, "<7I")
+    to = filled(system, 64)
+    assert call(system, "VirtualQuery", 0x3100_0000, to, size - 1) == (0, 24)
+    assert call(system, "VirtualQuery", 0x3100_0000, to, size)[0] == size
+    base, allocation, first, _, state, now, kind = struct.unpack(
+        shape, system.engine.read(to, size)
+    )
+    assert (base, allocation, first, state, now, kind) == (0x3100_0000, 0, 0, 0x10000, 1, 0)
+    made = call(system, "VirtualAlloc", 0x3100_0000, 0x3000, 0x3000, 4)[0]
+    assert made == 0x3100_0000
+    assert call(system, "VirtualQuery", made + 0x1234, to, size)[0] == size
+    base, allocation, first, length, state, now, kind = struct.unpack(
+        shape, system.engine.read(to, size)
+    )
+    assert (base, allocation, first, state, now, kind) == (
+        made + 0x1000,
+        made,
+        4,
+        0x1000,
+        4,
+        0x20000,
+    )
+    assert length >= 0x2000
+
+
+def test_a_process_is_opened_and_asked_its_file(system: Process) -> None:
+    """kernel32/tests/process.c: QueryFullProcessImageName, and a process nobody has."""
+    assert call(system, "OpenProcess", 0x1000, 0, 0xDEAD0) == (0, 87)
+    shell = call(system, "OpenProcess", 0x1000, 0, 3464)[0]
+    to, counted = filled(system, 600), filled(system, 4)
+    system.put(counted, 4)
+    assert call(system, "QueryFullProcessImageNameW", shell, 0, to, counted) == (0, 122)
+    system.put(counted, 260)
+    assert call(system, "QueryFullProcessImageNameW", shell, 0, to, counted)[0] == 1
+    assert system.text(to, True) == "C:\\Windows\\explorer.exe"
+    assert int.from_bytes(system.engine.read(counted, 4), "little") == len(
+        "C:\\Windows\\explorer.exe"
+    )
+    assert call(system, "QueryFullProcessImageNameW", 0x7777, 0, to, counted) == (0, 6)
