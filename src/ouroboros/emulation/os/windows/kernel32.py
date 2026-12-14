@@ -769,6 +769,32 @@ def _open_process(os: Windows, args: list[Value]) -> Value:
     return handle
 
 
+@windows("ProcessIdToSessionId", 2)
+def _session(os: Windows, args: list[Value]) -> Value:
+    """Every process of the made-up machine is in session 1; an id that is none is error 87."""
+    if args[0] is None or not args[1]:
+        return None
+    if args[0] != OWN_PROCESS and args[0] not in {row[0] for row in hide.PROCESSES[1:]}:
+        return fail(os, INVALID_PARAMETER)
+    os.put(args[1], 1)
+    return 1
+
+
+@windows("RtlUniform", 1)
+@windows("RtlRandom", 1)
+@windows("RtlRandomEx", 1)
+def _uniform(os: Windows, args: list[Value]) -> Value:
+    """The next number of the seed's sequence, below 0x7fffffff, left in the seed too.
+    `RtlUniform` is exactly this (Wine's dlls/ntdll/rtl.c)."""
+    # ponytail: RtlRandom and RtlRandomEx also shuffle through a table inside Windows, so
+    # their numbers differ from a real machine's; add the table if a program checks them.
+    if not args[0]:
+        return None
+    seed = int.from_bytes(os.engine.read(args[0], 4), "little")
+    os.put(args[0], result := (seed * 0x7FFFFFED + 0x7FFFFFC3) % 0x7FFFFFFF)
+    return result
+
+
 def _image_of(os: Windows, handle: Value) -> str | None:
     """The file a process was started from: the program's own, or a system file's."""
     if handle is not None and handle & 0xFFFFFFFF == 0xFFFFFFFF:

@@ -14,11 +14,13 @@ from __future__ import annotations
 from typing import Any
 
 from ouroboros.emulation.os.threads import FOREVER, Again, Waitable, spot
+from ouroboros.emulation.os.windows.hide import PID
 from ouroboros.emulation.os.windows.kernel32 import INVALID_HANDLE, both, fail, number, windows
 from ouroboros.emulation.os.windows.model import Windows, quiet
 from ouroboros.emulation.vm import Value
 
 SUSPENDED, STILL_ACTIVE, TIMED_OUT, FAILED, ALREADY_EXISTS = 4, 259, 258, 0xFFFFFFFF, 183
+ACCESS_DENIED = 0xC0000022
 
 
 # Threads
@@ -40,6 +42,29 @@ def _starts(os: Windows, start: Value, parameter: Value, flags: Value, tid: Valu
 @windows("_beginthreadex", 6)
 def _create_thread(os: Windows, args: list[Value]) -> Value:
     return _starts(os, args[2], args[3], args[4], args[5])
+
+
+@windows("RtlCreateUserThread", 10)
+def _user_thread(os: Windows, args: list[Value]) -> Value:
+    """The native way to start a thread, as Wine's dlls/ntdll/thread.c has it: a status
+    for an answer, the handle and the two ids written where asked. A thread asked for
+    in another process is recorded and refused: there is no other process to put it in."""
+    process, suspended, start = args[0], args[2], args[6]
+    if process is None or suspended is None or start is None:
+        return None
+    if process != (1 << (8 * os.word)) - 1:
+        os.engine.emit(
+            "thread", f"a thread at {start:#x} asked for in process {process:#x}", "T1055"
+        )
+        return ACCESS_DENIED
+    handle = _starts(os, start, args[7], SUSPENDED if suspended & 0xFF else 0, 0)
+    thread = os.threads.by_handle(handle)
+    if args[8] and handle is not None:
+        os.put(args[8], handle, os.word)
+    if args[9] and thread is not None:
+        os.put(args[9], PID, os.word)
+        os.put(args[9] + os.word, thread.id, os.word)
+    return 0
 
 
 @windows("_beginthread", 3)

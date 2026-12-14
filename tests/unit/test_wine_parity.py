@@ -477,3 +477,36 @@ def test_an_rsa_public_key_is_decoded_into_a_blob(system: Process) -> None:
         0,
         0x8009310B,
     )
+
+
+def test_a_seed_gives_the_next_uniform_number(system: Process) -> None:
+    """ntdll/tests/rtl.c, test_RtlUniform: the first seeds and what each becomes."""
+    seed = system.allocate(4)
+    for before, after in [
+        (0, 0x7FFFFFC3),
+        (1, 0x7FFFFFB1),
+        (2, 0x7FFFFF9F),
+    ]:
+        system.put(seed, before)
+        assert call(system, "RtlUniform", seed)[0] == after
+        assert int.from_bytes(system.engine.read(seed, 4), "little") == after
+
+
+def test_a_session_is_told_for_a_process_that_exists(system: Process) -> None:
+    """kernel32/tests/process.c: the own process has a session; an id that is none fails."""
+    session = filled(system, 4)
+    assert call(system, "ProcessIdToSessionId", 1000, session) == (1, UNSET)
+    assert int.from_bytes(system.engine.read(session, 4), "little") == 1
+    assert call(system, "ProcessIdToSessionId", 0x7FFF0001, session) == (0, INVALID_PARAMETER)
+
+
+def test_a_native_thread_is_made_here_and_refused_elsewhere(system: Process) -> None:
+    """ntdll/tests/thread.c shape: a status, with the handle and ids written where asked."""
+    out = filled(system, 32)
+    here = (1 << (8 * system.word)) - 1
+    arguments = [0, 1, 0, 0, 0, system.allocate(16), 0, out, out + 8]
+    assert call(system, "RtlCreateUserThread", here, *arguments)[0] == 0
+    handle = int.from_bytes(system.engine.read(out, system.word), "little")
+    assert system.threads.by_handle(handle).suspended
+    assert int.from_bytes(system.engine.read(out + 8, system.word), "little") == 1000
+    assert call(system, "RtlCreateUserThread", 0x1234, *arguments)[0] == 0xC0000022
