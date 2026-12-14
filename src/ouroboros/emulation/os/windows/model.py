@@ -119,6 +119,8 @@ class Store:
     keys_open: dict[int, str] = field(default_factory=dict)
     # The process each handle `OpenProcess` gave stands for, by its id.
     processes: dict[int, int] = field(default_factory=dict)
+    # The made-up id of each program the program asked to start, by its process handle.
+    started: dict[int, int] = field(default_factory=dict)
     # Events, mutexes and semaphores the program named, each by its handle.
     named: dict[str, int] = field(default_factory=dict)
     # The table of gates made for each COM interface handed out.

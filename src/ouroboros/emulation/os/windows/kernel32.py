@@ -22,6 +22,7 @@ from typing import cast
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.memory import READ
 from ouroboros.emulation.os.process import HEAP, LIBRARY, Process, library
+from ouroboros.emulation.os.threads import Waitable
 from ouroboros.emulation.os.windows.model import (
     BUILD,
     CELLS,
@@ -809,6 +810,113 @@ def _uniform(os: Windows, args: list[Value]) -> Value:
     seed = int.from_bytes(os.engine.read(args[0], 4), "little")
     os.put(args[0], result := (seed * 0x7FFFFFED + 0x7FFFFFC3) % 0x7FFFFFFF)
     return result
+
+
+def _starts(os: Windows, command: str, how: str) -> int | None:
+    """A program asked to be started: recorded, and nothing is started. The program is told
+    the child ran and ended at once with exit code 0, so a wait for it comes back. Gives the
+    child's process handle, or None when `--both` asks for the answer "could not start"."""
+    os.engine.emit("process asked for", f"{command!r} ({how})", "T1106")
+    if not os.choose(f"does it start ({how})", 1, 0):
+        os.last_error = 2
+        return None
+    handle = os.handle()
+    # ponytail: the child never runs, so it is over as soon as it is made; a program that
+    # talks to its child through a pipe finds nobody there.
+    os.threads.things[handle] = Waitable("event", set=True, manual=True)
+    os.store.started[handle] = 4000 + 4 * len(os.store.started)
+    return handle
+
+
+@both("CreateProcess", 10)
+def _create_process(os: Windows, args: list[Value], wide: bool) -> Value:
+    """Checked against Wine's `dlls/kernelbase/process.c`: no program and no command line is
+    error 87; the four fields of PROCESS_INFORMATION are filled in."""
+    program, line = (os.text(at, wide) if at else None for at in args[:2])
+    if program is None and line is None:
+        return fail(os, INVALID_PARAMETER)
+    process = _starts(os, line or program or "", "CreateProcess")
+    if process is None:
+        return 0
+    if into := args[9]:
+        thread, pid = os.handle(), os.store.started[process]
+        os.threads.things[thread] = Waitable("event", set=True, manual=True)
+        os.put(into, process, os.word)
+        os.put(into + os.word, thread, os.word)
+        os.put(into + 2 * os.word, pid)
+        os.put(into + 2 * os.word + 4, pid + 4)
+    return 1
+
+
+@windows("WinExec", 2)
+def _win_exec(os: Windows, args: list[Value]) -> Value:
+    """33 when the program started and the error (2) when not, as Wine's
+    `dlls/kernel32/process.c` answers."""
+    if not args[0]:
+        return None
+    return 33 if _starts(os, os.text(args[0], False) or "", "WinExec") is not None else 2
+
+
+@both("ShellExecute", 6)
+def _shell_execute(os: Windows, args: list[Value], wide: bool) -> Value:
+    """The shell asked to open something: verb, file and parameters are the indicators. More
+    than 32 means it worked (Wine's `dlls/shell32/shlexec.c` gives 33)."""
+    verb, file, rest = (os.text(at, wide) if at else "" for at in args[1:4])
+    if not file:
+        return None
+    started = _starts(os, " ".join(filter(None, (file, rest))), f"ShellExecute {verb or 'open'}")
+    return 33 if started is not None else 2
+
+
+@both("ShellExecuteEx", 1)
+def _shell_execute_ex(os: Windows, args: list[Value], wide: bool) -> Value:
+    """SHELLEXECUTEINFO as shellapi.h lays it out: mask, window, verb, file, parameters,
+    directory, show, instance, and the process handle when the mask asks for it (0x40)."""
+    if not (info := args[0]):
+        return None
+    # The first two fields are four bytes each; pointers start at the word boundary.
+    at = info + (16 if os.word == 8 else 12)
+    verb, file, rest = (
+        os.text(pointer, wide) if (pointer := number(os, at + index * os.word, os.word)) else ""
+        for index in range(3)
+    )
+    mask = number(os, info + 4, 4)
+    started = _starts(os, " ".join(filter(None, (file, rest))), f"ShellExecuteEx {verb or 'open'}")
+    instance = at + 4 * os.word + os.word  # past the directory and the show number
+    os.put(instance, 33 if started is not None else 2, os.word)
+    if started is None:
+        return 0
+    if mask & 0x40:
+        os.put(info + (0x68 if os.word == 8 else 0x38), started, os.word)
+    return 1
+
+
+@windows("GetExitCodeProcess", 2)
+def _exit_code(os: Windows, args: list[Value]) -> Value:
+    """0 for a program this one asked to start (it is told the child ended), 259 (still
+    running) for itself and the machine's other processes, error 6 for any other handle."""
+    handle, to = args
+    if handle is None or not to:
+        return None
+    if handle in os.store.started:
+        code = 0
+    elif handle & 0xFFFFFFFF == 0xFFFFFFFF or handle in os.store.processes:
+        code = 259
+    else:
+        return fail(os, 6)
+    os.put(to, code)
+    return 1
+
+
+@windows("GetProcessId", 1)
+def _process_id(os: Windows, args: list[Value]) -> Value:
+    handle = args[0]
+    if handle is None:
+        return None
+    if handle & 0xFFFFFFFF == 0xFFFFFFFF:
+        return OWN_PROCESS
+    found = os.store.started.get(handle, os.store.processes.get(handle))
+    return found if found is not None else fail(os, 6)
 
 
 def _image_of(os: Windows, handle: Value) -> str | None:

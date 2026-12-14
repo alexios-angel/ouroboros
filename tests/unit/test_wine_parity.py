@@ -569,3 +569,37 @@ def test_freed_heap_memory_is_handed_out_again_zeroed(system: Process) -> None:
     assert call(system, "HeapSize", 0x60000000, 0, again)[0] == 100
     assert call(system, "HeapAlloc", 0x60000000, 8, 100)[0] != first
     assert call(system, "LocalFree", call(system, "LocalAlloc", 0x40, 32)[0])[0] == 0
+
+
+def test_a_program_asked_for_is_recorded_and_told_it_ended(system: Process) -> None:
+    """kernel32/tests/process.c shape: nothing to start is error 87; the information is
+    filled in, the child's handle can be waited for, and its exit code is there."""
+    info = filled(system, 24)
+    assert call(system, "CreateProcessA", 0, 0, 0, 0, 0, 0, 0, 0, 0, info) == (0, 87)
+    line = text(system, "cmd.exe /c echo hello", False)
+    before = len(system.engine.events)
+    assert call(system, "CreateProcessA", 0, line, 0, 0, 0, 0, 0, 0, 0, info)[0] == 1
+    assert "cmd.exe /c echo hello" in system.engine.events[before].detail
+    process, thread, pid = (
+        int.from_bytes(system.engine.read(info + at, size), "little")
+        for at, size in ((0, 8), (8, 8), (16, 4))
+    )
+    assert process and thread and process != thread
+    assert call(system, "GetProcessId", process)[0] == pid
+    assert call(system, "WaitForSingleObject", process, MINUS)[0] == 0
+    code = filled(system, 4)
+    assert call(system, "GetExitCodeProcess", process, code)[0] == 1
+    assert int.from_bytes(system.engine.read(code, 4), "little") == 0
+    assert call(system, "GetExitCodeProcess", MINUS, code)[0] == 1
+    assert int.from_bytes(system.engine.read(code, 4), "little") == 259
+    assert call(system, "GetExitCodeProcess", 0x7777, code) == (0, 6)
+    assert call(system, "WinExec", line, 0)[0] == 33
+    assert call(system, "ShellExecuteA", 0, 0, line, 0, 0, 1)[0] == 33
+    ask = filled(system, 0x70)
+    system.engine.write(ask, bytes(0x70))
+    system.put(ask + 4, 0x40)
+    system.put(ask + 24, line, 8)
+    assert call(system, "ShellExecuteExA", ask)[0] == 1
+    assert int.from_bytes(system.engine.read(ask + 56, 8), "little") == 33
+    started = system.store.started  # ty: ignore[unresolved-attribute]
+    assert int.from_bytes(system.engine.read(ask + 0x68, 8), "little") in started
