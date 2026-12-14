@@ -915,3 +915,12 @@ def test_a_block_keeps_what_it_held_when_it_is_made_bigger(system: Process) -> N
     grown = call(system, "realloc", block, 0x3000)[0]
     assert isinstance(grown, int) and grown and held(system, grown) == "kept"
     assert call(system, "realloc", grown, 0)[0] == 0
+
+
+def test_a_character_is_found_in_a_wide_string(system: Process) -> None:
+    """msvcrt/tests/string.c (wcschr, wcsrchr): first, last, the end itself, and not there."""
+    at = text(system, "a\\b\\c", True)
+    assert call(system, "wcschr", at, ord("\\"))[0] == at + 2
+    assert call(system, "wcsrchr", at, ord("\\"))[0] == at + 6
+    assert call(system, "wcsrchr", at, 0)[0] == at + 10
+    assert call(system, "wcschr", at, ord("z"))[0] == 0

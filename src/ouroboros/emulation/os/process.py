@@ -925,6 +925,25 @@ def _strrchr(os: Process, args: list[Value]) -> Value:
     return _found(args[0], (text + b"\0").rfind(bytes([args[1] & 0xFF])))
 
 
+def _wide_search(last: bool) -> Service:
+    """`wcschr` or `wcsrchr`: a character's first or last place in a wide string."""
+
+    def model(os: Process, args: list[Value]) -> Value:
+        text = _text(os, args[0], 2)
+        if text is None or args[1] is None:
+            return None
+        units = [*_units(text, 2), 0]  # the end counts, as for the narrow ones
+        wanted = args[1] & 0xFFFF
+        places = [index for index, unit in enumerate(units) if unit == wanted]
+        return (args[0] or 0) + 2 * places[-1 if last else 0] if places else 0
+
+    return model
+
+
+library("wcschr", 2)(_wide_search(False))
+library("wcsrchr", 2)(_wide_search(True))
+
+
 @library("strstr", 2)
 def _strstr(os: Process, args: list[Value]) -> Value:
     text, wanted = _text(os, args[0]), _text(os, args[1])
