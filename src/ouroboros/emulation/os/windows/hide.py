@@ -94,6 +94,27 @@ ENVIRONMENT = {
 
 # Where a program started with no directory of its own finds itself.
 HOME = ENVIRONMENT["USERPROFILE"]
+# The folders the shell knows by number (CSIDL), as an ordinary desktop has them. The
+# numbers are Windows' own; Wine's dlls/shell32/shellpath.c was read for which exist.
+ROAMING, LOCAL, MENU = (HOME + tail for tail in (
+    "\\AppData\\Roaming", "\\AppData\\Local",
+    "\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
+))  # fmt: skip
+FOLDERS = {
+    0x00: HOME + "\\Desktop", 0x02: MENU + "\\Programs", 0x05: HOME + "\\Documents",
+    0x06: HOME + "\\Favorites", 0x07: MENU + "\\Programs\\Startup", 0x0B: MENU,
+    0x0D: HOME + "\\Music", 0x0E: HOME + "\\Videos", 0x10: HOME + "\\Desktop",
+    0x14: "C:\\Windows\\Fonts", 0x15: ROAMING + "\\Microsoft\\Windows\\Templates",
+    0x16: "C:\\ProgramData\\Microsoft\\Windows\\Start Menu",
+    0x18: "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+    0x19: "C:\\Users\\Public\\Desktop", 0x1A: ROAMING, 0x1C: LOCAL,
+    0x20: LOCAL + "\\Microsoft\\Windows\\INetCache",
+    0x21: LOCAL + "\\Microsoft\\Windows\\INetCookies",
+    0x22: LOCAL + "\\Microsoft\\Windows\\History", 0x23: "C:\\ProgramData",
+    0x24: "C:\\Windows", 0x25: SYSTEM, 0x26: "C:\\Program Files", 0x27: HOME + "\\Pictures",
+    0x28: HOME, 0x29: "C:\\Windows\\SysWOW64", 0x2A: "C:\\Program Files (x86)",
+    0x2B: "C:\\Program Files\\Common Files", 0x2E: "C:\\Users\\Public\\Documents",
+}  # fmt: skip
 # What exists on the disk beyond what the program makes: lower-cased, no trailing backslash.
 DIRECTORIES = (
     {"c:", "c:\\users", "c:\\program files", "c:\\programdata"}

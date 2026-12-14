@@ -452,3 +452,25 @@ def _volume(os: Windows, args: list[Value], wide: bool) -> Value:
     os.put(longest_at, 255)
     os.put(flags_at, 0x03E700FF)
     return 1
+
+
+# The shell's folders by number. The low byte is the folder; higher bits ask that it be
+# made, which changes nothing here.
+
+
+def _folder(os: Windows, number: Value, at: Value, wide: bool) -> bool:
+    path = None if number is None else hide.FOLDERS.get(number & 0xFF)
+    if path is None or not at:
+        return False
+    os.engine.write(at, encoded(path, wide))
+    return True
+
+
+@both("SHGetFolderPath", 5)
+def _shell_folder(os: Windows, args: list[Value], wide: bool) -> Value:
+    return 0 if _folder(os, args[1], args[4], wide) else 0x80070057
+
+
+@both("SHGetSpecialFolderPath", 4)
+def _special_folder(os: Windows, args: list[Value], wide: bool) -> Value:
+    return int(_folder(os, args[2], args[1], wide))

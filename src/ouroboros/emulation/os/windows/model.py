@@ -36,13 +36,15 @@ from ouroboros.sleigh.types import RawPcodeOp
 
 SERVICES, service = table()
 
+# High in the address space, between the stack and the shared page, where Windows keeps
+# them: lower addresses stay free, and a program that asks for one by number is given it.
 TEB, PEB, LOADER, PARAMETERS, RAISED, ENTRIES = (
-    0x5000_0000,
-    0x5000_2000,
-    0x5000_3000,
-    0x5000_4000,
-    0x5000_6000,
-    0x5000_8000,
+    0x7FFD_0000,
+    0x7FFD_2000,
+    0x7FFD_3000,
+    0x7FFD_4000,
+    0x7FFD_6000,
+    0x7FFD_8000,
 )
 SHARED = 0x7FFE_0000
 # Three words the C runtime hands out pointers to: argc, argv and the environment.
@@ -756,6 +758,10 @@ quiet({"VirtualProtect": 4, "VirtualFree": 3, "HeapFree": 3, "LocalFree": 1, "Gl
 for _name in ("NtProtectVirtualMemory", "NtWriteFile", "NtReadFile", "NtDelayExecution",
               "NtSetInformationProcess", "NtSetContextThread"):  # fmt: skip
     native(_name)(lambda _os, _args: hide.SUCCESS)
+
+# ponytail: accepted and not kept; an exception raised in code a program loaded for
+# itself is dispatched without these tables, so only its vectored handlers see it.
+quiet({"RtlAddFunctionTable": 3, "RtlDeleteFunctionTable": 1}, 1)
 
 # Modules and functions found by name.
 

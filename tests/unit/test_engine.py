@@ -1286,3 +1286,18 @@ def test_services_asked_for_are_recorded_and_none_is_made(tmp_path: Path) -> Non
     assert told(engine, "service asked for") == [
         "'Helper' running 'C:\\\\h.exe', started automatically"
     ]
+
+
+def test_the_shells_folders_are_an_ordinary_desktops(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x400)
+    # Roaming application data, asked for with the bit that says to make it.
+    assert LIBRARY["SHGetFolderPathW"][1](system, [0, 0x801A, 0, 0, at]) == 0
+    roaming = "C:\\Users\\m.keller\\AppData\\Roaming"
+    assert engine.read(at, 2 * len(roaming) + 2).decode("utf-16-le") == roaming + "\0"
+    assert LIBRARY["SHGetSpecialFolderPathA"][1](system, [0, at, 0x24, 0]) == 1
+    assert engine.read(at, 11) == b"C:\\Windows\0"
+    # A number no folder has.
+    assert LIBRARY["SHGetFolderPathA"][1](system, [0, 0xF0, 0, 0, at]) == 0x80070057
