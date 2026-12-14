@@ -1195,7 +1195,11 @@ def test_security_identifiers_are_built_named_and_asked_about(tmp_path: Path) ->
         return LIBRARY[name][1](system, list(args))
 
     engine.write(at, bytes([0, 0, 0, 0, 0, 5]))
-    assert ask("AllocateAndInitializeSid", at, 2, 32, 544, 0, 0, 0, 0, 0, 0, at + 8) == 1
+    # As a compiler passes them: a byte and 32-bit values with other bits above them.
+    junk = 0x2_0000_0000
+    assert (
+        ask("AllocateAndInitializeSid", at, 0x202, junk | 32, 544, junk, 0, 0, 0, 0, 0, at + 8) == 1
+    )
     sid = int.from_bytes(engine.read(at + 8, 8), "little")
     system.put(at + 0x10, 64)
     system.put(at + 0x18, 64)

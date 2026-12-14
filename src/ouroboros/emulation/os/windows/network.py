@@ -239,12 +239,16 @@ def sid_text(os: Windows, at: int) -> str:
 @windows("AllocateAndInitializeSid", 11)
 def _make_sid(os: Windows, args: list[Value]) -> Value:
     authority, count, *parts, out = args
-    if not authority or count is None or count > 8 or None in parts[:count]:
+    if not authority or count is None:
+        return None
+    # The count is a byte and each part 32 bits: the rest of a register is not theirs.
+    count &= 0xFF
+    if count > 8 or None in parts[:count]:
         return None
     at = os.allocate(8 + 4 * count)
     os.engine.write(at, bytes([1, count]) + os.engine.read(authority, 6))
     for index, part in enumerate(parts[:count]):
-        os.put(at + 8 + 4 * index, part or 0)
+        os.put(at + 8 + 4 * index, (part or 0) & 0xFFFFFFFF)
     os.put(out, at, os.word)
     return 1
 
