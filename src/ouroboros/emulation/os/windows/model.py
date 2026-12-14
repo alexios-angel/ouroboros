@@ -1015,6 +1015,23 @@ def _stream(_os: Process, args: list[Value]) -> Value:
     return None if args[0] is None else CELLS + 0x80 + 8 * args[0]
 
 
+@library("_local_unwind2", 2)
+def _local_unwind(os: Process, args: list[Value]) -> Value:
+    """Leave the `try` blocks of a 32-bit frame down to a level (Wine: msvcrt/except_i386.c).
+
+    ponytail: the level is set and the `__finally` blocks on the way are not run; run
+    them (each with the frame's own base pointer) when 32-bit exception frames are modelled.
+    """
+    frame, level = args
+    if frame is None or level is None:
+        return None
+    os.engine.write(frame + 12, (level & 0xFFFFFFFF).to_bytes(4, "little"))
+    os.engine.emit(
+        "note", f"_local_unwind2: left try blocks to level {level:#x}; finally blocks not run"
+    )
+    return 0
+
+
 @library("_initterm", 2)
 @library("_initterm_e", 2)
 def _initterm(os: Process, args: list[Value]) -> Value:

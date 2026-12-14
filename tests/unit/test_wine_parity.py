@@ -905,3 +905,13 @@ def test_a_stream_is_opened_read_written_and_closed(system: Process) -> None:
     assert (call(system, "feof", stream)[0], call(system, "ftell", stream)[0]) == (0, 4)
     assert call(system, "fgets", to, 16, stream)[0] == to and held(system, to) == "two"
     assert call(system, "fgets", to, 16, stream)[0] == 0  # the end
+
+
+def test_a_block_keeps_what_it_held_when_it_is_made_bigger(system: Process) -> None:
+    """msvcrt/tests/heap.c: realloc of nothing makes a block, to no size frees it."""
+    block = call(system, "realloc", 0, 8)[0]
+    assert isinstance(block, int) and block
+    system.engine.write(block, b"kept\0")
+    grown = call(system, "realloc", block, 0x3000)[0]
+    assert isinstance(grown, int) and grown and held(system, grown) == "kept"
+    assert call(system, "realloc", grown, 0)[0] == 0

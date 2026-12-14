@@ -741,6 +741,22 @@ def _free(os: Process, args: list[Value]) -> Value:
     return 0
 
 
+@library("realloc", 2)
+def _realloc(os: Process, args: list[Value]) -> Value:
+    """A block made bigger or smaller: what it held is kept, as far as the new size goes."""
+    block, size = args
+    if size is None or (block and block not in os.blocks):
+        return None
+    if block and not size:
+        os.release(block)
+        return 0
+    grown = os.allocate(size)
+    if block:
+        os.engine.write(grown, os.engine.read(block, min(os.blocks[block], size)))
+        os.release(block)
+    return grown
+
+
 @library("memcpy", 3)
 @library("memmove", 3)
 def _memcpy(os: Process, args: list[Value]) -> Value:
