@@ -333,3 +333,12 @@ def test_a_path_is_asked_whether_it_is_there(system: Process) -> None:
     assert call(system, "PathFileExistsA", missing)[0] == 0
     assert call(system, "PathFileExistsA", 0)[0] == 0
     assert call(system, "PathIsDirectoryA", missing)[0] == 0
+
+
+def test_a_library_is_loaded_under_its_whole_name(system: Process) -> None:
+    """kernel32/tests/module.c: the wide and the narrow name of a library give one handle."""
+    wide, narrow = text(system, "shlwapi.dll", True), text(system, "shlwapi.dll", False)
+    base = call(system, "LoadLibraryW", wide)[0]
+    assert base and call(system, "LoadLibraryA", narrow)[0] == base
+    assert call(system, "GetModuleHandleW", wide)[0] == base
+    assert call(system, "GetModuleHandleA", text(system, "s.dll", False)) == (0, 126)

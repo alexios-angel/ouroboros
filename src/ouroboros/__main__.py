@@ -825,6 +825,7 @@ def build_parser() -> argparse.ArgumentParser:
             made.add_argument("--diff", type=Path, help="compare this run with a recorded one")
         else:
             made.add_argument("--commands", type=Path, help="read commands from this file")
+            made.add_argument("--resume", type=Path, help="start from a machine --keep wrote")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
 

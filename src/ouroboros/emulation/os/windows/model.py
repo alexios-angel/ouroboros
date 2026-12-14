@@ -13,7 +13,7 @@ import struct
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import cache
+from functools import cache, partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -777,9 +777,7 @@ quiet({"RtlAddFunctionTable": 3, "RtlDeleteFunctionTable": 1}, 1)
 # Modules and functions found by name.
 
 
-@library("GetModuleHandleA", 1)
-@library("GetModuleHandleW", 1)
-def _module_held(os: Process, args: list[Value]) -> Value:
+def _module_held(os: Process, args: list[Value], wide: bool) -> Value:
     """A library's base only when it is already loaded; else nothing and error 126.
 
     Follows Wine's dlls/kernelbase/loader.c (GetModuleHandleExW): no library is loaded.
@@ -787,7 +785,7 @@ def _module_held(os: Process, args: list[Value]) -> Value:
     assert isinstance(os, Windows)
     if not args[0]:
         return int(os.analysis.program.meta("base", 0))
-    name = os.text(args[0]) or os.text(args[0], wide=True)
+    name = os.text(args[0], wide)
     if name is None:
         return None
     base = os.loaded(name)
@@ -796,16 +794,20 @@ def _module_held(os: Process, args: list[Value]) -> Value:
     return base or 0
 
 
-@library("LoadLibraryA", 1)
-@library("LoadLibraryW", 1)
-@library("LoadLibraryExA", 3)
-@library("LoadLibraryExW", 3)
-def _module(os: Process, args: list[Value]) -> Value:
+def _module(os: Process, args: list[Value], wide: bool) -> Value:
     assert isinstance(os, Windows)
     if not args[0]:
         return int(os.analysis.program.meta("base", 0))
-    name = os.text(args[0]) or os.text(args[0], wide=True)
+    name = os.text(args[0], wide)
     return None if name is None else os.module(name.rsplit("\\", 1)[-1])
+
+
+# A name is read as the function's own kind of text: a wide name read as a narrow one is
+# its first letter.
+for _wide, _kind in ((False, "A"), (True, "W")):
+    library("GetModuleHandle" + _kind, 1)(partial(_module_held, wide=_wide))
+    library("LoadLibrary" + _kind, 1)(partial(_module, wide=_wide))
+    library("LoadLibraryEx" + _kind, 3)(partial(_module, wide=_wide))
 
 
 @library("GetProcAddress", 2)
