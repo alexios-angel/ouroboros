@@ -347,8 +347,25 @@ class Process:
 
         engine.hook_add(READS, read, address, address + size - 1)
 
-    def allocate(self, size: Value) -> int:
-        """Fresh zeroed memory of at least `size` bytes, a whole number of pages."""
+    def allocate(self, size: Value, whole: bool = False) -> int:
+        """Fresh zeroed memory of at least `size` bytes.
+
+        Half a page or less is a multiple of 16 bytes cut from a page that blocks of
+        its size share, so a program that keeps many small things does not cost a page
+        each. More than that, or anything `whole` (memory a program asks the system
+        for by the page), is whole pages of its own.
+        """
+        if size is not None and size <= 0x800 and not whole:
+            unit = (max(size, 1) + 15) & ~15
+            spare = self.freed.setdefault(unit, [])
+            if not spare:
+                page = self.allocate(0x1000, whole=True)
+                del self.blocks[page]
+                spare.extend(range(page + 0x1000 - unit, page - 1, -unit))
+            at = spare.pop()
+            self.engine.write(at, bytes(unit))
+            self.blocks[at] = unit
+            return at
         pages = ((size or 0x1000) + 0xFFF) & ~0xFFF
         spare = self.freed.get(pages)
         if spare:

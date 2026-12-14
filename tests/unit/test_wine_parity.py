@@ -1097,3 +1097,47 @@ def test_floating_point_is_computed_and_ftol_cuts_toward_zero(tmp_path: Path) ->
     assert call(system, "_ftol")[0] == 0xFFFFFED4
     assert system.engine.reg_read("EDX") == 0xFFFFFFFF
     assert system.engine.reg_read("ST0") == floating.encode(7.0, 10)
+
+
+def test_small_blocks_share_pages_and_system_memory_is_whole_pages(system: Process) -> None:
+    # Wine: kernel32/tests/heap.c and virtual.c (a heap block is its own; VirtualAlloc gives pages).
+    blocks = [call(system, "malloc", 24)[0] for _ in range(200)]
+    assert len(set(blocks)) == 200 and all(at % 16 == 0 for at in blocks)
+    assert len({at >> 12 for at in blocks}) <= 2
+    system.engine.write(blocks[0], b"x" * 24)
+    call(system, "free", blocks[0])
+    again = call(system, "malloc", 24)[0]
+    assert again == blocks[0] and system.engine.read(again, 24) == bytes(24)
+    assert call(system, "VirtualAlloc", 0, 100, 0x3000, 4)[0] % 0x1000 == 0
+    assert call(system, "malloc", 0x900)[0] % 0x1000 == 0
+
+
+def test_the_disk_fills_as_files_are_written_and_a_repeat_is_counted(system: Process) -> None:
+    """kernel32/tests/file.c: a write that does not fit fails with ERROR_DISK_FULL (112)."""
+    from ouroboros.emulation.engine import REPEATS
+    from ouroboros.emulation.os.windows.winfs import FREE
+
+    store = system.store  # ty: ignore[unresolved-attribute]
+    numbers, root = filled(system, 32), text(system, "C:\\", False)
+    data, name = filled(system, 0x100), text(system, "C:\\Users\\m.keller\\fill.bin", False)
+    file = call(system, "CreateFileA", name, 0x40000000, 0, 0, 2, 0x80, 0)[0]
+    before = store.used
+    try:
+        assert call(system, "WriteFile", file, data, 0x100, numbers, 0) == (1, UNSET)
+        assert call(system, "GetDiskFreeSpaceExA", root, numbers, numbers + 8, numbers + 16)[0] == 1
+        free = int.from_bytes(system.engine.read(numbers + 16, 8), "little")
+        assert free == FREE - before - 0x100
+        store.used = FREE - 0x80
+        assert call(system, "WriteFile", file, data, 0x100, numbers, 0) == (0, 112)
+        assert system.engine.read(numbers, 4) == bytes(4)
+    finally:
+        store.used = before
+
+    engine = system.engine
+    listed, saved = len(engine.events), engine.snapshot()
+    for _ in range(REPEATS + 50):
+        engine.emit("note", "the same thing again")
+    key = (engine.cpu.pc, "note", "the same thing again")
+    assert len(engine.events) == listed + REPEATS and engine.repeats[key] == REPEATS + 50
+    engine.restore(saved)
+    assert len(engine.events) == listed and key not in engine.repeats

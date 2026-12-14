@@ -189,7 +189,7 @@ def _brk(os: Process, args: list[Value]) -> Value:
 @service("mmap", "mmap2")
 def _mmap(os: Process, args: list[Value]) -> Value:
     """Fresh memory, holding a file's bytes when a descriptor of one is given."""
-    at = os.allocate(args[1])
+    at = os.allocate(args[1], whole=True)
     thing = None if args[4] is None else os.files.open.get(number_of(os, args[4]))
     if isinstance(thing, File) and args[1]:
         # ponytail: a copy from the file's start; what the program then stores is not

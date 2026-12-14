@@ -31,7 +31,7 @@ from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.emulation import both, keep, report
 from ouroboros.emulation.debug import Debugger
-from ouroboros.emulation.engine import Engine
+from ouroboros.emulation.engine import REPEATS, Engine
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.passes.pipeline import PassPipeline
@@ -447,6 +447,10 @@ def _emulate(args: argparse.Namespace) -> int:
         for event in events:
             label = f"  [{event.technique}]" if event.technique else ""
             print(f"{event.step:>8}  {event.address:#010x}  {event.kind}: {event.detail}{label}")
+        for (address, kind, detail), seen in engine.repeats.items():
+            if seen > REPEATS and (not args.only or kind in args.only):
+                said = f"{kind}: {detail}  (the first {REPEATS} are above)"
+                print(f"{seen:>8} times  {address:#010x}  {said}")
         say(f"emulate: {engine.cpu.steps} steps, stopped because {reason}")
         if args.keep:
             at = keep.write(engine, process, args.keep)

@@ -30,6 +30,20 @@ MADE = 132_539_328_000_000_000
 FILE_NOT_FOUND, INVALID_HANDLE, FILE_EXISTS, ALREADY_EXISTS, MORE_DATA = 2, 6, 80, 183, 234
 CREATE_NEW, CREATE_ALWAYS, OPEN_EXISTING, OPEN_ALWAYS, TRUNCATE_EXISTING = 1, 2, 3, 4, 5
 DIRECTORY, ARCHIVE = 0x10, 0x20
+DISK_FULL = 112
+# The made-up disk: how big it is and how much of it was free when the program started.
+DISK, FREE = 100 << 30, 40 << 30
+
+
+def free_bytes(os: Windows) -> int:
+    """What is left of the made-up disk.
+
+    ponytail: every byte written counts, a byte written over another too, and deleting
+    a file gives nothing back; keep each file's length if a program is seen to need it.
+    """
+    return max(0, FREE - os.store.used)
+
+
 ROOTS = {0x80000000: "HKCR", 0x80000001: "HKCU", 0x80000002: "HKLM", 0x80000003: "HKU"}
 # ponytail: a file the program makes is kept whole in memory, up to this much.
 LARGEST = 1 << 24
@@ -119,7 +133,12 @@ def _create_file(os: Windows, args: list[Value], wide: bool) -> Value:
 def _write_file(os: Windows, args: list[Value]) -> Value:
     handle, buffer, count, written, _ = args
     entry = os.store.opened.get(handle or 0)
+    if entry and count and count > free_bytes(os):
+        # Wine: ntdll/unix/file.c gives STATUS_DISK_FULL, which is this error.
+        os.put(written, 0)
+        return fail(os, DISK_FULL)
     if entry and buffer and count:
+        os.store.used += count
         low, position = entry[:2]
         # A file of the made-up disk is written over where it was, not from nothing.
         file = os.store.files.setdefault(low, bytearray(read_at(os, low, 0, LARGEST)))
@@ -559,9 +578,9 @@ def _drive_type(os: Windows, args: list[Value], wide: bool) -> Value:
 
 @both("GetDiskFreeSpaceEx", 4)
 def _free_space(os: Windows, args: list[Value], _wide: bool) -> Value:
-    os.put(args[1], 40 << 30, 8)
-    os.put(args[2], 100 << 30, 8)
-    os.put(args[3], 40 << 30, 8)
+    os.put(args[1], free_bytes(os), 8)
+    os.put(args[2], DISK, 8)
+    os.put(args[3], free_bytes(os), 8)
     return 1
 
 

@@ -114,6 +114,8 @@ class Store:
 
     # A made file's bytes by its lower-cased path, and directories made.
     files: dict[str, bytearray] = field(default_factory=dict)
+    # Bytes written to the made-up disk, which is that much less free.
+    used: int = 0
     folders: set[str] = field(default_factory=set)
     # An open file's handle to its path and position.
     opened: dict[int, list[Any]] = field(default_factory=dict)
@@ -771,7 +773,7 @@ def _placed(os: Process, address: Value, size: Value, kind: Value) -> Value:
     """
     assert isinstance(os, Windows)
     if not address:
-        return os.allocate(size)
+        return os.allocate(size, whole=True)
     if size is None or kind is None:
         return None
     memory = os.engine.memory

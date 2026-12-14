@@ -57,6 +57,8 @@ OWN = -1
 
 # How many checkpoints a run keeps.
 KEPT = 64
+# How often one event from one place is listed before it is only counted.
+REPEATS = 32
 
 
 @dataclass(slots=True, frozen=True)
@@ -79,6 +81,8 @@ class Engine:
         self.cpu.on_userop = self._userop
         self.cpu.pre.append(self._before)
         self.events: list[Event] = []
+        # How often each event was seen, by where and what; see `emit`.
+        self.repeats: dict[tuple[int, str, str], int] = {}
         self.observers: list[Observer] = (
             [type(one)() for one in registry.all("observers")] if observers is None else observers
         )
@@ -197,7 +201,15 @@ class Engine:
 
     def emit(self, kind: str, detail: str, technique: str = "") -> None:
         event = Event(self.cpu.steps, self.cpu.pc, kind, detail, technique)
-        self.events.append(event)
+        # A program that waits in a loop says the same thing from the same place for ever.
+        # The first `REPEATS` are listed; after that they are counted, so a long run's
+        # record stays small. Observers are still told of every one.
+        # ponytail: events that differ each time (a clock read) are all kept; give the
+        # record to the project file in pieces if a run of those is ever too long.
+        key = (event.address, kind, detail)
+        seen = self.repeats[key] = self.repeats.get(key, 0) + 1
+        if seen <= REPEATS:
+            self.events.append(event)
         for observer in self.observers:
             observer.see(self, event)
 
@@ -353,10 +365,13 @@ class Engine:
             self.after,
             list(self.calls),
             [part.save() for part in self.parts],
+            dict(self.repeats),
         )
 
     def restore(self, saved: Any) -> None:
-        cells, unknown, written, memory, steps, events, self.after, calls, parts = saved
+        cells, unknown, written, memory, steps, events, self.after, calls, parts, *more = saved
+        # A machine kept by an older build has no counts; it starts them again.
+        self.repeats = dict(more[0]) if more else {}
         self.calls = list(calls)
         del self.events[events:]
         for part, held in zip(self.parts, parts, strict=True):

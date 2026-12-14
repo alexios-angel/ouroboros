@@ -22,7 +22,7 @@ def _allocate(os: Process, args: list[Value]) -> Value:
     _, where, size, _ = args
     if where is None:
         return None
-    os.engine.write(where, os.allocate(size).to_bytes(os.word, "little"))
+    os.engine.write(where, os.allocate(size, whole=True).to_bytes(os.word, "little"))
     return KERN_SUCCESS
 
 
