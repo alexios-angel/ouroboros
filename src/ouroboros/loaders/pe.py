@@ -138,16 +138,22 @@ class PeLoader:
         functions_at, names_at, ordinals_at = (
             int.from_bytes(table[at : at + 4], "little") for at in (28, 32, 36)
         )
+        first, count = (int.from_bytes(table[at : at + 4], "little") for at in (16, 20))
+        named: dict[int, str] = {}
         for index in range(names):
             name_rva = program.read_int(base + names_at + 4 * index, 4)
             ordinal = program.read_int(base + ordinals_at + 2 * index, 2)
             if name_rva is None or ordinal is None:
                 return
+            named[ordinal] = _cstring(program, base + name_rva)
+        # An export with a number and no name is called by that number (`#3` to rundll32),
+        # so it is given a name that says it. ponytail: at most 4096 slots are read.
+        for ordinal in range(min(count, 4096)):
             target = program.read_int(base + functions_at + 4 * ordinal, 4)
             if not target or rva <= target < rva + size:
                 # A target inside the export table is a forward to another DLL.
                 continue
-            name = _cstring(program, base + name_rva)
+            name = named.get(ordinal, f"ordinal_{first + ordinal}")
             segment = program.segment_at(base + target)
             if segment is not None and segment.executable:
                 program.add_symbol(base + target, name, "function")

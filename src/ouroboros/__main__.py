@@ -409,7 +409,10 @@ def _emulate(args: argparse.Namespace) -> int:
         begin: int = entry
         if args.begin is not None:
             # An address, or the name of a function (an export of a library).
-            named = analysis.program.symbol_named(args.begin)
+            wanted = args.begin
+            named = analysis.program.symbol_named(
+                f"ordinal_{wanted[1:]}" if wanted.startswith("#") else wanted
+            )
             begin = named.address if named else int(args.begin, 0)
         if getattr(args, "resume", None):
             begin = keep.read(engine, process, args.resume)

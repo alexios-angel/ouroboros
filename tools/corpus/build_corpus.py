@@ -326,6 +326,12 @@ def build_emu() -> None:
             str(SRC / "emu" / "dllwin.c"),
         )
         print(f"  {binary.relative_to(ROOT)}")
+    # A library whose export has a number and no name.
+    binary = ROOT / "tests" / "corpus" / "emu-pe-x86_64" / "ordwin.O1.dll"
+    source = SRC / "emu" / "ordwin.c"
+    run("x86_64-w64-mingw32-gcc", "-O1", "-shared", "-o",
+        str(binary), str(source), str(source.with_suffix(".def")))  # fmt: skip
+    print(f"  {binary.relative_to(ROOT)}")
     # Windows programs: one that raises exceptions and catches them (64-bit), and a
     # 32-bit one, whose thread block and calling convention differ.
     for folder, windows, name in (

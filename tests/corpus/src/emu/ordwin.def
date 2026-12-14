@@ -1,0 +1,3 @@
+LIBRARY "ordwin.O1.dll"
+EXPORTS
+    counted @3 NONAME

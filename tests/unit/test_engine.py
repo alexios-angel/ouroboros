@@ -1374,3 +1374,13 @@ def test_the_record_of_who_stored_a_byte_is_a_table_a_page() -> None:
     assert list(Writers(first)) == [0x1FFE, 0x1FFF, 0x2000, 0x2001, 0x5000]
     # A machine kept when the record was a dict of bytes is still read.
     assert Writers({0x10: 0x401000, 0x11: 0x401000})[0x11] == 0x401000
+
+
+def test_an_export_with_a_number_and_no_name_is_started_by_its_number(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """As `rundll32 library,#3` asks for it: the loader names it `ordinal_3`."""
+    copy = tmp_path / "ordwin.O1.dll"
+    copy.write_bytes((CORPUS / "emu-pe-x86_64" / "ordwin.O1.dll").read_bytes())
+    assert main(["emulate", str(copy), "--begin", "#3", "--steps", "10000"]) == 0
+    assert "main returned 9" in capsys.readouterr().err
