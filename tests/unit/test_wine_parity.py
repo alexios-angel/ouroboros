@@ -924,3 +924,13 @@ def test_a_character_is_found_in_a_wide_string(system: Process) -> None:
     assert call(system, "wcsrchr", at, ord("\\"))[0] == at + 6
     assert call(system, "wcsrchr", at, 0)[0] == at + 10
     assert call(system, "wcschr", at, ord("z"))[0] == 0
+
+
+def test_memory_made_executable_is_remembered(system: Process) -> None:
+    """kernel32/tests/virtual.c: the old protection is told; an unmapped address is refused."""
+    at, old = system.allocate(0x1000), filled(system, 4)
+    assert call(system, "VirtualProtect", at, 0x1000, 0x20, old) == (1, UNSET)
+    assert int.from_bytes(system.engine.read(old, 4), "little") == 4
+    assert call(system, "VirtualProtect", at, 0x1000, 4, old) == (1, UNSET)
+    assert int.from_bytes(system.engine.read(old, 4), "little") == 0x40
+    assert call(system, "VirtualProtect", 0x10, 0x1000, 4, old) == (0, 487)

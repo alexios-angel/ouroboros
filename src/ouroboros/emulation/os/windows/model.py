@@ -788,7 +788,30 @@ def _nt_allocate(os: Process, args: list[Value]) -> Value:
     return hide.SUCCESS
 
 
-quiet({"VirtualProtect": 4, "VirtualFree": 3, "FlushInstructionCache": 3, "VirtualProtectEx": 5}, 1)
+quiet({"VirtualFree": 3, "FlushInstructionCache": 3, "VirtualProtectEx": 5}, 1)
+
+
+@library("VirtualProtect", 4)
+def _virtual_protect(os: Process, args: list[Value]) -> Value:
+    """Memory made executable is remembered, so running it later is not called odd.
+
+    ponytail: a protection that lets code run is given to the whole region the address
+    is in, the old protection is told as read-write or all three, and taking a right
+    away does nothing. Keep protections by page when a sample depends on a fault.
+    """
+    assert isinstance(os, Windows)
+    region = None if args[0] is None else os.engine.memory.region_at(args[0])
+    if args[0] is None or args[2] is None:
+        return None
+    if region is None:
+        os.last_error = 487  # ERROR_INVALID_ADDRESS
+        return 0
+    os.put(args[3], 0x40 if region.permissions & EXECUTE else 4)
+    if args[2] & 0xF0:  # the four protections that let code run
+        os.engine.memory.protect(region.start, region.permissions | EXECUTE)
+    return 1
+
+
 for _name in ("NtProtectVirtualMemory", "NtWriteFile", "NtReadFile", "NtDelayExecution",
               "NtSetInformationProcess", "NtSetContextThread"):  # fmt: skip
     native(_name)(lambda _os, _args: hide.SUCCESS)
