@@ -391,19 +391,6 @@ def _memory_status(os: Windows, args: list[Value]) -> Value:
 # Lists and locks a runtime sets up.
 
 
-@windows("InitializeSListHead", 1)
-def _list_head(os: Windows, args: list[Value]) -> Value:
-    if args[0]:
-        os.engine.write(args[0], bytes(2 * os.word))
-    return 0
-
-
-@windows("QueryDepthSList", 1)
-def _list_depth(os: Windows, args: list[Value]) -> Value:
-    """The depth: the first 16 bits of a 64-bit header, after the pointer in a 32-bit one."""
-    return None if not args[0] else number(os, args[0] + (0 if os.word == 8 else 4), 2)
-
-
 windows("InitializeCriticalSectionEx", 3)(lambda _os, _: 1)
 windows("GetProcessHeap", 0)(lambda _os, _: HEAP)
 

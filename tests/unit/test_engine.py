@@ -1216,3 +1216,22 @@ def test_security_identifiers_are_built_named_and_asked_about(tmp_path: Path) ->
     engine.write(at + 0x300, "Administrators\0".encode("utf-16-le"))
     assert ask("NetLocalGroupAddMembers", 0, at + 0x300, 0, at + 0x40, 1) == 0
     assert told(engine, "account asked for") == ["['S-1-5-32-544'] into group 'Administrators'"]
+
+
+def test_a_list_linked_through_the_programs_memory(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x100)
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    ask("InitializeSListHead", at)
+    assert ask("InterlockedPushEntrySList", at, at + 0x20) == 0
+    assert ask("InterlockedPushEntrySList", at, at + 0x40) == at + 0x20
+    assert ask("QueryDepthSList", at) == 2
+    assert ask("InterlockedPopEntrySList", at) == at + 0x40 and ask("QueryDepthSList", at) == 1
+    assert ask("InterlockedPushEntrySList", at, at + 0x60) == at + 0x20
+    engine.at = system.gate_for("InterlockedFlushSList")
+    assert ask("InterlockedFlushSList", at) == at + 0x60 and ask("QueryDepthSList", at) == 0

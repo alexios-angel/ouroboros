@@ -182,6 +182,51 @@ def _release_semaphore(os: Windows, args: list[Value]) -> Value:
     return 1
 
 
+# Lists a program links through its own memory (SLIST). Entries are taken newest first.
+# ponytail: only the head's first word is kept (the newest entry); its depth and sequence
+# fields stay zero, so a program reading the header itself sees an empty one.
+
+
+@windows("InitializeSListHead", 1)
+def _slist(os: Windows, args: list[Value]) -> Value:
+    if args[0]:
+        os.engine.write(args[0], bytes(2 * os.word))
+    return 0
+
+
+@windows("InterlockedPushEntrySList", 2)
+def _slist_push(os: Windows, args: list[Value]) -> Value:
+    head, entry = args
+    if not head or not entry:
+        return None
+    first = number(os, head)
+    os.words(entry, first)
+    os.words(head, entry)
+    return first
+
+
+@windows("InterlockedPopEntrySList", 1)
+@windows("InterlockedFlushSList", 1)
+def _slist_take(os: Windows, args: list[Value]) -> Value:
+    """The newest entry, or with a flush the whole chain; the head is left without it."""
+    if not args[0]:
+        return None
+    first = number(os, args[0])
+    flush = os.import_names.get(os.engine.at) == "InterlockedFlushSList"
+    os.words(args[0], 0 if flush or not first else number(os, first))
+    return first
+
+
+@windows("QueryDepthSList", 1)
+def _slist_depth(os: Windows, args: list[Value]) -> Value:
+    if not args[0]:
+        return None
+    depth, at = 0, number(os, args[0])
+    while at and depth < 0xFFFF:
+        depth, at = depth + 1, number(os, at)
+    return depth
+
+
 # Completion ports: a queue of finished work that threads wait on. After Wine's
 # dlls/kernelbase/sync.c (CreateIoCompletionPort, GetQueuedCompletionStatus).
 
