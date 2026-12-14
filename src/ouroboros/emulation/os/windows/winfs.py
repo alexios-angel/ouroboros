@@ -344,3 +344,53 @@ def _delete_value(os: Windows, args: list[Value], wide: bool) -> Value:
     if key is None or text is None:
         return INVALID_HANDLE
     return 0 if os.store.keys.get(key, {}).pop(text, None) is not None else FILE_NOT_FOUND
+
+
+# Drives. The made-up machine has one: a fixed disk, C:.
+# ponytail: no removable, network or second drives, and no mounted volume names; a
+# table of drives in the profile when a sample's behaviour is seen to turn on them.
+
+windows("GetLogicalDrives", 0)(lambda _os, _args: 0b100)
+
+
+@both("GetLogicalDriveStrings", 2)
+def _drive_strings(os: Windows, args: list[Value], wide: bool) -> Value:
+    room, at = args
+    if room is None:
+        return None
+    text = encoded("C:\\", wide) + encoded("", wide)
+    size = 2 if wide else 1
+    if not at or room < len(text) // size:
+        return len(text) // size
+    os.engine.write(at, text)
+    return len(text) // size - 1
+
+
+@both("GetDriveType", 1)
+def _drive_type(os: Windows, args: list[Value], wide: bool) -> Value:
+    """A fixed disk for C: (or no name, which means the current drive); else no such root."""
+    path = path_of(os, args[0], wide) if args[0] else "C:\\"
+    if path is None:
+        return None
+    return 3 if path[:2].upper() == "C:" else 1
+
+
+@both("GetDiskFreeSpaceEx", 4)
+def _free_space(os: Windows, args: list[Value], _wide: bool) -> Value:
+    os.put(args[1], 40 << 30, 8)
+    os.put(args[2], 100 << 30, 8)
+    os.put(args[3], 40 << 30, 8)
+    return 1
+
+
+@both("GetVolumeInformation", 8)
+def _volume(os: Windows, args: list[Value], wide: bool) -> Value:
+    _root, name_at, name_room, serial_at, longest_at, flags_at, system_at, system_room = args
+    if name_at and name_room:
+        os.engine.write(name_at, encoded("", wide))
+    if system_at and (system_room or 0) >= 5:
+        os.engine.write(system_at, encoded("NTFS", wide))
+    os.put(serial_at, 0x1C2D3E4F)
+    os.put(longest_at, 255)
+    os.put(flags_at, 0x03E700FF)
+    return 1

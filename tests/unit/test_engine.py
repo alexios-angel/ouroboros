@@ -936,3 +936,17 @@ def test_a_machine_kept_in_a_file_goes_on_to_the_same_end(
     file.write_bytes(pickle.dumps(print))
     with pytest.raises(pickle.UnpicklingError):
         keep.read(engine, process, file)
+
+
+def test_the_made_up_windows_machine_has_one_fixed_drive(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, process, _entry = machine(tmp_path, "env-pe-x86_64/envwin.O1.exe")
+    at = process.allocate(64)
+    assert LIBRARY["GetLogicalDriveStringsW"][1](process, [2, at]) == 5
+    assert LIBRARY["GetLogicalDriveStringsW"][1](process, [32, at]) == 4
+    assert engine.read(at, 10) == "C:\\\0\0".encode("utf-16-le")
+    assert LIBRARY["GetLogicalDrives"][1](process, []) == 4
+    assert LIBRARY["GetDriveTypeW"][1](process, [at]) == 3
+    engine.write(at, "Z:\\\0".encode("utf-16-le"))
+    assert LIBRARY["GetDriveTypeW"][1](process, [at]) == 1
