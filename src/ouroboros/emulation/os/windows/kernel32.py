@@ -882,11 +882,17 @@ def _uniform(os: Windows, args: list[Value]) -> Value:
     return result
 
 
+# Who is told of each command line a program asks to be started.
+STARTED: list[Callable[[Windows, str], None]] = []
+
+
 def _starts(os: Windows, command: str, how: str) -> int | None:
     """A program asked to be started: recorded, and nothing is started. The program is told
     the child ran and ended at once with exit code 0, so a wait for it comes back. Gives the
     child's process handle, or None when `--both` asks for the answer "could not start"."""
     os.engine.emit("process asked for", f"{command!r} ({how})", "T1106")
+    for told in STARTED:
+        told(os, command)
     if not os.choose(f"does it start ({how})", 1, 0):
         os.last_error = 2
         return None
@@ -916,6 +922,25 @@ def _create_process(os: Windows, args: list[Value], wide: bool) -> Value:
         os.put(into + 2 * os.word, pid)
         os.put(into + 2 * os.word + 4, pid + 4)
     return 1
+
+
+def _system(wide: bool) -> Callable[[Windows, list[Value]], Value]:
+    def asked(os: Windows, args: list[Value]) -> Value:
+        """C's `system`: the command goes to `cmd /c`; with no command, whether there is
+        a command interpreter (Wine: msvcrt/process.c)."""
+        if not args[0]:
+            return 1
+        text = os.text(args[0], wide)
+        if text is None:
+            return None
+        return 0 if _starts(os, f"cmd.exe /c {text}", "system") is not None else MINUS
+
+    return asked
+
+
+MINUS = 0xFFFFFFFF
+windows("system", 1)(_system(False))
+windows("_wsystem", 1)(_system(True))
 
 
 @windows("WinExec", 2)
