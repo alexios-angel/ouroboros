@@ -1089,3 +1089,51 @@ def _native_version(os: Windows, args: list[Value]) -> Value:
 @windows("GetVersion", 0)
 def _packed_version(_os: Windows, _args: list[Value]) -> Value:
     return MAJOR | MINOR << 8 | BUILD << 16
+
+
+# The shell's string searches (shlwapi, kernelbase), as Wine's `dlls/kernelbase/string.c`
+# works them out: nothing to search in or for, an empty search too, finds nothing.
+
+
+def _searches(fold: bool) -> Callable[[Windows, list[Value], bool], Value]:
+    def model(os: Windows, args: list[Value], wide: bool) -> Value:
+        if not args[0] or not args[1]:
+            return None if None in args else 0
+        text, wanted = os.text(args[0], wide), os.text(args[1], wide)
+        if text is None or wanted is None:
+            return None
+        # ponytail: case is folded as Python folds it, not by the machine's locale table.
+        index = text.lower().find(wanted.lower()) if fold else text.find(wanted)
+        return args[0] + index * (2 if wide else 1) if wanted and index >= 0 else 0
+
+    return model
+
+
+both("StrStr", 2)(_searches(False))
+both("StrStrI", 2)(_searches(True))
+
+
+@windows("wcsstr", 2)
+def _wcsstr(os: Windows, args: list[Value]) -> Value:
+    """C's own search: an empty search is found at the start."""
+    text, wanted = (os.text(at, True) if at else None for at in args)
+    if text is None or wanted is None or not args[0]:
+        return None
+    index = text.find(wanted)
+    return args[0] + 2 * index if index >= 0 else 0
+
+
+def _compares(fold: bool) -> Callable[[Windows, list[Value], bool], Value]:
+    def model(os: Windows, args: list[Value], wide: bool) -> Value:
+        left, right = (os.text(at, wide) if at else None for at in args)
+        if left is None or right is None:
+            return None
+        if fold:
+            left, right = left.lower(), right.lower()
+        return ((left > right) - (left < right)) & 0xFFFFFFFF
+
+    return model
+
+
+both("StrCmp", 2)(_compares(False))
+both("StrCmpI", 2)(_compares(True))

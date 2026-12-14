@@ -729,3 +729,25 @@ def test_the_machine_knows_its_own_name_and_address(system: Process) -> None:
     assert int.from_bytes(system.engine.read(first, 8), "little")
     assert int.from_bytes(system.engine.read(first + 8, 8), "little") == 0
     assert call(system, "gethostbyname", text(system, "c2.example", False)) == (0, 11001)
+
+
+def test_the_shells_string_search_finds_whatever_the_case(system: Process) -> None:
+    """shlwapi/tests/string.c (test_StrStrIW shape): nothing to search for or in finds
+    nothing, an empty search too; a match is the address of its start."""
+    for wide, unit, suffix in ((True, 2, "W"), (False, 1, "A")):
+        at = text(system, "Foo.Bar\\Program Files", wide)
+        assert (
+            call(system, "StrStrI" + suffix, at, text(system, "PROGRAM", wide))[0] == at + 8 * unit
+        )
+        assert call(system, "StrStrI" + suffix, at, text(system, "", wide))[0] == 0
+        assert call(system, "StrStrI" + suffix, 0, at)[0] == 0
+        assert call(system, "StrStrI" + suffix, at, 0)[0] == 0
+        assert call(system, "StrStr" + suffix, at, text(system, "PROGRAM", wide))[0] == 0
+        assert call(system, "StrStr" + suffix, at, text(system, "Bar", wide))[0] == at + 4 * unit
+        assert (
+            call(system, "StrCmpI" + suffix, at, text(system, "foo.bar\\program files", wide))[0]
+            == 0
+        )
+    wide = text(system, "abc", True)
+    assert call(system, "wcsstr", wide, text(system, "", True))[0] == wide
+    assert call(system, "wcsstr", wide, text(system, "c", True))[0] == wide + 4
