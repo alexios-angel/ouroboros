@@ -283,3 +283,156 @@ def _member(os: Windows, args: list[Value]) -> Value:
 
 
 quiet({"FreeSid": 1})
+
+
+# The service control manager. Nothing is installed, started or stopped: each request is
+# recorded and answered as Windows answers it (Wine's dlls/sechost/service.c). A service
+# the program did not make exists only when the question is answered the other way, and
+# is then taken to be running.
+
+NO_SERVICE, RUNNING_ALREADY, NOT_ACTIVE, NOT_A_SERVICE = 1060, 1056, 1062, 1063
+STOPPED, RUNNING = 1, 4
+STARTS = {0: "at boot", 1: "by the system", 2: "automatically", 3: "on demand", 4: "never"}
+
+
+def _service_opened(os: Windows, name: str) -> int:
+    handle = os.handle()
+    os.store.services[handle] = name
+    return handle
+
+
+def _service(os: Windows, handle: Value) -> str:
+    """The service a handle stands for; nothing, with the error set, when it is none."""
+    name = os.store.services.get(handle or 0, "")
+    if not name:
+        fail(os, 6)
+    return name
+
+
+def _service_status(os: Windows, name: str, at: Value, more: bool = False) -> None:
+    # SERVICE_STATUS: its own process, its state, that it can be stopped, then zeros;
+    # the longer form adds the process's number and flags.
+    state = os.store.service_states.get(name, STOPPED)
+    words = [0x10, state, int(state == RUNNING), 0, 0, 0, 0]
+    words += [1240 if state == RUNNING else 0, 0] if more else []
+    if at:
+        os.engine.write(at, b"".join(word.to_bytes(4, "little") for word in words))
+
+
+both("OpenSCManager", 3)(lambda os, _args, _wide: _service_opened(os, ""))
+
+
+@both("OpenService", 3)
+def _service_open(os: Windows, args: list[Value], wide: bool) -> Value:
+    name = os.text(args[1], wide) if args[1] else None
+    if args[0] not in os.store.services or name is None:
+        return fail(os, 6)
+    name = name.lower()
+    if name not in os.store.service_states:
+        if not os.choose(f"is there a service named {name}", 0, 1):
+            return fail(os, NO_SERVICE)
+        os.store.service_states[name] = RUNNING
+    return _service_opened(os, name)
+
+
+@both("CreateService", 13)
+def _service_create(os: Windows, args: list[Value], wide: bool) -> Value:
+    """A service asked for: its name, what it runs and when are the indicators."""
+    name, path = (os.text(args[index], wide) if args[index] else None for index in (1, 7))
+    if args[0] not in os.store.services or name is None:
+        return fail(os, 6)
+    start = STARTS.get((args[5] or 0) & 0xFFFFFFFF, "in an unknown way")
+    os.engine.emit("service asked for", f"{name!r} running {path!r}, started {start}", "T1543.003")
+    os.store.service_states[name.lower()] = STOPPED
+    return _service_opened(os, name.lower())
+
+
+@both("StartService", 3)
+def _service_start(os: Windows, args: list[Value], _wide: bool) -> Value:
+    name = _service(os, args[0])
+    if not name:
+        return 0
+    if os.store.service_states.get(name) == RUNNING:
+        return fail(os, RUNNING_ALREADY)
+    os.store.service_states[name] = RUNNING
+    os.engine.emit("service start asked for", name, "T1569.002")
+    return 1
+
+
+@windows("ControlService", 3)
+def _service_control(os: Windows, args: list[Value]) -> Value:
+    name = _service(os, args[0])
+    if not name:
+        return 0
+    if args[1] == 1:  # stop
+        if os.store.service_states.get(name) != RUNNING:
+            return fail(os, NOT_ACTIVE)
+        os.store.service_states[name] = STOPPED
+        os.engine.emit("service stop asked for", name, "T1489")
+    _service_status(os, name, args[2])
+    return 1
+
+
+@windows("DeleteService", 1)
+def _service_delete(os: Windows, args: list[Value]) -> Value:
+    name = _service(os, args[0])
+    if not name:
+        return 0
+    os.store.service_states.pop(name, None)
+    os.engine.emit("service deletion asked for", name, "T1489")
+    return 1
+
+
+@windows("CloseServiceHandle", 1)
+def _service_close(os: Windows, args: list[Value]) -> Value:
+    return 1 if os.store.services.pop(args[0] or 0, None) is not None else fail(os, 6)
+
+
+@windows("QueryServiceStatus", 2)
+def _service_query(os: Windows, args: list[Value]) -> Value:
+    name = _service(os, args[0])
+    if name:
+        _service_status(os, name, args[1])
+    return int(bool(name))
+
+
+@windows("QueryServiceStatusEx", 5)
+def _service_query_more(os: Windows, args: list[Value]) -> Value:
+    handle, _, at, room, needed = args
+    name = _service(os, handle)
+    if not name:
+        return 0
+    if needed:
+        os.put(needed, 36)
+    if (room or 0) < 36:
+        return fail(os, 122)
+    _service_status(os, name, at, more=True)
+    return 1
+
+
+def _service_list(os: Windows, needed: Value, returned: Value) -> Value:
+    # ponytail: the made-up machine lists no services; give it an ordinary desktop's,
+    # as the process list has, when a sample walks the list to choose what to stop.
+    for at in (needed, returned):
+        if at:
+            os.put(at, 0)
+    return 1
+
+
+both("EnumServicesStatus", 8)(lambda os, args, _wide: _service_list(os, args[5], args[6]))
+both("EnumServicesStatusEx", 10)(lambda os, args, _wide: _service_list(os, args[6], args[7]))
+
+
+@both("ChangeServiceConfig", 11)
+def _service_change(os: Windows, args: list[Value], wide: bool) -> Value:
+    name = _service(os, args[0])
+    if not name:
+        return 0
+    path = os.text(args[4], wide) if args[4] else None
+    os.engine.emit("service change asked for", f"{name!r} to run {path!r}", "T1543.003")
+    return 1
+
+
+both("ChangeServiceConfig2", 3)(lambda os, args, _wide: int(bool(_service(os, args[0]))))
+# A program started by hand, not by the manager, is told it is no service.
+both("StartServiceCtrlDispatcher", 1)(lambda os, _args, _wide: fail(os, NOT_A_SERVICE))

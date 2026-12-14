@@ -1244,3 +1244,45 @@ def test_a_list_linked_through_the_programs_memory(tmp_path: Path) -> None:
     assert ask("InterlockedPushEntrySList", at, at + 0x60) == at + 0x20
     engine.at = system.gate_for("InterlockedFlushSList")
     assert ask("InterlockedFlushSList", at) == at + 0x60 and ask("QueryDepthSList", at) == 0
+
+
+def test_services_asked_for_are_recorded_and_none_is_made(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+    for place, text in ((0x100, "Helper"), (0x200, "C:\\h.exe"), (0x300, "vss")):
+        engine.write(at + place, (text + "\0").encode("utf-16-le"))
+
+    def ask(name: str, *arguments: int) -> object:
+        return LIBRARY[name][1](system, list(arguments))
+
+    manager = ask("OpenSCManagerW", 0, 0, 0xF003F)
+    assert isinstance(manager, int) and manager
+    # A service nobody made is not there, and the error says so.
+    assert ask("OpenServiceW", manager, at + 0x300, 0x20) == 0 and system.last_error == 1060
+    made = ask(
+        "CreateServiceW", manager, at + 0x100, 0, 0xF01FF, 0x10, 2, 1, at + 0x200, 0, 0, 0, 0, 0
+    )
+    assert isinstance(made, int) and made
+    # Not running yet, so a stop is refused; then started, stopped and deleted.
+    assert ask("ControlService", made, 1, at) == 0 and system.last_error == 1062
+    assert ask("StartServiceW", made, 0, 0) == 1 and ask("StartServiceW", made, 0, 0) == 0
+    assert system.last_error == 1056
+    assert ask("QueryServiceStatusEx", made, 0, at, 36, at + 0x40) == 1
+    assert int.from_bytes(engine.read(at + 4, 4), "little") == 4
+    assert ask("ControlService", made, 1, at) == 1
+    assert int.from_bytes(engine.read(at + 4, 4), "little") == 1
+    assert ask("DeleteService", made) == 1 and ask("CloseServiceHandle", made) == 1
+    assert ask("CloseServiceHandle", made) == 0 and system.last_error == 6
+    assert ask("StartServiceCtrlDispatcherW", at) == 0 and system.last_error == 1063
+    kinds = [event.kind for event in engine.events if event.kind.startswith("service")]
+    assert kinds == [
+        "service asked for",
+        "service start asked for",
+        "service stop asked for",
+        "service deletion asked for",
+    ]
+    assert told(engine, "service asked for") == [
+        "'Helper' running 'C:\\\\h.exe', started automatically"
+    ]

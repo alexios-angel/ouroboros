@@ -129,6 +129,10 @@ class Store:
     bound: dict[int, tuple[int, int]] = field(default_factory=dict)
     # How far along the process list each snapshot has been read.
     walks: dict[int, int] = field(default_factory=dict)
+    # The service each open handle stands for (the manager itself is the empty name),
+    # and the state of each service the program made, started, stopped or found.
+    services: dict[int, str] = field(default_factory=dict)
+    service_states: dict[str, int] = field(default_factory=dict)
 
 
 class Windows(Process):
