@@ -50,6 +50,8 @@ ADDRESS = Lark(
 
 def quoted(line: str) -> list[str]:
     """What stands between each pair of quotes in `line`, escapes left as written."""
+    if '"' not in line:  # most calls show no text, and parsing each was a third of a call's cost
+        return []
     try:
         pieces = QUOTED.parse(line).children
     except LarkError:

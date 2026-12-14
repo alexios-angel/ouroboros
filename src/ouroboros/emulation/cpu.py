@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from ouroboros.emulation.memory import EXECUTE, PAGE, READ, Memory
 from ouroboros.emulation.vm import VM, Value
-from ouroboros.sleigh.types import CALLOTHER, RawPcodeOp
+from ouroboros.sleigh.types import CALLOTHER, RawPcodeOp, Varnode
 
 # The bytes that come before an x86 operation code: segments, sizes, lock, repeats.
 PREFIXES = frozenset(b"\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3")
@@ -115,6 +115,7 @@ class Processor(VM):
     __slots__ = (
         "_decoded",
         "_decoded_on",
+        "_little",
         "memory",
         "on_access",
         "on_userop",
@@ -132,6 +133,14 @@ class Processor(VM):
         self.written = Writers()
         self._decoded: dict[int, tuple[int, list[RawPcodeOp]]] = {}
         self._decoded_on: dict[int, set[int]] = {}
+        # Register and temporary spaces kept low byte first, which `value` and `assign`
+        # read and write without the general path's byte buffer.
+        language = analysis.language
+        self._little = frozenset(
+            space.index
+            for space in language.spaces
+            if space.index and space is not language.default_space and not space.bigendian
+        )
         # Told of each data access: (address, size, wrote).
         self.on_access: Callable[[int, int, bool], None] | None = None
         # Handles a user-defined operation and gives its result.
@@ -139,6 +148,36 @@ class Processor(VM):
 
     def _byte(self, key: tuple[int, int]) -> Value:
         return self._cells.get(key, 0)
+
+    def value(self, varnode: Varnode) -> Value:
+        space, offset, size = varnode
+        if space not in self._little:
+            return super().value(varnode)
+        get = self._cells.get
+        value = shift = 0
+        for at in range(offset, offset + size):
+            byte = get((space, at), 0)
+            if byte is None:
+                if self.unknown_reads is not None and varnode not in self.unknown_reads:
+                    self.unknown_reads.append(varnode)
+                return None
+            value |= byte << shift
+            shift += 8
+        return value
+
+    def assign(self, varnode: Varnode, value: Value) -> None:
+        space, offset, size = varnode
+        if space not in self._little:
+            super().assign(varnode, value)
+            return
+        cells = self._cells
+        if value is None:
+            for at in range(offset, offset + size):
+                cells[(space, at)] = None
+            return
+        for at in range(offset, offset + size):
+            cells[(space, at)] = value & 0xFF
+            value >>= 8
 
     def read_memory(self, address: int, size: int) -> Value:
         if self.on_access is not None:
