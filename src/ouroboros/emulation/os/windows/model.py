@@ -113,6 +113,8 @@ class Store:
     named: dict[str, int] = field(default_factory=dict)
     # The table of gates made for each COM interface handed out.
     vtables: dict[str, int] = field(default_factory=dict)
+    # Work made for the thread pool by its handle: the callback, its context, its threads.
+    pool: dict[int, list[Any]] = field(default_factory=dict)
 
 
 class Windows(Process):
@@ -563,14 +565,14 @@ quiet({"BlockInput": 1}, 1)
 @library("GetTickCount64", 0)
 @library("timeGetTime", 0)
 def _ticks(os: Process, _args: list[Value]) -> Value:
-    return 600_000 + os.engine.cpu.steps // 1000
+    return 600_000 + os.threads.clock() // 1000
 
 
 @library("QueryPerformanceCounter", 1)
 @library("GetSystemTimeAsFileTime", 1)
 def _counter(os: Process, args: list[Value]) -> Value:
     assert isinstance(os, Windows)
-    os.put(args[0], 133_480_000_000_000_000 + os.engine.cpu.steps * 10, 8)
+    os.put(args[0], 133_480_000_000_000_000 + os.threads.clock() * 10, 8)
     return 1
 
 
@@ -582,7 +584,7 @@ def _calendar(os: Process, args: list[Value]) -> Value:
     ponytail: the made-up machine keeps UTC, so local time is the same; a time zone in
     `hide.py` when a program's behaviour turns on one.
     """
-    ticks = 133_480_000_000_000_000 + os.engine.cpu.steps * 10
+    ticks = 133_480_000_000_000_000 + os.threads.clock() * 10
     now = datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10)
     fields = (now.year, now.month, now.isoweekday() % 7, now.day, now.hour, now.minute,
               now.second, now.microsecond // 1000)  # fmt: skip

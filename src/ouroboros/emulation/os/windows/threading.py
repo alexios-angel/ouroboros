@@ -4,14 +4,18 @@ Return values and error codes follow Wine's dlls/kernelbase/sync.c and
 thread.c: a wait answers the index of what let it through, 258 when its time
 ran out and 0xFFFFFFFF with error 6 for a handle that is none; a second
 `CreateMutex` or `CreateEvent` of one name gives the first one back with
-error 183.
+error 183. Condition variables and waits on an address follow
+dlls/ntdll/sync.c, the pool and timer callbacks dlls/ntdll/threadpool.c
+(what each callback is passed), and fibers dlls/kernelbase/thread.c.
 """
 
 from __future__ import annotations
 
-from ouroboros.emulation.os.threads import FOREVER, Waitable
+from typing import Any
+
+from ouroboros.emulation.os.threads import FOREVER, Waitable, spot
 from ouroboros.emulation.os.windows.kernel32 import INVALID_HANDLE, both, fail, number, windows
-from ouroboros.emulation.os.windows.model import Windows
+from ouroboros.emulation.os.windows.model import Windows, quiet
 from ouroboros.emulation.vm import Value
 
 SUSPENDED, STILL_ACTIVE, TIMED_OUT, FAILED, ALREADY_EXISTS = 4, 259, 258, 0xFFFFFFFF, 183
@@ -23,7 +27,7 @@ SUSPENDED, STILL_ACTIVE, TIMED_OUT, FAILED, ALREADY_EXISTS = 4, 259, 258, 0xFFFF
 def _starts(os: Windows, start: Value, parameter: Value, flags: Value, tid: Value) -> Value:
     if start is None or flags is None:
         return None
-    thread = os.threads.spawn(start, parameter, bool(flags & SUSPENDED))
+    thread = os.threads.spawn(start, [parameter], bool(flags & SUSPENDED))
     thread.handle = os.handle()
     os.put(tid, thread.id)
     how = "suspended" if thread.suspended else "to run"
@@ -88,10 +92,24 @@ def _terminate(os: Windows, args: list[Value]) -> Value:
 @windows("SleepEx", 2)
 @windows("SwitchToThread", 0)
 @windows("NtYieldExecution", 0)
-def _sleep(os: Windows, _args: list[Value]) -> Value:
-    """The rest of the turn is given up; the clock is the step count and does not jump."""
-    os.engine.give_way()
+def _sleep(os: Windows, args: list[Value]) -> Value:
+    """The thread sleeps so long on the machine's clock; with no time it only gives way."""
+    if args and args[0] is None:
+        return None
+    os.threads.sleep(args[0] if args else 0)
     return 0
+
+
+@windows("SetThreadPriority", 2)
+@windows("GetThreadPriority", 1)
+def _priority(os: Windows, args: list[Value]) -> Value:
+    thread = os.threads.by_handle(args[0])
+    if len(args) == 1:
+        return (thread.priority if thread else 0) & 0xFFFFFFFF
+    if thread is not None and args[1] is not None:
+        # The priority is a small signed number, from idle (-15) to time critical (15).
+        thread.priority = (args[1] & 0xFFFFFFFF ^ 0x80000000) - 0x80000000
+    return 1
 
 
 # Things to wait for. A name is remembered so a second making of it finds the first,
@@ -216,3 +234,200 @@ def _wait_many(os: Windows, args: list[Value]) -> Value:
         return None if None in args[:3] else fail(os, 87, FAILED)
     handles = [number(os, at + index * os.word) for index in range(count)]
     return _wait(os, handles, bool(args[2]), args[3])
+
+
+# Condition variables and waits on a word of memory: each is known by its address.
+
+quiet({"InitializeConditionVariable": 1, "InitializeSRWLock": 1})
+
+
+@windows("SleepConditionVariableCS", 3)
+@windows("SleepConditionVariableSRW", 4)
+def _sleep_condition(os: Windows, args: list[Value]) -> Value:
+    """Give the lock up, wait to be woken, and have the lock again; 0 when the time ran out."""
+    if None in args[:3] or not args[0]:
+        return None
+    return os.threads.park(args[0], args[1] or 0, (args[2] or 0) & FOREVER, 0, gives=1)
+
+
+@windows("WakeConditionVariable", 1)
+@windows("WakeAllConditionVariable", 1)
+def _wake_condition(os: Windows, args: list[Value]) -> Value:
+    os.threads.wake(args[0] or 0, os.import_names.get(os.engine.at) == "WakeAllConditionVariable")
+    return 0
+
+
+@windows("WaitOnAddress", 4)
+def _wait_on_address(os: Windows, args: list[Value]) -> Value:
+    """Wait while the memory at an address still holds the value given."""
+    at, compare, size, milliseconds = args
+    if not at or not compare or not size or milliseconds is None:
+        return None
+    if os.engine.read(at, size) != os.engine.read(compare, size):
+        return 1
+    return os.threads.park(spot(at), 0, milliseconds & FOREVER, 0, gives=1)
+
+
+@windows("WakeByAddressSingle", 1)
+@windows("WakeByAddressAll", 1)
+def _wake_address(os: Windows, args: list[Value]) -> Value:
+    everyone = os.import_names.get(os.engine.at) == "WakeByAddressAll"
+    os.threads.wake(spot(args[0] or 0), everyone)
+    return 0
+
+
+# Work handed to the system's pool of threads. Each piece of work is a thread of its own
+# here, made when the work is handed over.
+# ponytail: a pool has no limit on its threads, and a timer with a period fires once.
+
+quiet({"CloseThreadpoolWork": 1, "CloseThreadpoolTimer": 1, "DeleteTimerQueueTimer": 3}, 1)
+quiet({"UnregisterWait": 1, "UnregisterWaitEx": 2, "DeleteTimerQueueEx": 2}, 1)
+quiet({"CreateTimerQueue": 0}, 0x7100)
+
+
+def _work(os: Windows, callback: Value, arguments: list[Value], **when: Any) -> Value:
+    if not callback:
+        return None
+    thread = os.threads.spawn(callback, arguments, **when)
+    thread.handle = os.handle()
+    os.engine.emit("thread", f"thread {thread.id} made for pool work at {callback:#x}", "T1106")
+    return thread.handle
+
+
+@windows("QueueUserWorkItem", 3)
+def _queue_work(os: Windows, args: list[Value]) -> Value:
+    return _work(os, args[0], [args[1]]) and 1
+
+
+@windows("TrySubmitThreadpoolCallback", 3)
+def _submit_callback(os: Windows, args: list[Value]) -> Value:
+    return _work(os, args[0], [0, args[1]]) and 1
+
+
+@windows("CreateThreadpoolWork", 3)
+@windows("CreateThreadpoolTimer", 3)
+def _pool_work(os: Windows, args: list[Value]) -> Value:
+    if not args[0]:
+        return None if args[0] is None else fail(os, 87)
+    handle = os.handle()
+    os.store.pool[handle] = [args[0], args[1], []]
+    return handle
+
+
+@windows("SubmitThreadpoolWork", 1)
+def _submit_work(os: Windows, args: list[Value]) -> Value:
+    work = os.store.pool.get(args[0] or 0)
+    if work is not None:
+        work[2].append(_work(os, work[0], [0, work[1], args[0]]))
+    return 0
+
+
+@windows("SetThreadpoolTimer", 4)
+def _set_pool_timer(os: Windows, args: list[Value]) -> Value:
+    """The time is 100-nanosecond units, counted from now when it is negative."""
+    work = os.store.pool.get(args[0] or 0)
+    if work is None or not args[1]:
+        return 0
+    due = number(os, args[1], 8)
+    # ponytail: a time given as a date fires at once.
+    after = (1 << 64) - due if due >> 63 else 0
+    work[2].append(_work(os, work[0], [0, work[1], args[0]], milliseconds=after // 10_000))
+    return 0
+
+
+@windows("WaitForThreadpoolWorkCallbacks", 2)
+@windows("WaitForThreadpoolTimerCallbacks", 2)
+def _wait_work(os: Windows, args: list[Value]) -> Value:
+    work = os.store.pool.get(args[0] or 0)
+    if work is not None and work[2]:
+        os.threads.wait(work[2], True, FOREVER, 0, quiet=True)
+    return 0
+
+
+@windows("CreateTimerQueueTimer", 7)
+def _queue_timer(os: Windows, args: list[Value]) -> Value:
+    """The callback is passed its parameter and that a timer fired."""
+    if args[4] is None:
+        return None
+    handle = _work(os, args[2], [args[3], 1], milliseconds=args[4] & FOREVER)
+    os.put(args[0], handle or 0, os.word)
+    return int(bool(handle))
+
+
+@windows("RegisterWaitForSingleObject", 6)
+def _register_wait(os: Windows, args: list[Value]) -> Value:
+    """The callback is passed its context and whether the time ran out.
+
+    ponytail: it is always told the thing it waited for came; pass 1 when the time ran out.
+    """
+    if not args[1] or args[4] is None:
+        return None
+    handle = _work(os, args[2], [args[3], 0], waits=(args[1],), milliseconds=args[4] & FOREVER)
+    os.put(args[0], handle or 0, os.word)
+    return int(bool(handle))
+
+
+# Fibers. A fiber is known by the address of its block, whose first word is the value it
+# was made with; the thread block says which fiber is running.
+
+FIBER = {8: 0x20, 4: 0x10}
+quiet({"ConvertFiberToThread": 0}, 1)
+
+
+def _fiber_block(os: Windows, parameter: Value) -> int:
+    block = os.allocate(0x100)
+    os.words(block, parameter or 0)
+    return block
+
+
+@windows("ConvertThreadToFiber", 1)
+@windows("ConvertThreadToFiberEx", 2)
+def _to_fiber(os: Windows, args: list[Value]) -> Value:
+    block = _fiber_block(os, args[0])
+    os.words(os.teb + FIBER[os.word], block)
+    return block
+
+
+@windows("CreateFiber", 3)
+@windows("CreateFiberEx", 5)
+def _create_fiber(os: Windows, args: list[Value]) -> Value:
+    start, parameter = args[-2:]
+    if not start:
+        return None
+    block = _fiber_block(os, parameter)
+    os.threads.fibers[block] = os.threads.fiber(start, parameter)
+    os.engine.emit("thread", f"fiber {block:#x} made at {start:#x} with {os.show(parameter)}")
+    return block
+
+
+@windows("IsThreadAFiber", 0)
+def _is_fiber(os: Windows, _args: list[Value]) -> Value:
+    return int(number(os, os.teb + FIBER[os.word]) != 0)
+
+
+@windows("DeleteFiber", 1)
+def _delete_fiber(os: Windows, args: list[Value]) -> Value:
+    os.threads.fibers.pop(args[0] or 0, None)
+    return 0
+
+
+@windows("SwitchToFiber", 1)
+def _switch_fiber(os: Windows, args: list[Value]) -> Value:
+    """The running code is put aside, to go on after this call when it is switched back to."""
+    engine, teb = os.engine, os.teb
+    leaving = number(os, teb + FIBER[os.word])
+    if not leaving or args[0] not in os.threads.fibers:
+        return fail(os, INVALID_HANDLE)
+    # The call is finished for the fiber being left, as it will find it when it goes on.
+    back = os.leave()
+    if back is None:
+        return None
+    if os.word == 4:
+        sp = os.analysis.conventions.stack_pointer
+        engine.reg_write(sp, (engine.reg_read(sp) or 0) + 4)
+    os.goes = os.threads.to_fiber(leaving, args[0] or 0, back)
+    # A fiber runs on whichever thread switches to it: the thread block stays this one's.
+    os.teb = teb
+    engine.reg_write("GS_OFFSET" if os.word == 8 else "FS_OFFSET", teb)
+    os.words(teb + FIBER[os.word], args[0] or 0)
+    return 0

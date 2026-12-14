@@ -121,6 +121,8 @@ class Process:
         self.passes: list[Value] = []
         self.threads = Threads(self)
         self.waits = False
+        # The service being answered, for a model that answers several.
+        self.serving = ""
         self.resume = 0
         self.answer: Value = 0
         # The build of the system, where service numbers depend on it.
@@ -220,6 +222,9 @@ class Process:
     def thread_block(self, identity: int, low: int, high: int) -> None:
         """Give the thread being made (its registers are the processor's now) a block of its own."""
 
+    def thread_pointer(self, value: int) -> None:
+        """Point the running thread's register for its own storage at `value`."""
+
     def result(self) -> Value:
         """What the function that just returned gave back."""
         register = self.analysis.conventions.default.integer_result
@@ -308,7 +313,7 @@ class Process:
         if name == "rdtsc":
             # The time-stamp counter goes with the step count: a fast, steady machine.
             engine.emit("environment check", "read the time-stamp counter (RDTSC)", "T1497.003")
-            return machine.TICKS + engine.cpu.steps * 3
+            return machine.TICKS + self.threads.clock() * 3
         if self.abi is None or name not in self.abi.syscall_userops:
             return None
         if op.output is None:
@@ -350,8 +355,11 @@ class Process:
     def serve(self, name: str, taken: list[Value]) -> Value:
         """Answer the service `name` from its model, and put the call on the record."""
         model = self.services.get(name)
+        self.serving = name
         result = model(self, taken) if model is not None else None
         told = "nobody knows (no model)" if model is None else self.show(result)
+        # A wait that set its thread aside has no answer yet; it is said when it comes.
+        told, self.waits = "waits" if self.waits else told, False
         line = f"{name}({', '.join(self.shown(name, taken))}) = {told}"
         self.engine.emit(SYSTEM_CALL, line, self.techniques.get(name, ""))
         return result

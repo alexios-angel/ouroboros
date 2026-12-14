@@ -283,6 +283,12 @@ def build_emu() -> None:
     watched = ROOT / "tests" / "corpus" / "emu-elf-x86_64" / "watched.O1"
     run(*compiler, *flags, "-o", str(watched), str(SRC / "emu" / "watched.c"))
     print(f"  {watched.relative_to(ROOT)}")
+    # Threads: one made by the kernel's own call, and POSIX threads through the C library.
+    raw = watched.with_name("cloneraw.O1")
+    run(*compiler, *flags, "-o", str(raw), str(SRC / "emu" / "cloneraw.c"))
+    posix = watched.with_name("pthreads.O1")
+    run(*compiler, "-O1", "-o", str(posix), str(SRC / "emu" / "pthreads.c"), "-lpthread")
+    print(f"  {raw.relative_to(ROOT)}\n  {posix.relative_to(ROOT)}")
     # A macOS program that asks the kernel directly, for both processors.
     for target in ("macho-x86_64", "macho-arm64"):
         mac, _ = TARGETS[target]
@@ -290,6 +296,9 @@ def build_emu() -> None:
         out.mkdir(parents=True, exist_ok=True)
         binary = out / "machtrap.O1"
         run(*mac, "-O1", "-o", str(binary), str(SRC / "emu" / "machtrap.c"))
+        print(f"  {binary.relative_to(ROOT)}")
+        binary = out / "pthreads.O1"
+        run(*mac, "-O1", "-o", str(binary), str(SRC / "emu" / "pthreads.c"))
         print(f"  {binary.relative_to(ROOT)}")
     # Windows programs: one that raises exceptions and catches them (64-bit), and a
     # 32-bit one, whose thread block and calling convention differ.
@@ -307,6 +316,8 @@ def build_emu() -> None:
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "netwin"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "threadwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "threadwin"),
+        ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "poolwin"),
+        ("emu-pe-i386", "i686-w64-mingw32-gcc", "poolwin"),
         ("emu-pe-x86_64", "x86_64-w64-mingw32-gcc", "comwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "comwin"),
         ("emu-pe-i386", "i686-w64-mingw32-gcc", "win32"),
@@ -327,6 +338,8 @@ def build_emu() -> None:
                 run(windows.removesuffix("gcc") + "windres", str(resources), "-o", sources[-1])
             if name == "netwin":
                 sources.append("-lwinhttp")
+            if name == "poolwin":
+                sources.append("-lsynchronization")
             if name == "comwin":
                 sources += ["-lole32", "-loleaut32", "-lwbemuuid"]
             run(windows, "-O1", "-Wl,--strip-debug", "-o", str(binary), *sources)

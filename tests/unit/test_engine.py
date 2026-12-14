@@ -644,8 +644,11 @@ def test_threads_take_turns_wait_for_each_other_and_repeat(tmp_path: Path, folde
     assert any(line.endswith("with 0x1e, suspended") for line in threads)
     calls = told(engine, "library call")
     assert "WaitForSingleObject(7, 0xffffffff) = waits" in calls
-    # The two counting threads each had more than one turn: a turn ends on the lock.
-    assert sum("goes on: its wait gave 0" in line for line in threads) >= 6
+    # The two counting threads took turns: had one run to its end before the other
+    # began, it would have ended at about half the other's step.
+    ends = [e.step for e in engine.events if e.kind == "thread" and "ended with 0" in e.detail]
+    counters = [step for step in ends if step > 20_000]
+    assert len(counters) == 2 and counters[0] > 0.8 * counters[1]
     # From the kept state the rest of the run is the same, event for event.
     first = [(e.step, e.kind, e.detail) for e in engine.events[seen:]]
     engine.restore(kept)
@@ -674,3 +677,37 @@ def test_a_com_object_is_a_table_of_gates_and_wmi_is_recorded(tmp_path: Path, fo
     engine.at = 0
     assert LIBRARY["IWbemServices::DeleteInstance"][1](system, [1, at, 0, 0, 0]) == 0x80041002
     assert engine.events[-1].technique == "T1490" and "nothing done" in engine.events[-1].detail
+
+
+@pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
+def test_sleeps_priorities_conditions_pool_work_and_fibers(tmp_path: Path, folder: str) -> None:
+    engine, system, entry = machine(tmp_path, f"{folder}/poolwin.O1.exe")
+    # The fixture checks each itself and exits with the number of the first that fails.
+    assert engine.start(entry, steps=2_000_000) == "the program exited with 0"
+    # The half second slept alone was skipped on the clock, not stepped through.
+    assert system.threads.skipped >= 500_000 and engine.cpu.steps < 400_000
+    threads = told(engine, "thread")
+    assert sum("made for pool work" in line for line in threads) == 5
+    assert any(line.startswith("fiber ") for line in threads)
+
+
+@pytest.mark.parametrize(
+    ("binary", "ends"),
+    [
+        ("emu-elf-x86_64/pthreads.O1", "main returned 0"),
+        ("emu-macho-x86_64/pthreads.O1", "main returned 0"),
+        ("emu-macho-arm64/pthreads.O1", "main returned 0"),
+        ("emu-elf-x86_64/cloneraw.O1", "the program exited with 0"),
+    ],
+)
+def test_posix_threads_and_a_raw_clone_run_on_the_scheduler(
+    tmp_path: Path, binary: str, ends: str
+) -> None:
+    engine, _system, entry = machine(tmp_path, binary)
+    assert engine.start(entry, steps=2_000_000) == ends
+    threads = told(engine, "thread")
+    joined = " ".join(threads)
+    assert " made " in joined and "ended with" in joined
+    if "cloneraw" in binary:
+        calls = told(engine, "system call")
+        assert "futex(0x407004, 0, 0, 0, 0, 0) = waits" in calls and "exit(0) = 0" in calls

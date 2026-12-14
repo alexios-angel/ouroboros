@@ -4,6 +4,7 @@ What the systems share is here (`process.py`, `machine.py`); what is one system'
 in that system's folder.
 """
 
+import ouroboros.emulation.os.pthreads  # noqa: F401
 from ouroboros.emulation.os.linux import Linux
 from ouroboros.emulation.os.macos import MacOS
 from ouroboros.emulation.os.process import Process
