@@ -172,3 +172,40 @@ def _crack(os: Windows, args: list[Value]) -> Value:
         return fail(os, INSUFFICIENT_BUFFER)
     os.last_error = 0
     return 1
+
+
+# Accounts (netapi32). No account exists or is made: what was asked is recorded and the
+# program is told it worked. Arguments follow Wine's dlls/netapi32/netapi32.c.
+
+
+@windows("NetUserAdd", 4)
+def _user_add(os: Windows, args: list[Value]) -> Value:
+    """A local account asked for: its name and password are the indicators."""
+    if not args[2]:
+        return None
+    # USER_INFO_1 and its kin begin with the name and the password, each a wide string.
+    name, password = (
+        os.text(int.from_bytes(os.engine.read(args[2] + place, os.word), "little"), wide=True)
+        for place in (0, os.word)
+    )
+    os.engine.emit("account asked for", f"user {name!r} with password {password!r}", "T1136.001")
+    return 0
+
+
+@windows("NetLocalGroupAddMembers", 5)
+def _group_add(os: Windows, args: list[Value]) -> Value:
+    """Members asked into a local group (level 3 names each as text)."""
+    _, group, level, members, count = args
+    if not members:
+        return None
+    names = [
+        os.text(int.from_bytes(os.engine.read(members + index * os.word, os.word), "little"), True)
+        for index in range(min(count or 0, 16) if level == 3 else 0)
+    ]
+    os.engine.emit(
+        "account asked for", f"{names or 'members'} into group {os.text(group, True)!r}", "T1098"
+    )
+    return 0
+
+
+quiet({"NetApiBufferFree": 1, "NetUserDel": 2})

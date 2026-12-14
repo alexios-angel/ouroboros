@@ -236,6 +236,10 @@ class Process:
         finally:
             self.retrying = False
 
+    def given(self) -> set[str]:
+        """Whole lines of text the model put in the program's memory itself."""
+        return set()
+
     def remap(self, held: tuple[Any, ...]) -> None:
         """Before a machine kept in a file is put back: map again what it mapped as it ran."""
 

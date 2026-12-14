@@ -25,6 +25,9 @@ RAN_WRITTEN = "ran written memory"
 INDICATOR = "indicator"
 
 TEXT = re.compile(rb"[\x20-\x7e]{5,}")
+# A written run this long counts as a buffer, and text inside a mostly binary one must be
+# this long to be told.
+BINARY, LONG = 256, 12
 # The quoted pieces of a line such as `connect(3, "192.0.2.1:80", 0x10) = 0`.
 QUOTED = Lark(
     r"""
@@ -88,12 +91,22 @@ class DecodedText:
     def finish(self, engine: Engine) -> None:
         program = engine.analysis.program
         seen: set[str] = set()
+        # Text the model itself handed the program (its environment) was decoded by nobody.
+        for part in engine.parts:
+            seen.update(getattr(part, "given", lambda: ())())
         for start, length in runs(engine.cpu.written):
             try:
                 data = engine.memory.read(start, length, READ)
             except Fault:
                 continue
-            for match in TEXT.finditer(data):
+            found = list(TEXT.finditer(data))
+            # In a large buffer that is mostly not text (a payload being decrypted, a key),
+            # a few printable bytes in a row are chance: only longer text counts there.
+            texty = sum(len(match.group()) for match in found) * 2 >= length
+            least = 5 if texty or length < BINARY else LONG
+            for match in found:
+                if len(match.group()) < least:
+                    continue
                 text = match.group().decode("ascii")
                 at = start + match.start()
                 # A copy of text the file already holds at that place decoded nothing.

@@ -349,6 +349,9 @@ class Windows(Process):
             self.image(key, base)
         return base
 
+    def given(self) -> set[str]:
+        return {f"{name}={value}" for name, value in hide.ENVIRONMENT.items()}
+
     def loaded(self, name: str) -> int | None:
         """The base of the library called `name` if the process holds it; asking loads nothing."""
         low = name.rsplit("\\", 1)[-1].lower()

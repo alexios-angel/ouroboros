@@ -1082,3 +1082,45 @@ def test_a_library_is_attached_as_the_loader_does_and_an_export_is_called(
     copy = tmp_path / "dllwin.O1.dll"
     assert main(["emulate", str(copy), "--begin", "answer", "--steps", "100000"]) == 0
     assert "main returned 7" in capsys.readouterr().err
+
+
+def test_an_account_asked_for_is_recorded_and_none_is_made(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+    for place, text in ((0x100, "helper"), (0x200, "Pa55"), (0x300, "Administrators")):
+        engine.write(at + place, (text + "\0").encode("utf-16-le"))
+    system.words(at, at + 0x100, at + 0x200)
+    system.words(at + 0x40, at + 0x100)
+    assert LIBRARY["NetUserAdd"][1](system, [0, 1, at, 0]) == 0
+    assert LIBRARY["NetLocalGroupAddMembers"][1](system, [0, at + 0x300, 3, at + 0x40, 1]) == 0
+    assert told(engine, "account asked for") == [
+        "user 'helper' with password 'Pa55'",
+        "['helper'] into group 'Administrators'",
+    ]
+    assert [event.technique for event in engine.events[-2:]] == ["T1136.001", "T1098"]
+
+
+def test_decoded_text_leaves_out_chance_bytes_and_what_the_model_gave(tmp_path: Path) -> None:
+    import hashlib
+
+    from ouroboros.emulation.observers import DecodedText
+    from ouroboros.emulation.os.windows import hide
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x2000)
+    # A buffer of bytes with no meaning, holding short printable runs by chance and one
+    # real line; and a copy of an environment line the model itself gave.
+    noise = bytearray(hashlib.shake_256(b"fixture").digest(0x800))
+    noise[0x100:0x105], noise[0x1FF], noise[0x105] = b"Ab3xZ", 0, 0
+    planted = b"\0https://example.invalid/gate\0"
+    noise[0x400 : 0x400 + len(planted)] = planted
+    line = next(iter(sorted(system.given()))).encode()
+    for place, data in ((at, bytes(noise)), (at + 0x1000, line + b"\0")):
+        for index, byte in enumerate(data):
+            engine.cpu.write_memory(place + index, 1, byte)
+    DecodedText().finish(engine)
+    lines = told(engine, "decoded text")
+    assert any("https://example.invalid/gate" in text for text in lines)
+    assert not any("Ab3xZ" in text or hide.USER in text for text in lines) and len(lines) < 4
