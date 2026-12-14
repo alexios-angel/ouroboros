@@ -960,3 +960,13 @@ def test_the_token_names_its_user_and_privileges_have_numbers(system: Process) -
     assert int.from_bytes(system.engine.read(luid, 8), "little") == 20
     unknown = text(system, "SeNoSuchPrivilege", False)
     assert call(system, "LookupPrivilegeValueA", 0, unknown, luid) == (0, 1313)
+
+
+def test_a_named_mutex_is_opened_only_once_it_is_made(system: Process) -> None:
+    """kernel32/tests/sync.c (test_mutex): not there, there, no name, and the wrong kind."""
+    name = text(system, "ouro-parity-mutex", False)
+    assert call(system, "OpenMutexA", 0x1F0001, 0, name) == (0, 2)
+    made = call(system, "CreateMutexA", 0, 0, name)[0]
+    assert call(system, "OpenMutexA", 0x1F0001, 0, name) == (made, UNSET)
+    assert call(system, "OpenMutexA", 0x1F0001, 0, 0) == (0, INVALID_PARAMETER)
+    assert call(system, "OpenEventA", 0x1F0003, 0, name) == (0, 6)

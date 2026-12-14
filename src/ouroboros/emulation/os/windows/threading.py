@@ -174,6 +174,27 @@ def _semaphore(os: Windows, args: list[Value], wide: bool) -> Value:
     return _named(os, args[3], wide, Waitable("count", count=args[1] or 0, most=args[2] or 0))
 
 
+def _opens(kind: str) -> None:
+    """`OpenMutex` and its like: the handle of a named thing made earlier, of that kind."""
+
+    def model(os: Windows, args: list[Value], wide: bool) -> Value:
+        if args[2] is None:
+            return None
+        name = os.text(args[2], wide) if args[2] else None
+        if name is None:
+            return fail(os, 87)  # no name: an invalid parameter
+        handle = os.store.named.get(name)
+        if handle is None:
+            return fail(os, 2)  # nothing of that name
+        return handle if os.threads.things[handle].kind == kind else fail(os, INVALID_HANDLE)
+
+    both({"lock": "OpenMutex", "event": "OpenEvent", "count": "OpenSemaphore"}[kind], 3)(model)
+
+
+for _kind in ("lock", "event", "count"):
+    _opens(_kind)
+
+
 def _signal(os: Windows, handle: Value, kind: str) -> Waitable | None:
     thing = os.threads.things.get(handle or 0)
     if thing is None or thing.kind != kind:
