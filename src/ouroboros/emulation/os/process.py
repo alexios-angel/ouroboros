@@ -99,7 +99,7 @@ def table() -> tuple[dict[str, Service], Callable[..., Callable[[Service], Servi
 
 
 # The argument of each call that is a socket address.
-ADDRESSED = {"connect": 1, "bind": 1, "sendto": 4}
+ADDRESSED = {"connect": 1, "bind": 1, "sendto": 4, "ConnectEx": 1}
 
 
 class Process:
@@ -222,7 +222,8 @@ class Process:
             return answer
         self.retrying = True
         try:
-            return self.services[answer.name](self, list(answer.arguments))
+            model = self.services.get(answer.name) or LIBRARY[answer.name][1]
+            return model(self, list(answer.arguments))
         finally:
             self.retrying = False
 

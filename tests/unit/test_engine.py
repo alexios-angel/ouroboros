@@ -950,3 +950,60 @@ def test_the_made_up_windows_machine_has_one_fixed_drive(tmp_path: Path) -> None
     assert LIBRARY["GetDriveTypeW"][1](process, [at]) == 3
     engine.write(at, "Z:\\\0".encode("utf-16-le"))
     assert LIBRARY["GetDriveTypeW"][1](process, [at]) == 1
+
+
+def test_completion_ports_extension_functions_and_module_handles(tmp_path: Path) -> None:
+    from uuid import UUID
+
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    def word(place: int) -> int:
+        return int.from_bytes(engine.read(place, 8), "little")
+
+    # A handle is given only for a library the process holds; asking loads nothing.
+    engine.write(at, b"mscoree.dll\0kernel32.dll\0")
+    before = dict(system.modules)
+    assert ask("GetModuleHandleA", at) == 0 and system.last_error == 126
+    assert ask("GetModuleHandleExA", 0, at, at + 0x40) == 0 and word(at + 0x40) == 0
+    assert system.modules == before
+    assert ask("GetModuleHandleA", at + 12) == system.modules["kernel32"]
+    assert ask("GetModuleHandleExA", 0, at + 12, at + 0x40) == 1
+    assert word(at + 0x40) == system.modules["kernel32"]
+
+    # A port hands packets out oldest first, and an empty one answers that the time ran out.
+    none = (1 << 64) - 1
+    port = ask("CreateIoCompletionPort", none, 0, 0, 0)
+    assert ask("PostQueuedCompletionStatus", port, 7, 0x11, 0x2000) == 1
+    assert ask("PostQueuedCompletionStatus", port, 9, 0x22, 0x3000) == 1
+    assert ask("GetQueuedCompletionStatus", port, at + 0x80, at + 0x88, at + 0x90, 0) == 1
+    assert (word(at + 0x80) & 0xFFFFFFFF, word(at + 0x88), word(at + 0x90)) == (7, 0x11, 0x2000)
+    assert ask("GetQueuedCompletionStatus", port, at + 0x80, at + 0x88, at + 0x90, 50) == 1
+    assert word(at + 0x88) == 0x22
+    assert ask("GetQueuedCompletionStatus", port, at + 0x80, at + 0x88, at + 0x90, 50) == 0
+    assert system.last_error == 258 and word(at + 0x90) == 0
+    assert ask("GetQueuedCompletionStatus", 0x9999, at, at, at, 0) == 0 and system.last_error == 6
+
+    # ConnectEx is handed out by its identifier, and its answer arrives on the socket's port.
+    socket = ask("WSASocketW", 2, 1, 6, 0, 0, 1)
+    assert ask("CreateIoCompletionPort", socket, port, 0x77, 0) == port
+    engine.write(at + 0x100, UUID("25a207b9-ddf3-4660-8ee9-76e58c74063e").bytes_le)
+    control = (socket, 0xC8000006, at + 0x100, 16, at + 0x120, 8, at + 0x130, 0, 0)
+    assert ask("WSAIoctl", *control) == 0
+    assert system.import_names[word(at + 0x120)] == "ConnectEx"
+    engine.write(at + 0x100, bytes(16))
+    assert ask("WSAIoctl", *control) == 0xFFFFFFFF and system.last_error == 10045
+    engine.write(at + 0x140, b"\x02\x00\x00\x50\xc0\x00\x02\x01" + bytes(8))
+    system.forced[("does anyone answer (connect)", 0)] = 1
+    assert ask("ConnectEx", socket, at + 0x140, 16, 0, 0, 0, 0x4000) == 0
+    assert system.last_error == 997
+    assert ask("GetQueuedCompletionStatus", port, at + 0x80, at + 0x88, at + 0x90, 0) == 0
+    assert system.last_error == 1225 and (word(at + 0x88), word(at + 0x90)) == (0x77, 0x4000)
+    assert ask("ConnectEx", socket, at + 0x140, 16, 0, 0, 0, 0x4000) == 0
+    assert ask("GetQueuedCompletionStatusEx", port, at + 0x200, 4, at + 0x80, 0, 0) == 1
+    assert (word(at + 0x200), word(at + 0x208), word(at + 0x210)) == (0x77, 0x4000, 0)

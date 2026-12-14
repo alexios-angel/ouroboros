@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ouroboros.emulation.os.threads import FOREVER, Waitable, spot
+from ouroboros.emulation.os.threads import FOREVER, Again, Waitable, spot
 from ouroboros.emulation.os.windows.kernel32 import INVALID_HANDLE, both, fail, number, windows
 from ouroboros.emulation.os.windows.model import Windows, quiet
 from ouroboros.emulation.vm import Value
@@ -179,6 +179,101 @@ def _release_semaphore(os: Windows, args: list[Value]) -> Value:
         return 0
     os.put(args[2], thing.count)
     thing.count += args[1] or 0
+    return 1
+
+
+# Completion ports: a queue of finished work that threads wait on. After Wine's
+# dlls/kernelbase/sync.c (CreateIoCompletionPort, GetQueuedCompletionStatus).
+
+
+def post(os: Windows, port: int, packet: tuple[int, int, int, int]) -> None:
+    """Queue (bytes, key, overlapped, error) on `port` and let one waiter through."""
+    os.store.ports[port].append(packet)
+    os.threads.things[port].count += 1
+
+
+def complete(os: Windows, handle: Value, overlapped: Value, error: int, taken: int = 0) -> Value:
+    """Finish an overlapped call: queued on the port its handle is tied to, else answered now.
+
+    ponytail: with no port the call is answered at once and no event in the OVERLAPPED is
+    set; set it when a program is seen to wait on one.
+    """
+    tied = os.store.bound.get(handle or 0)
+    if overlapped and tied:
+        post(os, tied[0], (taken, tied[1], overlapped, error))
+        return fail(os, 997)
+    return fail(os, error) if error else 1
+
+
+@windows("CreateIoCompletionPort", 4)
+def _port(os: Windows, args: list[Value]) -> Value:
+    file, port, key, _ = args
+    if port is None or file is None:
+        return None
+    if not port:
+        port = os.handle()
+        os.store.ports[port] = []
+        os.threads.things[port] = Waitable("count", most=1 << 30)
+    elif port not in os.store.ports:
+        return fail(os, INVALID_HANDLE)
+    if file != (1 << 8 * os.word) - 1:
+        os.store.bound[file] = (port, key or 0)
+    return port
+
+
+@windows("PostQueuedCompletionStatus", 4)
+def _post(os: Windows, args: list[Value]) -> Value:
+    port, count, key, overlapped = args
+    if port not in os.store.ports:
+        return fail(os, INVALID_HANDLE)
+    post(os, port or 0, (count or 0, key or 0, overlapped or 0, 0))
+    return 1
+
+
+@windows("GetQueuedCompletionStatus", 5)
+def _dequeue(os: Windows, args: list[Value]) -> Value:
+    """The oldest packet of a port; with none, the thread waits its turn or its time.
+
+    ponytail: one thread waiting with no end on an empty port is told the time ran out
+    (258), as nothing could ever arrive; `--both` on the calls that queue shows the rest.
+    """
+    port, count, key, overlapped, milliseconds = args
+    queue = os.store.ports.get(port or 0)
+    if queue is None:
+        return fail(os, INVALID_HANDLE)
+    if not os.retrying:
+        again = Again("GetQueuedCompletionStatus", tuple(args))
+        return os.threads.wait([port or 0], True, milliseconds, again, again)
+    if not queue:
+        os.put(overlapped, 0, os.word)
+        return fail(os, TIMED_OUT)
+    taken, tag, done, error = queue.pop(0)
+    os.put(count, taken)
+    os.put(key, tag, os.word)
+    os.put(overlapped, done, os.word)
+    return fail(os, error) if error else 1
+
+
+@windows("GetQueuedCompletionStatusEx", 6)
+def _dequeue_many(os: Windows, args: list[Value]) -> Value:
+    port, entries, most, removed, milliseconds, _ = args
+    queue = os.store.ports.get(port or 0)
+    if queue is None:
+        return fail(os, INVALID_HANDLE)
+    if not os.retrying:
+        again = Again("GetQueuedCompletionStatusEx", tuple(args))
+        return os.threads.wait([port or 0], True, milliseconds, again, again)
+    if not queue or not entries:
+        return fail(os, TIMED_OUT)
+    taken = [queue.pop(0) for _ in range(min(most or 1, len(queue)))]
+    # The wait let one packet through; the rest taken here are no longer waited for.
+    os.threads.things[port or 0].count -= len(taken) - 1
+    word = os.word
+    for index, (count, tag, done, error) in enumerate(taken):
+        # An entry is the key, the OVERLAPPED, its status and the bytes moved.
+        os.words(entries + index * 4 * word, tag, done, error)
+        os.put(entries + index * 4 * word + 3 * word, count)
+    os.put(removed, len(taken))
     return 1
 
 

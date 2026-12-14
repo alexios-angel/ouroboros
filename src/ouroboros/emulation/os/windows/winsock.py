@@ -7,12 +7,25 @@ Return values and error codes follow Wine's dlls/ws2_32/socket.c.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from ouroboros.emulation.os.machine import LOCAL
 from ouroboros.emulation.os.windows.kernel32 import fail, windows
 from ouroboros.emulation.os.windows.model import Windows, quiet
+from ouroboros.emulation.os.windows.threading import complete
 from ouroboros.emulation.vm import Value
 
 SOCKET_ERROR, NO_ADDRESS, REFUSED = 0xFFFFFFFF, 0xFFFFFFFF, 10061
+# SIO_GET_EXTENSION_FUNCTION_POINTER, and the functions it hands out by identifier
+# (the identifiers are those of Wine's include/mswsock.h).
+EXTENSION = 0xC8000006
+EXTENSIONS = {
+    UUID("25a207b9-ddf3-4660-8ee9-76e58c74063e"): "ConnectEx",
+    UUID("b5367df1-cbac-11cf-95ca-00805f48a192"): "AcceptEx",
+    UUID("b5367df2-cbac-11cf-95ca-00805f48a192"): "GetAcceptExSockaddrs",
+    UUID("7fda2e11-8630-436f-a031-f536a6eec157"): "DisconnectEx",
+    UUID("b5367df0-cbac-11cf-95ca-00805f48a192"): "TransmitFile",
+}
 
 quiet({"bind": 3, "listen": 2, "setsockopt": 5, "ioctlsocket": 3, "shutdown": 2, "select": 5})
 quiet({"recv": 4, "recvfrom": 6})  # the other side has closed: nothing is there to read
@@ -98,9 +111,44 @@ for _name in ("WSASocketA", "WSASocketW"):
 def _control(os: Windows, args: list[Value]) -> Value:
     """A control asked of a socket: recorded with its code, and told the socket has no such.
 
-    ponytail: no control is carried out (no address list, no extension function is
-    given); each joins here by its code when a run is seen to need it.
+    The one carried out hands a Winsock extension function out as a gate, so a call of
+    it is seen. ponytail: every other control is refused; each joins by its code when a
+    run is seen to need it.
     """
-    code = args[1]
+    _, code, given, _, out, _, returned, _, _ = args
+    if code == EXTENSION and given and out:
+        name = EXTENSIONS.get(UUID(bytes_le=os.engine.read(given, 16)))
+        if name:
+            os.engine.emit("socket control", f"the address of {name}, asked for by identifier")
+            os.put(out, os.gate_for(name, "mswsock.dll"), os.word)
+            os.put(returned, os.word)
+            return 0
     os.engine.emit("socket control", "code nobody knows" if code is None else f"code {code:#x}")
     return fail(os, 10045, SOCKET_ERROR)
+
+
+@windows("ConnectEx", 7)
+def _connect_ex(os: Windows, args: list[Value]) -> Value:
+    """`connect` that finishes later: the same question, its answer queued on the socket's port."""
+    refused = os.choose("does anyone answer (connect)", 0, 1)
+    return complete(os, args[0], args[6], 1225 if refused else 0)
+
+
+@windows("DisconnectEx", 4)
+def _disconnect_ex(os: Windows, args: list[Value]) -> Value:
+    return complete(os, args[0], args[1], 0)
+
+
+@windows("TransmitFile", 7)
+def _transmit(os: Windows, args: list[Value]) -> Value:
+    """Taken and never sent, like `send`."""
+    return complete(os, args[0], args[4], 0, args[2] or 0)
+
+
+@windows("AcceptEx", 8)
+def _accept_ex(os: Windows, _args: list[Value]) -> Value:
+    """Nobody ever connects: the call stays pending and no completion is queued."""
+    return fail(os, 997)
+
+
+quiet({"GetAcceptExSockaddrs": 8})

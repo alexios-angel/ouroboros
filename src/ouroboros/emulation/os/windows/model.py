@@ -123,6 +123,10 @@ class Store:
     pool: dict[int, list[Any]] = field(default_factory=dict)
     # Keys and hashes of the cryptographic provider, by handle.
     crypto: dict[int, Any] = field(default_factory=dict)
+    # A completion port's queue of (bytes, key, overlapped, error) by its handle, and the
+    # port and key each file or socket was tied to.
+    ports: dict[int, list[tuple[int, int, int, int]]] = field(default_factory=dict)
+    bound: dict[int, tuple[int, int]] = field(default_factory=dict)
 
 
 class Windows(Process):
@@ -334,6 +338,10 @@ class Windows(Process):
             self.link(name if "." in name else name + ".dll", base)
             self.image(key, base)
         return base
+
+    def loaded(self, name: str) -> int | None:
+        """The base of the library called `name` if the process holds it; asking loads nothing."""
+        return self.modules.get(name.rsplit("\\", 1)[-1].lower().removesuffix(".dll"))
 
     def image(self, key: str, base: int) -> None:
         """Map a library as a program finds it in memory: headers and an export table.
@@ -702,6 +710,23 @@ for _name in ("NtProtectVirtualMemory", "NtWriteFile", "NtReadFile", "NtDelayExe
 
 @library("GetModuleHandleA", 1)
 @library("GetModuleHandleW", 1)
+def _module_held(os: Process, args: list[Value]) -> Value:
+    """A library's base only when it is already loaded; else nothing and error 126.
+
+    Follows Wine's dlls/kernelbase/loader.c (GetModuleHandleExW): no library is loaded.
+    """
+    assert isinstance(os, Windows)
+    if not args[0]:
+        return int(os.analysis.program.meta("base", 0))
+    name = os.text(args[0]) or os.text(args[0], wide=True)
+    if name is None:
+        return None
+    base = os.loaded(name)
+    if base is None:
+        os.last_error = 126
+    return base or 0
+
+
 @library("LoadLibraryA", 1)
 @library("LoadLibraryW", 1)
 @library("LoadLibraryExA", 3)

@@ -273,10 +273,17 @@ def _module_file(os: Windows, args: list[Value], wide: bool) -> Value:
 
 @both("GetModuleHandleEx", 3)
 def _module_ex(os: Windows, args: list[Value], wide: bool) -> Value:
-    _, name, out = args
-    text = os.text(name, wide) if name else None
-    os.put(out, os.module(text.rsplit("\\", 1)[-1]) if text else os.base, os.word)
-    return 1
+    flags, name, out = args
+    if name and (flags or 0) & 4:
+        # The name is an address: the library whose image holds it, else the program.
+        base = max((b for b in os.modules.values() if b <= name), default=os.base)
+    else:
+        text = os.text(name, wide) if name else None
+        if name and text is None:
+            return None
+        base = os.loaded(text) if text else os.base
+    os.put(out, base or 0, os.word)
+    return 1 if base else fail(os, MOD_NOT_FOUND)
 
 
 @windows("GetEnvironmentStringsW", 0)
