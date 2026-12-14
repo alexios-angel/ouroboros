@@ -1356,3 +1356,21 @@ def test_no_moment_is_kept_after_a_call_with_no_model(tmp_path: Path) -> None:
     engine.start(engine.cpu.pc, steps=400)
     assert engine.checkpoints[-1][0] <= engine.held
     assert (keep.write(engine, system, tmp_path / "kept") or 0) <= engine.held
+
+
+def test_the_record_of_who_stored_a_byte_is_a_table_a_page() -> None:
+    from ouroboros.emulation.cpu import Writers
+
+    writers = Writers()
+    writers.note(0x1FFE, 4, 0x401000)  # across the end of a page
+    writers.note(0x5000, 1, 0x402000)
+    assert list(writers) == [0x1FFE, 0x1FFF, 0x2000, 0x2001, 0x5000]
+    assert writers[0x2001] == 0x401000 and writers.get(0x2002) is None and 0x5000 in writers
+    first = writers.held()
+    writers.note(0x5001, 1, 0x403000)
+    second = writers.held()
+    # A page nothing stored to since is the same object in both, so a checkpoint is cheap.
+    assert second[1] is first[1] and second[5] is not first[5]
+    assert list(Writers(first)) == [0x1FFE, 0x1FFF, 0x2000, 0x2001, 0x5000]
+    # A machine kept when the record was a dict of bytes is still read.
+    assert Writers({0x10: 0x401000, 0x11: 0x401000})[0x11] == 0x401000

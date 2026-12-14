@@ -9,7 +9,8 @@ interrupt, a processor query) is handed to the engine.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from array import array
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING
 
 from ouroboros.emulation.memory import EXECUTE, PAGE, READ, Memory
@@ -54,6 +55,62 @@ if TYPE_CHECKING:
 CACHED = 8192
 
 
+class Writers:
+    """Which instruction last stored each byte, as a table of 4096 addresses a page.
+
+    A dict with an entry a byte took hundreds of megabytes for a program that unpacks
+    itself, and every checkpoint copied it. Here a page is 32 KiB, and `held` gives
+    what a snapshot keeps: plain bytes a page, the same object as last time for a
+    page nothing stored to since. A cell holds the instruction's address plus one,
+    so that 0 stands for "not stored by this run".
+    """
+
+    def __init__(self, held: Mapping[int, int | bytes] | None = None) -> None:
+        self.pages: dict[int, array[int]] = {}
+        self._held: dict[int, bytes] = {}
+        self._changed: set[int] = set()
+        for key, value in (held or {}).items():
+            if isinstance(value, bytes):
+                self.pages[key] = array("Q", value)
+                self._held[key] = value
+            else:
+                self.note(key, 1, value)  # a machine kept when this was a dict, byte by byte
+
+    def note(self, address: int, size: int, pc: int) -> None:
+        for at in range(address, address + size):
+            page = self.pages.get(at >> 12)
+            if page is None:
+                page = self.pages[at >> 12] = array("Q", bytes(8 * PAGE))
+            page[at & 0xFFF] = pc + 1
+            self._changed.add(at >> 12)
+
+    def get(self, address: int) -> int | None:
+        page = self.pages.get(address >> 12)
+        cell = page[address & 0xFFF] if page is not None else 0
+        return cell - 1 if cell else None
+
+    def __getitem__(self, address: int) -> int:
+        found = self.get(address)
+        if found is None:
+            raise KeyError(address)
+        return found
+
+    def __contains__(self, address: int) -> bool:
+        return self.get(address) is not None
+
+    def __iter__(self) -> Iterator[int]:
+        """Every address stored to, lowest first."""
+        for number in sorted(self.pages):
+            base = number << 12
+            yield from (base + at for at, pc in enumerate(self.pages[number]) if pc)
+
+    def held(self) -> dict[int, bytes]:
+        for number in self._changed:
+            self._held[number] = self.pages[number].tobytes()
+        self._changed.clear()
+        return dict(self._held)
+
+
 class Processor(VM):
     __slots__ = (
         "_decoded",
@@ -72,7 +129,7 @@ class Processor(VM):
         self.unknown: set[int] = set()
         # Addresses this run stored to.
         # Each byte this run stored, and the address of the instruction that stored it last.
-        self.written: dict[int, int] = {}
+        self.written = Writers()
         self._decoded: dict[int, tuple[int, list[RawPcodeOp]]] = {}
         self._decoded_on: dict[int, set[int]] = {}
         # Told of each data access: (address, size, wrote).
@@ -101,7 +158,7 @@ class Processor(VM):
             self.unknown.update(span)
         elif self.unknown:
             self.unknown.difference_update(span)
-        self.written.update(dict.fromkeys(span, self.pc))
+        self.written.note(address, size, self.pc)
         # An instruction decoded from these bytes is no longer what is there.
         for page in {address // PAGE, (address + size - 1) // PAGE}:
             for at in self._decoded_on.pop(page, ()):

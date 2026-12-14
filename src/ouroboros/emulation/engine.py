@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from ouroboros.core.interfaces import Observer
 from ouroboros.core.registry import registry
-from ouroboros.emulation.cpu import Processor
+from ouroboros.emulation.cpu import Processor, Writers
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault, Memory, Region, Source
 from ouroboros.emulation.vm import BAD, BUDGET, CALLED, INDIRECT, RETURNED, UNKNOWN, Value
 from ouroboros.sleigh.types import RawPcodeOp
@@ -346,7 +346,7 @@ class Engine:
         return (
             dict(cpu._cells),
             set(cpu.unknown),
-            dict(cpu.written),
+            cpu.written.held(),
             self.memory.snapshot(),
             cpu.steps,
             len(self.events),
@@ -365,7 +365,7 @@ class Engine:
         cpu._cells, cpu.unknown, cpu.written, cpu.steps = (
             dict(cells),
             set(unknown),
-            dict(written),
+            Writers(written),
             steps,
         )
         cpu._decoded.clear()
