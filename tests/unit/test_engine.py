@@ -1308,6 +1308,10 @@ def test_a_rex_byte_before_another_prefix_is_passed_over() -> None:
     from ouroboros.emulation.cpu import _ignored
 
     assert _ignored(bytes.fromhex("4c6690")) == 1
+    from ouroboros.emulation.cpu import _plain_nop
+
+    assert _plain_nop(bytes.fromhex("4b0f1f00")) == bytes.fromhex("430f1f00")
+    assert _plain_nop(bytes.fromhex("48895c2418")) == bytes.fromhex("48895c2418")
     assert _ignored(bytes.fromhex("4c4b434b48660f1f0400")) == 5
     # A REX byte directly before the operation code is the instruction's own.
     assert _ignored(bytes.fromhex("48895c2418")) == 0 and _ignored(b"\x90") == 0

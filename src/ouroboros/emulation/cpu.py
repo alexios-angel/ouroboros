@@ -20,6 +20,17 @@ from ouroboros.sleigh.types import CALLOTHER, RawPcodeOp
 PREFIXES = frozenset(b"\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3")
 
 
+def _plain_nop(data: bytes) -> bytes:
+    """A long no-operation with a 64-bit operand size, as the same one without it.
+
+    The vendored x86 language has no reading of `REX.W 0f 1f /0`; the size of a
+    no-operation changes nothing, so the bit is cleared before decoding.
+    """
+    if data[:1] and data[0] & 0xF8 == 0x48 and data[1:3] == b"\x0f\x1f":
+        return bytes([data[0] & 0xF7]) + data[1:]
+    return data
+
+
 def _ignored(data: bytes) -> int:
     """How many leading REX bytes of a 64-bit instruction the processor passes over.
 
@@ -103,11 +114,12 @@ class Processor(VM):
             analysis = self.analysis
             data = self.memory.read(address, 16, EXECUTE, short=True)
             # A REX byte with another prefix after it is passed over by the processor.
-            skipped = (
-                _ignored(data) if analysis.program.meta("language").startswith("x86:LE:64") else 0
-            )
+            skipped = 0
+            if analysis.program.meta("language").startswith("x86:LE:64"):
+                skipped = _ignored(data)
+                data = _plain_nop(data[skipped:])
             decoded = analysis.decoder.decode(
-                data[skipped:], address + skipped, analysis.contexts.get(address)
+                data, address + skipped, analysis.contexts.get(address)
             )
             for target, mask, value in decoded.commits:
                 analysis.contexts.set(target, mask, value)
