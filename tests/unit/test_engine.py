@@ -564,3 +564,64 @@ def test_winsock_answers_and_names_functions_imported_by_number(tmp_path: Path) 
     system.forced[("does anyone answer (connect)", 1)] = 1
     assert ask("connect", 4, at + 0x100, 16) == 0xFFFFFFFF and system.last_error == 10061
     assert system.techniques["connect"] == "T1095" and ask("recv", 4, at, 8, 0) == 0
+
+
+def test_c_comparisons_and_number_parsing_answer_as_c_does(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+
+    def ask(name: str, *args: int) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    for place, text in ((0, "Kernel32"), (0x40, "kernel32"), (0x80, "kernel"), (0xC0, "é")):
+        engine.write(at + place, (text + "\0").encode("utf-16-le"))
+    less = 0xFFFFFFFF
+    assert ask("wcscmp", at, at + 0x40) == less and ask("_wcsicmp", at, at + 0x40) == 0
+    assert ask("lstrcmpiW", at, at + 0x80) == 1 and ask("_wcsnicmp", at, at + 0x80, 6) == 0
+    # A wide string orders by character: é (0xe9) is above k although its second byte is zero.
+    assert ask("wcscmp", at + 0xC0, at + 0x40) == 1 and ask("wcscmp", None, at) is None
+    assert ask("CompareStringOrdinal", at, less, at + 0x40, less, 1) == 2
+    assert ask("CompareStringOrdinal", at, less, at + 0x40, less, 0) == 1
+    assert ask("CompareStringW", 0x400, 1, at, 6, at + 0x80, less) == 2
+    assert ask("CompareStringW", 0x400, 0, at + 0x40, 8, at + 0x80, 6) == 3
+
+    engine.write(at + 0x100, b"  -42x\0" + b"0x1F\0" + b"017\0" + b"zz\0")
+    assert ask("atoi", at + 0x100) == (-42) & 0xFFFFFFFF
+    assert ask("strtol", at + 0x107, at + 0x200, 0) == 31
+    assert int.from_bytes(engine.read(at + 0x200, 8), "little") == at + 0x10B
+    assert ask("strtoul", at + 0x10C, 0, 0) == 15 and ask("strtol", at + 0x10C, 0, 10) == 17
+    # Nothing that is a number: zero, and the end is where the text began.
+    assert ask("strtol", at + 0x110, at + 0x200, 10) == 0
+    assert int.from_bytes(engine.read(at + 0x200, 8), "little") == at + 0x110
+    engine.write(at + 0x300, "77\0".encode("utf-16-le"))
+    assert ask("_wtoi", at + 0x300) == 77
+    assert ask("WaitForSingleObject", 4, 1000) == 0 and ask("FindNextFileW", 4, at) == 0
+    assert system.last_error == 18
+
+
+def test_a_command_line_is_split_as_windows_splits_it(tmp_path: Path) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+    from ouroboros.emulation.os.windows.kernel32 import arguments_of
+
+    # The cases are those Wine's shell32 tests state for CommandLineToArgvW.
+    assert arguments_of('"a b" c  d') == ["a b", "c", "d"]
+    assert arguments_of(r'p "a\\b" a\\b \"q\"') == ["p", r"a\\b", r"a\\b", '"q"']
+    assert arguments_of(r'p "x\\" y "z\\\" w"') == ["p", "x\\", "y", 'z\\" w']
+    assert arguments_of('p """q""" a""b') == ["p", '"q"', "ab"]
+    assert arguments_of('"C:\\dir with space\\p.exe"x y ') == [
+        "C:\\dir with space\\p.exe",
+        "x",
+        "y",
+    ]
+    assert arguments_of("p") == ["p"] and arguments_of("p   ") == ["p"]
+
+    engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
+    at = system.allocate(0x1000)
+    engine.write(at, 'p.exe -x "two words"\0'.encode("utf-16-le"))
+    array = LIBRARY["CommandLineToArgvW"][1](system, [at, at + 0x100])
+    assert array and int.from_bytes(engine.read(at + 0x100, 4), "little") == 3
+    places = [int.from_bytes(engine.read(array + 8 * i, 8), "little") for i in range(4)]
+    assert [engine.wide_at(place) for place in places[:3]] == ["p.exe", "-x", "two words"]
+    assert places[3] == 0

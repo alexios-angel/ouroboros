@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import cast
 
 import ouroboros.emulation.os.windows.hide as hide
+from ouroboros.emulation.memory import READ
 from ouroboros.emulation.os.process import HEAP, LIBRARY, Process, library
 from ouroboros.emulation.os.windows.model import CELLS, PARAMETERS, TEB, Windows, ask, quiet
 from ouroboros.emulation.vm import Value
@@ -511,3 +512,128 @@ def _sizeof_resource(os: Windows, args: list[Value]) -> Value:
 @windows("LockResource", 1)
 def _lock_resource(_os: Windows, args: list[Value]) -> Value:
     return args[0]  # the data is already in memory, so its handle is its address
+
+
+# Waiting and signalling. There is one thread, so whatever is waited for has already
+# happened: a wait returns at once saying the first thing waited for is ready.
+# ponytail: no other thread ever runs; a wait that should time out does not. Threads change this.
+quiet(
+    {
+        "WaitForSingleObject": 2, "WaitForSingleObjectEx": 3, "WaitForMultipleObjects": 4,
+        "WaitForMultipleObjectsEx": 5, "CoInitialize": 1, "CoInitializeEx": 2, "CoUninitialize": 0,
+    }
+)  # fmt: skip
+quiet(
+    {
+        "SetEvent": 1, "ResetEvent": 1, "ReleaseMutex": 1, "ReleaseSemaphore": 3,
+        "SetStdHandle": 2, "HeapValidate": 3,
+    },
+    1,
+)  # fmt: skip
+
+NO_MORE_FILES = 18
+both("FindNextFile", 2)(lambda os, _args, _wide: fail(os, NO_MORE_FILES))
+
+
+def _compared(os: Windows, args: list[Value], unit: int, fold: bool) -> Value:
+    """Two counted strings ordered: 1 for less, 2 for equal, 3 for greater, as Windows answers.
+
+    A count of -1 means the string runs to its end. Ordered by character
+    (Wine's dlls/kernelbase/locale.c orders by the locale's weights).
+    """
+    texts = []
+    for at, count in (args[0:2], args[2:4]):
+        if at is None or count is None:
+            return None
+        signed = count - (1 << 32) if count & 0x8000_0000 else count
+        size = 0x1000 * unit if signed < 0 else signed * unit
+        data = os.engine.memory.read(at, size, READ, short=True)
+        codes = [int.from_bytes(data[i : i + unit], "little") for i in range(0, len(data), unit)]
+        if signed < 0 and 0 in codes:
+            codes = codes[: codes.index(0)]
+        texts.append([c + 32 if fold and 65 <= c <= 90 else c for c in codes])
+    return 2 + (texts[0] > texts[1]) - (texts[0] < texts[1])
+
+
+@windows("CompareStringOrdinal", 5)
+def _compare_ordinal(os: Windows, args: list[Value]) -> Value:
+    return _compared(os, args, 2, bool(args[4]))
+
+
+# The flag of `CompareString` that asks for any case to match.
+IGNORE_CASE = 1
+both("CompareString", 6)(
+    lambda os, args, wide: _compared(
+        os, args[2:], 2 if wide else 1, bool((args[1] or 0) & IGNORE_CASE)
+    )
+)
+
+
+def arguments_of(line: str) -> list[str]:
+    """A command line as the arguments Windows splits it into.
+
+    The rules are the ones Wine's dlls/shcore/main.c states: the program's
+    name ends at the next quote or space whatever is in it; after that,
+    spaces separate arguments outside quotes, 2n backslashes before a quote
+    are n backslashes and the quote delimits, 2n+1 are n and a literal
+    quote, and inside quotes a run of quotes is a third as many of them.
+    """
+    if line[:1] == '"':
+        name, _, rest = line[1:].partition('"')
+    else:
+        end = next((i for i, c in enumerate(line) if c in " \t"), len(line))
+        name, rest = line[:end], line[end:]
+    out, rest = [name], rest.lstrip(" \t")
+    now: list[str] = []
+    quotes = slashes = at = 0
+    while at < len(rest):
+        c = rest[at]
+        at += 1
+        if c in " \t" and not quotes:
+            out.append("".join(now))
+            now, slashes = [], 0
+            while rest[at : at + 1] in (" ", "\t") and at < len(rest):
+                at += 1
+        elif c == "\\":
+            now.append(c)
+            slashes += 1
+        elif c == '"':
+            del now[len(now) - (slashes + 1) // 2 :]
+            if slashes & 1:
+                now.append(c)
+            else:
+                quotes += 1
+            slashes = 0
+            while rest[at : at + 1] == '"':
+                at += 1
+                quotes += 1
+                if quotes == 3:
+                    now.append(c)
+                    quotes = 0
+            if quotes == 2:
+                quotes = 0
+        else:
+            now.append(c)
+            slashes = 0
+    if rest and (now or rest[-1] not in " \t" or quotes):
+        out.append("".join(now))
+    return out
+
+
+@windows("CommandLineToArgvW", 2)
+def _split(os: Windows, args: list[Value]) -> Value:
+    """The command line as an array of wide strings, in one block the caller frees."""
+    line = os.text(args[0], True) if args[0] else None
+    if not args[1]:
+        return None if args[1] is None else fail(os, INVALID_PARAMETER)
+    if line is None:
+        return None
+    parts = arguments_of(line) if line else [os.path]
+    at = os.allocate((len(parts) + 1) * os.word + sum(2 * len(part) + 2 for part in parts))
+    place = at + (len(parts) + 1) * os.word
+    for index, part in enumerate(parts):
+        os.words(at + index * os.word, place)
+        os.engine.write(place, encoded(part, True))
+        place += 2 * len(part) + 2
+    os.put(args[1], len(parts))
+    return at

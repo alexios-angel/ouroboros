@@ -597,6 +597,83 @@ def _text(os: Process, at: Value, unit: int = 1) -> bytes | None:
     return data[:end]
 
 
+def _units(data: bytes, unit: int) -> list[int]:
+    """A string's characters as numbers, so a wide string orders by character, not by byte."""
+    return [int.from_bytes(data[i : i + unit], "little") for i in range(0, len(data), unit)]
+
+
+def _compares(unit: int, fold: bool, counted: bool) -> Service:
+    """A model of one of C's string comparisons: narrow or wide, any case or not, counted or not."""
+
+    def model(os: Process, args: list[Value]) -> Value:
+        left, right = (_text(os, at, unit) for at in args[:2])
+        if left is None or right is None or (counted and args[2] is None):
+            return None
+        both = [_units(text, unit)[: args[2] if counted else None] for text in (left, right)]
+        if fold:
+            # ponytail: only A to Z are folded, as the C locale does.
+            both = [[c + 32 if 65 <= c <= 90 else c for c in text] for text in both]
+        return ((both[0] > both[1]) - (both[0] < both[1])) & 0xFFFFFFFF
+
+    return model
+
+
+# Windows' lstrcmp orders by the user's locale; here it is by character, which agrees on
+# whether two strings are equal and on the order of plain ASCII text.
+for _names, _unit, _fold, _counted in (
+    (("lstrcmpA",), 1, False, False),
+    (("_strnicmp", "strncasecmp", "_strncmpi"), 1, True, True),
+    (("wcscmp", "lstrcmpW"), 2, False, False),
+    (("_wcsicmp", "wcsicmp", "lstrcmpiW"), 2, True, False),
+    (("wcsncmp",), 2, False, True),
+    (("_wcsnicmp",), 2, True, True),
+):
+    for _name in _names:
+        library(_name, 3 if _counted else 2)(_compares(_unit, _fold, _counted))
+
+
+def _parses(unit: int, based: bool, bits: int = 32) -> Service:
+    """A model of one of C's text-to-number functions: `atoi`'s family, or `strtol`'s."""
+
+    def model(os: Process, args: list[Value]) -> Value:
+        data = _text(os, args[0], unit)
+        base = (args[2] if based else 10) or 0
+        if data is None or base is None or (based and args[1] is None):
+            return None
+        text = "".join(map(chr, _units(data, unit)))
+        at = len(text) - len(text.lstrip(" \t\n\v\f\r"))
+        negative = text[at : at + 1] == "-"
+        at += text[at : at + 1] in ("-", "+")
+        if base in (0, 16) and text[at : at + 2].lower() == "0x":
+            at, base = at + 2, 16
+        base = base or (8 if text[at : at + 1] == "0" else 10)
+        value, start = 0, at
+        while (
+            at < len(text)
+            and text[at].isascii()
+            and text[at].isalnum()
+            and int(text[at], 36) < base
+        ):
+            value, at = value * base + int(text[at], 36), at + 1
+        if based and args[1]:
+            end = (args[0] or 0) + unit * (at if at > start else 0)
+            os.engine.write(args[1], end.to_bytes(os.word, "little"))
+        # ponytail: a number too large wraps instead of stopping at the largest, as C's does.
+        return (-value if negative else value) & ((1 << (bits or 8 * os.word)) - 1)
+
+    return model
+
+
+for _names, _unit, _based in (
+    (("atoi", "atol"), 1, False),
+    (("_wtoi", "_wtol"), 2, False),
+    (("strtol", "strtoul"), 1, True),
+    (("wcstol", "wcstoul"), 2, True),
+):
+    for _name in _names:
+        library(_name, 3 if _based else 1)(_parses(_unit, _based))
+
+
 def _found(at: Value, index: int) -> Value:
     return 0 if index < 0 else (at or 0) + index
 
