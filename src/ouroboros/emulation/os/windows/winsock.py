@@ -87,3 +87,8 @@ def _last(os: Windows, _args: list[Value]) -> Value:
 def _set_last(os: Windows, args: list[Value]) -> Value:
     os.last_error = args[0] or 0
     return 0
+
+
+# The newer way to make a socket: answered like `socket`, its three extra settings unread.
+for _name in ("WSASocketA", "WSASocketW"):
+    windows(_name, 6)(lambda os, _args: os.handle())
