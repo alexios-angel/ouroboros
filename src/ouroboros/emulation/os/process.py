@@ -1003,6 +1003,7 @@ def _prints(first: int, wide: bool) -> Service:
 for _name, _first, _wide in (
     ("sprintf", 1, False), ("wsprintfA", 1, False), ("wsprintfW", 1, True),
     ("snprintf", 2, False), ("_snprintf", 2, False), ("_snwprintf", 2, True),
+    ("swprintf", 1, True), ("_swprintf", 1, True),
 ):  # fmt: skip
     library(_name, _first + 1)(_prints(_first, _wide))
 

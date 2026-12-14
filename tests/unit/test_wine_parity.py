@@ -1001,3 +1001,10 @@ def test_text_is_formatted_into_a_stream_and_a_c_function_is_known_by_its_librar
     assert isinstance(base, int)
     call(system, "GetProcAddress", base, text(system, "fprintf", False))
     assert system.import_libraries["fprintf"] == "msvcrt.dll"
+
+
+def test_the_old_wide_format_takes_no_count(system: Process) -> None:
+    """msvcrt/tests/printf.c (test_swprintf): the buffer, then the template."""
+    to = filled(system, 64)
+    assert call(system, "swprintf", to, text(system, "no count", True))[0] == 8
+    assert system.engine.read(to, 18).decode("utf-16-le") == "no count\0"
