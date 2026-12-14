@@ -29,7 +29,7 @@ from ouroboros.core.interfaces import Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.db.program import Function, ProgramDB
-from ouroboros.emulation import both, report
+from ouroboros.emulation import both, keep, report
 from ouroboros.emulation.debug import Debugger
 from ouroboros.emulation.engine import Engine
 from ouroboros.emulation.os import SYSTEMS
@@ -407,6 +407,11 @@ def _emulate(args: argparse.Namespace) -> int:
         process = system(engine)
         entry = process.load((args.target.name, *args.argument))
         begin: int = entry if args.begin is None else args.begin
+        if getattr(args, "resume", None):
+            begin = keep.read(engine, process, args.resume)
+            say(f"emulate: going on from step {engine.cpu.steps}, as {args.resume.name} kept it")
+        if getattr(args, "keep", None):
+            keep.watch(engine)
         if args.run is _debug:
             return _session(Debugger(engine, process, begin, args.steps), args.commands)
         reason = engine.start(begin, steps=args.steps)
@@ -436,6 +441,13 @@ def _emulate(args: argparse.Namespace) -> int:
             label = f"  [{event.technique}]" if event.technique else ""
             print(f"{event.step:>8}  {event.address:#010x}  {event.kind}: {event.detail}{label}")
         say(f"emulate: {engine.cpu.steps} steps, stopped because {reason}")
+        if args.keep:
+            at = keep.write(engine, process, args.keep)
+            say(
+                "emulate: no moment of this run could be kept"
+                if at is None
+                else f"emulate: kept the machine as it was at step {at} in {args.keep}"
+            )
         if args.techniques:
             for technique, count, example in report.techniques(engine.events):
                 print(f"{technique:<10} {count:>4}  {example}")
@@ -780,6 +792,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     made.add_argument("--argument", action="append", default=[], help="an argument for the program")
     made.add_argument("--only", action="append", help="print only events of this kind")
+    made.add_argument("--keep", type=Path, help="keep the machine a little before the end, here")
+    made.add_argument("--resume", type=Path, help="go on from a machine --keep wrote")
     made.add_argument("--json", action="store_true", help="print the events as JSON")
     made.add_argument("--stix", action="store_true", help="print the indicators as a STIX bundle")
     made.add_argument("--techniques", action="store_true", help="print ATT&CK techniques seen")

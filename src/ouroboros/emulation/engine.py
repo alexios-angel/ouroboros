@@ -91,6 +91,8 @@ class Engine:
         self.calls: list[tuple[int, int, int]] = []
         # Take a checkpoint every this many steps (0: never), to go back in time by.
         self.every = 0
+        # How many kept moments there may be before the older ones are thinned out.
+        self.kept = KEPT
         self.checkpoints: list[tuple[int, int, Any]] = []
         self._marked = 0
         # Where the run loop is: the gate being answered, or where the processor set off from.
@@ -312,7 +314,7 @@ class Engine:
 
     def checkpoint(self, pc: int) -> None:
         """Keep the machine as it is now, about to run `pc`, to rewind to."""
-        if len(self.checkpoints) >= KEPT:
+        if len(self.checkpoints) >= self.kept:
             # Thin the old ones out, so a long run keeps a spread of its whole past.
             del self.checkpoints[1::2]
         self._marked = self.cpu.steps

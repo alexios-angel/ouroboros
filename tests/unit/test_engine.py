@@ -897,3 +897,42 @@ def test_the_windows_provider_computes_hashes_keys_and_ciphers(tmp_path: Path) -
     kinds = " ".join(told(engine, "key"))
     assert "derived from a sha1 hash" in kinds and "512-bit RSA, private" in kinds
     assert call("CryptDestroyKey", key) == 1 and call("CryptDecrypt", key, 0, 1, 0, at, size) == 0
+
+
+@pytest.mark.parametrize(
+    ("binary", "ends"),
+    [
+        ("emu-pe-x86_64/threadwin.O1.exe", "the program exited with 0"),
+        ("emu-elf-x86_64/fds.O1", "main returned 0"),
+    ],
+)
+def test_a_machine_kept_in_a_file_goes_on_to_the_same_end(
+    tmp_path: Path, binary: str, ends: str
+) -> None:
+    from ouroboros.emulation import keep
+
+    engine, _process, entry = machine(tmp_path, binary)
+    assert engine.start(entry, steps=900_000) == ends
+    whole = [(e.step, e.kind, e.detail) for e in engine.events]
+
+    (tmp_path / "kept").mkdir()
+    engine, process, entry = machine(tmp_path / "kept", binary)
+    keep.watch(engine)
+    engine.start(entry, steps=900_000)
+    file = tmp_path / "machine"
+    at = keep.write(engine, process, file)
+    assert at is not None and 0 < at < engine.cpu.steps
+
+    # Another process, loaded afresh as a later run would be, goes on from the file.
+    (tmp_path / "later").mkdir()
+    engine, process, _entry = machine(tmp_path / "later", binary)
+    pc = keep.read(engine, process, file)
+    assert engine.cpu.steps == at
+    assert engine.start(pc, steps=900_000) == ends
+    assert [(e.step, e.kind, e.detail) for e in engine.events] == whole
+    # A file that names anything but this package's records is refused.
+    import pickle
+
+    file.write_bytes(pickle.dumps(print))
+    with pytest.raises(pickle.UnpicklingError):
+        keep.read(engine, process, file)

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import ouroboros.emulation.os.machine as machine
-from ouroboros.emulation.os.threads import FOREVER, STEPS_PER_MS
+from ouroboros.emulation.os.threads import FOREVER, STEPS_PER_MS, Again
 from ouroboros.emulation.vm import Value
 
 if TYPE_CHECKING:
@@ -393,6 +393,7 @@ def call(*names: str) -> Callable[[Callable[..., Value]], Callable[..., Value]]:
         def answer(os: Process, args: list[Value]) -> Value:
             if None in args:
                 return None
+            os.again = Again(names[0], tuple(args))
             result = model(os, *args)
             return result if result is None else result & ((1 << 8 * os.word) - 1)
 
@@ -414,11 +415,14 @@ def number_of(os: Process, value: int) -> int:
     return value - (1 << 32) if value >> 31 else value
 
 
-def waits(os: Process, thing: Open, again: Callable[[], Value]) -> Value:
-    """Set the thread aside until `thing` changes or its time comes, then do `again`."""
+def waits(os: Process, thing: Open) -> Value:
+    """Set the thread aside until `thing` changes or its time comes, then ask the call again."""
     if thing.flags & NO_WAIT[os.system]:
         return -EAGAIN[os.system]
-    return os.threads.park(thing.key or ANY, 0, thing.due(os), again, again)
+    if os.retrying:
+        # Let through with still nothing there: nothing ever will be.
+        return 0
+    return os.threads.park(thing.key or ANY, 0, thing.due(os), os.again, os.again)
 
 
 # Opening
@@ -557,8 +561,7 @@ def _read(os: Process, number: int, at: int, count: int, *_rest: int) -> Value:
     if done is not None:
         return done
     # Nothing yet. When the thread is let through there is something, or never will be.
-    mask = (1 << 8 * os.word) - 1
-    return waits(os, os.files.open[number], lambda: (_read_into(os, number, at, count) or 0) & mask)
+    return waits(os, os.files.open[number])
 
 
 @call("write", "send", "sendto")
@@ -708,12 +711,12 @@ def _never(os: Process, *_args: int) -> Value:
 def _await(os: Process, look: Callable[[], int], milliseconds: Value) -> Value:
     """`look` writes what is ready and says how many; wait for one if none is."""
     ready = look()
-    if ready or not milliseconds:
+    if ready or not milliseconds or os.retrying:
         return ready
     # ponytail: any change to any descriptor wakes every such waiter, and one woken for a
     # descriptor it does not watch is told the time ran out. A waiter per descriptor if a
     # program is seen to mind.
-    return os.threads.park(ANY, 0, milliseconds, look, look)
+    return os.threads.park(ANY, 0, milliseconds, os.again, os.again)
 
 
 def _limit(os: Process, value: int) -> Value:

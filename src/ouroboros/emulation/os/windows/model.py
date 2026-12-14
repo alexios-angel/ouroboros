@@ -158,6 +158,11 @@ class Windows(Process):
         mine = (self.last_error, deepcopy(self.store), dict(self.modules), self.teb)
         return (*super().save(), *mine, list(self.vectored), self.unhandled)
 
+    def remap(self, held: tuple[Any, ...]) -> None:
+        for key, base in held[-4].items():
+            if self.engine.memory.region_at(base) is None:
+                self.image(key, base)
+
     def reload(self, held: tuple[Any, ...]) -> None:
         *shared, self.last_error, store, modules, self.teb, vectored, self.unhandled = held
         self.vectored = list(vectored)

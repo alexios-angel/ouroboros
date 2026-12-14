@@ -23,7 +23,7 @@ from ouroboros.abi.syscalls import ARITY
 from ouroboros.emulation.engine import READS, USEROP, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
 from ouroboros.emulation.os.descriptors import ENOTTY, Descriptors, Terminal, number_of
-from ouroboros.emulation.os.threads import Threads
+from ouroboros.emulation.os.threads import Again, Threads
 from ouroboros.emulation.vm import Value
 from ouroboros.sleigh.types import RawPcodeOp
 
@@ -137,6 +137,9 @@ class Process:
         self.waits = False
         # The service being answered, for a model that answers several.
         self.serving = ""
+        # The call being answered, to ask again after a wait; and whether this is that asking.
+        self.again: Again | None = None
+        self.retrying = False
         self.resume = 0
         self.answer: Value = 0
         # The build of the system, where service numbers depend on it.
@@ -212,6 +215,19 @@ class Process:
             self.answer,
             self.then,
         )
+
+    def now(self, answer: Value | Again) -> Value:
+        """An answer, or what the call it names gives when asked again without waiting."""
+        if not isinstance(answer, Again):
+            return answer
+        self.retrying = True
+        try:
+            return self.services[answer.name](self, list(answer.arguments))
+        finally:
+            self.retrying = False
+
+    def remap(self, held: tuple[Any, ...]) -> None:
+        """Before a machine kept in a file is put back: map again what it mapped as it ran."""
 
     def reload(self, held: tuple[Any, ...]) -> None:
         files, self.top, asked, pending, passes, threads, *rest = held

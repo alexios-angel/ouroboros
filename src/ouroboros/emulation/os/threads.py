@@ -18,7 +18,6 @@ through this module and says what a wait answers.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -40,13 +39,20 @@ NEVER = -1
 # ponytail: Windows raises a starved thread's priority after about four seconds; this is
 # a count of turns, which keeps a run the same on every machine.
 STARVED = 10
+
+
 # What a wait is answered with: a value, or how to work it out when the wait ends (a read
 # that waited for bytes does its reading then).
-Answer = Value | Callable[[], Value]
+@dataclass(frozen=True, slots=True)
+class Again:
+    """A call to ask once more when a wait ends: its name and arguments, which is plain
+    data, so a machine with a waiting thread can be kept in a file."""
+
+    name: str
+    arguments: tuple[Value, ...]
 
 
-def _now(answer: Answer | None) -> Value:
-    return answer if answer is None or isinstance(answer, int) else answer()
+Answer = Value | Again
 
 
 @dataclass(slots=True)
@@ -298,21 +304,21 @@ class Threads:
         if answer is not None or not milliseconds or self.current is None:
             thread.waits, thread.gives = (), None
             if answer is not None:
-                return _now(answer)
+                return self.os.now(answer)
             if milliseconds == FOREVER:
                 # With one thread nothing can ever change what it waits for; a wait with
                 # no end is let through, as `switch` does when every thread waits.
-                return 0 if gives is None else _now(gives)
+                return 0 if gives is None else self.os.now(gives)
             # Nothing else can run, so the time asked for is taken as gone by.
             self.skipped += (milliseconds or 0) * STEPS_PER_MS
-            return _now(timed_out)
+            return self.os.now(timed_out)
         thread.deadline = (
             None if milliseconds == FOREVER else self.clock() + milliseconds * STEPS_PER_MS
         )
         thread.answer, thread.answered, thread.quiet = timed_out, False, quiet
         self.os.waits = not quiet
         self.os.engine.give_way()
-        return None if callable(timed_out) else timed_out
+        return None if isinstance(timed_out, Again) else timed_out
 
     def sleep(self, milliseconds: Value) -> None:
         """The running thread does nothing for so long; with no time, it only gives way."""
@@ -453,7 +459,7 @@ class Threads:
         os.take(chosen.held)
         if chosen.answered:
             chosen.answered = False
-            chosen.answer = _now(chosen.answer)
+            chosen.answer = os.now(chosen.answer)
             os.answer_with(chosen.answer)
             if not chosen.quiet:
                 gave = os.show(chosen.answer)
@@ -496,4 +502,7 @@ class Threads:
             # The running thread's calls are the engine's own list, put back before this.
             self.current.calls = engine.calls
         engine.on_slice = self.switch if self.all else None
+        if self.all:
+            # A process loaded afresh, going on from a kept machine, has no such gate yet.
+            engine.gates[ENDED] = lambda engine: self.finish(self.os.result())
         engine.slice_end = slice_end
