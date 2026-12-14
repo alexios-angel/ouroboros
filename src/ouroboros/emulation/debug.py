@@ -12,6 +12,7 @@ to a process of this machine: the program is only ever interpreted.
 
 from __future__ import annotations
 
+import operator
 import shlex
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -21,7 +22,17 @@ from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault
 
 if TYPE_CHECKING:
     from ouroboros.emulation.os.process import Process
+    from ouroboros.emulation.vm import Value
 
+TESTS: dict[str, Callable[[int, int], bool]] = {
+    "==": operator.eq,
+    "!=": operator.ne,
+    "<": operator.lt,
+    "<=": operator.le,
+    ">": operator.gt,
+    ">=": operator.ge,
+    "&": lambda a, b: bool(a & b),
+}
 # A checkpoint this often keeps going back cheap: at most this many steps are run again.
 EVERY = 2_000
 HELP = """\
@@ -39,6 +50,13 @@ registers [NAME...]  values of registers
 x ADDRESS [COUNT]    bytes of memory                 text ADDRESS: as text
 writes ADDRESS       which instruction stored the byte there (info writes)
 events [N]           the last N events               maps: the memory map
+break WHERE if A OP B  stop there only when it holds; A and B: a number, $REGISTER, *ADDRESS
+commands N ... end   commands to do each time stop N is hit (end with continue to go on)
+set REGISTER VALUE   change a register               write ADDRESS BYTE... | "TEXT"
+answer NAME VALUE    what calls of a function or service are told from now on, its model unasked
+skip WHERE           from now on, do not run the instruction there
+patches              the changes made, with the step each holds from
+Changes are made to the model only, never to the file, and hold from the step they are made at.
 """
 
 
@@ -51,6 +69,12 @@ class Debugger:
         self.ended: str | None = None
         self.stops: dict[int, tuple[str, int, int]] = {}  # number -> (kind, address, size)
         self.catches: dict[int, str] = {}
+        self.conditions: dict[int, tuple[str, str, str]] = {}
+        self.scripts: dict[int, list[str]] = {}
+        self._script: int | None = None
+        # Changes to the machine, with the step each was made at, so that going back
+        # and forth makes them again at the same moment.
+        self.patches: list[tuple[int, list[str]]] = []
         self._numbers = 0
         self._resumed = -1
         self._until: int | None = None
@@ -83,7 +107,7 @@ class Debugger:
         if self._touched:
             return self._touched
         for number, (kind, start, _) in self.stops.items():
-            if kind == "break" and start == address:
+            if kind == "break" and start == address and self._holds(number):
                 return f"stop {number}: reached {self.name(address)}"
         for event in self.engine.events[self._seen :]:
             for number, kind in self.catches.items():
@@ -93,6 +117,9 @@ class Debugger:
 
     def _code(self, engine: Engine, address: int) -> None:
         now = engine.cpu.steps
+        for step, words in self.patches:
+            if step == now:
+                self._apply(words)
         if self._until is not None and now >= self._until:
             engine.pause()
             return
@@ -119,7 +146,13 @@ class Debugger:
             return f"the program has ended ({self.ended}); go back with rc, rs or goto"
         self._test, self.reason = test, ""
         self._run()
-        return (f"ended: {self.ended}\n" if self.ended else f"{self.reason}\n") + self.where(1)
+        said = (f"ended: {self.ended}\n" if self.ended else f"{self.reason}\n") + self.where(1)
+        number = self.reason.removeprefix("stop ").partition(":")[0]
+        if self.ended or not self.reason.startswith("stop ") or not number.isdigit():
+            return said
+        # ponytail: a script that ends in `continue` nests one call a hit; make it a
+        # loop if hits run to thousands.
+        return "\n".join([said, *map(self.command, self.scripts.get(int(number), ()))])
 
     def goto(self, step: int) -> str:
         """Put the machine as it was at `step` (or at the first moment after it)."""
@@ -129,6 +162,7 @@ class Debugger:
             default=engine.checkpoints[0],
         )
         engine.rewind(taken)
+        self._standing(taken)
         self.pc, self.ended = pc, None
         if step > taken:
             self._until, self._test = step, lambda _address: None
@@ -146,6 +180,7 @@ class Debugger:
                 default=engine.checkpoints[0],
             )
             engine.rewind(taken)
+            self._standing(taken)
             self.pc, self.ended = pc, None
             self._collected, self._until, self._test = [], edge, test
             self._run()
@@ -181,6 +216,48 @@ class Debugger:
         register = self.engine.reg_read(text.lstrip("$")) if text.startswith("$") else None
         return register if register is not None else int(text, 0)
 
+    def value(self, text: str) -> Value:
+        """A number, a function's address, `$register`, or `*address` for the word stored there."""
+        if not text.startswith("*"):
+            return self.address(text)
+        word = self.process.word
+        return int.from_bytes(self.engine.read(self.address(text[1:]), word), self.process.order)
+
+    def _holds(self, number: int) -> bool:
+        if number not in self.conditions:
+            return True
+        left, test, right = self.conditions[number]
+        a, b = self.value(left), self.value(right)
+        return a is not None and b is not None and TESTS[test](a, b)
+
+    # Changing the model
+
+    def _apply(self, words: list[str]) -> None:
+        engine, (verb, where, *rest) = self.engine, words
+        match verb:
+            case "set":
+                engine.reg_write(where.lstrip("$"), self.value(rest[0]))
+            case "write":
+                text = len(rest) == 1 and not rest[0].isalnum()
+                data = rest[0].encode() if text else bytes(int(b, 16) for b in rest)
+                engine.write(self.address(where), data)
+            case "answer":
+                self.process.patched[where] = self.value(rest[0])
+            case "skip":
+                at = self.address(where)
+                engine.gates[at] = lambda _engine: at + engine.cpu.fetch(at)[0]
+
+    def _standing(self, step: int) -> None:
+        """After going back to `step`: only the answers and skips made by then still hold."""
+        engine = self.engine
+        self.process.patched.clear()
+        for _made, words in self.patches:
+            if words[0] == "skip":
+                engine.gates.pop(self.address(words[1]), None)
+        for made, words in self.patches:
+            if made <= step and words[0] in ("answer", "skip"):
+                self._apply(words)
+
     def _add(self, kind: str, address: int, size: int = 1) -> str:
         self._numbers += 1
         self.stops[self._numbers] = (kind, address, size)
@@ -189,6 +266,12 @@ class Debugger:
     def command(self, line: str) -> str:
         """Do one command and give back what it says."""
         words = shlex.split(line, comments=True)
+        if self._script is not None:
+            if words == ["end"]:
+                self._script = None
+            elif words:
+                self.scripts[self._script].append(line)
+            return ""
         if not words:
             return ""
         verb, rest = words[0], words[1:]
@@ -198,7 +281,28 @@ class Debugger:
         try:
             match verb:
                 case "break" | "b":
-                    return self._add("break", self.address(rest[0]))
+                    condition = None
+                    if rest[1:2] == ["if"]:
+                        left, test, right = rest[2:]
+                        TESTS[test]  # an unknown comparison is refused before the stop is made
+                        condition = (left, test, right)
+                    said = self._add("break", self.address(rest[0]))
+                    if condition:
+                        self.conditions[self._numbers] = condition
+                        said += " if " + " ".join(condition)
+                    return said
+                case "commands":
+                    self._script = int(rest[0])
+                    self.scripts[self._script] = []
+                    return ""
+                case "set" | "write" | "answer" | "skip":
+                    if not rest[verb != "skip" :]:
+                        raise IndexError
+                    self._apply(words)
+                    self.patches.append((self.now, words))
+                    return f"from step {self.now}: {' '.join(words)}"
+                case "patches":
+                    return "\n".join(f"{step:>8}  {' '.join(w)}" for step, w in self.patches)
                 case "watch" | "rwatch":
                     return self._add(
                         verb, self.address(rest[0]), int(rest[1], 0) if rest[1:] else 1
@@ -282,6 +386,6 @@ class Debugger:
                     )
                 case "help":
                     return HELP
-        except (ValueError, IndexError, Fault) as error:
+        except (ValueError, IndexError, KeyError, Fault) as error:
             return f"{verb}: {error or 'needs an argument'}"
         return f"{verb}: no such command; try help"

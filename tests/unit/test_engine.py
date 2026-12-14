@@ -773,3 +773,39 @@ def test_everything_is_a_descriptor_and_a_kept_machine_keeps_its_table(
     engine.restore(kept)
     assert engine.start(pc, steps=900_000) == "main returned 0"
     assert [(e.step, e.kind, e.detail) for e in engine.events[seen:]] == first
+
+
+def test_the_debugger_changes_the_model_and_runs_commands_at_a_stop(tmp_path: Path) -> None:
+    from ouroboros.emulation.debug import Debugger
+
+    engine, process, entry = machine(tmp_path, "env-pe-x86_64/envwin.O1.exe")
+    debugger = Debugger(engine, process, entry, 50_000)
+    main_at = engine.analysis.program.function_named("main").entry
+    # A stop whose condition never holds is passed; one that holds runs its commands.
+    debugger.command("break main if 1 == 2")
+    debugger.command("break main if $RSP != 0")
+    for line in ("commands 2", "registers RSP", "end"):
+        assert debugger.command(line) == ""
+    hit = debugger.command("continue")
+    assert hit.startswith("stop 2: reached") and "RSP      0x" in hit
+    # A register and memory are changed in the model.
+    debugger.command("set RAX 5")
+    assert debugger.command("registers RAX").endswith("0x5")
+    debugger.command("write $RSP 41 42")
+    assert debugger.command("x $RSP 2").endswith("41 42")
+    # A function is told what a person chose, and an instruction is left out.
+    moment = debugger.now
+    assert "from step" in debugger.command("answer IsDebuggerPresent 1")
+    debugger.command(f"skip {main_at:#x}")
+    assert engine.gates[main_at](engine) > main_at
+    assert debugger.command("break main if 1 ~ 2").startswith("break:")
+    assert len(debugger.stops) == 2
+    # Before the change was made it does not hold; going on makes it again.
+    debugger.command("delete 2")
+    debugger.goto(moment - 40)
+    assert debugger.now < moment
+    assert process.patched == {} and main_at not in engine.gates
+    assert debugger.command("continue").startswith("ended:")
+    assert "IsDebuggerPresent() = 1 (patched)" in told(engine, "library call")
+    assert 'puts("no debugger") = 1' not in told(engine, "library call")
+    assert len(debugger.command("patches").splitlines()) == 4

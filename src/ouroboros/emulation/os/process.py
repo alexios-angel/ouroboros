@@ -156,6 +156,8 @@ class Process:
         self.choices: list[Choice] = []
         self.asked: dict[str, int] = {}
         self.forced: dict[tuple[str, int], Value] = {}
+        # Answers a person gave in place of a model's, by function (`ouro debug`: answer).
+        self.patched: dict[str, Value] = {}
         engine.parts.append(self)
 
     # The process image
@@ -373,8 +375,10 @@ class Process:
         """Answer the service `name` from its model, and put the call on the record."""
         model = self.services.get(name)
         self.serving = name
-        result = model(self, taken) if model is not None else None
+        patched = name in self.patched
+        result = self.patched[name] if patched else model(self, taken) if model else None
         told = "nobody knows (no model)" if model is None else self.show(result)
+        told = f"{self.show(result)} (patched)" if patched else told
         # A wait that set its thread aside has no answer yet; it is said when it comes.
         told, self.waits = "waits" if self.waits else told, False
         line = f"{name}({', '.join(self.shown(name, taken))}) = {told}"
@@ -418,7 +422,13 @@ class Process:
         prototype = self.analysis.conventions.default
         mine = None if name in LIBRARY and name not in SOCKETS else self._libc(name)
         model = mine or LIBRARY.get(name)
-        if model is None:
+        if name in self.patched:
+            count = 0 if model is None else model[0]
+            taken = [self.argument(index) for index in range(count)]
+            result = self.patched[name]
+            shown = ", ".join(map(self.show, taken)) if model else "..."
+            engine.emit(LIBRARY_CALL, f"{name}({shown}) = {self.show(result)} (patched)")
+        elif model is None:
             engine.emit(LIBRARY_CALL, f"{name}(...) = nobody knows (no model)")
             result: Value = None
         else:
