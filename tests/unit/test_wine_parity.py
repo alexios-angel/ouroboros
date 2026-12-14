@@ -882,3 +882,26 @@ def test_a_keyed_hash_is_an_hmac_and_a_plain_provider_ignores_the_secret(system:
 
     assert digest(8).hex() == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
     assert digest(0) == hashlib.sha1(b"what do ya want for nothing?").digest()
+
+
+def test_a_stream_is_opened_read_written_and_closed(system: Process) -> None:
+    """msvcrt/tests/file.c (test_fopen_fclose_fcloseall, test_fileops, test_fgetc)."""
+    name = text(system, "C:\\Users\\m.keller\\stream.bin", False)
+    assert call(system, "fopen", name, text(system, "r", False))[0] == 0  # nothing there
+    assert call(system, "fopen", name, text(system, "z", False))[0] == 0  # no such mode
+    stream = call(system, "fopen", name, text(system, "wb", False))[0]
+    assert isinstance(stream, int) and stream
+    assert call(system, "fwrite", text(system, "one\ntwo", False), 1, 7, stream)[0] == 7
+    assert call(system, "ftell", stream)[0] == 7
+    assert call(system, "fclose", stream)[0] == 0
+    assert call(system, "fclose", stream)[0] == MINUS  # closed already
+    stream = call(system, "fopen", name, text(system, "rb", False))[0]
+    assert isinstance(stream, int)
+    to = filled(system, 16)
+    assert call(system, "fgets", to, 16, stream)[0] == to and held(system, to) == "one\n"
+    assert call(system, "fread", to, 2, 4, stream)[0] == 1  # three bytes left: one whole pair
+    assert call(system, "feof", stream)[0] == 1
+    assert call(system, "fseek", stream, -3 & MINUS, 2)[0] == 0
+    assert (call(system, "feof", stream)[0], call(system, "ftell", stream)[0]) == (0, 4)
+    assert call(system, "fgets", to, 16, stream)[0] == to and held(system, to) == "two"
+    assert call(system, "fgets", to, 16, stream)[0] == 0  # the end

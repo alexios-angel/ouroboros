@@ -119,7 +119,7 @@ def _write_file(os: Windows, args: list[Value]) -> Value:
     handle, buffer, count, written, _ = args
     entry = os.store.opened.get(handle or 0)
     if entry and buffer and count:
-        low, position = entry
+        low, position = entry[:2]
         # A file of the made-up disk is written over where it was, not from nothing.
         file = os.store.files.setdefault(low, bytearray(read_at(os, low, 0, LARGEST)))
         if position + count <= LARGEST:
@@ -850,3 +850,111 @@ def _set_end(os: Windows, args: list[Value]) -> Value:
         file = os.store.files.setdefault(low, bytearray(read_at(os, low, 0, LARGEST)))
         file[position:] = bytes(max(0, position - len(file)))
     return 1
+
+
+# The C runtime's streams (`FILE *`), on the same made-up disk as handles. A stream is a
+# block of the program's own memory, so its pointer is real, kept with [path, position,
+# end met]. Checked against Wine's dlls/msvcrt/file.c.
+# ponytail: every stream is binary; text mode's line-end translation and buffering
+# (`ungetc`, `setvbuf`) are not modelled. Add them when a sample reads text by line ends.
+def _stream_open(os: Windows, args: list[Value], wide: bool) -> Value:
+    path, mode = path_of(os, args[0], wide), os.text(args[1], wide)
+    if path is None or mode is None:
+        return None
+    how = mode.lstrip(" ")[:1].lower()
+    low, exists = path.lower(), kind(os, path) == ARCHIVE
+    if how not in ("r", "w", "a") or (how == "r" and not exists):
+        return 0
+    if how == "w" or not exists:
+        os.store.files[low] = bytearray()
+    stream = os.allocate(48)
+    os.store.opened[stream] = [low, size_of(os, low) if how == "a" else 0, False]
+    return stream
+
+
+windows("fopen", 2)(lambda os, args: _stream_open(os, args, False))
+windows("_wfopen", 2)(lambda os, args: _stream_open(os, args, True))
+
+
+@windows("fclose", 1)
+def _stream_close(os: Windows, args: list[Value]) -> Value:
+    return 0 if os.store.opened.pop(args[0] or 0, None) else 0xFFFFFFFF
+
+
+@windows("fread", 4)
+def _stream_read(os: Windows, args: list[Value]) -> Value:
+    buffer, size, count, stream = args
+    entry = os.store.opened.get(stream or 0)
+    if entry is None or buffer is None or size is None or count is None:
+        return None
+    if not size or not count:
+        return 0
+    data = read_at(os, entry[0], entry[1], min(size * count, LARGEST))
+    os.engine.write(buffer, data)
+    entry[1] += len(data)
+    entry[2] = len(data) < size * count
+    return len(data) // size  # whole items only
+
+
+@windows("fwrite", 4)
+def _stream_write(os: Windows, args: list[Value]) -> Value:
+    buffer, size, count, stream = args
+    entry = os.store.opened.get(stream or 0)
+    if entry is None or size is None or count is None:
+        return None
+    _write_file(os, [stream, buffer, size * count, 0, 0])
+    return count if size else 0
+
+
+@windows("fseek", 3)
+def _stream_seek(os: Windows, args: list[Value]) -> Value:
+    stream, distance, method = args
+    entry = os.store.opened.get(stream or 0)
+    if entry is None or distance is None:
+        return None
+    if _seek(os, stream, _signed(distance & 0xFFFFFFFF, 32), method) is None:
+        return 0xFFFFFFFF
+    entry[2] = False
+    return 0
+
+
+@windows("ftell", 1)
+def _stream_tell(os: Windows, args: list[Value]) -> Value:
+    entry = os.store.opened.get(args[0] or 0)
+    return None if entry is None else entry[1]
+
+
+@windows("rewind", 1)
+def _stream_rewind(os: Windows, args: list[Value]) -> Value:
+    return _stream_seek(os, [args[0], 0, 0])
+
+
+@windows("feof", 1)
+def _stream_ended(os: Windows, args: list[Value]) -> Value:
+    entry = os.store.opened.get(args[0] or 0)
+    return None if entry is None else int(entry[2])
+
+
+@windows("fgets", 3)
+def _stream_line(os: Windows, args: list[Value]) -> Value:
+    buffer, room, stream = args
+    entry = os.store.opened.get(stream or 0)
+    if entry is None or buffer is None or room is None:
+        return None
+    data = read_at(os, entry[0], entry[1], max(room - 1, 0))
+    line = data[: data.find(b"\n") + 1] or data
+    entry[1] += len(line)
+    entry[2] = not line
+    if not line:
+        return 0
+    os.engine.write(buffer, line + b"\0")
+    return buffer
+
+
+@windows("fputs", 2)
+def _stream_text(os: Windows, args: list[Value]) -> Value:
+    text = os.text(args[0], False)
+    if text is None or (args[1] or 0) not in os.store.opened:
+        return None
+    _write_file(os, [args[1], args[0], len(text), 0, 0])
+    return 0
