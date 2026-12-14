@@ -934,3 +934,25 @@ def test_memory_made_executable_is_remembered(system: Process) -> None:
     assert call(system, "VirtualProtect", at, 0x1000, 4, old) == (1, UNSET)
     assert int.from_bytes(system.engine.read(old, 4), "little") == 0x40
     assert call(system, "VirtualProtect", 0x10, 0x1000, 4, old) == (0, 487)
+
+
+def test_the_token_names_its_user_and_privileges_have_numbers(system: Process) -> None:
+    """advapi32/tests/security.c (test_token_attr, test_lookupPrivilegeValue)."""
+    out = filled(system, 8)
+    assert call(system, "OpenProcessToken", MINUS, 8, out) == (1, UNSET)
+    token = int.from_bytes(system.engine.read(out, 8), "little")
+    needed, to = filled(system, 4), filled(system, 64)
+    assert call(system, "GetTokenInformation", token, 1, 0, 0, needed) == (0, INSUFFICIENT_BUFFER)
+    size = int.from_bytes(system.engine.read(needed, 4), "little")
+    assert call(system, "GetTokenInformation", token, 1, to, size, needed) == (1, UNSET)
+    name, domain, rooms, use = (filled(system, 64) for _ in range(4))
+    system.engine.write(rooms, (32).to_bytes(4, "little") * 2)
+    args = (0, to + 16, name, rooms, domain, rooms + 4, use)
+    assert call(system, "LookupAccountSidA", *args) == (1, UNSET)
+    assert (held(system, name), held(system, domain)) == ("m.keller", "DESKTOP-7F3K2Q1")
+    luid = filled(system, 8)
+    debug = text(system, "sedebugprivilege", False)
+    assert call(system, "LookupPrivilegeValueA", 0, debug, luid) == (1, UNSET)
+    assert int.from_bytes(system.engine.read(luid, 8), "little") == 20
+    unknown = text(system, "SeNoSuchPrivilege", False)
+    assert call(system, "LookupPrivilegeValueA", 0, unknown, luid) == (0, 1313)

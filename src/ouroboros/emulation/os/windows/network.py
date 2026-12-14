@@ -345,6 +345,76 @@ def _member(os: Windows, args: list[Value]) -> Value:
 quiet({"FreeSid": 1})
 
 
+# The access token of the made-up user: an ordinary, unelevated account. Checked against
+# Wine's dlls/advapi32/tests/security.c; what a token holds is made up here.
+USER_SID = (5, 21, 1004336348, 1177238915, 682003330, 1001)
+KNOWN["S-1-" + "-".join(map(str, USER_SID))] = (hide.USER, hide.COMPUTER)
+PRIVILEGES = {
+    name.lower(): number
+    for number, name in {
+        3: "SeAssignPrimaryTokenPrivilege", 5: "SeIncreaseQuotaPrivilege", 7: "SeTcbPrivilege",
+        8: "SeSecurityPrivilege", 9: "SeTakeOwnershipPrivilege", 10: "SeLoadDriverPrivilege",
+        17: "SeBackupPrivilege", 18: "SeRestorePrivilege", 19: "SeShutdownPrivilege",
+        20: "SeDebugPrivilege", 23: "SeChangeNotifyPrivilege", 29: "SeImpersonatePrivilege",
+    }.items()
+}  # fmt: skip
+NO_SUCH_PRIVILEGE, NOT_ALL_ASSIGNED = 1313, 1300
+
+
+@windows("OpenProcessToken", 3)
+def _open_token(os: Windows, args: list[Value]) -> Value:
+    if not args[0] or not args[2]:
+        return None if None in (args[0], args[2]) else fail(os, 6)
+    os.put(args[2], os.handle(), os.word)
+    return 1
+
+
+@windows("GetTokenInformation", 5)
+def _token_information(os: Windows, args: list[Value]) -> Value:
+    """The user's identifier, and whether the process is elevated; other classes nobody knows."""
+    _, what, to, room, needed = args
+    if what == 1:  # TokenUser: a pointer to the identifier and its attributes, then it
+        sid = bytes([1, len(USER_SID) - 1, 0, 0, 0, 0, 0, USER_SID[0]])
+        sid += b"".join(part.to_bytes(4, "little") for part in USER_SID[1:])
+        data = ((to or 0) + 2 * os.word).to_bytes(os.word, "little") + bytes(os.word) + sid
+    elif what == 20:  # TokenElevation
+        data = (os.choose("is the process elevated", 0, 1) or 0).to_bytes(4, "little")
+    elif what == 18:  # TokenElevationType: the default, as with account control off
+        data = (1).to_bytes(4, "little")
+    else:
+        return None
+    os.put(needed, len(data))
+    if not to or (room or 0) < len(data):
+        return fail(os, INSUFFICIENT_BUFFER)
+    os.engine.write(to, data)
+    return 1
+
+
+@both("LookupPrivilegeValue", 3)
+def _privilege(os: Windows, args: list[Value], wide: bool) -> Value:
+    name = os.text(args[1], wide)
+    if name is None or not args[2]:
+        return None
+    number_of = PRIVILEGES.get(name.lower())
+    if number_of is None:
+        return fail(os, NO_SUCH_PRIVILEGE)
+    os.put(args[2], number_of, 8)
+    return 1
+
+
+@windows("AdjustTokenPrivileges", 6)
+def _adjust(os: Windows, args: list[Value]) -> Value:
+    """Asked and recorded; an unelevated user is told not all were given, as Windows says it."""
+    count = number(os, args[2], 4) if args[2] else 0
+    asked = [number(os, (args[2] or 0) + 4 + 12 * index, 4) for index in range(min(count, 16))]
+    names = {number_of: name for name, number_of in PRIVILEGES.items()}
+    shown = ", ".join(names.get(one, str(one)) for one in asked) or "none"
+    os.engine.emit("privileges asked for", shown, "T1134")
+    os.put(args[5], 0)
+    os.last_error = NOT_ALL_ASSIGNED if asked else 0
+    return 1
+
+
 # The service control manager. Nothing is installed, started or stopped: each request is
 # recorded and answered as Windows answers it (Wine's dlls/sechost/service.c). A service
 # the program did not make exists only when the question is answered the other way, and
