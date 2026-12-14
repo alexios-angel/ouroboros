@@ -454,3 +454,26 @@ def test_the_systems_version_is_given_by_record_size(system: Process) -> None:
     system.put(to, 276)
     assert call(system, "RtlGetVersion", to)[0] == 0
     assert call(system, "GetVersion")[0] & 0xFFFF == 10
+
+
+def test_an_rsa_public_key_is_decoded_into_a_blob(system: Process) -> None:
+    """crypt32/tests/encode.c (RSA_CSP_PUBLICKEYBLOB): header, magic, bit length, exponent
+    and the modulus the other way round; a leading zero of the modulus is dropped."""
+    modulus = bytes(range(0x81, 0x91))
+    der = bytes([0x30, 0x18, 0x02, 0x11, 0x00]) + modulus + bytes([0x02, 0x03, 0x01, 0x00, 0x01])
+    at = filled(system, 64)
+    system.engine.write(at, der)
+    to, counted = filled(system, 64), filled(system, 4)
+    system.put(counted, 8)
+    assert call(system, "CryptDecodeObjectEx", 1, 19, at, len(der), 0, 0, to, counted) == (0, 234)
+    assert int.from_bytes(system.engine.read(counted, 4), "little") == 36
+    assert call(system, "CryptDecodeObjectEx", 1, 19, at, len(der), 0, 0, to, counted)[0] == 1
+    blob = system.engine.read(to, 36)
+    assert blob[:8] == bytes.fromhex("0602000000a40000") and blob[8:12] == b"RSA1"
+    assert blob[12:20] == (128).to_bytes(4, "little") + (65537).to_bytes(4, "little")
+    assert blob[20:] == modulus[::-1]
+    system.engine.write(at, b"\x04")
+    assert call(system, "CryptDecodeObjectEx", 1, 19, at, len(der), 0, 0, to, counted) == (
+        0,
+        0x8009310B,
+    )

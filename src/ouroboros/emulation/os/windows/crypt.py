@@ -18,6 +18,7 @@ refused as the real provider refuses an algorithm it lacks, never guessed.
 from __future__ import annotations
 
 import hashlib
+import struct
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
@@ -567,3 +568,62 @@ def cipher(decipher: bool):
 
 model("CryptEncrypt", 7)(cipher(False))
 model("CryptDecrypt", 6)(cipher(True))
+
+
+BAD_TAG, BAD_ENCODING = 0x8009310B, 0x80093102
+
+
+def _der(data: bytes, at: int) -> tuple[int, bytes, int]:
+    """One DER value at `at`: its tag, its contents, and where the next one starts."""
+    tag, length, at = data[at], data[at + 1], at + 2
+    if length & 0x80:
+        count = length & 0x7F
+        length, at = int.from_bytes(data[at : at + count], "big"), at + count
+    if at + length > len(data):
+        raise IndexError
+    return tag, data[at : at + length], at + length
+
+
+def rsa_public_blob(encoded: bytes) -> bytes | None:
+    """An RSA public key written in DER (a sequence of modulus and exponent) as the blob
+    the provider imports; nothing when the bytes are not that."""
+    try:
+        tag, body, _ = _der(encoded, 0)
+        first, modulus, then = _der(body, 0)
+        second, exponent, _ = _der(body, then)
+    except IndexError:
+        return None
+    if (tag, first, second) != (0x30, 2, 2):
+        return None
+    modulus = modulus.lstrip(b"\0")
+    head = (6, 2, 0, 0xA400, b"RSA1", 8 * len(modulus), int.from_bytes(exponent, "big"))
+    return struct.pack("<2BHI4s2I", *head) + modulus[::-1]
+
+
+@library("CryptDecodeObjectEx", 8)
+def _decode_object(os: Process, args: list[Value]) -> Value:
+    """Checked against Wine's `dlls/crypt32/decode.c`: with the allocate flag the record is
+    made for the caller and its address left; else it is copied if there is room.
+
+    ponytail: an RSA public key (structure 19) only; every other structure is nobody-knows.
+    """
+    assert isinstance(os, Windows)
+    _, wanted, encoded, size, flags, _, to, counted = args
+    if wanted != 19 or None in (encoded, size, flags) or not counted:
+        return None
+    blob = rsa_public_blob(os.engine.read(encoded or 0, size or 0))
+    if blob is None:
+        os.last_error = BAD_TAG
+        return 0
+    if (flags or 0) & 0x8000:
+        made = os.allocate(len(blob))
+        os.engine.write(made, blob)
+        os.words(to or 0, made)
+    elif to:
+        if int.from_bytes(os.engine.read(counted, 4), "little") < len(blob):
+            os.put(counted, len(blob))
+            os.last_error = MORE_DATA
+            return 0
+        os.engine.write(to, blob)
+    os.put(counted, len(blob))
+    return 1

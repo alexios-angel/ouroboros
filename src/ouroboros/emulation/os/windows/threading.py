@@ -571,3 +571,13 @@ def _switch_fiber(os: Windows, args: list[Value]) -> Value:
     engine.reg_write("GS_OFFSET" if os.word == 8 else "FS_OFFSET", teb)
     os.words(teb + FIBER[os.word], args[0] or 0)
     return 0
+
+
+@both("FindFirstChangeNotification", 3)
+def _watch_folder(os: Windows, args: list[Value], wide: bool) -> Value:
+    """A handle to wait on for a change in a folder; nothing changes on the made-up machine,
+    so it is never set. The folder asked about is in the event."""
+    return _named(os, 0, wide, Waitable("event", set=False, manual=True))
+
+
+quiet({"FindNextChangeNotification": 1, "FindCloseChangeNotification": 1}, 1)
