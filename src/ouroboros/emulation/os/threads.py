@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ouroboros.emulation.cpu import Held
 from ouroboros.emulation.vm import Value
 
 if TYPE_CHECKING:
@@ -76,7 +77,7 @@ class Thread:
     id: int
     pc: int
     # Its registers while another thread runs; the processor holds them while it does.
-    cells: dict[tuple[int, int], Value] | None
+    cells: Held | None
     calls: list[tuple[int, int, int]]
     after: int
     # What the process model keeps per thread (see `Process.hold`).
@@ -143,7 +144,7 @@ class Threads:
 
     def fresh(
         self, start: int, arguments: list[Value], identity: int | None
-    ) -> tuple[dict[tuple[int, int], Value], tuple[Any, ...]]:
+    ) -> tuple[Held, tuple[Any, ...]]:
         """Registers and model state for code about to run `start(arguments)` on a new stack.
 
         With an `identity` it is a thread and gets a thread block; without, a fiber.
@@ -151,8 +152,7 @@ class Threads:
         os, engine = self.os, self.os.engine
         cpu = engine.cpu
         # They are set up in the processor, which is then given back as it was.
-        live, held = cpu._cells, os.hold()
-        cpu._cells = dict(live)
+        live, held = cpu.registers.hold(), os.hold()
         stack = os.allocate(STACK)
         top = stack + STACK - 0x100
         # The slot the return address goes in: on x86-64 a function is entered 8 off 16.
@@ -163,8 +163,8 @@ class Threads:
             os.thread_block(identity, stack, stack + STACK)
         os.enter(start, arguments, ENDED)
         os.goes = None
-        made = (cpu._cells, os.hold())
-        cpu._cells = live
+        made = (cpu.registers.hold(), os.hold())
+        cpu.registers.take(live)
         os.take(held)
         return made
 
@@ -197,16 +197,16 @@ class Threads:
         os, engine = self.os, self.os.engine
         cpu = engine.cpu
         identity, self.next_id = self.next_id, self.next_id + 4
-        live = cpu._cells
-        cpu._cells = dict(live)
+        live = cpu.registers.hold()
         if stack:
             engine.reg_write(os.analysis.conventions.stack_pointer, stack)
         if pointer:
             os.thread_pointer(pointer)
         os.answer_with(0)  # the new thread is told it is the new one
-        made = Thread(identity, pc, cpu._cells, list(engine.calls), engine.after, os.hold())
+        registers = cpu.registers.hold()
+        made = Thread(identity, pc, registers, list(engine.calls), engine.after, os.hold())
         made.handle, made.quiet = identity, True
-        cpu._cells = live
+        cpu.registers.take(live)
         self.all.insert(self.all.index(now) + 1, made)
         return made
 
@@ -388,8 +388,10 @@ class Threads:
         kept = self.fibers.pop(entering, None)
         if kept is None:
             return None
-        self.fibers[leaving] = (cpu._cells, back, engine.calls, engine.after, os.hold())
-        cpu._cells, pc, engine.calls, engine.after, held = kept
+        registers = cpu.registers.hold()
+        self.fibers[leaving] = (registers, back, engine.calls, engine.after, os.hold())
+        registers, pc, engine.calls, engine.after, held = kept
+        cpu.registers.take(registers)
         os.take(held)
         return pc
 
@@ -423,7 +425,8 @@ class Threads:
         os, engine = self.os, self.os.engine
         cpu = engine.cpu
         now = self._begin()
-        now.pc, now.cells, now.calls, now.after = pc, cpu._cells, engine.calls, engine.after
+        now.pc, now.calls, now.after = pc, engine.calls, engine.after
+        now.cells = cpu.registers.hold()
         now.held = os.hold()
         at = self.all.index(now)
         order = self.all[at + 1 :] + self.all[: at + 1]
@@ -454,7 +457,8 @@ class Threads:
                 self._wake(chosen, forced=True)
         self.current = chosen
         assert chosen.cells is not None
-        cpu._cells, engine.calls, engine.after = chosen.cells, chosen.calls, chosen.after
+        cpu.registers.take(chosen.cells)
+        engine.calls, engine.after = chosen.calls, chosen.after
         chosen.cells = None
         os.take(chosen.held)
         if chosen.answered:
@@ -471,14 +475,14 @@ class Threads:
 
     @staticmethod
     def _copied(kept: tuple[Any, ...]) -> tuple[Any, ...]:
-        """A fiber's record with the parts that change copied."""
-        cells, pc, calls, after, held = kept
-        return (dict(cells), pc, list(calls), after, held)
+        """A fiber's record with the part that changes copied."""
+        registers, pc, calls, after, held = kept
+        return (registers, pc, list(calls), after, held)
 
     def save(self) -> tuple[Any, ...]:
         threads = [[getattr(thread, name) for name in Thread.__slots__] for thread in self.all]
         for one in threads:
-            one[2], one[3] = None if one[2] is None else dict(one[2]), list(one[3])
+            one[3] = list(one[3])
         things = {key: Waitable(*(getattr(w, n) for n in Waitable.__slots__))
                   for key, w in self.things.items()}  # fmt: skip
         running = None if self.current is None else self.all.index(self.current)
@@ -493,7 +497,6 @@ class Threads:
         self.all = [Thread(*one) for one in threads]
         for thread in self.all:
             thread.calls = list(thread.calls)
-            thread.cells = None if thread.cells is None else dict(thread.cells)
         self.things = {key: Waitable(*(getattr(w, n) for n in Waitable.__slots__))
                        for key, w in things.items()}  # fmt: skip
         self.fibers = {key: self._copied(kept) for key, kept in fibers.items()}

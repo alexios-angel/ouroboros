@@ -372,7 +372,7 @@ class Engine:
         """The whole machine, to go back to with `restore`."""
         cpu = self.cpu
         return (
-            dict(cpu._cells),
+            cpu.registers.hold(),
             set(cpu.unknown),
             cpu.written.held(),
             self.memory.snapshot(),
@@ -393,12 +393,7 @@ class Engine:
         for part, held in zip(self.parts, parts, strict=True):
             part.reload(held)
         cpu = self.cpu
-        cpu._cells, cpu.unknown, cpu.written, cpu.steps = (
-            dict(cells),
-            set(unknown),
-            Writers(written),
-            steps,
-        )
-        cpu._decoded.clear()
-        cpu._decoded_on.clear()
+        cpu.registers.take(cells)
+        cpu.unknown, cpu.written, cpu.steps = set(unknown), Writers(written), steps
+        cpu.forget()
         self.memory.restore(memory)
