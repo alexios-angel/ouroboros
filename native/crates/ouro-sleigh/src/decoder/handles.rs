@@ -1,7 +1,7 @@
 //! Step two: work out what every node stands for in p-code.
 
 use super::eval::Point;
-use super::node::{Handle, NodeId, Pointer};
+use super::node::{Handle, NodeId, Pointer, Tree};
 use super::resolve::Resolver;
 use super::{Stop, View};
 use crate::Number;
@@ -32,7 +32,7 @@ impl Resolver<'_> {
     }
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
     /// The handle of an operand that is a symbol or an expression.
     fn operand_handle(&self, operand: Operand<'_>, child: NodeId) -> Result<Handle, Stop> {
         let point = Point::Node(child);
@@ -136,12 +136,7 @@ impl View<'_> {
             ConstantKind::SpaceId => Number::from(constant.value()),
             ConstantKind::Handle => {
                 let handle = self.child_handle(node, constant)?;
-                // What p-code sees of an operand: the varnode itself, or the
-                // temporary that its memory was loaded into.
-                let (space, offset) = match handle.pointer {
-                    None => (handle.space, handle.value),
-                    Some(pointer) => (pointer.temp_space, pointer.temp_offset),
-                };
+                let (space, offset) = handle.seen();
                 match constant.field() {
                     HandleField::Space => Number::from(space),
                     HandleField::Offset => offset,
@@ -168,18 +163,25 @@ impl View<'_> {
             ConstantKind::SpaceId => Ok(constant.value() as u32),
             ConstantKind::CurrentSpace => Ok(self.image.default_space().index as u32),
             ConstantKind::Handle if constant.field() == HandleField::Space => {
-                let handle = self.child_handle(node, constant)?;
-                Ok(handle
-                    .pointer
-                    .map_or(handle.space, |pointer| pointer.temp_space))
+                Ok(self.child_handle(node, constant)?.seen().0)
             }
             _ => Err(Stop::invalid("a template constant is not an address space")),
         }
     }
 
     /// The handle of the operand that a handle constant names.
-    pub(super) fn child_handle(&self, node: NodeId, constant: &Constant) -> Result<&Handle, Stop> {
-        Ok(&self.tree[self.child(node, constant.operand())?].handle)
+    pub(super) fn child_handle(
+        &self,
+        node: NodeId,
+        constant: &Constant,
+    ) -> Result<&'a Handle, Stop> {
+        self.operand_handle_at(node, constant.operand())
+    }
+
+    /// The handle of operand `index` of the constructor at `node`.
+    pub(super) fn operand_handle_at(&self, node: NodeId, index: usize) -> Result<&'a Handle, Stop> {
+        let tree: &'a Tree = self.tree;
+        Ok(&tree[self.child(node, index)?].handle)
     }
 }
 

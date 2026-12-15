@@ -40,7 +40,7 @@ pub use expression::{BinaryOperator, ContextField, Expression, TokenField, wrap_
 pub use symbol::{MISSING_VALUE, Symbol, SymbolKind};
 pub use template::{
     Constant, ConstantKind, HandleField, HandleTemplate, OpTemplate, Template, TemplateOp,
-    VarnodeTemplate,
+    VarnodeShape, VarnodeTemplate,
 };
 pub use tree::Subtable;
 

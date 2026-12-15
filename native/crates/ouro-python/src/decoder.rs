@@ -4,18 +4,26 @@
 //! one language, and `Decoded` the place of that module's class of the same
 //! name. What they compute is `ouro_sleigh::decoder`.
 
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ouro_sleigh::decoder::{Instruction, Stop};
 use ouro_sleigh::image;
+use ouro_sleigh::pcode::PcodeOp;
 use pyo3::exceptions::PyValueError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyList, PyString, PyType};
 
 use crate::objects::Objects;
+
+thread_local! {
+    /// Room for the operations of one instruction, kept from the instruction
+    /// lifted before on this thread so that lifting asks the allocator for nothing.
+    static SPARE_OPS: Cell<Vec<PcodeOp>> = const { Cell::new(Vec::new()) };
+}
 
 /// A processor language, laid out by `ouroboros.sleigh.image`.
 #[pyclass(frozen, module = "_ouro")]
@@ -216,7 +224,9 @@ impl Decoded {
     /// The instruction's p-code: a new list of `RawPcodeOp`.
     fn pcode<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let decoder = self.decoder.get();
-        let mut ops = Vec::new();
+        // Taken, not borrowed: making the objects below runs Python code,
+        // which may lift another instruction before this one is done.
+        let mut ops = SPARE_OPS.take();
         let emitted = decoder.guarded(|| {
             self.instruction.pcode(
                 &decoder.image,
@@ -225,10 +235,13 @@ impl Decoded {
                 &mut ops,
             )
         });
-        match emitted {
-            Ok(()) => Ok(decoder.objects.list(py, &ops)?.into_any()),
+        let answer = match emitted {
+            Ok(()) => decoder.objects.list(py, &ops).map(Bound::into_any),
             Err(stop) => self.instead(py, stop, intern!(py, "pcode")),
-        }
+        };
+        ops.clear();
+        SPARE_OPS.set(ops);
+        answer
     }
 
     /// The instruction's mnemonic.

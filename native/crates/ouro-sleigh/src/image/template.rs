@@ -169,6 +169,49 @@ pub struct VarnodeTemplate {
     pub size: Constant,
 }
 
+/// The ways a varnode template is most often filled in.
+///
+/// Telling them apart first lets the decoder fill in the usual ones in one
+/// step, where each of the three constants would otherwise be worked out on
+/// its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VarnodeShape {
+    /// Space, offset and size are all written in the specification: a
+    /// register, a temporary or a number.
+    Fixed,
+    /// The varnode is what p-code sees of the operand with this index, whole.
+    Operand(usize),
+    /// Anything else.
+    Mixed,
+}
+
+impl VarnodeTemplate {
+    /// Which of the usual shapes the template has.
+    #[must_use]
+    pub fn shape(&self) -> VarnodeShape {
+        /// The tags of the space, offset and size fields of operand zero's handle.
+        const SPACE_OF_HANDLE: i64 = 1;
+        const OFFSET_OF_HANDLE: i64 = 1 | 1 << 8;
+        const SIZE_OF_HANDLE: i64 = 1 | 2 << 8;
+        const SPACE_ID: i64 = 7;
+        const REAL: i64 = 0;
+
+        let (space, offset, size) = (self.space.tag, self.offset.tag, self.size.tag);
+        if space == SPACE_ID && offset == REAL && size == REAL {
+            return VarnodeShape::Fixed;
+        }
+        // The operand's index is the tag from bit 16 up, and must be the same in all three.
+        let operand = space & !0xFFFF;
+        if space == operand | SPACE_OF_HANDLE
+            && offset == operand | OFFSET_OF_HANDLE
+            && size == operand | SIZE_OF_HANDLE
+        {
+            return VarnodeShape::Operand(self.space.operand());
+        }
+        VarnodeShape::Mixed
+    }
+}
+
 /// The handle a constructor exports, with blanks.
 ///
 /// When `pointer_space` is a real constant the handle is a varnode: `space`,
@@ -297,6 +340,38 @@ mod tests {
         assert_eq!(
             Constant { tag: 11, value: 0 }.kind(),
             ConstantKind::FlowOverride(11)
+        );
+    }
+
+    fn varnode(space: i64, offset: i64, size: i64) -> VarnodeTemplate {
+        let constant = |tag| Constant { tag, value: 0 };
+        VarnodeTemplate {
+            space: constant(space),
+            offset: constant(offset),
+            size: constant(size),
+        }
+    }
+
+    #[test]
+    fn the_usual_shapes_are_told_from_the_tags() {
+        // Kinds: 0 real, 1 handle, 3 next, 7 space id. Handle fields: 0 space, 1 offset, 2 size.
+        let handle = |field: i64, operand: i64| 1 | field << 8 | operand << 16;
+        assert_eq!(varnode(7, 0, 0).shape(), VarnodeShape::Fixed);
+        assert_eq!(
+            varnode(handle(0, 3), handle(1, 3), handle(2, 3)).shape(),
+            VarnodeShape::Operand(3)
+        );
+        // A jump target, an operand's offset with a size of its own, two operands mixed.
+        assert_eq!(varnode(7, 3, 0).shape(), VarnodeShape::Mixed);
+        assert_eq!(varnode(7, handle(1, 3), 0).shape(), VarnodeShape::Mixed);
+        assert_eq!(
+            varnode(handle(0, 3), handle(1, 4), handle(2, 3)).shape(),
+            VarnodeShape::Mixed
+        );
+        // An operand's offset moved by a "plus" is not the operand whole.
+        assert_eq!(
+            varnode(handle(0, 3), handle(3, 3), handle(2, 3)).shape(),
+            VarnodeShape::Mixed
         );
     }
 }

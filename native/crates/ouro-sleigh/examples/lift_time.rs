@@ -48,30 +48,30 @@ fn main() {
     let image = Image::parse(&image[..image.len() - 4]).expect("the image is whole");
     let (context, rows) = rows_of(&std::fs::read(rows).expect("the rows can be read"));
 
+    // An instruction is decoded, lifted and dropped before the next, as a
+    // caller does it. Decoding is also timed alone; the rest is the lifting.
     let mut best = [f64::INFINITY; 2];
     let mut ops = Vec::new();
     let (mut refused, mut emitted) = (0_usize, 0_usize);
     for _ in 0..7 {
         let began = Instant::now();
-        let decoded: Vec<_> = rows
+        refused = rows
             .iter()
-            .map(|row| decode(&image, &row.data, row.address, context))
-            .collect();
+            .filter(|row| decode(&image, &row.data, row.address, context).is_err())
+            .count();
         best[0] = best[0].min(began.elapsed().as_secs_f64());
 
         let began = Instant::now();
-        (refused, emitted) = (0, 0);
-        for (row, instruction) in rows.iter().zip(&decoded) {
-            match instruction {
-                Ok(instruction) => {
-                    if instruction
-                        .pcode(&image, &row.data, row.address, &mut ops)
-                        .is_ok()
-                    {
-                        emitted += ops.len();
-                    }
-                }
-                Err(_) => refused += 1,
+        emitted = 0;
+        for row in &rows {
+            let Ok(instruction) = decode(&image, &row.data, row.address, context) else {
+                continue;
+            };
+            if instruction
+                .pcode(&image, &row.data, row.address, &mut ops)
+                .is_ok()
+            {
+                emitted += ops.len();
             }
         }
         best[1] = best[1].min(began.elapsed().as_secs_f64());
@@ -82,14 +82,15 @@ fn main() {
         "{} instructions, {refused} refused, {emitted} operations",
         rows.len()
     );
-    println!(
-        "decode  {:8.2} ms  {:6.0} ns each",
-        best[0] * 1e3,
-        each(best[0])
-    );
-    println!(
-        "p-code  {:8.2} ms  {:6.0} ns each",
-        best[1] * 1e3,
-        each(best[1])
-    );
+    for (what, seconds) in [
+        ("decode", best[0]),
+        ("p-code", best[1] - best[0]),
+        ("both", best[1]),
+    ] {
+        println!(
+            "{what:6}  {:8.2} ms  {:6.0} ns each",
+            seconds * 1e3,
+            each(seconds)
+        );
+    }
 }

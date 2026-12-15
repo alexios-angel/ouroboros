@@ -1,5 +1,7 @@
 //! The tree of constructors that one instruction resolves to.
 
+use std::cell::Cell;
+use std::mem;
 use std::ops::{Index, IndexMut};
 
 use crate::Number;
@@ -35,6 +37,15 @@ pub(super) struct Handle {
 }
 
 impl Handle {
+    /// What p-code sees of the operand: the space and offset of the varnode
+    /// itself, or of the temporary that its memory was loaded into.
+    pub fn seen(&self) -> (u32, Number) {
+        match &self.pointer {
+            None => (self.space, self.value),
+            Some(pointer) => (pointer.temp_space, pointer.temp_offset),
+        }
+    }
+
     /// The constant `value`, of no size yet.
     pub fn constant(value: Number) -> Self {
         Self {
@@ -79,16 +90,27 @@ pub(super) struct Tree {
     nodes: Vec<Node>,
 }
 
+/// Most instructions have no more nodes than this.
+const USUAL_NODES: usize = 16;
+
+thread_local! {
+    /// The emptied nodes of a tree this thread dropped. An instruction is
+    /// usually decoded, lifted and dropped before the next is decoded, so the
+    /// next tree can take these and ask the allocator for nothing.
+    static SPARE_NODES: Cell<Vec<Node>> = const { Cell::new(Vec::new()) };
+}
+
 impl Tree {
     pub const ROOT: NodeId = 0;
 
     /// A tree with a root at offset zero and nothing below it.
     pub fn new() -> Self {
-        let mut tree = Self {
-            nodes: Vec::with_capacity(12),
-        };
-        tree.nodes.push(Node::blank(None, 0));
-        tree
+        let mut nodes = SPARE_NODES.take();
+        if nodes.capacity() == 0 {
+            nodes.reserve(USUAL_NODES);
+        }
+        nodes.push(Node::blank(None, 0));
+        Self { nodes }
     }
 
     /// Set aside room for the `count` children of `parent`. None of them is made yet.
@@ -110,6 +132,22 @@ impl Tree {
     pub fn child(&self, parent: NodeId, index: usize) -> Option<NodeId> {
         let parent = &self[parent];
         (index < parent.children as usize).then(|| parent.first_child + index as NodeId)
+    }
+}
+
+impl Drop for Tree {
+    /// Leave the nodes for the next tree, unless roomier ones are already kept.
+    fn drop(&mut self) {
+        let mut nodes = mem::take(&mut self.nodes);
+        nodes.clear();
+        SPARE_NODES.with(|spare| {
+            let kept = spare.take();
+            spare.set(if kept.capacity() >= nodes.capacity() {
+                kept
+            } else {
+                nodes
+            });
+        });
     }
 }
 
@@ -162,5 +200,20 @@ mod tests {
         let second = tree.make_child(Tree::ROOT, 5);
         assert_eq!((first, second, grandchild), (1, 2, 3));
         assert_eq!(tree[grandchild].parent, Some(first));
+    }
+
+    #[test]
+    fn a_new_tree_starts_empty_whatever_was_dropped_before() {
+        let mut tree = Tree::new();
+        tree.reserve_children(Tree::ROOT, 40);
+        tree.make_child(Tree::ROOT, 7);
+        drop(tree);
+
+        let tree = Tree::new();
+        assert_eq!(tree.nodes.len(), 1);
+        // The dropped tree's room was kept.
+        assert!(tree.nodes.capacity() >= 41);
+        assert_eq!(tree.child(Tree::ROOT, 0), None);
+        assert_eq!(tree[Tree::ROOT].offset, 0);
     }
 }

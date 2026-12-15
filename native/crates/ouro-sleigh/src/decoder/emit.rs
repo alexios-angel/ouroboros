@@ -5,7 +5,9 @@ use smallvec::smallvec;
 use super::node::{Handle, NodeId, Pointer};
 use super::{Stop, View};
 use crate::Number;
-use crate::image::{ConstantKind, HandleField, OpTemplate, TemplateOp, VarnodeTemplate};
+use crate::image::{
+    ConstantKind, HandleField, OpTemplate, TemplateOp, VarnodeShape, VarnodeTemplate,
+};
 use crate::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode, opcode};
 
 /// The temporary that holds a computed address plus a constant sits this far
@@ -77,7 +79,7 @@ pub(super) fn emit(view: View<'_>, root: NodeId, ops: &mut Vec<PcodeOp>) -> Resu
     }
 }
 
-impl Emitter<'_, '_> {
+impl<'a> Emitter<'a, '_> {
     /// Fill in the template of the constructor at `node`. Repeats `_Emitter.build`.
     fn build(&mut self, node: NodeId) -> Result<(), Halt> {
         let constructor = self.view.constructor(node);
@@ -120,7 +122,7 @@ impl Emitter<'_, '_> {
         for template in op.inputs {
             let varnode = self.location(template, node)?;
             if let Some((handle, pointer)) = self.memory(template, node)? {
-                let (space, address) = self.pointer(template, &handle, &pointer)?;
+                let (space, address) = self.pointer(template, handle, pointer)?;
                 self.ops.push(PcodeOp {
                     opcode: opcode::LOAD,
                     output: Some(varnode),
@@ -155,7 +157,7 @@ impl Emitter<'_, '_> {
             inputs,
         });
         if let Some((handle, pointer)) = self.memory(output_template, node)? {
-            let (space, address) = self.pointer(output_template, &handle, &pointer)?;
+            let (space, address) = self.pointer(output_template, handle, pointer)?;
             self.ops.push(PcodeOp {
                 opcode: opcode::STORE,
                 output: None,
@@ -167,9 +169,27 @@ impl Emitter<'_, '_> {
 
     /// The varnode a template stands for at `node`. Repeats `_Emitter.location`.
     fn location(&self, template: &VarnodeTemplate, node: NodeId) -> Result<Varnode, Stop> {
-        let space = self.view.fix_space(&template.space, node)?;
-        let size = small(self.view.fix(&template.size, node)?)?;
-        let offset = self.view.fix(&template.offset, node)? as u64;
+        let view = &self.view;
+        // The two usual shapes are filled in at once. What they give is what
+        // the last arm would, constant by constant.
+        let (space, size, offset) = match template.shape() {
+            VarnodeShape::Fixed => (
+                template.space.value() as u32,
+                small(Number::from(template.size.real()))?,
+                Number::from(template.offset.real()),
+            ),
+            VarnodeShape::Operand(operand) => {
+                let handle = view.operand_handle_at(node, operand)?;
+                let (space, offset) = handle.seen();
+                (space, small(handle.size)?, offset)
+            }
+            VarnodeShape::Mixed => (
+                view.fix_space(&template.space, node)?,
+                small(view.fix(&template.size, node)?)?,
+                view.fix(&template.offset, node)?,
+            ),
+        };
+        let offset = offset as u64;
         let offset = if space == CONST_SPACE {
             offset & size_mask(size.min(8))
         } else {
@@ -198,12 +218,12 @@ impl Emitter<'_, '_> {
         &self,
         template: &VarnodeTemplate,
         node: NodeId,
-    ) -> Result<Option<(Handle, Pointer)>, Stop> {
+    ) -> Result<Option<(&'a Handle, &'a Pointer)>, Stop> {
         if !template.offset.is_handle() {
             return Ok(None);
         }
-        let handle = *self.view.child_handle(node, &template.offset)?;
-        Ok(handle.pointer.map(|pointer| (handle, pointer)))
+        let handle = self.view.child_handle(node, &template.offset)?;
+        Ok(handle.pointer.as_ref().map(|pointer| (handle, pointer)))
     }
 
     /// The space constant and the address varnode of a memory handle.
