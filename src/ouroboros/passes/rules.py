@@ -16,6 +16,7 @@ a plugin adds its own: import the module that defines them.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import Any
 
 from xdsl.ir import Operation, Region, SSAValue
 from xdsl.pattern_rewriter import PatternRewriter, PatternRewriteWalker, RewritePattern
@@ -71,12 +72,16 @@ def rules_in(group: str) -> list[str]:
 class Builder:
     """Makes the operations a rule's answer is built from."""
 
-    __slots__ = ("made", "size")
+    __slots__ = ("kept", "made", "size")
 
-    def __init__(self, size: int) -> None:
+    def __init__(self, size: int, kept: dict[Any, Any] | None = None) -> None:
         self.made: list[Operation] = []
         # The width in bytes of the computation being rewritten.
         self.size = size
+        # What rules have worked out about the function as it stands, for the next rule
+        # that asks: each keeps its own under a name of its own. It is emptied when a
+        # rule changes the function, so nothing in it is ever about a function that was.
+        self.kept: dict[Any, Any] = {} if kept is None else kept
 
     def const(self, value: int, size: int | None = None) -> SSAValue:
         made = ConstOp.of(value, self.size if size is None else size)
@@ -122,6 +127,7 @@ def same(a: SSAValue, b: SSAValue) -> bool:
 
 class _Apply(RewritePattern):
     def __init__(self, groups: Sequence[str]) -> None:
+        self.kept: dict[Any, Any] = {}
         self.table: dict[int, list[Rule]] = {}
         for group in groups:
             for number, rules in _GROUPS.get(group, {}).items():
@@ -132,7 +138,7 @@ class _Apply(RewritePattern):
             return
         number = opcode_of(op)
         for function in self.table.get(number, ()) if number is not None else ():
-            builder = Builder(size_of(op.result))
+            builder = Builder(size_of(op.result), self.kept)
             answer = function(op, builder)
             if answer is None:
                 # What a rule built and then gave up on must let go of the
@@ -142,6 +148,7 @@ class _Apply(RewritePattern):
                 continue
             assert answer.type == op.result.type, (_name(function), answer.type, op.result.type)
             rewriter.replace(op, builder.made, [answer])
+            self.kept.clear()
             return
 
 

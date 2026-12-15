@@ -69,13 +69,11 @@ def to_cf(region: Region) -> None:
 
 
 def _read(where: Key) -> ReadOp:
-    return ReadOp.build(
-        properties={"varnode": VarnodeAttr.of(*where)}, result_types=[int_type(where[2])]
-    )
+    return ReadOp.of(*where)
 
 
 def _write(where: Key, value: SSAValue) -> WriteOp:
-    return WriteOp.build(operands=[value], properties={"varnode": VarnodeAttr.of(*where)})
+    return WriteOp.of(*where, value)
 
 
 def register_key(language: Language, name: str) -> Key | None:

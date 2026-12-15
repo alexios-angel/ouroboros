@@ -40,15 +40,19 @@ variables = 3
 class _Shape:
     """Reads an expression as a linear combination of bitwise expressions."""
 
-    def __init__(self, root: SSAValue) -> None:
+    def __init__(self, root: SSAValue, kinds: dict[SSAValue, str], most: int) -> None:
         self.size = size_of(root)
         self.mask = (1 << (8 * self.size)) - 1
-        self.kinds: dict[SSAValue, str] = {}
+        # What each value is, in an expression of this width. It is the same whichever
+        # expression the value is part of, so the expressions of one width share it.
+        self.kinds = kinds
+        # More leaves than this and the expression is given up, so the count stops there.
+        self.most = most
         self.leaves: list[SSAValue] = []
         # Operations the expression is made of.
         self.cost = 0
-        self.kind(root)
-        self.collect(root, set())
+        if self.kind(root) != "leaf":
+            self.collect(root, set())
 
     def kind(self, value: SSAValue) -> str:
         """One of const, leaf, bits (bitwise over leaves) and linear."""
@@ -82,7 +86,7 @@ class _Shape:
         return found
 
     def collect(self, value: SSAValue, seen: set[SSAValue]) -> None:
-        if value in seen:
+        if value in seen or len(self.leaves) > self.most:
             return
         seen.add(value)
         kind = self.kinds[value]
@@ -202,9 +206,10 @@ def shortest(vector: list[int], count: int, mask: int) -> list[tuple[int, _Part]
 
 @rule(GROUP, *BITWISE, *ARITHMETIC)
 def linear_combination(op: Compute, b: Builder) -> SSAValue | None:
-    shape = _Shape(op.result)
+    most = min(variables, 4)
+    shape = _Shape(op.result, b.kept.setdefault((GROUP, size_of(op.result)), {}), most)
     count = len(shape.leaves)
-    if shape.kinds[op.result] == "leaf" or not 0 < count <= min(variables, 4):
+    if not 0 < count <= most:
         return None
     mask = shape.mask
     table = [

@@ -26,7 +26,6 @@ from ouroboros.dialects.pcode import (
     ReadOp,
     ReturnOp,
     StoreOp,
-    VarnodeAttr,
     WriteOp,
     branch,
     compute,
@@ -106,14 +105,11 @@ class _Lifter:
     def value(self, varnode: Varnode) -> SSAValue:
         if varnode.space == CONST_SPACE:
             return self.add(ConstOp.of(varnode.offset, varnode.size)).results[0]
-        kind = int_type(varnode.size)
         if varnode.space == self.ram:
             address = self.add(ConstOp.of(varnode.offset, self.analysis.pointer_size))
-            return self.add(
-                LoadOp.build(operands=[address.results[0]], result_types=[kind])
-            ).results[0]
-        where = VarnodeAttr.of(self.names[varnode.space], varnode.offset, varnode.size)
-        return self.add(ReadOp.build(properties={"varnode": where}, result_types=[kind])).results[0]
+            return self.add(LoadOp.of(address.results[0], varnode.size)).results[0]
+        read = ReadOp.of(self.names[varnode.space], varnode.offset, varnode.size)
+        return self.add(read).results[0]
 
     def system_call(self, abi: Profile) -> None:
         """A raw system call, as a call of the service by name with its arguments."""
@@ -146,10 +142,9 @@ class _Lifter:
     def assign(self, varnode: Varnode, value: SSAValue) -> None:
         if varnode.space == self.ram:
             address = self.add(ConstOp.of(varnode.offset, self.analysis.pointer_size))
-            self.add(StoreOp.build(operands=[address.results[0], value]), note=True)
+            self.add(StoreOp.of(address.results[0], value), note=True)
             return
-        where = VarnodeAttr.of(self.names[varnode.space], varnode.offset, varnode.size)
-        self.add(WriteOp.build(operands=[value], properties={"varnode": where}))
+        self.add(WriteOp.of(self.names[varnode.space], varnode.offset, varnode.size, value))
 
     # Control
 
@@ -288,18 +283,13 @@ class _Lifter:
                 )
             elif code == LOAD:
                 assert op.output is not None
-                loaded = LoadOp.build(
-                    operands=[self.value(inputs[1])], result_types=[int_type(op.output.size)]
-                )
+                loaded = LoadOp.of(self.value(inputs[1]), op.output.size)
                 self.assign(op.output, self.add(loaded).results[0])
             elif code == STORE:
                 if calls and inputs[2].space == CONST_SPACE and inputs[2].offset == following:
                     # The return address a call pushes is the machine's business.
                     continue
-                self.add(
-                    StoreOp.build(operands=[self.value(inputs[1]), self.value(inputs[2])]),
-                    note=True,
-                )
+                self.add(StoreOp.of(self.value(inputs[1]), self.value(inputs[2])), note=True)
             else:
                 assert op.output is not None
                 made = compute(code, [self.value(v) for v in inputs], op.output.size)

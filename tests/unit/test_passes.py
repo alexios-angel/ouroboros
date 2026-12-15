@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+import random
 from pathlib import Path
 
 import pytest
 from tests.support import CORPUS, analysed
 from xdsl.ir import SSAValue
 
-from ouroboros.dialects.pcode import ConstOp, LoadOp, compute, constant, int_type
+from ouroboros.dialects.pcode import COMPUTE, ConstOp, LoadOp, compute, constant, int_type
 from ouroboros.passes import double_prec, known_bits, mba
 from ouroboros.passes.known_bits import known_bits as bits
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
 from ouroboros.passes.rules import Builder, match, rules_in
-from ouroboros.sleigh.types import OPCODE_NUMBERS
+from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 
 def unknown(size: int = 4) -> SSAValue:
@@ -50,6 +51,28 @@ def test_known_bits_of_products() -> None:
     assert bits(neighbours)[0] & 1, "a product of neighbours is even"
     assert bits(op("INT_MULT", x, x))[0] & 2, "a square is 0 or 1 modulo 4"
     assert bits(op("INT_MULT", x, op("INT_ADD", x, const(2)))) == (0, 0)
+
+
+def test_known_bits_kept_are_those_followed_back() -> None:
+    chooser = random.Random(7)
+    values = [unknown(), unknown(), const(0), const(1), const(3), const(0xF0), const(0x80000000)]
+    names = [OPCODES[number] for number in COMPUTE]
+    for _ in range(400):
+        # The first input is a recent value, so that chains grow longer than is followed.
+        inputs = (chooser.choice(values[-6:]), chooser.choice(values))
+        values.append(op(chooser.choice(names), *inputs))
+    kept: dict[SSAValue, known_bits.Depths] = {}
+    for value in values:
+        assert bits(value, kept=kept) == bits(value)
+    for depth in (0, 1, 3, known_bits.DEPTH, known_bits.DEPTH + 3):
+        kept = {}
+        for value in reversed(values):
+            assert bits(value, depth, kept) == bits(value, depth)
+    kept = {}
+    for value in values:
+        depth = chooser.randrange(known_bits.DEPTH + 1)
+        assert bits(value, depth, kept) == bits(value, depth)
+    assert any(set(row) != {known_bits.NOTHING} for row in kept.values())
 
 
 def test_opaque_test_folds() -> None:

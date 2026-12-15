@@ -12,12 +12,15 @@ Every value is an integer as wide as its varnode, so a one-byte flag is an `i8`.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from functools import lru_cache
 
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, IntegerAttr, IntegerType, StringAttr, i1
 from xdsl.ir import Block, Dialect, Operation, ParametrizedAttribute, SSAValue
 from xdsl.irdl import (
     IRDLOperation,
+    OptionalDef,
+    VariadicDef,
     irdl_attr_definition,
     irdl_op_definition,
     operand_def,
@@ -38,6 +41,13 @@ from ouroboros.sleigh.types import OPCODES
 AT = "at"
 
 
+# A type or an attribute is a value that never changes, and making one costs as much as
+# making an operation (xDSL checks each as it is made). So the ones made over and over
+# are kept, and an operation is made by `create`, which takes its parts as they are,
+# where `build` would first work out again what the class's definition already says.
+
+
+@lru_cache(maxsize=64)
 def int_type(size: int) -> IntegerType:
     """The type of a value `size` bytes wide."""
     return IntegerType(8 * size)
@@ -61,6 +71,7 @@ class VarnodeAttr(ParametrizedAttribute):
     size: IntAttr
 
     @staticmethod
+    @lru_cache(maxsize=4096)
     def of(space: str, offset: int, size: int) -> VarnodeAttr:
         return VarnodeAttr(StringAttr(space), IntAttr(offset), IntAttr(size))
 
@@ -100,7 +111,7 @@ _NUMBER: dict[type[Operation], int] = {made: number for number, made in COMPUTE.
 
 def compute(opcode: int, inputs: Sequence[SSAValue], size: int) -> Compute:
     """Make the computation with number `opcode` and a result `size` bytes wide."""
-    return COMPUTE[opcode].build(operands=[list(inputs)], result_types=[int_type(size)])
+    return COMPUTE[opcode].create(operands=inputs, result_types=(int_type(size),))
 
 
 def opcode_of(op: Operation) -> int | None:
@@ -119,18 +130,24 @@ class ConstOp(IRDLOperation):
 
     @staticmethod
     def of(value: int, size: int) -> ConstOp:
-        kind = int_type(size)
-        value &= (1 << (8 * size)) - 1
-        # The attribute is kept unsigned whatever the width.
-        return ConstOp.build(
-            properties={"value": IntegerAttr(value, kind, truncate_bits=True)},
-            result_types=[kind],
+        return ConstOp.create(
+            properties={"value": _number(value & ((1 << (8 * size)) - 1), size)},
+            result_types=(int_type(size),),
         )
 
     @property
     def number(self) -> int:
         """The value as an unsigned number."""
-        return self.value.value.data & ((1 << (8 * size_of(self.result))) - 1)
+        held = self.properties["value"]
+        assert isinstance(held, IntegerAttr)
+        return held.value.data & ((1 << (8 * size_of(self.result))) - 1)
+
+
+@lru_cache(maxsize=4096)
+def _number(value: int, size: int) -> IntegerAttr[IntegerType]:
+    """The attribute for an unsigned `value` that is `size` bytes wide."""
+    # The attribute is kept unsigned whatever the width.
+    return IntegerAttr(value, int_type(size), truncate_bits=True)
 
 
 def constant(value: SSAValue) -> int | None:
@@ -148,6 +165,13 @@ class ReadOp(IRDLOperation):
     varnode = prop_def(VarnodeAttr)
     result = result_def(IntegerType)
 
+    @staticmethod
+    def of(space: str, offset: int, size: int) -> ReadOp:
+        return ReadOp.create(
+            properties={"varnode": VarnodeAttr.of(space, offset, size)},
+            result_types=(int_type(size),),
+        )
+
 
 @irdl_op_definition
 class WriteOp(IRDLOperation):
@@ -155,6 +179,12 @@ class WriteOp(IRDLOperation):
 
     varnode = prop_def(VarnodeAttr)
     value = operand_def(IntegerType)
+
+    @staticmethod
+    def of(space: str, offset: int, size: int, value: SSAValue) -> WriteOp:
+        return WriteOp.create(
+            operands=(value,), properties={"varnode": VarnodeAttr.of(space, offset, size)}
+        )
 
 
 @irdl_op_definition
@@ -199,6 +229,10 @@ class LoadOp(IRDLOperation):
     address = operand_def(IntegerType)
     result = result_def(IntegerType)
 
+    @staticmethod
+    def of(address: SSAValue, size: int) -> LoadOp:
+        return LoadOp.create(operands=(address,), result_types=(int_type(size),))
+
 
 @irdl_op_definition
 class StoreOp(IRDLOperation):
@@ -206,6 +240,10 @@ class StoreOp(IRDLOperation):
 
     address = operand_def(IntegerType)
     value = operand_def(IntegerType)
+
+    @staticmethod
+    def of(address: SSAValue, value: SSAValue) -> StoreOp:
+        return StoreOp.create(operands=(address, value))
 
 
 @irdl_op_definition
@@ -304,6 +342,40 @@ def address_of(op: Operation) -> int | None:
     return noted.data if isinstance(noted, IntAttr) else None
 
 
+_item = tuple.__getitem__
+
+
+def _operand(index: int) -> Callable[[Operation], SSAValue]:
+    return lambda op: _item(op._operands, index)
+
+
+def _result(index: int) -> Callable[[Operation], SSAValue]:
+    return lambda op: _item(op.results, index)
+
+
+def quick(made: type[IRDLOperation]) -> None:
+    """Give an operation's class plain properties for its operands and results.
+
+    xDSL's own accessors work out on every read where each named part lies among the
+    operation's operands or results. Where that can never move (no part is variadic,
+    or one variadic part is all there is), a property that reads the place gives the
+    same answer at a tenth of the cost, and these are read all day long.
+    """
+    definition = made.get_irdl_definition()
+    readers: dict[str, Callable[[Operation], object]] = {}
+    for parts, one, every in (
+        (definition.operands, _operand, lambda op: op._operands),
+        (definition.results, _result, lambda op: op.results),
+    ):
+        if not any(isinstance(part, VariadicDef) for _, part in parts):
+            readers.update((name, one(index)) for index, (name, _) in enumerate(parts))
+        elif len(parts) == 1 and not isinstance(parts[0][1], OptionalDef):
+            # One variadic part, which is then every operand or every result there is.
+            readers[parts[0][0]] = every
+    for name, reader in readers.items():
+        setattr(made, name, property(reader))
+
+
 Pcode = Dialect(
     "pcode",
     [
@@ -326,3 +398,7 @@ Pcode = Dialect(
     ],
     [VarnodeAttr],
 )
+
+for _made in Pcode.operations:
+    assert issubclass(_made, IRDLOperation)
+    quick(_made)

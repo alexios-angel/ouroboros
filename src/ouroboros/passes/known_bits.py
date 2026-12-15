@@ -38,7 +38,7 @@ from ouroboros.passes.rules import TRUTH, Builder, match, rule
 from ouroboros.passes.simplify import EVERY, simplify
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
-from ouroboros.sleigh.types import OPCODES
+from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 GROUP = "known_bits"
 # How far back through the computations of a value the bits are followed.
@@ -47,6 +47,20 @@ DEPTH = 8
 MOST_CASES = 4096
 
 Bits = tuple[int, int]
+NOTHING: Bits = (0, 0)
+# What is known of one value when it is followed back through no computation, through
+# one, through two and so on: entry `d` is the answer at depth `d`.
+Depths = tuple[Bits, ...]
+# Nothing known at any depth.
+FLAT: Depths = (NOTHING,) * (DEPTH + 1)
+# The computations whose bits are followed back through their inputs.
+FOLLOWED = frozenset(
+    OPCODE_NUMBERS[name]
+    for name in (
+        "COPY", "INT_AND", "INT_OR", "INT_XOR", "INT_NEGATE", "INT_ZEXT", "INT_SEXT",
+        "SUBPIECE", "PIECE", "INT_LEFT", "INT_RIGHT", "INT_ADD", "INT_SUB", "INT_MULT",
+    )
+)  # fmt: skip
 
 
 def _trailing(known: int) -> int:
@@ -62,22 +76,87 @@ def _apart_by_odd(a: SSAValue, b: SSAValue) -> bool:
     return False
 
 
-def known_bits(value: SSAValue, depth: int = DEPTH) -> Bits:
-    """The bits of `value` known to be zero and those known to be one, as two masks."""
+def known_bits(
+    value: SSAValue, depth: int = DEPTH, kept: dict[SSAValue, Depths] | None = None
+) -> Bits:
+    """The bits of `value` known to be zero and those known to be one, as two masks.
+
+    `kept` holds what was found before, for a function that has not changed since. With
+    it a value's computations are followed back once, and not again for every value
+    that is worked out from it.
+    """
+    if kept is None or depth > DEPTH:
+        return _followed_back(value, depth)
+    return _by_depth(value, depth, kept)[depth]
+
+
+def _followed_back(value: SSAValue, depth: int) -> Bits:
     mask = (1 << (8 * size_of(value))) - 1
     owner = value.owner
     if isinstance(owner, ConstOp):
         return ~owner.number & mask, owner.number
     if not isinstance(owner, Compute) or depth == 0:
-        return 0, 0
+        return NOTHING
     number = opcode_of(owner)
     assert number is not None
-    name = OPCODES[number]
     if number in TRUTH:
         return mask & ~1, 0
     inputs = owner.inputs
-    za, oa = known_bits(inputs[0], depth - 1)
-    zb, ob = known_bits(inputs[1], depth - 1) if len(inputs) > 1 else (0, 0)
+    first = _followed_back(inputs[0], depth - 1)
+    second = _followed_back(inputs[1], depth - 1) if len(inputs) > 1 else NOTHING
+    return _through(owner, number, mask, first, second)
+
+
+def _by_depth(value: SSAValue, depth: int, kept: dict[SSAValue, Depths]) -> Depths:
+    """What `_followed_back` gives for `value` at each depth from none to `depth`.
+
+    The answer at one depth comes from the inputs' answers at the depth before, so the
+    whole row is made from the inputs' rows, and a value is looked at once however many
+    values are worked out from it and however deep each of them is asked about.
+    """
+    before = kept.get(value)
+    if before is not None and len(before) > depth:
+        return before
+    mask = (1 << (8 * size_of(value))) - 1
+    owner = value.owner
+    found = FLAT
+    if isinstance(owner, ConstOp):
+        found = ((~owner.number & mask, owner.number),) * (DEPTH + 1)
+    elif isinstance(owner, Compute):
+        number = opcode_of(owner)
+        assert number is not None
+        if number in TRUTH:
+            found = (NOTHING, *(((mask & ~1, 0),) * DEPTH))
+        elif number in FOLLOWED:
+            found = _row(owner, number, mask, depth, kept)
+    kept[value] = found
+    return found
+
+
+def _row(
+    owner: Compute, number: int, mask: int, depth: int, kept: dict[SSAValue, Depths]
+) -> Depths:
+    row = [NOTHING]
+    if depth:
+        inputs = owner.inputs
+        first = _by_depth(inputs[0], depth - 1, kept)
+        second = _by_depth(inputs[1], depth - 1, kept) if len(inputs) > 1 else FLAT
+        last = seen = None
+        for pair in zip(first[:depth], second[:depth], strict=True):
+            # Most rows say the same at every depth, and that is worked out once.
+            if pair != seen:
+                seen, last = pair, _through(owner, number, mask, *pair)
+            assert last is not None
+            row.append(last)
+    return tuple(row)
+
+
+def _through(owner: Compute, number: int, mask: int, first: Bits, second: Bits) -> Bits:
+    """What a computation makes known of its result, from what is known of its inputs."""
+    name = OPCODES[number]
+    inputs = owner.inputs
+    za, oa = first
+    zb, ob = second
     width = 8 * size_of(inputs[0])
     match name:
         case "COPY":
@@ -128,9 +207,13 @@ def known_bits(value: SSAValue, depth: int = DEPTH) -> Bits:
     return 0, 0
 
 
+def _kept(b: Builder) -> dict[SSAValue, Depths]:
+    return b.kept.setdefault(GROUP, {})
+
+
 @rule(GROUP, *EVERY)
 def every_bit_is_known(op: Compute, b: Builder) -> SSAValue | None:
-    zeros, ones = known_bits(op.result)
+    zeros, ones = known_bits(op.result, kept=_kept(b))
     if zeros | ones != (1 << (8 * b.size)) - 1:
         return None
     return b.const(ones)
@@ -141,7 +224,7 @@ def mask_that_clears_nothing(op: Compute, b: Builder) -> SSAValue | None:
     kept = constant(op.inputs[1])
     if kept is None:
         return None
-    zeros, _ = known_bits(op.inputs[0])
+    zeros, _ = known_bits(op.inputs[0], kept=_kept(b))
     return op.inputs[0] if kept | zeros == (1 << (8 * b.size)) - 1 else None
 
 
@@ -150,7 +233,7 @@ def equal_to_what_it_cannot_be(op: Compute, b: Builder) -> SSAValue | None:
     wanted = constant(op.inputs[1])
     if wanted is None:
         return None
-    zeros, ones = known_bits(op.inputs[0])
+    zeros, ones = known_bits(op.inputs[0], kept=_kept(b))
     if not (wanted & zeros or ~wanted & ones):
         return None
     return b.const(int(match(op.result, "INT_NOTEQUAL") is not None))
