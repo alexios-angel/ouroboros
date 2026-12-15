@@ -28,7 +28,8 @@ class Fault(Exception):
     def __init__(self, access: int, address: int, mapped: bool) -> None:
         self.access, self.address, self.mapped = access, address, mapped
         what = "protected" if mapped else "unmapped"
-        super().__init__(f"{ACCESS[access]} of {what} memory at {address:#x}")
+        # The engine's own look at memory asks for every kind of access at once: a read.
+        super().__init__(f"{ACCESS.get(access, 'read')} of {what} memory at {address:#x}")
 
 
 @dataclass(slots=True)
@@ -45,10 +46,12 @@ class Region:
 
 
 class Memory:
-    __slots__ = ("_last", "_unwritten", "pages", "regions")
+    __slots__ = ("_last", "_starts", "_unwritten", "pages", "regions")
 
     def __init__(self) -> None:
+        # In order of address, with where each starts beside it for the search.
         self.regions: list[Region] = []
+        self._starts: list[int] = []
         # The region the last lookup found; most lookups land in it again.
         self._last: Region | None = None
         # Only pages something wrote to, by page number.
@@ -70,10 +73,15 @@ class Memory:
         if any(r.start < start + size and start < r.stop for r in self.regions):
             raise ValueError(f"{start:#x}+{size:#x} overlaps a mapped region")
         made = Region(start, size, permissions, name, source)
-        self.regions.insert(bisect_right(self.regions, start, key=lambda r: r.start), made)
+        self.regions.insert(bisect_right(self._starts, start), made)
+        self._changed()
+        return made
+
+    def _changed(self) -> None:
+        """The regions are not what they were: what was worked out from them goes."""
+        self._starts = [region.start for region in self.regions]
         self._last = None
         self._unwritten.clear()
-        return made
 
     def _exact(self, start: int) -> Region:
         # ponytail: a whole region at a time. Splitting one to unmap or
@@ -86,8 +94,7 @@ class Memory:
     def unmap(self, start: int) -> None:
         region = self._exact(start)
         self.regions.remove(region)
-        self._last = None
-        self._unwritten.clear()
+        self._changed()
         for page in range(region.start // PAGE, (region.stop - 1) // PAGE + 1):
             if not any(r.start < (page + 1) * PAGE and page * PAGE < r.stop for r in self.regions):
                 self.pages.pop(page, None)
@@ -97,12 +104,14 @@ class Memory:
 
     def region_at(self, address: int) -> Region | None:
         last = self._last
-        if last is not None and last.start <= address < last.stop:
+        if last is not None and last.start <= address < last.start + last.size:
             return last
-        at = bisect_right(self.regions, address, key=lambda r: r.start)
-        if at and address < self.regions[at - 1].stop:
-            self._last = self.regions[at - 1]
-            return self._last
+        at = bisect_right(self._starts, address)
+        if at:
+            found = self.regions[at - 1]
+            if address < found.start + found.size:
+                self._last = found
+                return found
         return None
 
     def _fresh(self, page: int) -> bytearray:
@@ -128,12 +137,12 @@ class Memory:
 
     def read(self, address: int, size: int, access: int = READ, *, short: bool = False) -> bytes:
         """`size` bytes at `address`. With `short`, stops where the access is not allowed."""
-        # Nearly every read lies in one page of the region the last one was in; the lines
-        # after these give the same bytes for it.
-        last = self._last
-        if last is not None and last.start <= address and last.permissions & access:
+        # Nearly every read lies in one page of one region; the lines after these give
+        # the same bytes for it.
+        region = self.region_at(address)
+        if region is not None and region.permissions & access:
             offset = address % PAGE
-            if address + size <= last.start + last.size and offset + size <= PAGE:
+            if address + size <= region.start + region.size and offset + size <= PAGE:
                 page = self.pages.get(address // PAGE)
                 if page is None:
                     return self._clean(address // PAGE)[offset : offset + size]
@@ -154,6 +163,21 @@ class Memory:
 
     def write(self, address: int, data: bytes, *, force: bool = False) -> None:
         """Store `data`. `force` is the loader's way in: it ignores permissions."""
+        # As for a read: one page of one region, which the lines after these also handle.
+        region = self.region_at(address)
+        offset, size = address % PAGE, len(data)
+        if (
+            region is not None
+            and size
+            and (force or region.permissions & WRITE)
+            and address + size <= region.start + region.size
+            and offset + size <= PAGE
+        ):
+            page = self.pages.get(address // PAGE)
+            if page is None:
+                page = self.pages[address // PAGE] = self._fresh(address // PAGE)
+            page[offset : offset + size] = data
+            return
         done = 0
         while done < len(data):
             at = address + done
@@ -174,6 +198,5 @@ class Memory:
     def restore(self, saved: tuple[list[Region], dict[int, bytes]]) -> None:
         regions, pages = saved
         self.regions = [Region(r.start, r.size, r.permissions, r.name, r.source) for r in regions]
-        self._last = None
-        self._unwritten.clear()
+        self._changed()
         self.pages = {page: bytearray(data) for page, data in pages.items()}

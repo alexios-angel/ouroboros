@@ -6,6 +6,7 @@ the machine, only interpreted.
 
 from __future__ import annotations
 
+import random
 import shutil
 from pathlib import Path
 
@@ -49,6 +50,117 @@ def test_memory_snapshot_keeps_what_was_there() -> None:
     assert memory.read(0x1FFE, 4) == b"aZZd"
     memory.restore(saved)
     assert memory.read(0x1FFE, 4) == b"abcd"
+
+
+def test_memory_gives_what_reading_a_byte_at_a_time_would() -> None:
+    """Reads and writes of every length, over regions that share a page and leave gaps,
+    against the plain rule: a byte is there when a region holds it and allows the access."""
+    memory = Memory()
+    rng = random.Random(20261215)
+    filler = bytes(rng.randrange(256) for _ in range(0x4000))
+    # A region of whole pages, two small ones in one page with a gap, and one nobody may write.
+    for start, size, permissions in (
+        (0x1000, 0x2000, READ | WRITE),
+        (0x3010, 0x30, READ | WRITE),
+        (0x3080, 0xF90, READ),
+        (0x4010, 0x20, READ | WRITE | EXECUTE),
+    ):
+        memory.map(start, size, permissions, "", lambda at, count: filler[at - 0x1000 :][:count])
+    allowed = {
+        at: region.permissions
+        for region in memory.regions
+        for at in range(region.start, region.stop)
+    }
+    held = {at: filler[at - 0x1000] for at in allowed}
+    stored: set[int] = set()
+
+    def plain(address: int, size: int, access: int, short: bool, data: bytes | None) -> object:
+        out = bytearray()
+        for at in range(address, address + size):
+            if not allowed.get(at, 0) & access:
+                if short and out:
+                    break
+                # A write that may ignore permissions is still a write when nothing is there.
+                return ("fault", access if data is None else WRITE, at, at in allowed)
+            if data is None:
+                out.append(held[at])
+            else:
+                held[at] = data[at - address]
+                stored.add(at // 4096)
+                out.append(0)
+        return bytes(out) if data is None else None
+
+    for _ in range(6000):
+        address = rng.choice((0xFF0, 0x1000, 0x1FF8, 0x2FF0, 0x3008, 0x3038, 0x3078, 0x4008))
+        address += rng.randrange(0x40)
+        size = rng.choice((0, 1, 2, 4, 8, 16, 0x30, 0x1100))
+        access = rng.choice((READ, READ, EXECUTE, 0xFF))
+        short, force = rng.random() < 0.3, rng.random() < 0.2
+        data = bytes(rng.randrange(256) for _ in range(size)) if rng.random() < 0.4 else None
+        try:
+            if data is None:
+                got: object = memory.read(address, size, access, short=short)
+            else:
+                got = memory.write(address, data, force=force)
+        except Fault as fault:
+            got = ("fault", fault.access, fault.address, fault.mapped)
+        if data is None:
+            assert got == plain(address, size, access, short, None), (hex(address), size)
+        else:
+            assert got == plain(address, size, 0xFF if force else WRITE, False, data)
+    for region in memory.regions:
+        everything = memory.read(region.start, region.size, 0xFF)
+        assert everything == bytes(held[at] for at in range(region.start, region.stop))
+    # Only a page something was stored to is kept.
+    assert set(memory.pages) == stored
+
+
+def test_text_is_found_where_the_plain_rule_finds_it() -> None:
+    """`text_at` and `wide_at` look at the first bytes before they read the rest; what
+    they give is what reading it all and testing every byte gives."""
+
+    class Nothing:
+        language = None
+
+    def text(data: bytes) -> str | None:
+        found = data.split(b"\0", 1)[0]
+        fine = all(32 <= byte < 127 or byte in b"\t\n\r" for byte in found)
+        if len(found) < 2 or len(found) == len(data) or not fine:
+            return None
+        return found.decode("ascii")
+
+    def wide(data: bytes) -> str | None:
+        ends = (at for at in range(0, len(data) - 1, 2) if data[at : at + 2] == b"\0\0")
+        end = next(ends, None)
+        if end is None or end < 4:
+            return None
+        found = data[:end].decode("utf-16-le", "replace")
+        return found if found.isprintable() and found.isascii() else None
+
+    engine = Engine.__new__(Engine)
+    engine.memory = Memory()
+    rng = random.Random(20261215)
+    # Bytes of every kind, and among them made-up text of both kinds: with blanks in it,
+    # with and without the zero that ends it, and a zero as the very last byte.
+    letters, pieces = b"ab ~\t\n\r\0\0\0\x7f\x80\x1f", []
+    while sum(map(len, pieces)) < 0x1800:
+        made = bytes(rng.choice(b"ab ~\t\x7f") for _ in range(rng.randrange(1, 6)))
+        kind = rng.random()
+        if kind < 0.5:
+            pieces.append(bytes([rng.choice(letters)]))
+        elif kind < 0.75:
+            pieces.append(made + b"\0" * rng.randrange(2))
+        else:
+            pieces.append(made.decode("ascii").encode("utf-16-le") + b"\0" * rng.randrange(3))
+    data = b"".join(pieces) + b"\0"
+    engine.memory.map(0x7000, len(data), READ, "", lambda at, count: data[at - 0x7000 :][:count])
+    seen = set()
+    for at in range(len(data)):
+        got = engine.text_at(0x7000 + at), engine.wide_at(0x7000 + at)
+        assert got == (text(data[at : at + 256]), wide(data[at : at + 512])), at
+        seen.update(kind for kind, found in zip(("text", "wide"), got, strict=True) if found)
+    assert seen == {"text", "wide"}
+    assert engine.text_at(None) is None and engine.wide_at(0x6FFF) is None
 
 
 def machine(tmp_path: Path, binary: str) -> tuple[Engine, Process, int]:

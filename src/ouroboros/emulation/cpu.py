@@ -84,12 +84,18 @@ class Writers:
                 self.note(key, 1, value)  # a machine kept when this was a dict, byte by byte
 
     def note(self, address: int, size: int, pc: int) -> None:
-        for at in range(address, address + size):
-            page = self.pages.get(at >> 12)
-            if page is None:
-                page = self.pages[at >> 12] = array("Q", bytes(8 * PAGE))
-            page[at & 0xFFF] = pc + 1
-            self._changed.add(at >> 12)
+        number, low = address >> 12, address & 0xFFF
+        if not 0 < size <= PAGE - low:
+            for at in range(address, address + size):  # over the end of a page
+                self.note(at, 1, pc)
+            return
+        page = self.pages.get(number)
+        if page is None:
+            page = self.pages[number] = array("Q", bytes(8 * PAGE))
+        cell = pc + 1
+        for at in range(low, low + size):
+            page[at] = cell
+        self._changed.add(number)
 
     def get(self, address: int) -> int | None:
         page = self.pages.get(address >> 12)

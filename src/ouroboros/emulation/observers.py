@@ -135,7 +135,9 @@ class RanWritten:
         from ouroboros.emulation.engine import CODE
 
         def check(engine: Engine, address: int) -> None:
-            if address in engine.cpu.written and address // 4096 not in self.told:
+            # Asked before every instruction, so the table of writers is read in place.
+            page = engine.cpu.written.pages.get(address >> 12)
+            if page is not None and page[address & 0xFFF] and address // 4096 not in self.told:
                 self.told.add(address // 4096)
                 engine.emit(
                     RAN_WRITTEN, f"control reached {address:#x}, which this run wrote", "T1027.002"

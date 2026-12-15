@@ -59,6 +59,8 @@ OWN = -1
 KEPT = 64
 # How often one event from one place is listed before it is only counted.
 REPEATS = 32
+# The bytes printable text is made of.
+TEXT = bytes(range(32, 127)) + b"\t\n\r"
 
 
 @dataclass(slots=True, frozen=True)
@@ -92,6 +94,8 @@ class Engine:
         # away; and the addresses outside which no read hook and no write hook can fire.
         self._listed: dict[str, tuple[tuple[Callable[..., Any], int, int], ...]] = {}
         self._spans: dict[str, tuple[int, float]] = {}
+        # Those called before every instruction, which is the list asked for most.
+        self._code: tuple[tuple[Callable[..., Any], int, int], ...] = ()
         self._handles = 0
         self._stop: str | None = None
         # Whether the last run was stopped by `pause`, to be gone on with, and not by its end.
@@ -154,11 +158,21 @@ class Engine:
         if address is None or self.memory.region_at(address) is None:
             return None
         try:
+            # Most places hold no text, and the first two letters say so: each is a
+            # printable byte and then a zero.
+            head = self.memory.read(address, 4, READ, short=True)
+            if len(head) == 4 and not (
+                32 <= head[0] < 127 and 32 <= head[2] < 127 and head[1] == head[3] == 0
+            ):
+                return None
             data = self.memory.read(address, limit, READ, short=True)
         except Fault:
             return None
-        end = next((i for i in range(0, len(data) - 1, 2) if data[i : i + 2] == b"\0\0"), None)
-        if end is None or end < 4:
+        # The first pair of zeros that starts at an even place.
+        end = data.find(b"\0\0")
+        while end >= 0 and end % 2:
+            end = data.find(b"\0\0", end + 1)
+        if end < 4:
             return None
         text = data[:end].decode("utf-16-le", "replace")
         return text if text.isprintable() and text.isascii() else None
@@ -168,15 +182,16 @@ class Engine:
         if address is None or self.memory.region_at(address) is None:
             return None
         try:
+            # Most places hold no text, and the first two bytes say so.
+            head = self.memory.read(address, 2, READ, short=True)
+            if len(head) == 2 and head.translate(None, TEXT):
+                return None
             data = self.memory.read(address, limit, READ, short=True)
         except Fault:
             return None
         text = data.split(b"\0", 1)[0]
-        if (
-            len(text) < 2
-            or len(text) == len(data)
-            or not all(32 <= b < 127 or b in b"\t\n\r" for b in text)
-        ):
+        # What is left when the bytes text is made of are taken away must be nothing.
+        if len(text) < 2 or len(text) == len(data) or text.translate(None, TEXT):
             return None
         return text.decode("ascii")
 
@@ -203,6 +218,7 @@ class Engine:
             listed = self._listed[kind] = tuple(hooks.values())
             ends = [float("inf") if end < 0 else end for _, _, end in listed]
             self._spans[kind] = (min((b for _, b, _ in listed), default=1), max(ends, default=0))
+        self._code = self._listed.get(CODE, ())
 
     def _fire(self, kind: str, address: int, *told: Any) -> list[Any]:
         # A hook added or taken away by one of these is in the next list, not this one.
@@ -229,7 +245,10 @@ class Engine:
     def _before(self, _vm: object, address: int) -> bool:
         if self.every and not self.held and self.cpu.steps - self._marked >= self.every:
             self.checkpoint(address)
-        self._fire(CODE, address, address)
+        # As `_fire` does it: a hook one of these adds is in the next list, not this one.
+        for callback, begin, end in self._code:
+            if begin <= address and (end < 0 or address <= end):
+                callback(self, address)
         if self.on_slice is not None and self.cpu.steps >= self.slice_end:
             self._yield = True
         return self._stop is None and not self._yield
