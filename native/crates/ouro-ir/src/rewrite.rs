@@ -11,9 +11,27 @@ use smallvec::SmallVec;
 use crate::function::{Function, OpId, ValueId};
 use crate::kinds::Kind;
 use crate::number::{Number, mask};
-use crate::rules;
 use crate::worklist::Worklist;
-use crate::{Host, Stop};
+use crate::{Group, Host, Stop, known_bits, mba};
+
+/// What rules have worked out about the function as it stands, for the next
+/// rule that asks: `Builder.kept` of `passes/rules.py`. Each group keeps its
+/// own.
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// What the rules of `known_bits` keep.
+    pub bits: known_bits::Kept,
+    /// What the rule of `mba` keeps.
+    pub shapes: mba::Kept,
+}
+
+impl Kept {
+    /// Forget what is about the function, which is another now.
+    fn clear(&mut self) {
+        self.bits.clear();
+        self.shapes.clear();
+    }
+}
 
 /// Makes the operations a rule's answer is built from: `Builder` of
 /// `passes/rules.py`.
@@ -24,6 +42,11 @@ pub(crate) struct Builder<'a> {
     pub size: u32,
     /// What was made, in the order it was made.
     pub made: SmallVec<[OpId; 4]>,
+    /// What the rules keep for as long as the function stays as it is.
+    pub kept: &'a mut Kept,
+    /// `mba.variables` as it stands for this run. Only the rule of that group
+    /// reads it.
+    pub variables: i64,
 }
 
 impl Builder<'_> {
@@ -50,14 +73,100 @@ impl Builder<'_> {
     }
 }
 
-/// Apply the rules all over the function until none fits. True if any did.
-/// `PatternRewriteWalker.rewrite_region`, with `apply_recursively`.
-pub(crate) fn run_rules(function: &mut Function, host: &mut dyn Host) -> Result<bool, Stop> {
+/// The groups whose rules are asked, and what those rules keep: `_Apply` of
+/// `passes/rules.py`.
+pub(crate) struct Apply {
+    /// The groups, in the order their rules are asked.
+    groups: SmallVec<[Group; 3]>,
+    /// `mba.variables`, as it was told with that group.
+    variables: i64,
+    kept: Kept,
+}
+
+impl Apply {
+    pub(crate) fn new(groups: &[Group]) -> Self {
+        let variables = groups.iter().find_map(|group| match group {
+            Group::Mba { variables } => Some(*variables),
+            Group::Simplify | Group::KnownBits => None,
+        });
+        Self {
+            groups: groups.into(),
+            // Without the group, no rule reads it.
+            variables: variables.unwrap_or(0),
+            kept: Kept::default(),
+        }
+    }
+
+    /// `_Apply.match_and_rewrite`: ask the rules of an operation's class,
+    /// group after group and each group's in their order, and put the first
+    /// answer in the operation's place. True if one answered.
+    fn match_and_rewrite(
+        &mut self,
+        function: &mut Function,
+        host: &mut dyn Host,
+        worklist: &mut Worklist,
+        op: OpId,
+    ) -> Result<bool, Stop> {
+        let kind = function[op].kind;
+        // A class that no group asked has a rule for is passed over before
+        // anything is asked of the operation, its width least of all.
+        if self.groups.iter().all(|group| group.rules(kind).is_empty()) {
+            return Ok(false);
+        }
+        let result = function.result(op);
+        let size = function.size_of(result)?;
+        // One builder serves every rule of the operation.
+        let mut builder = Builder {
+            function,
+            host,
+            size,
+            made: SmallVec::new(),
+            kept: &mut self.kept,
+            variables: self.variables,
+        };
+        for rule in self.groups.iter().flat_map(|group| group.rules(kind)) {
+            let Some(answer) = (rule.apply)(&mut builder, op)? else {
+                // What a rule built and then gave up on lets go of what it
+                // reads, the last made first.
+                while let Some(made) = builder.made.pop() {
+                    builder.function.erase_op(made, false)?;
+                }
+                continue;
+            };
+            let Builder {
+                function,
+                made,
+                kept,
+                ..
+            } = builder;
+            if function[answer].ty != function[result].ty {
+                return Err(Stop::NotRepeated(
+                    "a rule answers with a value of another type",
+                ));
+            }
+            replace(function, worklist, op, &made, answer)?;
+            kept.clear();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+/// Apply the rules of the groups asked all over the function until none
+/// fits. True if any did. `PatternRewriteWalker.rewrite_region`, with
+/// `apply_recursively`.
+pub(crate) fn run_rules(
+    function: &mut Function,
+    host: &mut dyn Host,
+    apply: &mut Apply,
+) -> Result<bool, Stop> {
+    // `run_rules` there makes an `_Apply` each time, which has kept nothing.
+    apply.kept.clear();
     let mut worklist = Worklist::default();
-    let any_fitted = one_pass(function, host, &mut worklist)?;
+    let any_fitted = one_pass(function, host, apply, &mut worklist)?;
     let mut fitted = any_fitted;
     while fitted {
-        fitted = one_pass(function, host, &mut worklist)?;
+        fitted = one_pass(function, host, apply, &mut worklist)?;
     }
     Ok(any_fitted)
 }
@@ -66,12 +175,13 @@ pub(crate) fn run_rules(function: &mut Function, host: &mut dyn Host) -> Result<
 fn one_pass(
     function: &mut Function,
     host: &mut dyn Host,
+    apply: &mut Apply,
     worklist: &mut Worklist,
 ) -> Result<bool, Stop> {
     put_every_operation_on(function, worklist);
     let mut fitted = false;
     while let Some(op) = worklist.pop() {
-        fitted |= apply(function, host, worklist, op)?;
+        fitted |= apply.match_and_rewrite(function, host, worklist, op)?;
     }
     Ok(fitted)
 }
@@ -88,48 +198,6 @@ fn put_every_operation_on(function: &Function, worklist: &mut Worklist) {
         }
         block = function[at].prev;
     }
-}
-
-/// `_Apply.match_and_rewrite`: ask the rules of an operation's class in their
-/// order, and put the first answer in the operation's place. True if one
-/// answered.
-fn apply(
-    function: &mut Function,
-    host: &mut dyn Host,
-    worklist: &mut Worklist,
-    op: OpId,
-) -> Result<bool, Stop> {
-    let rules = rules::of(function[op].kind);
-    if rules.is_empty() {
-        return Ok(false);
-    }
-    let result = function.result(op);
-    let size = function.size_of(result)?;
-    let mut builder = Builder {
-        function,
-        host,
-        size,
-        made: SmallVec::new(),
-    };
-    for rule in rules {
-        let Some(answer) = (rule.apply)(&mut builder, op)? else {
-            // What a rule built and then gave up on lets go of what it reads,
-            // the last made first.
-            while let Some(made) = builder.made.pop() {
-                builder.function.erase_op(made, false)?;
-            }
-            continue;
-        };
-        let function = builder.function;
-        if function[answer].ty != function[result].ty {
-            return Err(Stop::NotRepeated(
-                "a rule answers with a value of another type",
-            ));
-        }
-        replace(function, worklist, op, &builder.made, answer)?;
-        return Ok(true);
-    }
-    Ok(false)
 }
 
 /// `PatternRewriter.replace(op, made, [answer])`, with what the walker's

@@ -7,8 +7,9 @@ pass is run again after each of them.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import cache
-from typing import Any
+from typing import Any, NamedTuple
 
 import xdsl
 from xdsl.dialects.builtin import ModuleOp
@@ -36,6 +37,7 @@ from ouroboros.passes.dominance import DominatorTree
 from ouroboros.passes.rules import (
     COMMUTATIVE,
     Builder,
+    Rule,
     is_truth,
     match,
     name_of,
@@ -448,11 +450,8 @@ def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> bool:
     this would change nothing, so a caller that knows nothing changed since may leave
     the second run out.
     """
-    if groups == (GROUP,):
-        rested = _by_twin(region)
-        if rested is not None:
-            return rested
-    return _rounds(region, groups)
+    rested = _by_twin(region, groups)
+    return _rounds(region, groups) if rested is None else rested
 
 
 def _rounds(region: Region, groups: tuple[str, ...]) -> bool:
@@ -487,20 +486,59 @@ def _its_xdsl() -> bool:
     return str(xdsl.__version__) == "0.79.0"
 
 
-def _by_twin(region: Region) -> bool | None:
+class _Twinned(NamedTuple):
+    """A rule group the compiled twin repeats."""
+
+    # The number the twin knows the group by.
+    number: int
+    # The rules it repeats: the ones the group had when its module was loaded.
+    rules: dict[int, tuple[Rule, ...]]
+    # Gives what the twin is told with the group, and is asked before every run.
+    setting: Callable[[], int]
+
+
+_TWINNED: dict[str, _Twinned] = {}
+
+
+def repeated_by_twin(group: str, number: int, setting: Callable[[], int] = lambda: 0) -> None:
+    """Say that the compiled twin repeats every rule `group` now has.
+
+    The module that defines a group's rules calls this once they are registered.
+    `number` is the twin's name for the group, and `setting` gives what its rules read
+    besides the function. Where a plugin adds a rule to the group later, the Python runs.
+    """
+    _TWINNED[group] = _Twinned(number, registered(group), setting)
+
+
+def _told(groups: tuple[str, ...]) -> list[tuple[int, int]] | None:
+    """What the twin is told so that it asks the rules of `groups`: each one's number and setting.
+
+    None when it does not repeat them all, as they now stand.
+    """
+    told = []
+    for group in groups:
+        twinned = _TWINNED.get(group)
+        if twinned is None or registered(group) != twinned.rules:
+            return None
+        told.append((twinned.number, twinned.setting()))
+    return told
+
+
+def _by_twin(region: Region, groups: tuple[str, ...]) -> bool | None:
     """Have the compiled twin run `simplify`. None when it does not, and the Python must.
 
     The twin works on the function written out as numbers, so the function is untouched
     until an answer is put onto it.
     """
     twin = _compiled()
-    if twin is None or registered(GROUP) != _OWN:
+    told = None if twin is None else _told(groups)
+    if told is None:
         return None
     try:
         written = flat.write(region)
     except flat.NotWritten:
         return None
-    answer = twin.simplify(written.numbers, 0, evaluate, flat.extras_of(written))
+    answer = twin.simplify(written.numbers, 0, evaluate, flat.extras_of(written), told)
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else flat.put(region, written, answer)
 
@@ -513,6 +551,4 @@ class Simplify:
         simplify(body_of(module))
 
 
-# The rules of this module's group once it is loaded, which are the ones the compiled
-# twin repeats. Where a plugin has added a rule to the group since, the Python runs.
-_OWN = registered(GROUP)
+repeated_by_twin(GROUP, 0)

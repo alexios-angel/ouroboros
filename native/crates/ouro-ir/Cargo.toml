@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+num-bigint.workspace = true
+num-integer.workspace = true
 ruint.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true

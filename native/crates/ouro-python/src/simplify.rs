@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use num_bigint::BigUint;
-use ouro_ir::{Host, Number, Step, Stop};
+use ouro_ir::{Group, Host, Number, Step, Stop};
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 
@@ -97,6 +97,8 @@ fn from_python(whole: &BigUint) -> Option<Number> {
 /// Run one step of `simplify` on a function as `flat.write` wrote it.
 ///
 /// `step` is the number of an `ouro_ir::Step`: 0 is the whole of `simplify`.
+/// `groups` are the rule groups whose rules are asked, in their order: each
+/// the number of an `ouro_ir::Group` and the setting told with it.
 /// Gives the list `flat.put` takes or, when the function is left to the
 /// Python, the reason in words.
 #[pyfunction]
@@ -109,8 +111,14 @@ pub fn simplify(
     step: u32,
     evaluate: &Bound<'_, PyAny>,
     extras: &Bound<'_, PyAny>,
+    groups: Vec<(u32, i64)>,
 ) -> PyResult<Answer> {
     let step = Step::from_number(step).ok_or_else(|| PyValueError::new_err("no such step"))?;
+    let groups = groups
+        .into_iter()
+        .map(|(number, setting)| Group::from_number(number, setting))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| PyValueError::new_err("no such group"))?;
     let mut asked = Asked {
         evaluate,
         extras,
@@ -118,7 +126,7 @@ pub fn simplify(
     };
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {
-        ouro_ir::run(&written, step, &mut asked)
+        ouro_ir::run(&written, step, &groups, &mut asked)
     }));
     if let Some(interrupt) = asked.interrupt {
         return Err(interrupt);
@@ -149,19 +157,18 @@ pub fn simplify_counts() -> (u64, u64, u64) {
     (read(&DESCRIBED), read(&LEFT), read(&FAULTS))
 }
 
-/// What the twin takes a kind of operation for: the names of the rules it
-/// asks of it, in the order it asks them, whether its two inputs may change
-/// places, and whether its result is a truth. A test holds these against the
-/// Python's own tables.
+/// What the twin takes a kind of operation for: the names of the rules the
+/// group of that number asks of it, in the order it asks them, whether its
+/// two inputs may change places, and whether its result is a truth. A test
+/// holds these against the Python's own tables.
 #[pyfunction]
-pub fn simplify_knows(kind: u32) -> (Vec<&'static str>, bool, bool) {
-    let rules = ouro_ir::rules::of(kind)
-        .iter()
-        .map(|rule| rule.name)
-        .collect();
-    (
+pub fn simplify_knows(kind: u32, group: u32) -> PyResult<(Vec<&'static str>, bool, bool)> {
+    let group =
+        Group::from_number(group, 0).ok_or_else(|| PyValueError::new_err("no such group"))?;
+    let rules = group.rules(kind).iter().map(|rule| rule.name).collect();
+    Ok((
         rules,
         ouro_ir::kinds::is_commutative(kind),
         ouro_ir::kinds::is_truth(kind),
-    )
+    ))
 }

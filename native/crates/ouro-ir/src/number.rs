@@ -17,9 +17,26 @@ pub(crate) const ONE: Number = Number::ONE;
 /// All ones, `size` bytes wide: `_mask` of `passes/simplify.py`. None when
 /// that is more than a number holds, and so more than any constant there is.
 pub(crate) fn mask(size: u32) -> Option<Number> {
-    let bits = size.checked_mul(8).filter(|bits| *bits <= WIDEST)?;
-    // A shift by every bit there is leaves none: no bytes wide, it is zero.
-    Some(Number::MAX >> (WIDEST - bits))
+    size.checked_mul(8)
+        .filter(|bits| *bits <= WIDEST)
+        .map(low_ones)
+}
+
+/// `(1 << bits) - 1`: the lowest `bits` bits, set. Every bit, when a number
+/// has no more than that.
+pub(crate) fn low_ones(bits: u32) -> Number {
+    if bits >= WIDEST {
+        Number::MAX
+    } else {
+        !(Number::MAX << bits as usize)
+    }
+}
+
+/// A number as a count, when it is below `limit`: a shift, or a place in a
+/// list. The Python's numbers have no widest, so one that is `limit` or more
+/// is told apart here and never cut short.
+pub(crate) fn below(number: Number, limit: u32) -> Option<u32> {
+    (number < Number::from(limit)).then(|| number.as_limbs()[0] as u32)
 }
 
 #[cfg(test)]
@@ -35,5 +52,25 @@ mod tests {
         assert_eq!(mask(64), Some(Number::MAX));
         assert_eq!(mask(65), None);
         assert_eq!(mask(u32::MAX), None);
+    }
+
+    #[test]
+    fn the_lowest_bits_are_set_up_to_every_bit_there_is() {
+        assert_eq!(low_ones(0), ZERO);
+        assert_eq!(low_ones(1), ONE);
+        assert_eq!(low_ones(12), Number::from(0xfff_u32));
+        assert_eq!(low_ones(511), Number::MAX >> 1);
+        assert_eq!(low_ones(512), Number::MAX);
+        assert_eq!(low_ones(u32::MAX), Number::MAX);
+    }
+
+    #[test]
+    fn a_number_is_a_count_only_below_the_limit() {
+        assert_eq!(below(ZERO, 1), Some(0));
+        assert_eq!(below(Number::from(511_u32), 512), Some(511));
+        assert_eq!(below(Number::from(512_u32), 512), None);
+        // One whose lowest word alone would pass for a small count.
+        assert_eq!(below((ONE << 64) | Number::from(3_u32), 512), None);
+        assert_eq!(below(ZERO, 0), None);
     }
 }

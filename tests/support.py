@@ -202,7 +202,7 @@ def small() -> tuple[ModuleOp, Region]:
     return ModuleOp([func.FuncOp("f", ((int_type(4),), (int_type(4),)), region)]), region
 
 
-Around = Callable[[ModuleOp, Region, Callable[[], bool]], bool]
+Around = Callable[[ModuleOp, Region, tuple[str, ...], Callable[[], bool]], bool]
 WANTED = (
     ("elf-x86_64/wide.O2", ("main", "mul128", "add128", "muldiv")),
     ("elf-x86_64/basic.O0", ("gcd", "classify", "main")),
@@ -216,17 +216,17 @@ def through_the_pipeline(
 ) -> None:
     """Decompile functions of four programs, with `around` in place of every `simplify`.
 
-    `around` is given the function, the region and a call that runs the `simplify` that
-    was asked for, whichever pass asked. With `whole_corpus` it is every function of every
-    program that has a C golden.
+    `around` is given the function, the region, the rule groups that were asked for and a
+    call that runs that `simplify`, whichever pass asked. With `whole_corpus` it is every
+    function of every program that has a C golden.
     """
     for name in DEFAULT_PASSES:
         registry.get("passes", name)
     whole = simplify_module.simplify
     now: list[ModuleOp] = []
 
-    def watched(region: Region, *rest: Any) -> bool:
-        return around(now[-1], region, lambda: whole(region, *rest))
+    def watched(region: Region, groups: tuple[str, ...] = (simplify_module.GROUP,)) -> bool:
+        return around(now[-1], region, groups, lambda: whole(region, groups))
 
     for name, held in list(sys.modules.items()):
         if name.startswith("ouroboros.") and getattr(held, "simplify", None) is whole:

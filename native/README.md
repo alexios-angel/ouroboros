@@ -8,7 +8,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the rules, the clean-ups, `simplify_regions.py` | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`) | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
 
@@ -38,7 +38,8 @@ or plainer to read than writing the same thing here would.
 | Crate | Used by | For |
 | --- | --- | --- |
 | `pyo3` | `ouro-python` | the extension module |
-| `num-bigint` | `ouro-python` | a number wider than 128 bits, to and from a Python integer |
+| `num-bigint` | `ouro-python`, `ouro-ir` | a number wider than 128 bits, to and from a Python integer; and the numbers with a sign and no widest that the rule of `mba` finds its multipliers with |
+| `num-integer` | `ouro-ir` | division that rounds down, as Python's does, for those |
 | `ruint` | `ouro-ir` | a constant's number: 512 bits, as wide as the widest register |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |

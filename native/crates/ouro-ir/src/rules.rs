@@ -23,7 +23,7 @@ use crate::number::{Number, ONE, ZERO, mask};
 use crate::rewrite::Builder;
 
 /// What a rule answers: a value to stand in for the computation, or nothing.
-type Answer = Result<Option<ValueId>, Stop>;
+pub(crate) type Answer = Result<Option<ValueId>, Stop>;
 
 /// One rule, with the name its Python function has.
 pub struct Rule {
@@ -41,6 +41,8 @@ macro_rules! rule {
         }
     };
 }
+// The other groups make their entries the same way.
+pub(crate) use rule;
 
 const FOLD: Rule = rule!(fold_constants);
 const IDENTITIES: Rule = rule!(identities);
@@ -50,8 +52,7 @@ const OVERFLOW: Rule = rule!(nothing_overflows_from_zero);
 /// The rules of a kind of operation, in the order they are asked: what
 /// `rules._GROUPS["simplify"]` holds once `passes/simplify.py` is loaded. A
 /// test on the Python side holds the two against each other by name.
-#[must_use]
-pub fn of(kind: Kind) -> &'static [Rule] {
+pub(crate) fn of(kind: Kind) -> &'static [Rule] {
     match kind {
         COPY => &[FOLD, rule!(copy_is_its_input)],
         INT_EQUAL | INT_NOTEQUAL => &[FOLD, GOES_RIGHT, rule!(equality)],
@@ -93,7 +94,7 @@ fn two(values: &[ValueId]) -> Result<(ValueId, ValueId), Stop> {
 }
 
 /// `values[index]`.
-fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
+pub(crate) fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
     values
         .get(index)
         .copied()
@@ -102,7 +103,7 @@ fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
 
 /// `match(value, name)` of `passes/rules.py`: the inputs of the computation
 /// that made `value`, if it is of this kind.
-fn inputs_of(function: &Function, value: ValueId, kind: Kind) -> Option<Operands> {
+pub(crate) fn inputs_of(function: &Function, value: ValueId, kind: Kind) -> Option<Operands> {
     let maker = function.maker(value)?;
     (function[maker].kind == kind).then(|| function[maker].operands.clone())
 }
@@ -588,10 +589,9 @@ fn less_and_not_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A computation no rule but the folding one is written for.
+    use crate::kinds::opcode::INT_2COMP;
     use crate::kinds::{BRANCH, LOAD};
-
-    /// A computation no rule but the folding one is written for.
-    const INT_2COMP: Kind = 24;
 
     fn names(kind: Kind) -> Vec<&'static str> {
         of(kind).iter().map(|rule| rule.name).collect()

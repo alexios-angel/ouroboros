@@ -36,6 +36,8 @@ TWINS: Final = {
     "simplify": (
         "passes/simplify.py",
         "passes/rules.py",
+        "passes/known_bits.py",
+        "passes/mba.py",
         "passes/simplify_regions.py",
         "passes/dominance.py",
         "passes/cfg_to_scf.py",

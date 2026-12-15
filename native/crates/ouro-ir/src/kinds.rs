@@ -42,6 +42,8 @@ pub mod opcode {
     pub const INT_CARRY: u32 = 21;
     pub const INT_SCARRY: u32 = 22;
     pub const INT_SBORROW: u32 = 23;
+    pub const INT_2COMP: u32 = 24;
+    pub const INT_NEGATE: u32 = 25;
     pub const INT_XOR: u32 = 26;
     pub const INT_AND: u32 = 27;
     pub const INT_OR: u32 = 28;
@@ -81,6 +83,8 @@ pub const OPCODE_NAMES: &[(&str, u32)] = &[
     ("INT_CARRY", opcode::INT_CARRY),
     ("INT_SCARRY", opcode::INT_SCARRY),
     ("INT_SBORROW", opcode::INT_SBORROW),
+    ("INT_2COMP", opcode::INT_2COMP),
+    ("INT_NEGATE", opcode::INT_NEGATE),
     ("INT_XOR", opcode::INT_XOR),
     ("INT_AND", opcode::INT_AND),
     ("INT_OR", opcode::INT_OR),

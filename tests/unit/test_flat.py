@@ -418,7 +418,9 @@ def test_an_unchanged_answer_moves_no_link_of_real_functions(
 ) -> None:
     met = {"put back": 0, "not written": 0}
 
-    def round_trip(_: ModuleOp, region: Region, run: Callable[[], bool]) -> bool:
+    def round_trip(
+        _: ModuleOp, region: Region, groups: tuple[str, ...], run: Callable[[], bool]
+    ) -> bool:
         well_linked(region)
         before = every_link(region)
         try:
@@ -441,7 +443,9 @@ def test_what_simplify_made_of_a_function_is_put_onto_its_copy(
     """The copy then has the function's shape: `put` can say all that `simplify` does."""
     met = {"changed": 0, "as it was": 0}
 
-    def onto_a_copy(module: ModuleOp, region: Region, run: Callable[[], bool]) -> bool:
+    def onto_a_copy(
+        module: ModuleOp, region: Region, groups: tuple[str, ...], run: Callable[[], bool]
+    ) -> bool:
         copy = module.clone()
         written = flat.write(region)
         twin = flat.write(body_of(copy))

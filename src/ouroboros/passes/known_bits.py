@@ -35,7 +35,7 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.dataflow import propagate_constants
 from ouroboros.passes.rules import TRUTH, Builder, match, rule
-from ouroboros.passes.simplify import EVERY, simplify
+from ouroboros.passes.simplify import EVERY, repeated_by_twin, simplify
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
@@ -498,3 +498,6 @@ class KnownBits:
             context.left_at_rest = context.found_at_rest
             return
         settle(body_of(module), context, (SIMPLIFY, GROUP))
+
+
+repeated_by_twin(GROUP, 1)

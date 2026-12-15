@@ -29,6 +29,7 @@ from ouroboros.passes.known_bits import FOLDS, settle
 from ouroboros.passes.known_bits import GROUP as KNOWN_BITS
 from ouroboros.passes.rules import Builder, name_of, rule
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
+from ouroboros.passes.simplify import repeated_by_twin
 
 GROUP = "mba"
 BITWISE = ("INT_AND", "INT_OR", "INT_XOR", "INT_NEGATE")
@@ -333,3 +334,9 @@ class MixedBooleanArithmetic:
                 context.left_at_rest = frozenset((*groups, FOLDS))
         finally:
             variables = before
+
+
+# The twin is told how many variables an expression may have at every run. More than
+# four is four to the rule, and one number below zero is as good as another, so what it
+# is told is a small number whatever `variables` was set to.
+repeated_by_twin(GROUP, 2, lambda: max(-1, min(variables, 4)))
