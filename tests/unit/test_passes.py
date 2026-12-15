@@ -631,3 +631,42 @@ def test_what_is_left_out_would_have_changed_nothing(tmp_path: Path) -> None:
                     assert as_it_stands(module) == before, (binary, name)
                     met["settled"] += 1
     assert met["settled"] >= 8 and met["nothing fits"] >= 8 and met["something fits"], met
+
+
+def test_ir_objects_hash_with_the_built_in_hash() -> None:
+    from xdsl.ir import Block, SSAValue, Use
+    from xdsl.irdl import IRDLOperation
+
+    from ouroboros.dialects import hash_by_identity
+
+    for cls in (Use, SSAValue, Block, IRDLOperation, ConstOp):
+        assert cls.__hash__ is object.__hash__, cls
+    one, other = Block(), Block()
+    assert len({one, other, one}) == 2 and other in {other}
+
+    class ById:
+        def __hash__(self) -> int:
+            return id(self)
+
+    class ByMore:
+        def __hash__(self) -> int:
+            return id(self) + 1
+
+    class ByName:
+        name = "a"
+
+        def __hash__(self) -> int:
+            return hash(self.name)
+
+    class ByLength:
+        # The same steps as `id(self)`, asked of another function.
+        def __hash__(self) -> int:
+            return len(self)  # type: ignore[arg-type]
+
+    class Unsaid:
+        pass
+
+    assert hash_by_identity(ById) and ById.__hash__ is object.__hash__
+    for cls in (ByMore, ByName, ByLength, Unsaid):
+        own = vars(cls).get("__hash__")
+        assert not hash_by_identity(cls) and vars(cls).get("__hash__") is own, cls
