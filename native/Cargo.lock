@@ -41,9 +41,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "ouro-ir"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
 name = "ouro-python"
 version = "0.1.0"
 dependencies = [
+ "ouro-ir",
  "ouro-sleigh",
  "pyo3",
  "rustc-hash",

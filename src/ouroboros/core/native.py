@@ -33,6 +33,16 @@ MANIFEST: Final = BUILT / "ouro.json"
 # The Python each twin repeats, as paths under this package.
 TWINS: Final = {
     "decoder": ("sleigh/decoder.py", "sleigh/language.py", "sleigh/types.py", "sleigh/image.py"),
+    "simplify": (
+        "passes/simplify.py",
+        "passes/rules.py",
+        "passes/simplify_regions.py",
+        "passes/dominance.py",
+        "passes/cfg_to_scf.py",
+        "passes/flat.py",
+        "dialects/pcode.py",
+        "sleigh/types.py",
+    ),
 }
 
 

@@ -72,6 +72,11 @@ def rule(group: str, *names: str) -> Callable[[Rule], Rule]:
     return register
 
 
+def registered(group: str) -> dict[int, tuple[Rule, ...]]:
+    """The rules of a group as they now stand, by p-code number, in the order asked."""
+    return {number: tuple(rules) for number, rules in _GROUPS.get(group, {}).items()}
+
+
 def _name(function: Rule) -> str:
     return str(getattr(function, "__name__", "rule"))
 

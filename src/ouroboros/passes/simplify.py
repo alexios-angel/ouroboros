@@ -7,9 +7,14 @@ pass is run again after each of them.
 
 from __future__ import annotations
 
+from functools import cache
+from typing import Any
+
+import xdsl
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
+from ouroboros.core import native
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import (
     COMPUTE,
@@ -24,6 +29,7 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.emulation.vm import evaluate
+from ouroboros.passes import flat
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.dominance import DominatorTree
@@ -33,6 +39,7 @@ from ouroboros.passes.rules import (
     is_truth,
     match,
     name_of,
+    registered,
     rule,
     run_rules,
     same,
@@ -441,6 +448,15 @@ def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> bool:
     this would change nothing, so a caller that knows nothing changed since may leave
     the second run out.
     """
+    if groups == (GROUP,):
+        rested = _by_twin(region)
+        if rested is not None:
+            return rested
+    return _rounds(region, groups)
+
+
+def _rounds(region: Region, groups: tuple[str, ...]) -> bool:
+    """`simplify`, by the Python of this module."""
     for _ in range(64):
         changed = run_rules(region, groups)
         changed |= narrow_arguments(region)
@@ -455,9 +471,48 @@ def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> bool:
     return False
 
 
+def _compiled() -> Any:
+    """The compiled twin of `simplify`, while it is built and repeats what runs here.
+
+    It repeats xDSL's order of work as well as this module's, so it is only for the
+    xDSL it was written against.
+    """
+    twin = native.twin("simplify")
+    return twin if twin is not None and _its_xdsl() else None
+
+
+@cache
+def _its_xdsl() -> bool:
+    # The version is asked only where there is a twin, and is no plain text itself.
+    return str(xdsl.__version__) == "0.79.0"
+
+
+def _by_twin(region: Region) -> bool | None:
+    """Have the compiled twin run `simplify`. None when it does not, and the Python must.
+
+    The twin works on the function written out as numbers, so the function is untouched
+    until an answer is put onto it.
+    """
+    twin = _compiled()
+    if twin is None or registered(GROUP) != _OWN:
+        return None
+    try:
+        written = flat.write(region)
+    except flat.NotWritten:
+        return None
+    answer = twin.simplify(written.numbers, 0, evaluate, flat.extras_of(written))
+    # A reason in words says the twin left the function to the Python.
+    return None if isinstance(answer, str) else flat.put(region, written, answer)
+
+
 @register_pass
 class Simplify:
     name = "simplify"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         simplify(body_of(module))
+
+
+# The rules of this module's group once it is loaded, which are the ones the compiled
+# twin repeats. Where a plugin has added a rule to the group since, the Python runs.
+_OWN = registered(GROUP)

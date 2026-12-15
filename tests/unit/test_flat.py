@@ -2,75 +2,32 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import CORPUS, analysed
+from tests.support import shape_of, small, through_the_pipeline, unchanged, well_linked
 from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import FileLineColLoc, IntAttr, ModuleOp, StringAttr, i1
+from xdsl.dialects.builtin import (
+    FileLineColLoc,
+    IntAttr,
+    IntegerAttr,
+    ModuleOp,
+    StringAttr,
+    i1,
+)
 from xdsl.ir import Block, Operation, Region
 
-from ouroboros.core.registry import registry
-from ouroboros.dialects.pcode import BoolOp, ConstOp, compute, int_type
+from ouroboros.dialects.pcode import BoolOp, ConstOp, _number, compute, int_type
 from ouroboros.passes import flat, simplify_regions
-from ouroboros.passes import simplify as simplify_module
-from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.context import body_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
 # A number 128 bits wide whose low half has its top bit set, and its halves as written.
 WIDE = (3 << 64) | (1 << 63) | 5
 WIDE_HALVES = (-(1 << 63) + 5, 3)
-
-
-def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
-    """The answer that describes a written function exactly as it was written.
-
-    It is made from the numbers alone, as the twin makes its answers, so it also shows
-    that the numbers hold all an answer needs.
-    """
-    read = iter(numbers)
-    take = read.__next__
-    assert take() == flat.VERSION
-    for _ in range(take()):
-        take()
-    for _ in range(take()):
-        take(), take()
-    blocks: list[tuple[list[int], list[int]]] = []
-    wiring: list[tuple[list[int], list[int]]] = []
-    values = ops = 0
-    for _ in range(take()):
-        count = take()
-        for _ in range(count):
-            take()
-        arguments = list(range(values, values + count))
-        values += count
-        own = []
-        for _ in range(take()):
-            kind = take()
-            operands = [take() for _ in range(take())]
-            results = take()
-            for _ in range(results):
-                take()
-            values += results
-            successors = [take() for _ in range(take())]
-            if kind == flat.CONST:
-                take(), take()
-            own.append(ops)
-            ops += 1
-            wiring.append((operands, successors))
-        blocks.append((arguments, own))
-    answer = [1, int(rested), 0, 0, 0, len(blocks)]
-    for number, (arguments, own) in enumerate(blocks):
-        answer += [number, len(arguments), *arguments, len(own), *own]
-    for operands, successors in wiring:
-        answer += [len(operands), *operands, len(successors), *successors]
-    # Who reads each value and who leads to each block are in the same order in both.
-    return answer + list(read)
 
 
 def chain(first: Any) -> list[tuple[int, ...]]:
@@ -114,81 +71,6 @@ def every_link(region: Region) -> list[Any]:
                 )
             )
     return found
-
-
-def well_linked(region: Region) -> None:
-    """Every link of a region agrees with the link that is its other end."""
-    read_by: dict[int, Any] = {}
-
-    def walk(read: Any) -> None:
-        before, use = None, read.first_use
-        while use is not None:
-            assert use._prev_use is before and id(use) not in read_by
-            read_by[id(use)] = read
-            before, use = use, use._next_use
-
-    blocks = list(region.blocks)
-    assert region._first_block is blocks[0] and region._last_block is blocks[-1]
-    for at, block in enumerate(blocks):
-        assert block.parent is region
-        assert block._prev_block is (blocks[at - 1] if at else None)
-        walk(block)
-        for index, argument in enumerate(block._args):
-            assert argument.block is block and argument.index == index
-            walk(argument)
-        ops = list(block.ops)
-        assert block._first_op is (ops[0] if ops else None)
-        assert block._last_op is (ops[-1] if ops else None)
-        for index, op in enumerate(ops):
-            assert op.parent is block and op._prev_op is (ops[index - 1] if index else None)
-            for result in op.results:
-                walk(result)
-    slots = 0
-    for block in blocks:
-        for op in block.ops:
-            for read, uses in (
-                (op._operands, op._operand_uses),
-                (op._successors, op._successor_uses),
-            ):
-                for index, (what, use) in enumerate(zip(read, uses, strict=True)):
-                    assert use._operation is op and use._index == index
-                    assert read_by[id(use)] is what
-                    slots += 1
-    # No list holds a reader that is not an operand or a successor of an operation here.
-    assert slots == len(read_by)
-
-
-def shape_of(module: ModuleOp) -> tuple[str, list[list[tuple[int, int]]]]:
-    """A function as printed, and who reads each value and leads to each block, in order.
-
-    Operations are counted, not named, so two functions built apart have one shape exactly
-    when a pass that goes by either could not tell them apart.
-    """
-    region = body_of(module)
-    well_linked(region)
-    place = {op: at for at, op in enumerate(op for block in region.blocks for op in block.ops)}
-    links = []
-    for block in region.blocks:
-        links.append([(place[use.operation], use.index) for use in block.uses])
-        for value in (*block.args, *(result for op in block.ops for result in op.results)):
-            links.append([(place[use.operation], use.index) for use in value.uses])
-    return str(module), links
-
-
-def small() -> tuple[ModuleOp, Region]:
-    """Three blocks: the first adds five to its argument, doubles the sum for nobody and
-    hands the sum to the third, which hands it to the second, which returns it."""
-    entry = Block(arg_types=[int_type(4)])
-    five = ConstOp.of(5, 4)
-    total = compute(ADD, (entry.args[0], five.result), 4)
-    double = compute(ADD, (total.result, total.result), 4)
-    after = Block(arg_types=[int_type(4)])
-    after.add_op(func.ReturnOp(after.args[0]))
-    middle = Block(arg_types=[int_type(4)])
-    middle.add_op(cf.BranchOp(after, middle.args[0]))
-    entry.add_ops([five, total, double, cf.BranchOp(middle, total.result)])
-    region = Region([entry, after, middle])
-    return ModuleOp([func.FuncOp("f", ((int_type(4),), (int_type(4),)), region)]), region
 
 
 def a_block(*ops: Operation) -> Region:
@@ -377,6 +259,59 @@ def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatc
             assert why in refusal(plain), (kind, facts)
     flat.write(plain)
 
+    # The Python tells constants apart by the type their number has, and the twin by the
+    # type of their result.
+    odd = ConstOp.create(
+        properties={"value": IntegerAttr(5, int_type(8))}, result_types=(int_type(4),)
+    )
+    assert "another type than its result" in refusal(a_block(odd, func.ReturnOp()))
+
+    # The Python takes an operation of a class made from `pcode.const` for a constant,
+    # and tells two operations apart by their names. The twin goes by the class.
+    class Sub(ConstOp):
+        name = "test.const"
+
+    class Again(func.ReturnOp):
+        pass
+
+    with monkeypatch.context() as patched:
+        patched.setattr(flat, "_KIND", {})
+        patched.setattr(flat, "_OTHERS", [])
+        patched.setattr(flat, "_NAMES", {})
+        made = Sub.create(properties={"value": _number(5, 4)}, result_types=(int_type(4),))
+        assert "made from a class the twin knows" in refusal(a_block(made, func.ReturnOp()))
+        flat.write(plain)
+        assert "two classes are named func.return" in refusal(a_block(Again.create()))
+    flat.write(plain)
+
+
+def test_what_an_operation_carries_besides_has_a_number() -> None:
+    def const(value: int, **attributes: StringAttr) -> ConstOp:
+        return ConstOp.create(
+            properties={"value": _number(value, 4)},
+            attributes=attributes,
+            result_types=(int_type(4),),
+        )
+
+    a, b = StringAttr("a"), StringAttr("b")
+    ops = [
+        *(const(1), const(2)),  # nothing more than their numbers, which the twin holds
+        *(const(3, note=a), const(4, note=a)),  # the same more
+        const(5, note=b),  # other
+        *(const(6, note=a, more=b), const(7, more=b, note=a)),  # and in another order
+        func.ReturnOp(),
+    ]
+    extras = flat.extras_of(flat.write(a_block(*ops)))
+    assert [extras(at) for at in range(len(ops))] == [0, 0, 1, 1, 2, 3, 4, 0]
+
+    # What a branch with two ways hands on is the twin's to hold as well.
+    one = ConstOp.of(1, 1)
+    flag = BoolOp.create(operands=(one.result,), result_types=(i1,))
+    target = Block([func.ReturnOp()])
+    split = cf.ConditionalBranchOp(flag.result, target, [], target, [])
+    extras = flat.extras_of(flat.write(Region([Block([one, flag, split]), target])))
+    assert [extras(at) for at in range(3)] == [0, 0, 0]
+
 
 def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
     """The answer that says how `region` stands now, in the numbers it was written with.
@@ -441,45 +376,6 @@ def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
 def blocks_new_arguments(new_values: Sequence[int]) -> list[int]:
     """The types of the new values that are arguments of a block."""
     return [new_values[at + 1] for at in range(0, len(new_values), 2) if new_values[at] == 1]
-
-
-Around = Callable[[ModuleOp, Region, Callable[[], bool]], bool]
-WANTED = (
-    ("elf-x86_64/wide.O2", ("main", "mul128", "add128", "muldiv")),
-    ("elf-x86_64/basic.O0", ("gcd", "classify", "main")),
-    ("obf-x86_64/mba.O1", ("mba_long", "opaque_even", "opaque_square")),
-    ("obf-x86_64/flatten.O1", ("flat_gcd", "flat_steps")),
-)
-
-
-def through_the_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, around: Around) -> None:
-    """Decompile functions of four programs, with `around` in place of every `simplify`.
-
-    `around` is given the function, the region and a call that runs the `simplify` that
-    was asked for, whichever pass asked.
-    """
-    for name in DEFAULT_PASSES:
-        registry.get("passes", name)
-    whole = simplify_module.simplify
-    now: list[ModuleOp] = []
-
-    def watched(region: Region, *rest: Any) -> bool:
-        return around(now[-1], region, lambda: whole(region, *rest))
-
-    for name, held in list(sys.modules.items()):
-        if name.startswith("ouroboros.") and getattr(held, "simplify", None) is whole:
-            monkeypatch.setattr(held, "simplify", watched)
-    for binary, names in WANTED:
-        scratch = tmp_path / binary.replace("/", "-")
-        scratch.mkdir()
-        with analysed(scratch, CORPUS / binary) as analysis:
-            for name in names:
-                function = analysis.program.function_named(name)
-                assert function is not None, (binary, name)
-                frontend = registry.get("frontends", analysis.frontend)
-                now.append(frontend.lift(analysis, function.entry))
-                context = FunctionContext(analysis, function.entry)
-                PassPipeline(debug=True).run_passes(now[-1], context)
 
 
 def test_an_unchanged_answer_moves_no_link_of_real_functions(

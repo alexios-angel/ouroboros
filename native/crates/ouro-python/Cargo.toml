@@ -11,12 +11,14 @@ publish.workspace = true
 # Python finds the module by this name, so it is not the crate's.
 name = "_ouro"
 crate-type = ["cdylib"]
-# The module is tested from Python (`tests/unit/test_decoder_twin.py`): a test
-# program of an extension module does not link without the interpreter.
+# The module is tested from Python (`tests/unit/test_decoder_twin.py`,
+# `test_simplify_twin.py`): a test program of an extension module does not link
+# without the interpreter.
 test = false
 doctest = false
 
 [dependencies]
+ouro-ir.workspace = true
 ouro-sleigh.workspace = true
 pyo3.workspace = true
 rustc-hash.workspace = true

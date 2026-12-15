@@ -29,9 +29,10 @@ What is written:
 A kind is the p-code number of a computation, one of the numbers below, or 1000 and
 upward for the other classes in the order their facts are given.
 
-What comes back:
+What comes back, when the twin did the work (when it did not, it gives its reason in
+words and no numbers):
 
-    1 when the function is described, 0 when the twin did not do it
+    1
     1 when the function came to rest
     how many new types, then the width of each
     how many new operations, then for each: its kind, the type of its result, and for
@@ -52,6 +53,7 @@ New types, operations and values are numbered on from the ones written.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,6 +66,7 @@ from ouroboros.dialects.pcode import (
     COMPUTE,
     NUMBER_OF,
     BoolOp,
+    Compute,
     ConstOp,
     LoadOp,
     _number,
@@ -98,11 +101,21 @@ _GRANTED = {
     cf.BranchOp: (1, True, False),
     cf.ConditionalBranchOp: (2, True, False),
 }
+# The Python asks whether an operation is one of these or of a class made from one.
+# The twin goes by the class itself, so a class made from one of them is not written.
+_KNOWN = (Compute, ConstOp, BoolOp, LoadOp, cf.BranchOp, cf.ConditionalBranchOp)
+# The property the twin holds itself for a class, as a number of its own or as what a
+# branch hands on, and what a class's properties are when it carries nothing more.
+_HELD = {ConstOp: "value", cf.ConditionalBranchOp: _SEGMENTS}
+_PLAIN = {made: ((held, None),) for made, held in _HELD.items()}
 # The kind of each class met so far, and the other classes in the order of their kinds.
 # A class gets its kind when it is first met, which is when what is taken for granted
 # of it is checked against what its traits say.
 _KIND: dict[type, int] = {}
 _OTHERS: list[tuple[int, int]] = []
+# The class first met under each name. The Python tells two operations apart by their
+# names, and the twin by their classes, so a second class of one name is not written.
+_NAMES: dict[str, type] = {}
 
 
 class NotWritten(Exception):
@@ -112,6 +125,8 @@ class NotWritten(Exception):
 def _kind_of(op: Operation) -> int:
     """Give a class met for the first time its kind, or say why it has none."""
     made = type(op)
+    if _NAMES.setdefault(made.name, made) is not made:
+        raise NotWritten(f"two classes are named {made.name}")
     facts = _FACTS.get(made) or _learn(op)
     named = _NAMED.get(made)
     if named is not None:
@@ -119,6 +134,8 @@ def _kind_of(op: Operation) -> int:
             raise NotWritten(f"{made.name} is not what the twin takes it for")
         _KIND[made] = named
         return named
+    if issubclass(made, _KNOWN):
+        raise NotWritten(f"{made.name} is made from a class the twin knows by name")
     hands, ends, dead = facts
     if hands or dead is None:
         raise NotWritten(f"{made.name} settles too little by its class")
@@ -242,6 +259,11 @@ def write(region: Region) -> Written:
                     if not 0 < width <= WIDEST:
                         raise NotWritten(f"a constant {width} bits wide")
                     held: Any = op.properties["value"]
+                    kind = results[0]._type
+                    if held.type is not kind and held.type != kind:
+                        # The Python tells constants apart by the type the number has,
+                        # and the twin by the type of the result.
+                        raise NotWritten("a constant of another type than its result")
                     whole = held.value.data & ((1 << (8 * ((width + 7) // 8))) - 1)
                     add(_signed(whole & _HALF))
                     add(_signed(whole >> 64))
@@ -273,6 +295,36 @@ def write(region: Region) -> Written:
     for ends, dead in _OTHERS:
         head += (ends, dead)
     return Written(head + body, blocks, ops, values, types)
+
+
+def extras_of(written: Written) -> Callable[[int], int]:
+    """A number for all an operation carries that is not written, for the twin to ask by.
+
+    Two operations of one class get one number exactly when their attributes and their
+    properties are equal and in the same order, which is what
+    `simplify_regions._signature` asks, but for the property the twin holds itself. Zero
+    is for an operation that carries nothing more, as every one the twin makes does.
+    """
+    numbers: dict[Any, int] = {}
+    ops = written.ops
+
+    def extras(index: int) -> int:
+        op = ops[index]
+        made = type(op)
+        held = _HELD.get(made)
+        properties = tuple(
+            [(name, None if name == held else value) for name, value in op.properties.items()]
+        )
+        if not op.attributes and properties == _PLAIN.get(made, ()):
+            return 0
+        try:
+            carried = (made, tuple(op.attributes.items()), properties)
+            return numbers.setdefault(carried, len(numbers) + 1)
+        except TypeError:
+            # What cannot be looked up cannot be numbered, and the twin stops at -1.
+            return -1
+
+    return extras
 
 
 def _linked(uses: list[Any]) -> Any:

@@ -4,8 +4,9 @@
 They are the cargo workspace in `native/`, and there are two. The crate
 `ouro-solver` is the clause search, the bit-blaster and the cheap layers of
 `ouroboros.solver` written again in Rust, a library that `ctypes` loads. The
-extension module `_ouro` holds the twin of the instruction decoder. Cargo
-fetches the crates the workspace names from crates.io the first time.
+extension module `_ouro` holds the twins of the instruction decoder and of the
+decompiler's `simplify`. Cargo fetches the crates the workspace names from
+crates.io the first time.
 
 Both go to `build/native/` with the digests of the sources they were built
 from, and the package uses each only while those digests still hold. Nothing

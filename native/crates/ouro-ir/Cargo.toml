@@ -1,0 +1,16 @@
+[package]
+name = "ouro-ir"
+version = "0.1.0"
+description = "`simplify` of ouroboros.passes, as a compiled twin of the Python."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

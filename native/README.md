@@ -8,6 +8,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the rules, the clean-ups, `simplify_regions.py` | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
 
@@ -37,8 +38,12 @@ cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
   while those digests hold, so an edit to either side sends every question
   back to the Python until the next build.
 - Where the Python would do something a crate does not repeat, the crate
-  stops with `Stop::Unsupported` and the Python is asked for that one
-  question. A panic is caught and treated the same way, and counted.
+  stops (`Stop::Unsupported` in the decoder, `Stop::NotRepeated` in
+  `simplify`) and the Python does that one piece of work: one instruction,
+  or one function. A panic is caught and treated the same way, and counted.
+- `simplify` works on a copy of the function that `passes/flat.py` writes
+  out as numbers, and its answer is put onto the Python's objects only when
+  it is whole, so a stop leaves the function untouched.
 - `OURO_PURE=1` in the environment turns every twin off. `tools/check.py`
   sets it, so the gates always run on the Python alone.
 

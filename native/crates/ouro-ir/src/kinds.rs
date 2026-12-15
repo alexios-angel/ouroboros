@@ -1,0 +1,243 @@
+//! What an operation is, as a number, and what its class settles of it.
+//!
+//! `passes/flat.py` gives every operation a *kind*: the p-code number of a
+//! computation (`sleigh/types.py`, `OPCODES`), one of the five numbers below
+//! for the classes this crate knows by name, or [`OTHER`] and upward for any
+//! other class, in the order `flat.py` wrote their facts.
+
+/// The kind of an operation.
+pub type Kind = u32;
+
+/// `pcode.const`: a number.
+pub const CONST: Kind = 200;
+/// `pcode.bool`: whether a flag is set, as one bit.
+pub const BOOL: Kind = 201;
+/// `pcode.load`: memory read through a pointer.
+pub const LOAD: Kind = 202;
+/// `cf.br`: go to one block, handing it its arguments.
+pub const BRANCH: Kind = 203;
+/// `cf.cond_br`: go to one of two blocks by a condition.
+pub const SPLIT: Kind = 204;
+/// The first of the kinds given to classes this crate knows nothing more of.
+pub const OTHER: Kind = 1000;
+
+/// A kind below this is the p-code number of a computation.
+const COMPUTATIONS: Kind = 200;
+
+/// The p-code numbers the rules ask for by name.
+pub mod opcode {
+    #![allow(missing_docs, reason = "each is the p-code operation of that name")]
+
+    pub const COPY: u32 = 1;
+    pub const INT_EQUAL: u32 = 11;
+    pub const INT_NOTEQUAL: u32 = 12;
+    pub const INT_SLESS: u32 = 13;
+    pub const INT_SLESSEQUAL: u32 = 14;
+    pub const INT_LESS: u32 = 15;
+    pub const INT_LESSEQUAL: u32 = 16;
+    pub const INT_ZEXT: u32 = 17;
+    pub const INT_SEXT: u32 = 18;
+    pub const INT_ADD: u32 = 19;
+    pub const INT_SUB: u32 = 20;
+    pub const INT_CARRY: u32 = 21;
+    pub const INT_SCARRY: u32 = 22;
+    pub const INT_SBORROW: u32 = 23;
+    pub const INT_XOR: u32 = 26;
+    pub const INT_AND: u32 = 27;
+    pub const INT_OR: u32 = 28;
+    pub const INT_LEFT: u32 = 29;
+    pub const INT_RIGHT: u32 = 30;
+    pub const INT_SRIGHT: u32 = 31;
+    pub const INT_MULT: u32 = 32;
+    pub const INT_DIV: u32 = 33;
+    pub const INT_REM: u32 = 35;
+    pub const BOOL_NEGATE: u32 = 37;
+    pub const BOOL_XOR: u32 = 38;
+    pub const BOOL_AND: u32 = 39;
+    pub const BOOL_OR: u32 = 40;
+    pub const FLOAT_EQUAL: u32 = 41;
+    pub const FLOAT_NOTEQUAL: u32 = 42;
+    pub const FLOAT_LESS: u32 = 43;
+    pub const FLOAT_LESSEQUAL: u32 = 44;
+    pub const FLOAT_NAN: u32 = 46;
+    pub const PIECE: u32 = 62;
+    pub const SUBPIECE: u32 = 63;
+}
+
+/// The names of the numbers in [`opcode`], for a test on the Python side to
+/// hold against `sleigh/types.py`.
+pub const OPCODE_NAMES: &[(&str, u32)] = &[
+    ("COPY", opcode::COPY),
+    ("INT_EQUAL", opcode::INT_EQUAL),
+    ("INT_NOTEQUAL", opcode::INT_NOTEQUAL),
+    ("INT_SLESS", opcode::INT_SLESS),
+    ("INT_SLESSEQUAL", opcode::INT_SLESSEQUAL),
+    ("INT_LESS", opcode::INT_LESS),
+    ("INT_LESSEQUAL", opcode::INT_LESSEQUAL),
+    ("INT_ZEXT", opcode::INT_ZEXT),
+    ("INT_SEXT", opcode::INT_SEXT),
+    ("INT_ADD", opcode::INT_ADD),
+    ("INT_SUB", opcode::INT_SUB),
+    ("INT_CARRY", opcode::INT_CARRY),
+    ("INT_SCARRY", opcode::INT_SCARRY),
+    ("INT_SBORROW", opcode::INT_SBORROW),
+    ("INT_XOR", opcode::INT_XOR),
+    ("INT_AND", opcode::INT_AND),
+    ("INT_OR", opcode::INT_OR),
+    ("INT_LEFT", opcode::INT_LEFT),
+    ("INT_RIGHT", opcode::INT_RIGHT),
+    ("INT_SRIGHT", opcode::INT_SRIGHT),
+    ("INT_MULT", opcode::INT_MULT),
+    ("INT_DIV", opcode::INT_DIV),
+    ("INT_REM", opcode::INT_REM),
+    ("BOOL_NEGATE", opcode::BOOL_NEGATE),
+    ("BOOL_XOR", opcode::BOOL_XOR),
+    ("BOOL_AND", opcode::BOOL_AND),
+    ("BOOL_OR", opcode::BOOL_OR),
+    ("FLOAT_EQUAL", opcode::FLOAT_EQUAL),
+    ("FLOAT_NOTEQUAL", opcode::FLOAT_NOTEQUAL),
+    ("FLOAT_LESS", opcode::FLOAT_LESS),
+    ("FLOAT_LESSEQUAL", opcode::FLOAT_LESSEQUAL),
+    ("FLOAT_NAN", opcode::FLOAT_NAN),
+    ("PIECE", opcode::PIECE),
+    ("SUBPIECE", opcode::SUBPIECE),
+];
+
+/// Whether a kind is a computation: it works one value out of its inputs and
+/// does nothing else (`Compute` in `dialects/pcode.py`).
+#[must_use]
+pub const fn is_computation(kind: Kind) -> bool {
+    kind < COMPUTATIONS
+}
+
+/// Whether the two inputs of a computation may change places: `COMMUTATIVE` of
+/// `passes/rules.py`.
+#[must_use]
+pub const fn is_commutative(kind: Kind) -> bool {
+    use opcode::{
+        BOOL_AND, BOOL_OR, BOOL_XOR, INT_ADD, INT_AND, INT_CARRY, INT_EQUAL, INT_MULT,
+        INT_NOTEQUAL, INT_OR, INT_SCARRY, INT_XOR,
+    };
+    matches!(
+        kind,
+        INT_ADD
+            | INT_MULT
+            | INT_AND
+            | INT_OR
+            | INT_XOR
+            | INT_EQUAL
+            | INT_NOTEQUAL
+            | BOOL_AND
+            | BOOL_OR
+            | BOOL_XOR
+            | INT_CARRY
+            | INT_SCARRY
+    )
+}
+
+/// Whether a computation's result can only be zero or one: `TRUTH` of
+/// `passes/rules.py`.
+#[must_use]
+pub const fn is_truth(kind: Kind) -> bool {
+    use opcode::{
+        BOOL_AND, BOOL_NEGATE, BOOL_OR, BOOL_XOR, FLOAT_EQUAL, FLOAT_LESS, FLOAT_LESSEQUAL,
+        FLOAT_NAN, FLOAT_NOTEQUAL, INT_CARRY, INT_EQUAL, INT_LESS, INT_LESSEQUAL, INT_NOTEQUAL,
+        INT_SBORROW, INT_SCARRY, INT_SLESS, INT_SLESSEQUAL,
+    };
+    matches!(
+        kind,
+        INT_EQUAL
+            | INT_NOTEQUAL
+            | INT_LESS
+            | INT_LESSEQUAL
+            | INT_SLESS
+            | INT_SLESSEQUAL
+            | INT_CARRY
+            | INT_SCARRY
+            | INT_SBORROW
+            | BOOL_NEGATE
+            | BOOL_AND
+            | BOOL_OR
+            | BOOL_XOR
+            | FLOAT_EQUAL
+            | FLOAT_NOTEQUAL
+            | FLOAT_LESS
+            | FLOAT_LESSEQUAL
+            | FLOAT_NAN
+    )
+}
+
+/// What the class of an operation settles of it: `_Facts` of
+/// `passes/simplify_regions.py`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Facts {
+    /// How many successors it hands values to: one or two for the two
+    /// branches, none for anything else.
+    pub hands: u8,
+    /// Whether it ends a block.
+    pub ends: bool,
+    /// Whether it is dead once nothing reads its results.
+    pub dead_unread: bool,
+}
+
+impl Facts {
+    /// A computation, a constant or a flag: it only makes its result.
+    pub const COMPUTES: Self = Self {
+        hands: 0,
+        ends: false,
+        dead_unread: true,
+    };
+
+    /// The facts of a kind this crate knows by name. `flat.py` checks them
+    /// against the class's own traits before it writes the kind.
+    #[must_use]
+    pub const fn named(kind: Kind) -> Option<Self> {
+        Some(match kind {
+            LOAD => Self {
+                hands: 0,
+                ends: false,
+                dead_unread: false,
+            },
+            BRANCH => Self {
+                hands: 1,
+                ends: true,
+                dead_unread: false,
+            },
+            SPLIT => Self {
+                hands: 2,
+                ends: true,
+                dead_unread: false,
+            },
+            CONST | BOOL => Self::COMPUTES,
+            _ if is_computation(kind) => Self::COMPUTES,
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_are_of_their_own_numbers() {
+        let mut seen = std::collections::HashSet::new();
+        for (name, number) in OPCODE_NAMES {
+            assert!(is_computation(*number), "{name}");
+            assert!(seen.insert(number), "{name} shares its number");
+        }
+    }
+
+    #[test]
+    fn only_the_two_branches_hand_values_on() {
+        assert_eq!(Facts::named(BRANCH).map(|facts| facts.hands), Some(1));
+        assert_eq!(Facts::named(SPLIT).map(|facts| facts.hands), Some(2));
+        assert_eq!(Facts::named(opcode::INT_ADD), Some(Facts::COMPUTES));
+        assert_eq!(
+            Facts::named(LOAD).map(|facts| facts.dead_unread),
+            Some(false)
+        );
+        assert_eq!(Facts::named(OTHER), None);
+        assert_eq!(Facts::named(205), None);
+    }
+}
