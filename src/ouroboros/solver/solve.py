@@ -110,20 +110,33 @@ def check(conditions: Sequence[Expr], budget: int = BUDGET, solver: str | None =
     live = [condition for condition in dict.fromkeys(conditions) if condition is not E.TRUE]
     if any(condition is E.FALSE for condition in live):
         return Answer(UNSAT, by="fold")
-    names = widths(live)
     if not live:
         return Answer(SAT, {}, "fold")
-    for guess in _guesses(names):
-        if all(E.evaluate(live, guess)):
-            return Answer(SAT, guess, "guess")
-    if any(known_bits(condition)[0] & 1 for condition in live):
-        return Answer(UNSAT, by="bits")
+    # The compiled layers, where they are built and take the question, give what these lines give.
+    asked = native.question(live)
+    cheap = None if asked is None else asked.cheap()
+    if asked is None or cheap is None:
+        names = widths(live)
+        for guess in _guesses(names):
+            if all(E.evaluate(live, guess)):
+                return Answer(SAT, guess, "guess")
+        if any(known_bits(condition)[0] & 1 for condition in live):
+            return Answer(UNSAT, by="bits")
+    else:
+        names = asked.names
+        if cheap == native.BITS:
+            return Answer(UNSAT, by="bits")
+        if cheap != native.NOTHING:
+            return Answer(SAT, _guesses(names)[cheap - 1], "guess")
     chosen = registry.get("solvers", solver or preferred())
     answer: Answer = chosen.search(live, budget)
     if answer.status == SAT:
         # Whoever searched, the values are checked here before anyone trusts them.
         model = {name: answer.model.get(name, 0) & E.mask(names[name]) for name in sorted(names)}
-        assert all(E.evaluate(live, model)), f"{chosen.name} gave values that do not fit"
+        fits = None if asked is None else asked.fits(model)
+        if fits is None:
+            fits = all(E.evaluate(live, model))
+        assert fits, f"{chosen.name} gave values that do not fit"
         return Answer(SAT, model, chosen.name)
     return answer
 

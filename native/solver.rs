@@ -1,13 +1,15 @@
 //! Bit-blasting and clause search for `ouroboros.solver`, in Rust.
 //!
 //! This file repeats `src/ouroboros/solver/blast.py` and
-//! `src/ouroboros/solver/sat.py`. The Python is the reference and the only place
-//! where the method is decided; this is the same method, faster. A question gets
-//! the same clauses in the same order, the same variable numbers, the same
-//! answer, the same values and the same count of steps from both, and
-//! `tests/unit/test_native_solver.py` holds the two to that. When either Python
-//! file changes, change this one to match and build it again
-//! (`tools/build_native.py`); until then the stale library is not loaded.
+//! `src/ouroboros/solver/sat.py`, and with them the cheap layers of `check` in
+//! `solve.py` (its guesses and `known_bits`) and `evaluate` of `expr.py`. The
+//! Python is the reference and the only place where the method is decided; this
+//! is the same method, faster. A question gets the same clauses in the same
+//! order, the same variable numbers, the same answer, the same values and the
+//! same count of steps from both, and `tests/unit/test_native_solver.py` holds
+//! the two to that. When one of those Python files changes, change this one to
+//! match and build it again (`tools/build_native.py`); until then the stale
+//! library is not loaded.
 //!
 //! Where the two are laid out differently, and why the result is the same:
 //!
@@ -21,11 +23,16 @@
 //!   activity is above zero from a heap that holds each once, and the rest, which
 //!   are equals, by going up the numbers.
 //! - Memory is kept from one question to the next and cleared, not given back.
+//! - An expression node is handed over once and kept (`Store`), and a question
+//!   names its conditions by their places there. The Python walks its
+//!   expressions anew for every question; the walk here is the same walk.
+//! - The cheap layers work on words of 128 bits. A question with a wider value
+//!   is refused, and the Python answers it.
 
-use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::Mutex;
 
 type Lit = i32;
 type Bits = Vec<Lit>;
@@ -37,6 +44,10 @@ const SAT: i32 = 1;
 const UNKNOWN: i32 = 2;
 /// The question is one the Python must answer itself (it raises there, or is malformed).
 const REFUSED: i32 = -1;
+/// Something went wrong in here and what was kept is gone; the Python must hand its nodes over again.
+const LOST: i32 = -2;
+/// What the cheap layers give when single bits rule a question out. 1 to 4 are the guesses.
+const BITS: i32 = 5;
 
 // Operations, numbered as `ouroboros/solver/native.py` numbers them.
 const CONST: u8 = 0;
@@ -797,7 +808,7 @@ impl Blaster {
     }
 }
 
-/// One expression node as the Python hands it over.
+/// One expression node, as `build` reads it.
 struct Node<'a> {
     op: u8,
     width: usize,
@@ -922,80 +933,516 @@ fn build(
     Ok(out)
 }
 
-struct Question<'a> {
-    ops: &'a [u8],
-    widths: &'a [u32],
-    args: &'a [i32],
-    values: &'a [i64],
-    consts: &'a [u8],
-    roots: &'a [u32],
-    budget: u64,
+/// Every expression node the Python has handed over, kept from one question to
+/// the next. A node is known by its place here, and its operands lie before it.
+#[derive(Default)]
+struct Store {
+    ops: Vec<u8>,
+    widths: Vec<u32>,
+    // Three places a node; -1 where it has no operand.
+    args: Vec<[i32; 3]>,
+    // A constant's place in `consts`, a slice's low bit.
+    values: Vec<i64>,
+    consts: Vec<u8>,
 }
 
-/// What one question is worked out in, kept for the next.
+/// How many operands an operation takes, when it is one this file knows.
+fn takes(op: u8) -> Option<usize> {
+    match op {
+        CONST | VAR => Some(0),
+        NOT | EXTRACT | ZEXT | SEXT => Some(1),
+        ITE => Some(3),
+        _ if op <= SEXT => Some(2),
+        _ => None,
+    }
+}
+
+impl Store {
+    fn len(&self) -> usize {
+        self.ops.len()
+    }
+
+    /// Take in nodes that are to lie from `base` on. One malformed node, and none is taken.
+    fn extend(
+        &mut self,
+        base: usize,
+        ops: &[u8],
+        widths: &[u32],
+        args: &[i32],
+        values: &[i64],
+        consts: &[u8],
+    ) -> Result<(), Refused> {
+        if base != self.len() {
+            return Err(Refused);
+        }
+        for (at, &op) in ops.iter().enumerate() {
+            let used = takes(op).ok_or(Refused)?;
+            for place in 0..3 {
+                let arg = args[3 * at + place];
+                let fine = if place < used { arg >= 0 && (arg as usize) < base + at } else { arg == -1 };
+                if !fine {
+                    return Err(Refused);
+                }
+            }
+            let width = widths[at] as usize;
+            let value = values[at];
+            let fine = match op {
+                CONST => value >= 0 && (value as usize).saturating_add((width + 7) / 8) <= consts.len(),
+                EXTRACT => value >= 0,
+                _ => true,
+            };
+            if width == 0 || !fine {
+                return Err(Refused);
+            }
+        }
+        let moved = self.consts.len() as i64;
+        for (at, &op) in ops.iter().enumerate() {
+            self.ops.push(op);
+            self.widths.push(widths[at]);
+            self.args.push([args[3 * at], args[3 * at + 1], args[3 * at + 2]]);
+            self.values.push(if op == CONST { values[at] + moved } else { values[at] });
+        }
+        self.consts.extend_from_slice(consts);
+        Ok(())
+    }
+
+    fn width(&self, at: usize) -> usize {
+        self.widths[at] as usize
+    }
+
+    /// A constant of 128 bits at most, as a number.
+    fn constant(&self, at: usize) -> u128 {
+        let start = self.values[at] as usize;
+        let mut bytes = [0u8; 16];
+        let size = (self.width(at) + 7) / 8;
+        bytes[..size].copy_from_slice(&self.consts[start..start + size]);
+        u128::from_le_bytes(bytes)
+    }
+}
+
+/// The widest value the cheap layers work on. A question with a wider one goes to the Python.
+const WORD: usize = 128;
+
+fn mask(width: usize) -> u128 {
+    if width >= WORD {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    }
+}
+
+/// A value of `width` bits read as a signed number.
+fn signed(value: u128, width: usize) -> i128 {
+    let spare = (WORD - width) as u32;
+    ((value << spare) as i128) >> spare
+}
+
+/// What `FOLD` in `expr.py` computes for a two-operand operation on values of `width` bits.
+fn fold(op: u8, a: u128, b: u128, width: usize) -> u128 {
+    match op {
+        ADD => a.wrapping_add(b),
+        SUB => a.wrapping_sub(b),
+        MUL => a.wrapping_mul(b),
+        AND => a & b,
+        OR => a | b,
+        XOR => a ^ b,
+        SHL => {
+            if b < width as u128 {
+                a << b as u32
+            } else {
+                0
+            }
+        }
+        LSHR => {
+            if b < width as u128 {
+                a >> b as u32
+            } else {
+                0
+            }
+        }
+        ASHR => {
+            let by = std::cmp::min(b, width as u128) as u32;
+            let from = signed(a, width);
+            let moved = if by >= WORD as u32 { from >> (WORD as u32 - 1) } else { from >> by };
+            moved as u128 & mask(width)
+        }
+        UDIV => {
+            if b == 0 {
+                mask(width)
+            } else {
+                a / b
+            }
+        }
+        UREM => {
+            if b == 0 {
+                a
+            } else {
+                a % b
+            }
+        }
+        EQ => (a == b) as u128,
+        ULT => (a < b) as u128,
+        _ => (signed(a, width) < signed(b, width)) as u128,
+    }
+}
+
+/// What an unknown is worth while the conditions are weighed.
+enum Given<'a> {
+    /// The four guesses of `solve.py`, in its order.
+    Zero,
+    Full,
+    One,
+    Place,
+    /// The values handed over, one for each named unknown.
+    Told(&'a [u128]),
+}
+
+/// The conditions now asked about, and what is kept between questions to work them out.
 #[derive(Default)]
 struct Work {
     blaster: Blaster,
-    done: Vec<Bits>,
+    // The question laid out: its conditions, its named unknowns, every node under
+    // the conditions in the order `Blaster.bits` builds them, and where in that
+    // order each condition is complete.
+    laid: bool,
+    roots: Vec<u32>,
+    named: Vec<u32>,
+    order: Vec<u32>,
+    ends: Vec<u32>,
+    wide: bool,
+    // By node: the walk that last met it, the question that last named it and its
+    // place among that question's unknowns, and what it was built into or is worth.
+    met: Vec<u32>,
+    walk: u32,
+    asked: Vec<u32>,
+    place: Vec<u32>,
+    question: u32,
+    bits: Vec<Bits>,
+    worth: Vec<u128>,
+    known: Vec<(u128, u128)>,
+    stack: Vec<(u32, bool)>,
 }
 
-thread_local! {
-    static WORK: RefCell<Work> = RefCell::new(Work::default());
+#[derive(Default)]
+struct State {
+    store: Store,
+    work: Work,
 }
 
-fn search(question: &Question, model: &mut [u8], steps: &mut u64) -> Result<i32, Refused> {
-    WORK.with(|work| {
-        let mut work = work.borrow_mut();
-        let Work { blaster, done } = &mut *work;
-        blaster.reset();
-        done.clear();
-        for pair in question.roots.chunks_exact(2) {
-            let (upto, root) = (pair[0] as usize, pair[1] as usize);
-            if upto > question.ops.len() {
-                return Err(Refused);
+impl State {
+    /// Lay out the question: `roots` are the conditions and `named` the unknowns under them.
+    fn lay_out(&mut self, roots: &[u32], named: &[u32]) -> Result<(), Refused> {
+        let (store, work) = (&self.store, &mut self.work);
+        if work.laid && work.roots == roots && work.named == named {
+            return Ok(());
+        }
+        work.laid = false;
+        let count = store.len();
+        if roots.iter().any(|&root| root as usize >= count) {
+            return Err(Refused);
+        }
+        if named.iter().any(|&at| at as usize >= count || store.ops[at as usize] != VAR) {
+            return Err(Refused);
+        }
+        if work.met.len() < count {
+            work.met.resize(count, 0);
+            work.asked.resize(count, 0);
+            work.place.resize(count, 0);
+            work.bits.resize(count, Bits::new());
+            work.worth.resize(count, 0);
+            work.known.resize(count, (0, 0));
+        }
+        if work.walk == u32::MAX || work.question == u32::MAX {
+            work.met.fill(0);
+            work.asked.fill(0);
+            work.walk = 0;
+            work.question = 0;
+        }
+        work.walk += 1;
+        work.question += 1;
+        for (place, &at) in named.iter().enumerate() {
+            work.asked[at as usize] = work.question;
+            work.place[at as usize] = place as u32;
+        }
+        work.order.clear();
+        work.ends.clear();
+        work.wide = false;
+        work.stack.clear();
+        for &root in roots {
+            // The order of `post_order` in `expr.py`: a node after its operands, the last operand first.
+            work.stack.push((root, false));
+            while let Some((at, entered)) = work.stack.pop() {
+                let node = at as usize;
+                if !entered {
+                    if work.met[node] != work.walk {
+                        work.met[node] = work.walk;
+                        work.stack.push((at, true));
+                        for &arg in &store.args[node] {
+                            if arg >= 0 {
+                                work.stack.push((arg as u32, false));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                // An unknown the Python did not name has a twin of the same name: its question.
+                if store.ops[node] == VAR && work.asked[node] != work.question {
+                    return Err(Refused);
+                }
+                work.wide |= store.width(node) > WORD;
+                work.order.push(at);
             }
-            while done.len() < upto {
-                let at = done.len();
-                let node = Node {
-                    op: question.ops[at],
-                    width: question.widths[at] as usize,
-                    args: &question.args[3 * at..3 * at + 3],
-                    value: question.values[at],
+            work.ends.push(work.order.len() as u32);
+        }
+        work.roots.clear();
+        work.roots.extend_from_slice(roots);
+        work.named.clear();
+        work.named.extend_from_slice(named);
+        work.laid = true;
+        Ok(())
+    }
+
+    /// Whether every condition is one when the unknowns are worth what `given` says.
+    /// This is `evaluate` of `expr.py` over the nodes of the question.
+    fn weigh(&mut self, given: &Given) -> bool {
+        let (store, work) = (&self.store, &mut self.work);
+        let mut from = 0usize;
+        for (index, &end) in work.ends.iter().enumerate() {
+            for &at in &work.order[from..end as usize] {
+                let node = at as usize;
+                let width = store.width(node);
+                let args = &store.args[node];
+                let got = |which: usize| work.worth[args[which] as usize];
+                let first = |which: usize| store.width(args[which] as usize);
+                let value = match store.ops[node] {
+                    CONST => store.constant(node),
+                    VAR => match given {
+                        Given::Zero => 0,
+                        Given::Full => u128::MAX,
+                        Given::One => 1,
+                        Given::Place => work.place[node] as u128 + 2,
+                        Given::Told(values) => values[work.place[node] as usize],
+                    },
+                    NOT => !got(0),
+                    ITE => {
+                        if got(0) != 0 {
+                            got(1)
+                        } else {
+                            got(2)
+                        }
+                    }
+                    EXTRACT => {
+                        let low = store.values[node] as u64;
+                        if low >= WORD as u64 {
+                            0
+                        } else {
+                            got(0) >> low
+                        }
+                    }
+                    CONCAT => {
+                        let low = first(1);
+                        if low >= WORD {
+                            got(1)
+                        } else {
+                            got(0) << low | got(1)
+                        }
+                    }
+                    ZEXT => got(0),
+                    SEXT => signed(got(0), first(0)) as u128,
+                    op => fold(op, got(0), got(1), first(0)),
                 };
-                let bits = build(blaster, &node, done, question.consts)?;
-                done.push(bits);
+                work.worth[node] = value & mask(width);
             }
-            let first = *done.get(root).and_then(|bits| bits.first()).ok_or(Refused)?;
+            from = end as usize;
+            if work.worth[work.roots[index] as usize] != 1 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether the lowest bit of some condition is surely zero: `known_bits` of `solve.py`.
+    fn ruled_out(&mut self) -> bool {
+        let (store, work) = (&self.store, &mut self.work);
+        let mut from = 0usize;
+        for (index, &end) in work.ends.iter().enumerate() {
+            for &at in &work.order[from..end as usize] {
+                let node = at as usize;
+                let width = store.width(node);
+                let full = mask(width);
+                let args = &store.args[node];
+                let got = |which: usize| work.known[args[which] as usize];
+                let first = |which: usize| store.width(args[which] as usize);
+                let op = store.ops[node];
+                let (zeros, ones) = match op {
+                    CONST => {
+                        let value = store.constant(node);
+                        (!value, value)
+                    }
+                    AND => (got(0).0 | got(1).0, got(0).1 & got(1).1),
+                    OR => (got(0).0 & got(1).0, got(0).1 | got(1).1),
+                    XOR => {
+                        let (a, b) = (got(0), got(1));
+                        ((a.0 & b.0) | (a.1 & b.1), (a.0 & b.1) | (a.1 & b.0))
+                    }
+                    NOT => (got(0).1, got(0).0),
+                    SHL | LSHR if store.ops[args[1] as usize] == CONST => {
+                        let by = store.constant(args[1] as usize);
+                        let a = got(0);
+                        if by >= WORD as u128 {
+                            (full, 0)
+                        } else if op == SHL {
+                            (a.0 << by as u32 | mask(by as usize), a.1 << by as u32)
+                        } else {
+                            (a.0 >> by as u32 | (full & !(full >> by as u32)), a.1 >> by as u32)
+                        }
+                    }
+                    ADD | SUB | MUL => {
+                        // The low bits that are zero in both stay zero.
+                        let low = std::cmp::min((got(0).0 & got(1).0).trailing_ones() as usize, width);
+                        (mask(low), 0)
+                    }
+                    ITE => (got(1).0 & got(2).0, got(1).1 & got(2).1),
+                    EXTRACT => {
+                        let low = store.values[node] as u64;
+                        if low >= WORD as u64 {
+                            (0, 0)
+                        } else {
+                            (got(0).0 >> low, got(0).1 >> low)
+                        }
+                    }
+                    CONCAT => {
+                        let low = first(1);
+                        if low >= WORD {
+                            got(1)
+                        } else {
+                            (got(0).0 << low | got(1).0, got(0).1 << low | got(1).1)
+                        }
+                    }
+                    ZEXT => (got(0).0 | (full & !mask(first(0))), got(0).1),
+                    EQ => {
+                        let (a, b) = (got(0), got(1));
+                        (((a.0 & b.1) | (a.1 & b.0) != 0) as u128, 0)
+                    }
+                    _ => (0, 0),
+                };
+                work.known[node] = (zeros & full, ones & full);
+            }
+            from = end as usize;
+            if work.known[work.roots[index] as usize].0 & 1 == 1 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The cheap layers of `check` in `solve.py`, in its order: the guess that makes
+    /// every condition hold (1 to 4), else `BITS` when single bits rule the question
+    /// out, else 0.
+    fn cheap(&mut self) -> Result<i32, Refused> {
+        if self.work.wide {
+            return Err(Refused);
+        }
+        for (number, given) in [Given::Zero, Given::Full, Given::One, Given::Place].iter().enumerate() {
+            if self.weigh(given) {
+                return Ok(number as i32 + 1);
+            }
+        }
+        Ok(if self.ruled_out() { BITS } else { 0 })
+    }
+
+    /// Whether every condition holds when the named unknowns have the values in
+    /// `told`: little-endian, each as many whole bytes as its width needs.
+    fn fits(&mut self, told: &[u8]) -> Result<i32, Refused> {
+        if self.work.wide {
+            return Err(Refused);
+        }
+        let mut values = Vec::with_capacity(self.work.named.len());
+        let mut at = 0usize;
+        for &named in &self.work.named {
+            let size = (self.store.width(named as usize) + 7) / 8;
+            let bytes = told.get(at..at + size).ok_or(Refused)?;
+            let mut whole = [0u8; 16];
+            whole[..size].copy_from_slice(bytes);
+            values.push(u128::from_le_bytes(whole));
+            at += size;
+        }
+        if at != told.len() {
+            return Err(Refused);
+        }
+        Ok(self.weigh(&Given::Told(&values)) as i32)
+    }
+
+    /// Blast the conditions and search. With an answer of yes, `model` gets the
+    /// named unknowns' values, laid out as `fits` reads them.
+    fn search(&mut self, budget: u64, model: &mut [u8], steps: &mut u64) -> Result<i32, Refused> {
+        let (store, work) = (&self.store, &mut self.work);
+        let blaster = &mut work.blaster;
+        blaster.reset();
+        let mut from = 0usize;
+        for (index, &end) in work.ends.iter().enumerate() {
+            for &at in &work.order[from..end as usize] {
+                let node = at as usize;
+                let read = Node {
+                    op: store.ops[node],
+                    width: store.width(node),
+                    args: &store.args[node],
+                    value: store.values[node],
+                };
+                let built = build(blaster, &read, &work.bits, &store.consts)?;
+                work.bits[node] = built;
+            }
+            from = end as usize;
+            let first = *work.bits[work.roots[index] as usize].first().ok_or(Refused)?;
             blaster.sat.add(&[first]);
         }
-        let found = blaster.sat.solve(question.budget);
+        let found = blaster.sat.solve(budget);
         *steps = blaster.sat.steps;
         match found {
             Found::Nothing => Ok(UNSAT),
             Found::Spent => Ok(UNKNOWN),
             Found::Model => {
-                // The value of each unknown, in the order the unknowns were handed over.
                 let truth = &blaster.sat.value;
                 let mut at = 0usize;
-                for (index, &op) in question.ops.iter().enumerate() {
-                    if op != VAR || index >= done.len() {
-                        continue;
-                    }
-                    let bits = &done[index];
-                    let size = (bits.len() + 7) / 8;
+                for &named in &work.named {
+                    let node = named as usize;
+                    let size = (store.width(node) + 7) / 8;
                     let bytes = model.get_mut(at..at + size).ok_or(Refused)?;
                     bytes.fill(0);
-                    for (place, &bit) in bits.iter().enumerate() {
-                        if truth[bit as usize] > 0 {
-                            bytes[place / 8] |= 1 << (place % 8);
+                    // An unknown under no condition was not built, and is zero as in the Python.
+                    if work.met[node] == work.walk {
+                        for (place, &bit) in work.bits[node].iter().enumerate() {
+                            if truth[bit as usize] > 0 {
+                                bytes[place / 8] |= 1 << (place % 8);
+                            }
                         }
                     }
                     at += size;
                 }
+                if at != model.len() {
+                    return Err(Refused);
+                }
                 Ok(SAT)
             }
         }
-    })
+    }
+}
+
+static STATE: Mutex<Option<Box<State>>> = Mutex::new(None);
+
+/// Run `work` on what is kept. A refusal sends the question to the Python; a
+/// panic must not cross into Python, so it empties what is kept and says so.
+fn enter(work: impl FnOnce(&mut State) -> Result<i32, Refused>) -> i32 {
+    let mut kept = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = kept.get_or_insert_with(Default::default);
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(state))) {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(Refused)) => REFUSED,
+        Err(_) => {
+            *kept = None;
+            LOST
+        }
+    }
 }
 
 /// The `length` items at `start`, or none: an empty Python buffer may have no address.
@@ -1007,16 +1454,14 @@ unsafe fn view<'a, T>(start: *const T, length: usize) -> &'a [T] {
     }
 }
 
-/// Blast and search one question. Gives 0 for no, 1 for yes (with the unknowns'
-/// values in `model`), 2 when the budget ran out, and -1 when the Python must
-/// answer it itself.
+/// Take in `count` nodes that are to lie from `base` on. Gives 0 when they are kept.
 ///
 /// # Safety
 /// Every pointer must be valid for the length given with it: `count` entries for
-/// `ops`, `widths` and `values`, three times that for `args`, and two times
-/// `roots_count` for `roots`.
+/// `ops`, `widths` and `values`, and three times that for `args`.
 #[no_mangle]
-pub unsafe extern "C" fn ouro_solver_search(
+pub unsafe extern "C" fn ouro_solver_extend(
+    base: usize,
     count: usize,
     ops: *const u8,
     widths: *const u32,
@@ -1024,41 +1469,96 @@ pub unsafe extern "C" fn ouro_solver_search(
     values: *const i64,
     consts: *const u8,
     consts_len: usize,
+) -> i32 {
+    let (ops, widths, args) = (view(ops, count), view(widths, count), view(args, 3 * count));
+    let (values, consts) = (view(values, count), view(consts, consts_len));
+    enter(|state| state.store.extend(base, ops, widths, args, values, consts).map(|()| 0))
+}
+
+/// Drop every node that is kept.
+#[no_mangle]
+pub extern "C" fn ouro_solver_empty() -> i32 {
+    let mut kept = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *kept = None;
+    0
+}
+
+/// The cheap layers for the conditions at `roots`, whose unknowns are at `named`:
+/// 1 to 4 for the guess that fits, 5 when single bits rule the question out, 0
+/// when neither, and -1 when the Python must work it out.
+///
+/// # Safety
+/// `roots` must be valid for `roots_count` entries and `named` for `named_count`.
+#[no_mangle]
+pub unsafe extern "C" fn ouro_solver_cheap(
     roots: *const u32,
     roots_count: usize,
+    named: *const u32,
+    named_count: usize,
+) -> i32 {
+    let (roots, named) = (view(roots, roots_count), view(named, named_count));
+    enter(|state| {
+        state.lay_out(roots, named)?;
+        state.cheap()
+    })
+}
+
+/// Whether the conditions hold with the values at `told`: 1 or 0, or -1 when the
+/// Python must work it out.
+///
+/// # Safety
+/// As `ouro_solver_cheap`, and `told` must be valid for `told_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ouro_solver_fits(
+    roots: *const u32,
+    roots_count: usize,
+    named: *const u32,
+    named_count: usize,
+    told: *const u8,
+    told_len: usize,
+) -> i32 {
+    let (roots, named, told) = (view(roots, roots_count), view(named, named_count), view(told, told_len));
+    enter(|state| {
+        state.lay_out(roots, named)?;
+        state.fits(told)
+    })
+}
+
+/// Blast and search the conditions. Gives 0 for no, 1 for yes (with the named
+/// unknowns' values in `model`), 2 when the budget ran out, and -1 when the
+/// Python must answer.
+///
+/// # Safety
+/// As `ouro_solver_cheap`; `model` must be valid for `model_len` bytes and
+/// `steps` for one number.
+#[no_mangle]
+pub unsafe extern "C" fn ouro_solver_search(
+    roots: *const u32,
+    roots_count: usize,
+    named: *const u32,
+    named_count: usize,
     budget: u64,
     model: *mut u8,
     model_len: usize,
     steps: *mut u64,
 ) -> i32 {
-    let question = Question {
-        ops: view(ops, count),
-        widths: view(widths, count),
-        args: view(args, 3 * count),
-        values: view(values, count),
-        consts: view(consts, consts_len),
-        roots: view(roots, 2 * roots_count),
-        budget,
-    };
+    let (roots, named) = (view(roots, roots_count), view(named, named_count));
     let model: &mut [u8] = if model_len == 0 || model.is_null() {
         &mut []
     } else {
         std::slice::from_raw_parts_mut(model, model_len)
     };
     let mut taken = 0u64;
-    // A panic must not cross into Python: it becomes a refusal, and Python answers.
-    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        search(&question, model, &mut taken)
-    }));
+    let answer = enter(|state| {
+        state.lay_out(roots, named)?;
+        state.search(budget, model, &mut taken)
+    });
     *steps = taken;
-    match answered {
-        Ok(Ok(status)) => status,
-        _ => REFUSED,
-    }
+    answer
 }
 
 /// The layout this library was built for; the Python checks it before use.
 #[no_mangle]
 pub extern "C" fn ouro_solver_version() -> u32 {
-    1
+    2
 }
