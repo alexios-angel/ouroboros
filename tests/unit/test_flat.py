@@ -19,7 +19,7 @@ from xdsl.dialects.builtin import (
 )
 from xdsl.ir import Block, Operation, Region
 
-from ouroboros.dialects.pcode import BoolOp, ConstOp, _number, compute, int_type
+from ouroboros.dialects.pcode import BoolOp, ConstOp, _number, compute, int_type, size_of
 from ouroboros.passes import flat, simplify_regions
 from ouroboros.passes.context import body_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -28,6 +28,9 @@ ADD = OPCODE_NUMBERS["INT_ADD"]
 # A number 128 bits wide whose low half has its top bit set, and its halves as written.
 WIDE = (3 << 64) | (1 << 63) | 5
 WIDE_HALVES = (-(1 << 63) + 5, 3)
+# One 256 bits wide whose third word has its top bit set too, and its four words.
+WIDER = (9 << 192) | (1 << 191) | WIDE
+WIDER_WORDS = (*WIDE_HALVES, -(1 << 63), 9)
 
 
 def chain(first: Any) -> list[tuple[int, ...]]:
@@ -89,7 +92,7 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     _, region = small()
     written = flat.write(region)
     assert written.numbers == [
-        *(1,),  # the version
+        *(2,),  # the version
         *(1, 32),  # one type, 32 bits wide
         *(1, 1, 0),  # one other class: `func.return` ends a block and is not dead unread
         *(3,),  # three blocks
@@ -114,10 +117,38 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     ]
     assert [len(written.blocks), len(written.ops), len(written.values)] == [3, 6, 6]
     assert written.types == [int_type(4)]
-    # A number is written as two signed halves, the low one first.
+    # A number is written as signed 64-bit words, the lowest first: two of them,
     wide = flat.write(a_block(ConstOp.of(WIDE, 16), func.ReturnOp())).numbers
     # After it come the return (four numbers), nobody reading it, and nothing leading here.
-    assert wide[:3] == [1, 1, 128] and wide[-8:-6] == [*WIDE_HALVES]
+    assert wide[:3] == [2, 1, 128] and wide[-8:-6] == [*WIDE_HALVES]
+    assert len(wide) == len(flat.write(a_block(ConstOp.of(5, 1), func.ReturnOp())).numbers)
+    # and one more for each 64 bits its width goes beyond 128.
+    wider = flat.write(a_block(ConstOp.of(WIDER, 32), func.ReturnOp())).numbers
+    assert wider[:3] == [2, 1, 256] and wider[-10:-6] == [*WIDER_WORDS]
+    assert len(wider) == len(wide) + 2
+    assert [flat.words_of(width) for width in (8, 128, 136, 192, 200, 512)] == [2, 2, 3, 3, 4, 8]
+
+
+def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
+    region = a_block(func.ReturnOp())
+    written = flat.write(region)
+    answer = [
+        *(1, 0),
+        *(1, 256),  # one new type, 256 bits wide
+        *(1, flat.CONST, 0, *WIDER_WORDS),  # operation 1, a constant of it, in four words
+        *(1, 0, 1),  # value 0 is its result
+        *(1, 0, 0, 2, 1, 0),  # the block: no arguments, the constant and then the return
+        *(0, 0),
+        *(0, 0),
+        *(0,),  # nobody reads the constant
+        *(0,),
+    ]
+    assert flat.put(region, written, answer) is False
+    made = region.blocks[0].first_op
+    assert isinstance(made, ConstOp) and made.result.type == int_type(32)
+    assert made.number == WIDER
+    # Written again, it is the words the answer had.
+    assert flat.write(region).numbers[-10:-6] == [*WIDER_WORDS]
 
 
 def test_an_unchanged_answer_moves_no_link_of_a_small_function() -> None:
@@ -212,7 +243,10 @@ def refusal(region: Region) -> str:
 def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
     inner = func.FuncOp("g", ((), ()), a_block(func.ReturnOp()))
     assert "a region of its own" in refusal(a_block(inner, func.ReturnOp()))
-    assert "256 bits wide" in refusal(a_block(ConstOp.of(1, 32), func.ReturnOp()))
+    # The widest register there is has 512 bits, and a constant of that many is written.
+    widest = flat.write(a_block(ConstOp.of(1, 64), func.ReturnOp())).numbers
+    assert widest[:3] == [2, 1, 512] and widest[-14:-6] == [1, 0, 0, 0, 0, 0, 0, 0]
+    assert "520 bits wide" in refusal(a_block(ConstOp.of(1, 65), func.ReturnOp()))
 
     named = ConstOp.of(5, 4)
     named.result.name_hint = "five"
@@ -346,7 +380,8 @@ def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
             (result,) = op.results
             new_ops += [flat._NAMED[type(op)], type_of(result.type)]
             if isinstance(op, ConstOp):
-                new_ops += [flat._signed(op.number & flat._HALF), flat._signed(op.number >> 64)]
+                words = range(flat.words_of(8 * size_of(result)))
+                new_ops += [flat._signed(op.number >> 64 * at & flat._WORD) for at in words]
             value_id[result] = len(value_id)
             new_values += [0, op_id[op]]
 

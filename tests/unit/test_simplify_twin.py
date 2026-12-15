@@ -15,7 +15,7 @@ import pytest
 from tests.support import shape_of, small, through_the_pipeline, unchanged
 from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ModuleOp, i1
-from xdsl.ir import Block, Region
+from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core import native
 from ouroboros.dialects.pcode import (
@@ -27,6 +27,7 @@ from ouroboros.dialects.pcode import (
     StoreOp,
     compute,
     int_type,
+    size_of,
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes import flat, rules
@@ -40,10 +41,18 @@ pytestmark = pytest.mark.skipif(
 )
 
 GROUPS = (simplify_module.GROUP,)
-ADD, SUB, COPY, PART, WIDEN = (
-    OPCODE_NUMBERS[name] for name in ("INT_ADD", "INT_SUB", "COPY", "SUBPIECE", "INT_ZEXT")
+ADD, SUB, COPY, PART, WIDEN, EQUAL = (
+    OPCODE_NUMBERS[name]
+    for name in ("INT_ADD", "INT_SUB", "COPY", "SUBPIECE", "INT_ZEXT", "INT_EQUAL")
 )
 I4 = int_type(4)
+# Numbers wider than 128 bits whose 64-bit words all differ. Added, the first two carry
+# from one word into the next; the last two go round at 512 bits.
+A256 = (0x1111 << 192) | (1 << 191) | 5
+B256 = 1 << 191
+K256 = (3 << 192) | (1 << 64) | 7
+ONES512 = (1 << 512) - 1
+B512 = (7 << 448) | (3 << 64) | 2
 
 
 def cleaned(region: Region) -> int:
@@ -314,6 +323,56 @@ def both_ways_out() -> ModuleOp:
     return function(forked(left, right, 2), left, right)
 
 
+def widened(entry: Block, size: int) -> Compute:
+    """The function's number, made `size` bytes wide."""
+    return compute(WIDEN, (entry.args[0],), size)
+
+
+def top_returned(value: SSAValue, size: int) -> list[Operation]:
+    """Four bytes of the top 64-bit word of a value `size` bytes wide, returned."""
+    skip = ConstOp.of(size - 8, 4)
+    part = compute(PART, (value, skip.result), 4)
+    return [skip, part, func.ReturnOp(part.result)]
+
+
+def wide_constants_folded() -> ModuleOp:
+    """Two constants 256 bits wide are added by the Python, which the twin asks."""
+    a, b = ConstOp.of(A256, 32), ConstOp.of(B256, 32)
+    total = compute(ADD, (a.result, b.result), 32)
+    return function(Block([a, b, total, *top_returned(total.result, 32)], arg_types=[I4]))
+
+
+def a_wide_constant_negated() -> ModuleOp:
+    """Taking a constant 256 bits wide away adds its negative, which the twin makes."""
+    entry = Block(arg_types=[I4])
+    x, k = widened(entry, 32), ConstOp.of(K256, 32)
+    less = compute(SUB, (x.result, k.result), 32)
+    entry.add_ops([x, k, less, *top_returned(less.result, 32)])
+    return function(entry)
+
+
+def the_widest_constants_added() -> ModuleOp:
+    """Two constants 512 bits wide, added one after the other, are added once: their sum
+    goes round at the width of the widest number the twin has."""
+    entry = Block(arg_types=[I4])
+    x, a, b = widened(entry, 64), ConstOp.of(ONES512, 64), ConstOp.of(B512, 64)
+    first = compute(ADD, (x.result, a.result), 64)
+    second = compute(ADD, (first.result, b.result), 64)
+    entry.add_ops([x, a, b, first, second, *top_returned(second.result, 64)])
+    return function(entry)
+
+
+def a_wide_constant_moved_across_an_equality() -> ModuleOp:
+    """`x + c == k` is `x == k - c`, which borrows through every word of 256 bits."""
+    entry = Block(arg_types=[I4])
+    x, c, k = widened(entry, 32), ConstOp.of(7, 32), ConstOp.of(5, 32)
+    total = compute(ADD, (x.result, c.result), 32)
+    same = compute(EQUAL, (total.result, k.result), 1)
+    answer = compute(WIDEN, (same.result,), 4)
+    entry.add_ops([x, c, k, total, same, answer, func.ReturnOp(answer.result)])
+    return function(entry)
+
+
 # What no function of the corpus makes `simplify` do, each by a function built for it:
 # the step that shows it, how many blocks the Python leaves and whether it changed any.
 BUILT = (
@@ -329,6 +388,10 @@ BUILT = (
     (twice_over, 1, 3, True),
     (asked_again, 1, 4, True),
     (both_ways_out, 5, 3, True),
+    (wide_constants_folded, 1, 1, True),
+    (a_wide_constant_negated, 1, 1, True),
+    (the_widest_constants_added, 1, 1, True),
+    (a_wide_constant_moved_across_an_equality, 1, 1, True),
 )
 
 
@@ -342,6 +405,31 @@ def test_what_no_corpus_function_does_is_done_alike(
     module.verify()
     _, left = both_ways(module, flat.write(body_of(module)).numbers)[step]
     assert (len(body_of(left).blocks), str(left) != str(module)) == (blocks, moved)
+
+
+def test_wide_constants_are_what_the_python_makes_them() -> None:
+    """Each wide function comes to the constant worked out here, by either way."""
+    wanted = {
+        wide_constants_folded: ((A256 + B256) >> 192 & 0xFFFFFFFF, 4),
+        a_wide_constant_negated: (-K256 % (1 << 256), 32),
+        the_widest_constants_added: ((ONES512 + B512) % (1 << 512), 64),
+        a_wide_constant_moved_across_an_equality: ((5 - 7) % (1 << 256), 32),
+    }
+    for build, (number, size) in wanted.items():
+        module = build()
+        _, left = both_ways(module, flat.write(body_of(module)).numbers)[1]
+        made = [op for op in body_of(left).blocks[0].ops if isinstance(op, ConstOp)]
+        assert (number, size) in [(op.number, size_of(op.result)) for op in made], build
+
+
+def test_a_function_of_wide_constants_is_run_by_the_twin() -> None:
+    compiled = twin()
+    described = compiled.simplify_counts()[0]
+    module, theirs = the_widest_constants_added(), the_widest_constants_added()
+    simplify_module.simplify(body_of(module))
+    assert compiled.simplify_counts()[0] == described + 1
+    simplify_module._rounds(body_of(theirs), GROUPS)
+    assert shape_of(module) == shape_of(theirs)
 
 
 def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:

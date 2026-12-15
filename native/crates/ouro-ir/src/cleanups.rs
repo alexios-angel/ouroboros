@@ -9,6 +9,7 @@ use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Function, OpId, Operands, TypeId, Use, ValueId};
 use crate::kinds::opcode::SUBPIECE;
 use crate::kinds::{BOOL, CONST, Kind, LOAD, is_commutative, is_computation};
+use crate::number::{Number, ZERO};
 
 /// `narrow_arguments`: make a block's argument as narrow as the widest part
 /// of it anyone reads. True if one was narrowed.
@@ -52,7 +53,7 @@ fn widest_part_read(function: &Function, argument: ValueId) -> Result<Option<u32
             let skip = user.operands.get(1).ok_or(Stop::NotRepeated(
                 "a part is taken without saying from where",
             ))?;
-            function.constant(*skip) == Some(0)
+            function.constant(*skip) == Some(ZERO)
         };
         if is_low_part {
             let width = function.size_of(function.result(reader.op))?;
@@ -80,11 +81,11 @@ fn narrow(
         // The edge still hands over the old, wide value at this place.
         let mut values = function.edge_operands(edge)?;
         let shift_type = function.int_type(4);
-        let zero = function.make(CONST, &[], shift_type, 0);
+        let zero = function.make_constant(shift_type, ZERO);
         let wide = *values.get(index).ok_or(Stop::NotRepeated(
             "an edge hands on fewer values than its block takes",
         ))?;
-        let cut = function.make(SUBPIECE, &[wide, function.result(zero)], narrow_type, 0);
+        let cut = function.make(SUBPIECE, &[wide, function.result(zero)], narrow_type);
         let last = function[edge.source]
             .last_op
             .ok_or(Stop::NotRepeated("an edge out of an empty block"))?;
@@ -125,7 +126,7 @@ struct Key {
     /// The type of the result. A flag is one bit whatever it is asked of.
     ty: Option<TypeId>,
     /// For a constant, its number.
-    number: u128,
+    number: Number,
     /// What is read. Where the inputs may change places they are put in one
     /// order, so that both ways round are one key.
     inputs: Operands,
@@ -145,7 +146,7 @@ fn key_of(function: &Function, op: OpId) -> Option<Key> {
         BOOL => Some(Key {
             kind: BOOL,
             ty: None,
-            number: 0,
+            number: ZERO,
             inputs: held.operands.clone(),
         }),
         kind if is_computation(kind) => {
@@ -156,7 +157,7 @@ fn key_of(function: &Function, op: OpId) -> Option<Key> {
             Some(Key {
                 kind,
                 ty: ty(),
-                number: 0,
+                number: ZERO,
                 inputs,
             })
         }

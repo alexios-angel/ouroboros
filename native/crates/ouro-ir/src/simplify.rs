@@ -37,6 +37,7 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
     use crate::kinds::opcode::{COPY, INT_ADD};
+    use crate::number::{Number, ZERO, mask};
 
     /// A host that can add, which is all these tests fold.
     struct Adds;
@@ -45,16 +46,15 @@ mod tests {
         fn evaluate(
             &mut self,
             opcode: u32,
-            values: &[u128],
+            values: &[Number],
             _: &[u32],
             size: u32,
-        ) -> Result<Option<u128>, Stop> {
-            let mask =
-                crate::rewrite::mask(size).ok_or(Stop::NotRepeated("too wide for this test"))?;
+        ) -> Result<Option<Number>, Stop> {
+            let mask = mask(size).ok_or(Stop::NotRepeated("too wide for this test"))?;
             Ok((opcode == INT_ADD).then(|| {
                 values
                     .iter()
-                    .fold(0, |sum: u128, value| sum.wrapping_add(*value))
+                    .fold(ZERO, |sum, value| sum.wrapping_add(*value))
                     & mask
             }))
         }

@@ -8,7 +8,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ouro_ir::{Host, Step, Stop};
+use num_bigint::BigUint;
+use ouro_ir::{Host, Number, Step, Stop};
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 
@@ -54,17 +55,21 @@ impl Host for Asked<'_, '_> {
     fn evaluate(
         &mut self,
         opcode: u32,
-        values: &[u128],
+        values: &[Number],
         sizes: &[u32],
         size: u32,
-    ) -> Result<Option<u128>, Stop> {
+    ) -> Result<Option<Number>, Stop> {
+        let values: Vec<BigUint> = values.iter().map(to_python).collect();
         let known = self
             .evaluate
-            .call1((opcode, values.to_vec(), sizes.to_vec(), size))
+            .call1((opcode, values, sizes.to_vec(), size))
             .map_err(|raised| self.raised(raised))?;
-        known
-            .extract()
-            .map_err(|_| Stop::NotRepeated("a computation comes to more than 128 bits hold"))
+        let no_number = Stop::NotRepeated("a computation comes to no number that 512 bits hold");
+        match known.extract::<Option<BigUint>>() {
+            Ok(Some(known)) => from_python(&known).map(Some).ok_or(no_number),
+            Ok(None) => Ok(None),
+            Err(_) => Err(no_number),
+        }
     }
 
     fn extras(&mut self, op: u32) -> Result<u32, Stop> {
@@ -76,6 +81,17 @@ impl Host for Asked<'_, '_> {
             .extract()
             .map_err(|_| Stop::NotRepeated("an operation's attributes have no number"))
     }
+}
+
+/// A number as it is handed to the Python: a `BigUint`, which like a Python
+/// integer has no widest. It goes over as its bytes, the lowest first.
+fn to_python(number: &Number) -> BigUint {
+    BigUint::from_bytes_le(&number.to_le_bytes::<{ Number::BYTES }>())
+}
+
+/// What the Python answered as a number, or none when 512 bits do not hold it.
+fn from_python(whole: &BigUint) -> Option<Number> {
+    Number::try_from_le_slice(&whole.to_bytes_le())
 }
 
 /// Run one step of `simplify` on a function as `flat.write` wrote it.

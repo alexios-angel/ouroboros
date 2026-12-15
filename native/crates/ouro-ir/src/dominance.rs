@@ -156,7 +156,7 @@ mod tests {
                     operands: &[],
                     result_types: &[],
                     successors: &successors,
-                    number: 0,
+                    number: crate::number::ZERO,
                 },
             );
         }

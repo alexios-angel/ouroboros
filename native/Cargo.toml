@@ -5,7 +5,7 @@ members = ["crates/ouro-ir", "crates/ouro-python", "crates/ouro-sleigh", "crates
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.90"
 license = "Apache-2.0 WITH LLVM-exception"
 publish = false
 
@@ -13,7 +13,13 @@ publish = false
 ouro-ir = { path = "crates/ouro-ir" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
 bytemuck = { version = "1.25", features = ["derive"] }
-pyo3 = "0.30"
+# A number wider than Rust's own passes to and from a Python integer as a
+# `BigUint`, which `pyo3` knows.
+num-bigint = "0.4"
+pyo3 = { version = "0.30", features = ["num-bigint"] }
+# Without its default features: they would name some 150 crates in
+# `Cargo.lock` that are never built.
+ruint = { version = "1.21", default-features = false }
 rustc-hash = "2.1"
 smallvec = { version = "1.15", features = ["union"] }
 thiserror = "2.0"

@@ -10,6 +10,7 @@
 //! |----------------|-----------------------------------------------------|
 //! | `wire`         | the layout of `flat.py`                             |
 //! | `function`     | the lists xDSL keeps (`xdsl/ir/core.py`)            |
+//! | `number`       | the Python's whole numbers, in 512 bits             |
 //! | `worklist`     | `xdsl/utils/worklist.py`                            |
 //! | `rewrite`      | how a rule is applied (`rules.py`, xDSL's rewriter) |
 //! | [`rules`]      | the rules of the group `simplify` (`simplify.py`)   |
@@ -30,7 +31,7 @@
 //! # What is left to the Python
 //!
 //! The twin never guesses. Where the Python would do something this crate
-//! does not repeat (a constant wider than 128 bits, an edge out of a branch it
+//! does not repeat (a constant wider than 512 bits, an edge out of a branch it
 //! does not know, anything that would raise an error there), it stops with a
 //! [`Stop`], and the Python runs on the function it still has. So the crate
 //! is free to be simple, and is still exact.
@@ -47,12 +48,15 @@ mod function;
 pub mod kinds;
 mod liveness;
 mod merge_blocks;
+mod number;
 mod regions;
 mod rewrite;
 pub mod rules;
 mod simplify;
 mod wire;
 mod worklist;
+
+pub use number::Number;
 
 /// Why the twin gave a function back untouched.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -73,14 +77,14 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// When the Python fails, or answers with a number 128 bits do not hold.
+    /// When the Python fails, or answers with what is no [`Number`].
     fn evaluate(
         &mut self,
         opcode: u32,
-        values: &[u128],
+        values: &[Number],
         sizes: &[u32],
         size: u32,
-    ) -> Result<Option<u128>, Stop>;
+    ) -> Result<Option<Number>, Stop>;
 
     /// A number that two written operations share exactly when their
     /// attributes and properties are equal, but for the ones this crate

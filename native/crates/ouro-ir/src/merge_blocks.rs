@@ -384,10 +384,10 @@ mod tests {
         fn evaluate(
             &mut self,
             _: u32,
-            _: &[u128],
+            _: &[crate::Number],
             _: &[u32],
             _: u32,
-        ) -> Result<Option<u128>, Stop> {
+        ) -> Result<Option<crate::Number>, Stop> {
             Err(Stop::NotRepeated("no computation is folded in this test"))
         }
 

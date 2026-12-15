@@ -92,8 +92,7 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
     read = iter(numbers)
     take = read.__next__
     assert take() == flat.VERSION
-    for _ in range(take()):
-        take()
+    widths = [take() for _ in range(take())]
     for _ in range(take()):
         take(), take()
     blocks: list[tuple[list[int], list[int]]] = []
@@ -109,13 +108,12 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
         for _ in range(take()):
             kind = take()
             operands = [take() for _ in range(take())]
-            results = take()
-            for _ in range(results):
-                take()
-            values += results
+            results = [take() for _ in range(take())]
+            values += len(results)
             successors = [take() for _ in range(take())]
             if kind == flat.CONST:
-                take(), take()
+                for _ in range(flat.words_of(widths[results[0]])):
+                    take()
             own.append(ops)
             ops += 1
             wiring.append((operands, successors))

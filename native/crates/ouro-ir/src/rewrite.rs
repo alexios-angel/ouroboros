@@ -9,21 +9,11 @@
 use smallvec::SmallVec;
 
 use crate::function::{Function, OpId, ValueId};
-use crate::kinds::{CONST, Kind};
+use crate::kinds::Kind;
+use crate::number::{Number, mask};
 use crate::rules;
 use crate::worklist::Worklist;
 use crate::{Host, Stop};
-
-/// All ones, `size` bytes wide: `_mask` of `passes/simplify.py`. None when
-/// that is more than the 128 bits a constant is held in, and so more than
-/// any constant there is.
-pub(crate) fn mask(size: u32) -> Option<u128> {
-    match size {
-        0..16 => Some((1 << (8 * size)) - 1),
-        16 => Some(u128::MAX),
-        _ => None,
-    }
-}
 
 /// Makes the operations a rule's answer is built from: `Builder` of
 /// `passes/rules.py`.
@@ -38,15 +28,15 @@ pub(crate) struct Builder<'a> {
 
 impl Builder<'_> {
     /// `b.const(value)`: a constant as wide as the computation.
-    pub(crate) fn constant(&mut self, value: u128) -> Result<ValueId, Stop> {
+    pub(crate) fn constant(&mut self, value: Number) -> Result<ValueId, Stop> {
         self.constant_of(value, self.size)
     }
 
     /// `b.const(value, size)`: `ConstOp.of`, which keeps the low `size` bytes.
-    pub(crate) fn constant_of(&mut self, value: u128, size: u32) -> Result<ValueId, Stop> {
-        let mask = mask(size).ok_or(Stop::NotRepeated("a constant wider than 128 bits is made"))?;
+    pub(crate) fn constant_of(&mut self, value: Number, size: u32) -> Result<ValueId, Stop> {
+        let mask = mask(size).ok_or(Stop::NotRepeated("a constant wider than 512 bits is made"))?;
         let ty = self.function.int_type(size);
-        let made = self.function.make(CONST, &[], ty, value & mask);
+        let made = self.function.make_constant(ty, value & mask);
         self.made.push(made);
         Ok(self.function.result(made))
     }
@@ -54,7 +44,7 @@ impl Builder<'_> {
     /// `b.op(name, *inputs)`: a computation as wide as the one being rewritten.
     pub(crate) fn op(&mut self, kind: Kind, inputs: &[ValueId]) -> ValueId {
         let ty = self.function.int_type(self.size);
-        let made = self.function.make(kind, inputs, ty, 0);
+        let made = self.function.make(kind, inputs, ty);
         self.made.push(made);
         self.function.result(made)
     }
@@ -177,18 +167,4 @@ fn replace(
     }
     worklist.remove(op);
     function.erase_op(op, true)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_mask_is_all_ones_of_its_width() {
-        assert_eq!(mask(0), Some(0));
-        assert_eq!(mask(1), Some(0xff));
-        assert_eq!(mask(4), Some(0xffff_ffff));
-        assert_eq!(mask(16), Some(u128::MAX));
-        assert_eq!(mask(17), None);
-    }
 }

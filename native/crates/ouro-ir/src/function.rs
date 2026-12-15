@@ -16,6 +16,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::kinds::{BRANCH, CONST, Facts, Kind, OTHER, SPLIT};
+use crate::number::Number;
 
 /// Makes the type of an index into one of the lists of a [`Function`].
 macro_rules! index_type {
@@ -109,7 +110,7 @@ pub(crate) struct Op {
     /// `operandSegmentSizes` says after the condition.
     pub handed: [u32; 2],
     /// For a constant, its number.
-    pub number: u128,
+    pub number: Number,
     /// The block it is in. An operation in no block is not part of the function.
     pub block: Option<BlockId>,
     pub prev: Option<OpId>,
@@ -135,7 +136,7 @@ pub(crate) struct WrittenOp<'a> {
     pub operands: &'a [ValueId],
     pub result_types: &'a [TypeId],
     pub successors: &'a [BlockId],
-    pub number: u128,
+    pub number: Number,
 }
 
 /// How much of a function was written by the Python. What comes after in each
@@ -374,7 +375,7 @@ impl Function {
 
     /// The number a value is known to be, when a constant made it: `constant`
     /// of `dialects/pcode.py`.
-    pub(crate) fn constant(&self, value: ValueId) -> Option<u128> {
+    pub(crate) fn constant(&self, value: ValueId) -> Option<Number> {
         let maker = &self[self.maker(value)?];
         (maker.kind == CONST).then_some(maker.number)
     }
@@ -574,13 +575,7 @@ impl Function {
 
     /// Make an operation with one result, in no block yet: `Operation.create`.
     /// Each operand gains it as its newest reader, the first operand first.
-    pub(crate) fn make(
-        &mut self,
-        kind: Kind,
-        operands: &[ValueId],
-        ty: TypeId,
-        number: u128,
-    ) -> OpId {
+    pub(crate) fn make(&mut self, kind: Kind, operands: &[ValueId], ty: TypeId) -> OpId {
         let op = OpId::new(self.ops.len());
         let first_result = self.new_value(ty, Def::Result { op, index: 0 });
         let operand_uses: Slots = (0..operands.len())
@@ -598,12 +593,19 @@ impl Function {
             first_result,
             results: 1,
             handed: [0, 0],
-            number,
+            number: Number::ZERO,
             block: None,
             prev: None,
             next: None,
         });
         op
+    }
+
+    /// Make a constant, in no block yet: `ConstOp.create`.
+    pub(crate) fn make_constant(&mut self, ty: TypeId, number: Number) -> OpId {
+        let made = self.make(CONST, &[], ty);
+        self[made].number = number;
+        made
     }
 
     /// `block.insert_op_before(new, existing)`.
@@ -910,6 +912,7 @@ pub(crate) mod testing {
 
     use super::{BlockId, Function, OpId, TypeId, ValueId, Written, WrittenOp, add_use};
     use crate::kinds::{BOOL, BRANCH, CONST, Facts, Kind, LOAD, OPCODE_NAMES, OTHER, SPLIT};
+    use crate::number::Number;
 
     /// Builds a function an operation at a time, each reader put at the head
     /// of what it reads, as xDSL links an operation when it is made.
@@ -975,13 +978,13 @@ pub(crate) mod testing {
                     operands,
                     result_types: &[TypeId::new(ty)],
                     successors: &[],
-                    number: 0,
+                    number: Number::ZERO,
                 },
             );
             self.function.result(op)
         }
 
-        pub(crate) fn constant(&mut self, block: BlockId, number: u128, ty: usize) -> ValueId {
+        pub(crate) fn constant(&mut self, block: BlockId, number: u64, ty: usize) -> ValueId {
             let op = self.append(
                 block,
                 WrittenOp {
@@ -989,7 +992,7 @@ pub(crate) mod testing {
                     operands: &[],
                     result_types: &[TypeId::new(ty)],
                     successors: &[],
-                    number,
+                    number: Number::from(number),
                 },
             );
             self.function.result(op)
@@ -1003,7 +1006,7 @@ pub(crate) mod testing {
                     operands: handed,
                     result_types: &[],
                     successors: &[to],
-                    number: 0,
+                    number: Number::ZERO,
                 },
             )
         }
@@ -1024,7 +1027,7 @@ pub(crate) mod testing {
                     operands: &operands,
                     result_types: &[],
                     successors: &[then.0, other.0],
-                    number: 0,
+                    number: Number::ZERO,
                 },
             );
             self.function[op].handed = [then.1.len() as u32, other.1.len() as u32];
@@ -1045,7 +1048,7 @@ pub(crate) mod testing {
                     operands,
                     result_types: &[],
                     successors,
-                    number: 0,
+                    number: Number::ZERO,
                 },
             )
         }
@@ -1152,8 +1155,8 @@ mod tests {
     fn the_newest_reader_comes_first() {
         let (mut function, _, argument) = one_block();
         let ty = TypeId::new(0);
-        let first = function.make(opcode::INT_ADD, &[argument, argument], ty, 0);
-        let second = function.make(opcode::COPY, &[argument], ty, 0);
+        let first = function.make(opcode::INT_ADD, &[argument, argument], ty);
+        let second = function.make(opcode::COPY, &[argument], ty);
         assert_eq!(
             readers(&function, argument),
             [(second.0, 0), (first.0, 1), (first.0, 0)]
@@ -1166,10 +1169,10 @@ mod tests {
     fn readers_move_to_the_head_of_what_they_now_read() {
         let (mut function, _, argument) = one_block();
         let ty = TypeId::new(0);
-        let five = function.make(CONST, &[], ty, 5);
+        let five = function.make_constant(ty, Number::from(5_u32));
         let five = function.result(five);
-        let sum = function.make(opcode::INT_ADD, &[argument, five], ty, 0);
-        let copy = function.make(opcode::COPY, &[five], ty, 0);
+        let sum = function.make(opcode::INT_ADD, &[argument, five], ty);
+        let copy = function.make(opcode::COPY, &[five], ty);
         // The constant is read by the copy, then by the sum. Both move over,
         // the newest first, so they end the other way round.
         function.replace_all_uses_with(five, argument);
@@ -1184,8 +1187,8 @@ mod tests {
     fn new_operands_are_read_after_the_old_are_let_go() {
         let (mut function, _, argument) = one_block();
         let ty = TypeId::new(0);
-        let sum = function.make(opcode::INT_ADD, &[argument, argument], ty, 0);
-        let copy = function.make(opcode::COPY, &[argument], ty, 0);
+        let sum = function.make(opcode::INT_ADD, &[argument, argument], ty);
+        let copy = function.make(opcode::COPY, &[argument], ty);
         function.set_operands(sum, &[argument, argument]);
         assert_eq!(
             readers(&function, argument),
@@ -1197,8 +1200,8 @@ mod tests {
     fn an_erased_operation_leaves_its_block_and_its_values() {
         let (mut function, block, argument) = one_block();
         let ty = TypeId::new(0);
-        let copy = function.make(opcode::COPY, &[argument], ty, 0);
-        let last = function.make(opcode::COPY, &[argument], ty, 0);
+        let copy = function.make(opcode::COPY, &[argument], ty);
+        let last = function.make(opcode::COPY, &[argument], ty);
         // A block's first operation has to be put there by hand in this test.
         function[last].block = Some(block);
         function[block].first_op = Some(last);
@@ -1206,12 +1209,12 @@ mod tests {
         function.insert_before(copy, last).unwrap();
         assert_eq!(function.ops_of(block).collect::<Vec<_>>(), [copy, last]);
 
-        function.make(opcode::COPY, &[function.result(copy)], ty, 0);
+        function.make(opcode::COPY, &[function.result(copy)], ty);
         assert!(function.erase_op(copy, true).is_err(), "it is still read");
 
         let (mut function, block, argument) = one_block();
-        let copy = function.make(opcode::COPY, &[argument], ty, 0);
-        let last = function.make(opcode::COPY, &[function.result(copy)], ty, 0);
+        let copy = function.make(opcode::COPY, &[argument], ty);
+        let last = function.make(opcode::COPY, &[function.result(copy)], ty);
         function[last].block = Some(block);
         function[block].first_op = Some(last);
         function[block].last_op = Some(last);

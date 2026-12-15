@@ -30,6 +30,24 @@ To time the decoder with no Python in the way:
 cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
 ```
 
+## Crates from crates.io
+
+Each is pinned by `Cargo.lock`. One joins only where it makes the code faster
+or plainer to read than writing the same thing here would.
+
+| Crate | Used by | For |
+| --- | --- | --- |
+| `pyo3` | `ouro-python` | the extension module |
+| `num-bigint` | `ouro-python` | a number wider than 128 bits, to and from a Python integer |
+| `ruint` | `ouro-ir` | a constant's number: 512 bits, as wide as the widest register |
+| `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
+| `smallvec` | several | a short list kept where it stands, without a heap |
+| `rustc-hash` | several | a fast hash for small keys |
+| `thiserror` | `ouro-ir`, `ouro-sleigh` | the reasons a twin stops, as error types |
+
+`ruint` is taken without its default features. With them `Cargo.lock` would
+name some 150 crates that are never built.
+
 ## How a twin is kept honest
 
 - The build writes the digests of the Rust it was made from and of the

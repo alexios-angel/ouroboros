@@ -11,11 +11,17 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::function::{BlockId, Def, Function, OpId, TypeId, UseId, ValueId, Written, WrittenOp};
 use crate::kinds::{BOOL, BRANCH, CONST, Facts, Kind, LOAD, OTHER, SPLIT, is_computation};
+use crate::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
-pub const VERSION: i64 = 1;
-/// The widest constant this crate holds, in bits: `WIDEST` of `flat.py`.
-pub const WIDEST: i32 = 128;
+pub const VERSION: i64 = 2;
+
+/// How many 64-bit words a constant `width` bits wide is written in:
+/// `words_of` of `flat.py`. Two at the least, as every constant was written
+/// while none was wider than 128 bits.
+fn words_of(width: i32) -> usize {
+    usize::try_from(width).map_or(2, |bits| bits.div_ceil(64).max(2))
+}
 
 /// The numbers still to be read.
 struct Numbers<'a> {
@@ -138,24 +144,32 @@ fn read_block(
             .collect::<Result<_, _>>()?;
         let result_types = numbers.some_of(type_count, TypeId::new)?;
         let successors = numbers.some_of(block_count, BlockId::new)?;
-        let number = if kind == CONST {
-            let low = numbers.next()? as u64;
-            let high = numbers.next()? as u64;
-            u128::from(low) | u128::from(high) << 64
-        } else {
-            0
-        };
-        let written = WrittenOp {
+        let mut written = WrittenOp {
             kind,
             operands: &operands,
             result_types: &result_types,
             successors: &successors,
-            number,
+            number: Number::ZERO,
         };
         check_shape(function, &written)?;
+        if kind == CONST {
+            // Its shape is checked: one result, of a width a number holds.
+            let width = function.widths[result_types[0].index()];
+            written.number = number(numbers, width)?;
+        }
         function.append_op(block, written);
     }
     Ok(())
+}
+
+/// A constant's number: as many 64-bit words as [`words_of`] says its width
+/// takes, the lowest first.
+fn number(numbers: &mut Numbers<'_>, width: i32) -> Result<Number, Stop> {
+    let mut words = [0; Number::LIMBS];
+    for word in words.iter_mut().take(words_of(width)) {
+        *word = numbers.next()? as u64;
+    }
+    Ok(Number::from_limbs(words))
 }
 
 fn kind(number: i64, others: usize) -> Result<Kind, Stop> {
@@ -182,7 +196,7 @@ fn check_shape(function: &Function, op: &WrittenOp<'_>) -> Result<(), Stop> {
     let well_shaped = match op.kind {
         CONST => {
             let width = function.widths[op.result_types[0].index()];
-            op.operands.is_empty() && 0 < width && width <= WIDEST
+            op.operands.is_empty() && (1..=WIDEST as i32).contains(&width)
         }
         BOOL => op.operands.len() == 1,
         BRANCH => op.successors.len() == 1,
@@ -377,7 +391,9 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
             i64::from(function[made.first_result].ty.0),
         ]);
         if made.kind == CONST {
-            out.extend([made.number as u64 as i64, (made.number >> 64) as u64 as i64]);
+            let width = function.widths[function[made.first_result].ty.index()];
+            let words = made.number.as_limbs().iter().take(words_of(width));
+            out.extend(words.map(|word| *word as i64));
         }
     }
 
@@ -461,7 +477,7 @@ mod tests {
     /// middle one, which ends the function.
     #[rustfmt::skip]
     const SMALL: &[i64] = &[
-        1,
+        2,
         // One type, 32 bits wide, and one other class, which ends a block.
         1, 32,
         1, 1, 0,
@@ -531,21 +547,26 @@ mod tests {
     #[test]
     fn what_is_made_is_numbered_on_from_what_was_written() {
         let mut function = read(SMALL).unwrap();
-        let wide = function.int_type(8);
+        let wide = function.int_type(32);
         let first = function.blocks_in_order().next().unwrap();
         let argument = function[first].args[0];
-        let made = function.make(CONST, &[], wide, u128::MAX);
-        let dropped = function.make(INT_ADD, &[argument, argument], wide, 0);
+        let number = Number::from_limbs([u64::MAX, 2, 3, 4, 0, 0, 0, 0]);
+        let made = function.make_constant(wide, number);
+        let dropped = function.make(INT_ADD, &[argument, argument], wide);
         function.erase_op(dropped, true).unwrap();
         let last = function[first].last_op.unwrap();
         function.insert_before(made, last).unwrap();
 
         let answer = write(&function, 0).unwrap();
-        // One new type, one new operation with both halves of its number, one
-        // new value that it makes; the operation made and dropped is nowhere.
-        assert_eq!(answer[2..12], [1, 64, 1, CONSTANT, 1, -1, -1, 1, 0, 6]);
+        // One new type, one new operation with its number in four words, the
+        // lowest first, one new value that it makes; the operation made and
+        // dropped is nowhere.
+        assert_eq!(
+            answer[2..14],
+            [1, 256, 1, CONSTANT, 1, -1, 2, 3, 4, 1, 0, 6]
+        );
         // The first block now holds five operations, the new one fourth.
-        assert_eq!(answer[13..22], [0, 1, 0, 5, 0, 1, 2, 6, 3]);
+        assert_eq!(answer[15..24], [0, 1, 0, 5, 0, 1, 2, 6, 3]);
     }
 
     #[test]
@@ -575,9 +596,29 @@ mod tests {
     }
 
     #[test]
-    fn a_constant_too_wide_to_hold_is_left_to_the_python() {
+    fn a_constant_is_two_words_or_as_many_as_its_width_takes() {
+        assert_eq!([1, 64, 128].map(words_of), [2, 2, 2]);
+        assert_eq!([129, 192, 193, 256, 512].map(words_of), [3, 3, 4, 4, 8]);
+
+        // The one type is 256 bits wide, so the constant has four words.
         let mut wide = SMALL.to_vec();
         wide[2] = 256;
+        assert_eq!(wide[15..18], [5, 0, ADD]);
+        wide.splice(17..17, [-1, 3]);
+        let function = read(&wide).unwrap();
+        let number = Number::from_limbs([5, 0, u64::MAX, 3, 0, 0, 0, 0]);
+        assert_eq!(function[OpId::new(0)].number, number);
+        assert_eq!(write(&function, 7).unwrap(), SMALL_UNCHANGED);
+    }
+
+    #[test]
+    fn a_constant_too_wide_to_hold_is_left_to_the_python() {
+        let mut wide = SMALL.to_vec();
+        wide[2] = 512;
+        wide.splice(17..17, [0; 6]);
+        assert!(read(&wide).is_ok());
+        // One byte wider, and no word of it is read.
+        wide[2] = 520;
         assert!(matches!(read(&wide), Err(Stop::NotRepeated(_))));
     }
 }

@@ -9,7 +9,7 @@ Both are lists of whole numbers.
 
 What is written:
 
-    1 (the version of this layout)
+    2 (the version of this layout)
     how many types, then for each its width in bits, or -1 when it is no plain integer
     how many other classes, then for each: whether it ends a block, whether it is dead
         once nothing reads it
@@ -20,7 +20,8 @@ What is written:
             how many operands, then the value each reads
             how many results, then the type of each
             how many successors, then the block each is
-            for a constant: its number, low half then high half
+            for a constant: its number in 64-bit words, the lowest first: two of
+                them, and one more for each 64 bits its width goes beyond 128
     for each value, in the order made (a block's arguments, then the results of its
         operations): how many readers, then for each the operation and which operand
     for each block: how many branches lead to it, then for each the operation and
@@ -36,7 +37,7 @@ words and no numbers):
     1 when the function came to rest
     how many new types, then the width of each
     how many new operations, then for each: its kind, the type of its result, and for
-        a constant its number in two halves
+        a constant its number in words, as a constant is written
     how many new values, then for each: 0 and the new operation that makes it, or 1
         and its type when it is a new argument of a block
     how many blocks are left, then for each: which block, how many arguments and the
@@ -74,11 +75,11 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.simplify_regions import _FACTS, _learn
 
-VERSION = 1
+VERSION = 2
 CONST, BOOL, LOAD, BRANCH, SPLIT, OTHER = 200, 201, 202, 203, 204, 1000
 # The widest constant the twin holds, in bits.
-WIDEST = 128
-_HALF = (1 << 64) - 1
+WIDEST = 512
+_WORD = (1 << 64) - 1
 # Where a branch with two ways says how many values it hands each.
 _SEGMENTS = "operandSegmentSizes"
 
@@ -162,6 +163,11 @@ def _check_handed(branch: Operation, kind: int) -> None:
 def _signed(word: int) -> int:
     """A 64-bit word as the signed number that has its bits."""
     return word - (1 << 64) if word >> 63 else word
+
+
+def words_of(width: int) -> int:
+    """How many 64-bit words a constant `width` bits wide is written in."""
+    return max(2, (width + 63) // 64)
 
 
 @dataclass(slots=True)
@@ -265,8 +271,11 @@ def write(region: Region) -> Written:
                         # and the twin by the type of the result.
                         raise NotWritten("a constant of another type than its result")
                     whole = held.value.data & ((1 << (8 * ((width + 7) // 8))) - 1)
-                    add(_signed(whole & _HALF))
-                    add(_signed(whole >> 64))
+                    add(_signed(whole & _WORD))
+                    add(_signed(whole >> 64 & _WORD))
+                    if width > 128:
+                        for shift in range(128, 64 * words_of(width), 64):
+                            add(_signed(whole >> shift & _WORD))
                 op = op._next_op
         for value in values:
             if value._name:
@@ -366,13 +375,15 @@ def put(region: Region, written: Written, answer: list[int]) -> bool:
         kind, kind_of_result = answer[at], types[answer[at + 1]]
         at += 2
         if kind == CONST:
-            low, high = answer[at] & _HALF, answer[at + 1] & _HALF
-            at += 2
             assert isinstance(kind_of_result, IntegerType)
             width = kind_of_result.width.data
+            whole = 0
+            for shift in range(0, 64 * words_of(width), 64):
+                whole |= (answer[at] & _WORD) << shift
+                at += 1
             ops.append(
                 ConstOp.create(
-                    properties={"value": _number(low | high << 64, width // 8)},
+                    properties={"value": _number(whole, width // 8)},
                     result_types=(kind_of_result,),
                 )
             )

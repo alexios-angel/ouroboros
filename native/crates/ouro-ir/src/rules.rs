@@ -19,7 +19,8 @@ use crate::kinds::opcode::{
     INT_SRIGHT, INT_SUB, INT_XOR, INT_ZEXT, PIECE, SUBPIECE,
 };
 use crate::kinds::{CONST, Kind, is_computation, is_truth as kind_is_truth};
-use crate::rewrite::{Builder, mask};
+use crate::number::{Number, ONE, ZERO, mask};
+use crate::rewrite::Builder;
 
 /// What a rule answers: a value to stand in for the computation, or nothing.
 type Answer = Result<Option<ValueId>, Stop>;
@@ -141,18 +142,18 @@ fn same(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
     Ok(x.is_some() && x == y && function.size_of(a)? == function.size_of(b)?)
 }
 
-/// `-k & _mask(size)`, when 128 bits hold it. Wider than that it is zero for
-/// zero and otherwise more than any constant there is.
-fn negative(k: u128, size: u32) -> Option<u128> {
+/// `-k & _mask(size)`, when a number holds it. Wider than that it is zero
+/// for zero and otherwise more than any constant there is.
+fn negative(k: Number, size: u32) -> Option<Number> {
     match mask(size) {
         Some(mask) => Some(k.wrapping_neg() & mask),
-        None => (k == 0).then_some(0),
+        None => (k == 0).then_some(ZERO),
     }
 }
 
 fn fold_constants(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
-    let mut values: SmallVec<[u128; 2]> = SmallVec::new();
+    let mut values: SmallVec<[Number; 2]> = SmallVec::new();
     for value in &function[op].operands {
         // Nearly always the first input already is no constant.
         let Some(number) = function.constant(*value) else {
@@ -186,7 +187,7 @@ fn identities(b: &mut Builder<'_>, op: OpId) -> Answer {
     let kind = function[op].kind;
     let (x, y) = two(&function[op].operands)?;
     let right = function.constant(y);
-    if right == Some(0) {
+    if right == Some(ZERO) {
         if matches!(
             kind,
             INT_ADD
@@ -202,13 +203,13 @@ fn identities(b: &mut Builder<'_>, op: OpId) -> Answer {
             return Ok(Some(x));
         }
         if matches!(kind, INT_AND | INT_MULT | BOOL_AND) {
-            return b.constant(0).map(Some);
+            return b.constant(ZERO).map(Some);
         }
     }
-    if right == Some(1) && kind == INT_MULT {
+    if right == Some(ONE) && kind == INT_MULT {
         return Ok(Some(x));
     }
-    if right == Some(1) && kind == BOOL_AND && is_truth(function, x) {
+    if right == Some(ONE) && kind == BOOL_AND && is_truth(function, x) {
         return Ok(Some(x));
     }
     if right.is_some() && right == mask(b.size) && kind == INT_AND {
@@ -219,7 +220,7 @@ fn identities(b: &mut Builder<'_>, op: OpId) -> Answer {
             return Ok(Some(x));
         }
         if matches!(kind, INT_XOR | INT_SUB | BOOL_XOR) {
-            return b.constant(0).map(Some);
+            return b.constant(ZERO).map(Some);
         }
     }
     Ok(None)
@@ -277,8 +278,8 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
     let inner = function[maker].operands.clone();
     // Whether the part ends within the first `narrow` bytes of the whole.
     let ends_within = |narrow: u32| {
-        skip.checked_add(size.into())
-            .is_some_and(|end| end <= narrow.into())
+        skip.checked_add(Number::from(size))
+            .is_some_and(|end| end <= narrow)
     };
     match kind {
         PIECE => {
@@ -288,8 +289,8 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
                 let skip = b.constant_of(skip, 4)?;
                 return Ok(Some(b.op(SUBPIECE, &[low, skip])));
             }
-            if skip >= low_size.into() {
-                let skip = b.constant_of(skip - u128::from(low_size), 4)?;
+            if skip >= low_size {
+                let skip = b.constant_of(skip - Number::from(low_size), 4)?;
                 return Ok(Some(b.op(SUBPIECE, &[high, skip])));
             }
         }
@@ -318,8 +319,8 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
             if skip == 0 {
                 return Ok(Some(b.op(kind, &[narrow])));
             }
-            if skip >= narrow_size.into() && kind == INT_ZEXT {
-                return b.constant(0).map(Some);
+            if skip >= narrow_size && kind == INT_ZEXT {
+                return b.constant(ZERO).map(Some);
             }
         }
         SUBPIECE => {
@@ -338,7 +339,7 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
                     widened || function.constant(*value).is_some()
                 }) =>
         {
-            let zero = b.constant_of(0, 4)?;
+            let zero = b.constant_of(ZERO, 4)?;
             let parts: Operands = inner
                 .iter()
                 .map(|value| b.op(SUBPIECE, &[*value, zero]))
@@ -353,7 +354,7 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
 fn whole_of_its_parts(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (high, low) = two(&function[op].operands)?;
-    if function.constant(high) == Some(0) {
+    if function.constant(high) == Some(ZERO) {
         return Ok(Some(b.op(INT_ZEXT, &[low])));
     }
     let (Some(top), Some(bottom)) = (
@@ -364,8 +365,8 @@ fn whole_of_its_parts(b: &mut Builder<'_>, op: OpId) -> Answer {
     };
     let whole = at(&top, 0)?;
     let is_the_whole = whole == at(&bottom, 0)?
-        && function.constant(at(&bottom, 1)?) == Some(0)
-        && function.constant(at(&top, 1)?) == Some(function.size_of(low)?.into())
+        && function.constant(at(&bottom, 1)?) == Some(ZERO)
+        && function.constant(at(&top, 1)?) == Some(Number::from(function.size_of(low)?))
         && function.size_of(whole)? == b.size;
     Ok(is_the_whole.then_some(whole))
 }
@@ -433,13 +434,13 @@ fn equality(b: &mut Builder<'_>, op: OpId) -> Answer {
     let (x, y) = two(&function[op].operands)?;
     let right = function.constant(y);
     if x == y {
-        return b.constant(asks_equal.into()).map(Some);
+        return b.constant(Number::from(asks_equal)).map(Some);
     }
     if let Some(right) = right {
         if is_truth(function, x) {
             // A truth value compared with zero or one is itself, or its negation.
             if right > 1 {
-                return b.constant((!asks_equal).into()).map(Some);
+                return b.constant(Number::from(!asks_equal)).map(Some);
             }
             let is_itself = (right == 1) == asks_equal;
             return Ok(Some(if is_itself {
@@ -480,7 +481,7 @@ fn less_from_sign_and_overflow(b: &mut Builder<'_>, kind: Kind, sides: [ValueId;
         ) else {
             continue;
         };
-        if function.constant(at(&sign, 1)?) != Some(0) {
+        if function.constant(at(&sign, 1)?) != Some(ZERO) {
             continue;
         }
         let (p, q) = two(&borrow)?;
@@ -513,8 +514,8 @@ fn less_from_sign_and_overflow(b: &mut Builder<'_>, kind: Kind, sides: [ValueId;
 
 fn nothing_overflows_from_zero(b: &mut Builder<'_>, op: OpId) -> Answer {
     let second = at(&b.function[op].operands, 1)?;
-    if b.function.constant(second) == Some(0) {
-        return b.constant(0).map(Some);
+    if b.function.constant(second) == Some(ZERO) {
+        return b.constant(ZERO).map(Some);
     }
     Ok(None)
 }
@@ -522,17 +523,17 @@ fn nothing_overflows_from_zero(b: &mut Builder<'_>, op: OpId) -> Answer {
 fn unsigned_less(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (x, y) = two(&function[op].operands)?;
-    if function.constant(y) == Some(0) || x == y {
-        return b.constant(0).map(Some);
+    if function.constant(y) == Some(ZERO) || x == y {
+        return b.constant(ZERO).map(Some);
     }
-    if function.constant(y) == Some(1) {
+    if function.constant(y) == Some(ONE) {
         let size = function.size_of(x)?;
-        let zero = b.constant_of(0, size)?;
+        let zero = b.constant_of(ZERO, size)?;
         return Ok(Some(b.op(INT_EQUAL, &[x, zero])));
     }
-    if function.constant(x) == Some(0) {
+    if function.constant(x) == Some(ZERO) {
         let size = function.size_of(y)?;
-        let zero = b.constant_of(0, size)?;
+        let zero = b.constant_of(ZERO, size)?;
         return Ok(Some(b.op(INT_NOTEQUAL, &[y, zero])));
     }
     Ok(None)
@@ -615,10 +616,11 @@ mod tests {
 
     #[test]
     fn the_negative_of_a_constant_keeps_to_its_width() {
-        assert_eq!(negative(1, 1), Some(0xff));
-        assert_eq!(negative(0, 4), Some(0));
-        assert_eq!(negative(1, 16), Some(u128::MAX));
-        assert_eq!(negative(0, 32), Some(0));
-        assert_eq!(negative(1, 32), None);
+        assert_eq!(negative(ONE, 1), Some(Number::from(0xff_u32)));
+        assert_eq!(negative(ZERO, 4), Some(ZERO));
+        assert_eq!(negative(ONE, 16), Some(Number::from(u128::MAX)));
+        assert_eq!(negative(ONE, 64), Some(Number::MAX));
+        assert_eq!(negative(ZERO, 65), Some(ZERO));
+        assert_eq!(negative(ONE, 65), None);
     }
 }
