@@ -207,6 +207,10 @@ class PassPipeline:
                 initializer=_start_worker,
                 initargs=(str(program.path),),
             )
+        # What is alive now stays alive through the run, so it is left out of every
+        # collection: after an analysis that is most of what each would otherwise walk.
+        gc.collect()
+        gc.freeze()
         try:
             while limit is None or done < limit:
                 room = None if limit is None else limit - done
@@ -254,6 +258,7 @@ class PassPipeline:
                     done += 1
                     yield entry, result
         finally:
+            gc.unfreeze()
             if pool is not None:
                 pool.shutdown(wait=True, cancel_futures=True)
 
@@ -294,6 +299,9 @@ _WORKER: Analysis | None = None
 def _start_worker(project: str) -> None:
     global _WORKER
     _WORKER = Analysis(ProgramDB(project))
+    # A worker only decompiles: what it starts with is never garbage.
+    gc.collect()
+    gc.freeze()
     # A worker whose parent was killed has nobody to work for, and would
     # otherwise wait for ever.
     threading.Thread(target=_leave_with_parent, daemon=True).start()
