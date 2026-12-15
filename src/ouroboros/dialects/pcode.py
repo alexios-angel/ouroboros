@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from functools import lru_cache
+from typing import Any
 
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, IntegerAttr, IntegerType, StringAttr, i1
 from xdsl.ir import Block, Dialect, Operation, ParametrizedAttribute, SSAValue
@@ -106,7 +107,8 @@ COMPUTE: dict[int, type[Compute]] = {
 }
 
 
-_NUMBER: dict[type[Operation], int] = {made: number for number, made in COMPUTE.items()}
+# The p-code number of each computation's class. Anything else has none, a block too.
+NUMBER_OF: dict[type, int] = {made: number for number, made in COMPUTE.items()}
 
 
 def compute(opcode: int, inputs: Sequence[SSAValue], size: int) -> Compute:
@@ -116,7 +118,7 @@ def compute(opcode: int, inputs: Sequence[SSAValue], size: int) -> Compute:
 
 def opcode_of(op: Operation) -> int | None:
     """The p-code number of a computation, as `sleigh.types.OPCODES` has it."""
-    return _NUMBER.get(type(op))
+    return NUMBER_OF.get(type(op))
 
 
 @irdl_op_definition
@@ -140,7 +142,7 @@ class ConstOp(IRDLOperation):
         """The value as an unsigned number."""
         held = self.properties["value"]
         assert isinstance(held, IntegerAttr)
-        return held.value.data & ((1 << (8 * size_of(self.result))) - 1)
+        return held.value.data & ((1 << (8 * size_of(_item(self.results, 0)))) - 1)
 
 
 @lru_cache(maxsize=4096)
@@ -150,10 +152,19 @@ def _number(value: int, size: int) -> IntegerAttr[IntegerType]:
     return IntegerAttr(value, int_type(size), truncate_bits=True)
 
 
+# Whether what made a value is a `pcode.const`, by its class. Most values are made by
+# something else, and asking the class says so at a fifth of what asking the maker costs.
+_IS_CONST: dict[type, bool] = {}
+
+
 def constant(value: SSAValue) -> int | None:
     """The number a value is known to be, when a `pcode.const` made it."""
-    owner = value.owner
-    return owner.number if isinstance(owner, ConstOp) else None
+    owner: Any = value.owner
+    kind = type(owner)
+    held = _IS_CONST.get(kind)
+    if held is None:
+        held = _IS_CONST[kind] = isinstance(owner, ConstOp)
+    return owner.number if held else None
 
 
 @irdl_op_definition

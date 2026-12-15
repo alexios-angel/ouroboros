@@ -221,10 +221,15 @@ def linear_combination(op: Compute, b: Builder) -> SSAValue | None:
     vector = coefficients(table, mask)
     terms = shortest(vector, count, mask)
     constant_part = vector[0]
-    if len(terms) == 1 and terms[0][0] == -1 and constant_part == mask:
-        return _fewer(b, shape, b.op("INT_NEGATE", _join(b, shape, terms[0][1])))
+    negation = len(terms) == 1 and terms[0][0] == -1 and constant_part == mask
     # Added parts first, so that the rest can be taken away from them.
     terms.sort(key=lambda term: term[0] < 0)
+    # Nearly every expression is as short as it can be already. That is told from the
+    # terms, before anything is built that would only be taken apart again.
+    if (len(terms[0][1][1]) if negation else _cost(terms, constant_part)) >= shape.cost:
+        return None
+    if negation:
+        return _fewer(b, shape, b.op("INT_NEGATE", _join(b, shape, terms[0][1])))
     total: SSAValue | None = None
     for times, part in terms:
         joined = _join(b, shape, part)
@@ -249,10 +254,22 @@ def _join(b: Builder, shape: _Shape, part: _Part) -> SSAValue:
     return joined
 
 
-def _fewer(b: Builder, shape: _Shape, answer: SSAValue) -> SSAValue | None:
-    """The answer, if it takes fewer operations than what it would replace."""
-    cost = sum(1 for made in b.made if not isinstance(made, ConstOp))
-    return answer if cost < shape.cost else None
+def _cost(terms: list[tuple[int, _Part]], constant_part: int) -> int:
+    """How many operations the sum of `terms` and the constant takes, constants aside."""
+    if not terms:
+        return 0
+    # Joining some variables takes one operation fewer than there are of them, and a
+    # multiplier other than one takes one more.
+    cost = sum(len(chosen) - 1 + (abs(times) != 1) for times, (_, chosen, _) in terms)
+    # Every term after the first is added or taken away. A first term that is taken
+    # away is negated, and only when all are, since the added ones go first.
+    return cost + len(terms) - 1 + (terms[0][0] < 0) + bool(constant_part)
+
+
+def _fewer(b: Builder, shape: _Shape, answer: SSAValue) -> SSAValue:
+    """The answer, which was found beforehand to take fewer operations than it replaces."""
+    assert sum(1 for made in b.made if not isinstance(made, ConstOp)) < shape.cost
+    return answer
 
 
 @register_pass

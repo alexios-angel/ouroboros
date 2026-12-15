@@ -68,14 +68,18 @@ def _mask(size: int) -> int:
 
 @rule(GROUP, *EVERY)
 def fold_constants(op: Compute, b: Builder) -> SSAValue | None:
-    values = [constant(value) for value in op.inputs]
-    if not values or any(value is None for value in values):
+    values: list[int] = []
+    for value in op.inputs:
+        number = constant(value)
+        if number is None:
+            # Nearly always the first input already is no constant.
+            return None
+        values.append(number)
+    if not values:
         return None
     number = opcode_of(op)
     assert number is not None
-    known = evaluate(
-        number, [v for v in values if v is not None], [size_of(v) for v in op.inputs], b.size
-    )
+    known = evaluate(number, values, [size_of(v) for v in op.inputs], b.size)
     return None if known is None else b.const(known)
 
 
@@ -146,40 +150,46 @@ def part_of_a_whole(op: Compute, b: Builder) -> SSAValue | None:
     size = b.size
     if skip == 0 and size == size_of(whole):
         return whole
-    if (pieces := match(whole, "PIECE")) is not None:
-        high, low = pieces
+    # What made the whole is asked once, and every case below is one answer to it.
+    name = name_of(whole)
+    if name is None:
+        return None
+    inner = match(whole, name)
+    assert inner is not None
+    if name == "PIECE":
+        high, low = inner
         if skip + size <= size_of(low):
             return b.op("SUBPIECE", low, b.const(skip, 4))
         if skip >= size_of(low):
             return b.op("SUBPIECE", high, b.const(skip - size_of(low), 4))
     # A quotient or remainder of two widened values is that of the values.
-    for name in ("INT_DIV", "INT_REM"):
-        if skip == 0 and (inner := match(whole, name)) is not None:
+    elif name in ("INT_DIV", "INT_REM"):
+        if skip == 0:
             sides = [match(side, "INT_ZEXT") for side in inner]
             if all(s is not None and size_of(s[0]) == size for s in sides):
                 return b.op(name, *(s[0] for s in sides if s is not None))
-    for widening in ("INT_ZEXT", "INT_SEXT"):
-        if (inner := match(whole, widening)) is not None:
-            narrow = inner[0]
-            if skip + size <= size_of(narrow):
-                return b.op("SUBPIECE", narrow, b.const(skip, 4))
-            if skip == 0:
-                return b.op(widening, narrow)
-            if skip >= size_of(narrow) and widening == "INT_ZEXT":
-                return b.const(0)
-    if (inner := match(whole, "SUBPIECE")) is not None and (
-        first := constant(inner[1])
-    ) is not None:
-        return b.op("SUBPIECE", inner[0], b.const(first + skip, 4))
+    elif name in ("INT_ZEXT", "INT_SEXT"):
+        narrow = inner[0]
+        if skip + size <= size_of(narrow):
+            return b.op("SUBPIECE", narrow, b.const(skip, 4))
+        if skip == 0:
+            return b.op(name, narrow)
+        if skip >= size_of(narrow) and name == "INT_ZEXT":
+            return b.const(0)
+    elif name == "SUBPIECE":
+        if (first := constant(inner[1])) is not None:
+            return b.op("SUBPIECE", inner[0], b.const(first + skip, 4))
     # The low part of a sum, product or bitwise result is that of the low parts.
-    if skip == 0:
-        for name in ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR"):
-            if (inner := match(whole, name)) is not None and any(
-                name_of(v) in ("INT_ZEXT", "INT_SEXT", "PIECE") or constant(v) is not None
-                for v in inner
-            ):
-                zero = b.const(0, 4)
-                return b.op(name, *(b.op("SUBPIECE", v, zero) for v in inner))
+    elif (
+        skip == 0
+        and name in ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR")
+        and any(
+            name_of(v) in ("INT_ZEXT", "INT_SEXT", "PIECE") or constant(v) is not None
+            for v in inner
+        )
+    ):
+        zero = b.const(0, 4)
+        return b.op(name, *(b.op("SUBPIECE", v, zero) for v in inner))
     return None
 
 

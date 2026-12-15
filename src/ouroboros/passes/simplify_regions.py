@@ -13,24 +13,70 @@ parts for its JavaScript dialect taken out.
 """
 
 from collections.abc import Iterator, Sequence
+from typing import cast
 
 from xdsl.dialects import cf
-from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue, Use
-from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
+from xdsl.ir import Block, BlockArgument, Operation, OpResult, Region, SSAValue, Use
+from xdsl.traits import (
+    IsTerminator,
+    MemoryAllocEffect,
+    MemoryEffect,
+    MemoryFreeEffect,
+    MemoryReadEffect,
+    MemoryWriteEffect,
+    NoMemoryEffect,
+    SymbolOpInterface,
+    is_side_effect_free,
+)
 
 from ouroboros.passes.cfg_to_scf import Edge, predecessors
 from ouroboros.passes.dominance import successors
 
+# What the class of an operation settles of it: how many successors it hands values to
+# (one or two for `cf`'s branches, none for anything else), whether it ends a block, and
+# whether it is dead once nothing reads it. The last is None where the class leaves its
+# effects to the operation. A class's traits never change, so each is asked once a class
+# and not once an operation every time a region is cleaned.
+_Facts = tuple[int, bool, bool | None]
+_FACTS: dict[type[Operation], _Facts] = {}
+# The effect traits that say the same of every operation, by the function that answers.
+_SAME_FOR_ALL = frozenset(
+    trait.get_effects.__func__
+    for trait in (
+        NoMemoryEffect,
+        MemoryReadEffect,
+        MemoryWriteEffect,
+        MemoryAllocEffect,
+        MemoryFreeEffect,
+    )
+)
+
+
+def _learn(op: Operation) -> _Facts:
+    kind = type(op)
+    hands = 1 if isinstance(op, cf.BranchOp) else 2 if isinstance(op, cf.ConditionalBranchOp) else 0
+    ends = kind.has_trait(IsTerminator)
+    dead: bool | None = False
+    if not ends and not kind.has_trait(SymbolOpInterface):
+        answers = {
+            type(trait).get_effects.__func__ for trait in kind.get_traits_of_type(MemoryEffect)
+        }
+        # With no effect trait at all the effects are unknown, and that too is the same
+        # for every operation of the class.
+        dead = is_side_effect_free(op) if answers <= _SAME_FOR_ALL else None
+    _FACTS[kind] = found = (hands, ends, dead)
+    return found
+
 
 def successor_operands(branch: Operation) -> tuple[Sequence[SSAValue], ...] | None:
     """The operands a branch hands each successor, or None if `branch` is not one."""
-    match branch:
-        case cf.BranchOp():
-            return (branch.arguments,)
-        case cf.ConditionalBranchOp():
-            return (branch.then_arguments, branch.else_arguments)
-        case _:
-            return None
+    hands = (_FACTS.get(type(branch)) or _learn(branch))[0]
+    if hands == 1:
+        return (cast("cf.BranchOp", branch).arguments,)
+    if hands == 2:
+        split = cast("cf.ConditionalBranchOp", branch)
+        return (split.then_arguments, split.else_arguments)
+    return None
 
 
 def fed_argument(use: Use) -> BlockArgument | None:
@@ -49,7 +95,7 @@ def fed_argument(use: Use) -> BlockArgument | None:
 
 def _is_branch(op: Operation | None) -> bool:
     """Whether the op forwards operands to its successors' arguments."""
-    return op is not None and successor_operands(op) is not None
+    return op is not None and (_FACTS.get(type(op)) or _learn(op))[0] != 0
 
 
 def post_order(entry: Block) -> Iterator[Block]:
@@ -99,11 +145,9 @@ def erase_unreachable_blocks(regions: Sequence[Region]) -> bool:
 
 
 def _would_be_trivially_dead(op: Operation) -> bool:
-    return (
-        not op.has_trait(IsTerminator)
-        and not op.has_trait(SymbolOpInterface)
-        and is_side_effect_free(op)
-    )
+    """Whether the op neither ends a block, nor is a symbol, nor has any effect."""
+    dead = (_FACTS.get(type(op)) or _learn(op))[2]
+    return is_side_effect_free(op) if dead is None else dead
 
 
 def is_trivially_dead(op: Operation) -> bool:
@@ -129,21 +173,25 @@ class _Liveness:
         # read, but for those of a region's first block, which nothing hands over.
         self._blocks: dict[Block, bool] = {}
         # What was found live and has not yet passed the word on.
-        self._work: list[Operation | BlockArgument] = []
+        self._work: list[Operation] = []
+        self._waiting: list[BlockArgument] = []
         for region in regions:
             self._roots(region)
-        while self._work:
-            item = self._work.pop()
-            if isinstance(item, BlockArgument):
-                self._argument(item)
-            else:
-                self._operation(item)
+        while self._work or self._waiting:
+            while self._work:
+                self._operation(self._work.pop())
+            while self._waiting:
+                self._argument(self._waiting.pop())
 
-    def _found(self, item: Operation | BlockArgument) -> None:
-        live = self.arguments if isinstance(item, BlockArgument) else self.ops
-        if item not in live:
-            live.add(item)  # ty: ignore[invalid-argument-type]
-            self._work.append(item)
+    def _live(self, op: Operation) -> None:
+        if op not in self.ops:
+            self.ops.add(op)
+            self._work.append(op)
+
+    def _handed(self, argument: BlockArgument) -> None:
+        if argument not in self.arguments:
+            self.arguments.add(argument)
+            self._waiting.append(argument)
 
     def _roots(self, region: Region) -> None:
         """Mark what is live whatever reads it, in every block that can be reached."""
@@ -155,25 +203,28 @@ class _Liveness:
             for op in block.ops:
                 for nested in op.regions:
                     self._roots(nested)
-                if op.has_trait(IsTerminator):
-                    self._found(op)
-                    if not _is_branch(op):
+                hands, ends, dead = _FACTS.get(type(op)) or _learn(op)
+                if ends:
+                    self._live(op)
+                    if not hands:
                         for successor in op.successors:
                             for argument in successor.args:
-                                self._found(argument)
-                elif not _would_be_trivially_dead(op):
-                    self._found(op)
+                                self._handed(argument)
+                elif not (is_side_effect_free(op) if dead is None else dead):
+                    self._live(op)
 
     def _read(self, value: SSAValue) -> None:
         """Something live reads `value`."""
-        if isinstance(value, BlockArgument):
+        # Nearly every value is an operation's result, which the first test settles.
+        made = type(value) is OpResult
+        if not made and isinstance(value, BlockArgument):
             if self._blocks.get(value.block):
-                self._found(value)
+                self._handed(value)
             return
-        op = value.owner
-        assert isinstance(op, Operation)
+        assert made or isinstance(value.owner, Operation)
+        op = cast("Operation", value.owner)
         if op.parent in self._blocks:
-            self._found(op)
+            self._live(op)
 
     def _operation(self, op: Operation) -> None:
         """A live operation reads its operands, but for those a branch hands on."""

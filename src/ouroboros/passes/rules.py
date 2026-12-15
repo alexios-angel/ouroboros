@@ -19,9 +19,22 @@ from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 from xdsl.ir import Operation, Region, SSAValue
-from xdsl.pattern_rewriter import PatternRewriter, PatternRewriteWalker, RewritePattern
+from xdsl.pattern_rewriter import (
+    PatternRewriter,
+    PatternRewriterListener,
+    PatternRewriteWalker,
+    RewritePattern,
+)
 
-from ouroboros.dialects.pcode import Compute, ConstOp, compute, constant, opcode_of, size_of
+from ouroboros.dialects.pcode import (
+    COMPUTE,
+    NUMBER_OF,
+    Compute,
+    ConstOp,
+    compute,
+    constant,
+    size_of,
+)
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 Rule = Callable[[Compute, "Builder"], SSAValue | None]
@@ -94,18 +107,22 @@ class Builder:
         return made.result
 
 
+# Only the class of a computation has a number, so these ask the class of what made a
+# value and need not first ask whether that is a computation.
+_number = NUMBER_OF.get
+
+
 def match(value: SSAValue, name: str) -> Sequence[SSAValue] | None:
     """The inputs of the computation that made `value`, if it is the one named."""
-    owner = value.owner
-    if isinstance(owner, Compute) and opcode_of(owner) == OPCODE_NUMBERS[name]:
+    owner: Any = value.owner
+    if _number(type(owner)) == OPCODE_NUMBERS[name]:
         return owner.inputs
     return None
 
 
 def name_of(value: SSAValue) -> str | None:
     """The p-code name of the computation that made `value`."""
-    owner = value.owner
-    number = opcode_of(owner) if isinstance(owner, Operation) else None
+    number = _number(type(value.owner))
     return None if number is None else OPCODES[number]
 
 
@@ -114,7 +131,7 @@ def is_truth(value: SSAValue) -> bool:
     owner = value.owner
     if isinstance(owner, ConstOp):
         return owner.number in (0, 1)
-    return isinstance(owner, Compute) and opcode_of(owner) in TRUTH
+    return _number(type(owner)) in TRUTH
 
 
 def same(a: SSAValue, b: SSAValue) -> bool:
@@ -128,15 +145,17 @@ def same(a: SSAValue, b: SSAValue) -> bool:
 class _Apply(RewritePattern):
     def __init__(self, groups: Sequence[str]) -> None:
         self.kept: dict[Any, Any] = {}
-        self.table: dict[int, list[Rule]] = {}
+        # The rules for each class of computation. A name that is no computation's has
+        # no class, and its rules are never asked.
+        self.table: dict[type[Operation], list[Rule]] = {}
         for group in groups:
             for number, rules in _GROUPS.get(group, {}).items():
-                self.table.setdefault(number, []).extend(rules)
+                if number in COMPUTE:
+                    self.table.setdefault(COMPUTE[number], []).extend(rules)
 
     def match_and_rewrite(self, op: Operation, rewriter: PatternRewriter) -> None:
-        # Only a computation has a number, so this passes over everything else as well.
-        number = opcode_of(op)
-        functions = None if number is None else self.table.get(number)
+        # Only a computation's class has rules, so this passes over everything else.
+        functions = self.table.get(type(op))
         if functions is None:
             return
         op = cast("Compute", op)
@@ -158,6 +177,38 @@ class _Apply(RewritePattern):
             return
 
 
+class _Walker(PatternRewriteWalker):
+    """xDSL's walker, less what it readies for every operation and `_Apply` never uses.
+
+    Its own loop gives the rewriter a place to insert at and clears its name hint before
+    each operation it comes to. `_Apply` replaces an operation where it stands and names
+    nothing, so those two are left out. The order of work is xDSL's, to the operation.
+    """
+
+    def _process_worklist(self, listener: PatternRewriterListener) -> bool:
+        worklist = self._worklist
+        try:
+            op = worklist.pop()
+        except IndexError:
+            return False
+        rewriter = PatternRewriter(op)
+        rewriter.extend_from_listener(listener)
+        apply = self.pattern.match_and_rewrite
+        changed = False
+        while True:
+            rewriter.has_done_action = False
+            rewriter.current_operation = op
+            try:
+                apply(op, rewriter)
+            except Exception as error:
+                op.emit_error(f"Error while applying pattern: {error}", underlying_error=error)
+            changed |= rewriter.has_done_action
+            try:
+                op = worklist.pop()
+            except IndexError:
+                return changed
+
+
 def run_rules(region: Region, groups: Sequence[str]) -> bool:
     """Apply the rules of `groups` all over `region` until none fits. True if any did."""
-    return PatternRewriteWalker(_Apply(groups), apply_recursively=True).rewrite_region(region)
+    return _Walker(_Apply(groups), apply_recursively=True).rewrite_region(region)

@@ -7,11 +7,20 @@ from typing import cast
 
 import pytest
 from tests.support import CORPUS, analysed
-from xdsl.dialects import cf, func
+from xdsl.dialects import cf, func, scf
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
-from ouroboros.dialects.pcode import COMPUTE, ConstOp, LoadOp, compute, constant, int_type
+from ouroboros.dialects.pcode import (
+    COMPUTE,
+    BoolOp,
+    ConstOp,
+    LoadOp,
+    StoreOp,
+    compute,
+    constant,
+    int_type,
+)
 from ouroboros.passes import double_prec, known_bits, mba, simplify_regions
 from ouroboros.passes.known_bits import known_bits as bits
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
@@ -118,7 +127,14 @@ def test_linear_mba_is_one_operation(build, want: str) -> None:
 
 def test_mba_leaves_plain_code_alone() -> None:
     x, y = unknown(), unknown()
-    for plain in (op("INT_ADD", x, y), op("INT_AND", x, const(0xFF)), op("INT_MULT", x, y)):
+    plain_ones = (
+        op("INT_ADD", x, y),
+        op("INT_AND", x, const(0xFF)),
+        op("INT_MULT", x, y),
+        # Two parts, both taken away: the negation of the first is counted too.
+        op("INT_SUB", op("INT_2COMP", x), y),
+    )
+    for plain in plain_ones:
         assert mba.linear_combination(plain.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
 
 
@@ -324,6 +340,38 @@ def test_dead_code_marks_what_going_over_it_again_marks(
     region = Region([Block([one, unread, cf.BranchOp(after, one.result)]), after, unreached])
     live = Checked([region])
     assert one in live.ops and unread not in live.ops
+
+
+def test_what_is_kept_of_a_class_is_what_its_traits_say_of_each_operation() -> None:
+    def said_by_its_traits(op: Operation) -> bool:
+        return (
+            not op.has_trait(IsTerminator)
+            and not op.has_trait(SymbolOpInterface)
+            and is_side_effect_free(op)
+        )
+
+    def choice(*body: Operation) -> scf.IfOp:
+        flag = BoolOp.create(operands=(const(1, 1),), result_types=(scf.i1,))
+        return scf.IfOp(flag.result, [], [*body, scf.YieldOp()], [scf.YieldOp()])
+
+    five = ConstOp.of(5, 4)
+    quiet = choice()
+    storing = choice(StoreOp.of(five.result, five.result))
+    jump = cf.BranchOp(Block())
+    # Whether a choice does anything hangs on what is inside it, so one answer cannot
+    # stand for its class, whichever of the two is met first.
+    for order in ((quiet, storing), (storing, quiet)):
+        simplify_regions._FACTS.clear()
+        for op in (*order, five, storing.true_region.block.first_op, jump, *order):
+            assert op is not None
+            assert simplify_regions._would_be_trivially_dead(op) == said_by_its_traits(op), op.name
+        assert simplify_regions._FACTS[scf.IfOp][2] is None
+    assert simplify_regions._would_be_trivially_dead(quiet)
+    assert not simplify_regions._would_be_trivially_dead(storing)
+    assert simplify_regions._FACTS[ConstOp] == (0, False, True)
+    assert simplify_regions._FACTS[StoreOp] == (0, False, False)
+    assert simplify_regions._FACTS[cf.BranchOp] == (1, True, False)
+    assert successor_operands(jump) == (jump.arguments,) and successor_operands(five) is None
 
 
 def test_strings_and_symbols_are_named(tmp_path: Path) -> None:
