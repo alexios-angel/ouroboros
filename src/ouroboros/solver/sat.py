@@ -18,6 +18,8 @@ class Sat:
         self.clauses: list[list[int]] = []
         self.count = 0
         self.empty = False
+        # Clauses looked at by the last `solve`, which is what its budget counts.
+        self.steps = 0
 
     def new(self) -> int:
         self.count += 1
@@ -34,6 +36,7 @@ class Sat:
 
     def solve(self, budget: int) -> list[bool] | bool | None:
         """A truth value per variable (index 0 unused); False for none; None when spent."""
+        self.steps = 0
         if self.empty:
             return False
         value: list[int] = [0] * (self.count + 1)  # 1 true, -1 false, 0 free
@@ -97,6 +100,7 @@ class Sat:
                             break
                         assign(clause[0], clause)
                 watches[false] = keep
+            self.steps = steps
             if steps > budget:
                 return None
             if conflict is not None:

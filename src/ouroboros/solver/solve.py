@@ -15,6 +15,7 @@ from typing import Final
 
 from ouroboros.core.registry import register_solver, registry
 from ouroboros.solver import expr as E
+from ouroboros.solver import native
 from ouroboros.solver.blast import Blaster
 from ouroboros.solver.expr import Expr
 
@@ -142,6 +143,10 @@ class PythonSolver:
         return True
 
     def search(self, conditions: Sequence[Expr], budget: int) -> Answer:
+        # The compiled search, when one is built, gives what the lines after it give.
+        compiled = native.search(conditions, budget)
+        if compiled is not None:
+            return Answer((UNSAT, SAT, UNKNOWN)[compiled[0]], compiled[1], self.name)
         blaster = Blaster()
         for condition in conditions:
             blaster.sat.add([blaster.bits(condition)[0]])

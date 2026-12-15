@@ -277,6 +277,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.wide:
         return wide(args.wide)
+    # The gates decide on the Python alone; a compiled module is held to it by its own test.
+    # An empty OURO_PURE in the environment runs them with what is built.
+    os.environ.setdefault("OURO_PURE", "1")
     results = [GATES[name]() for name in (args.gates or GATES)]
     for gate in results:
         state = "PASS" if gate.ok else "FAIL"
