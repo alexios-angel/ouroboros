@@ -46,6 +46,10 @@ RETURNED = "return"
 CALLED = "call"  # a call nobody handled; `target` holds the callee, if known
 BAD = "bad"  # bytes that are not an instruction, or outside the program
 
+# What an instruction's operations give when they do not end with an address to go on at.
+OUT_OF_BUDGET, DEPENDS, JUMPED, LEFT, CALLS = -1, -2, -3, -4, -5
+ENDS = {OUT_OF_BUDGET: BUDGET, DEPENDS: UNKNOWN, JUMPED: INDIRECT, LEFT: RETURNED, CALLS: CALLED}
+
 _OP = OPCODE_NUMBERS
 
 
@@ -400,10 +404,51 @@ class VM:
         """The length and p-code of the instruction at `address`, from the file's bytes."""
         return self.analysis.pcode(address)
 
+    def operations(self, ops: Sequence[RawPcodeOp], at: int, following: int) -> int:
+        """Run an instruction's operations from number `at`.
+
+        Gives the address to go on at (`following`, unless a branch says otherwise), or a
+        number below zero when the run ends here: `ENDS` says why.
+        """
+        count = len(ops)
+        while at < count:
+            self.steps += 1
+            if self.steps > self.budget:
+                return OUT_OF_BUDGET
+            op = ops[at]
+            code = op.opcode
+            if code in (BRANCH, CBRANCH):
+                if code == CBRANCH:
+                    condition = self.value(op.inputs[1])
+                    if condition is None:
+                        return DEPENDS
+                    if not condition & 1:
+                        at += 1
+                        continue
+                target = op.inputs[0]
+                if target.space == CONST_SPACE:
+                    at += _signed(target.offset, target.size)
+                    continue
+                return target.offset
+            if code in (BRANCHIND, RETURN):
+                self.target = self.value(op.inputs[0])
+                return JUMPED if code == BRANCHIND else LEFT
+            if code in (CALL, CALLIND):
+                callee = op.inputs[0].offset if code == CALL else self.value(op.inputs[0])
+                ram = self.analysis.language.default_space.index
+                if op.inputs[0].space != ram and code == CALL:
+                    callee = None
+                if self.on_call is None or not self.on_call(self, callee):
+                    self.target = callee
+                    return CALLS
+                at += 1
+                continue
+            self.execute(op)
+            at += 1
+        return following
+
     def run(self, start: int, stop: frozenset[int] | set[int] = frozenset()) -> str:
         """Run from `start` and say why the run ended. `pc` is the last address reached."""
-        analysis = self.analysis
-        ram = analysis.language.default_space.index
         pc = start
         self.target = None
         first = True
@@ -420,43 +465,9 @@ class VM:
                 return BAD
             if not ops and length == 0:
                 return BAD
-            following = pc + length
-            at = 0
-            count = len(ops)
-            while at < count:
-                self.steps += 1
-                if self.steps > self.budget:
-                    return BUDGET
-                op = ops[at]
-                code = op.opcode
-                if code in (BRANCH, CBRANCH):
-                    if code == CBRANCH:
-                        condition = self.value(op.inputs[1])
-                        if condition is None:
-                            return UNKNOWN
-                        if not condition & 1:
-                            at += 1
-                            continue
-                    target = op.inputs[0]
-                    if target.space == CONST_SPACE:
-                        at += _signed(target.offset, target.size)
-                        continue
-                    following = target.offset
-                    break
-                if code in (BRANCHIND, RETURN):
-                    self.target = self.value(op.inputs[0])
-                    return INDIRECT if code == BRANCHIND else RETURNED
-                if code in (CALL, CALLIND):
-                    callee = op.inputs[0].offset if code == CALL else self.value(op.inputs[0])
-                    if op.inputs[0].space != ram and code == CALL:
-                        callee = None
-                    if self.on_call is None or not self.on_call(self, callee):
-                        self.target = callee
-                        return CALLED
-                    at += 1
-                    continue
-                self.execute(op)
-                at += 1
+            went = self.operations(ops, 0, pc + length)
+            if went < 0:
+                return ENDS[went]
             if any(hook(self, pc) is False for hook in self.post):
                 return STOPPED
-            pc = following
+            pc = went

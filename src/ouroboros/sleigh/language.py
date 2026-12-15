@@ -260,6 +260,14 @@ class Language:
         ).fetchone()
         return None if row is None else row[0]
 
+    def registers_end(self) -> int:
+        """One past the last byte of the register space that a named register takes up."""
+        (end,) = self._db.execute(
+            "SELECT max(offset + size) FROM registers WHERE space = ?",
+            (self.register_space.index,),
+        ).fetchone()
+        return end or 0
+
     def register(self, name: str) -> tuple[int, int, int] | None:
         row = self._db.execute(
             "SELECT space, offset, size FROM registers WHERE name = ?", (name,)

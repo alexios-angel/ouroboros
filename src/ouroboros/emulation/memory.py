@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 PAGE = 4096
 EXECUTE, WRITE, READ = 1, 2, 4
+# ponytail: the unwritten pages kept are dropped all at once when there are this many.
+UNWRITTEN = 256
 ACCESS = {READ: "read", WRITE: "write", EXECUTE: "fetch"}
 
 # Gives up to `size` bytes at an address; fewer when the source ends first.
@@ -43,7 +45,7 @@ class Region:
 
 
 class Memory:
-    __slots__ = ("_last", "pages", "regions")
+    __slots__ = ("_last", "_unwritten", "pages", "regions")
 
     def __init__(self) -> None:
         self.regions: list[Region] = []
@@ -51,6 +53,9 @@ class Memory:
         self._last: Region | None = None
         # Only pages something wrote to, by page number.
         self.pages: dict[int, bytearray] = {}
+        # Pages nothing wrote to, as their sources gave them: code reads its data from the
+        # same few again and again. What they hold depends on the regions alone.
+        self._unwritten: dict[int, bytes] = {}
 
     def map(
         self,
@@ -67,6 +72,7 @@ class Memory:
         made = Region(start, size, permissions, name, source)
         self.regions.insert(bisect_right(self.regions, start, key=lambda r: r.start), made)
         self._last = None
+        self._unwritten.clear()
         return made
 
     def _exact(self, start: int) -> Region:
@@ -81,6 +87,7 @@ class Memory:
         region = self._exact(start)
         self.regions.remove(region)
         self._last = None
+        self._unwritten.clear()
         for page in range(region.start // PAGE, (region.stop - 1) // PAGE + 1):
             if not any(r.start < (page + 1) * PAGE and page * PAGE < r.stop for r in self.regions):
                 self.pages.pop(page, None)
@@ -110,8 +117,27 @@ class Memory:
             data[start - low : start - low + len(piece)] = piece
         return data
 
+    def _clean(self, page: int) -> bytes:
+        """A page nothing wrote to, read from its sources the first time only."""
+        found = self._unwritten.get(page)
+        if found is None:
+            if len(self._unwritten) >= UNWRITTEN:
+                self._unwritten.clear()
+            found = self._unwritten[page] = bytes(self._fresh(page))
+        return found
+
     def read(self, address: int, size: int, access: int = READ, *, short: bool = False) -> bytes:
         """`size` bytes at `address`. With `short`, stops where the access is not allowed."""
+        # Nearly every read lies in one page of the region the last one was in; the lines
+        # after these give the same bytes for it.
+        last = self._last
+        if last is not None and last.start <= address and last.permissions & access:
+            offset = address % PAGE
+            if address + size <= last.start + last.size and offset + size <= PAGE:
+                page = self.pages.get(address // PAGE)
+                if page is None:
+                    return self._clean(address // PAGE)[offset : offset + size]
+                return bytes(page[offset : offset + size])
         out = bytearray()
         while len(out) < size:
             at = address + len(out)
@@ -122,7 +148,7 @@ class Memory:
                 raise Fault(access, at, region is not None)
             count = min(size - len(out), region.stop - at, PAGE - at % PAGE)
             page = self.pages.get(at // PAGE)
-            data = page if page is not None else self._fresh(at // PAGE)
+            data = page if page is not None else self._clean(at // PAGE)
             out += data[at % PAGE : at % PAGE + count]
         return bytes(out)
 
@@ -149,4 +175,5 @@ class Memory:
         regions, pages = saved
         self.regions = [Region(r.start, r.size, r.permissions, r.name, r.source) for r in regions]
         self._last = None
+        self._unwritten.clear()
         self.pages = {page: bytearray(data) for page, data in pages.items()}

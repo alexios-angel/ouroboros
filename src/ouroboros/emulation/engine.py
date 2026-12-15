@@ -88,6 +88,10 @@ class Engine:
         )
         self.gates: dict[int, Gate] = {}
         self._hooks: dict[str, dict[int, tuple[Callable[..., Any], int, int]]] = {}
+        # The hooks of each kind as they are called, made again when one is added or taken
+        # away; and the addresses outside which no read hook and no write hook can fire.
+        self._listed: dict[str, tuple[tuple[Callable[..., Any], int, int], ...]] = {}
+        self._spans: dict[str, tuple[int, float]] = {}
         self._handles = 0
         self._stop: str | None = None
         # Whether the last run was stopped by `pause`, to be gone on with, and not by its end.
@@ -184,6 +188,7 @@ class Engine:
         """Call `callback` for events of `kind` at addresses `begin` to `end`. Gives a handle."""
         self._handles += 1
         self._hooks.setdefault(kind, {})[self._handles] = (callback, begin, end)
+        self._list()
         if kind in (READS, WRITES):
             self.cpu.on_access = self._access
         return self._handles
@@ -191,11 +196,19 @@ class Engine:
     def hook_del(self, handle: int) -> None:
         for hooks in self._hooks.values():
             hooks.pop(handle, None)
+        self._list()
+
+    def _list(self) -> None:
+        for kind, hooks in self._hooks.items():
+            listed = self._listed[kind] = tuple(hooks.values())
+            ends = [float("inf") if end < 0 else end for _, _, end in listed]
+            self._spans[kind] = (min((b for _, b, _ in listed), default=1), max(ends, default=0))
 
     def _fire(self, kind: str, address: int, *told: Any) -> list[Any]:
+        # A hook added or taken away by one of these is in the next list, not this one.
         return [
             callback(self, *told)
-            for callback, begin, end in list(self._hooks.get(kind, {}).values())
+            for callback, begin, end in self._listed.get(kind, ())
             if begin <= address and (end < 0 or address <= end)
         ]
 
@@ -222,7 +235,10 @@ class Engine:
         return self._stop is None and not self._yield
 
     def _access(self, address: int, size: int, wrote: bool) -> None:
-        self._fire(WRITES if wrote else READS, address, address, size)
+        kind = WRITES if wrote else READS
+        low, high = self._spans.get(kind, (1, 0))
+        if low <= address <= high:
+            self._fire(kind, address, address, size)
 
     def _userop(self, op: RawPcodeOp) -> Value:
         name = self.analysis.language.userop_name(op.inputs[0].offset)
