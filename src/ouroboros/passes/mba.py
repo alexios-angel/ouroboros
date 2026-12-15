@@ -16,6 +16,7 @@ when it is shorter.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from functools import lru_cache
 from itertools import combinations
 
 from xdsl.dialects.builtin import ModuleOp
@@ -24,8 +25,8 @@ from xdsl.ir import SSAValue
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import Compute, ConstOp, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.known_bits import FOLDS, settle
 from ouroboros.passes.known_bits import GROUP as KNOWN_BITS
-from ouroboros.passes.known_bits import settle
 from ouroboros.passes.rules import Builder, name_of, rule
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 
@@ -204,6 +205,48 @@ def shortest(vector: list[int], count: int, mask: int) -> list[tuple[int, _Part]
     return terms
 
 
+def _form(
+    table: Sequence[int], count: int, mask: int
+) -> tuple[list[tuple[int, _Part]], int, bool, int]:
+    """The shortest sum that has an expression's values.
+
+    Its terms, its constant, whether it is the negation of one term, and how many
+    operations it takes to write.
+    """
+    vector = coefficients(table, mask)
+    terms = shortest(vector, count, mask)
+    constant_part = vector[0]
+    negation = len(terms) == 1 and terms[0][0] == -1 and constant_part == mask
+    # Added parts first, so that the rest can be taken away from them.
+    terms.sort(key=lambda term: term[0] < 0)
+    cost = len(terms[0][1][1]) if negation else _cost(terms, constant_part)
+    return terms, constant_part, negation, cost
+
+
+# An input of a single operation: a variable by its number, or a constant.
+_Input = tuple[bool, int]
+
+
+@lru_cache(maxsize=1024)
+def _alone(name: str, mask: int, inputs: tuple[_Input, ...]) -> bool:
+    """Whether one operation over variables and constants can be written with none.
+
+    Nearly every expression the rule is asked about is a single operation, `x + 8` or
+    `x & y`, and next to none of those is a variable or a constant in disguise. The
+    answer hangs only on the operation, the width and which input is what, so it is
+    worked out from those and kept: a function asks the same ones in every sweep.
+    """
+    count = 1 + max(number for variable, number in inputs if variable)
+    table = []
+    for point in range(1 << count):
+        given = [
+            (mask if point >> number & 1 else 0) if variable else number
+            for variable, number in inputs
+        ]
+        table.append(_OPERATIONS[name](given[0], given[1] if len(given) > 1 else 0) & mask)
+    return _form(table, count, mask)[3] < 1
+
+
 @rule(GROUP, *BITWISE, *ARITHMETIC)
 def linear_combination(op: Compute, b: Builder) -> SSAValue | None:
     most = min(variables, 4)
@@ -212,21 +255,25 @@ def linear_combination(op: Compute, b: Builder) -> SSAValue | None:
     if not 0 < count <= most:
         return None
     mask = shape.mask
+    if shape.cost == 1:
+        inputs = tuple(
+            (True, shape.leaves.index(value))
+            if (number := constant(value)) is None
+            else (False, number)
+            for value in op.inputs
+        )
+        if not _alone(name_of(op.result) or "", mask, inputs):
+            return None
     table = [
         shape.at(
             op.result, {leaf: mask if point >> i & 1 else 0 for i, leaf in enumerate(shape.leaves)}
         )
         for point in range(1 << count)
     ]
-    vector = coefficients(table, mask)
-    terms = shortest(vector, count, mask)
-    constant_part = vector[0]
-    negation = len(terms) == 1 and terms[0][0] == -1 and constant_part == mask
-    # Added parts first, so that the rest can be taken away from them.
-    terms.sort(key=lambda term: term[0] < 0)
+    terms, constant_part, negation, cost = _form(table, count, mask)
     # Nearly every expression is as short as it can be already. That is told from the
     # terms, before anything is built that would only be taken apart again.
-    if (len(terms[0][1][1]) if negation else _cost(terms, constant_part)) >= shape.cost:
+    if cost >= shape.cost:
         return None
     if negation:
         return _fewer(b, shape, b.op("INT_NEGATE", _join(b, shape, terms[0][1])))
@@ -280,7 +327,9 @@ class MixedBooleanArithmetic:
         global variables
         before = variables
         variables = int(context.options.get(self.name, {}).get("variables", before))
+        groups = (SIMPLIFY, KNOWN_BITS, GROUP)
         try:
-            settle(body_of(module), context, (SIMPLIFY, KNOWN_BITS, GROUP))
+            if settle(body_of(module), context, groups):
+                context.left_at_rest = frozenset((*groups, FOLDS))
         finally:
             variables = before

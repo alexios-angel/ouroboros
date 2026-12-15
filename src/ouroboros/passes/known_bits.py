@@ -41,6 +41,9 @@ from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 GROUP = "known_bits"
+# The name, where a pass says what it left at rest, of the folding `settle` does
+# besides running rules. No rule group has it.
+FOLDS = "the folds of settle"
 # How far back through the computations of a value the bits are followed.
 DEPTH = 8
 # The most cases a recovered switch may have.
@@ -462,19 +465,25 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
     return changed
 
 
-def settle(region: Region, context: FunctionContext, groups: tuple[str, ...]) -> None:
-    """Fold everything that is settled, until nothing more is."""
+def settle(region: Region, context: FunctionContext, groups: tuple[str, ...]) -> bool:
+    """Fold everything that is settled, until nothing more is.
+
+    True when the function came to rest: `simplify` did, and then no fold found
+    anything. Run again on a function left like that, with the same groups or fewer,
+    this would change nothing.
+    """
     program = context.analysis.program
     bigendian = context.analysis.language.bigendian
     for _ in range(8):
-        simplify(region, groups)
+        rested = simplify(region, groups)
         changed = fold_loads(region, program, bigendian)
         changed |= recover_switches(region, program, bigendian)
         changed |= fold_branches(region)
         # Constants that only hold because some path can never run.
         changed |= propagate_constants(region)
         if not changed:
-            return
+            return rested
+    return False
 
 
 @register_pass
@@ -482,4 +491,10 @@ class KnownBits:
     name = "known_bits"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        if context.found_at_rest.issuperset((SIMPLIFY, GROUP, FOLDS)):
+            # The pass before settled with these groups and more, and stopped because
+            # nothing was left to do. Settling again would ask the same questions of
+            # the same function and get the same answers.
+            context.left_at_rest = context.found_at_rest
+            return
         settle(body_of(module), context, (SIMPLIFY, GROUP))

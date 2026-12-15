@@ -37,7 +37,7 @@ from ouroboros.passes.rules import (
     run_rules,
     same,
 )
-from ouroboros.passes.simplify_regions import simplify_regions
+from ouroboros.passes.simplify_regions import clean_regions
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 SUBPIECE = OPCODE_NUMBERS["SUBPIECE"]
@@ -432,16 +432,27 @@ def narrow_arguments(region: Region) -> bool:
     return changed
 
 
-def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> None:
-    """Run the rule groups and the clean-ups until the function stops changing."""
+def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> bool:
+    """Run the rule groups and the clean-ups until the function stops changing.
+
+    True when the function came to rest: in the last round every rule of `groups` was
+    asked of every computation and had nothing to say, and no clean-up touched
+    anything. Run again on a function left like that, with the same groups or fewer,
+    this would change nothing, so a caller that knows nothing changed since may leave
+    the second run out.
+    """
     for _ in range(64):
         changed = run_rules(region, groups)
         changed |= narrow_arguments(region)
         changed |= merge_repeats(region)
         changed |= drop_unused_loads(region)
-        changed |= simplify_regions([region])
-        if not changed:
-            return
+        counted, uncounted = clean_regions([region])
+        if not (changed or counted):
+            # An argument nobody read may have gone without counting as a change. The
+            # rounds end here as they always did, but the rules have not seen the
+            # function as it now is.
+            return not uncounted
+    return False
 
 
 @register_pass

@@ -22,6 +22,7 @@ from ouroboros.dialects import high
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.prototype import recover_prototypes
+from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.ssa import (
@@ -86,4 +87,5 @@ class Heritage:
         drop_stack_checks(region)
         simplify(region)
         recover_frame(region, context)
-        simplify(region)
+        if simplify(region):
+            context.left_at_rest = frozenset((SIMPLIFY,))

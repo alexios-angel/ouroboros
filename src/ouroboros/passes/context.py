@@ -23,6 +23,13 @@ class FunctionContext:
     version: str = ""
     # Things a pass found that a later one, or the emitter, wants to know.
     notes: dict[str, Any] = field(default_factory=dict)
+    # What the pass before this one left with nothing more to do, by name: rule groups
+    # none of whose rules has anything to say of the function, and steps that would
+    # change nothing. A pass that would only run those again need not. It is true of
+    # the function exactly as that pass left it, so only the pipeline hands it over.
+    found_at_rest: frozenset[str] = frozenset()
+    # The same, said by the pass that is running for the one after it.
+    left_at_rest: frozenset[str] = frozenset()
 
 
 def body_of(module: ModuleOp) -> Region:

@@ -3,14 +3,17 @@ from __future__ import annotations
 import random
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from tests.support import CORPUS, analysed
 from xdsl.dialects import cf, func, scf
+from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
+from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import (
     COMPUTE,
     BoolOp,
@@ -22,10 +25,18 @@ from ouroboros.dialects.pcode import (
     int_type,
 )
 from ouroboros.passes import double_prec, known_bits, mba, simplify_regions
+from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.known_bits import known_bits as bits
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
-from ouroboros.passes.rules import Builder, match, rules_in
-from ouroboros.passes.simplify_regions import fed_argument, post_order, successor_operands
+from ouroboros.passes.rules import Builder, any_fits, match, rules_in
+from ouroboros.passes.simplify import GROUP as SIMPLIFY
+from ouroboros.passes.simplify import simplify
+from ouroboros.passes.simplify_regions import (
+    clean_regions,
+    fed_argument,
+    post_order,
+    successor_operands,
+)
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 
@@ -136,6 +147,36 @@ def test_mba_leaves_plain_code_alone() -> None:
     )
     for plain in plain_ones:
         assert mba.linear_combination(plain.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+
+
+def test_mba_answers_one_operation_as_the_long_way_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    x, y, ones = unknown(), unknown(), 0xFFFFFFFF
+    pairs = ((x, y), (x, x), (x, const(0)), (x, const(1)), (x, const(ones)), (const(8), x))
+    two = ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR")
+    shapes = [op(name, a, b) for name in two for a, b in pairs]
+    shapes += [op("INT_NEGATE", x), op("INT_2COMP", x)]
+    shapes += [op("INT_LEFT", x, const(0)), op("INT_LEFT", x, const(3)), op("INT_OR", x, x)]
+
+    def answers() -> list[object]:
+        found: list[object] = []
+        for shape in shapes:
+            answer = mba.linear_combination(shape.owner, Builder(4))  # ty: ignore[invalid-argument-type]
+            # A constant is made anew each time, so it is told by its number.
+            number = None if answer is None else constant(answer)
+            found.append(answer if number is None else number)
+        return found
+
+    mba._alone.cache_clear()
+    quick = answers()
+    assert mba._alone.cache_info().misses, "no single operation was asked about"
+    # Asked outright: `x ^ y` and `x + 8` take an operation to write, and `x ^ x` none.
+    assert not mba._alone("INT_XOR", ones, ((True, 0), (True, 1)))
+    assert not mba._alone("INT_ADD", ones, ((True, 0), (False, 8)))
+    assert mba._alone("INT_XOR", ones, ((True, 0), (True, 0)))
+    monkeypatch.setattr(mba, "_alone", lambda *_: True)
+    assert quick == answers()
+    # Both kinds of answer are among them: `x + y` stays, and `x | x` is `x`.
+    assert quick[0] is None and quick[-1] is x
 
 
 def test_mba_respects_the_variable_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -423,3 +464,170 @@ def test_a_constant_survives_a_loop_whose_changing_path_never_runs() -> None:
     assert constant(returned.arguments[0]) == 5
     # Nothing more to find the second time.
     assert not propagate_constants(body)
+
+
+def as_it_stands(module: ModuleOp) -> tuple[str, list[list[tuple[int, int]]]]:
+    """A function as printed and, for each of its values, who reads it and in what order.
+
+    A pass may go by either, so a function was only left alone when both are as before.
+    """
+    readers = [
+        [(id(use.operation), use.index) for use in value.uses]
+        for op in module.walk()
+        for value in (
+            *op.results,
+            *(a for r in op.regions for block in r.blocks for a in block.args),
+        )
+    ]
+    return str(module), readers
+
+
+def with_an_unread_argument() -> tuple[ModuleOp, Region]:
+    """A function whose second block is handed a value it never reads, and reads it as it is.
+
+    Taking the argument away takes no operation with it, so it is not counted as a change.
+    """
+    entry = Block(arg_types=[int_type(4)])
+    after = Block([func.ReturnOp(entry.args[0])], arg_types=[int_type(4)])
+    entry.add_op(cf.BranchOp(after, entry.args[0]))
+    region = Region([entry, after])
+    return ModuleOp([func.FuncOp("f", ((int_type(4),), (int_type(4),)), region)]), region
+
+
+def test_cleaning_says_when_an_unread_argument_went_uncounted() -> None:
+    module, region = with_an_unread_argument()
+    assert clean_regions([region]) == (False, True)
+    assert not region.blocks[1].args and "bb1(" not in str(module)
+    assert clean_regions([region]) == (False, False)
+    # With an operation to take out as well, the change is counted and nothing is left over.
+    module, region = with_an_unread_argument()
+    region.blocks[0].insert_op_before(ConstOp.of(7, 4), cast("Operation", region.blocks[0].last_op))
+    assert clean_regions([region]) == (True, False)
+    assert clean_regions([region]) == (False, False)
+
+
+def test_simplify_is_at_rest_only_when_its_last_round_touched_nothing() -> None:
+    module, region = with_an_unread_argument()
+    # The round that takes the argument away ends the rounds, yet no rule saw what it left.
+    assert not simplify(region)
+    left = as_it_stands(module)
+    assert simplify(region)
+    assert as_it_stands(module) == left
+    # Settling goes by the same answer. No load, jump table or test is here to fold, so
+    # the program is never asked.
+    module, region = with_an_unread_argument()
+    analysis = SimpleNamespace(program=None, language=SimpleNamespace(bigendian=False))
+    context = FunctionContext(cast("Any", analysis), 0)
+    assert not known_bits.settle(region, context, (SIMPLIFY,))
+    assert known_bits.settle(region, context, (SIMPLIFY,))
+
+
+def function_of(*values: SSAValue) -> ModuleOp:
+    """A function of one block that computes `values`, with all they are made from."""
+    ops: list[Operation] = []
+
+    def add(value: SSAValue) -> None:
+        owner = value.owner
+        if isinstance(owner, Operation) and owner not in ops:
+            for operand in owner.operands:
+                add(operand)
+            ops.append(owner)
+
+    for value in values:
+        add(value)
+    return ModuleOp([func.FuncOp("f", ((), ()), Region([Block([*ops, func.ReturnOp(*values)])]))])
+
+
+def test_a_pass_leaves_out_only_what_it_was_told_is_at_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str] = []
+    monkeypatch.setattr(known_bits, "settle", lambda *_: ran.append("settle") or False)
+    monkeypatch.setattr(double_prec, "simplify", lambda *_: ran.append("simplify") or False)
+
+    def runs(a_pass: Any, module: ModuleOp, told: frozenset[str]) -> bool:
+        ran.clear()
+        a_pass.apply(module, FunctionContext(cast("Any", None), 0, found_at_rest=told))
+        return bool(ran)
+
+    plain = function_of(op("INT_ADD", unknown(), unknown()))
+    everything = frozenset((SIMPLIFY, known_bits.GROUP, mba.GROUP, known_bits.FOLDS))
+    settling = known_bits.KnownBits()
+    assert not runs(settling, plain, everything)
+    # One name short, whichever it is, and it settles as it always did.
+    for missing in (SIMPLIFY, known_bits.GROUP, known_bits.FOLDS):
+        assert runs(settling, plain, everything - {missing}), missing
+    assert runs(settling, plain, frozenset())
+
+    a, b, c, d = (unknown(8) for _ in range(4))
+    carry = op("INT_ZEXT", op("INT_CARRY", a, b, size=1), size=8)
+    wide = function_of(op("INT_ADD", op("INT_ADD", c, d, size=8), carry, size=8))
+    doubling = double_prec.DoublePrecision()
+    assert not runs(doubling, plain, frozenset((SIMPLIFY,)))
+    # Not told that the simplifying rules are done, or with a rule of its own that fits.
+    assert runs(doubling, plain, frozenset())
+    assert runs(doubling, wide, frozenset((SIMPLIFY,)))
+
+
+def test_what_a_pass_left_at_rest_reaches_the_next_pass_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found: list[frozenset[str]] = []
+
+    class Quiet:
+        def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+            found.append(context.found_at_rest)
+
+    class Says(Quiet):
+        def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+            super().apply(module, context)
+            context.left_at_rest = frozenset(("this",))
+
+    passes = {"quiet": Quiet(), "says": Says()}
+    monkeypatch.setattr(type(registry), "get", lambda self, kind, name: passes[name])
+    pipeline = PassPipeline(passes=("says", "quiet", "quiet", "says", "says"))
+    pipeline.run_passes(function_of(), FunctionContext(cast("Any", None), 0))
+    this = frozenset(("this",))
+    assert found == [frozenset(), this, frozenset(), frozenset(), this]
+
+
+def test_what_is_left_out_would_have_changed_nothing(tmp_path: Path) -> None:
+    """On real functions, the work a pass leaves out is run all the same and changes nothing."""
+    met = {"settled": 0, "nothing fits": 0, "something fits": 0}
+    wanted = (
+        ("elf-x86_64/wide.O2", ("main", "mul128", "add128", "muldiv")),
+        ("elf-x86_64/basic.O0", ("gcd", "classify", "main")),
+        ("obf-x86_64/mba.O1", ("mba_long", "opaque_even", "opaque_square")),
+        ("obf-x86_64/flatten.O1", ("flat_gcd", "flat_steps")),
+    )
+    for binary, names in wanted:
+        scratch = tmp_path / binary.replace("/", "-")
+        scratch.mkdir()
+        with analysed(scratch, CORPUS / binary) as analysis:
+            for name in names:
+                function = analysis.program.function_named(name)
+                assert function is not None, (binary, name)
+
+                def after(*passes: str, entry: int = function.entry) -> tuple[ModuleOp, Any]:
+                    module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
+                    context = FunctionContext(analysis, entry)
+                    PassPipeline(passes=passes).run_passes(module, context)
+                    return module, context
+
+                module, context = after("heritage")
+                if SIMPLIFY in context.left_at_rest:
+                    before = as_it_stands(module)
+                    fits = any_fits(body_of(module), (double_prec.GROUP,))
+                    assert as_it_stands(module) == before, (binary, name, "asking changed it")
+                    met["something fits" if fits else "nothing fits"] += 1
+                    if not fits:
+                        simplify(body_of(module), (SIMPLIFY, double_prec.GROUP))
+                        assert as_it_stands(module) == before, (binary, name)
+
+                module, context = after("heritage", "double_prec", "mba")
+                if context.left_at_rest.issuperset((SIMPLIFY, known_bits.GROUP, known_bits.FOLDS)):
+                    before = as_it_stands(module)
+                    known_bits.settle(body_of(module), context, (SIMPLIFY, known_bits.GROUP))
+                    assert as_it_stands(module) == before, (binary, name)
+                    met["settled"] += 1
+    assert met["settled"] >= 8 and met["nothing fits"] >= 8 and met["something fits"], met

@@ -209,6 +209,29 @@ class _Walker(PatternRewriteWalker):
                 return changed
 
 
+def any_fits(region: Region, groups: Sequence[str]) -> bool:
+    """Whether a rule of `groups` has an answer for some computation in `region`.
+
+    Nothing is changed: what a rule builds on the way to its answer is taken out
+    again, as it is when a rule gives up.
+    """
+    apply = _Apply(groups)
+    for op in region.walk():
+        functions = apply.table.get(type(op))
+        if functions is None:
+            continue
+        op = cast("Compute", op)
+        builder = Builder(size_of(op.result), apply.kept)
+        for function in functions:
+            answer = function(op, builder)
+            for made in reversed(builder.made):
+                made.erase(safe_erase=False)
+            builder.made = []
+            if answer is not None:
+                return True
+    return False
+
+
 def run_rules(region: Region, groups: Sequence[str]) -> bool:
     """Apply the rules of `groups` all over `region` until none fits. True if any did."""
     return _Walker(_Apply(groups), apply_recursively=True).rewrite_region(region)

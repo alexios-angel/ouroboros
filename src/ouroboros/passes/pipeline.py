@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from xdsl.dialects.builtin import ModuleOp
+
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
@@ -94,10 +96,7 @@ class PassPipeline:
         """Decompile the function at `entry`. Reads the project file and writes nothing."""
         module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         context = FunctionContext(analysis, entry, self.options, self.version)
-        for name in self.passes:
-            registry.get("passes", name).apply(module, context)
-            if self.debug:
-                module.verify()
+        self.run_passes(module, context)
         text = registry.get("emitters", self.emitter).emit(module, context)
         made = Made(
             text,
@@ -108,6 +107,15 @@ class PassPipeline:
         del module, context
         gc.collect()
         return made
+
+    def run_passes(self, module: ModuleOp, context: FunctionContext) -> None:
+        """Run the passes over a lifted function, in their order."""
+        for name in self.passes:
+            # What a pass left at rest is news for the pass right after it, and no other.
+            context.found_at_rest, context.left_at_rest = context.left_at_rest, frozenset()
+            registry.get("passes", name).apply(module, context)
+            if self.debug:
+                module.verify()
 
     def store(self, analysis: Analysis, entry: int, made: Made) -> None:
         """Put what `compute` gave for the function at `entry` into the project file."""

@@ -17,7 +17,7 @@ from xdsl.ir import SSAValue
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import Compute, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.rules import Builder, match, rule
+from ouroboros.passes.rules import Builder, any_fits, match, rule
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify
 
@@ -88,4 +88,9 @@ class DoublePrecision:
     name = "double_prec"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        simplify(body_of(module), (SIMPLIFY, GROUP))
+        region = body_of(module)
+        if SIMPLIFY in context.found_at_rest and not any_fits(region, (GROUP,)):
+            # The simplifying rules have nothing left to say, and neither have these:
+            # running them all once more would find the function as it is.
+            return
+        simplify(region, (SIMPLIFY, GROUP))

@@ -172,6 +172,8 @@ class _Liveness:
         # The blocks that can be reached. A block's arguments can be live by being
         # read, but for those of a region's first block, which nothing hands over.
         self._blocks: dict[Block, bool] = {}
+        # Set when deleting takes away an argument nobody reads: see `clean_regions`.
+        self.dropped = False
         # What was found live and has not yet passed the word on.
         self._work: list[Operation] = []
         self._waiting: list[BlockArgument] = []
@@ -278,6 +280,7 @@ def _delete_dead(regions: Sequence[Region], live: _Liveness) -> bool:
             for argument in reversed(block.args):
                 if argument not in live.arguments:
                     block.erase_arg(argument, safe_erase=False)
+                    live.dropped = True
     return erased
 
 
@@ -514,9 +517,22 @@ def _drop_redundant_arguments_in(region: Region) -> bool:
     return changed
 
 
-def simplify_regions(regions: Sequence[Region]) -> bool:
+def clean_regions(regions: Sequence[Region]) -> tuple[bool, bool]:
+    """Drop what cannot run or is never read, and merge blocks that do the same.
+
+    Gives two answers. The first is whether anything changed, counted as MLIR counts
+    it: an argument nobody read may go without counting, as long as no operation went
+    with it. The second is whether that happened. A caller that goes round until
+    nothing changes wants the first; one that needs to know the regions are exactly
+    as it handed them over wants both to be false.
+    """
     changed = erase_unreachable_blocks(regions)
-    changed |= run_region_dce(regions)
+    live = _Liveness(regions)
+    changed |= _delete_dead(regions, live)
     changed |= _for_each_region(regions, _merge_identical_blocks_in, repeat=True)
     changed |= _for_each_region(regions, _drop_redundant_arguments_in, repeat=False)
-    return changed
+    return changed, live.dropped and not changed
+
+
+def simplify_regions(regions: Sequence[Region]) -> bool:
+    return clean_regions(regions)[0]
