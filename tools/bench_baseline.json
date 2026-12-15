@@ -1,0 +1,40 @@
+{
+ "about": {
+  "commit": "b92de1e",
+  "date": "2026-12-14",
+  "python": "3.14.0",
+  "machine": "x86_64, 22 cores"
+ },
+ "results": {
+  "lift": {
+   "units": 36892,
+   "unit": "instructions",
+   "seconds": 1.251716430153465,
+   "digest": "50abd2141941b76f711ede53930d075962fc63978b5b7358bc103eb9430502f5"
+  },
+  "decompile": {
+   "units": 219,
+   "unit": "functions",
+   "seconds": 18.453250649996335,
+   "digest": "30ac0a0f32a1684f6aad9279b31f2d16bde6bd047f5c29ffb065a5cb0ba32773"
+  },
+  "emulate": {
+   "units": 3339905,
+   "unit": "steps",
+   "seconds": 8.987034555990249,
+   "digest": "55fbe6e68998b4f0d8c308d93cd5a180803a889ca258f49b3697bc42b3c1a3b6"
+  },
+  "analyze": {
+   "units": 19825,
+   "unit": "items",
+   "seconds": 678.3729717660026,
+   "digest": "d6aeab6acb741f259dd0696ec6a2474ee38e1605cf4c32091dcd0f635d345c19"
+  },
+  "decompile-large": {
+   "units": 1165,
+   "unit": "functions",
+   "seconds": 892.7407043150015,
+   "digest": "66c3ef9fe7732c67df101e57707c25906fd6f0f72c6ca518587fb0c603cfc5be"
+  }
+ }
+}
