@@ -96,6 +96,9 @@ class ProgramDB:
                 self._db.execute("PRAGMA page_size = 1024")
             self._db.execute("PRAGMA journal_mode = WAL")
             self._db.execute("PRAGMA synchronous = NORMAL")
+            # The log is folded into the file every 8 MiB of it, not every 1 MiB: a commit
+            # is as safe as it was, and far fewer of them wait for the disk.
+            self._db.execute("PRAGMA wal_autocheckpoint = 8192")
             migrate(self._db)
             if binary is not None:
                 self.set_meta("binary", str(Path(binary).resolve()))

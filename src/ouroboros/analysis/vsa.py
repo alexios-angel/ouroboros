@@ -55,9 +55,7 @@ class ValueSet:
     def of(numbers: frozenset[int] | set[int], bits: int, stack: bool = False) -> ValueSet:
         numbers = frozenset(numbers)
         low, high = min(numbers), max(numbers)
-        stride = 0
-        for number in numbers:
-            stride = gcd(stride, number - low)
+        stride = gcd(*[number - low for number in numbers])
         return ValueSet(bits, stride, low, high, numbers if len(numbers) <= EXACT else None, stack)
 
     @staticmethod
@@ -86,8 +84,24 @@ class ValueSet:
     def join(self, other: ValueSet) -> ValueSet | None:
         if self.bits != other.bits or self.stack != other.stack:
             return None
-        if self.members is not None and other.members is not None:
-            return ValueSet.of(self.members | other.members, self.bits, self.stack)
+        mine, theirs = self.members, other.members
+        if mine is not None and theirs is not None:
+            # A set with members is made by `of` or here, so its stride and bounds are
+            # those of its members: the side that holds the other already is the answer,
+            # and the stride of both together comes from the two strides and the two lows.
+            if theirs is mine or theirs <= mine:
+                return self
+            if mine <= theirs:
+                return other
+            both = mine | theirs
+            return ValueSet(
+                self.bits,
+                gcd(self.stride, other.stride, abs(self.low - other.low)),
+                min(self.low, other.low),
+                max(self.high, other.high),
+                both if len(both) <= EXACT else None,
+                self.stack,
+            )
         stride = gcd(gcd(self.stride, other.stride), abs(self.low - other.low))
         return ValueSet.span(
             self.bits, stride, min(self.low, other.low), max(self.high, other.high), self.stack
@@ -174,9 +188,11 @@ class ValueSets:
             other = b.values.get(key)
             if other is not None and (joined := one.join(other)) is not None:
                 values[key] = joined
-        versions = {
-            k: max(a.versions.get(k, 0), b.versions.get(k, 0)) for k in a.versions | b.versions
-        }
+        # The larger count of each place, in the order of `a`'s places and then `b`'s own.
+        versions = dict(a.versions)
+        for key, count in b.versions.items():
+            if count > versions.get(key, -1):
+                versions[key] = count
         same = {key: fact for key, fact in a.same.items() if b.same.get(key) == fact}
         tests = {key: fact for key, fact in a.tests.items() if b.tests.get(key) == fact}
         return State(values, versions, same, tests)
