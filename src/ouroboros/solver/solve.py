@@ -101,6 +101,14 @@ def widths(roots: Sequence[Expr]) -> dict[str, int]:
     return {str(node.value): node.width for node in E.post_order(list(roots)) if node.op == E.VAR}
 
 
+# What the search written here answered, by the question: its budget and the numbers of
+# its conditions, which are never handed out twice. Asked again, a question would be
+# worked out the same way, so it is given the answer it got. Whether the compiled search
+# is in use is part of the question, so that neither build ever answers for the other.
+_ANSWERED: dict[tuple[object, ...], Answer] = {}
+ANSWERS_KEPT: Final = 4096
+
+
 def check(conditions: Sequence[Expr], budget: int = BUDGET, solver: str | None = None) -> Answer:
     """Whether the one-bit `conditions` can all be true at once.
 
@@ -112,6 +120,21 @@ def check(conditions: Sequence[Expr], budget: int = BUDGET, solver: str | None =
         return Answer(UNSAT, by="fold")
     if not live:
         return Answer(SAT, {}, "fold")
+    name = solver or preferred()
+    if name != PythonSolver.name:
+        return _answer(live, budget, name)
+    key = (native.library() is None, budget, *(condition.number for condition in live))
+    kept = _ANSWERED.get(key)
+    if kept is None:
+        if len(_ANSWERED) >= ANSWERS_KEPT:
+            _ANSWERED.clear()
+        kept = _ANSWERED[key] = _answer(live, budget, name)
+    # Each asker gets values of its own, to change as it likes.
+    return Answer(kept.status, dict(kept.model), kept.by)
+
+
+def _answer(live: list[Expr], budget: int, solver: str) -> Answer:
+    """What `check` gives for conditions that are neither settled nor empty."""
     # The compiled layers, where they are built and take the question, give what these lines give.
     asked = native.question(live)
     cheap = None if asked is None else asked.cheap()
@@ -128,7 +151,7 @@ def check(conditions: Sequence[Expr], budget: int = BUDGET, solver: str | None =
             return Answer(UNSAT, by="bits")
         if cheap != native.NOTHING:
             return Answer(SAT, _guesses(names)[cheap - 1], "guess")
-    chosen = registry.get("solvers", solver or preferred())
+    chosen = registry.get("solvers", solver)
     answer: Answer = chosen.search(live, budget)
     if answer.status == SAT:
         # Whoever searched, the values are checked here before anyone trusts them.

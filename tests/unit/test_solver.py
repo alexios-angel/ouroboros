@@ -7,6 +7,7 @@ import random
 import pytest
 
 from ouroboros.solver import expr as E
+from ouroboros.solver import solve
 from ouroboros.solver.solve import SAT, UNKNOWN, UNSAT, Answer, check, known_bits, same
 
 BINARY = (E.add, E.sub, E.mul, E.and_, E.or_, E.xor, E.shl, E.lshr, E.ashr, E.udiv, E.urem)
@@ -100,8 +101,33 @@ def test_budget_gives_unknown_not_a_guess() -> None:
 def test_same_question_same_model() -> None:
     x, y = E.var("x", 16), E.var("y", 16)
     question = [E.eq(E.add(E.mul(x, E.const(3, 16)), y), E.const(1000, 16)), E.ult(y, x)]
-    first, second = check(question), check(question)
-    assert first.status == SAT and first == second
+    first = check(question)
+    # Worked out a second time, not remembered from the first.
+    solve._ANSWERED.clear()
+    assert first.status == SAT and first == check(question)
+
+
+def test_a_question_asked_again_is_not_searched_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    searches = []
+    search = solve.PythonSolver.search
+
+    def counted(self: solve.PythonSolver, conditions: list[E.Expr], budget: int) -> Answer:
+        searches.append(budget)
+        return search(self, conditions, budget)
+
+    monkeypatch.setattr(solve.PythonSolver, "search", counted)
+    x, y = E.var("x", 16), E.var("y", 16)
+    question = [E.eq(E.add(E.mul(x, E.const(5, 16)), y), E.const(1234, 16)), E.ult(y, x)]
+    first = check(question, solver="python")
+    values = dict(first.model)
+    assert first.status == SAT and first.by == "python" and searches == [solve.BUDGET]
+    # An asker may change the values it was given; the next one still gets what was found.
+    first.model.clear()
+    again = check(question, solver="python")
+    assert (again.status, again.model, again.by) == (SAT, values, "python")
+    assert searches == [solve.BUDGET]
+    # Another budget is another question.
+    assert check(question, 50, "python").status == UNKNOWN and searches == [solve.BUDGET, 50]
 
 
 def test_z3_and_the_python_search_agree() -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
 from ouroboros.core.registry import register_solver
@@ -68,12 +69,18 @@ def _translate(z3: Any, context: Any, roots: Sequence[Expr]) -> list[Any]:
     return [built[root.number] for root in roots]
 
 
+@lru_cache(maxsize=1)
+def _installed() -> bool:
+    """Whether Z3 can be imported. Looked for once: every question asks, and the search is slow."""
+    return importlib.util.find_spec("z3") is not None
+
+
 @register_solver
 class Z3Solver:
     name = "z3"
 
     def available(self) -> bool:
-        return importlib.util.find_spec("z3") is not None
+        return _installed()
 
     def search(self, conditions: Sequence[Expr], budget: int) -> Answer:
         import z3  # ty: ignore[import-not-found]

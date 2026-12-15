@@ -10,7 +10,7 @@ import pytest
 from test_solver import TESTS, random_expr
 
 from ouroboros.solver import expr as E
-from ouroboros.solver import native
+from ouroboros.solver import native, solve
 from ouroboros.solver.blast import Blaster
 from ouroboros.solver.expr import Expr
 from ouroboros.solver.solve import SAT, UNSAT, check
@@ -136,8 +136,12 @@ def test_answers_do_not_depend_on_the_build(monkeypatch: pytest.MonkeyPatch) -> 
     questions += [*ruled_out(), twins()]
     with_it = [check(conditions, BUDGET, "python") for conditions in questions]
     pure(monkeypatch)
+    blasted = []
+    monkeypatch.setattr(solve, "Blaster", lambda: blasted.append(1) or Blaster())
     without = [check(conditions, BUDGET, "python") for conditions in questions]
     assert with_it == without
+    # The second round was worked out by the Python, not remembered from the first.
+    assert blasted
     # Every layer answered some of them, so every layer was compared.
     assert {answer.by for answer in without} >= {"guess", "bits", "python"}
     assert {answer.status for answer in without} >= {SAT, UNSAT}
