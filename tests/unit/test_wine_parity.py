@@ -1445,7 +1445,9 @@ SENT = [
     ("if 1==1 (echo foo2>w5.txt) else echo baz2>w5.txt", "w5.txt", b"foo2\r\n"),
     ("if 1==0 (echo foo5>w6.txt) else echo baz5>w6.txt", "w6.txt", b"baz5\r\n"),
     ("if 1==0 (echo foo8 1>w7.txt) else echo baz8>w8.txt", "w8.txt", b"baz8\r\n"),
-    ("if 1==1 (echo foo>w9.txt & echo baz)", "w9.txt", b"foo\r\n"),
+    # The blank that ends a redirection's file name goes to the command: Wine expects
+    # `foo@space@` here, and `foo` when the commands are on lines of their own.
+    ("if 1==1 (echo foo>w9.txt & echo baz)", "w9.txt", b"foo \r\n"),
     ("(if 1==1 (echo A) else echo B) > w10.txt", "w10.txt", b"A\r\n"),
     ("(if 1==0 (echo A) else echo B) > w11.txt", "w11.txt", b"B\r\n"),
 ]
@@ -1462,6 +1464,385 @@ def test_output_is_sent_where_the_line_says(land: Process) -> None:
     assert HOME + "\\w7.txt" not in files
     assert printed(land, "if 1==1 (echo foo3) else echo baz3>w12.txt") == ["foo3"]
     assert HOME + "\\w12.txt" not in files
+
+
+def shown(land: Process, line: str) -> list[str]:
+    """The lines `cmd /c line` prints, each exactly as it stands."""
+    from ouroboros.emulation.os.windows import cmdshell, lolbins
+
+    session = cmdshell.Session(land, {})  # ty: ignore[invalid-argument-type]
+    return cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}")).split("\r\n")[:-1]
+
+
+def batch(land: Process, name: str, lines: str) -> list[str]:
+    """What a batch file of these lines prints with `echo` off, each line exactly as it
+    stands. `@tab@` and `@space@` are a tab and a blank, as Wine's tests write them."""
+    from ouroboros.emulation.os.windows import winfs
+
+    text = "@echo off\n" + lines.replace("@tab@", "\t").replace("@space@", " ")
+    winfs.write_path(land, f"{HOME}\\{name}", text.replace("\n", "\r\n").encode())
+    return shown(land, name)
+
+
+ECHOES = """\
+echo word
+echo 'singlequotedword'
+echo "doublequotedword"
+@echo at-echoed-word
+echo "/?"
+echo.
+echo .
+echo.word
+echo .word
+echo:
+echo :
+echo:word
+echo :word
+echo/
+echo /
+echo/word
+echo /word
+echo on again
+echo word@space@
+echo word@space@@space@
+ echo word
+echo@tab@word
+echo@tab@word @tab@
+echo@tab@word@tab@@space@
+@tab@echo word
+echo @tab@word
+echo  @tab@word
+echo@tab@@tab@word
+echo(3
+echo foo>w13.txt
+type w13.txt
+echo foo 1> w13.txt
+type w13.txt
+echo foo@tab@1> w13.txt
+type w13.txt
+echo foo 1>@tab@w13.txt
+type w13.txt
+echo foo@tab@1>@tab@w13.txt
+type w13.txt
+echo foo1> w13.txt
+type w13.txt
+echo foo>w14.txt
+echo foo >>w14.txt
+type w14.txt
+"""
+
+
+def test_echo_prints_its_text_as_it_stands(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "Testing 'echo' [OFF]", "stdout
+    redirection" and "stdout appending": the one blank or mark after `echo` is dropped,
+    and every other blank is printed, those before a redirection and at the line's end
+    too."""
+    assert batch(land, "echoes.bat", ECHOES) == [
+        "word", "'singlequotedword'", '"doublequotedword"', "at-echoed-word", '"/?"',
+        "", ".", "word", ".word", "", ":", "word", ":word", "", "/", "word", "/word",
+        "on again", "word ", "word  ", "word", "word", "word \t", "word\t ", "word",
+        "\tword", " \tword", "\tword", "3",
+        "foo", "foo ", "foo\t", "foo ", "foo\t", "foo1", "foo", "foo ",
+    ]  # fmt: skip
+
+
+# What `for /f` gives its variables of the words `a b c d e f g`, by what `tokens=` asks.
+TOKENS = {
+    "": "h=%h i=a j=%j k=%k l=%l m=%m n=%n o=%o",
+    "tokens=2": "h=%h i=b j=%j k=%k l=%l m=%m n=%n o=%o",
+    "tokens=1,3,5-7": "h=%h i=a j=c k=e l=f m=g n=%n o=%o",
+    # A star is the rest of the line, and the order asked in does not matter.
+    "tokens=1,5*": "h=%h i=a j=e k=f g l=%l m=%m n=%n o=%o",
+    "tokens=1,2,3*": "h=%h i=a j=b k=c l=d e f g m=%m n=%n o=%o",
+    "tokens=3,2,1*": "h=%h i=a j=b k=c l=d e f g m=%m n=%n o=%o",
+    # A word asked for twice still has a variable emptied for it, and stops the star.
+    "tokens=1,2,1*": "h=%h i=a j=b k= l= m=%m n=%n o=%o",
+    "tokens=1,1,3*": "h=%h i=a j=c k= l= m=%m n=%n o=%o",
+    "tokens=3,2,3*": "h=%h i=b j=c k= l= m=%m n=%n o=%o",
+    "tokens=1,1,1,2*": "h=%h i=a j=b k= l= m= n=%n o=%o",
+    "tokens=1-2,1-2,1-2": "h=%h i=a j=b k= l= m= n= o=%o",
+    # A range that runs backwards asks for nothing.
+    "tokens=1-3,5": "h=%h i=a j=b k=c l=e m=%m n=%n o=%o",
+    "tokens=3-1,5": "h=%h i=e j=%j k=%k l=%l m=%m n=%n o=%o",
+}
+
+# A line `for /f` prints for, and what it prints.
+CUTS = {
+    'for /f "tokens=6,9*" %i in ("a b c d e f g h i j k l m  n;;==  o p") do echo %i %j %k': [
+        "f i j k l m  n;;==  o p"
+    ],
+    '(for /f "tokens=1,2*,4" %i in ("a b c d e f g") do echo %i) || echo failure %i': [
+        "failure %i"
+    ],
+    '(for /f "tokens=1-32" %A in ("a b c d e f g") do echo %A) || echo failure %A': ["failure %A"],
+    # The variables after the one named are the characters that follow it.
+    'for /f "tokens=1-20" %} in ("a b c d e f g") do echo ^}=%^} ^~=%^~': ["}=a ~=b"],
+    'FOR /F "tokens=*"  %A IN (three.txt) DO @echo 1:%A,%B': ["1:3.14,%B"],
+    'FOR /F "tokens=1*" %A IN (three.txt) DO @echo 2:%A,%B': ["2:3.14,"],
+    'FOR /F "tokens=2*" %A IN (three.txt) DO @echo 3:%A,%B': [],
+    'FOR /F "tokens=1,*\tdelims=." %A IN (three.txt) DO @echo 4:%A,%B': ["4:3,14"],
+    # Nothing ends a line unless `eol=` names it, and then only as a line's first character.
+    'for /f "eol=@" %i in ("    ad") do echo %i': ["ad"],
+    'for /f "eol=@" %i in (" z@y") do echo %i': ["z@y"],
+    'for /f "eol=|" %i in ("a|d") do echo %i': ["a|d"],
+    'for /f "eol=@" %i in ("@y") do echo %i': [],
+    'for /f "eol==" %i in ("=y") do echo %i': [],
+    # `skip=` is a number as C writes one.
+    'for /f "skip=2" %i in (abc.txt) do echo %i': ["c"],
+    'for /f "skip=2\t" %i in (abc.txt) do echo %i': ["c"],
+    'for /f "skip=3" %i in (abc.txt) do echo %i': [],
+    'for /f "skip=02" %i in (abc.txt) do echo %i': ["c"],
+    'for /f "skip=0x2" %i in (abc.txt) do echo %i': ["c"],
+    'for /f "skip=1" %i in ("skipme") do echo %i': [],
+}
+
+
+def test_for_f_gives_its_variables_the_words_asked_for(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "for /F": the "tokens= option", "eol
+    option" and "skip option" rows, on the command line and so with one `%`."""
+    from ouroboros.emulation.os.windows import winfs
+
+    winfs.write_path(land, HOME + "\\three.txt", b"3.14\r\n")
+    winfs.write_path(land, HOME + "\\abc.txt", b"a \r\nb \r\nc \r\n")
+    show = "echo h=%h i=%i j=%j k=%k l=%l m=%m n=%n o=%o"
+    given = {
+        asked: shown(land, f'for /f "{asked}" %i in ("a b c d e f g") do {show}')
+        for asked in TOKENS
+    }
+    assert given == {asked: [line] for asked, line in TOKENS.items()}
+    assert {line: shown(land, line) for line in CUTS} == CUTS
+
+
+# A loop over a set, and what it prints.
+SETS = {
+    "for %i in (A B C) do echo %i": ["A", "B", "C"],
+    # The case of a variable's name matters.
+    "for %i in (A B C) do echo %I": ["%I", "%I", "%I"],
+    "for %i in (A B C) do echo %j": ["%j", "%j", "%j"],
+    # A set's members are parted by commas too, and by tabs.
+    "for %i in (1,4,1) do echo %i": ["1", "4", "1"],
+    "for %i in (A, B,C) do echo %i": ["A", "B", "C"],
+    "for %i in  (X) do echo %i": ["X"],
+    "for\t%i in  (X2) do echo %i": ["X2"],
+    "for %i in\t(X3) do echo %i": ["X3"],
+    "for %i in (\t foo\t) do echo %i": ["foo"],
+    "for\t %i in\t(\tM) do echo %i": ["M"],
+    "for %i\tin (X)\tdo\techo %i": ["X"],
+    "for\t %j in\t(\tM, N, O\t) do echo %j": ["M", "N", "O"],
+    # Only double quotes keep a member together.
+    "for %i in (`echo A B`) do echo %i": ["`echo", "A", "B`"],
+    "for %i in ('echo A B') do echo %i": ["'echo", "A", "B'"],
+    'for %i in ("echo A B") do echo %i': ['"echo A B"'],
+    'for %i in ("A B" C) do echo %i': ['"A B"', "C"],
+}
+
+LOOPS = """\
+mkdir wild
+cd wild
+mkdir foo
+mkdir bar
+mkdir baz
+mkdir pop
+echo > bazbaz
+echo > notbaz
+for %%i in (ba*) do echo %%i
+for %%i in ("ba*" "ba?baz" "notbaz") do echo %%i
+echo something>pop\\bar1
+echo something>pop\\bar2.txt
+echo something>pop\\bar3
+for %%f in (pop\\ba*) do ( call echo %%f )
+for /d %%i in (baz foo bar) do echo %%i 2>&1
+for /d %%i in (bazb*) do echo %%i 2>&1
+for /d %%i in (PASSED) do echo %%i
+for /d %%i in (xxx) do (
+  echo %%i - Should be xxx
+  echo Expected second line
+)
+for /d %%i in (FAILED?) do echo %%i 2>&1
+for %%a in ("f"
+"g"
+"h"
+) do if #==# (echo %%a)
+for %%i in (X) do (
+    for %%j in (Y) do (
+        echo %%i %%j))
+for %%i in (X) do (
+    for %%I in (Y) do (
+        echo %%i %%I))
+for %%i in (A B) do (
+    for %%j in (C D) do (
+        echo %%i %%j))
+set "WINE_ARGS= -foo=bar -x=y"
+:test_for_loop_params_parse
+for /F "tokens=1,* delims= " %%a in ("%WINE_ARGS%") do (
+    for /F "tokens=1,2 delims==" %%1 in ("%%a") do (
+        echo inner argument {%%1, %%2}
+    )
+    set "WINE_ARGS=%%b"
+    goto :test_for_loop_params_parse
+)
+for /f %%i IN ("hello") DO (
+   REM foo|echo ERROR unexpected execution 1
+   @REM foo|echo ERROR unexpected execution 2
+   @     REM foo|echo ERROR unexpected execution 3
+)
+"""
+
+
+def test_a_loop_takes_its_set_as_cmd_parts_it(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "Testing for": "plain FOR", "basic
+    wildcards", "wildcards in subdirs", "for /d", "nesting if/for", "imbricated FORs",
+    "nested FORs and args tempering" and "rems inside for loops". A pattern gives the
+    files it names, with the directory it was written with; `for /d` gives a word back
+    as it is; a digit names a variable; and `rem` takes the rest of its line."""
+    assert {line: shown(land, line) for line in SETS} == SETS
+    assert batch(land, "loops.bat", LOOPS) == [
+        "bazbaz", "bazbaz", "bazbaz", '"notbaz"',
+        "pop\\bar1 ", "pop\\bar2.txt ", "pop\\bar3 ",
+        "baz ", "foo ", "bar ", "PASSED", "xxx - Should be xxx", "Expected second line",
+        '"f"', '"g"', '"h"',
+        "X Y", "X Y", "A C", "A D", "B C", "B D",
+        "inner argument {-foo, bar}", "inner argument {-x, y}",
+    ]  # fmt: skip
+    assert shown(land, "rem echo foo & echo bar") == []
+
+
+COUNTS = """\
+for /L %%i in (1,2,0) do echo %%i
+for@tab@/L %%i in (1,2,0) do echo %%i
+for /L %%i in (1,2,6) do echo %%i
+for /l %%i in (1 ,2,6) do echo %%i
+for /L %%i in (a,2,3) do echo %%i
+for /L %%i in (1,2,-1) do echo %%i
+for /L %%i in (-4,-1,-1) do echo %%i
+for /L %%i in (1,-2,-2) do echo %%i
+for /L %%i in (1,2,a) do echo %%i
+echo ErrorLevel %ErrorLevel%
+for /L %%i in (1,a,b) do echo %%i
+echo ErrorLevel %ErrorLevel%
+for /l %%i in (1,1,4) do echo %%i
+for /l %%i in (1,2,4) do echo %%i
+for /l %%i in (4,-1,1) do echo %%i
+for /l %%i in (4,-2,1) do echo %%i
+for /l %%i in (1,-1,4) do echo %%i
+for /l %%i in (4,1,1) do echo %%i
+for /L %%i in (a,2,b) do echo %%i
+for /L %%i in (1,1,1) do echo %%i
+for /L %%i in (1,-2,-1) do echo %%i
+for /L %%i in (-1,-1,-1) do echo %%i
+for /L %%i in (1,2, 3) do echo %%i
+for /L %%i in (2,2,1) do (
+  echo %%i
+  echo FAILED
+)
+for /L %%i in ("1",2,1) do echo %%i
+for /L %%i in (-,2,1) do echo %%i
+for /L %%i in (--1,2,1) do echo %%i
+"""
+
+
+def test_a_counted_loop_takes_what_is_no_number_as_nothing(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "for /L"."""
+    assert " ".join(batch(land, "counts.bat", COUNTS)) == (
+        "1 3 5 1 3 5 0 2 1 -1 ErrorLevel 0 ErrorLevel 0"
+        " 1 2 3 4 1 3 4 3 2 1 4 2 0 1 1 -1 -1 1 3 0 0 0"
+    )
+
+
+LABELS = """\
+call :testRoutine :testRoutine
+goto :endTestRoutine
+:testRoutine
+echo bar %1
+goto :eof
+:endTestRoutine
+call :testRoutineArgs foo
+call :testRoutineArgs foo bar
+call :testRoutineArgs foo ""
+call :testRoutineArgs ""  bar
+call :testRoutineArgs foo ''
+call :testRoutineArgs ''  bar
+goto :endTestRoutineArgs
+:testRoutineArgs
+echo %1 %2
+goto :eof
+:endTestRoutineArgs
+if a==a goto dest1
+echo FAILURE at dest 1
+:dest1
+echo goto with no leading space worked
+if a==a goto :dest1b
+echo FAILURE at dest 1b
+:dest1b
+echo goto with colon and no leading space worked
+if b==b goto dest2
+echo FAILURE at dest 2
+ :dest2
+echo goto with a leading space worked
+if c==c goto dest3
+echo FAILURE at dest 3
+@tab@:dest3
+echo goto with a leading tab worked
+if d==d goto dest4
+echo FAILURE at dest 4
+:dest4@space@
+echo goto with a following space worked
+if e==e goto dest5
+echo FAILURE at dest 5
+:dest5&& echo FAILURE
+echo goto with following amphersands worked
+if f==f goto dest6
+echo FAILURE at dest 6
+:dest6>FAILURE.TXT
+if exist FAILURE.TXT echo FAILURE at dest 6 as file exists
+echo goto with redirections worked
+:: some text that is ignored | dir >cmd_output | another test
+if exist cmd_output echo FAILURE at dest 6 as file exists
+echo Ignoring double colons worked
+if g==g goto dest9
+echo FAILURE at dest 9
+:dest91
+echo FAILURE at dest 91
+@   :     dest9>rubbish
+echo label with mixed whitespace and no echo worked
+if h==h goto :dest10:this is ignored
+echo FAILURE at dest 10
+:dest10:this is also ignored
+echo Correctly ignored trailing information
+call nowhere.bat
+echo dest7 %ERRORLEVEL%
+"""
+
+NOWHERE = """\
+goto :dest7 foo >nul
+echo FAILURE at dest 7 - Should have not found label and issued an error plus ended the batch
+::dest7
+echo FAILURE at dest 7 - Incorrectly went to label
+"""
+
+
+def test_a_label_is_found_and_called_as_cmd_does_it(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "Testing call" ("internal routines")
+    and "Testing GOTO": a called label has arguments of its own, as they are written;
+    a label's name ends at a blank, a colon or what sends output or joins commands; and
+    a label that is nowhere ends the batch file as a failure."""
+    from ouroboros.emulation.os.windows import winfs
+
+    winfs.write_path(land, HOME + "\\nowhere.bat", NOWHERE.replace("\n", "\r\n").encode())
+    assert batch(land, "labels.bat", LABELS) == [
+        "bar :testRoutine", "foo ", "foo bar", 'foo ""', '"" bar', "foo ''", "'' bar",
+        "goto with no leading space worked",
+        "goto with colon and no leading space worked",
+        "goto with a leading space worked",
+        "goto with a leading tab worked",
+        "goto with a following space worked",
+        "goto with following amphersands worked",
+        "goto with redirections worked",
+        "Ignoring double colons worked",
+        "label with mixed whitespace and no echo worked",
+        "Correctly ignored trailing information",
+        "dest7 1",
+    ]  # fmt: skip
 
 
 def test_commands_change_the_made_up_machine(land: Process) -> None:

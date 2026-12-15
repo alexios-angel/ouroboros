@@ -367,8 +367,8 @@ class Command:
     @cached_property
     def text(self) -> str:
         """What the command says: its hidden text when it has one, else the text after
-        the program."""
-        return self.hidden or self.rest
+        the program, without the blanks that `cmd` leaves at its end."""
+        return self.hidden or self.rest.rstrip()
 
     @cached_property
     def held(self) -> set[str]:

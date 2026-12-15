@@ -22,19 +22,23 @@ before `||` and `||` before `&`; that the command of an `if` or a `for` is the
 rest of its line, and so is what follows `else`; that `else` is a word of its own
 only where a command's arguments are over, which a closing parenthesis says, and
 goes with the nearest `if`; how `%name:~start,length%` and `%name:old=new%` cut;
-and `for /f`'s `tokens` and `delims`.
+the options of `for /f` and which variables its `tokens` set; that a loop's
+variables are put in when its command is run, so a value is never read as part of
+the line; which blanks a command keeps of those written after its name, and the
+one that `echo` drops; and that `call :label` runs the lines after the label with
+arguments of their own.
 
 ponytail: `!name!` (delayed expansion), `set /a` arithmetic and `set /p` are not
 read. What a command prints is known for `echo`, `type` and a bare `cd` only, so
 a pipe passes nothing on and `for /f` over any other command goes round no
 times. A line `cmd` would refuse is passed over and its batch file goes on,
-where `cmd` would end the batch file. A `for` variable is put into its command
-as text and the command read again, so a value that holds `&` is read as two
-commands, which `cmd` would not do. `echo` prints its text without the blanks
-before and after it, which `cmd` keeps. A file that other output than the
-printed one is sent to (`2> file`) is not made, and `>&` is passed over.
-`%RANDOM%`, `%DATE%` and `%TIME%` are not made up. A line is followed for at
-most `BUDGET` commands.
+where `cmd` would end the batch file. A loop inside a loop that names its
+variable as the outer one does gets the outer one's value. `for /f` passes over
+a line that begins with `;` unless `eol` says otherwise, as `for /?` says and
+Wine does not. A file that other output than the printed one is sent to
+(`2> file`) is not made, and `>&` is passed over. `exit` with no `/b` ends the
+batch file it is in and not the `cmd` above it. `%RANDOM%`, `%DATE%` and `%TIME%`
+are not made up. A line is followed for at most `BUDGET` commands.
 """
 
 from __future__ import annotations
@@ -43,9 +47,9 @@ import ntpath
 import operator
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
-from itertools import groupby, islice, pairwise
+from itertools import islice
 from typing import Any
 
 from lark import Token, Transformer, Tree, v_args
@@ -58,7 +62,7 @@ import ouroboros.emulation.os.windows.lolbins as lolbins
 import ouroboros.emulation.os.windows.winfs as winfs
 from ouroboros.core.grammar import Grammar, Words
 from ouroboros.emulation.os.windows.kernel32 import STARTED
-from ouroboros.emulation.os.windows.lolbins import Command, Told
+from ouroboros.emulation.os.windows.lolbins import Command
 from ouroboros.emulation.os.windows.model import Windows
 
 # A token's pieces put together again: a caret is gone and what follows it is kept, except
@@ -96,8 +100,13 @@ _BARED, _UNQUOTED = _pieces("bared"), _pieces("unquoted")
 # After a command's name `else` is one more argument (`ARG` is tried before it), so it is
 # a word of its own only where no argument can stand: after a closing parenthesis.
 # What stands where is told by its token: `ARG` is an argument as the command gets it,
-# `FILE` a file's name and `PATTERN` one with `*` or `?` in it, `LEFT` the left side of a
+# `FILE` a file's name, `WILD` a pattern for files in a loop's set, `LEFT` the left side of a
 # comparison; a part in square brackets that is not there is None in the tree.
+#
+# Blanks part the words of a line and are passed over, except after a command's name:
+# there each run of them is a token (`GAP`), because a command is given the text after
+# its name as it was written. `echo` is a rule of its own, since which blank it drops and
+# whether `on` is a word or a setting are `echo`'s alone.
 #
 # A word such as `if` is written as a plain literal: lark gives a word that is exactly
 # that literal the literal's own token where the grammar allows one, so `format` and
@@ -111,7 +120,9 @@ LINE = r"""
     ?either: both (_OR both)*
     ?both: pipeline (_AND pipeline)*
     ?pipeline: statement (_PIPE statement)*
-    ?statement: _AT* (group | if_ | for_ | simple)
+    ?statement: _AT* (group | if_ | for_ | simple | remark)
+    // `rem` and all that follows it on its line, whatever that is.
+    remark: _REM
     group: redirect{NAME}* "(" [sequence] ")" redirect{_ELSE}*
     if_: _IF [FOLD] [NOT] test line [_ELSE line]
     ?test: _EXIST FILE                                  -> exists
@@ -119,16 +130,22 @@ LINE = r"""
         | _ERRORLEVEL NUMBER                            -> errorlevel
         | LEFT _SAME ARG                                -> same
         | LEFT (EQU | NEQ | LSS | LEQ | GTR | GEQ) ARG  -> ordered
-    ?for_: _FOR VARIABLE _IN "(" (PATTERN | ARG)* ")" body                          -> each
-        | _FOR _L VARIABLE _IN "(" NUMBER _COMMA? NUMBER _COMMA? NUMBER ")" body    -> counted
+    // The members of a loop's set are parted by blanks, commas, semicolons, equals
+    // signs and new lines. One with `*` or `?` in it, in quotes or not, is a pattern for
+    // files, and any other is a word that stands as it is written.
+    ?for_: _FOR VARIABLE _IN "(" members ")" body                                   -> each
+        | _FOR _L VARIABLE _IN "(" _part* WORD _part* WORD _part* WORD _part* ")" body  -> counted
         | _FOR _F [ARG] VARIABLE _IN "(" source ")" body                            -> lines
-        | _FOR _D VARIABLE _IN "(" FILE* ")" body                                   -> folders
-        | _FOR _R [FILE] VARIABLE _IN "(" FILE* ")" body                            -> deep
+        | _FOR _D VARIABLE _IN "(" members ")" body                                 -> folders
+        | _FOR _R [FILE] VARIABLE _IN "(" (_part | MEMBER)* ")" body                -> deep
+    members: (_part | WILD | WORD)*
+    _part: _BREAK | _NL
     ?source: DOUBLE -> double | SINGLE -> single | BACK -> back | FILE+ -> files
     body: _DO line
-    ?simple: redirect{NAME}* head (ARG | redirect{ARG})*    -> command
-        | redirect{NAME}+                                   -> sent
-    head: ECHO_MARK | CD | _QUOTE [QUOTED] _QUOTE? | PATH | NAME
+    ?simple: redirect{NAME}* head (GAP | ARG | redirect{ARG})*                          -> command
+        | redirect{NAME}* (ECHO | ECHO_MARK) (GAP | ARG | ON | OFF | redirect{ARG})*    -> echo
+        | redirect{NAME}+                                                               -> sent
+    head: CD | _QUOTE [QUOTED] _QUOTE? | PATH | NAME
     // Where output is sent. The word that may follow a file's name is a command's name
     // before a command, an argument after one and `else` after a group, so the rule is
     // made once for each place, named by that word: a rule of its own is what tells
@@ -159,7 +176,9 @@ LINE = r"""
     _F.3: "/f"i
     _D.3: "/d"i
     _R.3: "/r"i
-    VARIABLE.3: "%" LETTER
+    // Any character that can be seen may name a loop's variable.
+    VARIABLE.3: "%" "!".."~"
+    _REM.5: "rem"i /(?=[ \t\n]|$)[^\n]*/
     _SAME: "=="
     EQU: "equ"i
     NEQ: "neq"i
@@ -167,7 +186,7 @@ LINE = r"""
     LEQ: "leq"i
     GTR: "gtr"i
     GEQ: "geq"i
-    _COMMA: ","
+    _BREAK: ("," | ";" | "=")+
     _DUP.4: DIGIT? ">&" DIGIT
     _APPEND.3: "1"? ">>"
     _OUT.3: "1"? ">"
@@ -177,7 +196,11 @@ LINE = r"""
     _CON: "con"i
 
     // `echo.` and its kin print what follows as it stands, and `cd..` is `cd ..`.
-    ECHO_MARK.3: "echo"i ("." | "(" | ":" | "/")
+    ECHO_MARK.3: "echo"i ("." | "(" | ":" | ";" | "/")
+    ECHO: "echo"i
+    ON.1: "on"i
+    OFF.1: "off"i
+    GAP.2: BLANK
     CD.3: /cd(?=[.\\])/i
     _QUOTE.2: "\""
     QUOTED.2: /[^"\n]+/
@@ -188,7 +211,15 @@ LINE = r"""
     DOUBLE.2: "\"" /[^"\n]/* "\"" /(?=[ \t]*\))/
     SINGLE.2: "'" /[^'\n]/* "'" /(?=[ \t]*\))/
     BACK.2: "`" /[^`\n]/* "`" /(?=[ \t]*\))/
-    PATTERN.2: _PIECE* ("*" | "?") _PIECE*
+    // A member of a loop's set: `_SOME` is a piece of one with `*` or `?` in it, and
+        // `_NONE` a piece that has neither (quoted text only when its quotes are closed, so
+        // that an open quote is not taken for the start of a pattern that follows it).
+    WILD.2: _NONE* _SOME _PART*
+    WORD.1: _PART+
+    MEMBER: _PART+
+    _SOME: "*" | "?" | "\"" /[^"\n*?]*[*?][^"\n]*/ "\""?
+    _NONE: _ESCAPED | "\"" /[^"\n*?]*/ "\"" | _NESTED | /[^ \t\r\n"&|<>()^,;=*?]/
+    _PART: _ESCAPED | _QUOTED | _NESTED | /[^ \t\r\n"&|<>()^,;=]/
     ARG.1: _PIECE+
     FILE: _PIECE+
     LEFT: (_ESCAPED | _QUOTED | _NESTED | /[^ \t\r\n"&|<>()^=]/ | /=(?!=)/)+
@@ -205,12 +236,11 @@ LINE = r"""
 """
 _LINE = Grammar(
     LINE,
-    propagate_positions=True,
     lexer_callbacks={
         "ARG": _BARED, "LEFT": _BARED, "NAME": _BARED, "PATH": _BARED,
-        "FILE": _UNQUOTED, "PATTERN": _UNQUOTED,
+        "FILE": _UNQUOTED, "WILD": _UNQUOTED, "MEMBER": _UNQUOTED, "WORD": _BARED,
         "DOUBLE": _inside, "SINGLE": _inside, "BACK": _inside,
-        "ECHO_MARK": lambda token: token.update(value="echo."),
+        "VARIABLE": lambda token: token.update(value=token[1:]),
     },
 )  # fmt: skip
 
@@ -273,6 +303,21 @@ Sent = tuple[str | None, bool]
 END = ""
 
 
+@dataclass(frozen=True)
+class Batch:
+    """A batch file as its command lines and, for each label, the places of the lines
+    that follow one of that name."""
+
+    lines: list[str]
+    labels: dict[str, list[int]]
+
+    def after(self, label: str, place: int) -> int | None:
+        """Where a label sends from a place: to the nearest one of that name further on,
+        or else to the first one of the file, which is how `cmd` looks for it."""
+        places = self.labels.get(label, [])
+        return next((one for one in places if one >= place), next(iter(places), None))
+
+
 @dataclass
 class Session:
     """One `cmd.exe` as it goes through its lines."""
@@ -283,8 +328,11 @@ class Session:
     level: int = 0
     depth: int = 0
     left: list[int] = field(default_factory=lambda: [BUDGET])
-    # A batch file's arguments, the label a `goto` asked for, and whether it is over.
+    # A batch file's arguments and lines, the place of its next line, the label a
+    # `goto` asked for, and whether it is over.
     arguments: list[str] | None = None
+    batch: Batch | None = None
+    at: int = 0
     jump: str | None = None
     over: bool = False
 
@@ -307,6 +355,23 @@ DYNAMIC: dict[str, Callable[[Session], str]] = {
     "CD": lambda session: session.folder,
     "ERRORLEVEL": lambda session: str(session.level),
 }
+
+
+def _modified(session: Session, value: str, asked: set[str]) -> str:
+    """`%~dp0`, `%~nxi` and their kin: the value without its quotes, and of the file it
+    names `F` the full path, `D` the drive, `P` the directory, `N` the name and `X` the
+    extension."""
+    plain = value.strip('"')
+    if not asked & {"F", "D", "P", "N", "X"}:
+        return plain
+    full = session.path(plain)
+    if "F" in asked:
+        return full
+    drive, path = ntpath.splitdrive(full)
+    folder, base = ntpath.split(path)
+    stem, extension = ntpath.splitext(base)
+    parts = {"D": drive, "P": ntpath.join(folder, ""), "N": stem, "X": extension}
+    return "".join(part for letter, part in parts.items() if letter in asked)
 
 
 def _place(value: str, start: Token | None) -> int:
@@ -373,19 +438,13 @@ class _Expand(Transformer[Token, str]):
         return self._written(meta) if held is None else "".join(held[int(digit) :][:1])
 
     def modified(self, meta: Meta, *parts: Token) -> str:
-        """`%~dp0` and its kin: `d` and `p` the directory, `n` the name, `x` the
-        extension, `f` or no letter the whole argument."""
+        """`%~dp0` and its kin: a batch file's argument, or a part of the path it is."""
         *letters, digit = parts
         held = self.session.arguments
         if held is None:
             return self._written(meta)
         argument = "".join(held[int(digit) :][:1])
-        asked = {one.type for one in letters}
-        if not asked or "F" in asked:
-            return argument
-        stem, extension = ntpath.splitext(ntpath.basename(argument))
-        folder = ntpath.dirname(argument) + "\\" if asked & {"D", "P"} else ""
-        return folder + (stem if "N" in asked else "") + (extension if "X" in asked else "")
+        return _modified(self.session, argument, {one.type for one in letters})
 
     def every(self, meta: Meta) -> str:
         held = self.session.arguments
@@ -435,15 +494,13 @@ def _line(session: Session, line: str, more: Iterator[str] | None = None) -> str
         except LarkError:
             lolbins.read(session.os, text)
             return ""
-    return _Shell(session, text).visit(tree)
+    return _Shell(session).visit(tree)
 
 
-# The lines of a text that `for /f` goes over: not an empty one, and not one that begins
-# with `;`.
+# The lines of a text that `for /f` goes over.
 _ROWS = Grammar(
     r"""
-    start: (_SKIPPED | LINE | _NL)*
-    _SKIPPED.2: ";" /[^\r\n]*/ | (" " | "\t")+ /(?=[\r\n]|\Z)/
+    start: (LINE | _NL)*
     LINE: /[^\r\n]+/
     _NL: CR LF | CR | LF
     %import common (CR, LF)
@@ -453,71 +510,155 @@ _ROWS = Grammar(
 
 @dataclass(frozen=True)
 class Cut:
-    """How `for /f` cuts its lines: which word of a line the variable gets (none: the
-    whole line), what parts the words, and whether its source is written the `usebackq`
-    way."""
+    """How `for /f` cuts its lines: the words of a line that its variables get in turn
+    (the first word is nothing), whether one more variable gets the line from the next
+    word on, how many variables it sets in all, what parts the words, how many lines it
+    passes over first, the character that begins a line to pass over, and whether its
+    source is written the `usebackq` way."""
 
-    index: int | None = 0
+    words: tuple[int, ...] = (0,)
+    rest: bool = False
+    count: int = 1
     delims: str = " \t"
+    skip: int = 0
+    eol: str = ";"
     backquoted: bool = False
 
-    def values(self, text: str) -> list[str]:
-        """What the variable is in turn, for the lines of `text`."""
-        lines = _ROWS.parse(text).children
-        if self.index is None or not self.delims:
-            return [str(line) for line in lines]
-        # What parts the words is known only now, so this cut is not a grammar's: a
-        # word is a run of characters that are not among `delims`.
-        parts = self.delims.__contains__
-        rows = (
-            ["".join(run) for parted, run in groupby(line, parts) if not parted] for line in lines
-        )
-        return [row[self.index] for row in rows if len(row) > self.index]
+    def rows(self, text: str) -> Iterator[list[str]]:
+        """What the loop's variables are, in turn, for each line of `text` it takes: a
+        line whose first variable is nothing, or begins with `eol`, is passed over."""
+        # What parts the words is known only now, so finding them is a search and not a
+        # grammar's work: a word is a run of characters that are not among `delims`.
+        word = re.compile(f"[^{re.escape(self.delims)}]+" if self.delims else ".+")
+        after = max(self.words, default=-1) + 1
+        for line in islice(_ROWS.parse(text).children, self.skip, None):
+            found = list(word.finditer(line))
+            values = [found[index].group() for index in self.words if index < len(found)]
+            if self.rest and after < len(found):
+                values.append(line[found[after].start() :])
+            values += [""] * (self.count - len(values))
+            if values[0] and not values[0].startswith(self.eol):
+                yield values
+
+
+Asked = dict[str, Any]
 
 
 @v_args(inline=True)
 class _CutAs(Transformer[Token, Cut]):
-    def start(self, *told: Told) -> Cut:
-        return Cut(**dict(told))
+    def start(self, *told: Asked) -> Cut:
+        asked: Asked = {}
+        for one in told:
+            asked |= one
+        return Cut(**asked)
 
-    def whole(self) -> Told:
-        return "index", None
+    def one(self, index: Token) -> range:
+        return range(int(index) - 1, int(index))
 
-    def index(self, number: Token) -> Told:
-        return "index", int(number) - 1
+    def through(self, first: Token, last: Token) -> range:
+        return range(int(first) - 1, int(last))
 
-    def delims(self, held: Token | None) -> Told:
-        return "delims", str(held or "")
+    def spans(self, *spans: range) -> list[int]:
+        return [index for span in spans for index in span]
 
-    def backquoted(self) -> Told:
-        return "backquoted", True
+    def tokens(self, spans: list[int] | None, star: Token | None) -> Asked:
+        """`tokens=2,4-6*`: the words asked for are taken in their order in the line
+        whatever the order they were written in, and one written twice counts once but
+        still sets a variable (to nothing) and makes the `*` mean nothing."""
+        listed = spans or []
+        words = tuple(sorted(set(listed))) if listed or star else (0,)
+        return {
+            "words": words,
+            "rest": star is not None and len(words) == len(listed),
+            "count": max(len(listed) + (star is not None), 1),
+        }
+
+    def delims(self, held: Token | None) -> Asked:
+        return {"delims": str(held or "")}
+
+    def backquoted(self) -> Asked:
+        return {"backquoted": True}
+
+    def eol(self, character: Token) -> Asked:
+        return {"eol": str(character)}
+
+    def skip(self, number: Token) -> Asked:
+        return {"skip": int(number, {"HEX": 16, "OCTAL": 8}.get(number.type, 10))}
 
 
-# The options of `for /f`, in their quotes: `tokens=2` takes the second word and
-# `tokens=*` the line; `delims=` says what parts words, up to the next blank, or with the
-# blanks when they end the options; nothing after it means the line is one word.
+# The options of `for /f`, in their quotes and parted by blanks: `tokens=2,4-6*` names
+# the words its variables get and whether one more gets the rest of the line; `delims=`
+# says what parts words, up to the next blank, and a blank that is the last character of
+# the options is one of them, and nothing after it means the line is one word; `skip=`
+# is a count of lines in any of C's three ways of writing a number; `eol=` is one
+# character. A word may be numbered up to 31, and an option that is none of these is
+# refused, as `cmd` does.
 _CUT = Grammar(
     r"""
-    start: _QUOTE? (told | _OTHER)* _QUOTE?
-    ?told: _TOKENS _STAR        -> whole
-        | _TOKENS FIRST _MORE?  -> index
-        | _DELIMS [SET]         -> delims
-        | _USEBACKQ             -> backquoted
+    start: _QUOTE? _GAP? (told (_GAP told)*)? _GAP? _QUOTE?
+    ?told: _TOKENS [spans] [STAR]               -> tokens
+        | _DELIMS [SET]                         -> delims
+        | _USEBACKQ                             -> backquoted
+        | _EOL CHARACTER                        -> eol
+        | _SKIP (HEX | OCTAL | DECIMAL)         -> skip
+    spans: span (_COMMA span)* _COMMA?
+    ?span: INDEX            -> one
+        | INDEX "-" INDEX   -> through
     _TOKENS.2: "tokens="i
-    _STAR: "*"
-    FIRST: /[1-9]/ DIGIT*
-    _MORE: /[,*\-][^ \t"]*/
+    _COMMA: ","
+    STAR: "*"
+    INDEX: "+"? "0"* ("3" "0".."1" | "1".."2" DIGIT | "1".."9")
     _DELIMS.2: "delims="i
-    SET.3: /(?<==)([^ \t"]+[ \t]*(?=")|[^ \t"]+|[ \t]+(?="))/
+    SET.3: /(?<==)([^ \t"]+([ \t](?="?\Z))?|[ \t](?="?\Z))/
     _USEBACKQ.2: "usebackq"i
-    _OTHER: /[^ \t"]+/
+    _EOL.2: "eol="i
+    CHARACTER.3: /(?<==)[^ \t]/
+    _SKIP.2: "skip="i
+    HEX.2: "0x"i HEXDIGIT+
+    OCTAL.2: "0" "0".."7"+
+    DECIMAL: "0" | "1".."9" DIGIT*
     _QUOTE: "\""
-    %import common.DIGIT
-    %import ouro.BLANK
-    %ignore BLANK
+    %import common (DIGIT, HEXDIGIT)
+    %import ouro.BLANK -> _GAP
     """,
     transformer=_CutAs(),
 )
+
+
+class _Bound(Transformer[Token, Tree[Token]]):
+    """A loop's command for one round: wherever a token of it names one of the loop's
+    variables (`%i`, or `%~nxi` for a part of the path it is) the round's value stands.
+    `cmd` puts the values in when the command is run and not when the line is read, so a
+    value is never taken for a part of the line."""
+
+    def __init__(self, session: Session, values: dict[str, str]) -> None:
+        super().__init__()
+        self.session, self.values = session, values
+        # Which names there are is known only now, so finding them is a search.
+        names = "".join(map(re.escape, values))
+        self.named = re.compile(f"%(~[a-zA-Z]*)?([{names}])")
+
+    def _put(self, found: re.Match[str]) -> str:
+        modifiers, name = found.groups()
+        value = self.values[name]
+        if modifiers is None:
+            return value
+        return _modified(self.session, value, set(modifiers.upper()))
+
+    def __default_token__(self, token: Token) -> Token:
+        return token.update(value=self.named.sub(self._put, token))
+
+    def VARIABLE(self, token: Token) -> Token:
+        """The variable an inner loop names is its own."""
+        return token
+
+
+def _whole(written: str) -> int:
+    """A bound of `for /l`: what is no number counts as nothing."""
+    try:
+        return int(written)
+    except ValueError:
+        return 0
 
 
 def _always(level: int) -> bool:
@@ -533,8 +674,8 @@ class _Shell(Interpreter[Token, Any]):
     """Follows the tree of one line on the made-up machine. What a statement's rule
     gives is the text the statement prints."""
 
-    def __init__(self, session: Session, text: str) -> None:
-        self.session, self.text = session, text
+    def __init__(self, session: Session) -> None:
+        self.session = session
         # Whether the `if` being decided ignores case, and how the `for /f` being
         # followed cuts its lines.
         self.fold = False
@@ -629,51 +770,57 @@ class _Shell(Interpreter[Token, Any]):
         except ValueError:
             return holds(self._folded(left), self._folded(right))
 
-    def _rounds(self, variable: Token, values: Iterable[str], body: Tree[Token]) -> str:
-        """Follow a `for`'s command once for each value, read again with the variable put
-        in as text."""
+    def _rounds(self, first: Token, rows: Iterable[Iterable[str]], body: Tree[Token]) -> str:
+        """Follow a `for`'s command once for each row of values: the loop's variable is
+        a row's first value, and the characters that come after its name are the names
+        of the others."""
         session = self.session
         (line,) = _trees(body)
-        command = self.text[line.meta.start_pos : line.meta.end_pos]
         printed: list[str] = []
-        for value in islice(values, ROUNDS):
+        for values in islice(rows, ROUNDS):
             if session.over or session.jump is not None:
                 break
-            printed.append(_line(session, command.replace(variable, value)))
+            # A variable's name is a character, and the last one there is is `~`.
+            names = map(chr, range(ord(first), ord("~") + 1))
+            bound = _Bound(session, dict(zip(names, values, strict=False)))
+            printed.append(self.visit(bound.transform(line)))
         return "".join(printed)
 
-    @v_args(inline=True)
-    def each(self, variable: Token, *rest: Any) -> str:
-        """`for %i in (a b *.txt)`: each word, and each file a pattern names."""
+    def remark(self, tree: Tree[Token]) -> str:
+        return ""
+
+    def _members(self, members: Tree[Token], folders: bool = False) -> Iterator[tuple[str]]:
+        """The members of a loop's set, one to a round: a word as it is written, and for
+        a pattern each file it names (each directory, for `for /d`)."""
         session = self.session
-        *items, body = rest
-        values: list[str] = []
-        for item in items:
-            if item.type == "PATTERN":
-                found = winfs.matching(session.os, session.path(item))
-                values += [ntpath.basename(one) for one in found]
-            else:
-                values.append(str(item))
-        return self._rounds(variable, values, body)
+        for item in members.scan_values(lambda one: True):
+            if item.type != "WILD":
+                yield (str(item),)
+                continue
+            # A found name gets the directory its pattern was written with, which for
+            # `cmd` is what stands before the last backslash and not before a slash.
+            folder = item.rpartition("\\")[0]
+            for one in winfs.matching(session.os, session.path(item), folders=folders):
+                yield (ntpath.join(folder, ntpath.basename(one)),)
+
+    @v_args(inline=True)
+    def each(self, variable: Token, members: Tree[Token], body: Tree[Token]) -> str:
+        """`for %i in (a b *.txt)`: each word, and each file a pattern names."""
+        return self._rounds(variable, self._members(members), body)
 
     @v_args(inline=True)
     def counted(self, variable: Token, start: Token, step: Token, stop: Token, body: Any) -> str:
         """`for /l %i in (start,step,stop)`."""
-        first, by, last = int(start), int(step), int(stop)
+        first, by, last = map(_whole, (start, step, stop))
+        # ponytail: a step of nothing gives no rounds; `cmd` goes round for ever when the
+        # start is not past the end, which here would only spend the commands a line may have.
         numbers = range(first, last + (1 if by > 0 else -1), by or 1)
-        return self._rounds(variable, map(str, numbers), body)
+        return self._rounds(variable, zip(map(str, numbers), strict=True), body)
 
     @v_args(inline=True)
-    def folders(self, variable: Token, *rest: Any) -> str:
-        """`for /d`: the directories each pattern names."""
-        session = self.session
-        *patterns, body = rest
-        found = (
-            ntpath.basename(one)
-            for pattern in patterns
-            for one in winfs.matching(session.os, session.path(pattern), folders=True)
-        )
-        return self._rounds(variable, found, body)
+    def folders(self, variable: Token, members: Tree[Token], body: Tree[Token]) -> str:
+        """`for /d`: each word, and each directory a pattern names."""
+        return self._rounds(variable, self._members(members, folders=True), body)
 
     @v_args(inline=True)
     def deep(self, root: Token | None, variable: Token, *rest: Any) -> str:
@@ -687,17 +834,20 @@ class _Shell(Interpreter[Token, Any]):
             for pattern in patterns
             for one in winfs.matching(session.os, ntpath.join(folder, pattern))
         )
-        return self._rounds(variable, found, body)
+        return self._rounds(variable, zip(found, strict=True), body)
 
     @v_args(inline=True)
     def lines(self, options: Token | None, variable: Token, source: Any, body: Any) -> str:
-        """`for /f`: the lines of files, of a text, or of what a command prints."""
+        """`for /f`: the lines of files, of a text, or of what a command prints. With
+        options that are not read the loop is not followed, as `cmd` refuses it."""
+        session = self.session
         try:
             self.cut = _CUT.parse(options or "")
         except LarkError:
-            self.cut = Cut()
-        cut = self.cut
-        return self._rounds(variable, cut.values(self.visit(source)), body)
+            session.level = 1
+            session.os.engine.emit(lolbins.KIND, f"for /f {options}: options not read")
+            return ""
+        return self._rounds(variable, self.cut.rows(self.visit(source)), body)
 
     def _printed(self, command: str) -> str:
         return _line(self.session.inner(), command)
@@ -719,30 +869,67 @@ class _Shell(Interpreter[Token, Any]):
         session = self.session
         return "\n".join(text_of(session.os, session.path(one)) for one in written)
 
-    def command(self, tree: Tree[Token]) -> str:
-        """One command: its name, the text after it as the command gets it (the blanks
-        between its arguments as written, and one where output was sent away between
-        two), and where its output goes."""
-        session = self.session
-        if session.left[0] <= 0:
-            if session.left[0] == 0:
+    def _spent(self) -> bool:
+        """Whether the line has had all the commands it may; one more is counted if not."""
+        left = self.session.left
+        if left[0] <= 0:
+            if left[0] == 0:
                 note = f"no more than {BUDGET} commands of one line are followed"
-                session.os.engine.emit(lolbins.KIND, note)
-            session.left[0] = -1
-            return ""
-        session.left[0] -= 1
-        program, rest, sent = "", "", []
-        for before, one in pairwise([None, *tree.children]):
+                self.session.os.engine.emit(lolbins.KIND, note)
+            left[0] = -1
+            return True
+        left[0] -= 1
+        return False
+
+    def _parts(self, tree: Tree[Token]) -> tuple[list[Token], list[Token], list[Sent | None]]:
+        """A command as the token that names it, the tokens after that as written, and
+        where its output is sent."""
+        named: list[Token] = []
+        after: list[Token] = []
+        sent: list[Sent | None] = []
+        for one in tree.children:
             match one:
+                case Token("ECHO" | "ECHO_MARK"):
+                    named.append(one)
                 case Token():
-                    between = isinstance(before, Token)
-                    gap = self.text[before.end_pos : one.start_pos] if between else " "
-                    rest += (gap if rest else "") + one
+                    after.append(one)
                 case Tree("head", [name]):
-                    program = str(name or "")
+                    named.append(Token("NAME", str(name or "")))
                 case Tree():
                     sent.append(self.visit(one))
-        printed = _command(session, Command(program, rest)) if program else ""
+        return named, after, sent
+
+    def command(self, tree: Tree[Token]) -> str:
+        """One command: its name, the text after it as written but for the blanks that
+        part the two (what sends its output away is not part of it), and where its
+        output goes."""
+        if self._spent():
+            return ""
+        (name,), after, sent = self._parts(tree)
+        match after:
+            case [Token("GAP"), *rest]:
+                after = rest
+        printed = _command(self.session, Command(name, "".join(after))) if name else ""
+        return self._sent(printed, sent)
+
+    def echo(self, tree: Tree[Token]) -> str:
+        """`echo`: after a mark (`echo.`) all that follows is printed as it stands.
+        Without one the blank that parts `echo` from its text is not printed, `on` or
+        `off` alone sets whether commands are shown, and nothing at all asks which."""
+        if self._spent():
+            return ""
+        (name,), after, sent = self._parts(tree)
+        text = "".join(after)
+        match [one.type for one in after if one.type != "GAP"]:
+            case _ if name.type == "ECHO_MARK":
+                printed = f"{text}\r\n"
+            case []:
+                printed = "ECHO is on.\r\n"
+            case ["ON" | "OFF"]:
+                printed = ""
+            case _:
+                printed = f"{text[after[0].type == 'GAP' :]}\r\n"
+        self.session.level = 0
         return self._sent(printed, sent)
 
     def sent(self, tree: Tree[Token]) -> str:
@@ -791,7 +978,7 @@ def _command(session: Session, command: Command) -> str:
     name = command.name
     own = BUILTINS.get(name)
     if command.extension in BATCH:
-        return _batch(session, session.path(command.program), command.arguments)
+        return _batch(session, session.path(command.program), parameters(command.rest))
     if own is not None:
         lolbins.report(session.os, command)
         return own(session, command) or ""
@@ -799,7 +986,7 @@ def _command(session: Session, command: Command) -> str:
         return ""
     held = None if name in lolbins.PROGRAMS else _batch_at(session, command.program)
     if held is not None:
-        return _batch(session, held, command.arguments)
+        return _batch(session, held, parameters(command.rest))
     return _program(session, command)
 
 
@@ -843,14 +1030,16 @@ def _program(session: Session, command: Command) -> str:
 
 
 # A batch file as its command lines and its labels. A line that begins with a colon is a
-# label, or with two colons (or a colon and nothing) a comment.
+# label, or with two colons (or a colon and nothing) a comment. A label's name ends at a
+# blank, a colon or a character that sends output somewhere or joins commands.
 _BATCH = Grammar(
     r"""
     start: (label | LINE | _COMMENT | _NL)*
     label: _COLON NAME _JUNK?
-    _COLON.3: ":" /(?=[ \t]*[^ \t\r\n:])/
+    // A label may follow `@`, as a command may.
+    _COLON.3: ("@" BLANK?)* ":" /(?=[ \t]*[^ \t\r\n:<>|&])/
     _COMMENT.2: ":" /[^\r\n]*/
-    NAME: /[^ \t\r\n:]+/
+    NAME: /[^ \t\r\n:<>|&]+/
     _JUNK.2: /[^\r\n]+/
     LINE: /[^ \t\r\n:][^\r\n]*/
     _NL: "\n"
@@ -858,6 +1047,23 @@ _BATCH = Grammar(
     %ignore BLANK
     """
 )
+
+
+# A batch file's parameters are the words after its name as they are written: parted at
+# blanks, commas, semicolons and equals signs, a quoted stretch keeping its word together
+# and its quotes.
+_PARAMETERS = Grammar(
+    r"""
+    start: PARAMETER*
+    PARAMETER: (_QUOTED | /[^ \t,;="]/)+
+    _QUOTED: "\"" /[^"]*/ "\""?
+    %ignore /[ \t,;=]+/
+    """
+)
+
+
+def parameters(rest: str) -> list[str]:
+    return [str(one) for one in _PARAMETERS.parse(rest).children]
 
 
 def _batch(session: Session, full: str, arguments: list[str]) -> str:
@@ -869,31 +1075,44 @@ def _batch(session: Session, full: str, arguments: list[str]) -> str:
     text = text_of(os, full)
     said = f"batch file {full}: {len(text.splitlines())} lines read"
     os.engine.emit(lolbins.KIND, said, "T1059.003")
-    # Each label with the place of the command line that follows it.
-    lines: list[str] = []
-    labels: dict[str, int] = {}
+    batch = Batch([], {})
     for one in _BATCH.parse(text).children:
-        if isinstance(one, Token):
-            lines.append(one)
-        else:
-            labels[one.children[0].lower()] = len(lines)
+        match one:
+            case Token():
+                batch.lines.append(one)
+            case Tree("label", [Token() as name]):
+                batch.labels.setdefault(name.lower(), []).append(len(batch.lines))
     inner = session.inner()
-    inner.arguments = [full, *arguments]
+    inner.arguments, inner.batch = [full, *arguments], batch
+    printed = _lines(inner)
+    session.level = inner.level
+    return printed
+
+
+def _lines(session: Session) -> str:
+    """The lines of a session's batch file from the place it is at, until they are over,
+    the file is left, or the line's commands are spent."""
+    batch = session.batch
+    if batch is None:
+        return ""
+    lines = batch.lines
     printed: list[str] = []
-    index = 0
-    while index < len(lines) and not inner.over and inner.left[0] > 0:
+    while session.at < len(lines) and not session.over and session.left[0] > 0:
+        line, session.at = lines[session.at], session.at + 1
         # A group left open goes on over the next lines, which are then done with.
-        following = iter(lines[index + 1 :])
-        printed.append(_line(inner, lines[index], following))
-        index = len(lines) - sum(1 for _ in following)
-        if inner.jump is not None:
-            label, inner.jump = inner.jump, None
-            if label not in labels:
+        following = iter(lines[session.at :])
+        printed.append(_line(session, line, following))
+        session.at = len(lines) - sum(1 for _ in following)
+        if session.jump is not None:
+            label, session.jump = session.jump, None
+            place = batch.after(label, session.at)
+            if place is None:
+                # The file is left; a label that is nowhere ends it too, as a failure.
+                session.level = session.level if label == END else 1
                 break
             # Each jump is one of the commands a line may have, so a loop ends.
-            inner.left[0] -= 1
-            index = labels[label]
-    session.level = inner.level
+            session.left[0] -= 1
+            session.at = place
     return "".join(printed)
 
 
@@ -911,32 +1130,6 @@ def _asked(grammar: Grammar, text: str) -> Tree[Token]:
         return grammar.parse(text)
     except LarkError:
         return _UNREAD
-
-
-# `echo`: `on` and `off` set whether commands are shown, anything else is printed.
-_ECHO = Grammar(
-    r"""
-    ?start: (_ON | _OFF) -> state | TEXT -> said | -> asked
-    _ON: "on"i
-    _OFF: "off"i
-    TEXT: /(.|\n)+/
-    """
-)
-
-
-def _echo(session: Session, command: Command) -> str | None:
-    match _asked(_ECHO, command.rest):
-        case Tree("said", [text]):
-            return f"{text}\r\n"
-        case Tree("asked"):
-            return "ECHO is on.\r\n"
-    return None
-
-
-def _echo_all(session: Session, command: Command) -> str | None:
-    """`echo.`, `echo(` and `echo:` print what follows whatever it is, and an empty line
-    for nothing."""
-    return f"{command.rest}\r\n"
 
 
 # `set`: `name=value`, where the value is the rest of the line; in quotes, where the
@@ -972,11 +1165,12 @@ def _set(session: Session, command: Command) -> None:
 # `cd`, `chdir` and `pushd`: the directory is the rest of the line, quoted or not.
 _CD = Grammar(
     r"""
-    start: (_D _GAP?)? [_QUOTE QUOTED _QUOTE? | TEXT]
+    start: (_D _GAP?)? [directory]
+    ?directory: (_QUOTE QUOTED _QUOTE? | TEXT) _GAP?
     _D.2: "/d"i /(?=[ \t"]|\Z)/
     _QUOTE: "\""
     QUOTED: /[^"]+/
-    TEXT: /[^ \t"](.|\n)*/
+    TEXT: /[^ \t"]((.|\n)*[^ \t])?/
     %import ouro.BLANK -> _GAP
     """
 )
@@ -1102,11 +1296,12 @@ def _type(session: Session, command: Command) -> str:
 # `goto label`, with or without its colon; `goto :eof` ends the batch file.
 _GOTO = Grammar(
     r"""
-    ?start: _EOF -> end | _COLON? NAME -> label
-    _EOF.2: ":eof"i /(?=[ \t]|\Z)/
+    ?start: _EOF _JUNK? -> end | _COLON? NAME _JUNK? -> label
+    _EOF.2: ":eof"i /(?=[ \t,;=]|\Z)/
     _COLON: ":"
-    NAME: /[^ \t:]+/
-    %ignore /[ \t](.|\n)*/
+    // The name ends where a label's does, and what follows it is passed over.
+    NAME: /[^ \t:<>|&]+/
+    _JUNK: /(.|\n)+/
     """
 )
 
@@ -1153,28 +1348,43 @@ def _start(session: Session, command: Command) -> str:
     return printed if asked.background else ""
 
 
-# `call`: a label of this batch file, or a command.
+# `call`: a label of this batch file with the arguments for it, or a command.
 _CALL = Grammar(
     r"""
-    ?start: _COLON _ANY? -> label | LINE -> line
+    ?start: _COLON NAME [REST] -> label | LINE -> line
     _COLON.2: ":"
-    _ANY: /(.|\n)+/
+    NAME: /[^ \t:]+/
+    REST: /[ \t](.|\n)*/
     LINE: /[^:](.|\n)*/
     """
 )
 
 
 def _call(session: Session, command: Command) -> str:
-    """`call`: the command, followed by this same `cmd`."""
-    # ponytail: `call :label` is not followed; do it when a sample's batch file needs it.
+    """`call`: a command, followed by this same `cmd`; or a label of the batch file, whose
+    lines are followed from there as a batch file with arguments of its own, in the same
+    directory and with the same variables, until it ends or leaves (`goto :eof`,
+    `exit /b`)."""
+    if session.depth >= DEPTH:
+        return ""
     match _asked(_CALL, command.rest):
-        case Tree("line", [Token() as line]) if session.depth < DEPTH:
+        case Tree("line", [Token() as line]):
             return _line(session, line)
+        case Tree("label", [Token() as name, rest]) if session.batch is not None:
+            place = session.batch.after(name.lower(), session.at)
+            if place is None:
+                session.level = 1
+                return ""
+            arguments = [f":{name}", *parameters(str(rest or ""))]
+            inner = replace(session, depth=session.depth + 1, arguments=arguments, at=place)
+            printed = _lines(inner)
+            session.folder, session.level = inner.folder, inner.level
+            return printed
     return ""
 
 
 BUILTINS: dict[str, Builtin] = {
-    "echo": _echo, "echo.": _echo_all, "set": _set, "cd": _cd, "chdir": _cd, "pushd": _pushd,
+    "set": _set, "cd": _cd, "chdir": _cd, "pushd": _pushd,
     "del": _del, "erase": _del, "copy": _copy, "xcopy": _copy, "move": partial(_copy, move=True),
     "ren": _rename, "rename": _rename, "md": _mkdir, "mkdir": _mkdir, "rd": _rmdir,
     "rmdir": _rmdir, "type": _type, "goto": _goto, "exit": _exit, "start": _start,
