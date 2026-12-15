@@ -219,6 +219,8 @@ class PassPipeline:
         # collection: after an analysis that is most of what each would otherwise walk.
         gc.collect()
         gc.freeze()
+        # Whether a failure was handed out whose function no collection has yet freed.
+        unsettled = False
         try:
             while limit is None or done < limit:
                 room = None if limit is None else limit - done
@@ -265,6 +267,20 @@ class PassPipeline:
                     program.commit()
                     done += 1
                     yield entry, result
+                    if pool is not None:
+                        continue
+                    if failure is not None:
+                        # A failure holds, by its traceback, the function it stopped in, until
+                        # the caller lets go of it: a loop does as it takes the next result.
+                        unsettled = True
+                        continue
+                    if unsettled:
+                        gc.collect()
+                        unsettled = False
+                    # What outlived this function's own collection stays for the run as well
+                    # (tables read once, instructions decoded). Left where it is, every later
+                    # collection would walk it again, and a run would slow down as it went on.
+                    gc.freeze()
         finally:
             gc.unfreeze()
             if pool is not None:
@@ -326,9 +342,15 @@ def _work_one(pipeline: PassPipeline, entry: int) -> Made | str:
     """Decompile one function in a worker. A failure comes back as its message."""
     assert _WORKER is not None
     try:
-        return pipeline.compute(_WORKER, entry)
+        made: Made | str = pipeline.compute(_WORKER, entry)
     except Exception as error:
-        return f"{type(error).__name__}: {error}"
+        made = f"{type(error).__name__}: {error}"
+    if isinstance(made, str):
+        # The failure held the function it stopped in, which no collection has seen yet.
+        gc.collect()
+    # As in `work`: what outlived the function is left out of the collections after it.
+    gc.freeze()
+    return made
 
 
 def _refers_to(analysis: Analysis, entry: int) -> list[int]:

@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import shutil
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
-from tests.support import CORPUS
+from tests.support import CORPUS, analysed
 
 from ouroboros.__main__ import INTERRUPTED, main
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
-from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes import pipeline
+from ouroboros.passes.pipeline import Made, PassPipeline
 
 # A child that decompiles and is killed outright in the middle of the fourth
 # function, after that function's text is written but before it is committed.
@@ -164,3 +167,82 @@ def test_a_failing_function_is_recorded_and_skipped(
     # It is not tried again until something it is made from changes.
     assert main(["decompile", str(target), "-o", str(out)]) == 0
     assert "decompile: 0 functions queued" in capsys.readouterr().err
+
+
+class Ring:
+    """Something the collector tracks, and that only a collection frees."""
+
+    def __init__(self) -> None:
+        self.me = self
+
+
+def is_frozen(thing: object) -> bool:
+    """Whether collections leave `thing` out."""
+    return not any(other is thing for other in gc.get_objects())
+
+
+def test_what_outlives_a_function_is_left_out_of_later_collections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run freezes what each function left alive, and nothing a failure held."""
+    real = PassPipeline.compute
+    held: list[weakref.ref[Ring]] = []
+
+    def failing(self: PassPipeline, analysis: Analysis, entry: int) -> Made:
+        function = analysis.program.function_at(entry)
+        if function is not None and function.name == "collatz":
+            # The failure's traceback holds this frame, as it holds a function half done.
+            ring = Ring()
+            held.append(weakref.ref(ring))
+            raise ValueError("made to fail")
+        return real(self, analysis, entry)
+
+    monkeypatch.setattr(PassPipeline, "compute", failing)
+    # One thing made as each result is taken, and which of them are frozen at each result.
+    made: list[Ring] = []
+    frozen: list[list[bool]] = []
+    freed: list[bool] = []
+    failed_at = -1
+    with analysed(tmp_path, CORPUS / "elf-x86_64" / "basic.O0") as analysis:
+        for _entry, result in PassPipeline().run(analysis):
+            if isinstance(result, Exception):
+                failed_at = len(made)
+            frozen.append([is_frozen(ring) for ring in made])
+            freed.append(bool(held) and held[0]() is None)
+            made.append(Ring())
+    # The run ends with nothing frozen, whatever it froze on its way.
+    assert gc.get_freeze_count() == 0
+    assert 0 < failed_at < len(made) - 2, (failed_at, len(made))
+    # What was alive when the first function was done is frozen before the second is.
+    assert frozen[1] == [True]
+    # Nothing is frozen while the failure may still be held, which a loop does until it
+    # takes the result after it.
+    assert frozen[failed_at + 1][failed_at] is False
+    # What the failure held is collected before anything is frozen again.
+    assert freed[failed_at : failed_at + 3] == [False, False, True]
+    assert frozen[failed_at + 2][failed_at] is True
+
+
+def test_a_worker_freezes_after_a_function_and_frees_a_failure_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held: list[weakref.ref[Ring]] = []
+
+    def compute(self: PassPipeline, analysis: Analysis, entry: int) -> Made:
+        if entry:
+            ring = Ring()
+            held.append(weakref.ref(ring))
+            raise ValueError("made to fail")
+        return Made("text")
+
+    monkeypatch.setattr(PassPipeline, "compute", compute)
+    monkeypatch.setattr(pipeline, "_WORKER", object())
+    mark = Ring()
+    try:
+        assert not is_frozen(mark)
+        assert pipeline._work_one(PassPipeline(), 0) == Made("text")
+        assert is_frozen(mark)
+        assert pipeline._work_one(PassPipeline(), 1) == "ValueError: made to fail"
+        assert held[0]() is None
+    finally:
+        gc.unfreeze()
