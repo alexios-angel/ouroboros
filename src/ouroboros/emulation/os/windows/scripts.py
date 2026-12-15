@@ -35,8 +35,9 @@ from lark.visitors import Interpreter
 import ouroboros.emulation.os.windows.cmdshell as cmdshell
 import ouroboros.emulation.os.windows.lolbins as lolbins
 import ouroboros.emulation.os.windows.winfs as winfs
-from ouroboros.core.grammar import compiled
+from ouroboros.core.grammar import Grammar, Words
 from ouroboros.emulation.os.windows.cmdshell import Session
+from ouroboros.emulation.os.windows.lolbins import Command, Told
 from ouroboros.emulation.os.windows.network import RUNNING, STOPPED
 
 DEPTH = 6
@@ -88,7 +89,7 @@ def _unquoted(token: Token) -> Token:
     )
 
 
-_POWERSHELL = compiled(
+_POWERSHELL = Grammar(
     POWERSHELL,
     lexer_callbacks={
         "STRING": _unquoted,
@@ -162,7 +163,6 @@ CMDLETS: dict[str, tuple[str, str]] = {
     "set-netfirewallprofile": ("changes the firewall", "T1562.004"),
     "start-sleep": ("waits", ""),
 }
-DRIVES = {"hkcu:": "HKCU", "hklm:": "HKLM", "hkcr:": "HKCR", "hku:": "HKU"}
 
 
 @dataclass
@@ -182,35 +182,28 @@ class _Call:
         return self.plain[at] if len(self.plain) > at else None
 
 
-def _registry(path: str) -> list[str] | None:
-    """A registry path as PowerShell writes it (`HKCU:\\Software\\x`), for `reg`."""
-    drive, _, rest = path.replace("registry::", "").partition("\\")
-    root = DRIVES.get(drive.lower()) or lolbins.ROOTS.get(drive.lower())
-    return None if root is None else [f"{root}\\{rest}"]
-
-
 def _do(session: Session, call: _Call) -> None:
     """Give one PowerShell command its effect on the made-up machine."""
     os = session.os
     name = call.name
     target = call.get("path", "literalpath", "filepath", "name")
+    # A path PowerShell writes may name a registry key (`HKCU:\Software\x`).
+    key = lolbins.key_of(target) if target else None
     if name == "start-process" and target:
-        cmdshell.follow(session, f'"{target}" {call.get("argumentlist", at=1) or ""}'.strip())
+        cmdshell.follow(session, Command(target, call.get("argumentlist", at=1) or ""))
     elif name == "remove-item" and target:
-        key = _registry(target)
         if key is not None:
-            lolbins.EFFECTS["reg"](os, ["delete", *key, "/f"], session.path)
+            lolbins.delete_key(os, key)
         else:
-            cmdshell.BUILTINS["del"](session, [target], target)
+            cmdshell.delete_files(session, target)
     elif name in ("mkdir", "new-item") and target:
         folder = (
             name == "mkdir" or (call.get("itemtype", "type", at=9) or "").lower() == "directory"
         )
-        key = _registry(target)
         if key is not None:
-            lolbins.EFFECTS["reg"](os, ["add", *key, "/f"], session.path)
+            lolbins.make_key(os, key)
         elif folder:
-            cmdshell.BUILTINS["md"](session, [target], target)
+            cmdshell.make_folder(session, target)
         else:
             winfs.write_path(os, session.path(target), (call.get("value", at=9) or "").encode())
     elif name in ("set-content", "add-content", "out-file") and target:
@@ -223,52 +216,44 @@ def _do(session: Session, call: _Call) -> None:
                          append=name == "add-content" or "append" in call.named)  # fmt: skip
         os.engine.emit(cmdshell.WROTE, f"{session.path(target)}: {len(text)} bytes, by PowerShell")
     elif name in ("copy-item", "move-item") and target and call.get("destination", at=1):
-        both = [target, call.get("destination", at=1) or ""]
-        cmdshell.BUILTINS["move" if name == "move-item" else "copy"](session, both, "")
+        cmdshell.copy_files(
+            session, target, call.get("destination", at=1), move=name == "move-item"
+        )
     elif name == "rename-item" and target and call.get("newname", at=1):
-        cmdshell.BUILTINS["ren"](session, [target, call.get("newname", at=1) or ""], "")
+        cmdshell.rename_file(session, target, call.get("newname", at=1) or "")
     elif name in ("set-itemproperty", "new-itemproperty", "remove-itemproperty") and target:
-        key = _registry(target)
         value = call.get("name", at=1)
         if key is None or value is None:
             return
         if name == "remove-itemproperty":
-            arguments = ["delete", *key, "/v", value, "/f"]
+            lolbins.delete_value(os, key, value)
         else:
-            kind = {"dword": "REG_DWORD"}.get(
-                (call.get("propertytype", "type", at=9) or "").lower()
-            )
-            arguments = ["add", *key, "/v", value, "/d", call.get("value", at=2) or "", "/f"]
-            arguments += ["/t", kind] if kind else []
-        lolbins.EFFECTS["reg"](os, arguments, session.path)
+            kind = (call.get("propertytype", "type", at=9) or "").lower()
+            data = call.get("value", at=2) or ""
+            lolbins.set_value(os, key, value, lolbins.TYPES.get(kind, lolbins.REG_SZ), data)
     elif name == "stop-process":
-        named = call.get("name", "processname")
-        number = call.get("id", at=9)
-        wanted = ["/im", f"{named}.exe"] if named else ["/pid", number or ""]
-        lolbins.EFFECTS["taskkill"](os, wanted, session.path)
+        named, number = call.get("name", "processname"), call.get("id", at=9)
+        if named:
+            lolbins.end_processes(os, images=[f"{named}.exe"])
+        elif number:
+            lolbins.end_processes(os, pids=[number])
     elif name in ("stop-service", "start-service") and (service := call.get("name")):
-        states = os.store.service_states
-        if service.lower() in states:
-            states[service.lower()] = RUNNING if name == "start-service" else STOPPED
+        lolbins.set_service(os, service.lower(), RUNNING if name == "start-service" else STOPPED)
     elif name in ("set-mppreference", "add-mppreference"):
         for setting, value in call.named.items():
             lolbins.note(os, "defender", setting, value or "set")
-    elif name in ("register-scheduledtask", "unregister-scheduledtask"):
-        tasks = os.store.made.setdefault("task", {})
-        task = (call.get("taskname") or "").lower()
-        if name.startswith("un"):
-            tasks.pop(task, None)
-        else:
-            tasks[task] = "made by PowerShell"
+    elif name == "register-scheduledtask":
+        lolbins.note(os, "task", (call.get("taskname") or "").lower(), "made by PowerShell")
+    elif name == "unregister-scheduledtask":
+        lolbins.noted(os, "task").pop((call.get("taskname") or "").lower(), None)
     elif name == "new-localuser" and call.get("name"):
         lolbins.note(os, "account", (call.get("name") or "").lower(), "made by PowerShell")
     elif name == "clear-eventlog" and call.get("logname"):
         lolbins.note(os, "event log", (call.get("logname") or "").lower(), "cleared")
     elif name not in CMDLETS and (name in lolbins.PROGRAMS or name in cmdshell.BUILTINS):
         # A program of Windows named inside PowerShell is run as any other.
-        cmdshell.follow(
-            session, " ".join([name, *call.plain, *(f"-{k} {v}" for k, v in call.named.items())])
-        )
+        rest = " ".join([*call.plain, *(f"-{k} {v}" for k, v in call.named.items())])
+        cmdshell.follow(session, Command(name, rest))
 
 
 def _joined(item: Token | Tree[Token]) -> Token | Tree[Token]:
@@ -354,22 +339,11 @@ def powershell_text(session: Session, text: str, depth: int = 0) -> None:
     _PowerShell(session, depth).visit(tree)
 
 
-def _powershell(session: Session, arguments: list[str], text: str) -> None:
-    flags = lolbins.given(arguments)
-    script = next(
-        (value for flag, value in flags.items() if "-file".startswith(flag) and len(flag) > 1), None
-    )
-    script = script or next((one for one in arguments if one.lower().endswith(".ps1")), None)
-    if script is not None:
-        text = _file(session, script) or ""
-    else:
-        # What follows `-Command` (or the last switch that takes a value) is the script.
-        low = text.lower()
-        for flag in ("-command ", "-c "):
-            if flag in low:
-                text = text[low.index(flag) + len(flag) :]
-                break
-    powershell_text(session, text.strip().strip('"'))
+def _powershell(session: Session, command: Command) -> None:
+    """PowerShell: the script its command line carries, or the file it names."""
+    script = command.script or lolbins.Script()
+    text = script.text if script.file is None else _file(session, script.file)
+    powershell_text(session, text or "")
 
 
 # The script host: VBScript and JScript.
@@ -396,7 +370,7 @@ PIECES = {
         %import ouro (DOUBLE_QUOTED, SINGLE_QUOTED)
     """,
 }
-_PIECES = {language: compiled(grammar) for language, grammar in PIECES.items()}
+_PIECES = {language: Grammar(grammar) for language, grammar in PIECES.items()}
 # One statement of either language, as far as it is read: a value given to a name or to a
 # property, or a method called, with or without parentheses.
 STATEMENT = r"""
@@ -428,7 +402,7 @@ STATEMENT = r"""
     // What an `mshta` one-liner ends with to shut its window.
     %ignore "(window.close)"i
 """
-_STATEMENT = compiled(STATEMENT)
+_STATEMENT = Grammar(STATEMENT)
 # What making an object says, by the start of its name.
 OBJECTS = {
     "wscript.shell": ("runs programs and reaches the registry", "T1059"),
@@ -544,23 +518,20 @@ class _Script(Transformer[Token, Any]):
         held = self.objects.get(base, "")
         first, second, third, fourth = ([*arguments, None, None, None, None])[:4]
         network = held.startswith(("msxml2.", "microsoft.xmlhttp", "winhttp."))
-        if held in ("wscript.shell", "shell.application") and first is not None and method in (
-            "run", "exec", "shellexecute"):  # fmt: skip
-            line = f"{first} {second or ''}".strip() if method == "shellexecute" else first
-            if method == "shellexecute" and fourth == "runas":
+        shell = held in ("wscript.shell", "shell.application")
+        if shell and first is not None and method in ("run", "exec"):
+            # The shell object puts the environment's variables into its command line.
+            os.engine.emit("process asked for", f"{first!r} (by a script)", "T1106")
+            cmdshell.follow(session, lolbins.command_of(cmdshell.expand(session, first)))
+        elif shell and first is not None and method == "shellexecute":
+            if fourth == "runas":
                 said = f"asks for {first} to be started as administrator"
                 os.engine.emit("script", said, "T1548.002")
+            line = " ".join(filter(None, (first, second)))
             os.engine.emit("process asked for", f"{line!r} (by a script)", "T1106")
-            cmdshell.follow(session, cmdshell.expand(session, line))
+            cmdshell.follow(session, Command(first, second or ""))
         elif held == "wscript.shell" and method in ("regwrite", "regdelete") and first is not None:
-            key, _, value = first.rpartition("\\")
-            named = ["/v", value] if value else ["/ve"]
-            if method == "regdelete":
-                wanted = ["delete", key, *(named if value else []), "/f"]
-            else:
-                wanted = ["add", key, *named, "/t", third or "REG_SZ", "/d", second or "", "/f"]
-            lolbins.report(os, "reg", wanted, " ".join(wanted))
-            lolbins.EFFECTS["reg"](os, wanted, session.path)
+            self._registry(method, first, second, third)
         elif held.startswith("shortcut:") and method == "save":
             full = held.partition(":")[2]
             told = self.properties.get(base, {})
@@ -572,20 +543,39 @@ class _Script(Transformer[Token, Any]):
             data = (first + ("\r\n" if method == "writeline" else "")).encode("cp1252", "replace")
             winfs.write_path(os, held.partition(":")[2], data, append=True)
         elif held == "scripting.filesystemobject" and first is not None:
-            if method in ("deletefile", "deletefolder"):
-                own = "del" if method == "deletefile" else "rd"
-                cmdshell.BUILTINS[own](session, [first, "/s"], first)
+            if method == "deletefile":
+                cmdshell.delete_files(session, first)
+            elif method == "deletefolder":
+                cmdshell.remove_folder(session, first, deep=True)
             elif method in ("copyfile", "movefile") and second is not None:
-                own = "move" if method == "movefile" else "copy"
-                cmdshell.BUILTINS[own](session, [first, second], "")
+                cmdshell.copy_files(session, first, second, move=method == "movefile")
             elif method == "createfolder":
-                cmdshell.BUILTINS["md"](session, [first], first)
+                cmdshell.make_folder(session, first)
         elif network and method == "open" and second is not None:
             said = f"asks the network: {first} {second}: nothing is sent"
             os.engine.emit("script", said, "T1105")
         elif held == "adodb.stream" and method == "savetofile" and first is not None:
             said = f"saves a stream to {session.path(first)}: its bytes are not known"
             os.engine.emit("script", said, "T1105")
+
+    def _registry(self, method: str, written: str, data: str | None, kind: str | None) -> None:
+        """`RegWrite` and `RegDelete`: a name ended by a backslash is a key, and any other
+        is a value of the key above it."""
+        os = self.session.os
+        key = lolbins.key_of(written)
+        if key is None:
+            return
+        above, name = (key, "") if key.ended else key.parted()
+        if method == "regwrite":
+            os.engine.emit("script", f"sets the registry value {written}", "T1112")
+            held = lolbins.TYPES.get((kind or "").lower(), lolbins.REG_SZ)
+            lolbins.set_value(os, above, name, held, data or "")
+        elif key.ended:
+            os.engine.emit("script", f"deletes the registry key {written}", "T1112")
+            lolbins.delete_key(os, key)
+        else:
+            os.engine.emit("script", f"deletes the registry value {written}", "T1112")
+            lolbins.delete_value(os, above, name)
 
 
 def script_text(
@@ -623,32 +613,86 @@ def script_text(
     os.engine.emit("script", f"{source}: {read} statements read, {passed} passed over", "T1059")
 
 
-def _host(session: Session, arguments: list[str], text: str) -> None:
+@v_args(inline=True)
+class _Hosted(Transformer[Token, dict[str, str]]):
+    def start(self, *told: Told) -> dict[str, str]:
+        return dict(told)
+
+    def js(self) -> Told:
+        return "engine", "js"
+
+    def vbs(self) -> Told:
+        return "engine", "vbs"
+
+    def file(self, written: Token) -> Told:
+        return "file", str(written)
+
+
+# `cscript` and `wscript`: `//e:` names the language, any other word that begins with two
+# slashes is a switch of the host's own, and the first word that is none is the script;
+# what follows that is the script's own.
+_HOST = Words(
+    r"""
+    start: (told | _SWITCH)* (file (told | _SWITCH | _WORD)*)?
+    ?told: _JS -> js | _VBS -> vbs
+    file: WORD
+    _JS.3: "//e:j"i /[^\x00]/* Z
+    _VBS.3: "//e:vb"i /[^\x00]/* Z
+    _SWITCH.2: "//" /[^\x00]/* Z
+    """,
+    transformer=_Hosted(),
+)
+# The language of a script, by its file's extension.
+LANGUAGES = {".vbs": "vbs", ".js": "js"}
+
+
+def _host(session: Session, command: Command) -> None:
     """`cscript` and `wscript`: the script file named, read by its extension or `//e:`."""
-    said = next((one[4:].lower() for one in arguments if one.lower().startswith("//e:")), "")
-    for written in (one for one in arguments if not one.startswith("//")):
-        extension = ntpath.splitext(written)[1].lower()
-        language = {".vbs": "vbs", ".js": "js"}.get(extension) or (
-            "js" if said.startswith("j") else "vbs" if said.startswith("vb") else None)  # fmt: skip
-        if language is None:
-            session.os.engine.emit("script", f"{written}: a kind of script that is not read")
-        elif (held := _file(session, written)) is not None:
-            script_text(session, held, language, session.path(written))
+    try:
+        asked = _HOST.read(command.arguments)
+    except LarkError:
         return
+    written = asked.get("file")
+    if written is None:
+        return
+    language = LANGUAGES.get(ntpath.splitext(written)[1].lower(), asked.get("engine"))
+    if language is None:
+        session.os.engine.emit("script", f"{written}: a kind of script that is not read")
+    elif (held := _file(session, written)) is not None:
+        script_text(session, held, language, session.path(written))
 
 
-def _mshta(session: Session, arguments: list[str], text: str) -> None:
+# `mshta` given a script in place of an address: `vbscript:` or `javascript:` and then
+# the script, the whole in quotes or not. The rule's name is the language.
+_MSHTA = Grammar(
+    r"""
+    ?start: _QUOTE _VBS [BEFORE] _LAST _ANY?    -> vbs
+        | _QUOTE _JS [BEFORE] _LAST _ANY?       -> js
+        | _QUOTE? _VBS [BODY]                   -> vbs
+        | _QUOTE? _JS [BODY]                    -> js
+    _VBS.2: "vbscript:"i
+    _JS.2: "javascript:"i
+    _QUOTE.2: "\""
+    BEFORE.2: /(.|\n)+(?="[^"]*\Z)/
+    _LAST.2: /"(?=[^"]*\Z)/
+    BODY: /(.|\n)+/
+    _ANY: /(.|\n)+/
+    """
+)
+
+
+def _mshta(session: Session, command: Command) -> None:
     """`mshta vbscript:...` and `mshta javascript:...`: the script is on the command line."""
-    for start, language in (("vbscript:", "vbs"), ("javascript:", "js")):
-        at = text.lower().find(start)
-        if at >= 0:
-            script_text(session, text[at + len(start) :].strip('"'), language, "mshta")
-            return
+    try:
+        asked = _MSHTA.parse(command.rest)
+    except LarkError:
+        return
+    script_text(session, str(asked.children[0] or ""), asked.data, "mshta")
 
 
-Reader = Callable[[Session, list[str], str], None]
+Reader = Callable[[Session, Command], None]
 READERS: dict[str, Reader] = {
     "powershell": _powershell, "pwsh": _powershell, "cscript": _host, "wscript": _host,
     "mshta": _mshta,
 }  # fmt: skip
-cmdshell.SCRIPTS.update(READERS)
+cmdshell.RUNNERS.update(READERS)

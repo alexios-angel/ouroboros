@@ -1288,6 +1288,182 @@ def test_a_batch_file_is_followed_as_cmd_follows_it(land: Process) -> None:
     assert any("forfiles" in event.detail for event in land.engine.events[seen:])
 
 
+def printed(land: Process, line: str) -> list[str]:
+    """The lines `cmd /c line` prints. The blank `cmd` leaves after a command it wrote out
+    again for a pipe is not modelled, so the blanks that end a line are dropped."""
+    from ouroboros.emulation.os.windows import cmdshell, lolbins
+
+    session = cmdshell.Session(land, {})  # ty: ignore[invalid-argument-type]
+    text = cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}"))
+    return [one.rstrip() for one in text.splitlines()]
+
+
+# What follows `if 1==1` and `if 1==0`, then what each of the two prints.
+ELSES: list[tuple[str, list[str], list[str]]] = [
+    ("echo a1 else echo a2", ["a1 else echo a2"], []),
+    ("echo b1|echo b2 else echo b3", ["b2 else echo b3"], []),
+    ("echo c1&&echo c2 else echo c3", ["c1", "c2 else echo c3"], []),
+    ("echo d1||echo d2 else echo d3", ["d1"], []),
+    ("echo e1&echo e2 else echo e3", ["e1", "e2 else echo e3"], []),
+    ("echo f1 else echo f2|echo f3", ["f3"], []),
+    ("echo g1 else echo g2&&echo g3", ["g1 else echo g2", "g3"], []),
+    ("echo h1 else echo h2||echo h3", ["h1 else echo h2"], []),
+    ("echo i1 else echo i2&echo i3", ["i1 else echo i2", "i3"], []),
+    ("echo j1|(echo j2) else echo j3", ["j2"], ["j3"]),
+    ("echo k1&&(echo k2) else echo k3", ["k1", "k2"], ["k3"]),
+    ("echo l1||(echo l2) else echo l3", ["l1"], ["l3"]),
+    ("echo m1&(echo m2) else echo m3", ["m1", "m2"], ["m3"]),
+    ("(echo n1) else echo n2|echo n3", ["n1"], ["n3"]),
+    ("(echo o1) else echo o2&&echo o3", ["o1"], ["o2", "o3"]),
+    ("(echo p1) else echo p2||echo p3", ["p1"], ["p2"]),
+    ("(echo q1) else echo q2&echo q3", ["q1"], ["q2", "q3"]),
+]  # fmt: skip
+# A line, then the words it prints, one to a line. `call fail x` prints x and fails.
+PRINTS = {
+    # An `else` goes with the nearest `if` that has none.
+    "if 1==1 if 2==2 if 3==3 (echo a1) else (echo a2) else echo a3": "a1",
+    "if 1==1 if 2==2 if 3==0 (echo b1) else (echo b2) else echo b3": "b2",
+    "if 1==1 if 2==0 if 3==3 (echo c1) else (echo c2) else echo c3": "c3",
+    "if 1==1 if 2==0 if 3==0 (echo d1) else (echo d2) else echo d3": "d3",
+    "if 1==0 if 2==2 if 3==3 (echo e1) else (echo e2) else echo e3": "",
+    "if 1==0 if 2==0 if 3==0 (echo h1) else (echo h2) else echo h3": "",
+    # Commands that succeed: `&&` binds before `||`, and that before `&`.
+    "echo a1&echo a2": "a1 a2",
+    "echo b1&&echo b2": "b1 b2",
+    "echo c1||echo c2": "c1",
+    "echo e1&echo e2&&echo e3": "e1 e2 e3",
+    "echo f1&echo f2||echo f3": "f1 f2",
+    "echo g1&&echo g2&echo g3": "g1 g2 g3",
+    "echo i1&&echo i2||echo i3": "i1 i2",
+    "echo j1||echo j2&echo j3": "j1 j3",
+    "echo k1||echo k2&&echo k3": "k1",
+    "echo l1||echo l2||echo l3": "l1",
+    # Commands that fail.
+    "call fail a1&call fail a2": "a1 a2",
+    "call fail b1&&call fail b2": "b1",
+    "call fail c1||call fail c2": "c1 c2",
+    "call fail e1&call fail e2&&call fail e3": "e1 e2",
+    "call fail f1&call fail f2||call fail f3": "f1 f2 f3",
+    "call fail g1&&call fail g2&call fail g3": "g1 g3",
+    "call fail h1&&call fail h2&&call fail h3": "h1",
+    "call fail i1&&call fail i2||call fail i3": "i1 i3",
+    "call fail j1||call fail j2&call fail j3": "j1 j2 j3",
+    "call fail k1||call fail k2&&call fail k3": "k1 k2",
+    # A group in parentheses is one command.
+    "echo b1&(echo b2&&echo b3)": "b1 b2 b3",
+    "echo c1&(echo c2||echo c3)": "c1 c2",
+    "echo f1&&(echo f2||echo f3)": "f1 f2",
+    "echo g1||(echo g2&echo g3)": "g1",
+    "call fail k1&(call fail k2&&call fail k3)": "k1 k2",
+    "call fail l1&(call fail l2||call fail l3)": "l1 l2 l3",
+    "call fail m1&&(call fail m2&call fail m3)": "m1",
+    "call fail o1&&(call fail o2||call fail o3)": "o1",
+    "call fail p1||(call fail p2&call fail p3)": "p1 p2 p3",
+    "call fail q1||(call fail q2&&call fail q3)": "q1 q2",
+    # A pipe binds first, and only what its last command prints is seen.
+    "echo b1|echo b2": "b2",
+    "echo c1&&echo c2|echo c3": "c1 c3",
+    "echo d1||echo d2|echo d3": "d1",
+    "echo e1&echo e2|echo e3": "e1 e3",
+    "echo f1|echo f2&&echo f3": "f2 f3",
+    "echo g1|echo g2||echo g3": "g2",
+    "echo h1|echo h2&echo h3": "h2 h3",
+    "echo i1|echo i2|echo i3": "i3",
+    # `for /f` parts a line at each character of `delims`, and only there.
+    'for /f "delims=|" %i in ("a|d") do echo %i': "a",
+    'for /f "delims=| " %i in ("a d|") do echo %i': "a",
+}
+
+
+@pytest.mark.parametrize(("tail", "held", "otherwise"), ELSES)
+def test_else_is_a_word_only_where_a_command_is_over(
+    land: Process, tail: str, held: list[str], otherwise: list[str]
+) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "chain else": a command's arguments take
+    an `else` with them unless a closing parenthesis ended the command."""
+    assert printed(land, f"if 1==1 {tail}") == held
+    assert printed(land, f"if 1==0 {tail}") == otherwise
+
+
+def test_a_line_prints_what_cmd_prints(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "Testing chains" and the `delims` option
+    of `for /f`. Wine's subroutine that prints its argument and fails is a batch file here."""
+    from ouroboros.emulation.os.windows import winfs
+
+    winfs.write_path(land, HOME + "\\fail.bat", b"@echo %1\r\n@type nobody.txt\r\n")
+    assert {line: " ".join(printed(land, line)) for line in PRINTS} == PRINTS
+    assert printed(land, "echo foo ^& echo bar") == ["foo & echo bar"]
+    assert printed(land, "echo hell^^o, ^world") == ["hell^o, world"]
+    assert printed(land, 'for /f "delims=|" %i in ("a d|") do echo %i') == ["a d"]
+    assert printed(land, 'for /f "delims==" %i in ("C r=d|") do echo %i') == ["C r"]
+    assert printed(land, 'for /f "delims=" %i in ("foo bar baz") do echo %i') == ["foo bar baz"]
+
+
+VARIABLES = r"""@echo off
+set V=qwerty
+echo %V:~0,3%
+echo %V:~2,-1%
+echo '%V:~-2,3%'
+echo '%V:~7%'
+echo '%V:~,2%'
+echo '%V:~,%'
+echo '%V:~2a%'
+set W=qwertyQWERTY
+echo %W:qw=az%
+echo %W:*TY==_%
+echo %W:*TY=%
+echo %%
+echo P%
+echo %P
+echo %NOBODY%S
+echo %ERRORLEVEL%%%
+echo %ERRORLEVEL%ERRORLEVEL%
+"""
+
+
+def test_a_variable_is_cut_and_changed_as_cmd_does_it(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "Testing variable expansion", "variable
+    substrings" and "variable replacements": in a batch file a `%` that opens nothing is
+    dropped, and a part of a variable is counted from either end."""
+    from ouroboros.emulation.os.windows import winfs
+
+    winfs.write_path(land, HOME + "\\vars.bat", VARIABLES.replace("\n", "\r\n").encode())
+    assert printed(land, "vars.bat") == [
+        "qwe", "ert", "'ty'", "''", "'qw'", "''", "'V:~2a'",
+        "azertyazERTY", "=_QWERTY", "QWERTY",
+        "%", "P", "P", "S", "0%", "0ERRORLEVEL",
+    ]  # fmt: skip
+
+
+# A line, the file it writes and what the file then holds.
+SENT = [
+    (">w1.txt (echo foo)", "w1.txt", b"foo\r\n"),
+    (">>w1.txt (echo fooA)", "w1.txt", b"foo\r\nfooA\r\n"),
+    ('echo foo13>"w 2.txt"', "w 2.txt", b"foo13\r\n"),
+    ('echo foo15>."\\w"3.txt', "w3.txt", b"foo15\r\n"),
+    ("echo foo1> w4.txt", "w4.txt", b"foo1\r\n"),
+    ("if 1==1 (echo foo2>w5.txt) else echo baz2>w5.txt", "w5.txt", b"foo2\r\n"),
+    ("if 1==0 (echo foo5>w6.txt) else echo baz5>w6.txt", "w6.txt", b"baz5\r\n"),
+    ("if 1==0 (echo foo8 1>w7.txt) else echo baz8>w8.txt", "w8.txt", b"baz8\r\n"),
+    ("if 1==1 (echo foo>w9.txt & echo baz)", "w9.txt", b"foo\r\n"),
+    ("(if 1==1 (echo A) else echo B) > w10.txt", "w10.txt", b"A\r\n"),
+    ("(if 1==0 (echo A) else echo B) > w11.txt", "w11.txt", b"B\r\n"),
+]
+
+
+def test_output_is_sent_where_the_line_says(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "Testing redirection operators": before
+    a group or after a command, a quoted name, a digit that belongs to the text, and the
+    side of an `if` that was not taken writing nothing."""
+    files = land.store.files  # ty: ignore[unresolved-attribute]
+    for line, name, held in SENT:
+        started(land, f"cmd /c {line}")
+        assert files[f"{HOME}\\{name}"] == held, line
+    assert HOME + "\\w7.txt" not in files
+    assert printed(land, "if 1==1 (echo foo3) else echo baz3>w12.txt") == ["foo3"]
+    assert HOME + "\\w12.txt" not in files
+
+
 def test_commands_change_the_made_up_machine(land: Process) -> None:
     """Wine: programs/sc, programs/net, programs/taskkill, programs/attrib, programs/schtasks
     (what each leaves behind); certutil's `-decode` is base64 between two marker lines."""

@@ -773,6 +773,9 @@ class _Cut(Transformer[Token, list[str]]):
     def name(self, text: Token | None) -> str:
         return str(text or "")
 
+    def head(self, name: str = "", rest: Token | None = None) -> tuple[str, str]:
+        return name, str(rest or "")
+
 
 _LINE = Grammar(
     r"""
@@ -780,14 +783,18 @@ _LINE = Grammar(
     named: name ARGUMENT? (_GAP ARGUMENT)* _GAP?
     nameless: (_GAP ARGUMENT)* _GAP?
     after: ARGUMENT? (_GAP ARGUMENT)* _GAP?
+    head: _GAP? (program _GAP? [REST])?
+    program: _QUOTE [QUOTED] _QUOTE? -> name
+        | BARE -> name
     name: _QUOTE [QUOTED] _QUOTE? | BARE
     _QUOTE.2: "\""
     QUOTED.2: /[^"]+/
     BARE: /[^ \t"][^ \t]*/
+    REST: /[^ \t](.|\n)*/
     _GAP: (" " | "\t")+
     """
     + _ARGUMENT,
-    start=["line", "after"],
+    start=["line", "after", "head"],
     transformer=_Cut(),
     lexer_callbacks={"ARGUMENT": lambda token: token.update(value=_PIECES.parse(token))},
 )
@@ -801,6 +808,11 @@ def arguments_of(line: str) -> list[str]:
 def arguments_in(rest: str) -> list[str]:
     """The arguments in the text that follows a program's name."""
     return _LINE.parse(rest, "after")
+
+
+def program_of(line: str) -> tuple[str, str]:
+    """A command line as the program it names and the text after it, as written."""
+    return _LINE.parse(line, "head")
 
 
 @windows("CommandLineToArgvW", 2)

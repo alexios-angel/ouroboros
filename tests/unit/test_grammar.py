@@ -1,8 +1,9 @@
 """The grammar pieces every lark grammar here may import."""
 
 import pytest
+from lark import Token
 
-from ouroboros.core.grammar import Grammar, Words, compiled
+from ouroboros.core.grammar import Grammar, Words, abbreviated, compiled
 
 CASES = [
     ("NAME", "_a1", True),
@@ -57,3 +58,33 @@ def test_a_grammar_is_built_when_it_first_reads() -> None:
     assert "parser" not in vars(grammar)
     assert grammar.parse("a1").children == ["a1"]
     assert "parser" in vars(grammar)
+
+
+def test_a_token_is_changed_even_when_its_terminal_has_keywords() -> None:
+    """lark's own lexer callbacks lose the one for `NAME` here, where `if` is one of the
+    words `NAME` takes and `NAME` is not the last terminal named."""
+
+    def upper(token: Token) -> Token:
+        return token.update(value=token.upper())
+
+    text = 'start: (_IF | NAME | OTHER)+\n_IF: "if"\nNAME: /[a-z]+/\nOTHER: /[0-9]+[a-z]/\n'
+    parser = compiled(text + '%ignore " "', lexer_callbacks={"NAME": upper, "OTHER": upper})
+    assert parser.parse("if ab 1x cd").children == ["AB", "1X", "CD"]
+
+
+def test_a_keyword_may_be_cut_short_and_a_word_may_be_passed_over() -> None:
+    assert abbreviated("file", 2) == '"fi"i ("l"i ("e"i)?)?'
+    grammar = Words(
+        rf"""
+        start: (told | _WORD)*
+        ?told: _FILE WORD -> file | VALUE -> value | _NAME WORD -> name
+        _FILE.2: {abbreviated("file", 2)} Z
+        VALUE.2: "v="i /[^\x00]/* Z
+        _NAME.2: "name="i
+        """,
+        whole=["VALUE"],
+    )
+    made = grammar.read(["FI", "a.txt", "skipped", "fil", "b", "v=1", "name=x", "f"])
+    assert [(one.data, str(one.children[0])) for one in made.children] == [
+        ("file", "a.txt"), ("file", "b"), ("value", "v=1"), ("name", "x"),
+    ]  # fmt: skip
