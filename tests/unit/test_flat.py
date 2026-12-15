@@ -2,24 +2,62 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import shape_of, small, through_the_pipeline, unchanged, well_linked
+from tests.support import (
+    REG,
+    SPACES,
+    corpus_functions,
+    every_form,
+    leave,
+    noted,
+    shape_of,
+    small,
+    ssa_steps,
+    through_the_pipeline,
+    unchanged,
+    well_linked,
+)
 from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import (
+    ArrayAttr,
     FileLineColLoc,
+    Float32Type,
     IntAttr,
     IntegerAttr,
+    IntegerType,
     ModuleOp,
+    Signedness,
     StringAttr,
     i1,
+    i64,
 )
-from xdsl.ir import Block, Operation, Region
+from xdsl.ir import Attribute, Block, Operation, Region
 
-from ouroboros.dialects.pcode import BoolOp, ConstOp, _number, compute, int_type, size_of
+from ouroboros.core.registry import registry
+from ouroboros.dialects.pcode import (
+    AT,
+    BoolOp,
+    BranchIndOp,
+    CallIndOp,
+    CallOp,
+    CallOtherOp,
+    ConstOp,
+    InputOp,
+    LoadOp,
+    ReadOp,
+    UndefOp,
+    VarnodeAttr,
+    WriteOp,
+    _number,
+    compute,
+    int_type,
+    size_of,
+)
 from ouroboros.passes import flat, simplify_regions
 from ouroboros.passes.context import body_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -92,9 +130,10 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     _, region = small()
     written = flat.write(region)
     assert written.numbers == [
-        *(2,),  # the version
+        *(3,),  # the version
         *(1, 32),  # one type, 32 bits wide
         *(1, 1, 0),  # one other class: `func.return` ends a block and is not dead unread
+        *(-1,),  # what the operations carry is not written
         *(3,),  # three blocks
         *(1, 0, 4),  # the first has one argument, of type 0, and four operations
         *(flat.CONST, 0, 1, 0, 0, 5, 0),  # a constant: one result of type 0, and 5
@@ -120,11 +159,11 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     # A number is written as signed 64-bit words, the lowest first: two of them,
     wide = flat.write(a_block(ConstOp.of(WIDE, 16), func.ReturnOp())).numbers
     # After it come the return (four numbers), nobody reading it, and nothing leading here.
-    assert wide[:3] == [2, 1, 128] and wide[-8:-6] == [*WIDE_HALVES]
+    assert wide[:3] == [3, 1, 128] and wide[-8:-6] == [*WIDE_HALVES]
     assert len(wide) == len(flat.write(a_block(ConstOp.of(5, 1), func.ReturnOp())).numbers)
     # and one more for each 64 bits its width goes beyond 128.
     wider = flat.write(a_block(ConstOp.of(WIDER, 32), func.ReturnOp())).numbers
-    assert wider[:3] == [2, 1, 256] and wider[-10:-6] == [*WIDER_WORDS]
+    assert wider[:3] == [3, 1, 256] and wider[-10:-6] == [*WIDER_WORDS]
     assert len(wider) == len(wide) + 2
     assert [flat.words_of(width) for width in (8, 128, 136, 192, 200, 512)] == [2, 2, 3, 3, 4, 8]
 
@@ -245,7 +284,7 @@ def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatc
     assert "a region of its own" in refusal(a_block(inner, func.ReturnOp()))
     # The widest register there is has 512 bits, and a constant of that many is written.
     widest = flat.write(a_block(ConstOp.of(1, 64), func.ReturnOp())).numbers
-    assert widest[:3] == [2, 1, 512] and widest[-14:-6] == [1, 0, 0, 0, 0, 0, 0, 0]
+    assert widest[:3] == [3, 1, 512] and widest[-14:-6] == [1, 0, 0, 0, 0, 0, 0, 0]
     assert "520 bits wide" in refusal(a_block(ConstOp.of(1, 65), func.ReturnOp()))
 
     named = ConstOp.of(5, 4)
@@ -460,3 +499,218 @@ def test_what_simplify_made_of_a_function_is_put_onto_its_copy(
 
     through_the_pipeline(tmp_path, monkeypatch, onto_a_copy)
     assert met["changed"] >= 20 and met["as it was"] >= 20, met
+
+
+def records_of(numbers: Sequence[int]) -> list[tuple[int, ...]]:
+    """The records of a function written whole, each without the count before it."""
+    at = 2 + numbers[1]
+    assert numbers[at] == 0
+    count, at = numbers[at + 1], at + 2
+    found = []
+    for _ in range(count):
+        stop = at + 1 + numbers[at]
+        found.append(tuple(numbers[at + 1 : stop]))
+        at = stop
+    return found
+
+
+def anew(module: ModuleOp, region: Region) -> list[int]:
+    """Write a function whole and build it from the numbers. Gives the numbers."""
+    before = shape_of(module)
+    numbers = flat.write(region, SPACES).numbers
+    flat.build(region, numbers, SPACES)
+    module.verify()
+    assert shape_of(module) == before
+    assert flat.write(region, SPACES).numbers == numbers
+    return numbers
+
+
+def test_a_decoded_function_is_written_whole_as_the_layout_says() -> None:
+    """The crate's own tests read and write these same numbers (`WHOLE` in its `wire.rs`)."""
+    held = ReadOp.of(REG, 8, 8)
+    call = CallOp.build(operands=[[]], properties={"target": IntAttr(0x2000)}, result_types=[[]])
+    ops = noted(0x1000, held, WriteOp.of(REG, 8, 8, held.result))
+    ops += [*noted(0x1004, call), *noted(0x1009, leave())]
+    old = Block(ops)
+    region = Region([old])
+    module = ModuleOp([func.FuncOp("f", ((), ()), region)])
+    numbers = [
+        *(3,),  # the version
+        *(1, 64),  # one type, 64 bits wide
+        *(0,),  # no class known only by its facts
+        *(3,),  # three records of what the operations carry
+        *(6, 1, 0x1000, 1, 2, 8, 8),  # an address, and a place: in space 2, at 8, 8 bytes
+        *(4, 1, 0x1004, 2, 0x2000),  # an address, and where a call goes
+        *(3, 1, 0x1009, 0),  # an address and nothing more
+        *(1,),  # one block
+        *(0, 4),  # of no arguments and four operations
+        *(flat.READ, 1, 0, 1, 0, 0),  # the read carries record 1 and makes value 0
+        *(flat.WRITE, 1, 1, 0, 0, 0),  # the write carries the same, and reads value 0
+        *(flat.CALL, 2, 0, 0, 0),
+        *(flat.RETURN, 3, 0, 0, 0),
+        *(1, 1, 0),  # the value is read by the write
+        *(0,),  # nothing leads to the block
+    ]
+    assert flat.write(region, SPACES).numbers == numbers
+    assert anew(module, region) == numbers
+    # The block the region held has only left it: nothing of it was read or changed.
+    assert region.blocks[0] is not old and old.parent is None
+    assert list(old.ops) == ops and ops[1].operands[0] is held.result
+    assert [use.operation for use in held.result.uses] == [ops[1]]
+
+
+def test_every_form_of_record_is_written_and_made_anew() -> None:
+    module, region = every_form()
+    numbers = anew(module, region)
+    assert numbers[:5] == [3, 3, 64, 128, 1]
+    assert records_of(numbers) == [
+        (1, 0x1000, 1, 3, -8, 8),  # a place in space 3
+        # A call in SSA form: where it goes, one register in and two out.
+        (1, 0x1000, 3, 1, 0x2000, *(1, 2, 0, 8), *(2, 2, 0, 8, 2, 64, 16)),
+        (0, 0, 3, 0, 0, *(1, 2, 0, 8), *(0,)),  # a computed one, which no address was noted for
+        (1, 0x1008, 4, flat.text_number("made_up")),
+        (1, 0x1008, 0),  # two constants share this one, and a third carries nothing
+        (0, 0, 1, 2, 8, 8),
+        (1, 0x100C, 5, 2, 0x1010, 0x1020),
+        (1, 0x1010, 0),  # the branch two ways: what it hands on is not in a record
+    ]
+    built = [op for block in region.blocks for op in block.ops]
+    assert [op.attributes.get(AT) for op in built[:3]] == [IntAttr(0x1000), IntAttr(0x1000), None]
+    assert list(built[1].properties) == ["target", "inputs", "outputs"]
+    assert list(built[2].properties) == ["inputs", "outputs"]
+    # A name is written as its place among the names met, and is the same name when read.
+    assert flat.text_number("made_up") == flat.text_number("made_up")
+    assert flat.text_number("made_up") != flat.text_number("another")
+
+
+def test_a_function_made_anew_goes_on_as_the_one_it_was_made_from(tmp_path: Path) -> None:
+    """Decoded, and after every step to SSA form: the steps cannot tell the two apart."""
+    lift = registry.get("frontends", "machine").lift
+    met: Counter[str] = Counter()
+    for analysis, entry in corpus_functions(tmp_path):
+        spaces = [space.name for space in analysis.language.spaces]
+        kept, module = lift(analysis, entry), lift(analysis, entry)
+        region = body_of(module)
+        steps = zip(ssa_steps(analysis, body_of(kept)), ssa_steps(analysis, region), strict=True)
+        for step_kept, step in [(bool, bool), *steps]:
+            assert step_kept() == step()
+            numbers = flat.write(region, spaces).numbers
+            flat.build(region, numbers, spaces)
+            module.verify()
+            assert shape_of(module) == shape_of(kept)
+            met["made anew"] += 1
+            met["records"] += len(records_of(numbers))
+        for name in {type(op).name for op in region.walk()}:
+            met[name] += 1
+    assert met["made anew"] >= 80 and met["records"] >= 2000, met
+    assert all(met[name] for name in ("cf.br", "cf.cond_br", "pcode.input", "pcode.call")), met
+
+
+def refusal_whole(*ops: Operation) -> str:
+    with pytest.raises(flat.NotWritten) as caught:
+        flat.write(a_block(*ops, leave()), SPACES)
+    return str(caught.value)
+
+
+def test_what_cannot_be_made_anew_is_not_written_whole() -> None:
+    def read(**attributes: Attribute) -> ReadOp:
+        made = ReadOp.of(REG, 0, 8)
+        made.attributes.update(attributes)
+        return made
+
+    def read_of(place: Attribute) -> ReadOp:
+        return ReadOp.create(properties={"varnode": place}, result_types=(int_type(8),))
+
+    def call(**properties: Attribute) -> CallOp:
+        return CallOp.create(properties=properties)
+
+    def reading(made: Any, **properties: Attribute) -> list[Operation]:
+        """An operation of the class `made` that reads a constant, after the constant."""
+        const = ConstOp.of(1, 8)
+        return [const, made.create(operands=(const.result,), properties=properties)]
+
+    none = ArrayAttr[VarnodeAttr]([])
+    # What is refused below is written when it is as the dialect's own code makes it.
+    assert flat.write(a_block(read(**{AT: IntAttr((1 << 64) - 1)}), leave()), SPACES)
+    longest = VarnodeAttr.of(REG, (1 << 64) - 1, (1 << 31) - 1)
+    assert flat.write(a_block(read_of(longest), leave()), SPACES)
+    assert flat.write(a_block(call(target=IntAttr(1), inputs=none, outputs=none), leave()), SPACES)
+    # A computed call as decoded carries nothing.
+    assert flat.write(a_block(*reading(CallIndOp), leave()), SPACES)
+
+    # A class known only by its facts is written for a twin that works on the Python's
+    # own objects, which stay. No object could be made for it from numbers.
+    plain = a_block(ConstOp.of(5, 4), func.ReturnOp())
+    flat.write(plain)
+    with pytest.raises(flat.NotWritten, match="of a class that is not made anew"):
+        flat.write(plain, SPACES)
+
+    # Of an operation's attributes only the address it came from has a number.
+    attributes = "has attributes the twin has no number for"
+    assert attributes in refusal_whole(read(note=StringAttr("a")))
+    assert attributes in refusal_whole(read(**{AT: StringAttr("a")}))
+    assert attributes in refusal_whole(read(**{AT: IntAttr(1)}, note=StringAttr("a")))
+
+    # An address and an offset are one word of 64 bits.
+    beyond = "an address that 64 bits do not hold"
+    assert beyond in refusal_whole(read(**{AT: IntAttr(1 << 64)}))
+    assert beyond in refusal_whole(read(**{AT: IntAttr(-1)}))
+    assert beyond in refusal_whole(read_of(VarnodeAttr.of(REG, 1 << 64, 8)))
+    assert beyond in refusal_whole(call(target=IntAttr(1 << 64)))
+    assert beyond in refusal_whole(call(target=IntAttr(1 << 64), inputs=none, outputs=none))
+    assert beyond in refusal_whole(*reading(BranchIndOp, targets=ArrayAttr([IntAttr(1 << 64)])))
+
+    # A place is in a space the language has, and is as long as 31 bits can say.
+    place = "a place of {} bytes in {} has no number"
+    assert place.format(8, "nowhere") in refusal_whole(read_of(VarnodeAttr.of("nowhere", 0, 8)))
+    assert place.format(1 << 31, REG) in refusal_whole(read_of(VarnodeAttr.of(REG, 0, 1 << 31)))
+    assert place.format(-1, REG) in refusal_whole(read_of(VarnodeAttr.of(REG, 0, -1)))
+    assert "a place that is no varnode" in refusal_whole(read_of(IntAttr(5)))
+    no_list = "the registers of a call are no list"
+    assert no_list in refusal_whole(call(target=IntAttr(1), inputs=IntAttr(1), outputs=none))
+    assert no_list in refusal_whole(call(target=IntAttr(1), inputs=none, outputs=IntAttr(1)))
+    wrong = ArrayAttr([IntAttr(1)])
+    assert "a place that is no varnode" in refusal_whole(
+        call(target=IntAttr(1), inputs=wrong, outputs=none)
+    )
+
+    # Properties have numbers as the dialect's own code gives them: those, of their
+    # types, and in that order, which is part of what the Python compares.
+    properties = "has properties the twin has no number for"
+    a = StringAttr("a")
+    for odd in (
+        # An operation of these classes always carries something.
+        [ReadOp.create(result_types=(int_type(8),))],
+        [InputOp.create(result_types=(int_type(8),))],
+        reading(WriteOp),
+        [call()],
+        [CallOtherOp.create()],
+        reading(BranchIndOp),
+        [call(inputs=none, outputs=none, target=IntAttr(1))],
+        [call(target=IntAttr(1), outputs=none, inputs=none)],
+        [call(target=IntAttr(1), inputs=none)],
+        [call(target=a)],
+        [call(target=a, inputs=none, outputs=none)],
+        reading(CallIndOp, outputs=none, inputs=none),
+        reading(CallIndOp, inputs=none),
+        [CallOtherOp.create(properties={"userop": IntAttr(1)})],
+        [CallOtherOp.create(properties={"userop": a, "note": a})],
+        reading(BranchIndOp, targets=IntAttr(1)),
+        reading(BranchIndOp, targets=ArrayAttr([IntAttr(1), a])),
+        # These carry nothing, or only what the twin holds itself.
+        [UndefOp.create(properties={"note": a}, result_types=(int_type(8),))],
+        reading(LoadOp, note=a),
+        [ConstOp.create(properties={"value": _number(5, 8), "note": a}, result_types=(i64,))],
+        [ConstOp.create(properties={"note": a, "value": _number(5, 8)}, result_types=(i64,))],
+    ):
+        said = refusal_whole(*odd)
+        assert properties in said, (odd[-1].name, said)
+
+    # Every value is a plain integer of some width. Asked by the twin, another type is
+    # written as one it knows nothing of, and here there is nothing to make it from.
+    not_plain = "a value of a type that is no plain integer"
+    for kind in (Float32Type(), IntegerType(8, Signedness.SIGNED)):
+        taking = Region([Block([leave()], arg_types=[kind])])
+        assert flat.write(taking).numbers[:3] == [flat.VERSION, 1, -1]
+        with pytest.raises(flat.NotWritten, match=not_plain):
+            flat.write(taking, SPACES)

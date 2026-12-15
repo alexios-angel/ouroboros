@@ -157,6 +157,7 @@ mod tests {
                     result_types: &[],
                     successors: &successors,
                     number: crate::number::ZERO,
+                    carried: crate::carried::CarriedId::NOTHING,
                 },
             );
         }

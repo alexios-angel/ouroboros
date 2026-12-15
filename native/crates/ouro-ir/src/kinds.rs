@@ -1,8 +1,8 @@
 //! What an operation is, as a number, and what its class settles of it.
 //!
 //! `passes/flat.py` gives every operation a *kind*: the p-code number of a
-//! computation (`sleigh/types.py`, `OPCODES`), one of the five numbers below
-//! for the classes this crate knows by name, or [`OTHER`] and upward for any
+//! computation (`sleigh/types.py`, `OPCODES`), one of the numbers below for
+//! the classes this crate knows by name, or [`OTHER`] and upward for any
 //! other class, in the order `flat.py` wrote their facts.
 
 /// The kind of an operation.
@@ -18,6 +18,31 @@ pub const LOAD: Kind = 202;
 pub const BRANCH: Kind = 203;
 /// `cf.cond_br`: go to one of two blocks by a condition.
 pub const SPLIT: Kind = 204;
+/// `pcode.read`: what a register or a temporary holds now.
+pub const READ: Kind = 205;
+/// `pcode.write`: a value put into a register or a temporary.
+pub const WRITE: Kind = 206;
+/// `pcode.input`: what a register held when the function was entered.
+pub const INPUT: Kind = 207;
+/// `pcode.undef`: a value nothing is known about.
+pub const UNDEF: Kind = 208;
+/// `pcode.store`: memory written through a pointer.
+pub const STORE: Kind = 209;
+/// `pcode.call`: a call of a known address.
+pub const CALL: Kind = 210;
+/// `pcode.callind`: a call of a computed address, its first operand.
+pub const CALLIND: Kind = 211;
+/// `pcode.callother`: something the processor does that p-code has no
+/// operation for.
+pub const CALLOTHER: Kind = 212;
+/// `pcode.branch`: go to one block, as decoded. It hands nothing on.
+pub const JUMP: Kind = 213;
+/// `pcode.cbranch`: go to one of two blocks by a flag, as decoded.
+pub const CJUMP: Kind = 214;
+/// `pcode.branchind`: a computed jump to one of the blocks it names.
+pub const JUMPIND: Kind = 215;
+/// `pcode.return`: leave the function.
+pub const RETURN: Kind = 216;
 /// The first of the kinds given to classes this crate knows nothing more of.
 pub const OTHER: Kind = 1000;
 
@@ -107,6 +132,28 @@ pub const OPCODE_NAMES: &[(&str, u32)] = &[
     ("SUBPIECE", opcode::SUBPIECE),
 ];
 
+/// The name xDSL has for the class of each kind above, for a test on the
+/// Python side to hold against `_NAMED` of `passes/flat.py`.
+pub const CLASS_NAMES: &[(&str, Kind)] = &[
+    ("pcode.const", CONST),
+    ("pcode.bool", BOOL),
+    ("pcode.load", LOAD),
+    ("cf.br", BRANCH),
+    ("cf.cond_br", SPLIT),
+    ("pcode.read", READ),
+    ("pcode.write", WRITE),
+    ("pcode.input", INPUT),
+    ("pcode.undef", UNDEF),
+    ("pcode.store", STORE),
+    ("pcode.call", CALL),
+    ("pcode.callind", CALLIND),
+    ("pcode.callother", CALLOTHER),
+    ("pcode.branch", JUMP),
+    ("pcode.cbranch", CJUMP),
+    ("pcode.branchind", JUMPIND),
+    ("pcode.return", RETURN),
+];
+
 /// Whether a kind is a computation: it works one value out of its inputs and
 /// does nothing else (`Compute` in `dialects/pcode.py`).
 #[must_use]
@@ -192,16 +239,28 @@ impl Facts {
         dead_unread: true,
     };
 
+    /// It does something besides making its results, so it stays when
+    /// nothing reads them.
+    pub const ACTS: Self = Self {
+        hands: 0,
+        ends: false,
+        dead_unread: false,
+    };
+
+    /// It ends a block and hands nothing on.
+    pub const ENDS: Self = Self {
+        hands: 0,
+        ends: true,
+        dead_unread: false,
+    };
+
     /// The facts of a kind this crate knows by name. `flat.py` checks them
     /// against the class's own traits before it writes the kind.
     #[must_use]
     pub const fn named(kind: Kind) -> Option<Self> {
         Some(match kind {
-            LOAD => Self {
-                hands: 0,
-                ends: false,
-                dead_unread: false,
-            },
+            LOAD | READ | WRITE | STORE | CALL | CALLIND | CALLOTHER => Self::ACTS,
+            JUMP | CJUMP | JUMPIND | RETURN => Self::ENDS,
             BRANCH => Self {
                 hands: 1,
                 ends: true,
@@ -212,7 +271,7 @@ impl Facts {
                 ends: true,
                 dead_unread: false,
             },
-            CONST | BOOL => Self::COMPUTES,
+            CONST | BOOL | INPUT | UNDEF => Self::COMPUTES,
             _ if is_computation(kind) => Self::COMPUTES,
             _ => return None,
         })
@@ -242,6 +301,19 @@ mod tests {
             Some(false)
         );
         assert_eq!(Facts::named(OTHER), None);
-        assert_eq!(Facts::named(205), None);
+        assert_eq!(Facts::named(217), None);
+    }
+
+    #[test]
+    fn every_class_known_by_name_has_its_facts() {
+        let mut seen = std::collections::HashSet::new();
+        for (name, kind) in CLASS_NAMES {
+            assert!(!is_computation(*kind), "{name}");
+            assert!(Facts::named(*kind).is_some(), "{name}");
+            assert!(seen.insert(kind), "{name} shares its kind");
+        }
+        assert_eq!(Facts::named(INPUT), Some(Facts::COMPUTES));
+        assert_eq!(Facts::named(STORE), Some(Facts::ACTS));
+        assert_eq!(Facts::named(RETURN), Some(Facts::ENDS));
     }
 }

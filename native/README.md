@@ -8,7 +8,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`) | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and the first half of `passes/heritage.py`: the steps of `passes/ssa.py` that put a decoded function into SSA form, with the `simplify` that follows them | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
 
@@ -63,6 +63,13 @@ name some 150 crates that are never built.
 - `simplify` works on a copy of the function that `passes/flat.py` writes
   out as numbers, and its answer is put onto the Python's objects only when
   it is whole, so a stop leaves the function untouched.
+- The first half of `heritage` is given a decoded function written whole:
+  the same numbers, and with them a record of all an operation carries (the
+  address it came from, the place it reads or writes, where a call goes).
+  It answers with the function in SSA form, written the same way, and
+  `flat.build` makes that anew in place of the decoded one. Most of what
+  was decoded is gone by then, so no Python object is made for it. A stop
+  leaves the decoded function as it was, and the Python's own steps run.
 - `OURO_PURE=1` in the environment turns every twin off. `tools/check.py`
   sets it, so the gates always run on the Python alone.
 

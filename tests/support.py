@@ -11,19 +11,48 @@ from typing import Any
 
 import pytest
 from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Block, Region
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
+from xdsl.ir import Block, Operation, Region
 
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects.pcode import ConstOp, compute, int_type
+from ouroboros.dialects.pcode import (
+    AT,
+    BoolOp,
+    BranchIndOp,
+    CallIndOp,
+    CallOp,
+    CallOtherOp,
+    ConstOp,
+    InputOp,
+    LoadOp,
+    ReadOp,
+    ReturnOp,
+    StoreOp,
+    UndefOp,
+    VarnodeAttr,
+    compute,
+    int_type,
+)
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes import flat
+from ouroboros.passes import heritage as heritage_module
 from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.ssa import (
+    REGISTER,
+    UNIQUE,
+    Key,
+    call_effects,
+    clobber,
+    cover,
+    promote,
+    register_key,
+    to_cf,
+)
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
@@ -95,6 +124,9 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
     widths = [take() for _ in range(take())]
     for _ in range(take()):
         take(), take()
+    # An answer says what changed, and is for a function written without what its
+    # operations carry: one written with that is made anew.
+    assert take() == -1
     blocks: list[tuple[list[int], list[int]]] = []
     wiring: list[tuple[list[int], list[int]]] = []
     values = ops = 0
@@ -211,14 +243,64 @@ WANTED = (
 )
 
 
+def corpus_functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tuple[Analysis, int]]:
+    """Functions of the corpus, each as the analysis of its program and its address.
+
+    They are some functions of four programs or, with `whole_corpus`, every function of
+    every program that has a C golden.
+    """
+    programs: Sequence[tuple[Path, Sequence[str] | None]] = [
+        (CORPUS / binary, names) for binary, names in WANTED
+    ]
+    if whole_corpus:
+        programs = [(binary, None) for binary in decompile_binaries()]
+    for binary, names in programs:
+        folder = scratch / f"{binary.parent.name}-{binary.name}"
+        folder.mkdir()
+        with analysed(folder, binary) as analysis:
+            if names is None:
+                entries = [function.entry for function in analysis.program.functions()]
+            else:
+                found = [analysis.program.function_named(name) for name in names]
+                assert None not in found, (binary, names)
+                entries = [function.entry for function in found if function is not None]
+            for entry in entries:
+                yield analysis, entry
+
+
+def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
+    """What `into_ssa` of `passes/heritage.py` does to a function, a step at a time.
+
+    Each is run after the one before it. The last is the `simplify`, by the Python alone,
+    and gives whether the function came to rest.
+    """
+    language, prototype = analysis.language, analysis.conventions.default
+    pointer = register_key(language, analysis.conventions.stack_pointer)
+    assert pointer is not None
+    places: list[Key] = []
+
+    def covered() -> None:
+        bigendian = language.register_space.bigendian
+        places[:] = cover(region, lambda space: space in (REGISTER, UNIQUE), bigendian)
+
+    return [
+        lambda: to_cf(region),
+        lambda: call_effects(region, language, prototype, pointer),
+        covered,
+        lambda: clobber(region, language, prototype, places),
+        lambda: promote(region, places),
+        lambda: simplify_module._rounds(region, (simplify_module.GROUP,)),
+    ]
+
+
 def through_the_pipeline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, around: Around, whole_corpus: bool = False
 ) -> None:
-    """Decompile functions of four programs, with `around` in place of every `simplify`.
+    """Decompile functions of the corpus, with `around` in place of every `simplify`.
 
     `around` is given the function, the region, the rule groups that were asked for and a
-    call that runs that `simplify`, whichever pass asked. With `whole_corpus` it is every
-    function of every program that has a C golden.
+    call that runs that `simplify`, whichever pass asked. The functions are those
+    `corpus_functions` gives.
     """
     for name in DEFAULT_PASSES:
         registry.get("passes", name)
@@ -231,24 +313,73 @@ def through_the_pipeline(
     for name, held in list(sys.modules.items()):
         if name.startswith("ouroboros.") and getattr(held, "simplify", None) is whole:
             monkeypatch.setattr(held, "simplify", watched)
-    programs: Sequence[tuple[Path, Sequence[str] | None]] = [
-        (CORPUS / binary, names) for binary, names in WANTED
-    ]
-    if whole_corpus:
-        programs = [(binary, None) for binary in decompile_binaries()]
-    for binary, names in programs:
-        scratch = tmp_path / f"{binary.parent.name}-{binary.name}"
-        scratch.mkdir()
-        with analysed(scratch, binary) as analysis:
-            if names is None:
-                entries = [function.entry for function in analysis.program.functions()]
-            else:
-                found = [analysis.program.function_named(name) for name in names]
-                assert None not in found, (binary, names)
-                entries = [function.entry for function in found if function is not None]
-            frontend = registry.get("frontends", analysis.frontend)
-            # The whole corpus is checked after every pass by the decompile tests.
-            pipeline = PassPipeline(debug=not whole_corpus)
-            for entry in entries:
-                now.append(frontend.lift(analysis, entry))
-                pipeline.run_passes(now[-1], FunctionContext(analysis, entry))
+    # The compiled first half of `heritage` runs its `simplify` itself, where `around`
+    # would not be asked. Here the Python does that half, so every run is seen.
+    monkeypatch.setattr(heritage_module, "_by_twin", lambda *_: False)
+    # The whole corpus is checked after every pass by the decompile tests.
+    pipeline = PassPipeline(debug=not whole_corpus)
+    for analysis, entry in corpus_functions(tmp_path, whole_corpus):
+        now.append(registry.get("frontends", analysis.frontend).lift(analysis, entry))
+        pipeline.run_passes(now[-1], FunctionContext(analysis, entry))
+
+
+# The address spaces of a language, in their order: a place names its space by its place here.
+SPACES = ("const", "unique", "register", "ram")
+REG = "register"
+
+
+def noted(address: int, *ops: Operation) -> list[Operation]:
+    """Operations as a front end leaves them: each says which instruction it came from."""
+    for op in ops:
+        op.attributes[AT] = IntAttr(address)
+    return list(ops)
+
+
+def leave(*values: Any) -> ReturnOp:
+    return ReturnOp.build(operands=[list(values)])
+
+
+def every_form() -> tuple[ModuleOp, Region]:
+    """A function with an operation for every form of record, and some that carry nothing."""
+    entry, first, second = Block(arg_types=[int_type(8)]), Block(), Block()
+    given = entry.args[0]
+    a0, f0 = VarnodeAttr.of(REG, 0, 8), VarnodeAttr.of(REG, 64, 16)
+    # The last eight bytes there are: an offset is written as a signed word.
+    high = ReadOp.of("ram", (1 << 64) - 8, 8)
+    known = CallOp.build(
+        operands=[[given]],
+        properties={
+            "target": IntAttr(0x2000),
+            "inputs": ArrayAttr([a0]),
+            "outputs": ArrayAttr([a0, f0]),
+        },
+        result_types=[[int_type(8), int_type(16)]],
+    )
+    computed = CallIndOp.build(
+        operands=[given, [high.result]],
+        properties={"inputs": ArrayAttr([a0]), "outputs": ArrayAttr([])},
+        result_types=[[]],
+    )
+    other = CallOtherOp.build(
+        operands=[[given]], properties={"userop": StringAttr("made_up")}, result_types=[[]]
+    )
+    where = InputOp.create(
+        properties={"varnode": VarnodeAttr.of(REG, 8, 8)}, result_types=(int_type(8),)
+    )
+    jump = BranchIndOp.build(
+        operands=[where.result],
+        successors=[[first, second]],
+        properties={"targets": ArrayAttr([IntAttr(0x1010), IntAttr(0x1020)])},
+    )
+    entry.add_ops(noted(0x1000, high, known))
+    entry.add_ops([computed, *noted(0x1008, other, ConstOp.of(7, 8), ConstOp.of(9, 8))])
+    entry.add_ops([ConstOp.of(7, 8), where, *noted(0x100C, jump)])
+
+    flag = BoolOp.create(operands=(given,), result_types=(i1,))
+    first.add_ops(
+        [flag, *noted(0x1010, cf.ConditionalBranchOp(flag.result, second, [], second, []))]
+    )
+    loaded, nothing = LoadOp.of(given, 8), UndefOp.create(result_types=(int_type(8),))
+    second.add_ops([loaded, StoreOp.of(given, loaded.result), nothing, leave(nothing.result)])
+    region = Region([entry, first, second])
+    return ModuleOp([func.FuncOp("f", ((int_type(8),), ()), region)]), region

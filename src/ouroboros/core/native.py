@@ -30,21 +30,24 @@ PACKAGE: Final = _HERE.parents[1]
 ROOT: Final = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
 BUILT: Final = ROOT / "build" / "native"
 MANIFEST: Final = BUILT / "ouro.json"
+_SIMPLIFY: Final = (
+    "passes/simplify.py",
+    "passes/rules.py",
+    "passes/known_bits.py",
+    "passes/mba.py",
+    "passes/simplify_regions.py",
+    "passes/dominance.py",
+    "passes/cfg_to_scf.py",
+    "passes/flat.py",
+    "dialects/pcode.py",
+    "sleigh/types.py",
+)
 # The Python each twin repeats, as paths under this package.
 TWINS: Final = {
     "decoder": ("sleigh/decoder.py", "sleigh/language.py", "sleigh/types.py", "sleigh/image.py"),
-    "simplify": (
-        "passes/simplify.py",
-        "passes/rules.py",
-        "passes/known_bits.py",
-        "passes/mba.py",
-        "passes/simplify_regions.py",
-        "passes/dominance.py",
-        "passes/cfg_to_scf.py",
-        "passes/flat.py",
-        "dialects/pcode.py",
-        "sleigh/types.py",
-    ),
+    "simplify": _SIMPLIFY,
+    # The steps that make SSA form end in a run of `simplify`.
+    "heritage": ("passes/heritage.py", "passes/ssa.py", *_SIMPLIFY),
 }
 
 

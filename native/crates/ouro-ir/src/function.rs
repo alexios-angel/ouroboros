@@ -15,6 +15,7 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::Stop;
+use crate::carried::{Carried, CarriedId, Records};
 use crate::kinds::{BRANCH, CONST, Facts, Kind, OTHER, SPLIT};
 use crate::number::Number;
 
@@ -111,6 +112,8 @@ pub(crate) struct Op {
     pub handed: [u32; 2],
     /// For a constant, its number.
     pub number: Number,
+    /// What it carries besides, as a record of [`Function::records`].
+    pub carried: CarriedId,
     /// The block it is in. An operation in no block is not part of the function.
     pub block: Option<BlockId>,
     pub prev: Option<OpId>,
@@ -137,6 +140,46 @@ pub(crate) struct WrittenOp<'a> {
     pub result_types: &'a [TypeId],
     pub successors: &'a [BlockId],
     pub number: Number,
+    pub carried: CarriedId,
+}
+
+/// An operation to be made here: [`Function::create`] takes one.
+#[derive(Clone, Copy)]
+pub(crate) struct NewOp<'a> {
+    pub kind: Kind,
+    pub operands: &'a [ValueId],
+    pub result_types: &'a [TypeId],
+    pub successors: &'a [BlockId],
+    pub carried: CarriedId,
+}
+
+impl<'a> NewOp<'a> {
+    /// An operation of `kind` that reads `operands`, and makes, leads to and
+    /// carries nothing until it is said to.
+    pub(crate) const fn reading(kind: Kind, operands: &'a [ValueId]) -> Self {
+        Self {
+            kind,
+            operands,
+            result_types: &[],
+            successors: &[],
+            carried: CarriedId::NOTHING,
+        }
+    }
+
+    pub(crate) const fn making(self, result_types: &'a [TypeId]) -> Self {
+        Self {
+            result_types,
+            ..self
+        }
+    }
+
+    pub(crate) const fn leading_to(self, successors: &'a [BlockId]) -> Self {
+        Self { successors, ..self }
+    }
+
+    pub(crate) const fn carrying(self, carried: CarriedId) -> Self {
+        Self { carried, ..self }
+    }
 }
 
 /// How much of a function was written by the Python. What comes after in each
@@ -164,6 +207,8 @@ pub(crate) struct Function {
     /// How many operands read [`ValueId::ERASED`]. A function is only handed
     /// back while this is zero.
     pub erased_reads: usize,
+    /// What the operations carry.
+    pub records: Records,
     /// The plain integer type of each width met so far.
     type_of_width: FxHashMap<i32, TypeId>,
 }
@@ -287,8 +332,16 @@ impl Function {
             last_block: None,
             written: Written::default(),
             erased_reads: 0,
+            records: Records::new(),
             type_of_width,
         }
+    }
+
+    /// What an operation carries. Stops for one whose record was not written.
+    pub(crate) fn carried(&self, op: OpId) -> Result<&Carried, Stop> {
+        self.records.get(self[op].carried).ok_or(Stop::NotRepeated(
+            "what an operation carries was not written",
+        ))
     }
 
     /// What the class of an operation settles of it.
@@ -397,7 +450,11 @@ impl Function {
     /// A size is always that of a value that is there, or smaller, so eight
     /// times it is a width that was written as an `i32` or would have been.
     pub(crate) fn int_type(&mut self, size: u32) -> TypeId {
-        let width = (size * 8) as i32;
+        self.type_of_width((size * 8) as i32)
+    }
+
+    /// The plain integer type `width` bits wide.
+    pub(crate) fn type_of_width(&mut self, width: i32) -> TypeId {
         if let Some(found) = self.type_of_width.get(&width) {
             return *found;
         }
@@ -514,6 +571,7 @@ impl Function {
             results: written.result_types.len() as u32,
             handed: [0, 0],
             number: written.number,
+            carried: written.carried,
             block: Some(block),
             prev: before,
             next: None,
@@ -573,32 +631,53 @@ impl Function {
         slots.first().copied()
     }
 
-    /// Make an operation with one result, in no block yet: `Operation.create`.
-    /// Each operand gains it as its newest reader, the first operand first.
-    pub(crate) fn make(&mut self, kind: Kind, operands: &[ValueId], ty: TypeId) -> OpId {
+    /// Make an operation, in no block yet: `Operation.create`. Each operand
+    /// gains it as its newest reader, the first operand first, and then each
+    /// successor as the newest branch to it.
+    pub(crate) fn create(&mut self, new: NewOp<'_>) -> OpId {
         let op = OpId::new(self.ops.len());
-        let first_result = self.new_value(ty, Def::Result { op, index: 0 });
-        let operand_uses: Slots = (0..operands.len())
+        let first_result = ValueId::new(self.values.len());
+        for (index, ty) in new.result_types.iter().enumerate() {
+            let index = index as u32;
+            self.new_value(*ty, Def::Result { op, index });
+        }
+        let operand_uses: Slots = (0..new.operands.len())
             .map(|index| self.new_use(op, index))
             .collect();
-        for (value, slot) in operands.iter().zip(&operand_uses) {
+        for (value, slot) in new.operands.iter().zip(&operand_uses) {
             self.read(*value, *slot);
         }
+        let successor_uses: Slots = (0..new.successors.len())
+            .map(|index| self.new_use(op, index))
+            .collect();
+        for (block, slot) in new.successors.iter().zip(&successor_uses) {
+            add_use(
+                &mut self.blocks[block.index()].first_use,
+                &mut self.uses,
+                *slot,
+            );
+        }
         self.ops.push(Op {
-            kind,
-            operands: operands.into(),
+            kind: new.kind,
+            operands: new.operands.into(),
             operand_uses,
-            successors: SmallVec::new(),
-            successor_uses: SmallVec::new(),
+            successors: new.successors.into(),
+            successor_uses,
             first_result,
-            results: 1,
+            results: new.result_types.len() as u32,
             handed: [0, 0],
             number: Number::ZERO,
+            carried: new.carried,
             block: None,
             prev: None,
             next: None,
         });
         op
+    }
+
+    /// Make an operation with one result, in no block yet.
+    pub(crate) fn make(&mut self, kind: Kind, operands: &[ValueId], ty: TypeId) -> OpId {
+        self.create(NewOp::reading(kind, operands).making(&[ty]))
     }
 
     /// Make a constant, in no block yet: `ConstOp.create`.
@@ -625,6 +704,82 @@ impl Function {
             None => self[block].first_op = Some(new),
         }
         Ok(())
+    }
+
+    /// `block.insert_op_after(new, existing)`.
+    pub(crate) fn insert_after(&mut self, new: OpId, existing: OpId) -> Result<(), Stop> {
+        let Some(block) = self[existing].block else {
+            return Err(Stop::NotRepeated(
+                "an operation is put after one that is in no block",
+            ));
+        };
+        let after = self[existing].next;
+        self[new].block = Some(block);
+        self[new].prev = Some(existing);
+        self[new].next = after;
+        self[existing].next = Some(new);
+        match after {
+            Some(after) => self[after].prev = Some(new),
+            None => self[block].last_op = Some(new),
+        }
+        Ok(())
+    }
+
+    /// `block.insert_ops_before(new, existing)`: they keep their order.
+    pub(crate) fn insert_all_before(&mut self, new: &[OpId], existing: OpId) -> Result<(), Stop> {
+        new.iter()
+            .try_for_each(|op| self.insert_before(*op, existing))
+    }
+
+    /// `block.insert_ops_after(new, existing)`: they keep their order.
+    pub(crate) fn insert_all_after(&mut self, new: &[OpId], existing: OpId) -> Result<(), Stop> {
+        let mut before = existing;
+        for op in new {
+            self.insert_after(*op, before)?;
+            before = *op;
+        }
+        Ok(())
+    }
+
+    /// `block.add_op(op)`: an operation in no block becomes the block's last.
+    pub(crate) fn add_last(&mut self, block: BlockId, op: OpId) {
+        let before = self[block].last_op;
+        self[op].block = Some(block);
+        self[op].prev = before;
+        self[op].next = None;
+        match before {
+            Some(before) => self[before].next = Some(op),
+            None => self[block].first_op = Some(op),
+        }
+        self[block].last_op = Some(op);
+    }
+
+    /// `Block()`: a block with no arguments, in no function yet.
+    pub(crate) fn new_block(&mut self) -> BlockId {
+        let block = BlockId::new(self.blocks.len());
+        self.blocks.push(Block {
+            args: Vec::new(),
+            first_op: None,
+            last_op: None,
+            prev: None,
+            next: None,
+            in_region: false,
+            first_use: None,
+        });
+        block
+    }
+
+    /// `region.insert_block_after(new, existing)`.
+    pub(crate) fn insert_block_after(&mut self, new: BlockId, existing: BlockId) {
+        let after = self[existing].next;
+        self[new].in_region = true;
+        self[new].prev = Some(existing);
+        self[new].next = after;
+        self[existing].next = Some(new);
+        match after {
+            Some(after) => self[after].prev = Some(new),
+            None => self.last_block = Some(new),
+        }
     }
 
     /// `op.operands[index] = value`: the operand keeps its place among its
@@ -911,7 +1066,9 @@ pub(crate) mod testing {
     use std::fmt::Write as _;
 
     use super::{BlockId, Function, OpId, TypeId, ValueId, Written, WrittenOp, add_use};
-    use crate::kinds::{BOOL, BRANCH, CONST, Facts, Kind, LOAD, OPCODE_NAMES, OTHER, SPLIT};
+    use crate::carried::{Carried, CarriedId, More, Place};
+    use crate::kinds::is_computation;
+    use crate::kinds::{BRANCH, CLASS_NAMES, CONST, Facts, Kind, OPCODE_NAMES, OTHER, SPLIT};
     use crate::number::Number;
 
     /// Builds a function an operation at a time, each reader put at the head
@@ -943,6 +1100,11 @@ pub(crate) mod testing {
 
         pub(crate) fn argument(&self, block: BlockId, index: usize) -> ValueId {
             self.function[block].args[index]
+        }
+
+        /// The one value an operation makes.
+        pub(crate) fn result(&self, op: OpId) -> ValueId {
+            self.function.result(op)
         }
 
         fn append(&mut self, block: BlockId, written: WrittenOp<'_>) -> OpId {
@@ -979,6 +1141,7 @@ pub(crate) mod testing {
                     result_types: &[TypeId::new(ty)],
                     successors: &[],
                     number: Number::ZERO,
+                    carried: CarriedId::NOTHING,
                 },
             );
             self.function.result(op)
@@ -993,6 +1156,7 @@ pub(crate) mod testing {
                     result_types: &[TypeId::new(ty)],
                     successors: &[],
                     number: Number::from(number),
+                    carried: CarriedId::NOTHING,
                 },
             );
             self.function.result(op)
@@ -1007,6 +1171,7 @@ pub(crate) mod testing {
                     result_types: &[],
                     successors: &[to],
                     number: Number::ZERO,
+                    carried: CarriedId::NOTHING,
                 },
             )
         }
@@ -1028,6 +1193,7 @@ pub(crate) mod testing {
                     result_types: &[],
                     successors: &[then.0, other.0],
                     number: Number::ZERO,
+                    carried: CarriedId::NOTHING,
                 },
             );
             self.function[op].handed = [then.1.len() as u32, other.1.len() as u32];
@@ -1049,6 +1215,34 @@ pub(crate) mod testing {
                     result_types: &[],
                     successors,
                     number: Number::ZERO,
+                    carried: CarriedId::NOTHING,
+                },
+            )
+        }
+
+        /// An operation of a class the crate knows by name, with what it
+        /// carries.
+        pub(crate) fn carrying(
+            &mut self,
+            block: BlockId,
+            kind: Kind,
+            carried: Carried,
+            operands: &[ValueId],
+            result_types: &[usize],
+            successors: &[BlockId],
+        ) -> OpId {
+            let result_types: Vec<TypeId> =
+                result_types.iter().map(|ty| TypeId::new(*ty)).collect();
+            let carried = self.function.records.id_of(carried);
+            self.append(
+                block,
+                WrittenOp {
+                    kind,
+                    operands,
+                    result_types: &result_types,
+                    successors,
+                    number: Number::ZERO,
+                    carried,
                 },
             )
         }
@@ -1064,22 +1258,60 @@ pub(crate) mod testing {
         }
     }
 
+    /// `read` for `pcode.read`, `br` for `cf.br`, `INT_ADD` for a computation.
     fn name_of(kind: Kind) -> String {
-        let named = match kind {
-            CONST => Some("const"),
-            BOOL => Some("bool"),
-            LOAD => Some("load"),
-            BRANCH => Some("br"),
-            SPLIT => Some("cond_br"),
-            _ => OPCODE_NAMES
-                .iter()
-                .find(|(_, number)| *number == kind)
-                .map(|(name, _)| *name),
+        let names = if is_computation(kind) {
+            OPCODE_NAMES
+        } else {
+            CLASS_NAMES
         };
+        let named = names.iter().find(|(_, number)| *number == kind);
         match named {
-            Some(name) => name.to_owned(),
+            Some((name, _)) => name.rsplit('.').next().unwrap_or(name).to_owned(),
             None if kind >= OTHER => format!("other{}", kind - OTHER),
             None => format!("p-code {kind}"),
+        }
+    }
+
+    fn place(place: Place) -> String {
+        format!("{}:{:x}:{}", place.space, place.offset, place.size)
+    }
+
+    fn places(places: &[Place]) -> String {
+        let all: Vec<String> = places.iter().map(|one| place(*one)).collect();
+        all.join(" ")
+    }
+
+    /// What an operation carries, in square brackets after its name: a place
+    /// as `space:offset:size`, where a call or a jump goes after `->`, the
+    /// registers of a call after `in` and `out`, a userop as `#number`, and
+    /// last the address the operation came from, after `@`. Nothing for an
+    /// operation that carries nothing.
+    fn carried(function: &Function, op: OpId) -> String {
+        let Some(carried) = function.records.get(function[op].carried) else {
+            return "[?]".to_owned();
+        };
+        let mut parts: Vec<String> = Vec::new();
+        match &carried.more {
+            More::Nothing => {}
+            More::Place(one) => parts.push(place(*one)),
+            More::Target(target) => parts.push(format!("->{target:x}")),
+            More::Registers { target, registers } => {
+                parts.extend(target.map(|target| format!("->{target:x}")));
+                parts.push(format!("in({})", places(&registers.inputs)));
+                parts.push(format!("out({})", places(&registers.outputs)));
+            }
+            More::Userop(number) => parts.push(format!("#{number}")),
+            More::Targets(targets) => {
+                let all: Vec<String> = targets.iter().map(|to| format!("{to:x}")).collect();
+                parts.push(format!("->{}", all.join(",")));
+            }
+        }
+        parts.extend(carried.at.map(|at| format!("@{at:x}")));
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("[{}]", parts.join(" "))
         }
     }
 
@@ -1116,7 +1348,9 @@ pub(crate) mod testing {
                     if held.kind == CONST {
                         write!(line, "const {}", held.number).unwrap();
                     } else {
-                        write!(line, "{}({})", name_of(held.kind), list(&held.operands)).unwrap();
+                        let name = name_of(held.kind);
+                        let carried = carried(function, op);
+                        write!(line, "{name}{carried}({})", list(&held.operands)).unwrap();
                     }
                     for (index, to) in held.successors.iter().enumerate() {
                         line.push_str(if index == 0 { " -> " } else { " " });

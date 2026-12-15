@@ -510,6 +510,14 @@ def repeated_by_twin(group: str, number: int, setting: Callable[[], int] = lambd
     _TWINNED[group] = _Twinned(number, registered(group), setting)
 
 
+def twin_repeats(groups: tuple[str, ...]) -> bool:
+    """Whether a compiled twin may run `simplify` with `groups` where the Python would.
+
+    It may while it was written against this xDSL and repeats every rule the groups now have.
+    """
+    return _its_xdsl() and _told(groups) is not None
+
+
 def _told(groups: tuple[str, ...]) -> list[tuple[int, int]] | None:
     """What the twin is told so that it asks the rules of `groups`: each one's number and setting.
 

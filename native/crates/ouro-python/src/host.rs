@@ -1,0 +1,81 @@
+//! The Python, as a twin of the decompiler asks it while it works.
+
+use num_bigint::BigUint;
+use ouro_ir::{Host, Number, Stop};
+use pyo3::exceptions::PyException;
+use pyo3::prelude::*;
+
+/// The two things a twin asks of the Python: what a computation of constants
+/// comes to, and what an operation carries whose record was not written.
+pub struct Asked<'a, 'py> {
+    /// `ouroboros.emulation.vm.evaluate`.
+    pub evaluate: &'a Bound<'py, PyAny>,
+    /// What `ouroboros.passes.flat.extras_of` gave for the written function.
+    /// None for a function written whole, which nobody has to be asked of.
+    pub extras: Option<&'a Bound<'py, PyAny>>,
+    /// What the Python raised that is no error of its own (the user's
+    /// Ctrl+C), to be raised again once the twin has stopped.
+    pub interrupt: Option<PyErr>,
+}
+
+impl<'a, 'py> Asked<'a, 'py> {
+    pub fn new(evaluate: &'a Bound<'py, PyAny>, extras: Option<&'a Bound<'py, PyAny>>) -> Self {
+        Self {
+            evaluate,
+            extras,
+            interrupt: None,
+        }
+    }
+
+    /// The Python raised when it was asked. An error is its own to raise
+    /// again, in its own words, when it runs on the function instead.
+    fn raised(&mut self, raised: PyErr) -> Stop {
+        if !raised.is_instance_of::<PyException>(self.evaluate.py()) {
+            self.interrupt = Some(raised);
+        }
+        Stop::NotRepeated("the Python raised when it was asked")
+    }
+}
+
+impl Host for Asked<'_, '_> {
+    fn evaluate(
+        &mut self,
+        opcode: u32,
+        values: &[Number],
+        sizes: &[u32],
+        size: u32,
+    ) -> Result<Option<Number>, Stop> {
+        let values: Vec<BigUint> = values.iter().map(to_python).collect();
+        let known = self
+            .evaluate
+            .call1((opcode, values, sizes.to_vec(), size))
+            .map_err(|raised| self.raised(raised))?;
+        let no_number = Stop::NotRepeated("a computation comes to no number that 512 bits hold");
+        match known.extract::<Option<BigUint>>() {
+            Ok(Some(known)) => from_python(&known).map(Some).ok_or(no_number),
+            Ok(None) => Ok(None),
+            Err(_) => Err(no_number),
+        }
+    }
+
+    fn extras(&mut self, op: u32) -> Result<u32, Stop> {
+        let extras = self.extras.ok_or(Stop::NotRepeated(
+            "there is nobody to ask what an operation carries",
+        ))?;
+        let number = extras.call1((op,)).map_err(|raised| self.raised(raised))?;
+        number
+            .extract()
+            .map_err(|_| Stop::NotRepeated("an operation's attributes have no number"))
+    }
+}
+
+/// A number as it is handed to the Python: a `BigUint`, which like a Python
+/// integer has no widest. It goes over as its bytes, the lowest first.
+fn to_python(number: &Number) -> BigUint {
+    BigUint::from_bytes_le(&number.to_le_bytes::<{ Number::BYTES }>())
+}
+
+/// What the Python answered as a number, or none when 512 bits do not hold it.
+fn from_python(whole: &BigUint) -> Option<Number> {
+    Number::try_from_le_slice(&whole.to_bytes_le())
+}

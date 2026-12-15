@@ -6,15 +6,20 @@
 //! the numbers that are left, and every operation, value, type and block a
 //! number names has to be there.
 
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::Stop;
+use crate::carried::{Carried, CarriedId, More, Place, Registers};
 use crate::function::{BlockId, Def, Function, OpId, TypeId, UseId, ValueId, Written, WrittenOp};
-use crate::kinds::{BOOL, BRANCH, CONST, Facts, Kind, LOAD, OTHER, SPLIT, is_computation};
+use crate::kinds::{
+    BOOL, BRANCH, CALLIND, CJUMP, CONST, Facts, INPUT, JUMP, Kind, LOAD, OTHER, READ, RETURN,
+    SPLIT, STORE, UNDEF, WRITE, is_computation,
+};
 use crate::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 
 /// How many 64-bit words a constant `width` bits wide is written in:
 /// `words_of` of `flat.py`. Two at the least, as every constant was written
@@ -85,10 +90,11 @@ pub(crate) fn read(numbers: &[i64]) -> Result<Function, Stop> {
         .map(|_| other_facts(&mut numbers))
         .collect::<Result<Vec<_>, _>>()?;
     let mut function = Function::new(widths, others);
+    let records = read_records(&mut numbers, &mut function)?;
 
     let block_count = numbers.count()?;
     for _ in 0..block_count {
-        read_block(&mut numbers, &mut function, block_count)?;
+        read_block(&mut numbers, &mut function, block_count, records.as_deref())?;
     }
     function.written = Written {
         types: function.widths.len(),
@@ -127,16 +133,102 @@ fn other_facts(numbers: &mut Numbers<'_>) -> Result<Facts, Stop> {
     })
 }
 
+/// Read the records of what the operations carry, and give the id of each
+/// by the number an operation names it by. None when they were not written,
+/// and the Python is asked instead.
+fn read_records(
+    numbers: &mut Numbers<'_>,
+    function: &mut Function,
+) -> Result<Option<Vec<CarriedId>>, Stop> {
+    let count = numbers.next()?;
+    if count == -1 {
+        return Ok(None);
+    }
+    let count = usize::try_from(count)
+        .ok()
+        .filter(|count| *count <= numbers.left.len())
+        .ok_or(Stop::Malformed("a number out of its range"))?;
+    // An operation names no record with 0.
+    let mut ids = vec![CarriedId::NOTHING];
+    for _ in 0..count {
+        let size = numbers.count()?;
+        let (record, rest) = numbers.left.split_at(size);
+        numbers.left = rest;
+        let carried = read_record(&mut Numbers { left: record })?;
+        ids.push(function.records.id_of(carried));
+    }
+    Ok(Some(ids))
+}
+
+/// One record, as `_record` of `flat.py` wrote it.
+fn read_record(numbers: &mut Numbers<'_>) -> Result<Carried, Stop> {
+    let noted = numbers.below(1)? == 1;
+    let at = numbers.next()? as u64;
+    let more = match numbers.next()? {
+        0 => More::Nothing,
+        1 => More::Place(read_place(numbers)?),
+        2 => More::Target(numbers.next()? as u64),
+        3 => {
+            let known = numbers.below(1)? == 1;
+            let target = numbers.next()? as u64;
+            More::Registers {
+                target: known.then_some(target),
+                registers: Registers {
+                    inputs: read_places(numbers)?,
+                    outputs: read_places(numbers)?,
+                },
+            }
+        }
+        4 => More::Userop(numbers.below(u32::MAX as usize)? as u32),
+        5 => More::Targets(
+            (0..numbers.count()?)
+                .map(|_| numbers.next().map(|target| target as u64))
+                .collect::<Result<_, _>>()?,
+        ),
+        _ => return Err(Stop::Malformed("a record of no form there is")),
+    };
+    if !numbers.left.is_empty() {
+        return Err(Stop::Malformed("a record is longer than what it holds"));
+    }
+    Ok(Carried {
+        at: noted.then_some(at),
+        more,
+    })
+}
+
+fn read_place(numbers: &mut Numbers<'_>) -> Result<Place, Stop> {
+    Ok(Place {
+        space: numbers.below(u32::MAX as usize)? as u32,
+        offset: numbers.next()? as u64,
+        size: numbers.below(i32::MAX as usize)? as u32,
+    })
+}
+
+fn read_places(numbers: &mut Numbers<'_>) -> Result<Vec<Place>, Stop> {
+    (0..numbers.count()?).map(|_| read_place(numbers)).collect()
+}
+
 fn read_block(
     numbers: &mut Numbers<'_>,
     function: &mut Function,
     block_count: usize,
+    records: Option<&[CarriedId]>,
 ) -> Result<(), Stop> {
     let type_count = function.widths.len();
     let argument_types = numbers.some_of(type_count, TypeId::new)?;
     let block = function.append_block(&argument_types);
     for _ in 0..numbers.count()? {
         let kind = kind(numbers.next()?, function.others.len())?;
+        let carried = match records {
+            None => CarriedId::ASKED,
+            Some(ids) => ids[numbers.one_of(ids.len())?],
+        };
+        let fits = |carried: &Carried| carried.more.fits(kind);
+        if !function.records.get(carried).is_none_or(fits) {
+            return Err(Stop::Malformed(
+                "an operation carries what its class has not",
+            ));
+        }
         // A value may be made further on, so which values there are is only
         // known once every block is read: `check_operands` asks then.
         let operands: SmallVec<[ValueId; 2]> = (0..numbers.count()?)
@@ -150,6 +242,7 @@ fn read_block(
             result_types: &result_types,
             successors: &successors,
             number: Number::ZERO,
+            carried,
         };
         check_shape(function, &written)?;
         if kind == CONST {
@@ -185,22 +278,36 @@ fn kind(number: i64, others: usize) -> Result<Kind, Stop> {
 }
 
 /// An operation of a class this crate knows by name has the shape the Python
-/// leans on when it reads one: `op.result`, `op.input`, a constant's number.
+/// leans on when it reads one: `op.result`, `op.input`, a constant's number,
+/// `op.value` of a write, `op.callee` of a computed call.
 fn check_shape(function: &Function, op: &WrittenOp<'_>) -> Result<(), Stop> {
-    let makes_one_value = is_computation(op.kind) || matches!(op.kind, CONST | BOOL | LOAD);
+    let makes_one_value =
+        is_computation(op.kind) || matches!(op.kind, CONST | BOOL | LOAD | READ | INPUT | UNDEF);
     if makes_one_value && (op.result_types.len() != 1 || !op.successors.is_empty()) {
         return Err(Stop::NotRepeated(
             "a computation that does not make just one value",
         ));
     }
+    let (reads, makes, leads) = (
+        op.operands.len(),
+        op.result_types.len(),
+        op.successors.len(),
+    );
     let well_shaped = match op.kind {
         CONST => {
             let width = function.widths[op.result_types[0].index()];
-            op.operands.is_empty() && (1..=WIDEST as i32).contains(&width)
+            reads == 0 && (1..=WIDEST as i32).contains(&width)
         }
-        BOOL => op.operands.len() == 1,
-        BRANCH => op.successors.len() == 1,
-        SPLIT => op.successors.len() == 2 && !op.operands.is_empty(),
+        BOOL => reads == 1,
+        BRANCH => leads == 1,
+        SPLIT => leads == 2 && reads != 0,
+        READ | INPUT | UNDEF => reads == 0,
+        WRITE => (reads, makes, leads) == (1, 0, 0),
+        STORE => (reads, makes, leads) == (2, 0, 0),
+        CALLIND => reads != 0 && leads == 0,
+        JUMP => (reads, makes, leads) == (0, 0, 1),
+        CJUMP => (reads, makes, leads) == (1, 0, 2),
+        RETURN => (makes, leads) == (0, 0),
         _ => true,
     };
     if well_shaped {
@@ -462,6 +569,250 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
     Ok(out)
 }
 
+/// A function written whole, as `write` of `flat.py` writes one when it is
+/// given the language's spaces: every number of it, so that `build` there
+/// makes the function anew.
+///
+/// Types and records are numbered in the order a walk of the function meets
+/// them, as the Python numbers them, so the two write one function alike.
+pub(crate) fn write_whole(function: &Function) -> Result<Vec<i64>, Stop> {
+    let mut whole = Whole::of(function);
+    let mut body = vec![whole.blocks.len() as i64];
+    for block in whole.blocks.clone() {
+        let arguments = &function[block].args;
+        body.push(arguments.len() as i64);
+        for argument in arguments {
+            body.push(whole.type_number(function[*argument].ty)?);
+        }
+        let at = body.len();
+        body.push(0);
+        for op in function.ops_of(block) {
+            whole.write_op(op, &mut body)?;
+        }
+        body[at] = function.ops_of(block).count() as i64;
+    }
+    for value in &whole.values {
+        let at = body.len();
+        body.push(0);
+        for reader in function.readers(*value) {
+            body.extend([whole.op(reader.op)?, i64::from(reader.index)]);
+        }
+        body[at] = ((body.len() - at - 1) / 2) as i64;
+    }
+    for block in &whole.blocks {
+        let at = body.len();
+        body.push(0);
+        for branch in function.branches_to(*block) {
+            body.extend([whole.op(branch.op)?, i64::from(branch.index)]);
+        }
+        body[at] = ((body.len() - at - 1) / 2) as i64;
+    }
+
+    let mut out = vec![VERSION, whole.widths.len() as i64];
+    out.extend(whole.widths.iter().map(|width| i64::from(*width)));
+    // No operation of a class known only by its facts is written whole.
+    out.extend([0, whole.records.len() as i64]);
+    for record in &whole.records {
+        out.push(record.len() as i64);
+        out.extend(record);
+    }
+    out.extend(body);
+    Ok(out)
+}
+
+/// What [`write_whole`] keeps as it goes: the number each block, operation and
+/// value of the function goes by, and the types and records met so far.
+struct Whole<'a> {
+    function: &'a Function,
+    blocks: Vec<BlockId>,
+    /// The values, in the order they are numbered.
+    values: Vec<ValueId>,
+    block_number: Vec<Option<u32>>,
+    op_number: Vec<Option<u32>>,
+    value_number: Vec<Option<u32>>,
+    /// The widths of the types met, in the order they were met.
+    widths: Vec<i32>,
+    type_number: FxHashMap<i32, i64>,
+    /// The records met, each as its numbers, in the order they were met.
+    records: Vec<Vec<i64>>,
+    record_number: FxHashMap<CarriedId, i64>,
+}
+
+impl<'a> Whole<'a> {
+    /// Number what is in the function: a block's arguments, then the results
+    /// of its operations, block after block.
+    fn of(function: &'a Function) -> Self {
+        let mut whole = Self {
+            function,
+            blocks: function.blocks_in_order().collect(),
+            values: Vec::new(),
+            block_number: vec![None; function.blocks.len()],
+            op_number: vec![None; function.ops.len()],
+            value_number: vec![None; function.values.len()],
+            widths: Vec::new(),
+            type_number: FxHashMap::default(),
+            records: Vec::new(),
+            record_number: FxHashMap::default(),
+        };
+        let mut ops = 0;
+        for (number, block) in whole.blocks.clone().into_iter().enumerate() {
+            whole.block_number[block.index()] = Some(number as u32);
+            let results = function.ops_of(block).flat_map(|op| function.results(op));
+            let arguments = function[block].args.iter().copied();
+            for value in arguments.chain(results) {
+                whole.value_number[value.index()] = Some(whole.values.len() as u32);
+                whole.values.push(value);
+            }
+            for op in function.ops_of(block) {
+                whole.op_number[op.index()] = Some(ops);
+                ops += 1;
+            }
+        }
+        whole
+    }
+
+    fn op(&self, op: OpId) -> Result<i64, Stop> {
+        self.op_number[op.index()]
+            .map(i64::from)
+            .ok_or(Stop::NotRepeated(
+                "an operation that is gone still reads or branches",
+            ))
+    }
+
+    fn value(&self, value: ValueId) -> Result<i64, Stop> {
+        if value == ValueId::ERASED {
+            return Err(Stop::NotRepeated("a value that was erased is still read"));
+        }
+        self.value_number[value.index()]
+            .map(i64::from)
+            .ok_or(Stop::NotRepeated("a value that is gone is still read"))
+    }
+
+    fn block(&self, block: BlockId) -> Result<i64, Stop> {
+        self.block_number[block.index()]
+            .map(i64::from)
+            .ok_or(Stop::NotRepeated("a branch leads to a block that is gone"))
+    }
+
+    /// The number of a type, which is the next one if its width is new.
+    fn type_number(&mut self, ty: TypeId) -> Result<i64, Stop> {
+        let width = self.function.widths[ty.index()];
+        if width <= 0 {
+            return Err(Stop::NotRepeated("a value that is no plain integer"));
+        }
+        let next = self.widths.len() as i64;
+        let number = *self.type_number.entry(width).or_insert(next);
+        if number == next {
+            self.widths.push(width);
+        }
+        Ok(number)
+    }
+
+    /// The number an operation names its record by: 0 for none.
+    fn record_number(&mut self, carried: CarriedId) -> Result<i64, Stop> {
+        if carried == CarriedId::NOTHING {
+            return Ok(0);
+        }
+        if let Some(found) = self.record_number.get(&carried) {
+            return Ok(*found);
+        }
+        let record = self.function.records.get(carried).ok_or(Stop::NotRepeated(
+            "what an operation carries was not written",
+        ))?;
+        self.records.push(record_numbers(record));
+        let number = self.records.len() as i64;
+        self.record_number.insert(carried, number);
+        Ok(number)
+    }
+
+    fn write_op(&mut self, op: OpId, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let function = self.function;
+        let held = &function[op];
+        if held.kind >= OTHER {
+            return Err(Stop::NotRepeated(
+                "an operation of a class that is not made anew",
+            ));
+        }
+        out.extend([i64::from(held.kind), self.record_number(held.carried)?]);
+        out.push(held.operands.len() as i64);
+        for value in &held.operands {
+            out.push(self.value(*value)?);
+        }
+        out.push(i64::from(held.results));
+        for result in function.results(op) {
+            out.push(self.type_number(function[result].ty)?);
+        }
+        out.push(held.successors.len() as i64);
+        for successor in &held.successors {
+            out.push(self.block(*successor)?);
+        }
+        // The Python has a branch hand each block as many values as it takes.
+        if let Some(spans) = function.handed(op) {
+            let takes = |index: usize| function[held.successors[index]].args.len();
+            let agree = spans.len() == held.successors.len()
+                && spans
+                    .iter()
+                    .enumerate()
+                    .all(|(index, span)| span.1 == takes(index))
+                && spans
+                    .last()
+                    .is_none_or(|span| span.0 + span.1 == held.operands.len());
+            if !agree {
+                return Err(Stop::NotRepeated(
+                    "a branch hands on other than its blocks take",
+                ));
+            }
+        }
+        if held.kind == CONST {
+            let width = function.widths[function[held.first_result].ty.index()];
+            let words = held.number.as_limbs().iter().take(words_of(width));
+            out.extend(words.map(|word| *word as i64));
+        }
+        Ok(())
+    }
+}
+
+/// A record as `_record` of `flat.py` writes it, without the count in front.
+fn record_numbers(carried: &Carried) -> Vec<i64> {
+    fn places(places: &[Place], out: &mut Vec<i64>) {
+        out.push(places.len() as i64);
+        for place in places {
+            out.extend(place_numbers(*place));
+        }
+    }
+    let mut out = match carried.at {
+        Some(at) => vec![1, at as i64],
+        None => vec![0, 0],
+    };
+    match &carried.more {
+        More::Nothing => out.push(0),
+        More::Place(place) => {
+            out.push(1);
+            out.extend(place_numbers(*place));
+        }
+        More::Target(target) => out.extend([2, *target as i64]),
+        More::Registers { target, registers } => {
+            out.extend([3, i64::from(target.is_some()), target.unwrap_or(0) as i64]);
+            places(&registers.inputs, &mut out);
+            places(&registers.outputs, &mut out);
+        }
+        More::Userop(number) => out.extend([4, i64::from(*number)]),
+        More::Targets(targets) => {
+            out.extend([5, targets.len() as i64]);
+            out.extend(targets.iter().map(|target| *target as i64));
+        }
+    }
+    out
+}
+
+fn place_numbers(place: Place) -> [i64; 3] {
+    [
+        i64::from(place.space),
+        place.offset as i64,
+        i64::from(place.size),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,10 +828,12 @@ mod tests {
     /// middle one, which ends the function.
     #[rustfmt::skip]
     const SMALL: &[i64] = &[
-        2,
+        3,
         // One type, 32 bits wide, and one other class, which ends a block.
         1, 32,
         1, 1, 0,
+        // What the operations carry is asked for.
+        -1,
         3,
         // The first block takes one argument and holds four operations.
         1, 0,
@@ -580,7 +933,7 @@ mod tests {
 
         // The first sum reads a value that is not there.
         let mut reads_nothing = SMALL.to_vec();
-        reads_nothing[19] = 99;
+        reads_nothing[20] = 99;
         assert!(matches!(read(&reads_nothing), Err(Stop::Malformed(_))));
 
         // A reader is named that reads something else.
@@ -591,7 +944,7 @@ mod tests {
         assert!(matches!(read(&wrong_reader), Err(Stop::Malformed(_))));
 
         let mut huge_count = SMALL.to_vec();
-        huge_count[6] = i64::MAX;
+        huge_count[7] = i64::MAX;
         assert!(matches!(read(&huge_count), Err(Stop::Malformed(_))));
     }
 
@@ -603,8 +956,8 @@ mod tests {
         // The one type is 256 bits wide, so the constant has four words.
         let mut wide = SMALL.to_vec();
         wide[2] = 256;
-        assert_eq!(wide[15..18], [5, 0, ADD]);
-        wide.splice(17..17, [-1, 3]);
+        assert_eq!(wide[16..19], [5, 0, ADD]);
+        wide.splice(18..18, [-1, 3]);
         let function = read(&wide).unwrap();
         let number = Number::from_limbs([5, 0, u64::MAX, 3, 0, 0, 0, 0]);
         assert_eq!(function[OpId::new(0)].number, number);
@@ -615,10 +968,211 @@ mod tests {
     fn a_constant_too_wide_to_hold_is_left_to_the_python() {
         let mut wide = SMALL.to_vec();
         wide[2] = 512;
-        wide.splice(17..17, [0; 6]);
+        wide.splice(18..18, [0; 6]);
         assert!(read(&wide).is_ok());
         // One byte wider, and no word of it is read.
         wide[2] = 520;
         assert!(matches!(read(&wide), Err(Stop::NotRepeated(_))));
+    }
+
+    const READS: i64 = READ as i64;
+    const WRITES: i64 = WRITE as i64;
+    const CALLS: i64 = crate::kinds::CALL as i64;
+    const LEAVES: i64 = crate::kinds::RETURN as i64;
+
+    /// A function as a front end leaves it, written whole: it reads the
+    /// register at 8, writes it back, calls 0x2000 and returns.
+    #[rustfmt::skip]
+    const WHOLE: &[i64] = &[
+        3,
+        1, 64,
+        0,
+        // Three records of what the operations carry: a place and the
+        // address it is read and written at, where a call goes, and an
+        // address alone.
+        3,
+        6, 1, 0x1000, 1, 2, 8, 8,
+        4, 1, 0x1004, 2, 0x2000,
+        3, 1, 0x1009, 0,
+        // One block, of no arguments and four operations: each its kind, its
+        // record, what it reads, what it makes and where it leads.
+        1,
+        0,
+        4,
+        READS, 1, 0, 1, 0, 0,
+        WRITES, 1, 1, 0, 0, 0,
+        CALLS, 2, 0, 0, 0,
+        LEAVES, 3, 0, 0, 0,
+        // The one value is read by the write, and nothing leads to the block.
+        1, 1, 0,
+        0,
+    ];
+
+    #[test]
+    fn a_function_written_whole_is_written_back_number_for_number() {
+        let function = read(WHOLE).unwrap();
+        let place = Place {
+            space: 2,
+            offset: 8,
+            size: 8,
+        };
+        let read_at = Carried {
+            at: Some(0x1000),
+            more: More::Place(place),
+        };
+        assert_eq!(function.carried(OpId::new(0)), Ok(&read_at));
+        // The read and the write carry the same, and so share one record.
+        assert_eq!(
+            function[OpId::new(0)].carried,
+            function[OpId::new(1)].carried
+        );
+        let called = function.carried(OpId::new(2)).unwrap();
+        assert_eq!(called.more, More::Target(0x2000));
+        assert_eq!(write_whole(&function).unwrap(), WHOLE);
+    }
+
+    /// A computed call in SSA form, written whole: the block is given where
+    /// the call goes and what it passes, and returns what comes back.
+    #[rustfmt::skip]
+    const COMPUTED: &[i64] = &[
+        3,
+        1, 64,
+        0,
+        // One record: an address, no target, the register one operand
+        // arrives in and the register the result comes back in.
+        1,
+        13, 1, 0x1000, 3, 0, 0, 1, 2, 0, 8, 1, 2, 8, 8,
+        // One block of two arguments and two operations.
+        1,
+        2, 0, 0,
+        2,
+        crate::kinds::CALLIND as i64, 1, 2, 0, 1, 1, 0, 0,
+        LEAVES, 0, 1, 2, 0, 0,
+        // Each argument is read by the call, and its result by the return.
+        1, 0, 0,
+        1, 0, 1,
+        1, 1, 0,
+        0,
+    ];
+
+    #[test]
+    fn a_call_in_ssa_form_is_read_and_written_with_its_registers() {
+        let function = read(COMPUTED).unwrap();
+        let register = |offset| Place {
+            space: 2,
+            offset,
+            size: 8,
+        };
+        let called = Carried {
+            at: Some(0x1000),
+            more: More::Registers {
+                target: None,
+                registers: Registers {
+                    inputs: vec![register(0)],
+                    outputs: vec![register(8)],
+                },
+            },
+        };
+        assert_eq!(function.carried(OpId::new(0)), Ok(&called));
+        assert_eq!(write_whole(&function).unwrap(), COMPUTED);
+    }
+
+    #[test]
+    fn types_and_records_are_numbered_as_a_walk_of_the_function_meets_them() {
+        let mut function = read(WHOLE).unwrap();
+        // An input one byte wide is put first. Its type and its record were
+        // made last, and are now the first a walk meets.
+        let byte = function.int_type(1);
+        let low = Place {
+            space: 2,
+            offset: 0,
+            size: 1,
+        };
+        let carried = function.records.id_of(Carried {
+            at: None,
+            more: More::Place(low),
+        });
+        let input = crate::function::NewOp::reading(INPUT, &[]);
+        let input = function.create(input.making(&[byte]).carrying(carried));
+        let first = function[BlockId::new(0)].first_op.unwrap();
+        function.insert_before(input, first).unwrap();
+
+        let whole = write_whole(&function).unwrap();
+        assert_eq!(whole[..6], [3, 2, 8, 64, 0, 4]);
+        assert_eq!(whole[6..13], [6, 0, 0, 1, 2, 0, 1]);
+        assert_eq!(whole[13..20], WHOLE[5..12]);
+        // The block now has five operations. The input makes value 0, of
+        // type 0, so the read makes value 1, of type 1, and the write reads it.
+        #[rustfmt::skip]
+        let block = [
+            1,
+            0,
+            5,
+            i64::from(INPUT), 1, 0, 1, 0, 0,
+            READS, 2, 0, 1, 1, 0,
+            WRITES, 2, 1, 1, 0, 0,
+        ];
+        // The head is six numbers, and the four records are 7, 7, 5 and 4.
+        let head = 6 + 7 + 7 + 5 + 4;
+        assert_eq!(whole[head..head + block.len()], block);
+        // Nobody reads the input, and the write is the operation at 2 now.
+        assert_eq!(whole[whole.len() - 5..], [0, 1, 2, 0, 0]);
+        // Read again, it is written the same.
+        assert_eq!(write_whole(&read(&whole).unwrap()).unwrap(), whole);
+    }
+
+    #[test]
+    fn a_record_that_says_what_no_operation_carries_is_refused() {
+        let refused = |at: usize, number: i64, why: &'static str| {
+            let mut numbers = WHOLE.to_vec();
+            numbers[at] = number;
+            assert_eq!(read(&numbers).err(), Some(Stop::Malformed(why)), "{at}");
+        };
+        // The read is the operation at 24, and names its record next.
+        assert_eq!(WHOLE[24..26], [READS, 1]);
+        refused(25, 2, "an operation carries what its class has not");
+        refused(25, 0, "an operation carries what its class has not");
+        refused(25, 4, "a number out of its range");
+        // The first record says its form at 8.
+        assert_eq!(WHOLE[5..9], [6, 1, 0x1000, 1]);
+        refused(8, 6, "a record of no form there is");
+        refused(8, 0, "a record is longer than what it holds");
+        refused(8, 4, "a record is longer than what it holds");
+        refused(5, 2, "the numbers end early");
+        refused(6, 2, "a number out of its range");
+        // More records than there are numbers left.
+        refused(4, i64::MAX, "a number out of its range");
+    }
+
+    #[test]
+    fn a_function_that_cannot_be_made_anew_is_not_written_whole() {
+        use crate::function::testing::Build;
+
+        let left = |function: &Function| write_whole(function).err();
+        // What its operations carry was not written.
+        let asked = read(SMALL).unwrap();
+        let why = "what an operation carries was not written";
+        assert_eq!(left(&asked), Some(Stop::NotRepeated(why)));
+
+        // An operation of a class known only by its facts.
+        let mut build = Build::new(&[32]);
+        let block = build.block(&[]);
+        build.other(block, &[], &[]);
+        let why = "an operation of a class that is not made anew";
+        assert_eq!(left(&build.done()), Some(Stop::NotRepeated(why)));
+
+        // A branch that hands on two values to a block that takes one.
+        let mut build = Build::new(&[32]);
+        let (entry, after) = (build.block(&[0]), build.block(&[0]));
+        let x = build.argument(entry, 0);
+        build.branch(entry, after, &[x, x]);
+        let why = "a branch hands on other than its blocks take";
+        assert_eq!(left(&build.done()), Some(Stop::NotRepeated(why)));
+
+        // A value that was erased and is still read.
+        let mut function = read(WHOLE).unwrap();
+        function.erase_op(OpId::new(0), false).unwrap();
+        let why = "a value that was erased is still read";
+        assert_eq!(left(&function), Some(Stop::NotRepeated(why)));
     }
 }

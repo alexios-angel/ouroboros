@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
+use crate::carried::CarriedId;
 use crate::function::{BlockId, Def, Function, OpId, Use, ValueId};
 use crate::kinds::{CONST, SPLIT};
 use crate::{Host, Stop};
@@ -139,14 +140,28 @@ fn alike(function: &Function, host: &mut dyn Host, left: OpId, right: OpId) -> R
     Ok(extras(function, host, left)? == extras(function, host, right)?)
 }
 
-/// What the Python's operation carries besides what is held here, as a number
-/// that is the same for the same. An operation made here carries nothing.
-fn extras(function: &Function, host: &mut dyn Host, op: OpId) -> Result<u32, Stop> {
-    if op.index() < function.written.ops {
-        host.extras(op.0)
-    } else {
-        Ok(0)
+/// What an operation carries besides what is held here.
+#[derive(PartialEq, Eq)]
+enum Extras {
+    /// A record of the function's own. Equal records have one id.
+    Known(CarriedId),
+    /// What the Python says of an operation whose record was not written: a
+    /// number that is the same for the same, and never zero.
+    Asked(u32),
+}
+
+/// What an operation carries. An operation written without its record is
+/// asked for, and one the Python says carries nothing is like one made here
+/// that carries nothing.
+fn extras(function: &Function, host: &mut dyn Host, op: OpId) -> Result<Extras, Stop> {
+    let carried = function[op].carried;
+    if carried != CarriedId::ASKED {
+        return Ok(Extras::Known(carried));
     }
+    Ok(match host.extras(op.0)? {
+        0 => Extras::Known(CarriedId::NOTHING),
+        number => Extras::Asked(number),
+    })
 }
 
 /// A block and the blocks found to do the same thing: `_Cluster`.
@@ -468,5 +483,71 @@ mod tests {
         build.other(right, &[x, x], &[]);
         let mut function = build.done();
         assert_eq!(merge_identical_blocks(&mut function, &mut Plain), Ok(false));
+    }
+
+    /// Two blocks that each store their function's argument and end.
+    /// `first` and `second` are the addresses the stores are noted at.
+    fn two_stores(first: u64, second: u64) -> Function {
+        use crate::carried::{Carried, More};
+
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0, 1]);
+        let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
+        let (left, right) = (build.block(&[]), build.block(&[]));
+        build.split(entry, flag, (left, &[]), (right, &[]));
+        for (block, address) in [(left, first), (right, second)] {
+            let noted = Carried {
+                at: Some(address),
+                more: More::Nothing,
+            };
+            build.carrying(block, crate::kinds::STORE, noted, &[x, x], &[], &[]);
+            build.other(block, &[], &[]);
+        }
+        build.done()
+    }
+
+    #[test]
+    fn blocks_whose_operations_carry_other_things_stay_two() {
+        let mut same = two_stores(0x1000, 0x1000);
+        assert_eq!(merge_identical_blocks(&mut same, &mut Plain), Ok(true));
+        let mut other = two_stores(0x1000, 0x1004);
+        assert_eq!(merge_identical_blocks(&mut other, &mut Plain), Ok(false));
+    }
+
+    /// A host that says what each operation carries, by the operation's place.
+    struct Telling(Vec<u32>);
+
+    impl Host for Telling {
+        fn evaluate(
+            &mut self,
+            _: u32,
+            _: &[crate::Number],
+            _: &[u32],
+            _: u32,
+        ) -> Result<Option<crate::Number>, Stop> {
+            Err(Stop::NotRepeated("no computation is folded in this test"))
+        }
+
+        fn extras(&mut self, op: u32) -> Result<u32, Stop> {
+            Ok(self.0[op as usize])
+        }
+    }
+
+    #[test]
+    fn what_was_not_written_is_asked_of_the_python() {
+        // The operations are the branch two ways, a sum and a branch on each
+        // side, and the last one. The two sums are asked what they carry.
+        let merged = |carried: [u32; 6]| {
+            let mut function = two_sides(0, 0);
+            for op in 0..function.ops.len() {
+                function[OpId::new(op)].carried = CarriedId::ASKED;
+            }
+            merge_identical_blocks(&mut function, &mut Telling(carried.to_vec()))
+        };
+        assert_eq!(merged([0, 7, 0, 7, 0, 0]), Ok(true));
+        assert_eq!(merged([0, 7, 0, 8, 0, 0]), Ok(false));
+        // One that carries nothing is not like one that carries something.
+        assert_eq!(merged([0, 0, 0, 8, 0, 0]), Ok(false));
+        assert_eq!(merged([0, 0, 0, 0, 0, 0]), Ok(true));
     }
 }

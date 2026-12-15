@@ -1,22 +1,26 @@
 """A function's region written out as numbers, and an answer put back onto its objects.
 
-The compiled twin of `simplify` works on a copy of the function that holds no Python
-object. `write` makes that copy and `put` gives the function the shape an answer
-describes. Between the two nothing on the Python side is touched, so an answer that
-says "not done" leaves the function exactly as it was and the Python runs instead.
+The compiled twins of the decompiler's passes work on a copy of the function that holds
+no Python object. `write` makes that copy and `put` gives the function the shape an
+answer describes. Between the two nothing on the Python side is touched, so an answer
+that says "not done" leaves the function exactly as it was and the Python runs instead.
 
 Both are lists of whole numbers.
 
 What is written:
 
-    2 (the version of this layout)
+    3 (the version of this layout)
     how many types, then for each its width in bits, or -1 when it is no plain integer
     how many other classes, then for each: whether it ends a block, whether it is dead
         once nothing reads it
+    -1 when what the operations carry is not written, and the twin asks for it; or how
+        many records of what they carry are written, then each record (below)
     how many blocks, then for each block:
         how many arguments, then the type of each
         how many operations, then for each operation:
             its kind
+            where records are written: the record it carries, the first being 1, or 0
+                when it carries nothing
             how many operands, then the value each reads
             how many results, then the type of each
             how many successors, then the block each is
@@ -29,6 +33,29 @@ What is written:
 
 A kind is the p-code number of a computation, one of the numbers below, or 1000 and
 upward for the other classes in the order their facts are given.
+
+A record is what an operation carries besides what it reads, makes and leads to: its
+attributes and its properties, but for the two the twin holds itself (a constant's
+number, and how many values a branch hands each way). Operations that carry the same
+share one record:
+
+    how many numbers the record takes after this one
+    1 and the address of the instruction the operation came from (`at`), or 0 and 0
+    what else it carries:
+        0  nothing
+        1  a place (`varnode`): its space, by its place among the language's spaces,
+           its offset and its size
+        2  where a call goes (`target`)
+        3  a call in SSA form: 1 and where it goes, or 0 and 0; then the registers its
+           operands arrive in and those its results come back in (`inputs`, `outputs`),
+           each as how many places and the places
+        4  what a processor does that p-code has no operation for (`userop`): the
+           number `text_number` gives its name
+        5  where a computed jump leads (`targets`): how many addresses, and each
+
+With the records written, the numbers are all of the function, and `build` makes it anew
+from them. A twin that works on a function no Python object was made for answers in this
+same layout.
 
 What comes back, when the twin did the work (when it did not, it gives its reason in
 words and no numbers):
@@ -54,29 +81,59 @@ New types, operations and values are numbered on from the ones written.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from xdsl.dialects import cf
-from xdsl.dialects.builtin import UNKNOWN_LOC, DenseArrayBase, IntegerType, Signedness, i32
+from xdsl.dialects.builtin import (
+    UNKNOWN_LOC,
+    ArrayAttr,
+    DenseArrayBase,
+    IntAttr,
+    IntegerType,
+    Signedness,
+    StringAttr,
+    i1,
+    i32,
+)
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.ir.core import SSAValues, _Operand, _Successor
 
 from ouroboros.dialects.pcode import (
+    AT,
     COMPUTE,
     NUMBER_OF,
     BoolOp,
+    BranchIndOp,
+    BranchOp,
+    CallIndOp,
+    CallOp,
+    CallOtherOp,
+    CBranchOp,
     Compute,
     ConstOp,
+    InputOp,
     LoadOp,
+    ReadOp,
+    ReturnOp,
+    StoreOp,
+    UndefOp,
+    VarnodeAttr,
+    WriteOp,
     _number,
     int_type,
 )
 from ouroboros.passes.simplify_regions import _FACTS, _learn
 
-VERSION = 2
-CONST, BOOL, LOAD, BRANCH, SPLIT, OTHER = 200, 201, 202, 203, 204, 1000
+VERSION = 3
+CONST, BOOL, LOAD, BRANCH, SPLIT = 200, 201, 202, 203, 204
+READ, WRITE, INPUT, UNDEF, STORE = 205, 206, 207, 208, 209
+CALL, CALLIND, CALLOTHER = 210, 211, 212
+# The branches of a function as decoded, before the `cf` dialect's take their place.
+JUMP, CJUMP, JUMPIND, RETURN = 213, 214, 215, 216
+OTHER = 1000
 # The widest constant the twin holds, in bits.
 WIDEST = 512
 _WORD = (1 << 64) - 1
@@ -93,22 +150,46 @@ _NAMED: dict[type, int] = {
     LoadOp: LOAD,
     cf.BranchOp: BRANCH,
     cf.ConditionalBranchOp: SPLIT,
+    ReadOp: READ,
+    WriteOp: WRITE,
+    InputOp: INPUT,
+    UndefOp: UNDEF,
+    StoreOp: STORE,
+    CallOp: CALL,
+    CallIndOp: CALLIND,
+    CallOtherOp: CALLOTHER,
+    BranchOp: JUMP,
+    CBranchOp: CJUMP,
+    BranchIndOp: JUMPIND,
+    ReturnOp: RETURN,
 }
+# The class of each kind, for `build`.
+_CLASS_OF: dict[int, Any] = {number: made for made, number in _NAMED.items()}
 _COMPUTES = (0, False, True)
-_GRANTED = {
-    ConstOp: _COMPUTES,
-    BoolOp: _COMPUTES,
-    LoadOp: (0, False, False),
+_ACTS = (0, False, False)
+_ENDS = (0, True, False)
+_GRANTED: dict[type, tuple[int, bool, bool]] = {
+    **dict.fromkeys((ConstOp, BoolOp, InputOp, UndefOp), _COMPUTES),
+    **dict.fromkeys((LoadOp, ReadOp, WriteOp, StoreOp, CallOp, CallIndOp, CallOtherOp), _ACTS),
+    **dict.fromkeys((BranchOp, CBranchOp, BranchIndOp, ReturnOp), _ENDS),
     cf.BranchOp: (1, True, False),
     cf.ConditionalBranchOp: (2, True, False),
 }
 # The Python asks whether an operation is one of these or of a class made from one.
 # The twin goes by the class itself, so a class made from one of them is not written.
-_KNOWN = (Compute, ConstOp, BoolOp, LoadOp, cf.BranchOp, cf.ConditionalBranchOp)
+_KNOWN = (Compute, *_GRANTED)
 # The property the twin holds itself for a class, as a number of its own or as what a
 # branch hands on, and what a class's properties are when it carries nothing more.
 _HELD = {ConstOp: "value", cf.ConditionalBranchOp: _SEGMENTS}
 _PLAIN = {made: ((held, None),) for made, held in _HELD.items()}
+# The names of the properties an operation of a kind has when it carries nothing more.
+_HELD_NAMES = {_NAMED[made]: (held,) for made, held in _HELD.items()}
+# The kinds whose every operation carries something more.
+_CARRIES = frozenset({READ, WRITE, INPUT, CALL, CALLOTHER, JUMPIND})
+# The names of what processors do besides p-code, each written as its place here. They
+# are few: what a language declares, and the system calls programs make.
+_TEXTS: list[str] = []
+_TEXT_NUMBERS: dict[str, int] = {}
 # The kind of each class met so far, and the other classes in the order of their kinds.
 # A class gets its kind when it is first met, which is when what is taken for granted
 # of it is checked against what its traits say.
@@ -165,6 +246,88 @@ def _signed(word: int) -> int:
     return word - (1 << 64) if word >> 63 else word
 
 
+def _address(number: int) -> int:
+    """An address or an offset, as one signed 64-bit word."""
+    if not 0 <= number <= _WORD:
+        raise NotWritten("an address that 64 bits do not hold")
+    return _signed(number)
+
+
+def text_number(text: str) -> int:
+    """The number `text` is written as, in this process."""
+    found = _TEXT_NUMBERS.get(text)
+    if found is None:
+        found = _TEXT_NUMBERS[text] = len(_TEXTS)
+        _TEXTS.append(text)
+    return found
+
+
+def _place(held: Any, space_of: Mapping[str, int]) -> tuple[int, int, int]:
+    """A varnode as the numbers of its space, its offset and its size."""
+    if type(held) is not VarnodeAttr:
+        raise NotWritten("a place that is no varnode")
+    space, offset, size = held.key
+    found = space_of.get(space)
+    if found is None or not 0 <= size < 1 << 31:
+        raise NotWritten(f"a place of {size} bytes in {space} has no number")
+    return found, _address(offset), size
+
+
+def _places(held: Any, space_of: Mapping[str, int]) -> list[int]:
+    """The registers of a call: how many, and each as a place."""
+    if type(held) is not ArrayAttr:
+        raise NotWritten("the registers of a call are no list")
+    out = [len(held.data)]
+    for place in held.data:
+        out += _place(place, space_of)
+    return out
+
+
+def _record(op: Operation, kind: int, space_of: Mapping[str, int]) -> tuple[int, ...]:
+    """What `op` carries, as its record without the count that goes before it.
+
+    Only the attributes and properties the dialect's own code gives an operation have
+    numbers, and only in the order it gives them, which is part of what the Python
+    compares when it asks whether two operations carry the same.
+    """
+    noted = (0, 0)
+    attributes = op.attributes
+    if attributes:
+        at = attributes.get(AT)
+        if len(attributes) != 1 or type(at) is not IntAttr:
+            raise NotWritten(f"{op.name} has attributes the twin has no number for")
+        noted = (1, _address(at.data))
+    properties = op.properties
+    names = tuple(properties)
+    held: Any
+    if kind in (READ, WRITE, INPUT) and names == ("varnode",):
+        return (*noted, 1, *_place(properties["varnode"], space_of))
+    if kind == CALL and names in (("target",), ("target", "inputs", "outputs")):
+        held = properties["target"]
+        if type(held) is IntAttr and len(names) == 1:
+            return (*noted, 2, _address(held.data))
+        if type(held) is IntAttr:
+            inputs = _places(properties["inputs"], space_of)
+            outputs = _places(properties["outputs"], space_of)
+            return (*noted, 3, 1, _address(held.data), *inputs, *outputs)
+    elif kind == CALLIND and names == ("inputs", "outputs"):
+        inputs = _places(properties["inputs"], space_of)
+        return (*noted, 3, 0, 0, *inputs, *_places(properties["outputs"], space_of))
+    elif kind == CALLOTHER and names == ("userop",):
+        held = properties["userop"]
+        if type(held) is StringAttr:
+            return (*noted, 4, text_number(held.data))
+    elif kind == JUMPIND and names == ("targets",):
+        held = properties["targets"]
+        if type(held) is ArrayAttr:
+            targets = [target.data for target in held.data if type(target) is IntAttr]
+            if len(targets) == len(held.data):
+                return (*noted, 5, len(targets), *map(_address, targets))
+    elif kind not in _CARRIES and names == _HELD_NAMES.get(kind, ()):
+        return (*noted, 0)
+    raise NotWritten(f"{op.name} has properties the twin has no number for")
+
+
 def words_of(width: int) -> int:
     """How many 64-bit words a constant `width` bits wide is written in."""
     return max(2, (width + 63) // 64)
@@ -181,8 +344,19 @@ class Written:
     types: list[Attribute]
 
 
-def write(region: Region) -> Written:
-    """Write `region` out. Raises `NotWritten` when the twin cannot take it."""
+def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
+    """Write `region` out. Raises `NotWritten` when the twin cannot take it.
+
+    With `spaces`, the names of the language's address spaces in their order, what every
+    operation carries is written as well, and `build` makes the function anew from the
+    numbers. Only the classes the twin knows by name are written then.
+    """
+    # The record of what an operation carries, and the number it is written as.
+    records: dict[tuple[int, ...], int] | None = None
+    space_of: dict[str, int] = {}
+    if spaces is not None:
+        records = {}
+        space_of = {name: index for index, name in enumerate(spaces)}
     blocks = list(region.blocks)
     block_id = {block: index for index, block in enumerate(blocks)}
     ops: list[Operation] = []
@@ -243,6 +417,19 @@ def write(region: Region) -> Written:
                 if number is None:
                     number = _kind_of(op)
                 add(number)
+                if records is not None:
+                    if number >= OTHER:
+                        raise NotWritten(f"{op.name} is of a class that is not made anew")
+                    if (
+                        op.attributes
+                        or number in _CARRIES
+                        or len(op.properties) != (number in _HELD_NAMES)
+                    ):
+                        record = _record(op, number, space_of)
+                        add(records.setdefault(record, len(records) + 1))
+                    else:
+                        # It carries nothing, or only what the twin holds itself.
+                        add(0)
                 operands = op._operands
                 add(len(operands))
                 extend([value_id[value] for value in operands])
@@ -300,9 +487,19 @@ def write(region: Region) -> Written:
     except KeyError as missing:
         raise NotWritten("something outside the region is read or reads it") from missing
 
-    head = [VERSION, len(widths), *widths, len(_OTHERS)]
-    for ends, dead in _OTHERS:
-        head += (ends, dead)
+    head = [VERSION, len(widths), *widths]
+    if records is None:
+        head.append(len(_OTHERS))
+        for ends, dead in _OTHERS:
+            head += (ends, dead)
+        head.append(-1)
+    else:
+        if -1 in widths:
+            raise NotWritten("a value of a type that is no plain integer")
+        # No operation of a class known only by its facts was written.
+        head += (0, len(records))
+        for record in records:
+            head += (len(record), *record)
     return Written(head + body, blocks, ops, values, types)
 
 
@@ -527,3 +724,174 @@ def put(region: Region, written: Written, answer: list[int]) -> bool:
             block._first_op = block._last_op = None
             block.first_use = None
     return rested
+
+
+@lru_cache(maxsize=64)
+def _type_of(width: int) -> IntegerType:
+    """The plain integer type `width` bits wide, as the dialect's own code makes it."""
+    if width == 1:
+        return i1
+    if width <= 0:
+        raise ValueError(f"a type {width} bits wide")
+    return int_type(width // 8) if width % 8 == 0 else IntegerType(width)
+
+
+@lru_cache(maxsize=4096)
+def _noted(address: int) -> IntAttr:
+    return IntAttr(address)
+
+
+@lru_cache(maxsize=64)
+def _segments(then: int, other: int) -> DenseArrayBase:
+    """What a branch two ways says of how many values it hands each way."""
+    return DenseArrayBase.from_list(i32, (1, then, other))
+
+
+def _carried(
+    record: Sequence[int], spaces: Sequence[str]
+) -> tuple[dict[str, Attribute], dict[str, Attribute]]:
+    """The attributes and the properties a record stands for, as `_record` wrote it."""
+    read = iter(record)
+    take = read.__next__
+
+    def address() -> int:
+        return take() & _WORD
+
+    def places() -> ArrayAttr[VarnodeAttr]:
+        return ArrayAttr([VarnodeAttr.of(spaces[take()], address(), take()) for _ in range(take())])
+
+    noted, at = take(), address()
+    attributes: dict[str, Attribute] = {AT: _noted(at)} if noted else {}
+    properties: dict[str, Attribute] = {}
+    form = take()
+    if form == 1:
+        properties["varnode"] = VarnodeAttr.of(spaces[take()], address(), take())
+    elif form == 2:
+        properties["target"] = _noted(address())
+    elif form == 3:
+        known, target = take(), address()
+        if known:
+            properties["target"] = _noted(target)
+        properties["inputs"] = places()
+        properties["outputs"] = places()
+    elif form == 4:
+        properties["userop"] = StringAttr(_TEXTS[take()])
+    elif form == 5:
+        properties["targets"] = ArrayAttr([_noted(address()) for _ in range(take())])
+    else:
+        assert form == 0, form
+    assert next(read, None) is None, record
+    return attributes, properties
+
+
+def build(region: Region, numbers: Sequence[int], spaces: Sequence[str]) -> None:
+    """Make the function `numbers` describe, and have `region` hold it in place of its own.
+
+    `numbers` are a function as `write` gives one with `spaces`. Nothing of what the
+    region held is read or changed: its blocks only leave it.
+    """
+    assert numbers[0] == VERSION
+    count = numbers[1]
+    at = 2 + count
+    types = [_type_of(width) for width in numbers[2:at]]
+    # No class known only by its facts is written with records, so none has to be made.
+    assert numbers[at] == 0, numbers[at]
+    count = numbers[at + 1]
+    at += 2
+    carried = [({}, {})]
+    for _ in range(count):
+        stop = at + 1 + numbers[at]
+        carried.append(_carried(numbers[at + 1 : stop], spaces))
+        at = stop
+
+    blocks = [Block() for _ in range(numbers[at])]
+    at += 1
+    ops: list[Operation] = []
+    values: list[SSAValue] = []
+    # What each operation reads and where it leads, as numbers, until all are made.
+    wiring: list[tuple[Sequence[int], Sequence[int]]] = []
+    for block in blocks:
+        stop = at + 1 + numbers[at]
+        block._args = own = tuple(
+            [
+                BlockArgument(types[kind], block, index)
+                for index, kind in enumerate(numbers[at + 1 : stop])
+            ]
+        )
+        values += own
+        at = stop + 1
+        before: Operation | None = None
+        for _ in range(numbers[stop]):
+            kind = numbers[at]
+            attributes, properties = carried[numbers[at + 1]]
+            stop = at + 3 + numbers[at + 2]
+            read = numbers[at + 3 : stop]
+            at = stop + 1 + numbers[stop]
+            result_types = tuple([types[number] for number in numbers[stop + 1 : at]])
+            stop = at + 1 + numbers[at]
+            led = numbers[at + 1 : stop]
+            at = stop
+            if kind == CONST:
+                width = result_types[0].width.data
+                assert width % 8 == 0, width
+                whole = 0
+                for shift in range(0, 64 * words_of(width), 64):
+                    whole |= (numbers[at] & _WORD) << shift
+                    at += 1
+                properties = {"value": _number(whole, width // 8)}
+            op = _CLASS_OF[kind].create(
+                result_types=result_types, properties=properties, attributes=attributes
+            )
+            op.parent = block
+            op._prev_op = before
+            if before is None:
+                block._first_op = op
+            else:
+                before._next_op = op
+            before = op
+            ops.append(op)
+            wiring.append((read, led))
+            values += op.results
+        block._last_op = before
+
+    for op, (read, led) in zip(ops, wiring, strict=True):
+        if read:
+            op._operands = SSAValues([values[number] for number in read])
+            op._operand_uses = tuple([_Operand(op, index) for index in range(len(read))])
+        if led:
+            op._successors = successors = tuple([blocks[number] for number in led])
+            op._successor_uses = tuple([_Successor(op, index) for index in range(len(led))])
+            if type(op) is cf.ConditionalBranchOp:
+                # It says how many values it hands each way, as `Edge.assign` has it say.
+                op.properties[_SEGMENTS] = _segments(
+                    len(successors[0]._args), len(successors[1]._args)
+                )
+
+    for value in values:
+        stop = at + 1 + 2 * numbers[at]
+        value.first_use = _linked(
+            [ops[numbers[i]]._operand_uses[numbers[i + 1]] for i in range(at + 1, stop, 2)]
+        )
+        at = stop
+    for block in blocks:
+        stop = at + 1 + 2 * numbers[at]
+        block.first_use = _linked(
+            [ops[numbers[i]]._successor_uses[numbers[i + 1]] for i in range(at + 1, stop, 2)]
+        )
+        at = stop
+    assert at == len(numbers), (at, len(numbers))
+
+    for old in tuple(region.blocks):
+        old.parent = old._prev_block = old._next_block = None
+    before_block: Block | None = None
+    for block in blocks:
+        block.parent = region
+        block._prev_block = before_block
+        if before_block is None:
+            region._first_block = block
+        else:
+            before_block._next_block = block
+        before_block = block
+    if before_block is None:
+        region._first_block = None
+    region._last_block = before_block
