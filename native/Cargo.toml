@@ -1,7 +1,7 @@
 # The compiled twins of ouro's hot Python. See README.md in this folder.
 [workspace]
 resolver = "3"
-members = ["crates/ouro-python", "crates/ouro-sleigh"]
+members = ["crates/ouro-python", "crates/ouro-sleigh", "crates/ouro-solver"]
 
 [workspace.package]
 edition = "2024"

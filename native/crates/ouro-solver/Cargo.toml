@@ -1,0 +1,20 @@
+[package]
+name = "ouro-solver"
+version = "0.1.0"
+description = "The solver of ouroboros.solver (cheap layers, bit-blaster, clause search), as a compiled twin of the Python."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# Python loads the library with ctypes, under this name.
+name = "ouro_solver"
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -18,6 +18,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from types import ModuleType
@@ -39,6 +40,14 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def rust_unchanged(digests: Mapping[str, str]) -> bool:
+    """Whether each Rust file a build was made from, by its path under `native/`, is still that.
+
+    One edited file makes a whole build stale: a rebuild is one command.
+    """
+    return all(digest(ROOT / "native" / part) == was for part, was in digests.items())
+
+
 @cache
 def _module() -> tuple[ModuleType, dict[str, str]] | None:
     """The extension module, with the digests of the Python it was built to repeat."""
@@ -50,8 +59,7 @@ def _module() -> tuple[ModuleType, dict[str, str]] | None:
         # A module built for another Python is not this one's to load.
         if not name.endswith(importlib.machinery.EXTENSION_SUFFIXES[0]):
             return None
-        # One edited Rust file makes the whole build stale: a rebuild is one command.
-        if any(digest(ROOT / "native" / part) != was for part, was in manifest["rust"].items()):
+        if not rust_unchanged(manifest["rust"]):
             return None
         loader = importlib.machinery.ExtensionFileLoader("_ouro", str(BUILT / name))
         spec = importlib.util.spec_from_loader("_ouro", loader)

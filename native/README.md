@@ -9,7 +9,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
-| `solver.rs` | `solver/sat.py`, `solver/blast.py` and the cheap layers | a library loaded with `ctypes` |
+| `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
 
 ## Commands
 
@@ -32,9 +32,10 @@ cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
 ## How a twin is kept honest
 
 - The build writes the digests of the Rust it was made from and of the
-  Python it repeats beside the module. `ouroboros.core.native` loads the
-  module only while those digests hold, so an edit to either side sends
-  every question back to the Python until the next build.
+  Python it repeats beside each thing it builds. `ouroboros.core.native`
+  loads the module, and `ouroboros.solver.native` the solver's library, only
+  while those digests hold, so an edit to either side sends every question
+  back to the Python until the next build.
 - Where the Python would do something a crate does not repeat, the crate
   stops with `Stop::Unsupported` and the Python is asked for that one
   question. A panic is caught and treated the same way, and counted.
@@ -46,4 +47,5 @@ cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
 A crate that computes knows nothing of Python; `ouro-python` only
 translates. Keep modules small, say in each what it repeats, and leave a
 unit test beside any rule that is easy to get wrong. `unsafe` is denied
-across the workspace; a crate that needs it must allow it and say why.
+across the workspace; a crate that needs it must allow it and say why, as
+`ouro-solver` does for the one module Python calls into.

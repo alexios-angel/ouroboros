@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 from collections.abc import Iterator
 from pathlib import Path
@@ -206,6 +207,25 @@ def test_a_stale_build_is_not_used(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setitem(native.SOURCES, "sat.py", edited)
     native.library.cache_clear()
     assert native.library() is None
+
+
+@pytest.mark.usefixtures("compiled")
+def test_a_build_from_other_rust_is_not_used(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = json.loads((native.BUILT / "manifest.json").read_text())
+    (tmp_path / manifest["library"]).symlink_to(native.BUILT / manifest["library"])
+    monkeypatch.setattr(native, "BUILT", tmp_path)
+
+    def loads() -> bool:
+        (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+        native.library.cache_clear()
+        return native.library() is not None
+
+    assert loads()
+    edited = next(iter(manifest["rust"]))
+    manifest["rust"][edited] = "0" * 64
+    assert not loads()
 
 
 def test_pure_leaves_the_python_to_answer(monkeypatch: pytest.MonkeyPatch) -> None:

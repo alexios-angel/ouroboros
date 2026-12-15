@@ -1,11 +1,11 @@
 #!/usr/bin/env -S uv run
 """Build the optional compiled parts of `ouro`.
 
-There are two. `native/solver.rs` is the clause search and bit-blaster of
-`ouroboros.solver` written again in Rust, built by `rustc` alone. The cargo
-workspace in `native/` is the extension module `_ouro`, which holds the twin
-of the instruction decoder; cargo fetches the crates it names from crates.io
-the first time.
+They are the cargo workspace in `native/`, and there are two. The crate
+`ouro-solver` is the clause search, the bit-blaster and the cheap layers of
+`ouroboros.solver` written again in Rust, a library that `ctypes` loads. The
+extension module `_ouro` holds the twin of the instruction decoder. Cargo
+fetches the crates the workspace names from crates.io the first time.
 
 Both go to `build/native/` with the digests of the sources they were built
 from, and the package uses each only while those digests still hold. Nothing
@@ -51,25 +51,17 @@ def run(command: list[str], cwd: Path | None = None, env: dict[str, str] | None 
     return subprocess.run(command, cwd=cwd, env=env, preexec_fn=limit, check=False).returncode
 
 
-def build_solver() -> int:
-    if shutil.which("rustc") is None:
-        print("rustc is not installed; the solver is not built, and the Python goes on answering")
-        return 1
-    manifest = native.BUILT / "manifest.json"
-    # No manifest, no library: a build that fails half way leaves nothing to load.
-    manifest.unlink(missing_ok=True)
-    built = native.BUILT / SOLVER
-    command = ["rustc", "--edition", "2021", "-O", "--crate-type", "cdylib"]
-    if status := run([*command, str(solver.SOURCES["solver.rs"]), "-o", str(built)]):
-        return status
-    digests = {name: native.digest(path) for name, path in solver.SOURCES.items()}
-    manifest.write_text(json.dumps({"library": SOLVER, "sources": digests}, indent=2) + "\n")
-    solver.library.cache_clear()
-    if solver.library() is None:
-        print(f"built {built}, but it does not load")
-        return 1
-    print(f"built {built} ({built.stat().st_size} bytes)")
-    return 0
+def cargo_build(package: str, jobs: int, env: dict[str, str] | None = None) -> int:
+    command = ["cargo", "build", "--release", "--locked", "-p", package, "-j", str(jobs)]
+    return run(command, cwd=WORKSPACE, env=env)
+
+
+def put(made: str, built: Path) -> None:
+    """Put what cargo made in place in one step: a process with the old file open keeps it whole."""
+    target = Path(os.environ.get("CARGO_TARGET_DIR", WORKSPACE / "target"))
+    scratch = built.with_suffix(".new")
+    shutil.copy2(target / "release" / made, scratch)
+    os.replace(scratch, built)
 
 
 def rust_sources() -> list[Path]:
@@ -80,25 +72,40 @@ def rust_sources() -> list[Path]:
     return sorted(found)
 
 
-def build_module(jobs: int) -> int:
-    if shutil.which("cargo") is None:
-        print("cargo is not installed; `_ouro` is not built, and the Python goes on answering")
+def rust_digests() -> dict[str, str]:
+    return {str(p.relative_to(WORKSPACE)): native.digest(p) for p in rust_sources()}
+
+
+def build_solver(jobs: int) -> int:
+    manifest = native.BUILT / "manifest.json"
+    # No manifest, no library: a build that fails half way leaves nothing to load.
+    manifest.unlink(missing_ok=True)
+    if status := cargo_build("ouro-solver", jobs):
+        return status
+    built = native.BUILT / SOLVER
+    put(SOLVER, built)
+    python = {name: native.digest(path) for name, path in solver.SOURCES.items()}
+    made_from = {"library": SOLVER, "sources": python, "rust": rust_digests()}
+    manifest.write_text(json.dumps(made_from, indent=2) + "\n")
+    solver.library.cache_clear()
+    if solver.library() is None:
+        print(f"built {built}, but it does not load")
         return 1
+    print(f"built {built} ({built.stat().st_size} bytes)")
+    return 0
+
+
+def build_module(jobs: int) -> int:
     native.MANIFEST.unlink(missing_ok=True)
     # The module is built for the Python that runs this script, whichever cargo would find.
     settings = os.environ | {"PYO3_BUILD_EXTENSION_MODULE": "1", "PYO3_PYTHON": sys.executable}
-    command = ["cargo", "build", "--release", "--locked", "-p", "ouro-python", "-j", str(jobs)]
-    if status := run(command, cwd=WORKSPACE, env=settings):
+    if status := cargo_build("ouro-python", jobs, settings):
         return status
-    target = Path(os.environ.get("CARGO_TARGET_DIR", WORKSPACE / "target"))
     built = native.BUILT / MODULE
-    # Put in place in one step, so a process that has the old module open keeps it whole.
-    scratch = built.with_suffix(".new")
-    shutil.copy2(target / "release" / CARGO_MODULE, scratch)
-    os.replace(scratch, built)
+    put(CARGO_MODULE, built)
     manifest = {
         "module": MODULE,
-        "rust": {str(p.relative_to(WORKSPACE)): native.digest(p) for p in rust_sources()},
+        "rust": rust_digests(),
         "python": {
             part: native.digest(native.PACKAGE / part)
             for parts in native.TWINS.values()
@@ -144,12 +151,15 @@ def main() -> int:
     parser.add_argument("-j", "--jobs", type=int, default=2, help="compilers cargo runs at once")
     parser.add_argument("--check", action="store_true", help="format, lint and test the Rust")
     args = parser.parse_args()
+    if shutil.which("cargo") is None:
+        print("cargo is not installed; nothing is built, and the Python goes on answering")
+        return 1
     if args.check:
         return check(args.jobs)
     native.BUILT.mkdir(parents=True, exist_ok=True)
     os.environ.pop("OURO_PURE", None)
-    # Each is tried, so that one missing tool does not keep the other part back.
-    return build_solver() | build_module(args.jobs)
+    # Each is tried, so that one that does not build does not keep the other back.
+    return build_solver(args.jobs) | build_module(args.jobs)
 
 
 if __name__ == "__main__":
