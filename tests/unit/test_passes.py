@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 import pytest
 from tests.support import CORPUS, analysed
-from xdsl.ir import SSAValue
+from xdsl.dialects import cf, func
+from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
+from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
 from ouroboros.dialects.pcode import COMPUTE, ConstOp, LoadOp, compute, constant, int_type
-from ouroboros.passes import double_prec, known_bits, mba
+from ouroboros.passes import double_prec, known_bits, mba, simplify_regions
 from ouroboros.passes.known_bits import known_bits as bits
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
 from ouroboros.passes.rules import Builder, match, rules_in
+from ouroboros.passes.simplify_regions import fed_argument, post_order, successor_operands
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 
@@ -238,6 +243,87 @@ def test_without_the_unflatten_pass_the_dispatcher_stays(tmp_path: Path, name: s
     # Left flattened, the function keeps a dispatcher the plain version never had.
     assert text[name] != text[plain]
     assert "switch" in text[name] or "while" in text[name]
+
+
+def swept(regions: Sequence[Region]) -> tuple[set[Operation], set[BlockArgument]]:
+    """What is live, found as MLIR finds it: over the regions again until nothing is added."""
+    ops: set[Operation] = set()
+    arguments: set[BlockArgument] = set()
+
+    def read(value: SSAValue) -> bool:
+        # What a branch hands on is read only if the argument it goes to is live.
+        return any(
+            use.operation in ops and fed_argument(use) in (None, *arguments) for use in value.uses
+        )
+
+    def sweep(region: Region) -> None:
+        entry = region.first_block
+        if entry is None:
+            return
+        for block in post_order(entry):
+            for op in block.ops:
+                for nested in op.regions:
+                    sweep(nested)
+                if op.has_trait(IsTerminator):
+                    ops.add(op)
+                    if successor_operands(op) is None:
+                        arguments.update(a for after in op.successors for a in after.args)
+                elif (
+                    op.has_trait(SymbolOpInterface)
+                    or not is_side_effect_free(op)
+                    or any(map(read, op.results))
+                ):
+                    ops.add(op)
+            if block is not entry:
+                arguments.update(argument for argument in block.args if read(argument))
+
+    marked = -1
+    while marked != len(ops) + len(arguments):
+        marked = len(ops) + len(arguments)
+        for region in regions:
+            sweep(region)
+    return ops, arguments
+
+
+def test_dead_code_marks_what_going_over_it_again_marks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = {"all": 0, "an argument dropped": 0, "an argument kept": 0}
+
+    class Checked(simplify_regions._Liveness):
+        def __init__(self, regions: Sequence[Region]) -> None:
+            super().__init__(regions)
+            assert (self.ops, self.arguments) == swept(regions)
+            seen = {
+                argument
+                for region in regions
+                for op in region.walk()
+                for argument in cast("Block", op.parent).args
+            }
+            runs["all"] += 1
+            runs["an argument dropped"] += bool(seen - self.arguments)
+            runs["an argument kept"] += bool(seen & self.arguments)
+
+    monkeypatch.setattr(simplify_regions, "_Liveness", Checked)
+    decompiled(tmp_path, "elf-x86_64/basic.O0", "gcd", "classify", "sum_to", "main")
+    decompiled(tmp_path, "obf-x86_64/flatten.O1", "flat_gcd", "flat_steps")
+    # Both sides of the rule for what a branch hands on were met.
+    assert runs["all"] > 50 and runs["an argument dropped"] and runs["an argument kept"], runs
+
+    # A switch is no branch to this step: an argument after one is kept, read or not.
+    five = ConstOp.of(5, 4)
+    after = Block([func.ReturnOp()], arg_types=[int_type(4)])
+    region = Region([Block([five, cf.SwitchOp(five.result, after, [five.result])]), after])
+    assert after.args[0] in Checked([region]).arguments
+
+    # What only a branch that cannot be reached hands on is not read.
+    one, unread = ConstOp.of(1, 4), ConstOp.of(2, 4)
+    after = Block(arg_types=[int_type(4)])
+    after.add_op(func.ReturnOp(after.args[0]))
+    unreached = Block([cf.BranchOp(after, unread.result)])
+    region = Region([Block([one, unread, cf.BranchOp(after, one.result)]), after, unreached])
+    live = Checked([region])
+    assert one in live.ops and unread not in live.ops
 
 
 def test_strings_and_symbols_are_named(tmp_path: Path) -> None:

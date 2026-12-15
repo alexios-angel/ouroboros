@@ -112,71 +112,86 @@ def is_trivially_dead(op: Operation) -> bool:
 
 
 class _Liveness:
-    """The operations and block arguments something with an effect depends on."""
+    """The operations and block arguments something with an effect depends on.
 
-    def __init__(self) -> None:
+    An operation is live when it ends a block, when it does something besides making
+    its results, or when something live reads one of them. What a branch hands on to
+    a block argument is read only if that argument is live. MLIR finds the set by
+    going over the region again and again until nothing more is marked. Here each
+    thing, when it is found live, passes the word to what it reads, once. Marking
+    only ever adds, so both ways end with the same set.
+    """
+
+    def __init__(self, regions: Sequence[Region]) -> None:
         self.ops: set[Operation] = set()
         self.arguments: set[BlockArgument] = set()
-        self.changed = False
+        # The blocks that can be reached. A block's arguments can be live by being
+        # read, but for those of a region's first block, which nothing hands over.
+        self._blocks: dict[Block, bool] = {}
+        # What was found live and has not yet passed the word on.
+        self._work: list[Operation | BlockArgument] = []
+        for region in regions:
+            self._roots(region)
+        while self._work:
+            item = self._work.pop()
+            if isinstance(item, BlockArgument):
+                self._argument(item)
+            else:
+                self._operation(item)
 
-    def is_live(self, value: SSAValue) -> bool:
-        if isinstance(value, BlockArgument):
-            return value in self.arguments
-        return value.owner in self.ops
+    def _found(self, item: Operation | BlockArgument) -> None:
+        live = self.arguments if isinstance(item, BlockArgument) else self.ops
+        if item not in live:
+            live.add(item)  # ty: ignore[invalid-argument-type]
+            self._work.append(item)
 
-    def mark(self, item: Operation | SSAValue) -> None:
-        if isinstance(item, BlockArgument):
-            if item not in self.arguments:
-                self.arguments.add(item)
-                self.changed = True
-            return
-        op = item.owner if isinstance(item, SSAValue) else item
-        assert isinstance(op, Operation)
-        if op not in self.ops:
-            self.ops.add(op)
-            self.changed = True
-
-    def _process(self, value: SSAValue) -> None:
-        for use in value.uses:
-            # An operand a branch forwards is live only if the argument it feeds is.
-            fed = fed_argument(use)
-            if fed is not None and fed not in self.arguments:
-                continue
-            if use.operation in self.ops:
-                self.mark(value)
-                return
-
-    def _propagate_op(self, op: Operation) -> None:
-        for region in op.regions:
-            self.propagate(region)
-        if op.has_trait(IsTerminator):
-            self.mark(op)
-            if not _is_branch(op):
-                for successor in op.successors:
-                    for argument in successor.args:
-                        self.mark(argument)
-            return
-        if op in self.ops:
-            return
-        if not _would_be_trivially_dead(op):
-            self.mark(op)
-            return
-        for result in op.results:
-            self._process(result)
-
-    def propagate(self, region: Region) -> None:
+    def _roots(self, region: Region) -> None:
+        """Mark what is live whatever reads it, in every block that can be reached."""
         entry = region.first_block
         if entry is None:
             return
         for block in post_order(entry):
-            op = block.last_op
-            while op is not None:
-                self._propagate_op(op)
-                op = op.prev_op
-            if block is not entry:
-                for argument in block.args:
-                    if argument not in self.arguments:
-                        self._process(argument)
+            self._blocks[block] = block is not entry
+            for op in block.ops:
+                for nested in op.regions:
+                    self._roots(nested)
+                if op.has_trait(IsTerminator):
+                    self._found(op)
+                    if not _is_branch(op):
+                        for successor in op.successors:
+                            for argument in successor.args:
+                                self._found(argument)
+                elif not _would_be_trivially_dead(op):
+                    self._found(op)
+
+    def _read(self, value: SSAValue) -> None:
+        """Something live reads `value`."""
+        if isinstance(value, BlockArgument):
+            if self._blocks.get(value.block):
+                self._found(value)
+            return
+        op = value.owner
+        assert isinstance(op, Operation)
+        if op.parent in self._blocks:
+            self._found(op)
+
+    def _operation(self, op: Operation) -> None:
+        """A live operation reads its operands, but for those a branch hands on."""
+        operands = op.operands
+        forwarded = successor_operands(op)
+        if forwarded is not None:
+            # Those are the last ones of the branch, and wait for the argument each
+            # goes to: every branch is found live before the first argument is looked at.
+            operands = operands[: len(operands) - sum(map(len, forwarded))]
+        for value in operands:
+            self._read(value)
+
+    def _argument(self, argument: BlockArgument) -> None:
+        """A live argument reads what every live branch into its block hands it."""
+        for use in argument.block.uses:
+            forwarded = successor_operands(use.operation)
+            if forwarded is not None and use.operation in self.ops:
+                self._read(forwarded[use.index][argument.index])
 
 
 def _delete_dead(regions: Sequence[Region], live: _Liveness) -> bool:
@@ -216,14 +231,7 @@ def _delete_dead(regions: Sequence[Region], live: _Liveness) -> bool:
 
 
 def run_region_dce(regions: Sequence[Region]) -> bool:
-    live = _Liveness()
-    while True:
-        live.changed = False
-        for region in regions:
-            live.propagate(region)
-        if not live.changed:
-            break
-    return _delete_dead(regions, live)
+    return _delete_dead(regions, _Liveness(regions))
 
 
 def _signature(op: Operation) -> tuple[object, ...]:

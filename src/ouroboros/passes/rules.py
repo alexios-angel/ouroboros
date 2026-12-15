@@ -16,7 +16,7 @@ a plugin adds its own: import the module that defines them.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, cast
 
 from xdsl.ir import Operation, Region, SSAValue
 from xdsl.pattern_rewriter import PatternRewriter, PatternRewriteWalker, RewritePattern
@@ -134,17 +134,23 @@ class _Apply(RewritePattern):
                 self.table.setdefault(number, []).extend(rules)
 
     def match_and_rewrite(self, op: Operation, rewriter: PatternRewriter) -> None:
-        if not isinstance(op, Compute):
-            return
+        # Only a computation has a number, so this passes over everything else as well.
         number = opcode_of(op)
-        for function in self.table.get(number, ()) if number is not None else ():
-            builder = Builder(size_of(op.result), self.kept)
+        functions = None if number is None else self.table.get(number)
+        if functions is None:
+            return
+        op = cast("Compute", op)
+        # One builder serves every rule that builds nothing, which is nearly all of them.
+        builder = Builder(size_of(op.result), self.kept)
+        for function in functions:
             answer = function(op, builder)
             if answer is None:
-                # What a rule built and then gave up on must let go of the
-                # values it reads, or it stays among their users.
-                for made in reversed(builder.made):
-                    made.erase(safe_erase=False)
+                if builder.made:
+                    # What a rule built and then gave up on must let go of the
+                    # values it reads, or it stays among their users.
+                    for made in reversed(builder.made):
+                        made.erase(safe_erase=False)
+                    builder.made = []
                 continue
             assert answer.type == op.result.type, (_name(function), answer.type, op.result.type)
             rewriter.replace(op, builder.made, [answer])
