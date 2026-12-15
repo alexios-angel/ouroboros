@@ -22,16 +22,17 @@ before `||` and `||` before `&`; that the command of an `if` or a `for` is the
 rest of its line, and so is what follows `else`; that `else` is a word of its own
 only where a command's arguments are over, which a closing parenthesis says, and
 goes with the nearest `if`; how `%name:~start,length%` and `%name:old=new%` cut;
-the options of `for /f` and which variables its `tokens` set; that a loop's
+the options of `for /f` and which variables its `tokens` set; how `set /a`
+reckons, and what `shift` and `%*` make of a batch file's arguments; that a loop's
 variables are put in when its command is run, so a value is never read as part of
 the line; which blanks a command keeps of those written after its name, and the
 one that `echo` drops; and that `call :label` runs the lines after the label with
 arguments of their own.
 
-ponytail: `!name!` (delayed expansion), `set /a` arithmetic and `set /p` are not
-read. What a command prints is known for `echo`, `type` and a bare `cd` only, so
-a pipe passes nothing on and `for /f` over any other command goes round no
-times. A line `cmd` would refuse is passed over and its batch file goes on,
+ponytail: `!name!` (delayed expansion) and `set /p` are not read. What a command
+prints is known for `echo`, `type`, a bare `cd` and `set /a` only, so a pipe passes
+nothing on and `for /f` over any other command goes round no times. A line `cmd`
+would refuse is passed over and its batch file goes on,
 where `cmd` would end the batch file. A loop inside a loop that names its
 variable as the outer one does gets the outer one's value. `for /f` passes over
 a line that begins with `;` unless `eol` says otherwise, as `for /?` says and
@@ -64,6 +65,7 @@ from ouroboros.core.grammar import Grammar, Words
 from ouroboros.emulation.os.windows.kernel32 import STARTED
 from ouroboros.emulation.os.windows.lolbins import Command
 from ouroboros.emulation.os.windows.model import Windows
+from ouroboros.solver.expr import mask, signed
 
 # A token's pieces put together again: a caret is gone and what follows it is kept, except
 # inside quotes. `bared` keeps the quotes, as a command gets its arguments; `unquoted`
@@ -290,7 +292,7 @@ BUDGET, DEPTH, ROUNDS = 2000, 8, 256
 WROTE = "command wrote a file"
 # Commands of `cmd` that do nothing to the made-up machine.
 QUIET = {"rem", "title", "color", "cls", "pause", "setlocal", "endlocal", "chcp", "break",
-         "verify", "prompt", "path", "shift", "popd"}  # fmt: skip
+         "verify", "prompt", "path", "popd"}  # fmt: skip
 BATCH = (".bat", ".cmd")
 # The worded comparisons of `if`, by their tokens.
 ORDERS: dict[str, Callable[[Any, Any], bool]] = {
@@ -328,9 +330,11 @@ class Session:
     level: int = 0
     depth: int = 0
     left: list[int] = field(default_factory=lambda: [BUDGET])
-    # A batch file's arguments and lines, the place of its next line, the label a
-    # `goto` asked for, and whether it is over.
+    # A batch file's arguments by their numbers and all of them as they were written,
+    # its lines, the place of its next line, the label a `goto` asked for, and
+    # whether it is over.
     arguments: list[str] | None = None
+    every: str = ""
     batch: Batch | None = None
     at: int = 0
     jump: str | None = None
@@ -447,8 +451,9 @@ class _Expand(Transformer[Token, str]):
         return _modified(self.session, argument, {one.type for one in letters})
 
     def every(self, meta: Meta) -> str:
-        held = self.session.arguments
-        return "%*" if held is None else " ".join(held[1:])
+        """`%*`: all the batch file was given, as it was written."""
+        session = self.session
+        return "%*" if session.arguments is None else session.every
 
     def DOUBLED(self, token: Token) -> str:
         return "%%" if self.session.arguments is None else "%"
@@ -978,7 +983,7 @@ def _command(session: Session, command: Command) -> str:
     name = command.name
     own = BUILTINS.get(name)
     if command.extension in BATCH:
-        return _batch(session, session.path(command.program), parameters(command.rest))
+        return _batch(session, session.path(command.program), command.rest)
     if own is not None:
         lolbins.report(session.os, command)
         return own(session, command) or ""
@@ -986,7 +991,7 @@ def _command(session: Session, command: Command) -> str:
         return ""
     held = None if name in lolbins.PROGRAMS else _batch_at(session, command.program)
     if held is not None:
-        return _batch(session, held, parameters(command.rest))
+        return _batch(session, held, command.rest)
     return _program(session, command)
 
 
@@ -1066,8 +1071,9 @@ def parameters(rest: str) -> list[str]:
     return [str(one) for one in _PARAMETERS.parse(rest).children]
 
 
-def _batch(session: Session, full: str, arguments: list[str]) -> str:
-    """A batch file of the made-up disk, followed line by line."""
+def _batch(session: Session, full: str, rest: str) -> str:
+    """A batch file of the made-up disk, followed line by line. `rest` is what was
+    written after its name."""
     os = session.os
     if session.depth >= DEPTH or winfs.kind(os, full) != winfs.ARCHIVE:
         os.engine.emit(lolbins.KIND, f"batch file {full}: not on the made-up disk, not read")
@@ -1083,7 +1089,7 @@ def _batch(session: Session, full: str, arguments: list[str]) -> str:
             case Tree("label", [Token() as name]):
                 batch.labels.setdefault(name.lower(), []).append(len(batch.lines))
     inner = session.inner()
-    inner.arguments, inner.batch = [full, *arguments], batch
+    inner.arguments, inner.every, inner.batch = [full, *parameters(rest)], rest, batch
     printed = _lines(inner)
     session.level = inner.level
     return printed
@@ -1132,15 +1138,193 @@ def _asked(grammar: Grammar, text: str) -> Tree[Token]:
         return _UNREAD
 
 
+# A number in 32 bits, which is what `set /a` reckons in.
+def _int(value: int) -> int:
+    return signed(value & mask(32), 32)
+
+
+def _divided(top: int, bottom: int) -> int:
+    """`top / bottom` as C divides whole numbers: towards nothing."""
+    whole = abs(top) // abs(bottom)
+    return whole if (top < 0) == (bottom < 0) else -whole
+
+
+# The amount `set /a` reckons, written as C writes one: numbers, variables by their
+# bare names, C's operators on whole numbers, each `op=`, and commas between amounts,
+# of which the last is the answer. The two characters of a shift and the `=` of an
+# `op=` may stand apart. An `op=` is one terminal, named for what it does before it
+# assigns, so that a name is known for an assignment's by the one token after it.
+_AMOUNT = Grammar(
+    r"""
+    start: amounts
+    ?amounts: amount | amounts "," amount       -> last
+    ?amount: ors
+        | NAME "=" amount                       -> assigned
+        | NAME _into amount                     -> into
+    _into: TIMES | OVER | REST | PLUS | MINUS | LEFT | RIGHT | BOTH | UNLIKE | EITHER
+    ?ors: xors | ors "|" xors                   -> either
+    ?xors: ands | xors "^" ands                 -> unlike
+    ?ands: shifts | ands "&" shifts             -> both
+    ?shifts: sums | shifts _LEFT sums           -> left
+        | shifts _RIGHT sums                    -> right
+    ?sums: products | sums "+" products         -> plus
+        | sums "-" products                     -> minus
+    ?products: unary | products "*" unary       -> times
+        | products "/" unary                    -> over
+        | products "%" unary                    -> rest
+    ?unary: atom | "+" unary
+        | "-" unary                             -> negative
+        | "~" unary                             -> inverted
+        | "!" unary                             -> is_zero
+    ?atom: C_HEX | C_OCTAL | C_DECIMAL
+        | NAME                                  -> variable
+        | "(" amounts ")"
+    TIMES.2: "*" WS_INLINE? "="
+    OVER.2: "/" WS_INLINE? "="
+    REST.2: "%" WS_INLINE? "="
+    PLUS.2: "+" WS_INLINE? "="
+    MINUS.2: "-" WS_INLINE? "="
+    LEFT.2: _LEFT WS_INLINE? "="
+    RIGHT.2: _RIGHT WS_INLINE? "="
+    BOTH.2: "&" WS_INLINE? "="
+    UNLIKE.2: "^" WS_INLINE? "="
+    EITHER.2: "|" WS_INLINE? "="
+    _LEFT: "<" WS_INLINE? "<"
+    _RIGHT: ">" WS_INLINE? ">"
+    // A name is whatever stands between operators and begins with no digit.
+    NAME: /[^ \t()!~\-*\/%+<>&^|=,0-9]/ /[^ \t()!~\-*\/%+<>&^|=,]/*
+    %import common.WS_INLINE
+    %import ouro (C_HEX, C_OCTAL, C_DECIMAL)
+    %ignore WS_INLINE
+    """
+)
+# A variable's value as `set /a` reads it, which is how C's `wcstol` reads a number at
+# the start of a text: blanks, a sign, and the number in the base its beginning says.
+# What follows the number is passed over.
+_HELD = Grammar(
+    r"""
+    start: _WS? signed _REST?
+    ?signed: number | "+" number | "-" number   -> negative
+    ?number: C_HEX | C_OCTAL | C_DECIMAL
+    _REST: /(.|\n)+/
+    %import common.WS -> _WS
+    %import ouro (C_HEX, C_OCTAL, C_DECIMAL)
+    """
+)
+
+
+@v_args(inline=True)
+class _Reckoned(Transformer[Token, int]):
+    """The amount of `set /a`, reckoned as `cmd` does it: in 32 bits that wrap round,
+    with a variable that is not set, or holds no number, counting as nothing. An
+    assignment is made as it is met, so what is reckoned after it finds the new value.
+
+    ponytail: a variable is read when its side of an operator is reckoned, left before
+    right, where `cmd` reads it as the operator is applied. The two differ only when
+    the right side assigns the variable the left side reads (`x + (x = 5)`)."""
+
+    def __init__(self, variables: dict[str, str]) -> None:
+        super().__init__()
+        self.variables = variables
+
+    def start(self, value: int) -> int:
+        return value
+
+    def C_HEX(self, token: Token) -> int:
+        return _int(int(token, 16))
+
+    def C_OCTAL(self, token: Token) -> int:
+        return _int(int(token, 8))
+
+    def C_DECIMAL(self, token: Token) -> int:
+        return _int(int(token))
+
+    def variable(self, name: Token) -> int:
+        try:
+            return self.transform(_HELD.parse(self.variables.get(name.upper(), "")))
+        except LarkError:
+            return 0
+
+    def assigned(self, name: Token, value: int) -> int:
+        self.variables[name.upper()] = str(value)
+        return value
+
+    def into(self, name: Token, does: Token, value: int) -> int:
+        """`name += value` and its kin: what the terminal is named for is done to the
+        variable as it now is, and the answer is assigned."""
+        return self.assigned(name, getattr(self, does.type.lower())(self.variable(name), value))
+
+    def last(self, first: int, second: int) -> int:
+        return second
+
+    def either(self, left: int, right: int) -> int:
+        return left | right
+
+    def unlike(self, left: int, right: int) -> int:
+        return left ^ right
+
+    def both(self, left: int, right: int) -> int:
+        return left & right
+
+    def left(self, value: int, places: int) -> int:
+        """A shift by less than nothing, or by all the bits there are, leaves none."""
+        return _int(value << places) if 0 <= places < 32 else 0
+
+    def right(self, value: int, places: int) -> int:
+        """The processor takes the count from its five lowest bits."""
+        return value >> (places & 31)
+
+    def plus(self, left: int, right: int) -> int:
+        return _int(left + right)
+
+    def minus(self, left: int, right: int) -> int:
+        return _int(left - right)
+
+    def times(self, left: int, right: int) -> int:
+        return _int(left * right)
+
+    def over(self, top: int, bottom: int) -> int:
+        return _int(_divided(top, bottom))
+
+    def rest(self, top: int, bottom: int) -> int:
+        """What a division leaves, which has the sign of what was divided."""
+        return _int(top - bottom * _divided(top, bottom))
+
+    def negative(self, value: int) -> int:
+        return _int(-value)
+
+    def inverted(self, value: int) -> int:
+        return ~value
+
+    def is_zero(self, value: int) -> int:
+        return int(not value)
+
+
+def _reckoned(session: Session, amount: str) -> str:
+    """`set /a`: the amount is reckoned and its assignments are made. Outside a batch
+    file the answer is printed, with no new line after it. An amount `cmd` cannot read,
+    or a division by nothing, sets the error level and ends the reckoning."""
+    try:
+        value = _Reckoned(session.variables).transform(_AMOUNT.parse(amount))
+    except LarkError:
+        session.level = 1
+        return ""
+    return "" if session.batch is not None else str(value)
+
+
 # `set`: `name=value`, where the value is the rest of the line; in quotes, where the
-# value ends at the last quote of the line; `name=` forgets the variable.
+# value ends at the last quote of the line; `name=` forgets the variable. After `/a`
+# comes an amount to reckon, which `cmd` reads with every quote taken out.
 _SET = Grammar(
     r"""
-    ?start: _SWITCH _ANY?                               -> unread
+    ?start: _A [AMOUNT]                                 -> reckoned
+        | _SWITCH _ANY?                                 -> unread
         | _QUOTE NAME _EQUALS [BEFORE] _LAST _ANY?      -> given
         | _QUOTE NAME _EQUALS [VALUE]                   -> given
         | NAME _EQUALS [VALUE]                          -> given
         | (_QUOTE? NAME)?                               -> shown
+    _A.4: "/a"i
+    AMOUNT: /(.|\n)+/
     _SWITCH.3: "/" LETTER
     _QUOTE.2: "\""
     NAME: /[^="]+/
@@ -1150,16 +1334,46 @@ _SET = Grammar(
     VALUE: /(.|\n)+/
     _ANY: /(.|\n)+/
     %import common.LETTER
-    """
+    """,
+    lexer_callbacks={"AMOUNT": lambda token: token.update(value=token.replace('"', ""))},
 )
 
 
-def _set(session: Session, command: Command) -> None:
+def _set(session: Session, command: Command) -> str | None:
     match _asked(_SET, command.rest):
+        case Tree("reckoned", [Token() as amount]):
+            return _reckoned(session, amount)
+        case Tree("reckoned"):
+            return _reckoned(session, "")
         case Tree("given", [Token() as name, None]):
             session.variables.pop(name.upper(), None)
         case Tree("given", [Token() as name, value]):
             session.variables[name.upper()] = str(value)
+    return None
+
+
+# `shift`, and `shift /n` for the arguments from the `n`th on.
+_SHIFT = Grammar(
+    r"""
+    start: _BEFORE? ["/" PLACE _ANY?]
+    PLACE: "0".."8"
+    _BEFORE: /[^\/]+/
+    _ANY: /(.|\n)+/
+    """
+)
+
+
+def _shift(session: Session, command: Command) -> None:
+    """`shift`: each argument of the batch file takes the place before it, from the
+    place asked for on. `%*` stays as it was."""
+    held = session.arguments
+    match _asked(_SHIFT, command.rest):
+        case Tree("unread"):
+            session.level = 1
+        case Tree("start", [Token() as place]) if held is not None:
+            del held[int(place) : int(place) + 1]
+        case Tree("start") if held is not None:
+            del held[:1]
 
 
 # `cd`, `chdir` and `pushd`: the directory is the rest of the line, quoted or not.
@@ -1348,14 +1562,18 @@ def _start(session: Session, command: Command) -> str:
     return printed if asked.background else ""
 
 
-# `call`: a label of this batch file with the arguments for it, or a command.
+# `call`: a label of this batch file with the arguments for it, or a command. The
+# label is the beginning of the first word, as far as `goto` takes one; what is
+# written after that word is all the arguments.
 _CALL = Grammar(
     r"""
-    ?start: _COLON NAME [REST] -> label | LINE -> line
+    ?start: _COLON NAME _JUNK? _GAP? [TAIL] -> label | LINE -> line
     _COLON.2: ":"
-    NAME: /[^ \t:]+/
-    REST: /[ \t](.|\n)*/
+    NAME: /[^ \t,;=:<>|&]+/
+    _JUNK.2: /[:<>|&][^ \t,;=]*/
+    TAIL: /[^ \t](.|\n)*/
     LINE: /[^:](.|\n)*/
+    %import common.WS_INLINE -> _GAP
     """
 )
 
@@ -1364,19 +1582,24 @@ def _call(session: Session, command: Command) -> str:
     """`call`: a command, followed by this same `cmd`; or a label of the batch file, whose
     lines are followed from there as a batch file with arguments of its own, in the same
     directory and with the same variables, until it ends or leaves (`goto :eof`,
-    `exit /b`)."""
+    `exit /b`). What follows `call` has its variables put in a second time before
+    it is read."""
     if session.depth >= DEPTH:
         return ""
-    match _asked(_CALL, command.rest):
-        case Tree("line", [Token() as line]):
-            return _line(session, line)
-        case Tree("label", [Token() as name, rest]) if session.batch is not None:
+    match _asked(_CALL, expand(session, command.rest)):
+        case Tree("line"):
+            # `_line` puts the variables in, which is that second time.
+            return _line(session, command.rest)
+        case Tree("label", [Token() as name, tail]) if session.batch is not None:
             place = session.batch.after(name.lower(), session.at)
             if place is None:
                 session.level = 1
                 return ""
-            arguments = [f":{name}", *parameters(str(rest or ""))]
-            inner = replace(session, depth=session.depth + 1, arguments=arguments, at=place)
+            every = str(tail or "")
+            arguments = [f":{name}", *parameters(every)]
+            inner = replace(
+                session, depth=session.depth + 1, arguments=arguments, every=every, at=place
+            )
             printed = _lines(inner)
             session.folder, session.level = inner.folder, inner.level
             return printed
@@ -1388,7 +1611,7 @@ BUILTINS: dict[str, Builtin] = {
     "del": _del, "erase": _del, "copy": _copy, "xcopy": _copy, "move": partial(_copy, move=True),
     "ren": _rename, "rename": _rename, "md": _mkdir, "mkdir": _mkdir, "rd": _rmdir,
     "rmdir": _rmdir, "type": _type, "goto": _goto, "exit": _exit, "start": _start,
-    "call": _call,
+    "call": _call, "shift": _shift,
 }  # fmt: skip
 
 STARTED.append(run)

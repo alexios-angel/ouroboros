@@ -1845,6 +1845,218 @@ def test_a_label_is_found_and_called_as_cmd_does_it(land: Process) -> None:
     ]  # fmt: skip
 
 
+# What `set /a` makes of an amount: the lines, and then WINE_foo, WINE_bar and WINE_baz
+# as they are left. In a batch file a percent sign is written twice, and a caret keeps
+# the character after it out of the line's own reading.
+AMOUNTS = [
+    # One operator.
+    ("set /a WINE_foo=1 +2", "3//"),
+    ("set /a WINE_foo=1 +-2", "-1//"),
+    ("set /a WINE_foo=1 --2", "3//"),
+    ("set /a WINE_foo=2* 3", "6//"),
+    ("set /a WINE_foo=-2* -5", "10//"),
+    ("set /a WINE_foo=12/3", "4//"),
+    ("set /a WINE_foo=13/3", "4//"),
+    ("set /a WINE_foo=-13/3", "-4//"),
+    ("set /a WINE_foo=5 %% 5", "0//"),
+    ("set /a WINE_foo=5 %% 3", "2//"),
+    ("set /a WINE_foo=5 %% -3", "2//"),
+    ("set /a WINE_foo=-5 %% -3", "-2//"),
+    ("set /a WINE_foo=1 ^<^< 0", "1//"),
+    ("set /a WINE_foo=1 ^<^< 2", "4//"),
+    ("set /a WINE_foo=1 ^<^< -2", "0//"),
+    ("set /a WINE_foo=-1 ^<^< -2", "0//"),
+    ("set /a WINE_foo=-1 ^<^< 2", "-4//"),
+    ("set /a WINE_foo=9 ^>^> 0", "9//"),
+    ("set /a WINE_foo=9 ^>^> 2", "2//"),
+    ("set /a WINE_foo=9 ^>^> -2", "0//"),
+    ("set /a WINE_foo=-9 ^>^> -2", "-1//"),
+    ("set /a WINE_foo=-9 ^>^> 2", "-3//"),
+    ("set /a WINE_foo=5 ^& 0", "0//"),
+    ("set /a WINE_foo=5 ^& 1", "1//"),
+    ("set /a WINE_foo=5 ^& 3", "1//"),
+    ("set /a WINE_foo=5 ^& 4", "4//"),
+    ("set /a WINE_foo=5 ^| 0", "5//"),
+    ("set /a WINE_foo=5 ^| 1", "5//"),
+    ("set /a WINE_foo=5 ^| 3", "7//"),
+    ("set /a WINE_foo=5 ^| 4", "5//"),
+    ("set /a WINE_foo=5 ^^ 0", "5//"),
+    ("set /a WINE_foo=5 ^^ 1", "4//"),
+    ("set /a WINE_foo=5 ^^ 3", "6//"),
+    ("set /a WINE_foo=5 ^^ 4", "1//"),
+    # Which operator goes first, and groups.
+    ("set /a WINE_foo=4 + 2*3", "10//"),
+    ("set /a WINE_foo=(4+2)*3", "18//"),
+    ("set /a WINE_foo=4 * 3/5", "2//"),
+    ("set /a WINE_foo=(4 * 3)/5", "2//"),
+    ("set /a WINE_foo=4 * 5 %% 4", "0//"),
+    ("set /a WINE_foo=4 * (5 %% 4)", "4//"),
+    ("set /a WINE_foo=3 %% (5 + 8 %% 3 ^^ 2)", "3//"),
+    ("set /a WINE_foo=3 %% (5 + 8 %% 3 ^^ -2)", "3//"),
+    ("set /a WINE_foo=10*5/2", "25//"),
+    ("set /a WINE_foo=5/2*10", "20//"),
+    ("set /a WINE_foo=10/5/2", "1//"),
+    ("set /a WINE_foo=5%%2*4", "4//"),
+    ("set /a WINE_foo=10-5+2", "7//"),
+    ("set /a WINE_foo=1^<^<4^>^>1", "8//"),
+    # Numbers in other bases, and amounts in a row.
+    ("set /a WINE_foo=0xf + 3", "18//"),
+    ("set /a WINE_foo=0xF + 3", "18//"),
+    ("set /a WINE_foo=015 + 2", "15//"),
+    ("set /a WINE_foo=3, 8+3,0", "3//"),
+    # Variables, and each `op=`.
+    ("set /a WINE_foo=WINE_bar=3, WINE_bar+1", "3/3/"),
+    ("set /a WINE_foo=WINE_bar=3, WINE_bar+=1", "3/4/"),
+    ("set /a WINE_foo=WINE_bar=3, WINE_baz=1, WINE_baz+=WINE_bar, WINE_baz", "3/3/4"),
+    ("set WINE_bar=3\nset /a WINE_foo=WINE_bar*= WINE_bar", "9/9/"),
+    ("set /a WINE_foo=WINE_whateverNonExistingVar", "0//"),
+    ("set WINE_bar=4\nset /a WINE_foo=WINE_whateverNonExistingVar + WINE_bar", "4/4/"),
+    ("set WINE_bar=4\nset /a WINE_foo=WINE_bar -= WINE_bar + 7", "-7/-7/"),
+    ("set WINE_bar=-7\nset /a WINE_foo=WINE_bar /= 3 + 2", "-1/-1/"),
+    ("set /a WINE_foo=WINE_bar=5, WINE_bar %%=2", "5/1/"),
+    ("set WINE_bar=1\nset /a WINE_foo=WINE_bar ^<^<= 2", "4/4/"),
+    ("set WINE_bar=4\nset /a WINE_foo=WINE_bar ^>^>= 2", "1/1/"),
+    ("set WINE_bar=1\nset /a WINE_foo=WINE_bar ^&= 2", "0/0/"),
+    ("set /a WINE_foo=WINE_bar=5, WINE_bar ^|= 2", "5/7/"),
+    ("set /a WINE_foo=WINE_bar=5, WINE_bar ^^= 2", "5/7/"),
+    ("set WINE_baz=4\nset /a WINE_foo=WINE_bar=19, WINE_bar %%= 4 + (WINE_baz %%= 7)", "19/3/4"),
+    ("set WINE_foo=5\nset /a WINE_bar=WINE_foo=6", "6/6/"),
+    # An assignment inside what is assigned.
+    ("set WINE_foo=3\nset /a WINE_foo+=3+(WINE_foo=4)", "11//"),
+    ("set WINE_foo=2\nset /a WINE_bar=3+(WINE_foo=6)", "6/9/"),
+    ("set WINE_foo=2\nset /a WINE_bar=3+(WINE_foo=6,WINE_baz=7)", "6/10/7"),
+    ("set WINE_foo=2\nset /a WINE_bar=WINE_foo=7", "7/7/"),
+    # Quotes are taken out before anything is read.
+    ('set /a "WINE_foo=1"', "1//"),
+    ('set /a "WINE_foo=1","WINE_bar=2"', "1/2/"),
+    ('set /a ""WINE_foo=1","WINE_bar=2""', "1/2/"),
+    ('set /a ""WINE_foo=1","WINE_bar=2"","WINE_baz=3"', "1/2/3"),
+    ('set /a """"""WINE_foo=1","WINE_bar=5""","WINE_baz=2""', "1/5/2"),
+    ('set /a WINE_foo="3"+"4"+"5+6"', "18//"),
+    ('set WINE_foo=3\nset /a WINE_bar="WINE_""foo"+4', "3/7/"),
+    # The two characters of an operator may stand apart.
+    (
+        "set WINE_foo=4\nset WINE_bar=5\n"
+        "set /a     WINE_foo   +    = 6\nset /a     WINE_bar     *    = WINE_foo",
+        "10/50/",
+    ),
+    (
+        "set WINE_foo=4\nset WINE_bar=5\n"
+        'set /a     WINE_foo   +    = "6  < < 7"\n'
+        "set /a     WINE_bar     *    = WINE_foo  +  WINE_foo",
+        "772/7720/",
+    ),
+    # What `cmd` cannot read changes nothing.
+    ("set /a     WINE_foo=6 7", "//"),
+    ("set /a     WINE_ var1=8", "//"),
+    ("set WINE_foo=4\nset /a =4", "4//"),
+    ("set WINE_foo=4\nset /a *=4", "4//"),
+    ('set WINE_foo=4\nset /a ^>=4"', "4//"),
+    ('set WINE_foo=4\nset /a ^<=4"', "4//"),
+    ("set WINE_foo=4\nset /a WINE_foo^>^<=4", "4//"),
+    ("set WINE_foo=4\nset /a WINE_foo^>^>^>=4", "4//"),
+    # Signs and their kin before a number, as many as there are.
+    ("set /a WINE_foo=-1", "-1//"),
+    ("set /a WINE_foo=--1", "1//"),
+    ("set /a WINE_foo=3--3", "6//"),
+    ("set /a WINE_foo=3---3", "0//"),
+    ("set /a WINE_foo=3----3", "6//"),
+    ("set /a WINE_foo=-~1", "2//"),
+    ("set /a WINE_foo=~-1", "0//"),
+    ("set /a WINE_foo=3+-~1", "5//"),
+    ("set /a WINE_foo=3+~-1", "3//"),
+    ("set /a WINE_foo=!!1", "1//"),
+    ("set /a WINE_foo=!!0", "0//"),
+    ("set /a WINE_foo=~~1", "1//"),
+    ("set /a WINE_foo=~~0", "0//"),
+    ("set /a WINE_foo=+-1", "-1//"),
+    ("set /a WINE_foo=-+1", "-1//"),
+    ("set /a WINE_foo=++1", "1//"),
+    ("set /a WINE_foo=!~1", "0//"),
+    ("set /a WINE_foo=~!1", "-1//"),
+    ("set /a WINE_foo=!-1", "0//"),
+    ("set /a WINE_foo=-!1", "0//"),
+    ("set /a WINE_foo=!-0", "1//"),
+    ("set /a WINE_foo=-!0", "-1//"),
+]
+
+
+def test_set_a_reckons_as_cmd_does(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "set /a". In a batch file nothing is
+    printed; on a command line the answer is, with no new line after it."""
+    clear = "set WINE_foo=\nset WINE_bar=\nset WINE_baz=\n"
+    show = "echo %WINE_foo%/%WINE_bar%/%WINE_baz%\n"
+    lines = "".join(f"{clear}{row}\n{show}" for row, _ in AMOUNTS)
+    assert batch(land, "amounts.bat", lines) == [wanted for _, wanted in AMOUNTS]
+    from ouroboros.emulation.os.windows import cmdshell, lolbins
+
+    def said(line: str) -> str:
+        session = cmdshell.Session(land, {"X": " -0x10zz"})  # ty: ignore[invalid-argument-type]
+        return cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}"))
+
+    assert said("set /a 1+2") == "3"
+    assert said("set /a y=0x10+010, z=y*2") == "48"
+    # A group is a number like any other, though Wine's own reader loses its place there.
+    assert said("set /a (4+2)-3") == "3"
+    # 32 bits wrap round, and a variable is read as far as it is a number.
+    assert said("set /a 2147483647+1") == "-2147483648"
+    assert said("set /a x+1") == "-15"
+    # A division by nothing, a number that is none and no amount at all are refused.
+    for refused in ("set /a 7/0", "set /a 08", "set /a 12abc", "set /a"):
+        assert batch(land, "refused.bat", f"{refused}\necho %errorlevel%") == ["1"]
+
+
+SHIFTS = """\
+call :shiftFun "p1" "p2" p3 /p4a/p4b p5
+goto :eof
+:shiftFun
+echo '%0'/'%~0' '%1'/'%~1' '%2' '%3' '%4' '%5' '%*'
+shift
+echo '%0'/'%~0' '%1'/'%~1' '%2' '%3' '%4' '%5' '%*'
+shift@tab@ /1
+echo '%0'/'%~0' '%1'/'%~1' '%2' '%3' '%4' '%5' '%*'
+shift /2
+echo '%0'/'%~0' '%1'/'%~1' '%2' '%3' '%4' '%5' '%*'
+shift /-1
+echo '%0'/'%~0' '%1'/'%~1' '%2' '%3' '%4' '%5' '%*'
+shift /0
+echo '%0'/'%~0' '%1'/'%~1' '%2' '%3' '%4' '%5' '%*'
+"""
+
+AGAIN = """\
+set WINE_X=first
+call :show %%WINE_X%% %%%%WINE_X%%%%
+call :run set WINE_Y=%%WINE_X%%
+echo %WINE_Y%
+goto :eof
+:show
+echo '%1' '%2'
+goto :eof
+:run
+%*
+"""
+
+
+def test_shift_moves_the_arguments_and_all_of_them_stay_as_written(land: Process) -> None:
+    """Wine: programs/cmd/tests/test_builtins.cmd, "Testing SHIFT": `shift` moves the
+    arguments from a place on, a place that is none changes nothing, and `%*` is what
+    was written whatever was shifted. `call` puts the variables in a second time
+    (Wine's `WCMD_call`), which is how a batch file runs a command it has put together."""
+    every = '\'"p1" "p2" p3 /p4a/p4b p5\''
+    assert batch(land, "shifts.bat", SHIFTS) == [
+        f"':shiftFun'/':shiftFun' '\"p1\"'/'p1' '\"p2\"' 'p3' '/p4a/p4b' 'p5' {every}",
+        f"'\"p1\"'/'p1' '\"p2\"'/'p2' 'p3' '/p4a/p4b' 'p5' '' {every}",
+        f"'\"p1\"'/'p1' 'p3'/'p3' '/p4a/p4b' 'p5' '' '' {every}",
+        f"'\"p1\"'/'p1' 'p3'/'p3' 'p5' '' '' '' {every}",
+        f"'\"p1\"'/'p1' 'p3'/'p3' 'p5' '' '' '' {every}",
+        f"'p3'/'p3' 'p5'/'p5' '' '' '' '' {every}",
+    ]
+    assert batch(land, "again.bat", AGAIN) == ["'first' '%WINE_X%'", "first"]
+    assert shown(land, "echo all of it a  b>all.bat & all.bat") == []
+    assert batch(land, "all.bat", "echo [%*]") == ["[]"]
+    assert shown(land, 'all.bat a  "b c" d,e') == ['[a  "b c" d,e]']
+
+
 def test_commands_change_the_made_up_machine(land: Process) -> None:
     """Wine: programs/sc, programs/net, programs/taskkill, programs/attrib, programs/schtasks
     (what each leaves behind); certutil's `-decode` is base64 between two marker lines."""

@@ -5,7 +5,7 @@
 // A regular expression stands only where lark's syntax has no way to say it: "any
 // character but these".
 
-%import common (LETTER, DIGIT, INT, WS_INLINE, CR, ESCAPED_STRING, C_COMMENT, CPP_COMMENT, SH_COMMENT)
+%import common (LETTER, DIGIT, HEXDIGIT, INT, WS_INLINE, CR, ESCAPED_STRING, C_COMMENT, CPP_COMMENT, SH_COMMENT)
 
 // A name as C writes one. DOLLAR_NAME also takes `$`, as JavaScript does.
 NAME: ("_" | LETTER) ("_" | LETTER | DIGIT)*
@@ -16,6 +16,13 @@ C_NUMBER: DIGIT ("_" | "." | LETTER | DIGIT)*
 
 // A whole number that may be negative.
 NUMBER: "-"? INT
+
+// A whole number as C reads one when it is left to find the base (`strtol` with a
+// base of 0): hexadecimal after `0x`, octal after a `0`, decimal otherwise. C_HEX
+// goes first, or C_OCTAL would take its `0`.
+C_HEX.2: "0x"i HEXDIGIT+
+C_OCTAL: "0" ("0".."7")*
+C_DECIMAL: "1".."9" DIGIT*
 
 // Text between quotes on one line, where a backslash keeps the next character.
 SINGLE_QUOTED: "'" (/[^'\\\n]/ | "\\" /./)* "'"
