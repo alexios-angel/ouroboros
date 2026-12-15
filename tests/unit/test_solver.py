@@ -130,6 +130,40 @@ def test_a_question_asked_again_is_not_searched_again(monkeypatch: pytest.Monkey
     assert check(question, 50, "python").status == UNKNOWN and searches == [solve.BUDGET, 50]
 
 
+def test_what_the_search_gives_up_on_is_asked_of_a_second_solver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    x, y = E.var("x", 16), E.var("y", 16)
+    question = [E.eq(E.add(E.mul(x, E.const(5, 16)), y), E.const(1234, 16)), E.ult(y, x)]
+    values = {"x": 246, "y": 4}
+    asked = []
+
+    class Other:
+        name = "other"
+
+        def available(self) -> bool:
+            return True
+
+        def search(self, conditions: list[E.Expr], budget: int) -> Answer:
+            asked.append(budget)
+            return Answer(SAT, dict(values), self.name)
+
+    solve.registry.discover()
+    monkeypatch.setitem(solve.registry._plugins["solvers"], "other", Other())
+    monkeypatch.setattr(solve, "_ANSWERED", {})
+    # With no second solver, what the search gives up on stays unknown.
+    monkeypatch.setattr(solve, "second", lambda: None)
+    assert check(question, 50).status == UNKNOWN and asked == []
+    monkeypatch.setattr(solve, "second", lambda: "other")
+    answer = check(question, 50)
+    assert (answer.status, answer.model, answer.by) == (SAT, values, "other")
+    # Asked again it is not searched again, and a solver that is named is asked alone.
+    assert check(question, 50).by == "other" and asked == [50]
+    assert check(question, 50, "python").status == UNKNOWN
+    # What the search answers itself is never passed on.
+    assert check(question).by == "python" and asked == [50]
+
+
 def test_z3_and_the_python_search_agree() -> None:
     # Runs only where the optional package is installed: `uv run --with z3-solver pytest`.
     pytest.importorskip("z3")

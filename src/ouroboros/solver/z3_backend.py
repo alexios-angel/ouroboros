@@ -1,8 +1,9 @@
-"""Z3 as a solver, used when the `z3-solver` package is installed.
+"""Z3 as a second solver, used when the `z3-solver` package is installed.
 
-This is the one module that imports native code, and only when a question
-is asked of it. Without the package everything works on the search in
-`solve.py`. Z3 is held to a resource limit, not a time limit, and a fixed
+It is asked what the search in `solve.py` gives up on, and asked alone when
+it is named. This is the one module that imports Z3, and only when a
+question is asked of it. Without the package everything works on the search
+in `solve.py`. Z3 is held to a resource limit, not a time limit, and a fixed
 seed, so an answer repeats on any machine.
 """
 

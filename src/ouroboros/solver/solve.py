@@ -105,6 +105,7 @@ def widths(roots: Sequence[Expr]) -> dict[str, int]:
 # its conditions, which are never handed out twice. Asked again, a question would be
 # worked out the same way, so it is given the answer it got. Whether the compiled search
 # is in use is part of the question, so that neither build ever answers for the other.
+# What a second solver answered is kept beside it, under that solver's name.
 _ANSWERED: dict[tuple[object, ...], Answer] = {}
 ANSWERS_KEPT: Final = 4096
 
@@ -112,7 +113,9 @@ ANSWERS_KEPT: Final = 4096
 def check(conditions: Sequence[Expr], budget: int = BUDGET, solver: str | None = None) -> Answer:
     """Whether the one-bit `conditions` can all be true at once.
 
-    `solver` names the plugin to search with when the cheap layers do not answer.
+    `solver` names the one plugin to search with when the cheap layers do not
+    answer. With none named the search written here goes first, and what it
+    gives up on is asked of `second()`.
     """
     assert all(condition.width == 1 for condition in conditions)
     live = [condition for condition in dict.fromkeys(conditions) if condition is not E.TRUE]
@@ -120,17 +123,26 @@ def check(conditions: Sequence[Expr], budget: int = BUDGET, solver: str | None =
         return Answer(UNSAT, by="fold")
     if not live:
         return Answer(SAT, {}, "fold")
-    name = solver or preferred()
-    if name != PythonSolver.name:
-        return _answer(live, budget, name)
-    key = (native.library() is None, budget, *(condition.number for condition in live))
+    if solver not in (None, PythonSolver.name):
+        return _answer(live, budget, solver)
+    numbers = tuple(condition.number for condition in live)
+    here = (native.library() is None, budget, *numbers)
+    kept = _kept(here, live, budget, PythonSolver.name)
+    other = second() if solver is None and kept.status == UNKNOWN else None
+    if other is not None:
+        kept = _kept((other, budget, *numbers), live, budget, other)
+    # Each asker gets values of its own, to change as it likes.
+    return Answer(kept.status, dict(kept.model), kept.by)
+
+
+def _kept(key: tuple[object, ...], live: list[Expr], budget: int, solver: str) -> Answer:
+    """What `solver` answers, worked out the first time the question is asked."""
     kept = _ANSWERED.get(key)
     if kept is None:
         if len(_ANSWERED) >= ANSWERS_KEPT:
             _ANSWERED.clear()
-        kept = _ANSWERED[key] = _answer(live, budget, name)
-    # Each asker gets values of its own, to change as it likes.
-    return Answer(kept.status, dict(kept.model), kept.by)
+        kept = _ANSWERED[key] = _answer(live, budget, solver)
+    return kept
 
 
 def _answer(live: list[Expr], budget: int, solver: str) -> Answer:
@@ -164,9 +176,14 @@ def _answer(live: list[Expr], budget: int, solver: str) -> Answer:
     return answer
 
 
-def preferred() -> str:
-    """Z3 when it is installed, else the search written here."""
-    return "z3" if registry.get("solvers", "z3").available() else "python"
+def second() -> str | None:
+    """The solver asked what the search here gives up on: Z3, when it is installed.
+
+    Asked first, Z3 took many times longer over the questions an analysis asks
+    (`BENCHMARKS.md`); asked second, it answers most of what the search leaves.
+    """
+    z3 = registry.get("solvers", "z3")
+    return z3.name if z3.available() else None
 
 
 @register_solver
