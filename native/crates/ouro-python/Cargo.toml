@@ -1,0 +1,26 @@
+[package]
+name = "ouro-python"
+version = "0.1.0"
+description = "The `_ouro` extension module: ouro's compiled twins, as Python sees them."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# Python finds the module by this name, so it is not the crate's.
+name = "_ouro"
+crate-type = ["cdylib"]
+# The module is tested from Python (`tests/unit/test_decoder_twin.py`): a test
+# program of an extension module does not link without the interpreter.
+test = false
+doctest = false
+
+[dependencies]
+ouro-sleigh.workspace = true
+pyo3.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+
+[lints]
+workspace = true

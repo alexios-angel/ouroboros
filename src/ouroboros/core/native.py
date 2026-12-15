@@ -1,0 +1,85 @@
+"""Compiled twins of this package's modules: found, and used only while true to them.
+
+`native/` holds Rust that repeats some modules of this package step for step.
+`tools/build_native.py` builds it into `build/native/` as the extension module
+`_ouro`, and writes beside it the digests of the Rust it was built from and of
+the Python it repeats. `twin` hands the module out only while those digests
+still hold, so a stale build never answers in place of edited code.
+
+Nothing needs a twin. With nothing built, with `OURO_PURE` set, under another
+Python than the one the module was built for, and in the zipapp, `twin` gives
+None and the Python answers.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from functools import cache
+from pathlib import Path
+from types import ModuleType
+from typing import Final
+
+_HERE: Final = Path(__file__).resolve()
+PACKAGE: Final = _HERE.parents[1]
+# The checkout this package runs from. An installed package and the zipapp have none.
+ROOT: Final = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
+BUILT: Final = ROOT / "build" / "native"
+MANIFEST: Final = BUILT / "ouro.json"
+# The Python each twin repeats, as paths under this package.
+TWINS: Final = {
+    "decoder": ("sleigh/decoder.py", "sleigh/language.py", "sleigh/types.py", "sleigh/image.py"),
+}
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@cache
+def _module() -> tuple[ModuleType, dict[str, str]] | None:
+    """The extension module, with the digests of the Python it was built to repeat."""
+    if os.environ.get("OURO_PURE"):
+        return None
+    try:
+        manifest = json.loads(MANIFEST.read_text())
+        name: str = manifest["module"]
+        # A module built for another Python is not this one's to load.
+        if not name.endswith(importlib.machinery.EXTENSION_SUFFIXES[0]):
+            return None
+        # One edited Rust file makes the whole build stale: a rebuild is one command.
+        if any(digest(ROOT / "native" / part) != was for part, was in manifest["rust"].items()):
+            return None
+        loader = importlib.machinery.ExtensionFileLoader("_ouro", str(BUILT / name))
+        spec = importlib.util.spec_from_loader("_ouro", loader)
+        if spec is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        return module, dict(manifest["python"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError):
+        return None
+
+
+@cache
+def twin(name: str) -> ModuleType | None:
+    """The extension module, while it is built and the Python twin `name` repeats is unchanged."""
+    found = _module()
+    if found is None:
+        return None
+    module, digests = found
+    try:
+        if all(digest(PACKAGE / part) == digests[part] for part in TWINS[name]):
+            return module
+    except (OSError, KeyError):
+        pass
+    return None
+
+
+def forget() -> None:
+    """Look again at what is built, the next time a twin is asked for."""
+    _module.cache_clear()
+    twin.cache_clear()

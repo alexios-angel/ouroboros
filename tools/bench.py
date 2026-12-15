@@ -250,8 +250,11 @@ def run(name: str, repeats: int) -> dict[str, Measured]:
 
 
 def about() -> dict[str, str]:
-    from ouroboros.solver import native
+    from ouroboros.core import native
+    from ouroboros.solver import native as solver
 
+    compiled = ["solver"] if solver.library() is not None else []
+    compiled += [name for name in native.TWINS if native.twin(name) is not None]
     commit = subprocess.run(
         ["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=ROOT
     ).stdout.strip()
@@ -261,7 +264,7 @@ def about() -> dict[str, str]:
         "python": platform.python_version(),
         "machine": f"{platform.machine()}, {os.cpu_count()} cores",
         # What ran as compiled code. OURO_PURE in the environment leaves it at none.
-        "compiled": "solver" if native.library() is not None else "none",
+        "compiled": ", ".join(compiled) or "none",
     }
 
 

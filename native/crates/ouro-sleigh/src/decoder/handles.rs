@@ -1,0 +1,233 @@
+//! Step two: work out what every node stands for in p-code.
+
+use super::eval::Point;
+use super::node::{Handle, NodeId, Pointer};
+use super::resolve::Resolver;
+use super::{Stop, View};
+use crate::Number;
+use crate::image::{
+    Constant, ConstantKind, HandleField, HandleTemplate, Operand, Symbol, SymbolKind, Template,
+};
+use crate::pcode::CONST_SPACE;
+
+impl Resolver<'_> {
+    /// Fill in the handle of `node` and of every node below it.
+    ///
+    /// Repeats `Decoder._handles`: operands first, in order, then the handle
+    /// the constructor itself exports, which is made from theirs.
+    pub fn fill_handles(&mut self, node: NodeId) -> Result<(), Stop> {
+        let constructor = self.constructor(node);
+        for (index, operand) in constructor.operands().enumerate() {
+            let child = self.view().child(node, index)?;
+            if operand.subtable().is_some() {
+                self.fill_handles(child)?;
+            } else {
+                self.tree[child].handle = self.view().operand_handle(operand, child)?;
+            }
+        }
+        if let Some(result) = constructor.template().and_then(Template::result) {
+            self.tree[node].handle = self.view().exported_handle(result, node)?;
+        }
+        Ok(())
+    }
+}
+
+impl View<'_> {
+    /// The handle of an operand that is a symbol or an expression.
+    fn operand_handle(&self, operand: Operand<'_>, child: NodeId) -> Result<Handle, Stop> {
+        let point = Point::Node(child);
+        if let Some(symbol) = operand.symbol() {
+            return self.symbol_handle(symbol, point);
+        }
+        let expression = operand
+            .expression()
+            .ok_or(Stop::Unsupported("an operand that is defined by nothing"))?;
+        Ok(Handle::constant(self.eval(expression, point)?))
+    }
+
+    /// The handle a symbol stands for at `point`. Repeats `_symbol_handle`.
+    fn symbol_handle(&self, symbol: Symbol<'_>, point: Point) -> Result<Handle, Stop> {
+        let value = || match symbol.expression() {
+            Some(expression) => self.eval(expression, point),
+            None => Err(Stop::Unsupported("a symbol with no expression")),
+        };
+        Ok(match symbol.kind() {
+            SymbolKind::Varnode => fixed_varnode(symbol),
+            SymbolKind::VarnodeList => {
+                let member = symbol
+                    .varnode_at(table_index(symbol, value()?)?)
+                    .ok_or(Stop::Unsupported("a list entry that is left out"))?;
+                fixed_varnode(member)
+            }
+            SymbolKind::ValueMap => Handle::constant(Number::from(
+                symbol.value_at(table_index(symbol, value()?)?),
+            )),
+            SymbolKind::Start | SymbolKind::End | SymbolKind::Next2 => {
+                let space = self.image.default_space();
+                Handle::varnode(space.index as u32, value()?, Number::from(space.size))
+            }
+            SymbolKind::Epsilon => Handle::constant(0),
+            SymbolKind::Plain | SymbolKind::NameList => Handle::constant(value()?),
+        })
+    }
+
+    /// The handle a constructor exports. Repeats `_fix_handle`.
+    fn exported_handle(&self, template: &HandleTemplate, node: NodeId) -> Result<Handle, Stop> {
+        if template.pointer_space.kind() == ConstantKind::Real {
+            // A varnode or a constant, possibly one operand passed on as it is.
+            let space =
+                if template.space.is_handle() && template.space.field() == HandleField::Space {
+                    self.child_handle(node, &template.space)?.space
+                } else {
+                    self.fix_space(&template.space, node)?
+                };
+            let size = self.fix(&template.size, node)?;
+            if template.pointer_offset.is_handle() {
+                let passed_on = self.child_handle(node, &template.pointer_offset)?;
+                return Ok(Handle {
+                    space,
+                    size,
+                    value: passed_on.value,
+                    pointer: passed_on.pointer,
+                });
+            }
+            let value =
+                self.fix(&template.pointer_offset, node)? & Number::from(self.space_mask(space)?);
+            return Ok(Handle {
+                space,
+                size,
+                value,
+                pointer: None,
+            });
+        }
+
+        let space = self.fix_space(&template.space, node)?;
+        let size = self.fix(&template.size, node)?;
+        let value = self.fix(&template.pointer_offset, node)?;
+        let pointer_space = self.fix_space(&template.pointer_space, node)?;
+        if pointer_space == CONST_SPACE {
+            // The address is a constant, so the handle is a varnode after all.
+            let value = value & Number::from(self.space_mask(space)?);
+            return Ok(Handle {
+                space,
+                size,
+                value,
+                pointer: None,
+            });
+        }
+        let pointer = Pointer {
+            space: pointer_space,
+            size: self.fix(&template.pointer_size, node)?,
+            temp_space: self.fix_space(&template.temp_space, node)?,
+            temp_offset: self.fix(&template.temp_offset, node)?,
+        };
+        Ok(Handle {
+            space,
+            size,
+            value,
+            pointer: Some(pointer),
+        })
+    }
+
+    /// The number a template constant stands for at `node`. Repeats `_fix`.
+    pub(super) fn fix(&self, constant: &Constant, node: NodeId) -> Result<Number, Stop> {
+        Ok(match constant.kind() {
+            ConstantKind::Real | ConstantKind::Relative => Number::from(constant.real()),
+            ConstantKind::SpaceId => Number::from(constant.value()),
+            ConstantKind::Handle => {
+                let handle = self.child_handle(node, constant)?;
+                // What p-code sees of an operand: the varnode itself, or the
+                // temporary that its memory was loaded into.
+                let (space, offset) = match handle.pointer {
+                    None => (handle.space, handle.value),
+                    Some(pointer) => (pointer.temp_space, pointer.temp_offset),
+                };
+                match constant.field() {
+                    HandleField::Space => Number::from(space),
+                    HandleField::Offset => offset,
+                    HandleField::Size => handle.size,
+                    HandleField::OffsetPlus => offset_plus(handle, offset, constant.value())?,
+                }
+            }
+            ConstantKind::Start => Number::from(self.address),
+            ConstantKind::Next => self.next_address,
+            ConstantKind::Next2 => return Err(Stop::next2_is_not_available()),
+            ConstantKind::CurrentSpace => Number::from(self.image.default_space().index),
+            ConstantKind::CurrentSpaceSize => Number::from(self.image.default_space().size),
+            ConstantKind::FlowOverride(kind) => {
+                return Err(Stop::Invalid(format!(
+                    "template constant {kind} needs a flow override"
+                )));
+            }
+        })
+    }
+
+    /// The address space a template constant stands for at `node`. Repeats `_fix_space`.
+    pub(super) fn fix_space(&self, constant: &Constant, node: NodeId) -> Result<u32, Stop> {
+        match constant.kind() {
+            ConstantKind::SpaceId => Ok(constant.value() as u32),
+            ConstantKind::CurrentSpace => Ok(self.image.default_space().index as u32),
+            ConstantKind::Handle if constant.field() == HandleField::Space => {
+                let handle = self.child_handle(node, constant)?;
+                Ok(handle
+                    .pointer
+                    .map_or(handle.space, |pointer| pointer.temp_space))
+            }
+            _ => Err(Stop::invalid("a template constant is not an address space")),
+        }
+    }
+
+    /// The handle of the operand that a handle constant names.
+    pub(super) fn child_handle(&self, node: NodeId, constant: &Constant) -> Result<&Handle, Stop> {
+        Ok(&self.tree[self.child(node, constant.operand())?].handle)
+    }
+}
+
+/// The handle of a varnode symbol.
+fn fixed_varnode(symbol: Symbol<'_>) -> Handle {
+    let (space, offset, size) = symbol.varnode();
+    Handle::varnode(space as u32, Number::from(offset), Number::from(size))
+}
+
+/// The place in a symbol's table that an expression's value picks.
+///
+/// Python would count a negative index from the table's end, and fail in its
+/// own way past the end; both are left to it.
+pub(super) fn table_index(symbol: Symbol<'_>, value: Number) -> Result<usize, Stop> {
+    usize::try_from(value)
+        .ok()
+        .filter(|&index| index < symbol.table_len())
+        .ok_or(Stop::Unsupported("a table index outside its table"))
+}
+
+/// A handle's offset moved by a template's "plus": the low 16 bits are bytes
+/// to add to an address, the bits above them are bytes to drop from a constant.
+fn offset_plus(handle: &Handle, offset: Number, plus: i64) -> Result<Number, Stop> {
+    if handle.space != CONST_SPACE {
+        return Ok(offset + Number::from(plus & 0xFFFF));
+    }
+    let dropped_bits = 8 * (plus >> 16);
+    if !(0..i64::from(Number::BITS)).contains(&dropped_bits) {
+        return Err(Stop::Unsupported(
+            "a constant shifted further than a number is wide",
+        ));
+    }
+    Ok(offset >> dropped_bits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plus_adds_to_an_address_and_drops_bytes_of_a_constant() {
+        let register = Handle::varnode(4, 0x10, 8);
+        assert_eq!(offset_plus(&register, 0x10, 3), Ok(0x13));
+        // Only the low 16 bits are added to an address.
+        assert_eq!(offset_plus(&register, 0x10, 0x2_0003), Ok(0x13));
+        let constant = Handle::constant(0x1234_5678);
+        assert_eq!(offset_plus(&constant, 0x1234_5678, 0x2_0000), Ok(0x1234));
+        assert_eq!(offset_plus(&constant, -1, 0x1_0000), Ok(-1));
+        assert!(offset_plus(&constant, 1, 0x40_0000).is_err());
+    }
+}

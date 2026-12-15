@@ -1,0 +1,40 @@
+# The compiled twins of ouro's hot Python. See README.md in this folder.
+[workspace]
+resolver = "3"
+members = ["crates/ouro-python", "crates/ouro-sleigh"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0 WITH LLVM-exception"
+publish = false
+
+[workspace.dependencies]
+ouro-sleigh = { path = "crates/ouro-sleigh" }
+bytemuck = { version = "1.25", features = ["derive"] }
+pyo3 = "0.30"
+rustc-hash = "2.1"
+smallvec = { version = "1.15", features = ["union"] }
+thiserror = "2.0"
+
+[workspace.lints.rust]
+# A crate that must talk to C says so itself, in the one module that does.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Numbers pass between Python's unbounded integers, 64-bit words and indexes
+# all through this code; each such cast is deliberate.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+module_name_repetitions = "allow"
+similar_names = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"

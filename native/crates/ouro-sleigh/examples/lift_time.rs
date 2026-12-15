@@ -1,0 +1,95 @@
+//! Times the decoder alone, with no Python in the way.
+//!
+//! ```text
+//! cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
+//! ```
+//!
+//! `<image>` is a language image as `ouroboros.sleigh.image.flat` keeps it
+//! (the last four bytes, a checksum, are dropped). `<rows>` is a file of
+//! instructions: the context as eight bytes, then for each instruction its
+//! address as eight bytes, a length byte and that many bytes. All numbers are
+//! little-endian. `tools/bench.py` measures the same work through Python;
+//! this says how much of that time is the decoder's own.
+
+use std::time::Instant;
+
+use ouro_sleigh::decoder::decode;
+use ouro_sleigh::image::Image;
+
+/// One instruction to decode: where it sits, and its bytes with room to read past them.
+struct Row {
+    address: u64,
+    data: Vec<u8>,
+}
+
+fn rows_of(file: &[u8]) -> (u64, Vec<Row>) {
+    let number = |at: usize| u64::from_le_bytes(file[at..at + 8].try_into().expect("eight bytes"));
+    let (context, mut at, mut rows) = (number(0), 8, Vec::new());
+    while at < file.len() {
+        let length = usize::from(file[at + 8]);
+        let mut data = file[at + 9..at + 9 + length].to_vec();
+        data.extend([0; 16]);
+        rows.push(Row {
+            address: number(at),
+            data,
+        });
+        at += 9 + length;
+    }
+    (context, rows)
+}
+
+fn main() {
+    let mut arguments = std::env::args().skip(1);
+    let (Some(image), Some(rows)) = (arguments.next(), arguments.next()) else {
+        eprintln!("usage: lift_time <image> <rows>");
+        std::process::exit(2);
+    };
+    let image = std::fs::read(image).expect("the image can be read");
+    let image = Image::parse(&image[..image.len() - 4]).expect("the image is whole");
+    let (context, rows) = rows_of(&std::fs::read(rows).expect("the rows can be read"));
+
+    let mut best = [f64::INFINITY; 2];
+    let mut ops = Vec::new();
+    let (mut refused, mut emitted) = (0_usize, 0_usize);
+    for _ in 0..7 {
+        let began = Instant::now();
+        let decoded: Vec<_> = rows
+            .iter()
+            .map(|row| decode(&image, &row.data, row.address, context))
+            .collect();
+        best[0] = best[0].min(began.elapsed().as_secs_f64());
+
+        let began = Instant::now();
+        (refused, emitted) = (0, 0);
+        for (row, instruction) in rows.iter().zip(&decoded) {
+            match instruction {
+                Ok(instruction) => {
+                    if instruction
+                        .pcode(&image, &row.data, row.address, &mut ops)
+                        .is_ok()
+                    {
+                        emitted += ops.len();
+                    }
+                }
+                Err(_) => refused += 1,
+            }
+        }
+        best[1] = best[1].min(began.elapsed().as_secs_f64());
+    }
+    #[expect(clippy::cast_precision_loss, reason = "a count far below 2^52")]
+    let each = |seconds: f64| seconds / rows.len() as f64 * 1e9;
+    println!(
+        "{} instructions, {refused} refused, {emitted} operations",
+        rows.len()
+    );
+    println!(
+        "decode  {:8.2} ms  {:6.0} ns each",
+        best[0] * 1e3,
+        each(best[0])
+    );
+    println!(
+        "p-code  {:8.2} ms  {:6.0} ns each",
+        best[1] * 1e3,
+        each(best[1])
+    );
+}

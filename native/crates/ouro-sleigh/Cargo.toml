@@ -1,0 +1,16 @@
+[package]
+name = "ouro-sleigh"
+version = "0.1.0"
+description = "The instruction decoder of ouroboros.sleigh, as a compiled twin of the Python."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

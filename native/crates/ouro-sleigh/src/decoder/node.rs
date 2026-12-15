@@ -1,0 +1,166 @@
+//! The tree of constructors that one instruction resolves to.
+
+use std::ops::{Index, IndexMut};
+
+use crate::Number;
+use crate::image::ConstructorId;
+use crate::pcode::CONST_SPACE;
+
+/// The place of a node in its [`Tree`].
+pub(super) type NodeId = u32;
+
+/// The varnode that holds the address of a memory operand, and where its value is loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Pointer {
+    /// The space of the varnode that holds the address.
+    pub space: u32,
+    /// The size of that varnode.
+    pub size: Number,
+    /// The temporary that the p-code loads the memory into.
+    pub temp_space: u32,
+    pub temp_offset: Number,
+}
+
+/// What a node stands for in p-code.
+///
+/// With no `pointer` it is a varnode: `space`, `value` and `size`. With one it
+/// is memory in `space`, at the address the pointer's varnode holds, and
+/// `value` is that varnode's offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Handle {
+    pub space: u32,
+    pub size: Number,
+    pub value: Number,
+    pub pointer: Option<Pointer>,
+}
+
+impl Handle {
+    /// The constant `value`, of no size yet.
+    pub fn constant(value: Number) -> Self {
+        Self {
+            space: CONST_SPACE,
+            size: 0,
+            value,
+            pointer: None,
+        }
+    }
+
+    /// The varnode at `value` in `space`.
+    pub fn varnode(space: u32, value: Number, size: Number) -> Self {
+        Self {
+            space,
+            size,
+            value,
+            pointer: None,
+        }
+    }
+}
+
+/// One constructor of the tree, or one operand that is not a constructor.
+#[derive(Clone, Debug)]
+pub(super) struct Node {
+    /// The constructor picked here. `None` for an operand defined by a symbol or an expression.
+    pub constructor: Option<ConstructorId>,
+    pub parent: Option<NodeId>,
+    /// Where the node's bytes start, counted from the instruction's first byte.
+    pub offset: u32,
+    pub length: u32,
+    /// The node's children lie side by side in the tree, from here on.
+    first_child: NodeId,
+    /// How many of them are made. Resolution makes them one at a time, and an
+    /// expression may only look at those already there.
+    children: u32,
+    pub handle: Handle,
+}
+
+/// The nodes of one instruction. The root is the instruction's own constructor.
+#[derive(Clone, Debug)]
+pub(super) struct Tree {
+    nodes: Vec<Node>,
+}
+
+impl Tree {
+    pub const ROOT: NodeId = 0;
+
+    /// A tree with a root at offset zero and nothing below it.
+    pub fn new() -> Self {
+        let mut tree = Self {
+            nodes: Vec::with_capacity(12),
+        };
+        tree.nodes.push(Node::blank(None, 0));
+        tree
+    }
+
+    /// Set aside room for the `count` children of `parent`. None of them is made yet.
+    pub fn reserve_children(&mut self, parent: NodeId, count: usize) {
+        self[parent].first_child = self.nodes.len() as NodeId;
+        self.nodes
+            .extend((0..count).map(|_| Node::blank(Some(parent), 0)));
+    }
+
+    /// Make the next child of `parent`, starting at `offset`.
+    pub fn make_child(&mut self, parent: NodeId, offset: u32) -> NodeId {
+        let child = self[parent].first_child + self[parent].children;
+        self[parent].children += 1;
+        self[child].offset = offset;
+        child
+    }
+
+    /// Child `index` of `parent`, or `None` when it is not made.
+    pub fn child(&self, parent: NodeId, index: usize) -> Option<NodeId> {
+        let parent = &self[parent];
+        (index < parent.children as usize).then(|| parent.first_child + index as NodeId)
+    }
+}
+
+impl Node {
+    fn blank(parent: Option<NodeId>, offset: u32) -> Self {
+        Self {
+            constructor: None,
+            parent,
+            offset,
+            length: 0,
+            first_child: 0,
+            children: 0,
+            handle: Handle::constant(0),
+        }
+    }
+}
+
+impl Index<NodeId> for Tree {
+    type Output = Node;
+
+    fn index(&self, id: NodeId) -> &Node {
+        &self.nodes[id as usize]
+    }
+}
+
+impl IndexMut<NodeId> for Tree {
+    fn index_mut(&mut self, id: NodeId) -> &mut Node {
+        &mut self.nodes[id as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn children_are_seen_only_once_made() {
+        let mut tree = Tree::new();
+        tree.reserve_children(Tree::ROOT, 2);
+        assert_eq!(tree.child(Tree::ROOT, 0), None);
+        let first = tree.make_child(Tree::ROOT, 3);
+        assert_eq!(tree.child(Tree::ROOT, 0), Some(first));
+        assert_eq!(tree.child(Tree::ROOT, 1), None);
+        assert_eq!(tree[first].offset, 3);
+        assert_eq!(tree[first].parent, Some(Tree::ROOT));
+
+        // A grandchild goes after the room set aside for the root's children.
+        tree.reserve_children(first, 1);
+        let grandchild = tree.make_child(first, 4);
+        let second = tree.make_child(Tree::ROOT, 5);
+        assert_eq!((first, second, grandchild), (1, 2, 3));
+        assert_eq!(tree[grandchild].parent, Some(first));
+    }
+}

@@ -1,0 +1,49 @@
+# Compiled twins
+
+Rust that repeats some of `ouro`'s Python modules step for step, for speed.
+The Python stays the reference: it runs as it is, and a test gives both the
+same questions and requires the same answers. Nothing needs this folder to be
+built. `CLAUDE.md` section 29 has the rules.
+
+| Crate | Repeats | Reaches Python as |
+| --- | --- | --- |
+| `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
+| `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
+| `solver.rs` | `solver/sat.py`, `solver/blast.py` and the cheap layers | a library loaded with `ctypes` |
+
+## Commands
+
+Run from the repository's root.
+
+```sh
+uv run tools/build_native.py          # build into build/native/
+uv run tools/build_native.py --check  # rustfmt, clippy and the crates' tests
+```
+
+Both cap memory at 3 GB and run two compilers at a time. The first build
+fetches the crates `Cargo.lock` pins from crates.io.
+
+To time the decoder with no Python in the way:
+
+```sh
+cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
+```
+
+## How a twin is kept honest
+
+- The build writes the digests of the Rust it was made from and of the
+  Python it repeats beside the module. `ouroboros.core.native` loads the
+  module only while those digests hold, so an edit to either side sends
+  every question back to the Python until the next build.
+- Where the Python would do something a crate does not repeat, the crate
+  stops with `Stop::Unsupported` and the Python is asked for that one
+  question. A panic is caught and treated the same way, and counted.
+- `OURO_PURE=1` in the environment turns every twin off. `tools/check.py`
+  sets it, so the gates always run on the Python alone.
+
+## Adding to it
+
+A crate that computes knows nothing of Python; `ouro-python` only
+translates. Keep modules small, say in each what it repeats, and leave a
+unit test beside any rule that is easy to get wrong. `unsafe` is denied
+across the workspace; a crate that needs it must allow it and say why.

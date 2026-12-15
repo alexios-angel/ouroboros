@@ -1,0 +1,4 @@
+[env]
+# pyo3 builds against the project's own interpreter, not whichever `python3`
+# comes first on PATH. `tools/build_native.py` sets this itself.
+PYO3_PYTHON = { value = "../.venv/bin/python", relative = true }

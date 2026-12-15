@@ -10,8 +10,11 @@ tree with those handles.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
+from ouroboros.core import native
+from ouroboros.sleigh import image
 from ouroboros.sleigh.language import (
     Constructor,
     DecodeError,
@@ -107,7 +110,10 @@ class Walker:
     ) -> int:
         """Evaluate `expression` as operand `index` of `constructor`, found above the point."""
         state: State | None = self.point
-        while state is not None and state.ct is not constructor:
+        wanted = (constructor.table, constructor.index)
+        while state is not None and (
+            state.ct is None or (state.ct.table, state.ct.index) != wanted
+        ):
             state = state.parent
         if state is None:
             raise DecodeError("an operand is used outside its constructor")
@@ -183,125 +189,155 @@ class Decoded:
 
 
 class Decoder:
-    """Decodes instructions of one language."""
+    """Decodes instructions of one language.
 
-    __slots__ = ("language",)
+    `decode(data, address, context, next2=None)` is this module's `decode` for
+    the language, or its compiled twin (`native/crates/ouro-sleigh`) where one
+    is built and takes the language. The two answer alike, and the twin asks
+    the Python for whatever it does not repeat.
+    """
+
+    __slots__ = ("decode", "language")
 
     def __init__(self, language: Language) -> None:
         self.language = language
+        self.decode: Callable[..., Decoded] = _twin(language) or partial(decode, language)
 
-    def decode(
-        self,
-        data: bytes,
-        address: int,
-        context: int,
-        next2: Callable[[], int] | None = None,
-    ) -> Decoded:
-        """Decode the instruction at the start of `data`, which sits at `address`.
 
-        `data` should hold as many bytes as the longest instruction; bytes past
-        its end read as zero. `next2` gives the address after the following
-        instruction, for the few languages whose specifications ask for it.
-        """
-        language = self.language
-        walker = Walker(language, data, address, context)
-        walker._next2 = next2
-        root = walker.point
-        pending: list[tuple[State, tuple[Any, ...], int]] = []
-        root.ct = language.constructor(language.root.id, _match(walker, language.root.tree))
-        self._resolve(walker, root, pending, 0)
-        if root.length == 0 or (root.length > len(data) and len(data) < root.length):
-            raise DecodeError(f"instruction at {address:#x} runs past the available bytes")
-        walker.next_address = address + root.length
-        walker.point = root
-        self._handles(walker, root)
-        commits = [self._commit(walker, root, *entry) for entry in pending]
-        walker.point = root
-        return Decoded(walker, root, commits)
+# The image of each language the compiled decoder was handed, by the path of
+# the language's database, so that a language is read once; None for one the
+# compiled decoder does not take.
+_IMAGES: dict[str, Any] = {}
 
-    def _resolve(
-        self,
-        walker: Walker,
-        state: State,
-        pending: list[tuple[State, tuple[Any, ...], int]],
-        depth: int,
-    ) -> None:
-        if depth > MAX_DEPTH:
-            raise DecodeError("constructors nest too deeply")
-        ct = state.ct
-        assert ct is not None
-        language = self.language
-        walker.point = state
-        for change in ct.context:
-            if change[0] == "op":
-                _, word, shift, mask, expression = change
-                value = (expression(walker) << shift) & mask
-                down = language.context_bits - 32 * (word + 1)
-                walker.context = (walker.context & ~(mask << down)) | (value << down)
-            else:
-                _, _, word, mask = change
-                down = language.context_bits - 32 * (word + 1)
-                pending.append((state, change, walker.context & (mask << down)))
-        subs = state.subs
-        end = ct.minlen + state.offset
-        for operand in ct.operands:
-            base = operand.base
-            start = state.offset if base < 0 else subs[base].offset + subs[base].length
-            sub = State(state, start + operand.offset)
-            subs.append(sub)
-            walker.point = sub
-            subtable = operand.subtable
-            if subtable is not None:
-                sub.ct = language.constructor(subtable.id, _match(walker, subtable.tree))
-                self._resolve(walker, sub, pending, depth + 1)
-            else:
-                symbol = operand.symbol
-                if symbol is not None and not symbol.filled:
-                    assert symbol.expression is not None
-                    index = symbol.expression(walker)
-                    table = symbol.table
-                    missing = 0xBADBEEF if symbol.kind == "valuemap" else None
-                    if not 0 <= index < len(table) or table[index] == missing:
-                        raise DecodeError(f"{symbol.name} has no entry {index}")
-                sub.length = operand.minlen
-            if sub.offset + sub.length > end:
-                end = sub.offset + sub.length
-        state.length = end - state.offset
 
-    def _handles(self, walker: Walker, state: State) -> None:
-        """Fill in the handle of every state below and including `state`."""
-        ct = state.ct
-        assert ct is not None
-        for sub, operand in zip(state.subs, ct.operands, strict=True):
-            if operand.subtable is not None:
-                self._handles(walker, sub)
-                continue
-            walker.point = sub
-            symbol = operand.symbol
-            if symbol is None:
-                assert operand.expression is not None
-                sub.value = operand.expression(walker)
-            else:
-                _symbol_handle(walker, symbol, sub)
-        walker.point = state
-        template = ct.template
-        if template is not None and template[2] is not None:
-            _fix_handle(walker, template[2], state)
+def _twin(language: Language) -> Callable[..., Decoded] | None:
+    """The compiled decoder for `language`, where one is built and takes the language."""
+    module = native.twin("decoder")
+    if module is None or module.IMAGE_FORMAT != image.FORMAT:
+        return None
+    key = str(language.path)
+    if key not in _IMAGES:
+        flat = image.flat(language)
+        _IMAGES[key] = None if flat is None else module.Image(flat)
+    if _IMAGES[key] is None:
+        return None
+    reference = partial(decode, language)
+    return module.Decoder(_IMAGES[key], reference, DecodeError, Varnode, RawPcodeOp).decode
 
-    def _commit(
-        self, walker: Walker, root: State, state: State, change: tuple[Any, ...], value: int
-    ) -> tuple[int, int, int]:
-        kind, target, word, mask = change
-        if kind == "commit_operand":
-            handle = state.subs[target]
+
+def decode(
+    language: Language,
+    data: bytes,
+    address: int,
+    context: int,
+    next2: Callable[[], int] | None = None,
+) -> Decoded:
+    """Decode the instruction at the start of `data`, which sits at `address`.
+
+    `data` should hold as many bytes as the longest instruction; bytes past
+    its end read as zero. `next2` gives the address after the following
+    instruction, for the few languages whose specifications ask for it.
+    """
+    walker = Walker(language, data, address, context)
+    walker._next2 = next2
+    root = walker.point
+    pending: list[tuple[State, tuple[Any, ...], int]] = []
+    root.ct = language.constructor(language.root.id, _match(walker, language.root.tree))
+    _resolve(walker, root, pending, 0)
+    if root.length == 0 or (root.length > len(data) and len(data) < root.length):
+        raise DecodeError(f"instruction at {address:#x} runs past the available bytes")
+    walker.next_address = address + root.length
+    walker.point = root
+    _handles(walker, root)
+    commits = [_commit(walker, root, *entry) for entry in pending]
+    walker.point = root
+    return Decoded(walker, root, commits)
+
+
+def _resolve(
+    walker: Walker,
+    state: State,
+    pending: list[tuple[State, tuple[Any, ...], int]],
+    depth: int,
+) -> None:
+    if depth > MAX_DEPTH:
+        raise DecodeError("constructors nest too deeply")
+    ct = state.ct
+    assert ct is not None
+    language = walker.language
+    walker.point = state
+    for change in ct.context:
+        if change[0] == "op":
+            _, word, shift, mask, expression = change
+            value = (expression(walker) << shift) & mask
+            down = language.context_bits - 32 * (word + 1)
+            walker.context = (walker.context & ~(mask << down)) | (value << down)
         else:
-            symbol = self.language.symbol(target)
-            handle = State(None, 0)
-            walker.point = root
-            if isinstance(symbol, Symbol):
-                _symbol_handle(walker, symbol, handle)
-        down = self.language.context_bits - 32 * (word + 1)
-        return handle.value, mask << down, value
+            _, _, word, mask = change
+            down = language.context_bits - 32 * (word + 1)
+            pending.append((state, change, walker.context & (mask << down)))
+    subs = state.subs
+    end = ct.minlen + state.offset
+    for operand in ct.operands:
+        base = operand.base
+        start = state.offset if base < 0 else subs[base].offset + subs[base].length
+        sub = State(state, start + operand.offset)
+        subs.append(sub)
+        walker.point = sub
+        subtable = operand.subtable
+        if subtable is not None:
+            sub.ct = language.constructor(subtable.id, _match(walker, subtable.tree))
+            _resolve(walker, sub, pending, depth + 1)
+        else:
+            symbol = operand.symbol
+            if symbol is not None and not symbol.filled:
+                assert symbol.expression is not None
+                index = symbol.expression(walker)
+                table = symbol.table
+                missing = 0xBADBEEF if symbol.kind == "valuemap" else None
+                if not 0 <= index < len(table) or table[index] == missing:
+                    raise DecodeError(f"{symbol.name} has no entry {index}")
+            sub.length = operand.minlen
+        if sub.offset + sub.length > end:
+            end = sub.offset + sub.length
+    state.length = end - state.offset
+
+
+def _handles(walker: Walker, state: State) -> None:
+    """Fill in the handle of every state below and including `state`."""
+    ct = state.ct
+    assert ct is not None
+    for sub, operand in zip(state.subs, ct.operands, strict=True):
+        if operand.subtable is not None:
+            _handles(walker, sub)
+            continue
+        walker.point = sub
+        symbol = operand.symbol
+        if symbol is None:
+            assert operand.expression is not None
+            sub.value = operand.expression(walker)
+        else:
+            _symbol_handle(walker, symbol, sub)
+    walker.point = state
+    template = ct.template
+    if template is not None and template[2] is not None:
+        _fix_handle(walker, template[2], state)
+
+
+def _commit(
+    walker: Walker, root: State, state: State, change: tuple[Any, ...], value: int
+) -> tuple[int, int, int]:
+    kind, target, word, mask = change
+    if kind == "commit_operand":
+        handle = state.subs[target]
+    else:
+        symbol = walker.language.symbol(target)
+        handle = State(None, 0)
+        walker.point = root
+        if isinstance(symbol, Symbol):
+            _symbol_handle(walker, symbol, handle)
+    down = walker.language.context_bits - 32 * (word + 1)
+    return handle.value, mask << down, value
 
 
 def _symbol_handle(walker: Walker, symbol: Symbol, state: State) -> None:

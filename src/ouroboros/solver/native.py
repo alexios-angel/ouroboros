@@ -19,7 +19,6 @@ answers.
 from __future__ import annotations
 
 import ctypes
-import hashlib
 import json
 import os
 from array import array
@@ -28,6 +27,7 @@ from functools import cache
 from pathlib import Path
 from typing import Final
 
+from ouroboros.core.native import BUILT, ROOT, digest
 from ouroboros.solver.expr import Expr
 
 # The layout of what goes over. The library says which one it was built for.
@@ -78,9 +78,6 @@ LIMIT = 1 << 18
 _UNUSED: Final = ((-1, -1, -1), (-1, -1), (-1,), ())
 
 _HERE: Final = Path(__file__).resolve()
-# The checkout this package runs from. An installed package and the zipapp have none.
-ROOT: Final = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
-BUILT: Final = ROOT / "build" / "native"
 # What the library repeats and what it is made from.
 SOURCES: Final = {
     "sat.py": _HERE.with_name("sat.py"),
@@ -89,10 +86,6 @@ SOURCES: Final = {
     "expr.py": _HERE.with_name("expr.py"),
     "solver.rs": ROOT / "native" / "solver.rs",
 }
-
-
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 @cache
