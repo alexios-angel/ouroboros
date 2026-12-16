@@ -28,6 +28,10 @@ class ContextDatabase:
         at = bisect_right(self._starts, address)
         return self._values[self._starts[at - 1]] if at else self.default
 
+    def everywhere(self) -> int | None:
+        """The value at every address, while no address has one of its own."""
+        return None if self._starts else self.default
+
     def set(self, address: int, mask: int, value: int) -> None:
         """From `address` on, the bits of `mask` take the bits of `value`."""
         current = self.get(address)

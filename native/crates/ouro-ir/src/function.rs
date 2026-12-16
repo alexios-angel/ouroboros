@@ -523,8 +523,8 @@ impl Function {
     /// Add a block with arguments of these types at the end of the function.
     /// Only for building a written function up.
     pub(crate) fn append_block(&mut self, argument_types: &[TypeId]) -> BlockId {
-        let block = BlockId::new(self.blocks.len());
-        let args = argument_types
+        let block = self.new_block();
+        self[block].args = argument_types
             .iter()
             .enumerate()
             .map(|(index, ty)| {
@@ -532,20 +532,7 @@ impl Function {
                 self.new_value(*ty, Def::Argument { block, index })
             })
             .collect();
-        self.blocks.push(Block {
-            args,
-            first_op: None,
-            last_op: None,
-            prev: self.last_block,
-            next: None,
-            in_region: true,
-            first_use: None,
-        });
-        match self.last_block {
-            Some(before) => self[before].next = Some(block),
-            None => self.first_block = Some(block),
-        }
-        self.last_block = Some(block);
+        self.add_block_last(block);
         block
     }
 
@@ -767,6 +754,19 @@ impl Function {
             first_use: None,
         });
         block
+    }
+
+    /// `region.add_block(block)`: a block in no function becomes its last.
+    pub(crate) fn add_block_last(&mut self, block: BlockId) {
+        let before = self.last_block;
+        self[block].in_region = true;
+        self[block].prev = before;
+        self[block].next = None;
+        match before {
+            Some(before) => self[before].next = Some(block),
+            None => self.first_block = Some(block),
+        }
+        self.last_block = Some(block);
     }
 
     /// `region.insert_block_after(new, existing)`.

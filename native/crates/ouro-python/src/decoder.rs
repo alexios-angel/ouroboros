@@ -28,7 +28,7 @@ thread_local! {
 /// A processor language, laid out by `ouroboros.sleigh.image`.
 #[pyclass(frozen, module = "_ouro")]
 pub struct Image {
-    inner: Arc<image::Image>,
+    pub(crate) inner: Arc<image::Image>,
 }
 
 #[pymethods]

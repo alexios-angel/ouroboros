@@ -210,8 +210,8 @@ class Decoder:
 _IMAGES: dict[str, Any] = {}
 
 
-def _twin(language: Language) -> Callable[..., Decoded] | None:
-    """The compiled decoder for `language`, where one is built and takes the language."""
+def image_of(language: Language) -> Any:
+    """`language` as the compiled decoder reads it. None where none is built or takes it."""
     module = native.twin("decoder")
     if module is None or module.IMAGE_FORMAT != image.FORMAT:
         return None
@@ -219,10 +219,17 @@ def _twin(language: Language) -> Callable[..., Decoded] | None:
     if key not in _IMAGES:
         flat = image.flat(language)
         _IMAGES[key] = None if flat is None else module.Image(flat)
-    if _IMAGES[key] is None:
+    return _IMAGES[key]
+
+
+def _twin(language: Language) -> Callable[..., Decoded] | None:
+    """The compiled decoder for `language`, where one is built and takes the language."""
+    module = native.twin("decoder")
+    found = image_of(language)
+    if module is None or found is None:
         return None
     reference = partial(decode, language)
-    return module.Decoder(_IMAGES[key], reference, DecodeError, Varnode, RawPcodeOp).decode
+    return module.Decoder(found, reference, DecodeError, Varnode, RawPcodeOp).decode
 
 
 def decode(

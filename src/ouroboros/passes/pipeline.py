@@ -94,8 +94,8 @@ class PassPipeline:
 
     def compute(self, analysis: Analysis, entry: int) -> Made:
         """Decompile the function at `entry`. Reads the project file and writes nothing."""
-        module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         context = FunctionContext(analysis, entry, self.options, self.version)
+        module = self.begin(context)
         self.run_passes(module, context)
         text = registry.get("emitters", self.emitter).emit(module, context)
         made = Made(
@@ -107,6 +107,21 @@ class PassPipeline:
         del module, context
         gc.collect()
         return made
+
+    def begin(self, context: FunctionContext) -> ModuleOp:
+        """The function for the passes to work on: lifted, or begun by the first of them.
+
+        A pass that can make the function itself, further along than lifting leaves it,
+        has a method `begin`. It gives the function, or None for one it does not make,
+        and its `apply` goes on from there.
+        """
+        analysis = context.analysis
+        first = registry.get("passes", self.passes[0]) if self.passes else None
+        begin = getattr(first, "begin", None)
+        module = begin(context) if begin is not None else None
+        if module is None:
+            module = registry.get("frontends", analysis.frontend).lift(analysis, context.entry)
+        return module
 
     def run_passes(self, module: ModuleOp, context: FunctionContext) -> None:
         """Run the passes over a lifted function, in their order."""

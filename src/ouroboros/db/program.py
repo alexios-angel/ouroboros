@@ -20,6 +20,9 @@ from ouroboros.core.io import BinaryBuffer
 from ouroboros.db.schema import migrate
 
 FETCH = 100
+# How far back `read` looks for a patch that reaches what is read: no loader
+# writes a longer one.
+LONGEST_PATCH = 16
 
 
 @dataclass(slots=True, frozen=True)
@@ -258,7 +261,7 @@ class ProgramDB:
             # No patch is longer than a pointer, so look that far back.
             patches = self._db.execute(
                 "SELECT address, data FROM patches WHERE address > ? AND address < ?",
-                (address - 16, address + size),
+                (address - LONGEST_PATCH, address + size),
             ).fetchall()
             if patches:
                 image = bytearray(data)
@@ -267,6 +270,24 @@ class ProgramDB:
                     piece = patch[max(0, -start) : size - start]
                     image[max(0, start) : max(0, start) + len(piece)] = piece
                 data = bytes(image)
+        return data
+
+    def read_run(self, start: int, stop: int, more: int) -> bytes | None:
+        """The bytes from `start` to `more` past `stop`, where they stand for every read there.
+
+        `read(address, more)` for an address from `start` up to `stop` is then a piece of
+        them: what begins `address - start` bytes in, `more` bytes of it at most. None
+        where that does not hold: the addresses are not all in one segment, or a patch
+        there is longer than `read` looks back for.
+        """
+        segment = self.segment_at(start)
+        if segment is None or stop <= start or self.segment_at(stop - 1) is not segment:
+            return None
+        data = self.read(start, stop - start + more)
+        long = "SELECT 1 FROM patches WHERE address > ? AND address < ? AND length(data) > ?"
+        within = (start - LONGEST_PATCH, start + len(data), LONGEST_PATCH)
+        if self._patched and self._db.execute(long, within).fetchone() is not None:
+            return None
         return data
 
     def read_int(self, address: int, size: int, *, bigendian: bool = False) -> int | None:

@@ -49,9 +49,22 @@ pub const OTHER: Kind = 1000;
 /// A kind below this is the p-code number of a computation.
 const COMPUTATIONS: Kind = 200;
 
-/// The p-code numbers the rules ask for by name.
+/// The p-code numbers this crate asks for by name.
 pub mod opcode {
     #![allow(missing_docs, reason = "each is the p-code operation of that name")]
+
+    // These ten are no computations. Lifting makes of each an operation of a
+    // class of its own, or branches by it.
+    pub const UNIMPLEMENTED: u32 = 0;
+    pub const LOAD: u32 = 2;
+    pub const STORE: u32 = 3;
+    pub const BRANCH: u32 = 4;
+    pub const CBRANCH: u32 = 5;
+    pub const BRANCHIND: u32 = 6;
+    pub const CALL: u32 = 7;
+    pub const CALLIND: u32 = 8;
+    pub const CALLOTHER: u32 = 9;
+    pub const RETURN: u32 = 10;
 
     pub const COPY: u32 = 1;
     pub const INT_EQUAL: u32 = 11;
@@ -94,6 +107,16 @@ pub mod opcode {
 /// The names of the numbers in [`opcode`], for a test on the Python side to
 /// hold against `sleigh/types.py`.
 pub const OPCODE_NAMES: &[(&str, u32)] = &[
+    ("UNIMPLEMENTED", opcode::UNIMPLEMENTED),
+    ("LOAD", opcode::LOAD),
+    ("STORE", opcode::STORE),
+    ("BRANCH", opcode::BRANCH),
+    ("CBRANCH", opcode::CBRANCH),
+    ("BRANCHIND", opcode::BRANCHIND),
+    ("CALL", opcode::CALL),
+    ("CALLIND", opcode::CALLIND),
+    ("CALLOTHER", opcode::CALLOTHER),
+    ("RETURN", opcode::RETURN),
     ("COPY", opcode::COPY),
     ("INT_EQUAL", opcode::INT_EQUAL),
     ("INT_NOTEQUAL", opcode::INT_NOTEQUAL),
@@ -286,7 +309,8 @@ mod tests {
     fn the_names_are_of_their_own_numbers() {
         let mut seen = std::collections::HashSet::new();
         for (name, number) in OPCODE_NAMES {
-            assert!(is_computation(*number), "{name}");
+            // A p-code number is below every kind of a class known by name.
+            assert!(*number < COMPUTATIONS, "{name}");
             assert!(seen.insert(number), "{name} shares its number");
         }
     }

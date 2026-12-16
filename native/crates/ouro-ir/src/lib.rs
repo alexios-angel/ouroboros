@@ -1,5 +1,5 @@
-//! `simplify` of `ouro`'s decompiler and the steps that put a function into
-//! SSA form, compiled.
+//! `simplify` of `ouro`'s decompiler, the lifting of a function and the steps
+//! that put it into SSA form, compiled.
 //!
 //! This crate is a *twin* of the Python in `src/ouroboros/passes/`. It repeats
 //! what that code does to one function, in the order it does it, and must
@@ -12,6 +12,8 @@
 //! | `wire`         | the layout of `flat.py`                             |
 //! | `function`     | the lists xDSL keeps (`xdsl/ir/core.py`)            |
 //! | `carried`      | an operation's attributes and properties            |
+//! | `dialect`      | the operations `dialects/pcode.py` makes            |
+//! | `lift`         | `lift.py`: one function as decoded                  |
 //! | `ssa`          | the steps of `ssa.py`, which `heritage.py` runs     |
 //! | `number`       | the Python's whole numbers, in 512 bits             |
 //! | `worklist`     | `xdsl/utils/worklist.py`                            |
@@ -36,6 +38,9 @@
 //! [`heritage`] takes a function written whole, with all that its operations
 //! carry, and gives it back whole, for the Python to make anew.
 //!
+//! [`lift()`] makes the decoded function itself, from the p-code a
+//! [`Program`] gives it, and then does as [`heritage`] does.
+//!
 //! # What is left to the Python
 //!
 //! The twin never guesses. Where the Python would do something this crate
@@ -52,10 +57,12 @@
 
 mod carried;
 mod cleanups;
+mod dialect;
 mod dominance;
 mod function;
 pub mod kinds;
 mod known_bits;
+mod lift;
 mod liveness;
 mod mba;
 mod merge_blocks;
@@ -69,6 +76,7 @@ mod wire;
 mod worklist;
 
 pub use carried::Place;
+pub use lift::{Callee, Machine, Program, Userop};
 pub use number::Number;
 pub use rules::Rule;
 pub use ssa::Conventions;
@@ -298,6 +306,33 @@ pub fn heritage(
         rested = simplify::simplify(&mut function, host, &mut apply)?;
     }
     Ok((rested, wire::write_whole(&function)?))
+}
+
+/// Lift the function at `entry` and do with it as [`heritage`] does: all of
+/// `lift_function` of `passes/lift.py`, and then the first half of
+/// `Heritage.apply`, as far as `upto` says.
+///
+/// `spans` are the function's blocks as the program has them, each from its
+/// first address to one past its last, in the order of where they start.
+///
+/// # Errors
+///
+/// A [`Stop`], when this crate cannot do what the Python would. Nothing has
+/// happened then that the caller could see.
+pub fn lift(
+    program: &mut dyn Program,
+    machine: &Machine,
+    entry: u64,
+    spans: &[(u64, u64)],
+    conventions: &Conventions,
+    upto: Upto,
+    host: &mut dyn Host,
+) -> Result<(bool, Vec<i64>), Stop> {
+    let function = lift::lift(program, machine, entry, spans)?;
+    // ponytail: the function is written out and read back, so the steps after
+    // see exactly what they see of a function the Python wrote. Hand it over
+    // as it is when a profile shows the round trip.
+    heritage(&wire::write_whole(&function)?, conventions, upto, host)
 }
 
 /// What the tests of more than one module share.

@@ -80,6 +80,7 @@ version = "0.1.0"
 dependencies = [
  "num-bigint",
  "num-integer",
+ "ouro-sleigh",
  "ruint",
  "rustc-hash",
  "smallvec",

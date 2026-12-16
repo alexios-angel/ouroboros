@@ -23,13 +23,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Stop;
 use crate::carried::{Carried, More, Place, Registers};
+use crate::dialect::{compute, constant_of, int_type, read_of, write_of};
 use crate::dominance::DominatorTree;
-use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, TypeId, ValueId};
+use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::opcode::{INT_ADD, PIECE, SUBPIECE};
 use crate::kinds::{
     BOOL, BRANCH, CALL, CALLIND, CJUMP, INPUT, JUMP, JUMPIND, READ, RETURN, SPLIT, UNDEF, WRITE,
 };
-use crate::number::{Number, mask};
+use crate::number::Number;
 use crate::regions::erase_unreachable_blocks;
 
 /// What the language and the calling convention say, for these steps.
@@ -73,41 +74,6 @@ impl Conventions {
     }
 }
 
-/// The type of a value `size` bytes wide: `int_type`. A type of no bytes, or
-/// of more than a width can say, is left to the Python.
-fn int_type(function: &mut Function, size: u64) -> Result<TypeId, Stop> {
-    match u32::try_from(size) {
-        Ok(size) if (1..1 << 27).contains(&size) => Ok(function.int_type(size)),
-        _ => Err(Stop::NotRepeated("a value of no bytes, or of too many")),
-    }
-}
-
-/// `ReadOp.of`: the present contents of a place.
-fn read_of(function: &mut Function, place: Place) -> Result<OpId, Stop> {
-    let ty = int_type(function, u64::from(place.size))?;
-    let carried = function.records.id_of(Carried {
-        at: None,
-        more: More::Place(place),
-    });
-    Ok(function.create(NewOp::reading(READ, &[]).making(&[ty]).carrying(carried)))
-}
-
-/// `WriteOp.of`: `value` put into a place.
-fn write_of(function: &mut Function, place: Place, value: ValueId) -> OpId {
-    let carried = function.records.id_of(Carried {
-        at: None,
-        more: More::Place(place),
-    });
-    function.create(NewOp::reading(WRITE, &[value]).carrying(carried))
-}
-
-/// `ConstOp.of`: a number cut to `size` bytes.
-fn constant_of(function: &mut Function, number: Number, size: u32) -> Result<OpId, Stop> {
-    let ty = int_type(function, u64::from(size))?;
-    let mask = mask(size).ok_or(Stop::NotRepeated("a constant wider than a number holds"))?;
-    Ok(function.make_constant(ty, number & mask))
-}
-
 /// A whole number of the Python's, which may be below zero, as the bits it
 /// has once it is cut to a width: `number & mask` there.
 fn as_bits(number: i64) -> Number {
@@ -117,17 +83,6 @@ fn as_bits(number: i64) -> Number {
     } else {
         size
     }
-}
-
-/// `compute`: a computation with a result `size` bytes wide.
-fn compute(
-    function: &mut Function,
-    opcode: u32,
-    inputs: &[ValueId],
-    size: u64,
-) -> Result<OpId, Stop> {
-    let ty = int_type(function, size)?;
-    Ok(function.make(opcode, inputs, ty))
 }
 
 /// The place a read or a write names.

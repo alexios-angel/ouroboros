@@ -19,6 +19,7 @@
 mod decoder;
 mod heritage;
 mod host;
+mod lift;
 mod objects;
 mod simplify;
 
@@ -32,6 +33,8 @@ mod module {
     use crate::decoder::{Decoded, Decoder, Image};
     #[pymodule_export]
     use crate::heritage::{heritage, heritage_counts};
+    #[pymodule_export]
+    use crate::lift::{lift, lift_counts};
     #[pymodule_export]
     use crate::simplify::{simplify, simplify_counts, simplify_knows};
 

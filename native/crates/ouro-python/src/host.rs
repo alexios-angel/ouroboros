@@ -5,6 +5,17 @@ use ouro_ir::{Host, Number, Stop};
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 
+/// What a twin does when the Python raised as it was asked: it stops. An
+/// error is the Python's own to raise again, in its own words, when it does
+/// the work instead. What is no error (the user's Ctrl+C) is kept in
+/// `interrupt`, to be raised again once the twin has stopped.
+pub fn raised(py: Python<'_>, raised: PyErr, interrupt: &mut Option<PyErr>) -> Stop {
+    if !raised.is_instance_of::<PyException>(py) {
+        *interrupt = Some(raised);
+    }
+    Stop::NotRepeated("the Python raised when it was asked")
+}
+
 /// The two things a twin asks of the Python: what a computation of constants
 /// comes to, and what an operation carries whose record was not written.
 pub struct Asked<'a, 'py> {
@@ -27,13 +38,8 @@ impl<'a, 'py> Asked<'a, 'py> {
         }
     }
 
-    /// The Python raised when it was asked. An error is its own to raise
-    /// again, in its own words, when it runs on the function instead.
-    fn raised(&mut self, raised: PyErr) -> Stop {
-        if !raised.is_instance_of::<PyException>(self.evaluate.py()) {
-            self.interrupt = Some(raised);
-        }
-        Stop::NotRepeated("the Python raised when it was asked")
+    fn raised(&mut self, error: PyErr) -> Stop {
+        raised(self.evaluate.py(), error, &mut self.interrupt)
     }
 }
 

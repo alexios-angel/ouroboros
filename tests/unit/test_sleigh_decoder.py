@@ -59,7 +59,9 @@ def test_context_changes_the_decoding(x86: tuple[Decoder, int]) -> None:
 
 def test_context_database_holds_from_an_address_on() -> None:
     contexts = ContextDatabase(0b1000)
+    assert contexts.everywhere() == 0b1000
     contexts.set(0x20, 0b0011, 0b0001)
+    assert contexts.everywhere() is None, "an address has a value of its own"
     contexts.set(0x40, 0b1000, 0)
     assert [contexts.get(a) for a in (0, 0x1F, 0x20, 0x3F, 0x40, 0x99)] == [8, 8, 9, 9, 1, 1]
 

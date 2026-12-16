@@ -43,11 +43,28 @@ _SIMPLIFY: Final = (
     "sleigh/types.py",
 )
 # The Python each twin repeats, as paths under this package.
+_DECODER: Final = (
+    "sleigh/decoder.py",
+    "sleigh/language.py",
+    "sleigh/types.py",
+    "sleigh/image.py",
+)
+# The steps that make SSA form end in a run of `simplify`.
+_HERITAGE: Final = ("passes/heritage.py", "passes/ssa.py", *_SIMPLIFY)
 TWINS: Final = {
-    "decoder": ("sleigh/decoder.py", "sleigh/language.py", "sleigh/types.py", "sleigh/image.py"),
+    "decoder": _DECODER,
     "simplify": _SIMPLIFY,
-    # The steps that make SSA form end in a run of `simplify`.
-    "heritage": ("passes/heritage.py", "passes/ssa.py", *_SIMPLIFY),
+    "heritage": _HERITAGE,
+    # Lifting decodes the function's instructions from the program's bytes, and goes
+    # on into those steps.
+    "lift": (
+        "passes/lift.py",
+        "analysis/session.py",
+        "sleigh/context.py",
+        "db/program.py",
+        *_DECODER,
+        *_HERITAGE,
+    ),
 }
 
 

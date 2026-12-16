@@ -1,7 +1,7 @@
 [package]
 name = "ouro-ir"
 version = "0.1.0"
-description = "`simplify` of ouroboros.passes, as a compiled twin of the Python."
+description = "The decompiler's passes of ouroboros.passes, as a compiled twin of the Python."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 num-bigint.workspace = true
 num-integer.workspace = true
+ouro-sleigh.workspace = true
 ruint.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true

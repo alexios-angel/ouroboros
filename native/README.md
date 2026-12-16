@@ -8,7 +8,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and the first half of `passes/heritage.py`: the steps of `passes/ssa.py` that put a decoded function into SSA form, with the `simplify` that follows them | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and the first half of `passes/heritage.py`: the steps of `passes/ssa.py` that put a decoded function into SSA form, with the `simplify` that follows them; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
 
@@ -70,6 +70,15 @@ name some 150 crates that are never built.
   `flat.build` makes that anew in place of the decoded one. Most of what
   was decoded is gone by then, so no Python object is made for it. A stop
   leaves the decoded function as it was, and the Python's own steps run.
+- Lifting is given the bytes of each of the function's blocks and decodes
+  them itself. What else it has to know of the program (where a call really
+  goes, whether it comes back, where a computed jump leads, which service a
+  system call asks for) it asks the Python: `Facts` of `passes/lift.py`,
+  which answers the Python's own lifter too. It goes straight on into the
+  steps above, so no Python object is made for the function as decoded. A
+  stop (an instruction the compiled decoder does not take, an answer there
+  is no room for) leaves the function to the Python's lifter, which meets
+  there whatever the twin stopped at.
 - `OURO_PURE=1` in the environment turns every twin off. `tools/check.py`
   sets it, so the gates always run on the Python alone.
 

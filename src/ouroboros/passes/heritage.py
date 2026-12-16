@@ -12,13 +12,14 @@ the registers it does not promise to keep are left holding nothing known.
 The steps up to the first `simplify` have a compiled twin. It is given the
 function written out as numbers and gives it back as it then is, and the
 function is made anew from that, so no object is made for what those steps
-only make to take away again.
+only make to take away again. Where the twin can lift the function as well,
+it does that first, and no object is made for the function as decoded at all.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import NamedTuple
+from typing import Any, Final, NamedTuple
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp
@@ -26,13 +27,17 @@ from xdsl.ir import Region
 from xdsl.rewriter import Rewriter
 
 from ouroboros.abi.profiles import Conventions
+from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core import native
-from ouroboros.core.registry import register_pass
+from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import high
+from ouroboros.dialects.pcode import COMPUTE
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes import flat
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frame import recover_frame
+from ouroboros.passes.frontends import Machine
+from ouroboros.passes.lift import Facts, module_of, spans_of
 from ouroboros.passes.prototype import recover_prototypes
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify, twin_repeats
@@ -47,7 +52,9 @@ from ouroboros.passes.ssa import (
     register_key,
     to_cf,
 )
+from ouroboros.sleigh.decoder import image_of
 from ouroboros.sleigh.language import Language
+from ouroboros.sleigh.types import Varnode
 
 # A place as the twin is told it: its space, by the space's place among the language's,
 # its offset and its size.
@@ -55,6 +62,10 @@ Place = tuple[int, int, int]
 # The twin's number for all its steps. The numbers below it stop after one of them, so
 # that a test can hold each against the Python's.
 EVERY_STEP = 6
+# The p-code numbers the dialect has a computation for, as the twin is told them.
+_COMPUTATIONS: Final = tuple(sorted(COMPUTE))
+# One more than the largest address the twin holds.
+_WORDS: Final = 1 << 64
 # Functions the compiler calls when its stack guard was overwritten.
 GUARD_FAILURES = frozenset(
     {"__stack_chk_fail", "__stack_chk_fail_local", "__security_check_cookie"}
@@ -175,14 +186,120 @@ def _by_twin(region: Region, language: Language, conventions: Conventions) -> bo
     return True
 
 
+class Decoding(NamedTuple):
+    """What the compiled twin of lifting is told of the language and of how it is decoded."""
+
+    # The language, as the compiled decoder reads it.
+    image: Any
+    # The context every instruction of the program is decoded in.
+    context: int
+    # How many bytes a decoder is shown.
+    window: int
+    # The space memory is in, and how many spaces the language has.
+    ram: int
+    spaces: int
+    pointer_size: int
+    # The p-code numbers the dialect has a computation for.
+    computations: tuple[int, ...]
+    # The number the name of an instruction with no p-code is written as.
+    unimplemented: int
+
+
+class _Numbered:
+    """`Facts` as the twin asks them: a name is the number `flat.py` writes it as."""
+
+    __slots__ = ("_userop", "callee", "jumps", "no_return")
+
+    def __init__(self, facts: Facts) -> None:
+        self.callee = facts.callee
+        self.no_return = facts.no_return
+        self.jumps = facts.jumps
+        self._userop = facts.userop
+
+    def userop(
+        self, address: int, index: int, has_output: bool
+    ) -> int | tuple[int, list[Varnode], Varnode]:
+        told = self._userop(address, index, has_output)
+        if isinstance(told, str):
+            return flat.text_number(told)
+        label, taken, result = told
+        return flat.text_number(label), taken, result
+
+
+def lift_by_twin(
+    analysis: Analysis, entry: int, upto: int = EVERY_STEP
+) -> tuple[bool, list[int]] | None:
+    """Have the compiled twin lift the function at `entry` and do what `into_ssa` does.
+
+    Gives whether `simplify` left the function at rest, and the function as the numbers
+    `flat.build` takes. None when the twin does not make it: the Python then lifts the
+    function itself, and meets there whatever the twin stopped at.
+    """
+    twin = native.twin("lift")
+    if twin is None or not twin_repeats((SIMPLIFY,)):
+        return None
+    # Only what the stock front end lifts is the twin's to lift.
+    if type(registry.get("frontends", analysis.frontend)) is not Machine:
+        return None
+    language, program = analysis.language, analysis.program
+    told = told_of(language, analysis.conventions)
+    image = image_of(language)
+    context = analysis.contexts.everywhere()
+    if told is None or image is None or context is None:
+        return None
+    blocks = [
+        (start, stop, program.read_run(start, stop, WINDOW))
+        for start, stop in spans_of(program, entry)
+    ]
+    held = (
+        0 <= entry < _WORDS
+        and 0 <= context < _WORDS
+        and 0 <= analysis.pointer_size < 1 << 32
+        and all(data is not None for _, _, data in blocks)
+    )
+    if not held:
+        return None
+    decoding = Decoding(
+        image,
+        context,
+        WINDOW,
+        language.default_space.index,
+        len(told.spaces),
+        analysis.pointer_size,
+        _COMPUTATIONS,
+        flat.text_number("unimplemented"),
+    )
+    asked = _Numbered(Facts(analysis))
+    answer = twin.lift(decoding, told, asked, entry, blocks, upto, evaluate)
+    # A reason in words says the twin left the function to the Python.
+    return None if isinstance(answer, str) else answer
+
+
 @register_pass
 class Heritage:
     name = "heritage"
 
+    def begin(self, context: FunctionContext) -> ModuleOp | None:
+        """The function in SSA form, where the compiled twin lifts it and makes it so.
+
+        The pipeline asks this in place of lifting, of the pass it runs first. No object
+        is then made for the function as decoded, and `apply` goes on from here.
+        """
+        analysis = context.analysis
+        made = lift_by_twin(analysis, context.entry)
+        if made is None:
+            return None
+        module = module_of(analysis.program, context.entry, Region())
+        flat.build(body_of(module), made[1], [space.name for space in analysis.language.spaces])
+        context.begun = True
+        return module
+
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         analysis = context.analysis
         region = body_of(module)
-        if not _by_twin(region, analysis.language, analysis.conventions):
+        # A function `begin` made is in SSA form already.
+        begun, context.begun = context.begun, False
+        if not begun and not _by_twin(region, analysis.language, analysis.conventions):
             into_ssa(region, analysis.language, analysis.conventions)
         # With constants folded, the calls and the stack frame can be read off.
         recover_prototypes(region, context)

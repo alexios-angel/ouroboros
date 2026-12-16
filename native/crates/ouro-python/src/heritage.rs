@@ -8,20 +8,67 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ouro_ir::{Conventions, Place, Upto};
+use ouro_ir::{Conventions, Place, Stop, Upto};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::host::Asked;
 
-/// How many functions the twin described.
-static DESCRIBED: AtomicU64 = AtomicU64::new(0);
-/// How many it left to the Python.
-static LEFT: AtomicU64 = AtomicU64::new(0);
-/// How many of those because of a fault of its own.
-static FAULTS: AtomicU64 = AtomicU64::new(0);
+static COUNTS: Counts = Counts::new();
 
-/// What [`heritage`] gives back.
+/// How often a twin answered for a function.
+pub struct Counts {
+    /// How many functions the twin described.
+    described: AtomicU64,
+    /// How many it left to the Python.
+    left: AtomicU64,
+    /// How many of those because of a fault of its own.
+    faults: AtomicU64,
+}
+
+impl Counts {
+    pub const fn new() -> Self {
+        Self {
+            described: AtomicU64::new(0),
+            left: AtomicU64::new(0),
+            faults: AtomicU64::new(0),
+        }
+    }
+
+    /// What the Python is given for one run of a twin, counted. `run` is
+    /// what `catch_unwind` gave: a panic in the twin leaves the function to
+    /// the Python like any stop, and `failed` says so in words.
+    pub fn answer(
+        &self,
+        run: std::thread::Result<Result<(bool, Vec<i64>), Stop>>,
+        failed: &str,
+    ) -> Answer {
+        let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
+        match run {
+            Ok(Ok(described)) => {
+                count(&self.described);
+                Answer::Described(described)
+            }
+            Ok(Err(stop)) => {
+                count(&self.left);
+                Answer::Left(stop.to_string())
+            }
+            Err(_) => {
+                count(&self.left);
+                count(&self.faults);
+                Answer::Left(failed.to_owned())
+            }
+        }
+    }
+
+    /// The three counts, in the order they stand in.
+    pub fn read(&self) -> (u64, u64, u64) {
+        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        (read(&self.described), read(&self.left), read(&self.faults))
+    }
+}
+
+/// What [`heritage`] gives back, and `lift` of this module's neighbour.
 #[derive(IntoPyObject)]
 pub enum Answer {
     /// Whether `simplify` left the function at rest, and the function as it
@@ -105,28 +152,12 @@ pub fn heritage(
     if let Some(interrupt) = asked.interrupt {
         return Err(interrupt);
     }
-    let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
-    Ok(match run {
-        Ok(Ok(described)) => {
-            count(&DESCRIBED);
-            Answer::Described(described)
-        }
-        Ok(Err(stop)) => {
-            count(&LEFT);
-            Answer::Left(stop.to_string())
-        }
-        Err(_) => {
-            count(&LEFT);
-            count(&FAULTS);
-            Answer::Left("the compiled heritage failed".to_owned())
-        }
-    })
+    Ok(COUNTS.answer(run, "the compiled heritage failed"))
 }
 
 /// How many functions the twin described, how many it left to the Python,
 /// and how many of those because of a fault of its own.
 #[pyfunction]
 pub fn heritage_counts() -> (u64, u64, u64) {
-    let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-    (read(&DESCRIBED), read(&LEFT), read(&FAULTS))
+    COUNTS.read()
 }

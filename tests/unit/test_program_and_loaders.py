@@ -41,6 +41,48 @@ def test_memory_reads_file_bytes_zero_fill_and_patches(tmp_path: Path) -> None:
         assert program.read_int(0x1002, 4) == 0xDDCCBBAA
 
 
+def test_a_run_of_bytes_stands_for_every_read_inside_it(tmp_path: Path) -> None:
+    binary = tmp_path / "blob"
+    binary.write_bytes(bytes(range(64)))
+
+    def stands(program: ProgramDB, start: int, stop: int, more: int) -> bytes:
+        run = program.read_run(start, stop, more)
+        assert run is not None
+        for address in range(start, stop):
+            assert program.read(address, more) == run[address - start :][:more], hex(address)
+        return run
+
+    with ProgramDB(tmp_path / "p.ouro", binary) as program:
+        program.add_segment("code", 0x1000, 32, 16, 24)
+        program.add_segment("data", 0x1020, 16, 40, 16)
+        whole = bytes(range(20, 40)) + bytes(8)
+        assert stands(program, 0x1004, 0x1010, 16) == program.read(0x1004, 28) == whole
+        assert stands(program, 0x1018, 0x1020, 16) == bytes(8), "short where the segment ends"
+        # Patches and bytes the program unpacked show in it, wherever they start.
+        program.add_patch(0x1002, b"\xaa\xbb\xcc\xdd")
+        program.add_patch(0x100E, bytes(range(0xE0, 0xF0)))
+        program.add_recovered(0x1008, b"\x11" * 20, 0, 0)
+        run = stands(program, 0x1004, 0x1010, 16)
+        assert (run[:2], run[4:10], run[10:12]) == (b"\xcc\xdd", b"\x11" * 6, b"\xe0\xe1")
+        # No run where the addresses are not all in one segment, or there are none.
+        assert program.read_run(0x1010, 0x1021, 16) is None
+        assert program.read_run(0x0FFF, 0x1004, 16) is None
+        assert program.read_run(0x3000, 0x3004, 16) is None
+        assert program.read_run(0x1008, 0x1008, 16) is None
+        assert program.read_run(0x1008, 0x1004, 16) is None
+    with ProgramDB(tmp_path / "q.ouro", binary) as program:
+        program.add_segment("code", 0x1000, 32, 16, 24)
+        # A patch longer than a read looks back for: a read that starts near its head
+        # sees it, and one that starts well inside it does not.
+        program.add_patch(0x1000, b"\xcc" * 30)
+        assert program.read(0x1004, 4) == b"\xcc" * 4
+        assert program.read(0x1014, 4) == bytes(range(36, 40))
+        assert program.read_run(0x1004, 0x1018, 4) is None
+        assert program.read_run(0x1000, 0x1018, 4) is None, "a patch that starts with the run"
+        # The reads from sixteen bytes in on agree with each other, so they have a run.
+        assert stands(program, 0x1010, 0x1018, 4) == bytes(range(32, 40)) + bytes(4)
+
+
 def test_functions_publish_events_and_take_symbol_names(tmp_path: Path) -> None:
     with ProgramDB(tmp_path / "p.ouro") as program:
         seen: list[tuple[int, str]] = []

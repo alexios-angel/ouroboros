@@ -30,6 +30,9 @@ class FunctionContext:
     found_at_rest: frozenset[str] = frozenset()
     # The same, said by the pass that is running for the one after it.
     left_at_rest: frozenset[str] = frozenset()
+    # Whether the pass that runs first made the function itself, further along than
+    # lifting leaves it. It says so for its own `apply`, which goes on from there.
+    begun: bool = False
 
 
 def body_of(module: ModuleOp) -> Region:
