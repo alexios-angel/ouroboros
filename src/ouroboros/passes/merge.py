@@ -12,35 +12,52 @@ emitter learns of it.
 
 from __future__ import annotations
 
+from typing import cast
+
 from xdsl.dialects import scf
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core.registry import register_pass
-from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.dialects.pcode import fits
+from ouroboros.passes.context import FunctionContext, body_of, ops_of
 
 Branching = scf.IfOp | scf.IndexSwitchOp
 PREFIX = "m"
+_IS_LOOP = fits(scf.WhileOp)
+_IS_BRANCHING = fits(Branching)
 
 
 class _Groups:
     """Sets of values that are one variable."""
 
     def __init__(self) -> None:
+        # Every value met, in the order they were met: the variables are numbered in it.
         self.parent: dict[SSAValue, SSAValue] = {}
+        # The values of each set, under the one that stands for it.
+        self.held: dict[SSAValue, list[SSAValue]] = {}
 
     def find(self, value: SSAValue) -> SSAValue:
-        while self.parent.setdefault(value, value) is not value:
+        if value not in self.parent:
+            self.parent[value] = value
+            self.held[value] = [value]
+            return value
+        while self.parent[value] is not value:
             self.parent[value] = self.parent[self.parent[value]]
             value = self.parent[value]
         return value
 
     def join(self, a: SSAValue, b: SSAValue) -> None:
-        self.parent[self.find(a)] = self.find(b)
+        # The second is looked up first, and so met first where both are new.
+        onto = self.find(b)
+        gone = self.find(a)
+        if gone is not onto:
+            self.parent[gone] = onto
+            self.held[onto] += self.held.pop(gone)
 
     def members(self, value: SSAValue) -> list[SSAValue]:
-        root = self.find(value)
-        return [other for other in self.parent if self.find(other) is root]
+        """The values that are one variable with `value`, in no order to rely on."""
+        return self.held[self.find(value)]
 
 
 def identity_loop(op: scf.WhileOp) -> tuple[Block, scf.ConditionOp] | None:
@@ -63,7 +80,7 @@ def _reads(op: Operation, values: set[SSAValue]) -> bool:
 def _derived(groups: _Groups, target: SSAValue) -> set[SSAValue]:
     """The variable's values and everything worked out from them."""
     found: set[SSAValue] = set()
-    work = groups.members(target)
+    work = list(groups.members(target))
     while work:
         value = work.pop()
         if value in found:
@@ -106,7 +123,8 @@ def absorb(
 
 def merge(region: Region) -> None:
     groups = _Groups()
-    loops = [op for op in region.walk() if isinstance(op, scf.WhileOp)]
+    ops = ops_of(region)
+    loops = [cast(scf.WhileOp, op) for op in ops if _IS_LOOP(type(op))]
     for op in loops:
         before, after = op.before_region.blocks.first, op.after_region.blocks.first
         assert before is not None and after is not None and before.last_op is not None
@@ -134,8 +152,8 @@ def merge(region: Region) -> None:
         handed = closing.operands[1:] if isinstance(closing, scf.ConditionOp) else closing.operands
         for carried, value in zip(before.args, handed, strict=True):
             absorb(groups, value, carried, closing)
-    for op in region.walk():
-        if isinstance(op, Branching):
+    for op in ops:
+        if _IS_BRANCHING(type(op)):
             for inner in op.regions:
                 block = inner.blocks.last
                 assert block is not None and block.last_op is not None

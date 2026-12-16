@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
 from xdsl.dialects.builtin import IntegerType, ModuleOp
@@ -27,6 +28,7 @@ from ouroboros.abi.libraries import interfaces
 from ouroboros.core.languages import Target
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
+    NUMBER_OF,
     BoolOp,
     BranchIndOp,
     CallIndOp,
@@ -40,10 +42,11 @@ from ouroboros.dialects.pcode import (
     StoreOp,
     UndefOp,
     constant,
+    fits,
     opcode_of,
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
-from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.merge import identity_loop
 from ouroboros.sleigh.types import OPCODES
 
@@ -94,6 +97,12 @@ LEAVES = (
     high.VarOp, high.SymbolOp, high.NamedOp,
 )  # fmt: skip
 FLOATS = frozenset(name for name in OPCODES.values() if name.startswith("FLOAT_"))
+# What is asked of every operation, answered by its class (see `fits`).
+_IS_STATEMENT = fits(*STATEMENTS, *CALLS)
+_IS_TRANSPARENT = fits(*TRANSPARENT)
+_IS_WRITTEN_IN_PLACE = fits(*LEAVES, *TRANSPARENT)
+_COMPUTES = fits(Compute)
+_ENDS_A_BODY = fits(scf.YieldOp, scf.ConditionOp, func.ReturnOp)
 
 
 def bits_of(value: SSAValue) -> int:
@@ -273,16 +282,17 @@ class Printer(ABC):
         hint = value.name_hint
         return hint if hint and hint[:1] == "m" and hint[1:].isdigit() else value
 
-    def find_signs(self) -> None:
+    def find_signs(self, ops: Sequence[Operation]) -> None:
         """Decide which variables are signed from how they are compared, divided and widened."""
         signed: set[object] = set()
         unsigned: set[object] = set()
-        for op in self.function.walk():
-            if not isinstance(op, Compute):
+        for op in ops:
+            if not _COMPUTES(type(op)):
                 continue
             name = OPCODES[opcode_of(op) or 0]
             if name in SIGNED_READS or name in UNSIGNED_READS:
-                read = op.inputs[:1] if name in ("INT_SRIGHT", "INT_RIGHT") else op.inputs
+                inputs = cast(Compute, op).inputs
+                read = inputs[:1] if name in ("INT_SRIGHT", "INT_RIGHT") else inputs
                 into = signed if name in SIGNED_READS else unsigned
                 into.update(self.sign_key(value) for value in read)
         self.signed_keys = signed - unsigned
@@ -320,7 +330,7 @@ class Printer(ABC):
     # Deciding what is written in place
 
     def is_statement(self, op: Operation) -> bool:
-        return isinstance(op, (*STATEMENTS, *CALLS))
+        return _IS_STATEMENT(type(op))
 
     def cheap(self, value: SSAValue) -> bool:
         """Whether writing a value out again wherever it is read costs nothing."""
@@ -341,27 +351,26 @@ class Printer(ABC):
         count = 0
         for use in value.uses:
             user = use.operation
-            if isinstance(user, TRANSPARENT):
+            if _IS_TRANSPARENT(type(user)):
                 count += self.readings(user.results[0])
             else:
                 count += 1
         return count
 
-    def classify(self) -> None:
+    def classify(self, ops: Sequence[Operation]) -> None:
         """Choose, last operation first, which values are written where they are read."""
-        for op in reversed(tuple(self.function.walk())):
-            if self.is_statement(op) or not op.results:
+        for op in reversed(ops):
+            if _IS_STATEMENT(type(op)) or not op.results:
                 continue
             value = op.results[0]
-            uses = self.readings(value)
-            if isinstance(op, (*LEAVES, *TRANSPARENT)):
+            if _IS_WRITTEN_IN_PLACE(type(op)):
                 self.inline.add(value)
             elif value.name_hint and value.name_hint[:1] == "m":
                 continue
             elif isinstance(op, LoadOp):
-                if uses == 1 and self.movable(op):
+                if self.readings(value) == 1 and self.movable(op):
                     self.inline.add(value)
-            elif uses == 1 or self.cheap(value):
+            elif self.readings(value) == 1 or self.cheap(value):
                 self.inline.add(value)
 
     def movable(self, load: LoadOp) -> bool:
@@ -468,6 +477,10 @@ class Printer(ABC):
         assert isinstance(op, Operation)
         value = op.results[0]
         bits = bits_of(value)
+        if type(op) in NUMBER_OF:
+            # A p-code computation, as most operations are. Its class is under none of
+            # the ones asked about below, so nothing is lost by asking this first.
+            return self.computed(cast(Compute, op), bits)
         if isinstance(op, ConstOp):
             return number(op.number, bits), PRIMARY
         if isinstance(op, arith.ConstantOp):
@@ -695,8 +708,16 @@ class Printer(ABC):
             at = text.find(name, at + 1)
         return False
 
+    def kept(self, op: Operation) -> None:
+        """Assign what `op` works out to its variable, when it has one of its own."""
+        if op.results and op.results[0] not in self.inline and op.results[0].uses:
+            text, _ = self.written(op)
+            self.assign(self.variable(op.results[0]), text)
+
     def statement(self, op: Operation) -> None:
-        if isinstance(op, StoreOp):
+        if not _IS_STATEMENT(type(op)):
+            self.kept(op)  # most operations, and none of the classes asked about below
+        elif isinstance(op, StoreOp):
             target, _ = self.place(op.address, bits_of(op.value))
             self.line(f"{target} = {self.wrap(op.value, LOOSEST)};")
         elif isinstance(op, CALLS):
@@ -722,17 +743,16 @@ class Printer(ABC):
             self.line(self.computed_jump(self.wrap(op.target, UNARY)))
         elif isinstance(op, cf.BranchOp | cf.ConditionalBranchOp | cf.SwitchOp):
             self.jump(op)
-        elif op.results and op.results[0] not in self.inline and op.results[0].uses:
-            text, _ = self.written(op)
-            self.assign(self.variable(op.results[0]), text)
+        else:
+            self.kept(op)
 
     def body(self, block: Block, results: Sequence[SSAValue] = ()) -> None:
         """Print a block, then hand its yielded values to `results`."""
         for op in block.ops:
-            if isinstance(op, scf.YieldOp):
-                self.copies([(r, v) for r, v in zip(results, op.operands, strict=True) if r.uses])
-            elif not isinstance(op, scf.ConditionOp | func.ReturnOp):
+            if not _ENDS_A_BODY(type(op)):
                 self.statement(op)
+            elif isinstance(op, scf.YieldOp):
+                self.copies([(r, v) for r, v in zip(results, op.operands, strict=True) if r.uses])
 
     def nested(self, region: Region, results: Sequence[SSAValue] = ()) -> list[str]:
         """The lines of a region printed one level in."""
@@ -882,9 +902,10 @@ class Printer(ABC):
     # The whole function
 
     def emit(self) -> str:
-        self.classify()
-        self.find_signs()
         region = self.function.body
+        ops = ops_of(region)
+        self.classify(ops)
+        self.find_signs(ops)
         first = region.blocks.first
         assert first is not None
         if first.next_block is None:
@@ -893,7 +914,7 @@ class Printer(ABC):
             self.blocks(region)
         signature = self.context.notes.get("signature", {"params": 0, "returns": False})
         returned = next(
-            (op.values[0] for op in self.function.walk() if isinstance(op, ReturnOp) and op.values),
+            (op.values[0] for op in ops if isinstance(op, ReturnOp) and op.values),
             None,
         )
         kind = None

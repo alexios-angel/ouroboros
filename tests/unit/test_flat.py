@@ -602,6 +602,32 @@ def test_every_form_of_record_is_written_and_made_anew() -> None:
     assert flat.text_number("made_up") != flat.text_number("another")
 
 
+def test_an_operation_made_bare_is_the_one_xdsl_makes() -> None:
+    """Field for field, for every class a function is made anew of."""
+    types = (int_type(8), int_type(1))
+    properties: dict[str, Attribute] = {"value": IntAttr(7)}
+    attributes: dict[str, Attribute] = {AT: IntAttr(0x1000)}
+    assert len(flat._CLASS_OF) > 70
+    for made in flat._CLASS_OF.values():
+        for carried in ((types, properties, attributes), ((), {}, {})):
+            ours = flat.bare(made, *carried)
+            theirs = made.create(
+                result_types=carried[0], properties=carried[1], attributes=carried[2]
+            )
+            assert type(ours) is type(theirs) is made
+            mine, xdsls = vars(ours), vars(theirs)
+            assert list(mine) != [] and set(mine) == set(xdsls), made.name
+            for name in set(mine) - {"results"}:
+                assert mine[name] == xdsls[name], (made.name, name)
+                assert type(mine[name]) is type(xdsls[name]), (made.name, name)
+            # What it carries is its own: another operation's is not changed with it.
+            assert ours.properties is not carried[1] and ours.attributes is not carried[2]
+            assert type(ours.results) is type(theirs.results)
+            told = [[(vars(r) | {"op": None}) for r in op.results] for op in (ours, theirs)]
+            assert told[0] == told[1] and len(told[0]) == len(carried[0]), made.name
+            assert all(result.op is ours for result in ours.results)
+
+
 def test_a_function_made_anew_goes_on_as_the_one_it_was_made_from(tmp_path: Path) -> None:
     """Decoded, and after every step to SSA form: the steps cannot tell the two apart."""
     lift = registry.get("frontends", "machine").lift

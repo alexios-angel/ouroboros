@@ -7,7 +7,7 @@ from typing import Any
 
 from xdsl.dialects import func
 from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Region
+from xdsl.ir import Operation, Region
 
 from ouroboros.analysis.session import Analysis
 
@@ -39,3 +39,25 @@ def body_of(module: ModuleOp) -> Region:
     """The body of the one function a module holds."""
     function = next(op for op in module.ops if isinstance(op, func.FuncOp))
     return function.body
+
+
+def ops_of(region: Region) -> list[Operation]:
+    """Every operation in `region`, in the order `Region.walk()` gives them.
+
+    An operation comes before the ones in its own regions. xDSL's walk hands each
+    operation up through a generator for every level it is nested at; a function is
+    walked many times over, and a list made in one go costs a third of that.
+    """
+    found: list[Operation] = []
+
+    def visit(region: Region) -> None:
+        for block in region.blocks:
+            op = block.first_op
+            while op is not None:
+                found.append(op)
+                for inner in op.regions:
+                    visit(inner)
+                op = op.next_op
+
+    visit(region)
+    return found

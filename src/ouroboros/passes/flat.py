@@ -136,7 +136,7 @@ from xdsl.dialects.builtin import (
     i32,
     i64,
 )
-from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, BlockArgument, Operation, OpResult, Region, SSAValue
 from xdsl.ir.core import SSAValues, _Operand, _Successor
 
 from ouroboros.dialects import high
@@ -1074,6 +1074,35 @@ def _carried(
     return attributes, properties
 
 
+_NOTHING_READ: SSAValues[SSAValue] = SSAValues()
+
+
+def bare(
+    made: type[Operation],
+    result_types: Sequence[Attribute],
+    properties: Mapping[str, Attribute],
+    attributes: Mapping[str, Attribute],
+) -> Operation:
+    """What `made.create` gives for these: an operation that reads nothing and leads nowhere.
+
+    `create` goes through xDSL's `__init__`, which links in the operands and successors
+    there are none of and reads the class's definition for what it gives by default,
+    at three times the cost of setting the fields it leaves. That is only the same
+    for a class that is given nothing by default, as every class `build` makes is.
+    """
+    op = made.__new__(made)
+    op._operands = _NOTHING_READ
+    op._operand_uses = ()
+    op.results = SSAValues([OpResult(kind, op, index) for index, kind in enumerate(result_types)])
+    op.properties = dict(properties)
+    op.attributes = dict(attributes)
+    op.location = UNKNOWN_LOC
+    op._successors = ()
+    op._successor_uses = ()
+    op.regions = ()
+    return op
+
+
 def build(region: Region, numbers: Sequence[int], spaces: Sequence[str]) -> None:
     """Make the function `numbers` describe, and have `region` hold it in place of its own.
 
@@ -1129,9 +1158,7 @@ def build(region: Region, numbers: Sequence[int], spaces: Sequence[str]) -> None
                     whole |= (numbers[at] & _WORD) << shift
                     at += 1
                 properties = {"value": _number(whole, width // 8)}
-            op = _CLASS_OF[kind].create(
-                result_types=result_types, properties=properties, attributes=attributes
-            )
+            op = bare(_CLASS_OF[kind], result_types, properties, attributes)
             op.parent = block
             op._prev_op = before
             if before is None:

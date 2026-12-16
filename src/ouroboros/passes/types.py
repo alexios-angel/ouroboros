@@ -28,10 +28,11 @@ from ouroboros.dialects.pcode import (
     VarnodeAttr,
     compute,
     constant,
+    fits,
     int_type,
     size_of,
 )
-from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.prototype import c_string
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.simplify import simplify
@@ -110,9 +111,15 @@ def _replace(op: Operation, index: int, made: Operation | None) -> bool:
     return True
 
 
+# The operations that read an address or are handed one.
+_TAKES_AN_ADDRESS = fits(LoadOp, StoreOp, CallOp, CallIndOp, high.CallOp)
+
+
 def recover_types(region: Region, program: ProgramDB) -> bool:
     changed = False
-    for op in tuple(region.walk()):
+    for op in ops_of(region):
+        if not _TAKES_AN_ADDRESS(type(op)):
+            continue
         if isinstance(op, LoadOp):
             changed |= _replace(op, 0, _address(program, op.address, size_of(op.result)))
         elif isinstance(op, StoreOp):
@@ -130,7 +137,7 @@ def narrow_returns(region: Region, context: FunctionContext) -> bool:
     A function that returns `int` leaves it in the low half of a register,
     and what the caller is given is that half.
     """
-    exits = [op for op in region.walk() if isinstance(op, ReturnOp) and op.values]
+    exits = [op for op in ops_of(region) if isinstance(op, ReturnOp) and op.values]
     widths: set[int] = set()
     signs: set[str] = set()
     for op in exits:
@@ -181,7 +188,7 @@ def narrow_parameters(region: Region, context: FunctionContext) -> bool:
     sizes: dict[str, int] = signature.setdefault("param_sizes", {})
     bigendian = context.analysis.language.register_space.bigendian
     changed = False
-    for op in tuple(region.walk()):
+    for op in ops_of(region):
         if not isinstance(op, InputOp):
             continue
         space, offset, size = op.varnode.key
@@ -226,7 +233,7 @@ def narrow_parameters(region: Region, context: FunctionContext) -> bool:
 def narrow_calls(region: Region, program: ProgramDB) -> bool:
     """Give each call's arguments and result the widths its callee was found to use."""
     changed = False
-    for op in tuple(region.walk()):
+    for op in ops_of(region):
         if not isinstance(op, high.CallOp):
             continue
         function = program.function_named(op.callee.data)

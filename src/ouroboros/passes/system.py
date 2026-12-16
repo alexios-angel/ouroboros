@@ -15,8 +15,17 @@ from xdsl.ir import Operation, Region, SSAValue
 from ouroboros.abi.profiles import Field, Profile
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import high
-from ouroboros.dialects.pcode import AT, CallOp, InputOp, LoadOp, StoreOp, constant, size_of
-from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.dialects.pcode import (
+    AT,
+    CallOp,
+    InputOp,
+    LoadOp,
+    StoreOp,
+    constant,
+    fits,
+    size_of,
+)
+from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.rules import match
 from ouroboros.passes.ssa import register_key
 
@@ -67,11 +76,17 @@ def _where(op: Operation, entry: int) -> int:
     return entry
 
 
+# The operations that may reach the system: a register read, a call, memory read or written.
+_MAY_REACH_THE_SYSTEM = fits(InputOp, CallOp, LoadOp, StoreOp)
+
+
 def name_system(region: Region, abi: Profile, context: FunctionContext) -> None:
     language = context.analysis.language
     found: list[tuple[int, str, str]] = context.notes.setdefault("findings", [])
     thread = register_key(language, abi.thread_register) if abi.thread_register else None
-    for op in tuple(region.walk()):
+    for op in ops_of(region):
+        if not _MAY_REACH_THE_SYSTEM(type(op)):
+            continue
         if isinstance(op, InputOp) and op.varnode.key == thread:
             made = _named(abi.thread_block, abi.thread_structure, op.result)
             _before(op, made)

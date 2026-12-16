@@ -13,7 +13,8 @@ Every value is an integer as wide as its varnode, so a one-byte flag is an `i8`.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from functools import lru_cache
+from functools import cache, lru_cache
+from types import UnionType
 from typing import Any
 
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, IntegerAttr, IntegerType, StringAttr, i1
@@ -119,6 +120,22 @@ def compute(opcode: int, inputs: Sequence[SSAValue], size: int) -> Compute:
 def opcode_of(op: Operation) -> int | None:
     """The p-code number of a computation, as `sleigh.types.OPCODES` has it."""
     return NUMBER_OF.get(type(op))
+
+
+def fits(*classes: type | UnionType) -> Callable[[type], bool]:
+    """A function saying whether a class is one of `classes`, or under one of them.
+
+    `fits(A, B)(type(op))` is `isinstance(op, (A, B))`. The class of an operation is an
+    abstract base class, and one of those is asked whether it has an instance by
+    Python code, anew every time the answer is no. The answer depends on the class
+    alone, so it is kept by class for whoever asks the same of every operation.
+    """
+
+    @cache
+    def of(made: type) -> bool:
+        return issubclass(made, classes)
+
+    return of
 
 
 @irdl_op_definition
