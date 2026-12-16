@@ -17,6 +17,8 @@ def test_program_file_is_versioned_and_reopens(tmp_path: Path) -> None:
         program.add_symbol(0x10, "a", "label")
         assert program.execute("PRAGMA page_size").fetchone() == (1024,)
         assert program.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        # A commit goes to the log, and the log waits for the disk when it is folded in.
+        assert program.execute("PRAGMA synchronous").fetchone() == (1,)
     with ProgramDB(path) as program:
         assert program.execute("PRAGMA user_version").fetchone() == (VERSION,)
         assert [symbol.name for symbol in program.symbols_at(0x10)] == ["a"]

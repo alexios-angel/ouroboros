@@ -18,6 +18,11 @@ Expression = Callable[["Walker"], int]
 
 _M64 = (1 << 64) - 1
 CACHE_SIZE = 512
+# Decision trees, by the file they were read from and their table. A tree is the
+# same for every program of a language, and building the one every instruction
+# starts at is most of what opening a language costs, so a tree is built once in
+# a process. All the trees of a language together are a few megabytes.
+_TREES: dict[tuple[str, int, int, int], Subtable] = {}
 
 
 class DecodeError(Exception):
@@ -123,11 +128,18 @@ class Constructor:
 
 
 class Language:
-    """Hands out constructors, decision trees and symbols, keeping few in memory."""
+    """Hands out constructors, decision trees and symbols.
+
+    Few constructors and symbols are kept in memory at a time. A decision tree,
+    once built, is kept for every later opening of the same file.
+    """
 
     def __init__(self, language_id: str, path: Path | None = None) -> None:
         self.id = language_id
         self.path = path or psla_path(language_id)
+        # A file that was written again is another file.
+        stat = self.path.stat()
+        self._file = (str(self.path), stat.st_mtime_ns, stat.st_size)
         self._db = sqlite3.connect(f"file:{self.path.as_posix()}?mode=ro", uri=True)
         meta = dict(self._db.execute("SELECT key, value FROM meta"))
         self.bigendian = bool(meta["bigendian"])
@@ -174,10 +186,15 @@ class Language:
         return (unpack_text(register)[2] + 3) // 4
 
     def _subtable(self, ident: int) -> Subtable:
-        name, tree = self._db.execute(
-            "SELECT name, tree FROM subtables WHERE id = ?", (ident,)
-        ).fetchone()
-        return Subtable(ident, name, None if tree is None else _tree(unpack(tree)))
+        key = (*self._file, ident)
+        found = _TREES.get(key)
+        if found is None:
+            name, tree = self._db.execute(
+                "SELECT name, tree FROM subtables WHERE id = ?", (ident,)
+            ).fetchone()
+            built = None if tree is None else _tree(unpack(tree))
+            found = _TREES[key] = Subtable(ident, name, built)
+        return found
 
     def _symbol(self, ident: int) -> Symbol | Subtable:
         row = self._db.execute("SELECT kind, name, data FROM symbols WHERE id = ?", (ident,))

@@ -97,8 +97,10 @@ class ProgramDB:
         try:
             if self._db.execute("PRAGMA user_version").fetchone()[0] == 0:
                 self._db.execute("PRAGMA page_size = 1024")
-            self._db.execute("PRAGMA journal_mode = WAL")
+            # Said before the log is turned on, so that making a new file waits
+            # for the disk one time less.
             self._db.execute("PRAGMA synchronous = NORMAL")
+            self._db.execute("PRAGMA journal_mode = WAL")
             # The log is folded into the file every 8 MiB of it, not every 1 MiB: a commit
             # is as safe as it was, and far fewer of them wait for the disk.
             self._db.execute("PRAGMA wal_autocheckpoint = 8192")

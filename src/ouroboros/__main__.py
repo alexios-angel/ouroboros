@@ -15,6 +15,7 @@ import os
 import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 
 from ouroboros import __version__
@@ -693,6 +694,8 @@ def _languages(args: argparse.Namespace) -> int:
     return 0
 
 
+# The same for every command line, so one serves a process that runs several.
+@cache
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ouro", description=__doc__)
     parser.add_argument("--version", action="version", version=f"ouro {__version__}")

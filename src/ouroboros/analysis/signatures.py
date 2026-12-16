@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 
 from ouroboros.analysis.flow import import_vm, imported_name
-from ouroboros.analysis.patterns import LONGEST, FunctionStarts, byte_pattern
+from ouroboros.analysis.patterns import LONGEST, byte_pattern, function_starts
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
 from ouroboros.db.program import Segment
@@ -61,7 +61,7 @@ class Prologues:
     def run(self, analysis: Analysis, address: int) -> None:
         program = analysis.program
         segment = program.segment_at(address)
-        starts = FunctionStarts(program.meta("language"), program.meta("compiler", "default"))
+        starts = function_starts(program.meta("language"), program.meta("compiler", "default"))
         if segment is None or not starts:
             return
         for base, data in chunks(analysis, segment, LONGEST):

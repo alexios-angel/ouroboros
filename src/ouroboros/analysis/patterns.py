@@ -13,14 +13,14 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
 from fnmatch import fnmatchcase
-from functools import lru_cache
+from functools import cache, lru_cache
 from typing import NamedTuple
 
 from lark import Token, Transformer
 from lark.exceptions import LarkError
 
 from ouroboros.core.grammar import compiled
-from ouroboros.sleigh.specs import pattern_folder
+from ouroboros.sleigh.specs import data_root, pattern_folder
 
 # The longest pattern in the shipped files is well under this many bytes.
 LONGEST = 64
@@ -187,6 +187,16 @@ class FunctionStarts:
                     if not before or any(lead.at(data, at - lead.size) for lead in before):
                         found.add(at)
         return sorted(found)
+
+
+def function_starts(language_id: str, compiler: str) -> FunctionStarts:
+    """The patterns of a language and compiler, read once from the folder they lie in."""
+    return _starts(str(data_root()), language_id, compiler)
+
+
+@cache
+def _starts(_folder: str, language_id: str, compiler: str) -> FunctionStarts:
+    return FunctionStarts(language_id, compiler)
 
 
 def _data(node: ET.Element | None) -> list[str]:

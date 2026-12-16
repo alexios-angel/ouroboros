@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ouroboros.abi.profiles import conventions, profile_for
-from ouroboros.analysis.patterns import FunctionStarts, byte_pattern, read_pattern
+from ouroboros.analysis.patterns import byte_pattern, function_starts, read_pattern
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
@@ -65,7 +65,10 @@ def test_pattern_notation() -> None:
 
 
 def test_function_start_needs_what_comes_before() -> None:
-    starts = FunctionStarts(X64, "gcc")
+    starts = function_starts(X64, "gcc")
+    # The files are read once for a language and compiler.
+    assert function_starts(X64, "gcc") is starts
+    assert function_starts(X64, "default") is not starts
     prologue = bytes.fromhex("554889e5")
     assert starts.find(b"\xc3\x90" + prologue + bytes(8)) == [2]
     unknown = b"\x01\x02" + prologue + bytes(8)

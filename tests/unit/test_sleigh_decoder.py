@@ -15,6 +15,20 @@ def x86() -> tuple[Decoder, int]:
     return Decoder(language), language.default_context()
 
 
+def test_a_decision_tree_is_built_once_for_a_file() -> None:
+    first, second = Language("x86:LE:64:default"), Language("x86:LE:64:default")
+    try:
+        # The tree every instruction starts at is most of what opening costs.
+        assert first.root is second.root
+        assert second.subtable(first.root.id) is first.root
+        # A file that is written again counts as another.
+        stat = first.path.stat()
+        assert first._file == (str(first.path), stat.st_mtime_ns, stat.st_size)
+    finally:
+        first.close()
+        second.close()
+
+
 def test_decodes_text_length_and_pcode(x86: tuple[Decoder, int]) -> None:
     decoder, context = x86
     names = [space.name for space in decoder.language.spaces]
