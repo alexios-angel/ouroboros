@@ -70,6 +70,8 @@ CODE, TABLE, DATA = 0x1000, 0x2000, 0x3000
 STRLEN, MEMCPY, OWN = 0x1F00, 0x1F10, 0x1F20
 SP = Varnode(REGISTER, 0x20, 8)
 A, B, C, D = (Varnode(REGISTER, at, 8) for at in (0x0, 0x8, 0x10, 0x18))
+# Where a call of the made-up convention leaves its result.
+RESULT = Varnode(REGISTER, 0x28, 8)
 FLAGS = [Varnode(REGISTER, 0x200 + at, 1) for at in range(3)]
 FLAG = FLAGS[0]
 TEMPORARY = Varnode(UNIQUE, 0x100, 8)
@@ -109,6 +111,9 @@ class Program:
         return None
 
     def read(self, address: int, size: int) -> bytes:
+        if address >= DATA:
+            # What the file starts the program's data with.
+            return bytes([0x11]) * size
         # Its code is all zeros.
         return self.table[address - TABLE :][:size] if address >= TABLE else bytes(size)
 
@@ -117,20 +122,24 @@ class Program:
         return SimpleNamespace(thunk=names[address]) if address in names else None
 
 
-def made_up(table: bytes = b"", extra_pop: int = 8) -> Any:
-    """An analysis made up for a test: a language of 64 bits, a convention and a program.
+def made_up(table: bytes = b"", extra_pop: int = 8, pointer: int = 8) -> Any:
+    """An analysis made up for a test: a language, a convention and a program.
 
-    A call changes `A` and `B` and pops the address it comes back to.
+    Its addresses are `pointer` bytes wide. A call changes `A`, takes its argument in
+    `B`, gives its result in `RESULT`, and pops the address it comes back to.
     """
-    registers = {"SP": tuple(SP), "A": tuple(A), "B": tuple(B)}
+    registers = {"SP": tuple(SP), "A": tuple(A), "B": tuple(B), "RESULT": tuple(RESULT)}
     language = SimpleNamespace(
-        default_space=SimpleNamespace(index=RAM, size=8),
+        default_space=SimpleNamespace(index=RAM, size=pointer),
         spaces=[SimpleNamespace(bigendian=index == BIG) for index in range(BIG + 1)],
         bigendian=False,
         register=registers.get,
     )
     default = SimpleNamespace(
-        killed_by_call=["A"], integer_arguments=["B"], integer_result="A", extra_pop=extra_pop
+        killed_by_call=["A"],
+        integer_arguments=["B"],
+        integer_result="RESULT",
+        extra_pop=extra_pop,
     )
     conventions = SimpleNamespace(stack_pointer="SP", default=default)
     return SimpleNamespace(language=language, conventions=conventions, program=Program(table))
@@ -612,6 +621,8 @@ def test_a_call_changes_what_the_convention_says_and_memory_unless_it_is_known_n
         store(slot, const(7)),
         store(const(DATA), const(9)),
         op("COPY", A, const(1)),
+        op("COPY", B, const(3)),
+        op("COPY", RESULT, const(4)),
         op("COPY", C, const(2)),
         call,
         load(D, slot),
@@ -619,8 +630,10 @@ def test_a_call_changes_what_the_convention_says_and_memory_unless_it_is_known_n
     ]
     sets = agreed(made_up(), lone(*ops))
     after = (CODE, len(ops))
-    # The call changes one register and keeps the other, and pops where it comes back to.
-    assert sets.at(after, A) is None and sets.at(after, C) == ValueSet.of({2}, 64)
+    # The call changes the register it may use, the one its argument comes in and the
+    # one its result comes back in, keeps the other, and pops where it comes back to.
+    assert all(sets.at(after, changed) is None for changed in (A, B, RESULT))
+    assert sets.at(after, C) == ValueSet.of({2}, 64)
     assert sets.at(after, SP) == ValueSet.of({8}, 64, stack=True)
     # The frame is the function's own; what was stored in memory is kept by a function
     # known not to write any.
@@ -638,8 +651,65 @@ def test_the_stack_pointer_is_an_offset_after_a_call_and_after_it_is_aligned() -
     # The frame is taken to be aligned to sixteen bytes already; another mask loses it.
     aligned = lone(op("INT_AND", SP, SP, const(-0x10)))
     assert agreed(made_up(), aligned).at((CODE, 1), SP) == ValueSet.of({0}, 64, stack=True)
-    masked = lone(op("INT_AND", SP, SP, const(-0x20)))
-    assert agreed(made_up(), masked).at((CODE, 1), SP) is None
+    for other in (-0x20, -0x8):
+        masked = lone(op("INT_AND", SP, SP, const(other)))
+        assert agreed(made_up(), masked).at((CODE, 1), SP) is None
+
+
+def test_the_stack_pointer_is_as_wide_as_an_address_whatever_its_register() -> None:
+    # Addresses of four bytes, kept in a register of eight.
+    sets = agreed(made_up(pointer=4), lone(op("COPY", A, SP)))
+    assert sets.at((CODE, 0), SP) == ValueSet.of({0}, 32, stack=True)
+    assert sets.at((CODE, 1), A) == ValueSet.of({0}, 32, stack=True)
+
+
+def test_a_read_through_more_than_one_stack_address_is_not_known() -> None:
+    slot, either = Varnode(UNIQUE, 0x200, 8), Varnode(UNIQUE, 0x208, 8)
+    ops = [
+        op("INT_SUB", slot, SP, const(0x10)),
+        store(slot, const(7)),
+        # The address read through is that slot's, or the one a byte above it.
+        op("INT_AND", B, B, const(1)),
+        op("INT_ADD", either, slot, B),
+        load(C, either),
+        load(D, slot),
+    ]
+    sets = agreed(made_up(), lone(*ops))
+    after = (CODE, len(ops))
+    assert sets.at(after, either) == ValueSet.of({-0x10, -0xF}, 64, stack=True)
+    assert sets.at(after, C) is None and sets.at(after, D) == ValueSet.of({7}, 64)
+
+
+def test_a_jump_read_from_the_stack_after_a_call_goes_by_what_the_call_pops() -> None:
+    # The target is stored where the stack pointer points once the call has come back.
+    slot = Varnode(UNIQUE, 0x200, 8)
+    ops = [
+        op("INT_ADD", slot, SP, const(8)),
+        store(slot, const(CODE + 0x40)),
+        op("CALL", None, memory(OWN)),
+        load(TEMPORARY, SP),
+        op("BRANCHIND", None, TEMPORARY),
+    ]
+    # `agreed` has `jump_targets` ask the twin, which must be told what a call pops.
+    assert agreed(made_up(), lone(*ops)).jump_targets() == {CODE: [CODE + 0x40]}
+    assert agreed(made_up(extra_pop=0), lone(*ops)).jump_targets() == {}
+
+
+def test_only_what_the_file_fixes_whole_and_the_program_cannot_change_is_read() -> None:
+    # A table of one number, and four bytes more.
+    analysis = made_up(table_of(7) + bytes(4))
+    ops = [
+        op("COPY", A, memory(TABLE)),
+        # Four of these eight bytes are past the end of what the file has.
+        op("COPY", B, memory(TABLE + 8)),
+        # What the program may change is not fixed, whatever the file starts it with.
+        op("COPY", C, memory(DATA)),
+        load(D, const(DATA)),
+    ]
+    sets = agreed(analysis, lone(*ops))
+    after = (CODE, len(ops))
+    assert sets.at(after, A) == ValueSet.of({7}, 64)
+    assert all(sets.at(after, unknown) is None for unknown in (B, C, D))
 
 
 def test_the_low_part_of_a_place_is_read_where_the_low_bytes_come_first() -> None:
@@ -786,12 +856,12 @@ def test_the_twin_says_what_it_cannot_read_and_hands_on_what_the_program_raises(
     assert solve([node], (CODE, 0), known, True) == LEFT + why
 
     # What the program raises when it is asked, the Python's own solve raises too.
-    def failing(error: BaseException) -> Any:
+    def failing(error: BaseException, asked_for: str = "segment_at") -> Any:
         def raising(address: int) -> None:
             raise error
 
         broken = made_up(table_of(1))
-        broken.program.segment_at = raising
+        setattr(broken.program, asked_for, raising)
         return broken
 
     broken, graph = failing(OSError("the file is gone")), graph_of(node)
@@ -801,6 +871,18 @@ def test_the_twin_says_what_it_cannot_read_and_hands_on_what_the_program_raises(
     # The user's Ctrl+C is no failure of a solve: the twin stops, and it is raised again.
     with pytest.raises(KeyboardInterrupt):
         asked(failing(KeyboardInterrupt()), graph)
+    # So it is with what a call asks of its callee.
+    broken, called = (
+        failing(OSError("no such table"), "function_at"),
+        lone(op("CALL", None, memory(STRLEN))),
+    )
+    assert asked(broken, called) == LEFT + "the Python raised when it was asked"
+    with pytest.raises(OSError, match="no such table"):
+        jump_targets(broken, called)
+    # The Python takes any answer for yes or no; the twin only a truth value.
+    known = Known(analysis)
+    known.leaves_memory = lambda address: 1
+    assert solve(handed(called), (CODE, 0), known, True) == LEFT + NOT_HELD
 
 
 def test_the_twin_numbers_the_operations_as_the_python_does() -> None:
@@ -837,7 +919,7 @@ def test_one_computation_comes_to_what_the_python_works_out() -> None:
         ), asking
 
     # Every p-code number and a few past the last.
-    for code, size in product(range(max(OPCODES) + 4), (0, 1, 2, 4, 8, 16)):
+    for code, size in product(range(max(OPCODES) + 4), (0, 1, 2, 4, 8, 15, 16)):
         full = (1 << 8 * size) - 1
         # The ends of what the bytes hold, around the sign bit, and what does not fit them.
         edges = {0, 1, 2, 9, full >> 1, (full >> 1) + 1, full - 1, full, full + 2}

@@ -272,6 +272,8 @@ mod tests {
         assert_eq!(sets.load(&state, &offsets(&[-8]), 8), Ok(None));
         assert_eq!(sets.load(&state, &offsets(&[-16]), 4), Ok(None));
         assert_eq!(sets.load(&state, &offsets(&[-8, -16]), 4), Ok(None));
+        // Nor is the first of two addresses read when it is the one with a slot.
+        assert_eq!(sets.load(&state, &offsets(&[-8, 0]), 4), Ok(None));
         let far = offsets(&[i128::from(i64::MAX) + 1]);
         assert_eq!(sets.load(&state, &far, 4), Err(FAR));
     }

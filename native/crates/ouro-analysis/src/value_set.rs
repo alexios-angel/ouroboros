@@ -559,6 +559,14 @@ mod tests {
         let joined = ValueSet::join(&evens, &plain(&[4001], 16));
         let expected = interval(16, 1, 0, 4001);
         assert_eq!(joined, Ok(Some(Rc::new(ValueSet::Plain(expected)))));
+        // As many as a set lists are still listed.
+        let fewer = plain(&(0..1023).map(|n| 2 * n).collect::<Vec<_>>(), 16);
+        let joined = ValueSet::join(&fewer, &plain(&[4001], 16)).expect("no stop");
+        let ValueSet::Plain(listed) = &*joined.expect("a set") else {
+            panic!("plain numbers join to plain numbers");
+        };
+        assert_eq!(members(listed).len(), 1024);
+        assert_eq!((listed.stride, listed.low, listed.high), (1, 0, 4001));
     }
 
     #[test]
@@ -590,6 +598,13 @@ mod tests {
         let low = offsets(&(0..1024).collect::<Vec<_>>());
         let high = offsets(&(1024..1026).collect::<Vec<_>>());
         assert_eq!(ValueSet::join(&low, &high), Err(TOO_MANY_OFFSETS));
+        // As many as a set lists are listed still.
+        let fewer = offsets(&(0..1023).collect::<Vec<_>>());
+        let joined = ValueSet::join(&fewer, &offsets(&[5000])).expect("no stop");
+        let ValueSet::Stack(listed) = &*joined.expect("a set") else {
+            panic!("offsets join to offsets");
+        };
+        assert_eq!(listed.members.len(), 1024);
         assert_eq!(Stack::of((0..1025).collect(), 64), Ok(None));
         assert!(
             Stack::of((0..1024).collect(), 64)

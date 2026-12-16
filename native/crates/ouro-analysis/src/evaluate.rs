@@ -246,6 +246,8 @@ mod tests {
         assert_eq!(of(INT_SUB, &[0, 1], 2), Some(0xFFFF));
         assert_eq!(of(INT_MULT, &[u128::MAX, 2], 16), Some(u128::MAX - 1));
         assert_eq!(of(INT_2COMP, &[1], 16), Some(u128::MAX));
+        // One byte less than the widest is cut as every narrower width is.
+        assert_eq!(of(INT_2COMP, &[1], 15), Some((1 << 120) - 1));
     }
 
     #[test]

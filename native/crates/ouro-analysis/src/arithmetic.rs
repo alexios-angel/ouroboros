@@ -301,6 +301,13 @@ mod tests {
             of(INT_XOR, &[plain(&many(), 64), plain(&many(), 64)]),
             Ok(None)
         );
+        // Twenty-five by forty is a thousand pairs, and each is worked out;
+        // twenty-five by forty-one is one pair too many.
+        let few: Vec<u128> = (0..25).collect();
+        let worked = of(INT_XOR, &[plain(&few, 64), plain(&many(), 64)]);
+        assert_eq!(worked, Ok(Some(plain(&(0..64).collect::<Vec<_>>(), 64))));
+        let more: Vec<u128> = (0..41).collect();
+        assert_eq!(of(INT_XOR, &[plain(&few, 64), plain(&more, 64)]), Ok(None));
     }
 
     #[test]
@@ -366,6 +373,9 @@ mod tests {
             of(INT_LEFT, &[Rc::clone(&wide), plain(&[1, 2], 64)]),
             Ok(None)
         );
+        // Not even nought alone, as an interval no solve makes, is shifted by its width.
+        let nought = interval(64, 1, 0, 0);
+        assert_eq!(of(INT_LEFT, &[nought, plain(&[64], 64)]), Ok(None));
         assert_eq!(
             of(INT_MULT, &[Rc::clone(&wide), plain(&[1, 2], 64)]),
             Ok(None)
