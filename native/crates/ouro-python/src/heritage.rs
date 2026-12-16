@@ -35,26 +35,42 @@ impl Counts {
         }
     }
 
-    /// What the Python is given for one run of a twin, counted. `run` is
-    /// what `catch_unwind` gave: a panic in the twin leaves the function to
-    /// the Python like any stop, and `failed` says so in words.
-    pub fn answer(&self, run: std::thread::Result<Result<Done, Stop>>, failed: &str) -> Answer {
+    /// Count one run of a twin: what it made, or why the function is left
+    /// to the Python, in words. `run` is what `catch_unwind` gave: a panic
+    /// in the twin leaves the function to the Python like any stop, and
+    /// `failed` says so.
+    pub fn tally<T, S: ToString>(
+        &self,
+        run: std::thread::Result<Result<T, S>>,
+        failed: &str,
+    ) -> Result<T, String> {
         let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
         match run {
-            Ok(Ok(done)) => {
+            Ok(Ok(made)) => {
                 count(&self.described);
-                let signature = done.signature.map(|found| (found.params, found.returns));
-                Answer::Described((done.rested, done.function, signature, done.frame))
+                Ok(made)
             }
             Ok(Err(stop)) => {
                 count(&self.left);
-                Answer::Left(stop.to_string())
+                Err(stop.to_string())
             }
             Err(_) => {
                 count(&self.left);
                 count(&self.faults);
-                Answer::Left(failed.to_owned())
+                Err(failed.to_owned())
             }
+        }
+    }
+
+    /// What the Python is given for one run of `heritage` or of `lift`,
+    /// counted as [`Counts::tally`] counts it.
+    pub fn answer(&self, run: std::thread::Result<Result<Done, Stop>>, failed: &str) -> Answer {
+        match self.tally(run, failed) {
+            Ok(done) => {
+                let signature = done.signature.map(|found| (found.params, found.returns));
+                Answer::Described((done.rested, done.function, signature, done.frame))
+            }
+            Err(why) => Answer::Left(why),
         }
     }
 

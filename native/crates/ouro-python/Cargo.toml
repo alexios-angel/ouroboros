@@ -19,6 +19,7 @@ doctest = false
 
 [dependencies]
 num-bigint.workspace = true
+ouro-analysis.workspace = true
 ouro-ir.workspace = true
 ouro-sleigh.workspace = true
 pyo3.workspace = true

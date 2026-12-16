@@ -72,6 +72,15 @@ TWINS: Final = {
         *_DECODER,
         *_HERITAGE,
     ),
+    # The value sets run on the worklist engine and ask the emulator what a
+    # computation of numbers comes to.
+    "valuesets": (
+        "analysis/vsa.py",
+        "analysis/dataflow/engine.py",
+        "analysis/dataflow/graph.py",
+        "emulation/vm.py",
+        "sleigh/types.py",
+    ),
 }
 
 

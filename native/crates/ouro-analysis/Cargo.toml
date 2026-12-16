@@ -1,0 +1,19 @@
+[package]
+name = "ouro-analysis"
+version = "0.1.0"
+description = "The value sets of ouroboros.analysis, as a compiled twin of the Python."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+indexmap.workspace = true
+num-integer.workspace = true
+ouro-sleigh.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

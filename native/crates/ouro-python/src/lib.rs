@@ -2,8 +2,9 @@
 //!
 //! This crate only translates. What a twin computes is in a crate of its own
 //! that knows nothing of Python (`ouro-sleigh` for the instruction decoder,
-//! `ouro-ir` for the decompiler's passes), and this one turns Python's
-//! arguments into that crate's, and its results and errors back into Python's.
+//! `ouro-ir` for the decompiler's passes, `ouro-analysis` for the value
+//! sets), and this one turns Python's arguments into that crate's, and its
+//! results and errors back into Python's.
 //!
 //! `ouroboros.core.native` loads the module, and only while the Python
 //! sources it repeats are unchanged since it was built.
@@ -23,6 +24,7 @@ mod host;
 mod lift;
 mod objects;
 mod simplify;
+mod valuesets;
 
 use pyo3::prelude::*;
 
@@ -38,16 +40,19 @@ mod module {
     use crate::lift::{lift, lift_counts};
     #[pymodule_export]
     use crate::simplify::{simplify, simplify_counts, simplify_knows};
+    #[pymodule_export]
+    use crate::valuesets::{value_sets, value_sets_counts, value_sets_evaluate};
 
     /// Tell the Python which layout of a language image this build reads, the
-    /// p-code numbers `simplify` knows by name, and the classes the twins
-    /// know by name: each with its kind and what the twins take for granted
-    /// of it (how many successors it hands values to, whether it ends a
-    /// block, whether it is dead once nothing reads it).
+    /// p-code numbers `simplify` knows by name and those the value sets do,
+    /// and the classes the twins know by name: each with its kind and what
+    /// the twins take for granted of it (how many successors it hands values
+    /// to, whether it ends a block, whether it is dead once nothing reads it).
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("IMAGE_FORMAT", ouro_sleigh::image::FORMAT)?;
         module.add("OPCODE_NAMES", ouro_ir::kinds::OPCODE_NAMES.to_vec())?;
+        module.add("VALUE_SET_OPCODES", ouro_analysis::opcode::NAMES.to_vec())?;
         let classes: Vec<_> = ouro_ir::kinds::CLASS_NAMES
             .iter()
             .filter_map(|(name, kind)| {

@@ -1,7 +1,13 @@
 # The compiled twins of ouro's hot Python. See README.md in this folder.
 [workspace]
 resolver = "3"
-members = ["crates/ouro-ir", "crates/ouro-python", "crates/ouro-sleigh", "crates/ouro-solver"]
+members = [
+    "crates/ouro-analysis",
+    "crates/ouro-ir",
+    "crates/ouro-python",
+    "crates/ouro-sleigh",
+    "crates/ouro-solver",
+]
 
 [workspace.package]
 edition = "2024"
@@ -10,9 +16,13 @@ license = "Apache-2.0 WITH LLVM-exception"
 publish = false
 
 [workspace.dependencies]
+ouro-analysis = { path = "crates/ouro-analysis" }
 ouro-ir = { path = "crates/ouro-ir" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
 bytemuck = { version = "1.25", features = ["derive"] }
+# A map that keeps its keys in the order they were put in, as a Python
+# dictionary does: the value sets are found in that order.
+indexmap = "2.15"
 # A number wider than Rust's own passes to and from a Python integer as a
 # `BigUint`, which `pyo3` knows. The rule of the group `mba` works with numbers
 # that have a sign and no widest, as the Python does: `BigInt`, and the

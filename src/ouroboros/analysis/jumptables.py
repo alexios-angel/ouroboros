@@ -11,7 +11,7 @@ from __future__ import annotations
 from ouroboros.analysis.dataflow.graph import function_graph
 from ouroboros.analysis.flow import function_containing
 from ouroboros.analysis.session import Analysis
-from ouroboros.analysis.vsa import ValueSets
+from ouroboros.analysis.vsa import jump_targets as value_set_targets
 from ouroboros.core.registry import register_analyzer
 from ouroboros.emulation.vm import INDIRECT, VM
 from ouroboros.sleigh.types import Varnode
@@ -74,7 +74,7 @@ class ValueSetJumps:
         if entry is None or function is None or function.thunk is not None:
             # A thunk's jump goes where the loader says, not through a table.
             return
-        targets = ValueSets(analysis, function_graph(analysis, entry)).jump_targets().get(address)
+        targets = value_set_targets(analysis, function_graph(analysis, entry)).get(address)
         if not targets:
             # Last, walk the function with unknown arguments and ask the solver.
             targets = jump_targets(analysis, entry, address)

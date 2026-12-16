@@ -5,16 +5,23 @@ interval (every `stride`-th number from `low` to `high`) once it is not, in
 one of two regions: plain numbers, or offsets from the stack pointer the
 function was entered with. A branch narrows what it tested on each way out,
 which is what bounds the index of a jump table.
+
+`jump_targets` is what the analyzers ask. It has a compiled twin (the crate
+`native/crates/ouro-analysis`) that solves a function step for step as
+`ValueSets` does. Where the twin would hold a number it has no room for, it
+leaves the function to `ValueSets`, which stays the reference.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from math import gcd
 from typing import TYPE_CHECKING, Final
 
 from ouroboros.analysis.dataflow.engine import solve
 from ouroboros.analysis.dataflow.graph import Graph, Node, Point
+from ouroboros.core import native
 from ouroboros.emulation.vm import evaluate
 from ouroboros.sleigh.types import (
     BRANCHIND,
@@ -33,6 +40,7 @@ from ouroboros.symbolic.summaries import SUMMARIES
 
 if TYPE_CHECKING:
     from ouroboros.analysis.session import Analysis
+    from ouroboros.db.program import ProgramDB
 
 # Above this many members a set is kept as an interval.
 EXACT: Final = 1024
@@ -155,12 +163,15 @@ class State:
         return isinstance(other, State) and self.values == other.values
 
 
-class ValueSets:
-    """Solves the value sets of one function and answers what a place can hold."""
+class Known:
+    """What a solve is told of the language and its convention, and asks of the program.
 
-    def __init__(self, analysis: Analysis, graph: Graph) -> None:
+    `ValueSets` and its compiled twin are both given one of these, so both are told
+    the same and ask the same.
+    """
+
+    def __init__(self, analysis: Analysis) -> None:
         self.analysis = analysis
-        self.graph = graph
         language = analysis.language
         self.ram = language.default_space.index
         self.pointer = 8 * language.default_space.size
@@ -174,6 +185,40 @@ class ValueSets:
             names.append(default.integer_result)
         self.killed: list[Key] = [place for name in names if (place := language.register(name))]
         self.extra_pop = default.extra_pop or 0
+        # For each space, whether its numbers have their highest byte first.
+        self.bigendian = [space.bigendian for space in language.spaces]
+
+    def fixed(self, address: int, size: int) -> int | None:
+        """The number the file fixes for `size` bytes at `address` the program cannot change."""
+        program = self.analysis.program
+        segment = program.segment_at(address)
+        if segment is None or segment.writable:
+            return None
+        data = program.read(address, size)
+        if len(data) != size:
+            return None
+        return int.from_bytes(data, "big" if self.analysis.language.bigendian else "little")
+
+    def leaves_memory(self, address: int) -> bool:
+        """Whether the function at `address` is a library function known not to write memory."""
+        function = self.analysis.program.function_at(address)
+        known = SUMMARIES.get(function.thunk or "") if function is not None else None
+        return known is not None and not known.writes_memory
+
+
+class ValueSets:
+    """Solves the value sets of one function and answers what a place can hold."""
+
+    def __init__(self, analysis: Analysis, graph: Graph) -> None:
+        self.analysis = analysis
+        self.graph = graph
+        self.known = known = Known(analysis)
+        self.ram = known.ram
+        self.pointer = known.pointer
+        self.sp = known.sp
+        self.killed = known.killed
+        self.extra_pop = known.extra_pop
+        self.bigendian = known.bigendian
         start = State({self.sp: ValueSet.of({0}, self.pointer, stack=True)}, {}, {}, {})
         self.before = solve(
             graph, start, self._node, self._join, widen=self._widen, along=self._along
@@ -228,7 +273,7 @@ class ValueSets:
             return self._fixed(offset, size)
         # The low part of a wider place that holds small numbers.
         for (other_space, other_offset, other_size), wide in state.values.items():
-            little = not self.analysis.language.spaces[space].bigendian
+            little = not self.bigendian[space]
             if (
                 other_space == space
                 and other_offset == offset
@@ -245,15 +290,8 @@ class ValueSets:
         return None
 
     def _fixed(self, address: int, size: int) -> ValueSet | None:
-        program = self.analysis.program
-        segment = program.segment_at(address)
-        if segment is None or segment.writable:
-            return None
-        data = program.read(address, size)
-        if len(data) != size:
-            return None
-        order = "big" if self.analysis.language.bigendian else "little"
-        return ValueSet.of({int.from_bytes(data, order)}, 8 * size)
+        number = self.known.fixed(address, size)
+        return None if number is None else ValueSet.of({number}, 8 * size)
 
     def _load(self, state: State, address: ValueSet, size: int) -> ValueSet | None:
         if address.stack:
@@ -418,9 +456,7 @@ class ValueSets:
         """Whether the call is of a library function known not to write memory."""
         if callee is None or callee.space != self.ram:
             return False
-        function = self.analysis.program.function_at(callee.offset)
-        known = SUMMARIES.get(function.thunk or "") if function is not None else None
-        return known is not None and not known.writes_memory
+        return self.known.leaves_memory(callee.offset)
 
     def step(self, state: State, op: RawPcodeOp) -> None:
         code, out, inputs = op.opcode, op.output, op.inputs
@@ -584,10 +620,9 @@ class ValueSets:
                 self.step(state, op)
         return self.value(state, varnode)
 
-    def jump_targets(self) -> dict[int, list[int]]:
-        """For each computed jump in the function, every address it can go to, where known."""
-        found: dict[int, list[int]] = {}
-        program = self.analysis.program
+    def candidates(self) -> list[tuple[int, list[int]]]:
+        """Each computed jump whose every target is listed: its address and the targets, rising."""
+        found: list[tuple[int, list[int]]] = []
         for label, node in self.graph.nodes.items():
             for index, op in enumerate(node.ops):
                 if op.opcode != BRANCHIND:
@@ -595,9 +630,38 @@ class ValueSets:
                 target = self.at(node.point(index), op.inputs[0])
                 if target is None or target.members is None or target.stack:
                     continue
-                # Only code can be jumped to; a slot the loader fills in at run time
-                # holds something else in the file.
-                segments = [program.segment_at(member) for member in target.members]
-                if all(segment is not None and segment.executable for segment in segments):
-                    found[label[0]] = sorted(target.members)
+                found.append((label[0], sorted(target.members)))
         return found
+
+    def jump_targets(self) -> dict[int, list[int]]:
+        """For each computed jump in the function, every address it can go to, where known."""
+        return jumps_to_code(self.analysis.program, self.candidates())
+
+
+def jumps_to_code(
+    program: ProgramDB, candidates: Iterable[tuple[int, list[int]]]
+) -> dict[int, list[int]]:
+    """Of the jumps whose every target is listed, by address, those that can only go to code."""
+    found: dict[int, list[int]] = {}
+    for address, targets in candidates:
+        # Only code can be jumped to; a slot the loader fills in at run time
+        # holds something else in the file.
+        segments = [program.segment_at(member) for member in targets]
+        if all(segment is not None and segment.executable for segment in segments):
+            found[address] = targets
+    return found
+
+
+def jump_targets(analysis: Analysis, graph: Graph) -> dict[int, list[int]]:
+    """For each computed jump of the function, every address it can go to, where known.
+
+    The compiled twin solves the function where it can, and `ValueSets` where not.
+    """
+    twin = native.twin("valuesets")
+    if twin is not None:
+        nodes = [(label, node.ops, node.successors) for label, node in graph.nodes.items()]
+        answer = twin.value_sets(nodes, graph.entry, Known(analysis), False)
+        # A reason in words says the twin left the function to the Python.
+        if not isinstance(answer, str):
+            return jumps_to_code(analysis.program, answer[0])
+    return ValueSets(analysis, graph).jump_targets()
