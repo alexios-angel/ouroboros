@@ -19,6 +19,14 @@ unknown.
 A temporary belongs to its instruction: one that is written down lives in a
 variable, and is not left behind for a later instruction to read.
 
+An operand that is memory at a fixed address (`inc qword ptr [0x4010]`) is read
+and written by the same calls the interpreter makes for it. Where what is read
+there is unknown, or a register is lost while it is read, the interpreter does
+that operation over (`_again`). It reads the operand a second time, of which
+whoever watches memory is not told again; and so that it reads everything else
+as it would have, an operation is written down only if the operand is the first
+thing it reads of all that a watcher could have changed.
+
 Compiling text is slow, so instructions of one shape share one compiled text.
 What tells two of them apart (which registers, which constants, where a branch
 goes) is handed in as arguments, `r0` or `c1`, and is no part of the text.
@@ -61,7 +69,7 @@ SHAPES = 4096
 _makers: dict[str, Callable[..., Step]] = {}
 
 # What the maker of every function is handed before the instruction's own arguments.
-_FIXED = "cpu, ops, following, operations, assign, read, write, get, put, B, H, I, Q, U"
+_FIXED = "cpu, ops, following, operations, again, assign, read, write, get, put, B, H, I, Q, U"
 # The buffer of registers seen as words of each size.
 _VIEWS = {1: "B", 2: "H", 4: "I", 8: "Q"}
 
@@ -93,6 +101,10 @@ def _both(first: int, second: int, out: int) -> bool:
 
 def _bits(first: int, second: int, out: int) -> bool:
     return 8 * first < 1 << (8 * out)
+
+
+def _never(first: int, second: int, out: int) -> bool:
+    return False
 
 
 # What each operation gives, as `vm._binary` and `VM.execute` work it out: the text, how
@@ -132,9 +144,9 @@ _FORMS: dict[int, tuple[str, int, Callable[[int, int, int], bool]]] = {
         "PIECE": ("({a} << {LOW}) | {b}", 2, _both),
         "COPY": ("{a}", 1, _first),
         "INT_ZEXT": ("{a}", 1, _first),
-        "INT_SEXT": ("(({a} ^ {HALF}) - {HALF}) & {M}", 1, _cut),
-        "INT_2COMP": ("-{a} & {M}", 1, _cut),
-        "INT_NEGATE": ("~{a} & {M}", 1, _cut),
+        "INT_SEXT": ("({a} ^ {HALF}) - {HALF}", 1, _never),
+        "INT_2COMP": ("-{a}", 1, _never),
+        "INT_NEGATE": ("~{a}", 1, _never),
         "BOOL_NEGATE": ("{a} ^ 1", 1, _first),
         "POPCOUNT": ("{a}.bit_count()", 1, _bits),
         "LZCOUNT": ("{BITS} - {a}.bit_length()", 1, _bits),
@@ -182,6 +194,9 @@ class _Writer:
         # Temporaries: the variable each is in, and the operation that made it.
         self.temps: dict[Place, tuple[str, int]] = {}
         self.variables = 0
+        # The operation being written, and whether it has read a register or memory yet.
+        self.at = 0
+        self.has_read = False
 
     def argument(self, letter: str, value: int) -> str:
         name = f"{letter}{len(self.names)}"
@@ -212,16 +227,35 @@ class _Writer:
         if space == self.unique and place in self.temps:
             return self.temps[place][0]
         if space == self.registers and offset + size <= self.reach:
+            self.has_read = True
             name = self.held.get(place)
             if name is None:
                 word = self.word(place) or f"get({self.argument('r', offset)}, {size})"
                 name = self.held[place] = self.variable()
                 self.lines.append(f"{name} = {word}")
             return name
+        if space == self.ram and not self.has_read:
+            self.has_read = True
+            name, where = self.variable(), self.argument("c", offset)
+            self.lines += [
+                f"cpu.steps = S + {self.at + 1}",
+                f"{name} = read({where}, {size})",
+                # Whoever watches memory was told, and may have changed a register.
+                f"if {name} is None or U:",
+                f"    cpu.steps = S + {self.at}",
+                *(f"    {line}" for line in self.settled()),
+                f"    return again(cpu, ops, {self.at}, following, {where}, {size})",
+            ]
+            self.held.clear()
+            return name
         raise _Punt
 
     def write(self, at: int, out: Varnode, text: str, fits: bool) -> None:
-        """Have `out` hold what `text` gives, cut to its size unless that already `fits`."""
+        """Have `out` hold what `text` gives, cut to its size unless that already `fits`.
+
+        Memory is handed a result as it is, by the interpreter too: one that may not
+        fit is left to it.
+        """
         space, offset, size = out
         place = (offset, size)
         if not fits:
@@ -243,8 +277,22 @@ class _Writer:
             self.lines.append(
                 f"{word} = {text}" if word else f"put({self.argument('r', offset)}, {size}, {text})"
             )
+        elif space == self.ram and fits:
+            self.store(at, self.argument("c", offset), size, text)
         else:
             raise _Punt
+
+    def store(self, at: int, address: str, size: int, value: str) -> None:
+        """Write `value` to memory, and go on in the interpreter if a register is lost."""
+        self.lines += [
+            f"cpu.steps = S + {at + 1}",
+            f"write({address}, {size}, {value})",
+            # Whoever watches memory was told, and may have changed a register.
+            "if U:",
+            *(f"    {line}" for line in self.settled()),
+            f"    return operations(ops, {at + 1}, following)",
+        ]
+        self.held.clear()
 
     def settled(self) -> list[str]:
         """Lines that put every temporary where the interpreter looks for it."""
@@ -288,15 +336,7 @@ class _Writer:
             return True
         if code == STORE:
             address, value = self.read(inputs[1]), self.read(inputs[2])
-            self.lines += [
-                f"cpu.steps = S + {at + 1}",
-                f"write({address}, {inputs[2].size}, {value})",
-                # Whoever watches memory was told, and may have changed a register.
-                "if U:",
-                *(f"    {line}" for line in self.settled()),
-                f"    return operations(ops, {at + 1}, following)",
-            ]
-            self.held.clear()
+            self.store(at, address, inputs[2].size, value)
             return False
         if code in _UNWRITTEN:
             raise _Punt
@@ -347,6 +387,7 @@ class _Writer:
         """The text that makes the function, and this instruction's arguments for it."""
         for at, op in enumerate(self.ops):
             lines, names = len(self.lines), len(self.names)
+            self.at, self.has_read = at, False
             try:
                 if self.operation(at, op):
                     break
@@ -373,6 +414,25 @@ class _Writer:
         return text, self.values
 
 
+def _again(
+    cpu: Processor, ops: Sequence[RawPcodeOp], at: int, following: int, where: int, size: int
+) -> int:
+    """Have the interpreter do operation `at` over, and all that follows it.
+
+    The function read `size` bytes at `where` for it and could not go on. The
+    interpreter reads them a second time before it reads anything else that could
+    have changed since, and whoever watches memory is not told of the same read twice.
+    """
+    watcher = cpu.on_access
+
+    def told_before(address: int, wide: int, wrote: bool) -> None:
+        assert (address, wide, wrote) == (where, size, False), "not the read done over"
+        cpu.on_access = watcher
+
+    cpu.on_access = told_before
+    return cpu.operations(ops, at, following)
+
+
 def _maker(text: str) -> Callable[..., Step]:
     found = _makers.get(text)
     if found is None:
@@ -391,6 +451,6 @@ def translate(cpu: Processor, ops: Sequence[RawPcodeOp], following: int) -> Step
     text, values = _Writer(cpu, ops).written()
     held = cpu.registers
     return _maker(text)(
-        cpu, ops, following, cpu.operations, cpu.assign, cpu.read_memory, cpu.write_memory,
+        cpu, ops, following, cpu.operations, _again, cpu.assign, cpu.read_memory, cpu.write_memory,
         held.get, held.put, held.bytes, held.w2, held.w4, held.w8, held.unknown, *values,
     )  # fmt: skip

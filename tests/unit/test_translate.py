@@ -96,7 +96,7 @@ class Trial:
         self.cpu.registers.unknown.clear()
         self.cpu.unknown = set(unknown)
         self.cpu.steps, self.cpu.target = 0, None
-        self.cpu.on_access = self.told
+        self.cpu.on_access = None if meddles == "unwatched" else self.told
         self.memory = engine.memory
         if meddles == "starts":
             self.cpu.set_register("EAX", None)
@@ -165,10 +165,18 @@ class Maker:
         wide = top + 1 if self.rng.random() < 0.02 else 0
         return Varnode(CONST_SPACE, (value & top) + wide, size)
 
+    def cell(self) -> Varnode:
+        """Memory at a fixed address; now and then where nothing is mapped."""
+        roll = self.rng.random()
+        where = 0x9000_0000 if roll < 0.04 else SCRATCH + self.rng.randrange(SCRATCH_SIZE - 16)
+        return Varnode(self.ram, where, self.rng.choice((1, 2, 4, 8)))
+
     def source(self) -> Varnode:
         roll = self.rng.random()
         if roll < 0.35:
             return self.constant(self.rng.choice((1, 2, 4, 8)))
+        if roll < 0.45:
+            return self.cell()
         if roll < 0.75 or not self.temps:
             return self.rng.choice(self.registers)
         temp = self.rng.choice(self.temps)
@@ -176,8 +184,11 @@ class Maker:
         return temp if roll < 0.97 else temp._replace(size=self.rng.choice((1, 2, 4, 8)))
 
     def target(self) -> Varnode:
-        if self.rng.random() < 0.5:
+        roll = self.rng.random()
+        if roll < 0.45:
             return self.rng.choice(self.registers)
+        if roll < 0.55:
+            return self.cell()
         size = self.rng.choice((1, 1, 2, 4, 8, 8, 16))
         # Now and then one that overlaps a temporary made before.
         spread = 0x10 if self.rng.random() < 0.95 else 0x4
@@ -233,11 +244,34 @@ class Maker:
         return ops
 
 
-def test_a_written_instruction_does_what_the_interpreter_does(tmp_path: Path) -> None:
-    rng = random.Random(20261215)
+def two_machines(tmp_path: Path) -> list[Engine]:
     engines = [engine_of(tmp_path, "emu-elf-x86_64/decode.O1", name) for name in ("one", "two")]
     for engine in engines:
         engine.memory.map(SCRATCH, SCRATCH_SIZE, READ | WRITE, "scratch")
+    return engines
+
+
+def either_way(
+    engines: list[Engine],
+    ops: list[RawPcodeOp],
+    registers: bytes,
+    memory: bytes,
+    unknown: set[int],
+    meddles: str,
+    budget: int = 1000,
+) -> tuple[Any, ...]:
+    """What `ops` leave, by the interpreter first and then by the function written for
+    them, on two machines alike: it has to be one thing."""
+    plain, written = (Trial(engine, registers, memory, unknown, meddles) for engine in engines)
+    plain.cpu.budget = written.cpu.budget = budget
+    expected = plain.after(ops, written=False)
+    assert written.after(ops, written=True) == expected, ops
+    return expected
+
+
+def test_a_written_instruction_does_what_the_interpreter_does(tmp_path: Path) -> None:
+    rng = random.Random(20261215)
+    engines = two_machines(tmp_path)
     maker = Maker(rng, engines[0].cpu)
     size = len(engines[0].cpu.registers.bytes)
     kinds: set[str] = set()
@@ -254,16 +288,161 @@ def test_a_written_instruction_does_what_the_interpreter_does(tmp_path: Path) ->
         unknown = set(range(at, at + 0x400)) if rng.random() < 0.2 else set()
         budget = rng.randrange(len(ops) + 1) if rng.random() < 0.05 else 1000
         # And now and then a register is unknown from the start, or whoever watches
-        # memory forgets one or sets one.
-        meddles = rng.choice(("", "", "", "", "", "", "starts", "forgets", "sets"))
-        plain, written = (Trial(engine, registers, memory, unknown, meddles) for engine in engines)
-        plain.cpu.budget = written.cpu.budget = budget
-        expected = plain.after(ops, written=False)
-        assert written.after(ops, written=True) == expected, ops
+        # memory forgets one or sets one. One time in four nobody watches.
+        watched = ("", "", "", "", "", "", "starts", "forgets", "sets")
+        meddles = rng.choice((*watched, "unwatched", "unwatched", "unwatched"))
+        expected = either_way(engines, ops, registers, memory, unknown, meddles, budget)
         kinds.add(str(expected[0]))
     # Every way an instruction can end was met: on to the next, a branch, a jump, a
     # return, a call, the budget spent, and memory that is not there.
     assert {str(NEXT), str(BRANCHED), str(JUMPED_TO), "-1", "-3", "-4", "-5", "Fault"} <= kinds
+
+
+@pytest.fixture
+def entered(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The operation the interpreter is entered at, each time it is. `either_way` runs
+    the interpreter itself first, from operation 0; what follows that is the function
+    handing over."""
+    seen: list[int] = []
+    inner = VM.operations
+
+    def operations(self: VM, ops: Any, at: int, following: int) -> int:
+        seen.append(at)
+        return inner(self, ops, at, following)
+
+    monkeypatch.setattr(VM, "operations", operations)
+    return seen
+
+
+def test_memory_at_a_fixed_address_is_read_and_written_by_the_function(
+    tmp_path: Path, entered: list[int]
+) -> None:
+    engines = two_machines(tmp_path)
+    cpu = engines[0].cpu
+    maker = Maker(random.Random(1), cpu)
+    ram, size = maker.ram, len(cpu.registers.bytes)
+    here, there = Varnode(ram, SCRATCH + 0x40, 8), Varnode(ram, SCRATCH + 0x80, 8)
+    one, none = Varnode(CONST_SPACE, 1, 8), Varnode(CONST_SPACE, 0, 8)
+    flag, zero, rax = (cpu.register(name) for name in ("OF", "ZF", "RAX"))
+    # `inc qword ptr [here]`, and then a count of another place read after it.
+    ops = [
+        maker.op("INT_SCARRY", flag, here, one),
+        maker.op("INT_ADD", here, here, one),
+        maker.op("INT_EQUAL", zero, there, none),
+        maker.op("BRANCHIND", None, here),
+    ]
+    memory = bytearray(SCRATCH_SIZE)
+    memory[0x40:0x48] = (41).to_bytes(8, "little")
+    # Known and unwatched: the function does all of it.
+    left = either_way(engines, ops, bytes(size), bytes(memory), set(), "unwatched")
+    assert entered == [0]
+    assert left[0] == -3 and left[2] == 42, left[:3]
+    assert left[5][0x40:0x48] == (42).to_bytes(8, "little")
+    # What the third operation reads is unknown: the interpreter does that one over,
+    # and not the two before it, which would count twice.
+    del entered[:]
+    unknown = set(range(there.offset, there.offset + 8))
+    left = either_way(engines, ops, bytes(size), bytes(memory), unknown, "unwatched")
+    assert entered == [0, 2]
+    assert left[5][0x40:0x48] == (42).to_bytes(8, "little")
+    # Watched, it is the same, and whoever watches is told of each read once, the one
+    # done over too: four reads and a write.
+    del entered[:]
+    left = either_way(engines, ops, bytes(size), bytes(memory), unknown, "")
+    assert entered == [0, 2]
+    assert len(left[7]) == 5
+    # Whoever watches forgets a register as the first read is made: the interpreter
+    # does that operation over, and all the rest.
+    del entered[:]
+    either_way(engines, ops, bytes(size), bytes(memory), set(), "forgets")
+    assert entered == [0, 0]
+    # An operation that reads a register before memory is not written down: done
+    # over, it would read the register as the watcher left it. Here RBX is lost as
+    # memory is read, and the sum is still known.
+    del entered[:]
+    rbx, rcx = cpu.register("RBX"), cpu.register("RCX")
+    after = [maker.op("COPY", rax, one), maker.op("INT_ADD", rcx, rbx, here)]
+    left = either_way(engines, after, bytes(size), bytes(memory), set(), "forgets")
+    assert entered == [0, 1]
+    assert left[4] == list(range(rbx.offset, rbx.offset + 8))
+    # Nor is one that reads two places in memory: only one read is done over untold.
+    del entered[:]
+    twice = [maker.op("COPY", rax, one), maker.op("INT_ADD", rcx, here, there)]
+    left = either_way(engines, twice, bytes(size), bytes(memory), unknown, "")
+    assert entered == [0, 1]
+    assert len(left[7]) == 2
+    # A temporary made before the operation done over is where the interpreter looks
+    # for it: RDX gets what RAX held.
+    del entered[:]
+    temp = Varnode(maker.unique, 0x1000, 8)
+    kept = [
+        maker.op("COPY", temp, rax),
+        maker.op("COPY", cpu.register("RCX"), there),
+        maker.op("COPY", cpu.register("RDX"), temp),
+    ]
+    left = either_way(engines, kept, b"\x07" * size, bytes(memory), unknown, "unwatched")
+    assert entered == [0, 1]
+    assert left[3][cpu.register("RDX").offset :][:8] == b"\x07" * 8
+    # Nothing mapped there: the same fault at the same count of steps.
+    del entered[:]
+    lost = [maker.op("COPY", rax, here), maker.op("COPY", rax, Varnode(ram, 0x9000_0000, 8))]
+    left = either_way(engines, lost, bytes(size), bytes(memory), set(), "unwatched")
+    assert left[:2] == ("Fault", 2) and entered == [0]
+
+
+@pytest.mark.parametrize("wrote", [True, False])
+def test_memory_at_a_fixed_address_is_followed_by_a_look_at_the_registers(
+    tmp_path: Path, entered: list[int], wrote: bool
+) -> None:
+    engines = two_machines(tmp_path)
+    cpu = engines[0].cpu
+    maker = Maker(random.Random(1), cpu)
+    size = len(cpu.registers.bytes)
+    here = Varnode(maker.ram, SCRATCH + 0x40, 8)
+    rax, rbx, rcx, rdx = (cpu.register(name) for name in ("RAX", "RBX", "RCX", "RDX"))
+    # RBX is read, memory is written or read, and RBX is read again.
+    ops = [
+        maker.op("COPY", rcx, rbx),
+        maker.op("COPY", here, rax) if wrote else maker.op("COPY", rax, here),
+        maker.op("COPY", rdx, rbx),
+    ]
+    registers, memory = bytes(at % 251 for at in range(size)), bytes(SCRATCH_SIZE)
+    # Whoever watches sets every register as it is told: the function goes on by
+    # itself, with RBX as it is now.
+    left = either_way(engines, ops, registers, memory, set(), "sets")
+    assert entered == [0]
+    assert left[7] == [(here.offset, 8, wrote)]
+    # Whoever watches forgets a register: the interpreter does what is left after a
+    # write, and does a read over.
+    del entered[:]
+    either_way(engines, ops, registers, memory, set(), "forgets")
+    assert entered == [0, 2 if wrote else 1]
+
+
+def test_what_memory_would_not_take_is_left_to_the_interpreter(
+    tmp_path: Path, entered: list[int]
+) -> None:
+    engines = two_machines(tmp_path)
+    cpu = engines[0].cpu
+    maker = Maker(random.Random(1), cpu)
+    size = len(cpu.registers.bytes)
+    rax = cpu.register("RAX")
+    registers, memory = b"\x05" * size, bytes(SCRATCH_SIZE)
+    # The interpreter hands memory a result as it is: a number below zero, or one too
+    # wide for the place, is refused there, and so it is by the function.
+    for name, wide in (("INT_2COMP", 8), ("INT_NEGATE", 8), ("INT_SEXT", 8), ("COPY", 4)):
+        del entered[:]
+        ops = [maker.op(name, Varnode(maker.ram, SCRATCH + 0x40, wide), rax)]
+        if name == "INT_SEXT":
+            registers = b"\xff" * size
+        left = either_way(engines, ops, registers, memory, set(), "unwatched")
+        assert left[0] == "OverflowError", name
+        assert entered == [0, 0]
+    # One that fits is written by the function.
+    del entered[:]
+    ops = [maker.op("INT_ADD", Varnode(maker.ram, SCRATCH + 0x40, 8), rax, rax)]
+    left = either_way(engines, ops, registers, memory, set(), "unwatched")
+    assert left[0] == NEXT and entered == [0]
 
 
 def test_each_operation_gives_the_interpreters_answer_at_every_size(tmp_path: Path) -> None:
