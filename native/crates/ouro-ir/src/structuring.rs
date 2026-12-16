@@ -4,7 +4,7 @@
 use crate::cfg_to_scf::{self, Exits};
 use crate::function::Function;
 use crate::kinds::JUMPIND;
-use crate::{Host, Stop, regions, wire};
+use crate::{Host, Stop, loop_guards, nested, regions, tidy_scf, wire};
 
 /// How far to take a function through `Structuring.apply`. The stops exist
 /// so that a test can hold each step against the Python's alone; `ouro`
@@ -15,6 +15,11 @@ pub enum Until {
     Cleaned,
     /// `lift` of `passes/cfg_to_scf.py`.
     Lifted,
+    /// `recover_loop_guards` of `passes/loop_guards.py`.
+    Guarded,
+    /// `tidy` of `passes/tidy_scf.py`, which is the last the pass does to
+    /// a function.
+    Tidied,
 }
 
 impl Until {
@@ -24,6 +29,8 @@ impl Until {
         Some(match number {
             0 => Self::Cleaned,
             1 => Self::Lifted,
+            2 => Self::Guarded,
+            3 => Self::Tidied,
             _ => return None,
         })
     }
@@ -55,6 +62,16 @@ pub(crate) fn apply(
         return Err(Stop::NotRepeated("a computed jump is not resolved"));
     }
     cfg_to_scf::lift(function, exits)?;
+    if until == Until::Lifted {
+        return wire::write_nested(function, 0);
+    }
+    // The steps from here on take the function to be as the lifting leaves
+    // one, and keep it so.
+    nested::check_lifted(function)?;
+    loop_guards::recover_loop_guards(function)?;
+    if until == Until::Tidied {
+        tidy_scf::tidy(function, host)?;
+    }
     wire::write_nested(function, 0)
 }
 
@@ -74,7 +91,9 @@ mod tests {
     fn the_stops_are_the_numbers_the_python_names_them_by() {
         assert_eq!(Until::from_number(0), Some(Until::Cleaned));
         assert_eq!(Until::from_number(1), Some(Until::Lifted));
-        assert_eq!(Until::from_number(2), None);
+        assert_eq!(Until::from_number(2), Some(Until::Guarded));
+        assert_eq!(Until::from_number(3), Some(Until::Tidied));
+        assert_eq!(Until::from_number(4), None);
     }
 
     /// A first block that leads to a second, and a third that nothing

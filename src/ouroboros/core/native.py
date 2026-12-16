@@ -65,7 +65,13 @@ TWINS: Final = {
     "heritage": _HERITAGE,
     # Structuring begins with the clean-ups of `simplify`, and makes operations of
     # the dialects of structured control flow.
-    "structure": ("passes/structuring.py", "dialects/upstream.py", *_SIMPLIFY),
+    "structure": (
+        "passes/structuring.py",
+        "passes/loop_guards.py",
+        "passes/tidy_scf.py",
+        "dialects/upstream.py",
+        *_SIMPLIFY,
+    ),
     # Lifting decodes the function's instructions from the program's bytes, and goes
     # on into those steps.
     "lift": (

@@ -34,6 +34,9 @@
 //! | `folds`        | what `settle` of `known_bits.py` would still find   |
 //! | `cfg_to_scf`   | `cfg_to_scf.py`: branches made `scf` operations     |
 //! | `structuring`  | `Structuring.apply` of `structuring.py`             |
+//! | `nested`       | what xDSL tells of operations that hold regions     |
+//! | `loop_guards`  | `loop_guards.py`: a loop's guard made its test      |
+//! | `tidy_scf`     | `tidy_scf.py`: what the lifting left over           |
 //!
 //! # How a function comes in and goes out
 //!
@@ -78,8 +81,10 @@ pub mod kinds;
 mod known_bits;
 mod lift;
 mod liveness;
+mod loop_guards;
 mod mba;
 mod merge_blocks;
+mod nested;
 mod number;
 mod prototype;
 mod regions;
@@ -88,6 +93,7 @@ mod rules;
 mod simplify;
 mod ssa;
 mod structuring;
+mod tidy_scf;
 mod wire;
 mod worklist;
 

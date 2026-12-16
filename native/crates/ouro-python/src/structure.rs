@@ -26,10 +26,12 @@ static FAULTS: AtomicU64 = AtomicU64::new(0);
 /// Take a function as `flat.write` wrote it through the structuring pass.
 ///
 /// `until` is the number of an `ouro_ir::Until`: 0 stops after the clean-ups
-/// the pass begins with, 1 after the lifting. `exits` is what
+/// the pass begins with, 1 after the lifting, 2 after the loops' guards and 3
+/// after the clearing away, which is the whole pass. `exits` is what
 /// `flat.exits_of` gave for the written function. Gives the list `flat.put`
-/// takes after the clean-ups and the one `flat.put_nested` takes after the
-/// lifting or, when the function is left to the Python, the reason in words.
+/// takes after the clean-ups and the one `flat.put_nested` takes from the
+/// lifting on or, when the function is left to the Python, the reason in
+/// words.
 #[pyfunction]
 #[expect(
     clippy::needless_pass_by_value,

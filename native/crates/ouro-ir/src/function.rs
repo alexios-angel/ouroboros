@@ -995,8 +995,36 @@ impl Function {
     }
 
     /// `op.drop_all_references()`: it stops reading its operands, the first
-    /// first, and stops leading to its successors.
+    /// first, and stops leading to its successors. So does every operation in
+    /// the regions it holds, which are let go of with it.
     fn drop_references(&mut self, op: OpId) {
+        self.drop_own_references(op);
+        if self[op].regions.is_empty() {
+            return;
+        }
+        // `Region.drop_all_references` and `Block.drop_all_references`, for
+        // all that is nested in the operation, at any depth.
+        let mut holders = vec![op];
+        while let Some(holder) = holders.pop() {
+            for region in self[holder].regions.clone() {
+                self[region].holder = None;
+                let blocks: Vec<BlockId> = self.blocks_of(region).collect();
+                for block in blocks {
+                    self[block].region = None;
+                    self[block].prev = None;
+                    self[block].next = None;
+                    let ops: Vec<OpId> = self.ops_of(block).collect();
+                    for nested in ops {
+                        self.drop_own_references(nested);
+                        holders.push(nested);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What `op.drop_all_references()` does for the operation itself.
+    fn drop_own_references(&mut self, op: OpId) {
         self[op].block = None;
         let operands = self[op].operands.clone();
         let operand_uses = std::mem::take(&mut self[op].operand_uses);
@@ -1033,6 +1061,16 @@ impl Function {
             self.erase_value(result, safe)?;
         }
         Ok(())
+    }
+
+    /// `op.detach_region(region)`, for every region an operation holds:
+    /// they are no operation's, until one is made that holds them.
+    pub(crate) fn detach_regions(&mut self, op: OpId) -> SmallVec<[RegionId; 2]> {
+        let regions = std::mem::take(&mut self[op].regions);
+        for region in &regions {
+            self[*region].holder = None;
+        }
+        regions
     }
 
     /// `block.insert_arg(type, len(block.args))`: a new last argument.

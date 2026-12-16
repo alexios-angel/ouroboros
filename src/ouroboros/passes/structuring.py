@@ -6,15 +6,19 @@ cycles become `scf.while`. The work is done by the port of MLIR's
 computed jump nobody resolved, is left as blocks and branches, and the
 emitter prints those with labels.
 
-Where the compiled twin is built it does the clean-ups and the lifting, and
-the Python does them for a function the twin leaves.
+Where the compiled twin is built it does all of this, and the Python does it
+for a function the twin leaves.
 """
 
 from __future__ import annotations
 
-from xdsl.dialects import func
+from collections.abc import Iterable
+from functools import cache
+
+from xdsl.dialects import arith, func, scf, ub
 from xdsl.dialects.builtin import UNKNOWN_LOC, ModuleOp
-from xdsl.ir import Region
+from xdsl.ir import Operation
+from xdsl.traits import SymbolOpInterface
 
 from ouroboros.core import native
 from ouroboros.core.registry import register_pass
@@ -30,23 +34,50 @@ from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.tidy_scf import tidy
 
 # How far the compiled twin takes a function: through the clean-ups the pass begins
-# with, and on through the lifting.
-CLEANED, LIFTED = 0, 1
+# with, through the lifting, through the loops' guards, and through the clearing away
+# that ends the pass. The pass asks for the last. The stops before it are for tests.
+CLEANED, LIFTED, GUARDED, TIDIED = 0, 1, 2, 3
+# What the steps after the lifting ask an operation whether it is. The twin knows each
+# only as something it made itself, so a function that comes with one is the Python's.
+_ASKED = (
+    arith.ConstantOp,
+    arith.TruncIOp,
+    ub.PoisonOp,
+    scf.IfOp,
+    scf.IndexSwitchOp,
+    scf.WhileOp,
+    scf.YieldOp,
+    scf.ConditionOp,
+)
 
 
-def drop_origins(region: Region) -> None:
+def drop_origins(ops: Iterable[Operation]) -> None:
     """Returns that differ only in where they came from are one way out."""
-    for op in region.walk():
+    for op in ops:
         if isinstance(op, ReturnOp):
             op.attributes.pop(AT, None)
 
 
-def lift_by_twin(function: func.FuncOp) -> bool:
-    """Have the compiled twin clean the function's regions and lift them. False when it does not.
+@cache
+def _told_by_its_facts(made: type[Operation]) -> bool:
+    """Whether what `flat` writes of a class is all the steps after the lifting ask of it.
+
+    They ask whether an operation is one of `_ASKED`. And they ask what an operation
+    inside a region does, where a symbol is asked as any other operation is, though
+    `flat` writes of every symbol that it is never dead.
+    """
+    return not issubclass(made, _ASKED) and not made.has_trait(SymbolOpInterface)
+
+
+def structure_by_twin(function: func.FuncOp, until: int = TIDIED) -> bool:
+    """Have the compiled twin do the pass. False when it does not.
+
+    `until` is how far it is to go: a stop from the lifting on.
 
     The twin works on the function written out as numbers, so the function is untouched
     until an answer is put onto it. It stops where `lift` would refuse the function or
-    leave a branch in it, and the Python then does all of the work.
+    leave a branch in it, and wherever a later step would do what it does not repeat.
+    The Python then does all of the work.
     """
     twin = native.twin("structure")
     if twin is None or not twin_repeats(()):
@@ -60,14 +91,17 @@ def lift_by_twin(function: func.FuncOp) -> bool:
         written = flat.write(region)
     except flat.NotWritten:
         return False
+    if not all(map(_told_by_its_facts, set(map(type, written.ops)))):
+        return False
     answer = twin.structure(
-        written.numbers, LIFTED, evaluate, flat.extras_of(written), flat.exits_of(written)
+        written.numbers, until, evaluate, flat.extras_of(written), flat.exits_of(written)
     )
     if isinstance(answer, str):
         # A reason in words says the twin left the function to the Python.
         return False
     flat.put_nested(region, written, answer)
-    drop_origins(region)
+    # The twin makes no return of this kind, so those written are all there are.
+    drop_origins(written.ops)
     return True
 
 
@@ -78,9 +112,9 @@ class Structuring:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, func.FuncOp))
         region = function.body
-        if not lift_by_twin(function):
+        if not structure_by_twin(function):
             simplify_regions([region])
-            drop_origins(region)
+            drop_origins(region.walk())
             if any(isinstance(op, BranchIndOp) for op in region.walk()):
                 context.notes["structured"] = "a computed jump is not resolved"
                 return
@@ -89,6 +123,6 @@ class Structuring:
             except NotStructurable as refused:
                 context.notes["structured"] = str(refused)
                 return
-        recover_loop_guards(region)
-        tidy(region)
+            recover_loop_guards(region)
+            tidy(region)
         context.notes["structured"] = ""

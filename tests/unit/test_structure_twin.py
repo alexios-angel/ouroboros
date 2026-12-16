@@ -1,10 +1,10 @@
 """The compiled structuring against the Python: one function after each of its steps.
 
-The twin does what `Structuring.apply` begins with: the clean-ups of
-`simplify_regions`, and `lift` of `passes/cfg_to_scf.py`. Its answer is put onto the
-function, and must leave what the Python leaves, to the order of every value's readers.
-Where the Python refuses a function or leaves a branch in it, the twin must stop and
-say so.
+The twin does what `Structuring.apply` does: the clean-ups of `simplify_regions`, `lift`
+of `passes/cfg_to_scf.py`, `recover_loop_guards` of `passes/loop_guards.py` and `tidy`
+of `passes/tidy_scf.py`. Its answer is put onto the function, and must leave what the
+Python leaves, to the order of every value's readers. Where the Python refuses a
+function or leaves a branch in it, the twin must stop and say so.
 
 These tests need `tools/build_native.py` to have been run; without a build they are
 skipped, and the Python is what every other test uses.
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from functools import wraps
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,12 +28,14 @@ from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import BoolOp, BranchIndOp, ConstOp, StoreOp, compute, int_type
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import flat, structuring
+from ouroboros.passes import flat, loop_guards, structuring, tidy_scf
 from ouroboros.passes.cfg_to_scf import NotStructurable, _switch, lift
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.dominance import Dominance
+from ouroboros.passes.loop_guards import recover_loop_guards
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
 from ouroboros.passes.simplify_regions import simplify_regions
+from ouroboros.passes.tidy_scf import tidy
 
 pytestmark = pytest.mark.skipif(
     native.twin("structure") is None, reason="the compiled structuring is not built"
@@ -70,15 +73,15 @@ def asked(module: ModuleOp, until: int) -> tuple[flat.Written, list[int] | str]:
     return written, answer
 
 
-def by_the_python(module: ModuleOp) -> str | None:
-    """Clean a function's regions and lift them, as the pass does by the Python.
+def by_the_python(module: ModuleOp, until: int = structuring.LIFTED) -> str | None:
+    """Take a function as far as a stop from the lifting on, as the pass does by the Python.
 
     Gives the twin's reason for leaving the function, where it must: the function holds
     a computed jump or a switch, the lifting refuses it, or a branch is left in it.
     """
     region = function_of(module).body
     simplify_regions([region])
-    structuring.drop_origins(region)
+    structuring.drop_origins(region.walk())
     if any(isinstance(op, BranchIndOp) for op in region.walk()):
         return COMPUTED_JUMP
     switch = any(isinstance(op, cf.SwitchOp) for op in region.walk())
@@ -91,6 +94,10 @@ def by_the_python(module: ModuleOp) -> str | None:
         return WRITTEN_SWITCH
     if any(op.successors for op in region.walk()):
         return BRANCH_LEFT
+    if until >= structuring.GUARDED:
+        recover_loop_guards(region)
+    if until >= structuring.TIDIED:
+        tidy(region)
     return None
 
 
@@ -107,8 +114,8 @@ def both_ways(module: ModuleOp, numbers: list[int]) -> str | None:
     """Take copies of a function as far as each stop, by the Python and by the twin.
 
     The two must leave one function, with every list of readers in one order. Gives why
-    the twin left the lifting to the Python, or None where it did it. `numbers` is the
-    function, written.
+    the twin left the function to the Python, or None where it did all of the pass.
+    `numbers` is the function, written.
     """
     ours, theirs = copy_of(module, numbers), copy_of(module, numbers)
     simplify_regions([body_of(theirs)])
@@ -118,22 +125,48 @@ def both_ways(module: ModuleOp, numbers: list[int]) -> str | None:
     ours.verify()
     assert shape_of(ours) == shape_of(theirs)
 
-    ours, theirs = copy_of(module, numbers), copy_of(module, numbers)
-    expected = by_the_python(theirs)
-    _, answer = asked(ours, structuring.LIFTED)
-    if expected is not None:
-        assert answer == expected
-        # The pass does not use the twin then, and nothing was done to the function.
-        assert not structuring.lift_by_twin(function_of(ours))
-        assert shape_of(ours) == shape_of(copy_of(module, numbers))
-        return expected
-    assert not isinstance(answer, str), answer
-    assert structuring.lift_by_twin(function_of(ours))
-    theirs.verify()
-    ours.verify()
-    assert shape_of(ours) == shape_of(theirs)
-    assert not places_in_a_source(theirs) and not places_in_a_source(ours)
+    for until in (structuring.LIFTED, structuring.GUARDED, structuring.TIDIED):
+        ours, theirs = copy_of(module, numbers), copy_of(module, numbers)
+        expected = by_the_python(theirs, until)
+        _, answer = asked(ours, until)
+        if isinstance(answer, str):
+            # Where the Python does not lift a function whole the twin says the same
+            # of it. Past the lifting it may leave what the Python goes on with.
+            assert answer == expected or (expected is None and until > structuring.LIFTED)
+            # The pass does not use the twin then, and nothing was done to the function.
+            assert not structuring.structure_by_twin(function_of(ours), until)
+            assert shape_of(ours) == shape_of(copy_of(module, numbers))
+            return answer
+        assert expected is None, expected
+        assert structuring.structure_by_twin(function_of(ours), until)
+        theirs.verify()
+        ours.verify()
+        assert shape_of(ours) == shape_of(theirs), until
+        assert not places_in_a_source(theirs) and not places_in_a_source(ours)
     return None
+
+
+def counting(patch: pytest.MonkeyPatch) -> Counter[str]:
+    """Count how often each step the Python takes after the lifting does something."""
+    did: Counter[str] = Counter()
+
+    def counted(step: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(step)
+        def run(*given: Any) -> Any:
+            result = step(*given)
+            # A step says whether it did something, or gives the loop it made anew.
+            said = isinstance(result, bool)
+            did[step.__name__] += result if said else result is not given[0]
+            return result
+
+        return run
+
+    for name in ("_recover", "_forward_header_captures"):
+        patch.setattr(loop_guards, name, counted(getattr(loop_guards, name)))
+    patch.setattr(loop_guards, "_PATTERNS", tuple(map(counted, loop_guards._PATTERNS)))
+    for name in ("tidy_branch", "_flags", "tidy_while", "forward_loop_values"):
+        patch.setattr(tidy_scf, name, counted(getattr(tidy_scf, name)))
+    return did
 
 
 Run = Callable[[ModuleOp, FunctionContext], None]
@@ -151,7 +184,7 @@ def the_pass_both_ways(
         theirs = copy_of(module, flat.write(body_of(module)).numbers)
     alone = FunctionContext(context.analysis, context.entry)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(structuring, "lift_by_twin", lambda _: False)
+        patch.setattr(structuring, "structure_by_twin", lambda _: False)
         run(theirs, alone)
     run(module, context)
     assert context.notes["structured"] == alone.notes["structured"], hex(context.entry)
@@ -170,33 +203,39 @@ def test_the_pass_by_the_twin_is_the_pass_by_the_python(
 
     Copies of the function are taken as far as each stop both ways. Then a copy goes
     through the whole pass by the Python alone, and the function itself through the
-    pass as it is, with the twin.
+    pass as it is, which asks the twin once and has all of an answer from it.
     """
     for name in DEFAULT_PASSES:
         registry.get("passes", name)
     apply = structuring.Structuring.apply
     met: Counter[str] = Counter()
+    did = counting(monkeypatch)
 
     def both(self: Any, module: ModuleOp, context: FunctionContext) -> None:
         numbers = flat.write(body_of(module)).numbers
-        met[both_ways(module, numbers) or "lifted by the twin"] += 1
+        left = both_ways(module, numbers)
+        met[left or "done by the twin"] += 1
+        described = twin().structure_counts()[0]
         the_pass_both_ways(lambda *given: apply(self, *given), module, context)
+        assert twin().structure_counts()[0] - described == (left is None)
 
     monkeypatch.setattr(structuring.Structuring, "apply", both)
     pipeline = PassPipeline()
-    described, _, faults = twin().structure_counts()
+    faults = twin().structure_counts()[2]
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
         module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         pipeline.run_passes(module, FunctionContext(analysis, entry))
     assert twin().structure_counts()[2] == faults, "the twin failed and left it to the Python"
-    # The twin lifts all but the few that hold a switch or a computed jump nobody
+    # The twin does all but the few that hold a switch or a computed jump nobody
     # resolved.
-    assert set(met) == {"lifted by the twin", WRITTEN_SWITCH, COMPUTED_JUMP}, met
-    lifted = met["lifted by the twin"]
-    assert lifted >= 600 and lifted > 100 * (met[WRITTEN_SWITCH] + met[COMPUTED_JUMP]), met
-    # Every function was cleaned by the twin once. One it lifts was lifted by it three
-    # times: when it was asked, when a copy was lifted, and when the pass itself ran.
-    assert twin().structure_counts()[0] - described == sum(met.values()) + 3 * lifted
+    assert set(met) == {"done by the twin", WRITTEN_SWITCH, COMPUTED_JUMP}, met
+    done = met["done by the twin"]
+    assert done >= 600 and done > 100 * (met[WRITTEN_SWITCH] + met[COMPUTED_JUMP]), met
+    # The corpus has what no shape below has: a loop made anew for a value of its test
+    # that its work reads, one that hands on what it takes in another order, and one
+    # that hands one value over twice.
+    for step in CORPUS_ALONE:
+        assert did[step], (step, did)
 
 
 def laid_out(
@@ -205,6 +244,8 @@ def laid_out(
     reads: dict[str, str] | None = None,
     ends: dict[str, Callable[[], Operation]] | None = None,
     gives: tuple[Any, ...] = (),
+    numbers: dict[str, str] | None = None,
+    tests: dict[str, str] | None = None,
 ) -> ModuleOp:
     """A function of blocks named by a letter each, the first of them where it begins.
 
@@ -216,14 +257,16 @@ def laid_out(
     Every block stores a number of its own, so that no two do the same, and makes a
     sum of its own. A block in `takes` takes a value, stores it, and is handed the sum
     of whichever block leads to it. `reads` names for a block the blocks whose sums it
-    stores besides. `gives` is what the function gives back.
+    stores besides, and `numbers` those whose own numbers it stores. `tests` names for
+    a block with two ways the earlier block whose flag it goes by, in place of one of
+    its own. `gives` is what the function gives back.
     """
     blocks = {name: Block(arg_types=[I4] if name in takes else []) for name in ways}
     entry = next(iter(blocks.values()))
     given = entry.insert_arg(I4, 0)
-    sums = {}
+    sums, owns, flags = {}, {}, {}
     for number, (name, block) in enumerate(blocks.items(), 1):
-        own = ConstOp.of(number, 4)
+        owns[name] = own = ConstOp.of(number, 4)
         sums[name] = compute(ADD, (given, own.result), 4)
         block.add_ops([own, sums[name], StoreOp.of(given, own.result)])
     for name, block in blocks.items():
@@ -231,6 +274,8 @@ def laid_out(
             block.add_op(StoreOp.of(given, taken))
         for other in (reads or {}).get(name, ""):
             block.add_op(StoreOp.of(given, sums[other].result))
+        for other in (numbers or {}).get(name, ""):
+            block.add_op(StoreOp.of(given, owns[other].result))
         handed = {to: [sums[name].result] if to in takes else [] for to in ways[name]}
         match [*ways[name]]:
             case []:
@@ -238,18 +283,29 @@ def laid_out(
             case [to]:
                 block.add_op(cf.BranchOp(blocks[to], *handed[to]))
             case [then, other]:
-                flag = BoolOp.create(operands=(given,), result_types=(i1,))
-                branch = cf.ConditionalBranchOp(
-                    flag.result, blocks[then], handed[then], blocks[other], handed[other]
+                if name in (tests or {}):
+                    flag = flags[(tests or {})[name]]
+                else:
+                    flags[name] = flag = BoolOp.create(operands=(given,), result_types=(i1,))
+                    block.add_op(flag)
+                block.add_op(
+                    cf.ConditionalBranchOp(
+                        flag.result, blocks[then], handed[then], blocks[other], handed[other]
+                    )
                 )
-                block.add_ops([flag, branch])
             case [first, *rest]:
                 cases = [blocks[to] for to in rest]
                 handed_on = [handed[to] for to in rest]
-                numbers = range(len(rest))
+                told_apart_by = range(len(rest))
                 block.add_op(
                     _switch(
-                        UNKNOWN_LOC, given, numbers, cases, handed_on, blocks[first], handed[first]
+                        UNKNOWN_LOC,
+                        given,
+                        told_apart_by,
+                        cases,
+                        handed_on,
+                        blocks[first],
+                        handed[first],
                     )
                 )
     return ModuleOp([func.FuncOp("f", ((I4,), gives), Region(list(blocks.values())))])
@@ -330,6 +386,22 @@ SHAPES: dict[str, tuple[dict[str, Any], tuple[str, ...] | str]] = {
     "a loop after a loop": (dict(ways=dict(a="h", h="hi", i="ix", x="")), WHILE),
     "a loop in an arm": (dict(ways=dict(a="hc", h="hd", c="d", d="")), WHILE),
     "a branch in a loop": (dict(ways=dict(a="h", h="bc", b="d", c="d", d="hx", x="")), WHILE),
+    "a branch in a loop on the loop's own flag": (
+        dict(ways=dict(a="h", h="bx", b="cd", c="e", d="e", e="h", x=""), tests=dict(b="h")),
+        WHILE,
+    ),
+    "a number of a loop read after it": (
+        dict(ways=LOOP, numbers=dict(x="h")),
+        (*WHILE, "ub.poison"),
+    ),
+    "a number of a loop's work read after it": (
+        dict(ways=LOOP, numbers=dict(x="b")),
+        (*WHILE, "ub.poison"),
+    ),
+    "a number of a loop left two ways read after it": (
+        dict(ways=TWO_OUT, numbers=dict(x="h")),
+        SWITCHED,
+    ),
     "no way out": (dict(ways=dict(a="h", h="h")), (*ENDLESS, "scf.yield")),
     "no way out of two blocks": (dict(ways=dict(a="h", h="b", b="h")), (*ENDLESS, "scf.yield")),
     "no way out beside a way out": (dict(ways=dict(a="hx", h="h", x="")), BRANCH_LEFT),
@@ -350,6 +422,40 @@ SHAPES: dict[str, tuple[dict[str, Any], tuple[str, ...] | str]] = {
     ),
     "a switch": (dict(ways=dict(a="bcd", b="e", c="e", d="e", e="")), WRITTEN_SWITCH),
 }
+
+
+# A shape that each step after the lifting does something on. The corpus alone has
+# functions for three more. The last of the loops' patterns, for a loop whose condition
+# is the constant false, does nothing on any function written flat: the lifting leaves
+# no such loop. The crate's own test stands for it.
+DOES_SOMETHING_ON = {
+    "_recover": "a loop",
+    "_move_if_down": "a loop",
+    "_drop_dead": "a loop that carries a value",
+    "_condition_truth": "a branch in a loop on the loop's own flag",
+    "_forward_only_sources": "a number of a loop's work read after it",
+    "forward_loop_values": "a number of a loop read after it",
+    "tidy_while": "a number of a loop left two ways read after it",
+    "tidy_branch": "two ways back",
+    "_flags": "two ways back",
+}
+CORPUS_ALONE = ("_forward_header_captures", "_align_before_arguments", "_merge_duplicates")
+
+
+def test_each_step_after_the_lifting_does_something_on_a_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """So a shape that comes out alike both ways says something of the step it is there for."""
+    did = counting(monkeypatch)
+    assert {*DOES_SOMETHING_ON, *CORPUS_ALONE, "_inline_never_repeated"} == {
+        *(pattern.__name__ for pattern in loop_guards._PATTERNS),
+        *("_recover", "_forward_header_captures"),
+        *("tidy_branch", "_flags", "tidy_while", "forward_loop_values"),
+    }
+    for step, name in DOES_SOMETHING_ON.items():
+        did.clear()
+        assert by_the_python(laid_out(**SHAPES[name][0]), structuring.TIDIED) is None
+        assert did[step], (step, name)
 
 
 def nowhere() -> FunctionContext:
@@ -391,16 +497,16 @@ def test_the_python_does_the_work_where_the_twin_may_not(monkeypatch: pytest.Mon
         counted = compiled.structure_counts()
         with monkeypatch.context() as patch:
             patch.setattr(owner, name, refusing)
-            assert not structuring.lift_by_twin(function_of(module))
+            assert not structuring.structure_by_twin(function_of(module))
         assert compiled.structure_counts() == counted
-        assert structuring.lift_by_twin(function_of(module))
+        assert structuring.structure_by_twin(function_of(module))
 
 
 def kept_from_the_twin(module: ModuleOp, theirs: ModuleOp | None = None) -> None:
     """The pass leaves the function to the Python before the twin is asked of it."""
     counted = twin().structure_counts()
     before = shape_of(module)
-    assert not structuring.lift_by_twin(function_of(module))
+    assert not structuring.structure_by_twin(function_of(module))
     assert twin().structure_counts() == counted and shape_of(module) == before
     the_pass_both_ways(structuring.Structuring().apply, module, nowhere(), theirs)
     assert twin().structure_counts() == counted
@@ -467,4 +573,4 @@ def test_an_error_of_the_python_as_it_is_asked_leaves_the_function_to_it() -> No
     with pytest.raises(KeyboardInterrupt):
         answered_with(failing(KeyboardInterrupt()))
     with pytest.raises(ValueError, match="no such stop"):
-        answered_with(lambda _: 1, until=2)
+        answered_with(lambda _: 1, until=4)

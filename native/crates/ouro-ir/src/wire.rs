@@ -19,6 +19,7 @@ use crate::kinds::{
     INPUT, JUMP, Kind, LAST_WRITTEN, LOAD, OTHER, READ, RETURN, SPLIT, STORE, UNDEF, WRITE,
     is_computation,
 };
+use crate::nested::BRANCH_LEFT;
 use crate::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
@@ -686,9 +687,7 @@ pub(crate) fn write_nested(function: &Function, answered: i64) -> Result<Vec<i64
         .iter()
         .any(|op| !function[*op].successors.is_empty())
     {
-        return Err(Stop::NotRepeated(
-            "a branch is left among structured control flow",
-        ));
+        return Err(Stop::NotRepeated(BRANCH_LEFT));
     }
     let mut out = vec![NESTED, answered];
 
@@ -1159,9 +1158,7 @@ mod tests {
         let mut function = build.done();
         assert_eq!(
             write_nested(&function, 0),
-            Err(Stop::NotRepeated(
-                "a branch is left among structured control flow"
-            ))
+            Err(Stop::NotRepeated(BRANCH_LEFT))
         );
 
         crate::cfg_to_scf::lift(&mut function, &mut |_| Ok(1)).unwrap();
