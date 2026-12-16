@@ -28,7 +28,7 @@ use rustc_hash::FxHashSet;
 use crate::Stop;
 use crate::carried::{Carried, CarriedId, More, Place};
 use crate::dialect::{compute, constant_of, int_type, read_of, write_of};
-use crate::function::{BlockId, Function, NewOp, OpId, Operands, ValueId};
+use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, ValueId};
 use crate::kinds::{self, opcode};
 use crate::number::Number;
 
@@ -684,9 +684,9 @@ impl Lifter<'_> {
         let first = self.function.new_block();
         let begin = self.jump(entry, CarriedId::NOTHING);
         self.function.add_last(first, begin);
-        self.function.add_block_last(first);
+        self.function.add_block(RegionId::TOP, first);
         for block in made {
-            self.function.add_block_last(block);
+            self.function.add_block(RegionId::TOP, block);
         }
         Ok(self.function)
     }

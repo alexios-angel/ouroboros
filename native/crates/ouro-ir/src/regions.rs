@@ -42,7 +42,7 @@ pub(crate) fn clean_regions(function: &mut Function, host: &mut dyn Host) -> Res
 
 /// `erase_unreachable_blocks`: true if a block went.
 pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, Stop> {
-    let Some(entry) = function.first_block else {
+    let Some(entry) = function.entry() else {
         return Ok(false);
     };
     if function[entry].next.is_none() {

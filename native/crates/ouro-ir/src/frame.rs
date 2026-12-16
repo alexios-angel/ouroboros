@@ -281,7 +281,7 @@ fn name_objects(
 ) -> Result<Vec<(i64, i64)>, Stop> {
     let nothing_first = Stop::NotRepeated("the first block holds nothing");
     let entry = function
-        .first_block
+        .entry()
         .ok_or(Stop::NotRepeated("a function of no blocks"))?;
     if function[entry].first_op.is_none() {
         return Err(nothing_first);

@@ -177,7 +177,7 @@ enum Visit {
 /// `merge_repeats`: where one computation is made twice, the second where the
 /// first is in reach, keep the first. True if one went.
 pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
-    let Some(entry) = function.first_block else {
+    let Some(entry) = function.entry() else {
         return Ok(false);
     };
     let tree = DominatorTree::of(function, entry)?;

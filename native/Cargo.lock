@@ -112,6 +112,7 @@ dependencies = [
 name = "ouro-ir"
 version = "0.1.0"
 dependencies = [
+ "indexmap",
  "num-bigint",
  "num-integer",
  "ouro-sleigh",

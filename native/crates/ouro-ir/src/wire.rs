@@ -11,15 +11,24 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::carried::{Carried, CarriedId, More, Place, Registers};
-use crate::function::{BlockId, Def, Function, OpId, TypeId, UseId, ValueId, Written, WrittenOp};
+use crate::function::{
+    BlockId, Def, Function, OpId, RegionId, TypeId, UseId, ValueId, Written, WrittenOp,
+};
 use crate::kinds::{
-    BOOL, BRANCH, CALLIND, CJUMP, CONST, Facts, HIGH_CALL, HIGH_VAR, INPUT, JUMP, Kind, LOAD,
-    OTHER, READ, RETURN, SPLIT, STORE, UNDEF, WRITE, is_computation,
+    ARITH_CONSTANT, BOOL, BRANCH, CALLIND, CJUMP, CONST, Facts, HIGH_CALL, HIGH_VAR, INDEX_SWITCH,
+    INPUT, JUMP, Kind, LAST_WRITTEN, LOAD, OTHER, READ, RETURN, SPLIT, STORE, UNDEF, WRITE,
+    is_computation,
 };
 use crate::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
 pub const VERSION: i64 = 4;
+
+/// What an answer begins with: whether it describes the function as blocks
+/// of one region, for `put` of `flat.py`, or region by region, for
+/// `put_nested`.
+pub(crate) const FLAT: i64 = 1;
+pub(crate) const NESTED: i64 = 2;
 
 /// How many 64-bit words a constant `width` bits wide is written in:
 /// `words_of` of `flat.py`. Two at the least, as every constant was written
@@ -100,6 +109,7 @@ pub(crate) fn read(numbers: &[i64]) -> Result<Function, Stop> {
         types: function.widths.len(),
         ops: function.ops.len(),
         values: function.values.len(),
+        blocks: function.blocks.len(),
     };
     for op in 0..function.ops.len() {
         check_operands(&function, OpId::new(op))?;
@@ -295,8 +305,9 @@ fn number(numbers: &mut Numbers<'_>, width: i32) -> Result<Number, Stop> {
 
 fn kind(number: i64, others: usize) -> Result<Kind, Stop> {
     let kind = Kind::try_from(number).map_err(|_| Stop::Malformed("a kind that is none"))?;
+    // The kinds of structured control flow are made here and never written.
     let known = is_computation(kind)
-        || Facts::named(kind).is_some()
+        || (kind <= LAST_WRITTEN && Facts::named(kind).is_some())
         || (kind >= OTHER && ((kind - OTHER) as usize) < others);
     if known {
         Ok(kind)
@@ -429,53 +440,79 @@ fn note_what_a_branch_hands(function: &mut Function, op: OpId) -> Result<(), Sto
     Ok(())
 }
 
-/// What `write` works out before it writes: which operations and values are
-/// still part of the function, and the number each goes by in the answer.
+/// What `write` works out before it writes: which regions, blocks,
+/// operations and values are still part of the function, and the number
+/// each goes by in the answer.
 ///
 /// What the Python wrote keeps its number. What was made here is numbered on
 /// from there, in the order a walk of the function meets it, and what was
-/// made and dropped again is left out.
+/// made and dropped again is left out. The walk goes region by region: the
+/// function's own first, and the regions an operation holds once the
+/// regions found before them are done.
 struct Kept {
+    regions: Vec<RegionId>,
     blocks: Vec<BlockId>,
     ops: Vec<OpId>,
     values: Vec<ValueId>,
+    block_number: Vec<Option<u32>>,
     op_number: Vec<Option<u32>>,
     value_number: Vec<Option<u32>>,
+    new_blocks: usize,
     new_ops: Vec<OpId>,
     new_values: Vec<ValueId>,
 }
 
 impl Kept {
     fn of(function: &Function) -> Self {
-        let written = function.written;
         let mut kept = Self {
-            blocks: function.blocks_in_order().collect(),
+            regions: vec![RegionId::TOP],
+            blocks: Vec::new(),
             ops: Vec::new(),
             values: Vec::new(),
+            block_number: vec![None; function.blocks.len()],
             op_number: vec![None; function.ops.len()],
             value_number: vec![None; function.values.len()],
+            new_blocks: 0,
             new_ops: Vec::new(),
             new_values: Vec::new(),
         };
-        for block in kept.blocks.clone() {
-            for argument in &function[block].args {
-                kept.keep_value(*argument, written.values);
-            }
-            for op in function.ops_of(block) {
-                let number = if op.index() < written.ops {
-                    op.0
-                } else {
-                    kept.new_ops.push(op);
-                    (written.ops + kept.new_ops.len() - 1) as u32
-                };
-                kept.op_number[op.index()] = Some(number);
-                kept.ops.push(op);
-                for result in function.results(op) {
-                    kept.keep_value(result, written.values);
-                }
+        let mut done = 0;
+        while let Some(region) = kept.regions.get(done).copied() {
+            done += 1;
+            for block in function.blocks_of(region) {
+                kept.keep_block(function, block);
             }
         }
         kept
+    }
+
+    fn keep_block(&mut self, function: &Function, block: BlockId) {
+        let written = function.written;
+        let number = if block.index() < written.blocks {
+            block.0
+        } else {
+            self.new_blocks += 1;
+            (written.blocks + self.new_blocks - 1) as u32
+        };
+        self.block_number[block.index()] = Some(number);
+        self.blocks.push(block);
+        for argument in &function[block].args {
+            self.keep_value(*argument, written.values);
+        }
+        for op in function.ops_of(block) {
+            let number = if op.index() < written.ops {
+                op.0
+            } else {
+                self.new_ops.push(op);
+                (written.ops + self.new_ops.len() - 1) as u32
+            };
+            self.op_number[op.index()] = Some(number);
+            self.ops.push(op);
+            for result in function.results(op) {
+                self.keep_value(result, written.values);
+            }
+            self.regions.extend_from_slice(&function[op].regions);
+        }
     }
 
     fn keep_value(&mut self, value: ValueId, written: usize) {
@@ -489,12 +526,57 @@ impl Kept {
         self.values.push(value);
     }
 
+    fn block(&self, block: BlockId) -> Result<i64, Stop> {
+        self.block_number[block.index()]
+            .map(i64::from)
+            .ok_or(Stop::NotRepeated("a block that is gone is still led to"))
+    }
+
     fn op(&self, op: OpId) -> Result<i64, Stop> {
         self.op_number[op.index()]
             .map(i64::from)
             .ok_or(Stop::NotRepeated(
                 "an operation that is gone still reads or branches",
             ))
+    }
+
+    /// How many readers a value has, and each as its operation and which
+    /// operand of it.
+    fn write_readers(
+        &self,
+        function: &Function,
+        value: ValueId,
+        out: &mut Vec<i64>,
+    ) -> Result<(), Stop> {
+        let at = out.len();
+        out.push(0);
+        for reader in function.readers(value) {
+            out.extend([self.op(reader.op)?, i64::from(reader.index)]);
+        }
+        out[at] = ((out.len() - at - 1) / 2) as i64;
+        Ok(())
+    }
+
+    /// How many arguments a block has and the value each is, then how many
+    /// operations and which each is.
+    fn write_block(
+        &self,
+        function: &Function,
+        block: BlockId,
+        out: &mut Vec<i64>,
+    ) -> Result<(), Stop> {
+        let arguments = &function[block].args;
+        out.push(arguments.len() as i64);
+        for argument in arguments {
+            out.push(self.value(*argument)?);
+        }
+        let at = out.len();
+        out.push(0);
+        for op in function.ops_of(block) {
+            out.push(self.op(op)?);
+        }
+        out[at] = (out.len() - at - 1) as i64;
+        Ok(())
     }
 
     fn value(&self, value: ValueId) -> Result<i64, Stop> {
@@ -511,7 +593,12 @@ impl Kept {
 /// step that ran has to say, and goes second.
 pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop> {
     let kept = Kept::of(function);
-    let mut out = vec![1, answered];
+    if kept.regions.len() != 1 || kept.new_blocks != 0 {
+        return Err(Stop::NotRepeated(
+            "a function with new blocks or regions is described as it was written",
+        ));
+    }
+    let mut out = vec![FLAT, answered];
 
     let new_widths = &function.widths[function.written.types..];
     out.push(new_widths.len() as i64);
@@ -547,17 +634,7 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
     out.push(kept.blocks.len() as i64);
     for block in &kept.blocks {
         out.push(i64::from(block.0));
-        let arguments = &function[*block].args;
-        out.push(arguments.len() as i64);
-        for argument in arguments {
-            out.push(kept.value(*argument)?);
-        }
-        let at = out.len();
-        out.push(0);
-        for op in function.ops_of(*block) {
-            out.push(kept.op(op)?);
-        }
-        out[at] = (out.len() - at - 1) as i64;
+        kept.write_block(function, *block, &mut out)?;
     }
 
     for op in &kept.ops {
@@ -569,7 +646,7 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
         out.push(held.successors.len() as i64);
         for (index, successor) in held.successors.iter().enumerate() {
             let takes = function[*successor].args.len();
-            if !function[*successor].in_region {
+            if function[*successor].region.is_none() {
                 return Err(Stop::NotRepeated("a branch leads to a block that is gone"));
             }
             // The Python has a branch two ways say what its blocks take.
@@ -583,12 +660,7 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
     }
 
     for value in &kept.values {
-        let at = out.len();
-        out.push(0);
-        for reader in function.readers(*value) {
-            out.extend([kept.op(reader.op)?, i64::from(reader.index)]);
-        }
-        out[at] = ((out.len() - at - 1) / 2) as i64;
+        kept.write_readers(function, *value, &mut out)?;
     }
     for block in &kept.blocks {
         let at = out.len();
@@ -599,6 +671,107 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
         out[at] = ((out.len() - at - 1) / 2) as i64;
     }
     Ok(out)
+}
+
+/// Describe a function that structured control flow was made in, as
+/// `put_nested` of `flat.py` reads it. `answered` is what the step that ran
+/// has to say, and goes second.
+///
+/// Only a function all of whose branches were lifted is described so: an
+/// operation that still leads to a block is a stop.
+pub(crate) fn write_nested(function: &Function, answered: i64) -> Result<Vec<i64>, Stop> {
+    let kept = Kept::of(function);
+    if kept
+        .ops
+        .iter()
+        .any(|op| !function[*op].successors.is_empty())
+    {
+        return Err(Stop::NotRepeated(
+            "a branch is left among structured control flow",
+        ));
+    }
+    let mut out = vec![NESTED, answered];
+
+    let new_widths = &function.widths[function.written.types..];
+    out.push(new_widths.len() as i64);
+    out.extend(new_widths.iter().map(|width| i64::from(*width)));
+
+    out.push(kept.new_ops.len() as i64);
+    for op in &kept.new_ops {
+        write_made(function, *op, &mut out)?;
+    }
+
+    out.push(kept.new_values.len() as i64);
+    for value in &kept.new_values {
+        match function[*value].def {
+            Def::Result { op, index } => out.extend([0, kept.op(op)?, i64::from(index)]),
+            Def::Argument { .. } => out.extend([1, i64::from(function[*value].ty.0)]),
+        }
+    }
+
+    out.push(kept.new_blocks as i64);
+    out.push(kept.regions.len() as i64);
+    for region in &kept.regions {
+        out.push(match function[*region].holder {
+            Some(holder) => kept.op(holder)?,
+            None => -1,
+        });
+        let at = out.len();
+        out.push(0);
+        for block in function.blocks_of(*region) {
+            out.push(kept.block(block)?);
+            kept.write_block(function, block, &mut out)?;
+            out[at] += 1;
+        }
+    }
+
+    for op in &kept.ops {
+        let held = &function[*op];
+        out.push(held.operands.len() as i64);
+        for value in &held.operands {
+            out.push(kept.value(*value)?);
+        }
+    }
+    for value in &kept.values {
+        kept.write_readers(function, *value, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// An operation that was made here, for `put_nested` to make: its kind, how
+/// many results it has and the type of each, and then what its kind has
+/// besides. A constant has its number, in words as a constant is written;
+/// an `scf.index_switch` has how many cases it has and the number of each.
+fn write_made(function: &Function, op: OpId, out: &mut Vec<i64>) -> Result<(), Stop> {
+    let made = &function[op];
+    let computes = made.kind == CONST || is_computation(made.kind);
+    // A switch is the one made kind the Python is not asked to make. It leads
+    // to blocks, and no function is described here in which anything does.
+    let structured = made.kind > LAST_WRITTEN && Facts::named(made.kind).is_some();
+    let one_number = computes || made.kind == ARITH_CONSTANT;
+    if !(computes || structured) || (one_number && made.results != 1) {
+        return Err(Stop::NotRepeated(
+            "an operation was made that the Python cannot make",
+        ));
+    }
+    out.extend([i64::from(made.kind), i64::from(made.results)]);
+    out.extend(
+        function
+            .results(op)
+            .map(|result| i64::from(function[result].ty.0)),
+    );
+    if matches!(made.kind, CONST | ARITH_CONSTANT) {
+        let width = function.widths[function[made.first_result].ty.index()];
+        let words = made.number.as_limbs().iter().take(words_of(width));
+        out.extend(words.map(|word| *word as i64));
+    }
+    if made.kind == INDEX_SWITCH {
+        let cases = function.switches.get(&op).map(|switch| &switch.cases[..]);
+        let cases = cases.unwrap_or_default();
+        out.push(cases.len() as i64);
+        out.extend_from_slice(cases);
+    }
+    Ok(())
 }
 
 /// A function written whole, as `write` of `flat.py` writes one when it is
@@ -966,6 +1139,60 @@ mod tests {
         );
         // The first block now holds five operations, the new one fourth.
         assert_eq!(answer[15..24], [0, 1, 0, 5, 0, 1, 2, 6, 3]);
+    }
+
+    #[test]
+    fn a_lifted_function_is_described_region_by_region() {
+        use crate::function::testing::Build;
+        use crate::kinds::{ARITH_CONSTANT, IF, YIELD};
+
+        // The first block takes a truth value and goes one of two ways by it,
+        // and both lead to the last block.
+        let mut build = Build::new(&[1]);
+        let entry = build.block(&[0]);
+        let (then, other, after) = (build.block(&[]), build.block(&[]), build.block(&[]));
+        let flag = build.argument(entry, 0);
+        build.split(entry, flag, (then, &[]), (other, &[]));
+        build.branch(then, after, &[]);
+        build.branch(other, after, &[]);
+        build.other(after, &[], &[]);
+        let mut function = build.done();
+        assert_eq!(
+            write_nested(&function, 0),
+            Err(Stop::NotRepeated(
+                "a branch is left among structured control flow"
+            ))
+        );
+
+        crate::cfg_to_scf::lift(&mut function, &mut |_| Ok(1)).unwrap();
+        let (constant, branch, yields) =
+            (i64::from(ARITH_CONSTANT), i64::from(IF), i64::from(YIELD));
+        #[rustfmt::skip]
+        let expected = vec![
+            NESTED, 0,
+            // One new type, 32 bits wide.
+            1, 32,
+            // Four new operations, numbered on from the four that were written:
+            // a constant of that type, which is zero, the `scf.if`, and the
+            // two that end its regions.
+            4, constant, 1, 1, 0, 0, branch, 0, yields, 0, yields, 0,
+            // One new value: what operation 4 makes first.
+            1, 0, 4, 0,
+            // No new block, and three regions. The function's own has block 0,
+            // which takes value 0 and holds operations 4, 5 and 3.
+            0, 3,
+            -1, 1, 0, 1, 0, 3, 4, 5, 3,
+            // Operation 5 holds the other two, of one block each.
+            5, 1, 1, 0, 1, 6,
+            5, 1, 2, 0, 1, 7,
+            // What each operation reads, as the walk met them: only the
+            // `scf.if` reads, and it reads value 0.
+            0, 1, 0, 0, 0, 0,
+            // Who reads each value: operation 5 reads value 0 first, and
+            // nobody reads the constant any more.
+            1, 5, 0, 0,
+        ];
+        assert_eq!(write_nested(&function, 0), Ok(expected));
     }
 
     #[test]

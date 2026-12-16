@@ -23,7 +23,7 @@ pub(crate) fn merge_identical_blocks(
     function: &mut Function,
     host: &mut dyn Host,
 ) -> Result<bool, Stop> {
-    let Some(entry) = function.first_block else {
+    let Some(entry) = function.entry() else {
         return Ok(false);
     };
     if function[entry].next.is_none() {

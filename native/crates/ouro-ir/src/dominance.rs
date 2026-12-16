@@ -2,10 +2,13 @@
 //! a block goes through: `passes/dominance.py`, and `post_order` of
 //! `passes/simplify_regions.py`.
 
+use std::collections::hash_map::Entry;
+
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::Stop;
-use crate::function::{BlockId, Function};
+use crate::function::{BlockId, Function, RegionId};
 
 /// The blocks that can be reached from the first, in the two orders a walk
 /// in depth meets them.
@@ -52,6 +55,11 @@ pub(crate) fn walk(function: &Function, entry: BlockId) -> Walk {
 /// `DominatorTree.children`, in the order the walk first came to them.
 pub(crate) struct DominatorTree {
     children: Vec<Vec<BlockId>>,
+    /// When a walk of the tree comes to each block, and when it has been
+    /// to all the blocks under it: `_enter` and `_leave`. Zero for a block
+    /// the tree does not hold.
+    enter: Vec<u32>,
+    leave: Vec<u32>,
 }
 
 impl DominatorTree {
@@ -119,11 +127,136 @@ impl DominatorTree {
             let above = gate[block.index()].ok_or_else(unsettled)?;
             children[above.index()].push(*block);
         }
-        Ok(Self { children })
+
+        let (mut enter, mut leave) = (vec![0; count], vec![0; count]);
+        let mut clock = 0;
+        // A block, and whether the walk has been under it.
+        let mut pending = vec![(entry, false)];
+        while let Some((block, done)) = pending.pop() {
+            clock += 1;
+            if done {
+                leave[block.index()] = clock;
+                continue;
+            }
+            enter[block.index()] = clock;
+            pending.push((block, true));
+            let under = children[block.index()].iter().rev();
+            pending.extend(under.map(|child| (*child, false)));
+        }
+        Ok(Self {
+            children,
+            enter,
+            leave,
+        })
+    }
+
+    /// Whether the tree holds a block. One made after the tree was built, or
+    /// that could not be reached then, it does not hold.
+    fn holds(&self, block: BlockId) -> bool {
+        self.enter.get(block.index()).is_some_and(|at| *at != 0)
+    }
+
+    /// `properly_dominates`: a block the tree does not hold is taken for one
+    /// that cannot be reached, which everything dominates and which
+    /// dominates nothing.
+    pub(crate) fn properly_dominates(&self, a: BlockId, b: BlockId) -> bool {
+        if !self.holds(b) {
+            return true;
+        }
+        if !self.holds(a) {
+            return false;
+        }
+        let (a, b) = (a.index(), b.index());
+        self.enter[a] < self.enter[b] && self.leave[b] < self.leave[a]
+    }
+
+    /// `subtree`: a block and every block it dominates, a block before the
+    /// blocks under it. The Python fails for a block the tree does not hold.
+    pub(crate) fn subtree(&self, block: BlockId) -> Result<Vec<BlockId>, Stop> {
+        if !self.holds(block) {
+            return Err(Stop::NotRepeated(
+                "the blocks under one the tree was built without",
+            ));
+        }
+        let mut found = Vec::new();
+        let mut pending = vec![block];
+        while let Some(at) = pending.pop() {
+            found.push(at);
+            pending.extend(self.children[at.index()].iter().rev());
+        }
+        Ok(found)
     }
 
     pub(crate) fn children(&self, block: BlockId) -> &[BlockId] {
         &self.children[block.index()]
+    }
+}
+
+/// `block_in`: the block of `region` that holds `block`, however deeply.
+pub(crate) fn block_in(
+    function: &Function,
+    region: RegionId,
+    mut block: Option<BlockId>,
+) -> Option<BlockId> {
+    while let Some(at) = block {
+        if function[at].region == Some(region) {
+            break;
+        }
+        block = function.block_around(at);
+    }
+    block
+}
+
+/// The trees of regions, each kept until it is said to be stale:
+/// `Dominance`. A stale tree answers for the function as it was.
+#[derive(Default)]
+pub(crate) struct Dominance {
+    trees: FxHashMap<RegionId, DominatorTree>,
+}
+
+impl Dominance {
+    pub(crate) fn invalidate(&mut self, region: RegionId) {
+        self.trees.remove(&region);
+    }
+
+    /// The tree of a region, built now when none is kept.
+    pub(crate) fn tree(
+        &mut self,
+        function: &Function,
+        region: RegionId,
+    ) -> Result<&DominatorTree, Stop> {
+        match self.trees.entry(region) {
+            Entry::Occupied(kept) => Ok(kept.into_mut()),
+            Entry::Vacant(room) => {
+                let entry = function[region]
+                    .first_block
+                    .ok_or(Stop::NotRepeated("the tree of a region with no blocks"))?;
+                Ok(room.insert(DominatorTree::of(function, entry)?))
+            }
+        }
+    }
+
+    /// `dominates`: whether every path to `b` goes through `a`, a block
+    /// counting as going through itself and through what holds it.
+    pub(crate) fn dominates(
+        &mut self,
+        function: &Function,
+        a: BlockId,
+        b: BlockId,
+    ) -> Result<bool, Stop> {
+        if a == b {
+            return Ok(true);
+        }
+        let region = function[a]
+            .region
+            .ok_or(Stop::NotRepeated("what a block in no region dominates"))?;
+        let Some(inner) = block_in(function, region, Some(b)) else {
+            return Ok(false);
+        };
+        if inner != b && inner == a {
+            return Ok(true);
+        }
+        Ok(self.tree(function, region)?.properly_dominates(a, inner))
     }
 }
 

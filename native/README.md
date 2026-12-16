@@ -8,7 +8,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/heritage.py` with what it runs: the steps of `passes/ssa.py` that put a decoded function into SSA form, `passes/prototype.py`, the taking out of the stack guard's check and `passes/frame.py`, with the `simplify` after each; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/dataflow.py` finds in one | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/heritage.py` with what it runs: the steps of `passes/ssa.py` that put a decoded function into SSA form, `passes/prototype.py`, the taking out of the stack guard's check and `passes/frame.py`, with the `simplify` after each; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/dataflow.py` finds in one; and what `passes/structuring.py` begins with: its clean-ups, and `lift` of `passes/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while` | (nothing; it knows no Python) |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py`, the order `analysis/dataflow/graph.py` gives a function's nodes, and `evaluate` of `emulation/vm.py` | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
@@ -41,7 +41,7 @@ or plainer to read than writing the same thing here would.
 | `pyo3` | `ouro-python` | the extension module |
 | `num-bigint` | `ouro-python`, `ouro-ir` | a number wider than 128 bits, to and from a Python integer; and the numbers with a sign and no widest that the rule of `mba` finds its multipliers with |
 | `num-integer` | `ouro-ir`, `ouro-analysis` | division that rounds down, as Python's does, for those; and the greatest common divisor that is a set's stride |
-| `indexmap` | `ouro-analysis` | a map that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order |
+| `indexmap` | `ouro-analysis`, `ouro-ir` | a map that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
 | `ruint` | `ouro-ir` | a constant's number: 512 bits, as wide as the widest register |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |
@@ -103,6 +103,13 @@ name some 150 crates that are never built.
   Python's own solve too. A number is a `u128` there. Where the Python
   would hold a wider one, or would fail, the twin stops and says why in
   words, and the Python solves that function.
+- Structuring is given a function as `simplify` is, and answers region by
+  region, for `flat.put_nested` to give the function that shape. Which
+  ways out of the function are of one class it asks the Python
+  (`exits_of` of `passes/flat.py`): returns from different places are
+  one way out, as the pass has them. It stops where the Python's lifting
+  would refuse the function or leave a branch in it, and the Python then
+  does the whole pass.
 - `OURO_PURE=1` in the environment turns every twin off. `tools/check.py`
   sets it, so the gates always run on the Python alone.
 

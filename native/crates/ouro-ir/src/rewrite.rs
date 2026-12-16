@@ -8,7 +8,7 @@
 
 use smallvec::SmallVec;
 
-use crate::function::{Function, OpId, ValueId};
+use crate::function::{Function, OpId, RegionId, ValueId};
 use crate::kinds::Kind;
 use crate::number::{Number, mask};
 use crate::worklist::Worklist;
@@ -189,7 +189,7 @@ fn one_pass(
 /// `_populate_worklist`: from the last operation of the last block back to
 /// the first of the first, so that the first is taken off first.
 fn put_every_operation_on(function: &Function, worklist: &mut Worklist) {
-    let mut block = function.last_block;
+    let mut block = function[RegionId::TOP].last_block;
     while let Some(at) = block {
         let mut op = function[at].last_op;
         while let Some(found) = op {

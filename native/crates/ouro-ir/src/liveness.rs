@@ -25,7 +25,7 @@ impl Liveness {
             ops: vec![false; function.ops.len()],
             arguments: vec![false; function.values.len()],
         };
-        let Some(entry) = function.first_block else {
+        let Some(entry) = function.entry() else {
             return Ok(live);
         };
         let Walk {
@@ -205,7 +205,7 @@ pub(crate) fn delete_dead(function: &mut Function, live: &Liveness) -> Result<De
         erased: false,
         dropped: false,
     };
-    let Some(entry) = function.first_block else {
+    let Some(entry) = function.entry() else {
         return Ok(deleted);
     };
     let alone = function[entry].next.is_none();

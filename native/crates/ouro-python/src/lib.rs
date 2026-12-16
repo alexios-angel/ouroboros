@@ -25,6 +25,7 @@ mod host;
 mod lift;
 mod objects;
 mod simplify;
+mod structure;
 mod valuesets;
 
 use pyo3::prelude::*;
@@ -44,6 +45,8 @@ mod module {
     #[pymodule_export]
     use crate::simplify::{simplify, simplify_counts, simplify_knows};
     #[pymodule_export]
+    use crate::structure::{structure, structure_counts};
+    #[pymodule_export]
     use crate::valuesets::{value_sets, value_sets_counts, value_sets_evaluate};
 
     /// Tell the Python which layout of a language image this build reads, the
@@ -52,6 +55,7 @@ mod module {
     /// and the classes the twins know by name: each with its kind and what
     /// the twins take for granted of it (how many successors it hands values
     /// to, whether it ends a block, whether it is dead once nothing reads it).
+    /// And the classes only a twin makes, each with its kind.
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("IMAGE_FORMAT", ouro_sleigh::image::FORMAT)?;
@@ -65,6 +69,7 @@ mod module {
                 Some((*name, *kind, facts.hands, facts.ends, facts.dead_unread))
             })
             .collect();
-        module.add("CLASSES", classes)
+        module.add("CLASSES", classes)?;
+        module.add("MADE", ouro_ir::kinds::MADE_NAMES.to_vec())
     }
 }

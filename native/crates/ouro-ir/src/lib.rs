@@ -1,5 +1,5 @@
-//! `simplify` of `ouro`'s decompiler, the lifting of a function and all of
-//! its `heritage`, compiled.
+//! `simplify` of `ouro`'s decompiler, the lifting of a function, all of its
+//! `heritage` and its raising to structured control flow, compiled.
 //!
 //! This crate is a *twin* of the Python in `src/ouroboros/passes/`. It repeats
 //! what that code does to one function, in the order it does it, and must
@@ -32,6 +32,8 @@
 //! | `simplify`     | the rounds of `simplify.py`                         |
 //! | `constants`    | `dataflow.py`: what can run, and what is one number |
 //! | `folds`        | what `settle` of `known_bits.py` would still find   |
+//! | `cfg_to_scf`   | `cfg_to_scf.py`: branches made `scf` operations     |
+//! | `structuring`  | `Structuring.apply` of `structuring.py`             |
 //!
 //! # How a function comes in and goes out
 //!
@@ -63,6 +65,7 @@
 #![forbid(unsafe_code)]
 
 mod carried;
+mod cfg_to_scf;
 mod cleanups;
 mod constants;
 mod dialect;
@@ -84,6 +87,7 @@ mod rewrite;
 mod rules;
 mod simplify;
 mod ssa;
+mod structuring;
 mod wire;
 mod worklist;
 
@@ -96,6 +100,7 @@ pub use number::Number;
 pub use prototype::{Called, Calls, Count, Signature};
 pub use rules::Rule;
 pub use ssa::Conventions;
+pub use structuring::Until;
 
 /// Why the twin gave a function back untouched.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -304,6 +309,32 @@ pub fn heritage(
 ) -> Result<Done, Stop> {
     let mut function = wire::read(written)?;
     heritage::apply(&mut function, conventions, upto, host, calls)
+}
+
+/// Take a written function through `Structuring.apply` of
+/// `passes/structuring.py`, as far as `until` says, and describe what is left
+/// of it: its blocks and branches raised to `scf.if`, `scf.index_switch` and
+/// `scf.while`.
+///
+/// `exits` answers which class of way out a written operation is: a number
+/// that two share exactly when they have one name and carry the same once
+/// where a return came from is left out, and zero for a `func.return` that
+/// carries nothing. The function has to be the body of a `func.func` that
+/// gives no value back.
+///
+/// # Errors
+///
+/// A [`Stop`], when this crate cannot do what the Python would, and where
+/// the Python would refuse the function or leave it as it is. Nothing has
+/// happened then that the caller could see.
+pub fn structure(
+    written: &[i64],
+    until: Until,
+    host: &mut dyn Host,
+    exits: &mut dyn FnMut(u32) -> Result<u32, Stop>,
+) -> Result<Vec<i64>, Stop> {
+    let mut function = wire::read(written)?;
+    structuring::apply(&mut function, until, host, exits)
 }
 
 /// How a function is laid out in the program: where it is entered, and its

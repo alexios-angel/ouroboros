@@ -48,8 +48,41 @@ pub const RETURN: Kind = 216;
 pub const HIGH_CALL: Kind = 217;
 /// `high.var`: the address of an object that lives in the stack frame.
 pub const HIGH_VAR: Kind = 218;
+/// `cf.switch`: go to one of several blocks by a number, or to a default.
+/// Structuring makes every branch of its own one of these.
+pub const SWITCH: Kind = 219;
+/// `scf.if`: one of two regions is run, by a condition.
+pub const IF: Kind = 220;
+/// `scf.while`: a loop. Its first region says whether to go round again,
+/// and its second is run before each further round.
+pub const WHILE: Kind = 221;
+/// `scf.index_switch`: one of several regions is run, by a number.
+pub const INDEX_SWITCH: Kind = 222;
+/// `scf.yield`: the end of a region, giving the values the region makes.
+pub const YIELD: Kind = 223;
+/// `scf.condition`: the end of a loop's first region, saying whether the
+/// loop goes round again and with what.
+pub const CONDITION: Kind = 224;
+/// `arith.constant`: a number that structuring made for itself.
+pub const ARITH_CONSTANT: Kind = 225;
+/// `arith.trunci`: the low bits of a number.
+pub const TRUNCI: Kind = 226;
+/// `arith.xori`: exclusive or.
+pub const XORI: Kind = 227;
+/// `ub.poison`: a value of a way that is never taken.
+pub const POISON: Kind = 228;
+/// `arith.index_castui`: a number as an index, for `scf.index_switch`.
+pub const INDEX_CAST: Kind = 229;
+/// `func.return`: the end of a block nothing can reach, after a loop that
+/// nothing leaves.
+pub const FUNC_RETURN: Kind = 230;
 /// The first of the kinds given to classes this crate knows nothing more of.
 pub const OTHER: Kind = 1000;
+
+/// The last of the kinds `passes/flat.py` writes by name. The kinds from
+/// there to [`OTHER`] are of structured control flow, which is only made
+/// here.
+pub const LAST_WRITTEN: Kind = HIGH_VAR;
 
 /// A kind below this is the p-code number of a computation.
 const COMPUTATIONS: Kind = 200;
@@ -184,6 +217,23 @@ pub const CLASS_NAMES: &[(&str, Kind)] = &[
     ("high.var", HIGH_VAR),
 ];
 
+/// The name xDSL has for the class of each kind that is only made here, for
+/// a test on the Python side to hold against `passes/flat.py`.
+pub const MADE_NAMES: &[(&str, Kind)] = &[
+    ("cf.switch", SWITCH),
+    ("scf.if", IF),
+    ("scf.while", WHILE),
+    ("scf.index_switch", INDEX_SWITCH),
+    ("scf.yield", YIELD),
+    ("scf.condition", CONDITION),
+    ("arith.constant", ARITH_CONSTANT),
+    ("arith.trunci", TRUNCI),
+    ("arith.xori", XORI),
+    ("ub.poison", POISON),
+    ("arith.index_castui", INDEX_CAST),
+    ("func.return", FUNC_RETURN),
+];
+
 /// Whether a kind is a computation: it works one value out of its inputs and
 /// does nothing else (`Compute` in `dialects/pcode.py`).
 #[must_use]
@@ -286,11 +336,20 @@ impl Facts {
 
     /// The facts of a kind this crate knows by name. `flat.py` checks them
     /// against the class's own traits before it writes the kind.
+    ///
+    /// An operation that holds regions is dead once nothing reads it only
+    /// when nothing in its regions acts. That is asked of the operation, and
+    /// what is said of its kind here is for one whose regions do act.
     #[must_use]
     pub const fn named(kind: Kind) -> Option<Self> {
         Some(match kind {
-            LOAD | READ | WRITE | STORE | CALL | CALLIND | CALLOTHER | HIGH_CALL => Self::ACTS,
-            JUMP | CJUMP | JUMPIND | RETURN => Self::ENDS,
+            LOAD | READ | WRITE | STORE | CALL | CALLIND | CALLOTHER | HIGH_CALL | IF | WHILE
+            | INDEX_SWITCH => Self::ACTS,
+            // The Python's clean-ups know only the two branches below for
+            // ones that hand values on, so to them a switch hands none.
+            JUMP | CJUMP | JUMPIND | RETURN | SWITCH | YIELD | CONDITION | FUNC_RETURN => {
+                Self::ENDS
+            }
             BRANCH => Self {
                 hands: 1,
                 ends: true,
@@ -301,7 +360,8 @@ impl Facts {
                 ends: true,
                 dead_unread: false,
             },
-            CONST | BOOL | INPUT | UNDEF | HIGH_VAR => Self::COMPUTES,
+            CONST | BOOL | INPUT | UNDEF | HIGH_VAR | ARITH_CONSTANT | TRUNCI | XORI | POISON
+            | INDEX_CAST => Self::COMPUTES,
             _ if is_computation(kind) => Self::COMPUTES,
             _ => return None,
         })
@@ -332,14 +392,27 @@ mod tests {
             Some(false)
         );
         assert_eq!(Facts::named(OTHER), None);
-        assert_eq!(Facts::named(219), None);
+        assert_eq!(Facts::named(FUNC_RETURN + 1), None);
+    }
+
+    #[test]
+    fn every_class_that_is_only_made_here_has_its_facts() {
+        let mut seen = std::collections::HashSet::new();
+        for (name, kind) in MADE_NAMES {
+            assert!((LAST_WRITTEN + 1..OTHER).contains(kind), "{name}");
+            assert!(Facts::named(*kind).is_some(), "{name}");
+            assert!(seen.insert(kind), "{name} shares its kind");
+        }
+        assert_eq!(seen.len() as u32, FUNC_RETURN - LAST_WRITTEN);
+        assert_eq!(Facts::named(SWITCH), Some(Facts::ENDS));
+        assert_eq!(Facts::named(POISON), Some(Facts::COMPUTES));
     }
 
     #[test]
     fn every_class_known_by_name_has_its_facts() {
         let mut seen = std::collections::HashSet::new();
         for (name, kind) in CLASS_NAMES {
-            assert!(!is_computation(*kind), "{name}");
+            assert!(!is_computation(*kind) && *kind <= LAST_WRITTEN, "{name}");
             assert!(Facts::named(*kind).is_some(), "{name}");
             assert!(seen.insert(kind), "{name} shares its kind");
         }

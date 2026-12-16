@@ -88,6 +88,31 @@ words and no numbers):
         and which successor
 
 New types, operations and values are numbered on from the ones written.
+
+A twin that raises a function to structured control flow answers region by region, and
+`put_nested` gives the function that shape:
+
+    2
+    what the step answered
+    how many new types, then the width of each, or -2 for the type `index`
+    how many new operations, then for each: its kind, how many results it has and the
+        type of each; then for a constant its number in words, as a constant is
+        written, and for an `scf.index_switch` how many cases it has and the number
+        of each
+    how many new values, then for each: 0, the new operation that makes it and which
+        of its results it is; or 1 and its type when it is a new argument of a block
+    how many new blocks
+    how many regions are left, the function's own first and then those its operations
+        hold, in the order a walk meets them. For each region: the operation that
+        holds it, or -1 for the function's own; how many blocks it has; and for each
+        block: which block, how many arguments and the value each is, how many
+        operations and which each is
+    for each operation left, in that order: how many operands and the value of each
+    for each value left, in that order (a block's arguments, then its operations'
+        results): how many readers, then for each the operation and which operand
+
+New blocks are numbered on from the ones written, as new types, operations and values
+are. No operation that is left leads to a block.
 """
 
 from __future__ import annotations
@@ -97,17 +122,19 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from xdsl.dialects import cf
+from xdsl.dialects import arith, cf, func, scf, ub
 from xdsl.dialects.builtin import (
     UNKNOWN_LOC,
     ArrayAttr,
     DenseArrayBase,
+    IndexType,
     IntAttr,
     IntegerType,
     Signedness,
     StringAttr,
     i1,
     i32,
+    i64,
 )
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.ir.core import SSAValues, _Operand, _Successor
@@ -137,6 +164,7 @@ from ouroboros.dialects.pcode import (
     _number,
     int_type,
 )
+from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.simplify_regions import _FACTS, _learn
 from ouroboros.passes.ssa import STACK
 
@@ -149,7 +177,13 @@ JUMP, CJUMP, JUMPIND, RETURN = 213, 214, 215, 216
 # What `heritage` makes of a function in SSA form: a call by name, and an object in the
 # stack frame.
 HIGH_CALL, HIGH_VAR = 217, 218
+# What only a twin makes, and only an answer names: the branch that the raising to
+# structured control flow makes for itself, and the operations it leaves.
+SWITCH, IF, WHILE, INDEX_SWITCH, YIELD, CONDITION = 219, 220, 221, 222, 223, 224
+ARITH_CONSTANT, TRUNCI, XORI, POISON, INDEX_CAST, FUNC_RETURN = 225, 226, 227, 228, 229, 230
 OTHER = 1000
+# What a new type is written with for its width when it is the type `index`.
+_INDEX = -2
 # The widest constant the twin holds, in bits.
 WIDEST = 512
 _WORD = (1 << 64) - 1
@@ -187,6 +221,21 @@ _NAMED: dict[type, int] = {
 }
 # The class of each kind, for `build`.
 _CLASS_OF: dict[int, Any] = {number: made for made, number in _NAMED.items()}
+# The class of each kind that only a twin makes.
+MADE: dict[int, Any] = {
+    SWITCH: cf.SwitchOp,
+    IF: scf.IfOp,
+    WHILE: scf.WhileOp,
+    INDEX_SWITCH: scf.IndexSwitchOp,
+    YIELD: scf.YieldOp,
+    CONDITION: scf.ConditionOp,
+    ARITH_CONSTANT: arith.ConstantOp,
+    TRUNCI: arith.TruncIOp,
+    XORI: arith.XOrIOp,
+    POISON: ub.PoisonOp,
+    INDEX_CAST: IndexCastUIOp,
+    FUNC_RETURN: func.ReturnOp,
+}
 _COMPUTES = (0, False, True)
 _ACTS = (0, False, False)
 _ENDS = (0, True, False)
@@ -660,39 +709,7 @@ def put(region: Region, written: Written, answer: list[int]) -> bool:
     before_block: Block | None = None
     for _ in range(count):
         block = written.blocks[answer[at]]
-        size = answer[at + 1]
-        at += 2
-        own: list[BlockArgument] = []
-        for index, number in enumerate(answer[at : at + size]):
-            argument: Any = values[number]
-            if argument is None:
-                argument = values[number] = BlockArgument(arguments[number], block, index)
-            else:
-                argument.index = index
-            own.append(argument)
-        at += size
-        block._args = tuple(own)
-        kept_values += own
-        size = answer[at]
-        at += 1
-        before: Operation | None = None
-        for number in answer[at : at + size]:
-            op = ops[number]
-            op.parent = block
-            op._prev_op = before
-            if before is None:
-                block._first_op = op
-            else:
-                before._next_op = op
-            before = op
-            kept_ops.append(op)
-            kept_values += op.results
-        at += size
-        if before is None:
-            block._first_op = None
-        else:
-            before._next_op = None
-        block._last_op = before
+        at = _put_block(block, answer, at + 1, values, arguments, ops, kept_ops, kept_values)
         block._prev_block = before_block
         if before_block is None:
             region._first_block = block
@@ -753,7 +770,68 @@ def put(region: Region, written: Written, answer: list[int]) -> bool:
         )
         at = stop
     assert at == len(answer), (at, len(answer))
+    _let_go(written, alive_ops, alive_values, kept_blocks)
+    return rested
 
+
+def _put_block(
+    block: Block,
+    answer: Sequence[int],
+    at: int,
+    values: list[Any],
+    arguments: Mapping[int, Attribute],
+    ops: Sequence[Operation],
+    kept_ops: list[Operation],
+    kept_values: list[SSAValue],
+) -> int:
+    """Give `block` the arguments and the operations `answer` lists for it from `at` on.
+
+    `values` holds None for a new argument until its block is read, and `arguments` its
+    type. What the block then holds is added to `kept_ops` and `kept_values`. Gives where
+    the numbers of the block end.
+    """
+    size = answer[at]
+    at += 1
+    own: list[BlockArgument] = []
+    for index, number in enumerate(answer[at : at + size]):
+        argument: Any = values[number]
+        if argument is None:
+            argument = values[number] = BlockArgument(arguments[number], block, index)
+        else:
+            argument.index = index
+        own.append(argument)
+    at += size
+    block._args = tuple(own)
+    kept_values += own
+    size = answer[at]
+    at += 1
+    before: Operation | None = None
+    for number in answer[at : at + size]:
+        op = ops[number]
+        op.parent = block
+        op._prev_op = before
+        if before is None:
+            block._first_op = op
+        else:
+            before._next_op = op
+        before = op
+        kept_ops.append(op)
+        kept_values += op.results
+    if before is None:
+        block._first_op = None
+    else:
+        before._next_op = None
+    block._last_op = before
+    return at + size
+
+
+def _let_go(
+    written: Written,
+    alive_ops: set[Operation],
+    alive_values: set[SSAValue],
+    kept_blocks: Sequence[Block],
+) -> None:
+    """Leave of what was written and is gone what xDSL would have left of it."""
     for op in written.ops:
         if op not in alive_ops:
             op.parent = op._prev_op = op._next_op = None
@@ -771,7 +849,155 @@ def put(region: Region, written: Written, answer: list[int]) -> bool:
             block.parent = block._prev_block = block._next_block = None
             block._first_op = block._last_op = None
             block.first_use = None
-    return rested
+
+
+def exits_of(written: Written) -> Callable[[int], int]:
+    """A number for the kind of way out an operation is, for the twin to ask by.
+
+    Two operations get one number exactly when they have one name and their attributes
+    and properties are equal and in the same order, which is what
+    `cfg_to_scf._ExitCombiner` asks of two ways out besides what they read and make.
+    Where a return came from is left out: the pass drops that before it lifts, and
+    the twin works on a function no object of which was changed. Zero is for a
+    `func.return` that carries nothing, the one way out the twin makes itself.
+    """
+    numbers: dict[Any, int] = {(func.ReturnOp.name, (), ()): 0}
+    ops = written.ops
+
+    def exits(index: int) -> int:
+        op = ops[index]
+        attributes = op.attributes
+        if type(op) is ReturnOp and AT in attributes:
+            attributes = {name: held for name, held in attributes.items() if name != AT}
+        carried = (op.name, tuple(op.properties.items()), tuple(attributes.items()))
+        return numbers.setdefault(carried, len(numbers))
+
+    return exits
+
+
+def put_nested(region: Region, written: Written, answer: list[int]) -> None:
+    """Give `region` the shape `answer` describes, region by region.
+
+    Only an answer of that layout may be put: the caller reads its first number. What
+    is gone is left as `put` leaves it.
+    """
+    assert answer[0] == 2
+    at = 2
+    types = list(written.types)
+    count = answer[at]
+    at += 1
+    for width in answer[at : at + count]:
+        types.append(IndexType() if width == _INDEX else _type_of(width))
+    at += count
+
+    ops = list(written.ops)
+    count = answer[at]
+    at += 1
+    for _ in range(count):
+        kind, size = answer[at], answer[at + 1]
+        at += 2
+        result_types = [types[number] for number in answer[at : at + size]]
+        at += size
+        made: Operation
+        if kind in (CONST, ARITH_CONSTANT):
+            (kind_of_result,) = result_types
+            assert isinstance(kind_of_result, IntegerType)
+            width = kind_of_result.width.data
+            whole = 0
+            for shift in range(0, 64 * words_of(width), 64):
+                whole |= (answer[at] & _WORD) << shift
+                at += 1
+            if kind == CONST:
+                made = ConstOp.create(
+                    properties={"value": _number(whole, width // 8)}, result_types=result_types
+                )
+            else:
+                made = arith.ConstantOp.from_int_and_width(whole, width)
+        elif kind == INDEX_SWITCH:
+            size = answer[at]
+            cases = DenseArrayBase.from_list(i64, answer[at + 1 : at + 1 + size])
+            at += 1 + size
+            made = scf.IndexSwitchOp.create(result_types=result_types, properties={"cases": cases})
+        elif kind in COMPUTE:
+            made = COMPUTE[kind].create(result_types=result_types)
+        else:
+            # What a class always carries (that a poison is one, the flags of a cut
+            # that has none) xDSL gives an operation as it is made.
+            made = MADE[kind].create(result_types=result_types)
+        ops.append(made)
+
+    # A new argument has no object until its block is read, and holds its place with None.
+    values: list[Any] = list(written.values)
+    arguments: dict[int, Attribute] = {}
+    count = answer[at]
+    at += 1
+    for _ in range(count):
+        if answer[at] == 0:
+            values.append(ops[answer[at + 1]].results[answer[at + 2]])
+            at += 3
+        else:
+            arguments[len(values)] = types[answer[at + 1]]
+            values.append(None)
+            at += 2
+
+    blocks = [*written.blocks, *(Block() for _ in range(answer[at]))]
+    count = answer[at + 1]
+    at += 2
+    kept_blocks: list[Block] = []
+    kept_ops: list[Operation] = []
+    kept_values: list[SSAValue] = []
+    for index in range(count):
+        holder, size = answer[at], answer[at + 1]
+        at += 2
+        # The function's own region comes first, and no operation holds it.
+        assert (holder == -1) == (index == 0), (holder, index)
+        inner = region
+        if index:
+            inner = Region()
+            ops[holder].add_region(inner)
+        before_block: Block | None = None
+        for _ in range(size):
+            block = blocks[answer[at]]
+            at = _put_block(block, answer, at + 1, values, arguments, ops, kept_ops, kept_values)
+            block.parent = inner
+            block._prev_block = before_block
+            if before_block is None:
+                inner._first_block = block
+            else:
+                before_block._next_block = block
+            before_block = block
+            # Nothing that is left leads to a block.
+            block.first_use = None
+            kept_blocks.append(block)
+        if before_block is None:
+            inner._first_block = None
+        else:
+            before_block._next_block = None
+        inner._last_block = before_block
+
+    for op in kept_ops:
+        size = answer[at]
+        at += 1
+        read = tuple([values[number] for number in answer[at : at + size]])
+        at += size
+        if read != op._operands:
+            op._operands = SSAValues(read)
+        uses = op._operand_uses
+        if len(uses) != size:
+            op._operand_uses = uses[:size] + tuple(
+                _Operand(op, index) for index in range(len(uses), size)
+            )
+        assert not op._successors, op.name
+    for value in kept_values:
+        size = answer[at]
+        at += 1
+        stop = at + 2 * size
+        value.first_use = _linked(
+            [ops[answer[i]]._operand_uses[answer[i + 1]] for i in range(at, stop, 2)]
+        )
+        at = stop
+    assert at == len(answer), (at, len(answer))
+    _let_go(written, set(kept_ops), set(kept_values), kept_blocks)
 
 
 @lru_cache(maxsize=64)

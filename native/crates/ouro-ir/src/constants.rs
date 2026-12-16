@@ -73,7 +73,7 @@ impl<'a> Constants<'a> {
             runs: vec![false; function.blocks.len()],
             taken: FxHashSet::default(),
         };
-        let Some(entry) = function.first_block else {
+        let Some(entry) = function.entry() else {
             return Ok(found);
         };
         // The first block runs, and nobody knows what it is entered with.
@@ -114,7 +114,7 @@ impl<'a> Constants<'a> {
     fn enter(&mut self, block: BlockId) -> Result<bool, Stop> {
         let function = self.function;
         let arguments = &function[block].args;
-        if arguments.is_empty() || function.first_block == Some(block) {
+        if arguments.is_empty() || function.entry() == Some(block) {
             return Ok(false);
         }
         let mut changed = false;

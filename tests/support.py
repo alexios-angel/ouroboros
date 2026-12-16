@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
 from xdsl.ir import Block, Operation, Region
+from xdsl.printer import Printer
 
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
@@ -164,8 +166,24 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
     return answer + list(read)
 
 
+def regions_of(region: Region) -> Iterator[Region]:
+    """A region and every region its operations hold, however deeply, each once.
+
+    A region comes before the regions its own operations hold.
+    """
+    pending = [region]
+    while pending:
+        region = pending.pop()
+        yield region
+        held = [inner for block in region.blocks for op in block.ops for inner in op.regions]
+        pending.extend(reversed(held))
+
+
 def well_linked(region: Region) -> None:
-    """Every link of a region agrees with the link that is its other end."""
+    """Every link of a region agrees with the link that is its other end.
+
+    So does every link of the regions its operations hold.
+    """
     read_by: dict[int, Any] = {}
 
     def walk(read: Any) -> None:
@@ -175,33 +193,37 @@ def well_linked(region: Region) -> None:
             read_by[id(use)] = read
             before, use = use, use._next_use
 
-    blocks = list(region.blocks)
-    assert region._first_block is blocks[0] and region._last_block is blocks[-1]
-    for at, block in enumerate(blocks):
-        assert block.parent is region
-        assert block._prev_block is (blocks[at - 1] if at else None)
-        walk(block)
-        for index, argument in enumerate(block._args):
-            assert argument.block is block and argument.index == index
-            walk(argument)
-        ops = list(block.ops)
-        assert block._first_op is (ops[0] if ops else None)
-        assert block._last_op is (ops[-1] if ops else None)
-        for index, op in enumerate(ops):
-            assert op.parent is block and op._prev_op is (ops[index - 1] if index else None)
-            for result in op.results:
-                walk(result)
+    regions = list(regions_of(region))
+    for inner in regions:
+        blocks = list(inner.blocks)
+        assert inner._first_block is blocks[0] and inner._last_block is blocks[-1]
+        for at, block in enumerate(blocks):
+            assert block.parent is inner
+            assert block._prev_block is (blocks[at - 1] if at else None)
+            walk(block)
+            for index, argument in enumerate(block._args):
+                assert argument.block is block and argument.index == index
+                walk(argument)
+            ops = list(block.ops)
+            assert block._first_op is (ops[0] if ops else None)
+            assert block._last_op is (ops[-1] if ops else None)
+            for index, op in enumerate(ops):
+                assert op.parent is block and op._prev_op is (ops[index - 1] if index else None)
+                assert all(held.parent is op for held in op.regions)
+                for result in op.results:
+                    walk(result)
     slots = 0
-    for block in blocks:
-        for op in block.ops:
-            for read, uses in (
-                (op._operands, op._operand_uses),
-                (op._successors, op._successor_uses),
-            ):
-                for index, (what, use) in enumerate(zip(read, uses, strict=True)):
-                    assert use._operation is op and use._index == index
-                    assert read_by[id(use)] is what
-                    slots += 1
+    for inner in regions:
+        for block in inner.blocks:
+            for op in block.ops:
+                for read, uses in (
+                    (op._operands, op._operand_uses),
+                    (op._successors, op._successor_uses),
+                ):
+                    for index, (what, use) in enumerate(zip(read, uses, strict=True)):
+                        assert use._operation is op and use._index == index
+                        assert read_by[id(use)] is what
+                        slots += 1
     # No list holds a reader that is not an operand or a successor of an operation here.
     assert slots == len(read_by)
 
@@ -218,21 +240,28 @@ def copy_of(module: ModuleOp, numbers: list[int]) -> ModuleOp:
     return copy
 
 
-def shape_of(module: ModuleOp) -> tuple[str, list[list[tuple[int, int]]]]:
-    """A function as printed, and who reads each value and leads to each block, in order.
+def shape_of(module: ModuleOp) -> tuple[str, list[type], list[list[tuple[int, int]]]]:
+    """A function as printed, each operation's class, and who reads each value and leads
+    to each block, in order.
 
     Operations are counted, not named, so two functions built apart have one shape exactly
-    when a pass that goes by either could not tell them apart.
+    when a pass that goes by either could not tell them apart. The regions that operations
+    hold are part of the shape. The print is the generic one, which leaves out nothing an
+    operation carries; the form a class prints itself in may.
     """
     region = body_of(module)
     well_linked(region)
-    place = {op: at for at, op in enumerate(op for block in region.blocks for op in block.ops)}
+    blocks = [block for inner in regions_of(region) for block in inner.blocks]
+    ops = [op for block in blocks for op in block.ops]
+    place = {op: at for at, op in enumerate(ops)}
     links = []
-    for block in region.blocks:
+    for block in blocks:
         links.append([(place[use.operation], use.index) for use in block.uses])
         for value in (*block.args, *(result for op in block.ops for result in op.results)):
             links.append([(place[use.operation], use.index) for use in value.uses])
-    return str(module), links
+    printed = StringIO()
+    Printer(stream=printed, print_generic_format=True).print_op(module)
+    return printed.getvalue(), [type(op) for op in ops], links
 
 
 def small() -> tuple[ModuleOp, Region]:

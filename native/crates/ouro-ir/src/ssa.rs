@@ -170,7 +170,7 @@ pub(crate) fn to_cf(function: &mut Function) -> Result<(), Stop> {
                 function.create(NewOp::reading(SPLIT, &[flag]).leading_to(&ways))
             }
             JUMPIND => {
-                through_blocks_of_their_own(function, block, last);
+                through_blocks_of_their_own(function, block, last)?;
                 continue;
             }
             _ => continue,
@@ -189,15 +189,20 @@ pub(crate) fn to_cf(function: &mut Function) -> Result<(), Stop> {
 
 /// A computed jump cannot hand values on, so each way out of it goes through
 /// a block of its own that can.
-fn through_blocks_of_their_own(function: &mut Function, block: BlockId, jump: OpId) {
+fn through_blocks_of_their_own(
+    function: &mut Function,
+    block: BlockId,
+    jump: OpId,
+) -> Result<(), Stop> {
     let dests = function[jump].successors.clone();
     for (index, dest) in dests.iter().enumerate() {
         let go = function.create(NewOp::reading(BRANCH, &[]).leading_to(&[*dest]));
         let hop = function.new_block();
         function.add_last(hop, go);
-        function.insert_block_after(hop, block);
+        function.insert_block_after(hop, block)?;
         function.set_successor(jump, index, hop);
     }
+    Ok(())
 }
 
 /// `call_effects`: give every call the registers it reads and sets, and
@@ -669,7 +674,7 @@ pub(crate) fn promote(
 ) -> Result<(), Stop> {
     erase_unreachable_blocks(function)?;
     let entry = function
-        .first_block
+        .entry()
         .ok_or(Stop::NotRepeated("a function of no blocks"))?;
     let tree = DominatorTree::of(function, entry)?;
     let frontier = frontiers(function, &tree, entry);

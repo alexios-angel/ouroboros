@@ -1,10 +1,14 @@
-//! A function as this crate holds it: operations, values and blocks in flat
-//! lists, linked the way xDSL links them.
+//! A function as this crate holds it: operations, values, blocks and regions
+//! in flat lists, linked the way xDSL links them.
 //!
 //! Every list xDSL keeps is kept here in the same order, because the order is
 //! part of the answer: the readers of a value, newest first; the operations of
-//! a block; the blocks of the region. Each change below repeats one method of
+//! a block; the blocks of a region. Each change below repeats one method of
 //! `xdsl/ir/core.py`, and its comment names it.
+//!
+//! A function as decoded is one region of blocks. Structuring nests it: an
+//! operation of structured control flow holds regions of its own, and their
+//! blocks hold operations in turn.
 //!
 //! Nothing here is ever freed. An operation that is erased only leaves its
 //! block, and what is left in a block when the work is done is the function.
@@ -16,7 +20,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::carried::{Carried, CarriedId, Records};
-use crate::kinds::{BRANCH, CONST, Facts, Kind, OTHER, SPLIT};
+use crate::kinds::{BRANCH, CONST, Facts, Kind, OTHER, SPLIT, SWITCH};
 use crate::number::Number;
 
 /// Makes the type of an index into one of the lists of a [`Function`].
@@ -51,6 +55,10 @@ index_type!(
     BlockId
 );
 index_type!(
+    /// A region, by its place in [`Function::regions`].
+    RegionId
+);
+index_type!(
     /// A type, by its place in [`Function::widths`].
     TypeId
 );
@@ -58,6 +66,15 @@ index_type!(
     /// One operand or successor of one operation, by its place in [`Function::uses`].
     UseId
 );
+
+impl RegionId {
+    /// The function's own region, which holds every other.
+    pub(crate) const TOP: Self = Self(0);
+}
+
+/// What the type `index` is told by in [`Function::widths`], where a plain
+/// integer has its width in bits. Only what is made here has that type.
+pub(crate) const INDEX: i32 = -2;
 
 impl ValueId {
     /// What an operand reads once the value it read was erased while still
@@ -114,6 +131,8 @@ pub(crate) struct Op {
     pub number: Number,
     /// What it carries besides, as a record of [`Function::records`].
     pub carried: CarriedId,
+    /// The regions it holds: none, but for structured control flow.
+    pub regions: SmallVec<[RegionId; 2]>,
     /// The block it is in. An operation in no block is not part of the function.
     pub block: Option<BlockId>,
     pub prev: Option<OpId>,
@@ -126,10 +145,33 @@ pub(crate) struct Block {
     pub last_op: Option<OpId>,
     pub prev: Option<BlockId>,
     pub next: Option<BlockId>,
-    /// Whether it is still one of the function's blocks.
-    pub in_region: bool,
+    /// The region it is one of the blocks of. A block in none is not part of
+    /// the function.
+    pub region: Option<RegionId>,
     /// The newest of the branches that lead to it.
     first_use: Option<UseId>,
+}
+
+/// A list of blocks: xDSL's `Region`.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Region {
+    pub first_block: Option<BlockId>,
+    pub last_block: Option<BlockId>,
+    /// The operation that holds it. The function's own region has none, and
+    /// neither has one that no operation was given yet.
+    pub holder: Option<OpId>,
+}
+
+/// What a switch holds besides what it reads, what it leads to and the
+/// regions it holds.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Switch {
+    /// The number each case stands for: `case_values` of a `cf.switch`,
+    /// `cases` of an `scf.index_switch`.
+    pub cases: SmallVec<[i64; 4]>,
+    /// How many values a `cf.switch` hands its default and then each case:
+    /// what its two properties of segment sizes say after the flag.
+    pub handed: SmallVec<[u32; 4]>,
 }
 
 /// An operation as the Python wrote it: [`Function::append_op`] takes one.
@@ -150,6 +192,7 @@ pub(crate) struct NewOp<'a> {
     pub operands: &'a [ValueId],
     pub result_types: &'a [TypeId],
     pub successors: &'a [BlockId],
+    pub regions: &'a [RegionId],
     pub carried: CarriedId,
 }
 
@@ -162,6 +205,7 @@ impl<'a> NewOp<'a> {
             operands,
             result_types: &[],
             successors: &[],
+            regions: &[],
             carried: CarriedId::NOTHING,
         }
     }
@@ -180,6 +224,11 @@ impl<'a> NewOp<'a> {
     pub(crate) const fn carrying(self, carried: CarriedId) -> Self {
         Self { carried, ..self }
     }
+
+    /// The regions it holds, which no other operation holds yet.
+    pub(crate) const fn holding(self, regions: &'a [RegionId]) -> Self {
+        Self { regions, ..self }
+    }
 }
 
 /// How much of a function was written by the Python. What comes after in each
@@ -189,9 +238,10 @@ pub(crate) struct Written {
     pub types: usize,
     pub ops: usize,
     pub values: usize,
+    pub blocks: usize,
 }
 
-/// One function's region.
+/// One function.
 pub(crate) struct Function {
     /// The width of each type in bits, or -1 for one that is no plain integer.
     pub widths: Vec<i32>,
@@ -201,14 +251,16 @@ pub(crate) struct Function {
     pub values: Vec<Value>,
     pub blocks: Vec<Block>,
     uses: Vec<Use>,
-    pub first_block: Option<BlockId>,
-    pub last_block: Option<BlockId>,
+    /// Its regions. The first is the function's own: [`RegionId::TOP`].
+    pub regions: Vec<Region>,
     pub written: Written,
     /// How many operands read [`ValueId::ERASED`]. A function is only handed
     /// back while this is zero.
     pub erased_reads: usize,
     /// What the operations carry.
     pub records: Records,
+    /// What each switch holds besides.
+    pub switches: FxHashMap<OpId, Switch>,
     /// The plain integer type of each width met so far.
     type_of_width: FxHashMap<i32, TypeId>,
 }
@@ -235,6 +287,7 @@ macro_rules! indexed {
 indexed!(OpId, ops, Op);
 indexed!(ValueId, values, Value);
 indexed!(BlockId, blocks, Block);
+indexed!(RegionId, regions, Region);
 indexed!(UseId, uses, Use);
 
 /// Put `slot` at the head of a list: `IRWithUses.add_use`.
@@ -296,7 +349,7 @@ impl Iterator for OpsOf<'_> {
     }
 }
 
-/// The blocks of a function, from the first on.
+/// The blocks of a region, from the first on.
 pub(crate) struct BlocksOf<'a> {
     function: &'a Function,
     at: Option<BlockId>,
@@ -328,11 +381,11 @@ impl Function {
             values: Vec::new(),
             blocks: Vec::new(),
             uses: Vec::new(),
-            first_block: None,
-            last_block: None,
+            regions: vec![Region::default()],
             written: Written::default(),
             erased_reads: 0,
             records: Records::new(),
+            switches: FxHashMap::default(),
             type_of_width,
         }
     }
@@ -394,11 +447,21 @@ impl Function {
         }
     }
 
+    /// The blocks of the function's own region.
     pub(crate) fn blocks_in_order(&self) -> BlocksOf<'_> {
+        self.blocks_of(RegionId::TOP)
+    }
+
+    pub(crate) fn blocks_of(&self, region: RegionId) -> BlocksOf<'_> {
         BlocksOf {
             function: self,
-            at: self.first_block,
+            at: self[region].first_block,
         }
+    }
+
+    /// The block the function is entered by: the first of its own region.
+    pub(crate) fn entry(&self) -> Option<BlockId> {
+        self[RegionId::TOP].first_block
     }
 
     /// Where a block's last operation leads: `successors` of `passes/dominance.py`.
@@ -407,6 +470,13 @@ impl Function {
             Some(last) => &self[last].successors,
             None => &[],
         }
+    }
+
+    /// The block that holds the operation whose region a block is in, when
+    /// there is one: the function's own region has no such operation.
+    pub(crate) fn block_around(&self, block: BlockId) -> Option<BlockId> {
+        let holder = self[self[block].region?].holder?;
+        self[holder].block
     }
 
     /// The block that makes a value, when it is in one: `_block_of` of
@@ -462,6 +532,11 @@ impl Function {
         self.widths.push(width);
         self.type_of_width.insert(width, made);
         made
+    }
+
+    /// The type `index`.
+    pub(crate) fn index_type(&mut self) -> TypeId {
+        self.type_of_width(INDEX)
     }
 
     /// Whether an operation is part of the function.
@@ -532,7 +607,7 @@ impl Function {
                 self.new_value(*ty, Def::Argument { block, index })
             })
             .collect();
-        self.add_block_last(block);
+        self.add_block(RegionId::TOP, block);
         block
     }
 
@@ -559,6 +634,7 @@ impl Function {
             handed: [0, 0],
             number: written.number,
             carried: written.carried,
+            regions: SmallVec::new(),
             block: Some(block),
             prev: before,
             next: None,
@@ -620,9 +696,13 @@ impl Function {
 
     /// Make an operation, in no block yet: `Operation.create`. Each operand
     /// gains it as its newest reader, the first operand first, and then each
-    /// successor as the newest branch to it.
+    /// successor as the newest branch to it. The regions it is given are its
+    /// own from now on.
     pub(crate) fn create(&mut self, new: NewOp<'_>) -> OpId {
         let op = OpId::new(self.ops.len());
+        for region in new.regions {
+            self[*region].holder = Some(op);
+        }
         let first_result = ValueId::new(self.values.len());
         for (index, ty) in new.result_types.iter().enumerate() {
             let index = index as u32;
@@ -655,6 +735,7 @@ impl Function {
             handed: [0, 0],
             number: Number::ZERO,
             carried: new.carried,
+            regions: new.regions.into(),
             block: None,
             prev: None,
             next: None,
@@ -750,36 +831,76 @@ impl Function {
             last_op: None,
             prev: None,
             next: None,
-            in_region: false,
+            region: None,
             first_use: None,
         });
         block
     }
 
-    /// `region.add_block(block)`: a block in no function becomes its last.
-    pub(crate) fn add_block_last(&mut self, block: BlockId) {
-        let before = self.last_block;
-        self[block].in_region = true;
+    /// `Region()`: a region with no blocks, that no operation holds yet.
+    pub(crate) fn new_region(&mut self) -> RegionId {
+        let region = RegionId::new(self.regions.len());
+        self.regions.push(Region::default());
+        region
+    }
+
+    /// `region.add_block(block)`: a block in no region becomes its last.
+    pub(crate) fn add_block(&mut self, region: RegionId, block: BlockId) {
+        let before = self[region].last_block;
+        self[block].region = Some(region);
         self[block].prev = before;
         self[block].next = None;
         match before {
             Some(before) => self[before].next = Some(block),
-            None => self.first_block = Some(block),
+            None => self[region].first_block = Some(block),
         }
-        self.last_block = Some(block);
+        self[region].last_block = Some(block);
+    }
+
+    /// The region a block is in, which a block that others are put beside
+    /// has to be in.
+    fn region_of(&self, block: BlockId) -> Result<RegionId, Stop> {
+        self[block].region.ok_or(Stop::NotRepeated(
+            "a block is put beside one that is in no region",
+        ))
     }
 
     /// `region.insert_block_after(new, existing)`.
-    pub(crate) fn insert_block_after(&mut self, new: BlockId, existing: BlockId) {
+    pub(crate) fn insert_block_after(
+        &mut self,
+        new: BlockId,
+        existing: BlockId,
+    ) -> Result<(), Stop> {
+        let region = self.region_of(existing)?;
         let after = self[existing].next;
-        self[new].in_region = true;
+        self[new].region = Some(region);
         self[new].prev = Some(existing);
         self[new].next = after;
         self[existing].next = Some(new);
         match after {
             Some(after) => self[after].prev = Some(new),
-            None => self.last_block = Some(new),
+            None => self[region].last_block = Some(new),
         }
+        Ok(())
+    }
+
+    /// `region.insert_block_before(new, existing)`.
+    pub(crate) fn insert_block_before(
+        &mut self,
+        new: BlockId,
+        existing: BlockId,
+    ) -> Result<(), Stop> {
+        let region = self.region_of(existing)?;
+        let before = self[existing].prev;
+        self[new].region = Some(region);
+        self[new].prev = before;
+        self[new].next = Some(existing);
+        self[existing].prev = Some(new);
+        match before {
+            Some(before) => self[before].next = Some(new),
+            None => self[region].first_block = Some(new),
+        }
+        Ok(())
     }
 
     /// `op.operands[index] = value`: the operand keeps its place among its
@@ -823,6 +944,23 @@ impl Function {
         }
     }
 
+    /// `old.replace_uses_with_if(new, wanted)`: the readers of `old` as they
+    /// stand when this begins, newest first; each that `wanted` says yes to
+    /// becomes the newest reader of `new`.
+    pub(crate) fn replace_uses_with_if(
+        &mut self,
+        old: ValueId,
+        new: ValueId,
+        mut wanted: impl FnMut(&Self, Use) -> bool,
+    ) {
+        let readers: SmallVec<[Use; 8]> = self.readers(old).collect();
+        for reader in readers {
+            if wanted(self, reader) {
+                self.set_operand(reader.op, reader.index as usize, new);
+            }
+        }
+    }
+
     /// `op.successors[index] = block`.
     pub(crate) fn set_successor(&mut self, op: OpId, index: usize, block: BlockId) {
         let slot = self[op].successor_uses[index];
@@ -841,7 +979,7 @@ impl Function {
     }
 
     /// `block.detach_op(op)`.
-    fn detach_op(&mut self, op: OpId) {
+    pub(crate) fn detach_op(&mut self, op: OpId) {
         let Some(block) = self[op].block.take() else {
             return;
         };
@@ -897,6 +1035,11 @@ impl Function {
         Ok(())
     }
 
+    /// `block.insert_arg(type, len(block.args))`: a new last argument.
+    pub(crate) fn add_arg(&mut self, block: BlockId, ty: TypeId) -> ValueId {
+        self.insert_arg(block, ty, self[block].args.len())
+    }
+
     /// `block.insert_arg(type, index)`.
     pub(crate) fn insert_arg(&mut self, block: BlockId, ty: TypeId, index: usize) -> ValueId {
         let argument = self.new_value(
@@ -932,17 +1075,19 @@ impl Function {
         }
     }
 
-    /// `region.detach_block(block)`.
+    /// `region.detach_block(block)`, for the region the block is in.
     pub(crate) fn detach_block(&mut self, block: BlockId) {
-        self[block].in_region = false;
+        let Some(region) = self[block].region.take() else {
+            return;
+        };
         let (before, after) = (self[block].prev.take(), self[block].next.take());
         match before {
             Some(before) => self[before].next = after,
-            None => self.first_block = after,
+            None => self[region].first_block = after,
         }
         match after {
             Some(after) => self[after].prev = before,
-            None => self.last_block = before,
+            None => self[region].last_block = before,
         }
     }
 
@@ -1009,18 +1154,52 @@ impl Function {
     /// The operation an edge belongs to and where it keeps the edge's values:
     /// `Edge._span`, which only knows the branches of the `cf` dialect.
     fn span(&self, edge: Edge) -> Result<(OpId, usize, usize), Stop> {
-        let stop = Stop::NotRepeated("an edge of an operation that is neither of the two branches");
+        let stop = Stop::NotRepeated("an edge of an operation that is no branch of `cf`");
+        let missing = Stop::NotRepeated("an edge its branch does not have");
         let op = self[edge.source].last_op.ok_or(stop.clone())?;
-        let spans = self.handed(op).ok_or(stop)?;
-        let (first, count) = *spans
-            .get(edge.index)
-            .ok_or(Stop::NotRepeated("an edge its branch does not have"))?;
+        let (first, count) = if self[op].kind == SWITCH {
+            // After the flag: what the default is handed, then each case.
+            let handed = &self.switches.get(&op).ok_or(stop)?.handed;
+            let count = *handed.get(edge.index).ok_or(missing)?;
+            let before: u32 = handed[..edge.index].iter().sum();
+            (1 + before as usize, count as usize)
+        } else {
+            let spans = self.handed(op).ok_or(stop)?;
+            *spans.get(edge.index).ok_or(missing)?
+        };
         if first + count > self[op].operands.len() {
             return Err(Stop::NotRepeated(
                 "a branch that says it hands more than it reads",
             ));
         }
         Ok((op, first, count))
+    }
+
+    /// The edges out of a block, in the order of where they lead:
+    /// `successor_edges`.
+    pub(crate) fn successor_edges(&self, block: BlockId) -> impl Iterator<Item = Edge> + use<> {
+        (0..self.successors(block).len()).map(move |index| Edge {
+            source: block,
+            index,
+        })
+    }
+
+    /// Have an edge lead to `block` instead: `Edge.set_successor`.
+    pub(crate) fn redirect(&mut self, edge: Edge, block: BlockId) -> Result<(), Stop> {
+        let op = self[edge.source]
+            .last_op
+            .filter(|op| edge.index < self[*op].successors.len())
+            .ok_or(Stop::NotRepeated("an edge its branch does not have"))?;
+        self.set_successor(op, edge.index, block);
+        Ok(())
+    }
+
+    /// Have an edge hand on `values` after what it hands on: `Edge.append`.
+    /// With no values the branch still gets all its operands anew.
+    pub(crate) fn append(&mut self, edge: Edge, values: &[ValueId]) -> Result<(), Stop> {
+        let mut handed = self.edge_operands(edge)?;
+        handed.extend_from_slice(values);
+        self.assign(edge, &handed)
     }
 
     /// The block an edge leads to: `Edge.successor`.
@@ -1055,6 +1234,8 @@ impl Function {
         self.set_operands(op, &operands);
         if self[op].kind == SPLIT {
             self[op].handed[edge.index] = values.len() as u32;
+        } else if let Some(switch) = self.switches.get_mut(&op) {
+            switch.handed[edge.index] = values.len() as u32;
         }
         Ok(())
     }
@@ -1065,11 +1246,12 @@ impl Function {
 pub(crate) mod testing {
     use std::fmt::Write as _;
 
-    use super::{BlockId, Function, OpId, TypeId, ValueId, Written, WrittenOp, add_use};
+    use super::{BlockId, Function, OpId, RegionId, TypeId, ValueId, Written, WrittenOp, add_use};
     use crate::carried::{Carried, CarriedId, More, Place};
     use crate::kinds::is_computation;
     use crate::kinds::{
-        BRANCH, CLASS_NAMES, CONST, Facts, JUMPIND, Kind, OPCODE_NAMES, OTHER, SPLIT,
+        ARITH_CONSTANT, BRANCH, CLASS_NAMES, CONST, Facts, JUMPIND, Kind, MADE_NAMES, OPCODE_NAMES,
+        OTHER, SPLIT,
     };
     use crate::number::Number;
 
@@ -1269,20 +1451,22 @@ pub(crate) mod testing {
                 types: self.function.widths.len(),
                 ops: self.function.ops.len(),
                 values: self.function.values.len(),
+                blocks: self.function.blocks.len(),
             };
             self.function
         }
     }
 
-    /// `read` for `pcode.read`, `br` for `cf.br`, `high.call` as it is, and
-    /// `INT_ADD` for a computation.
+    /// `read` for `pcode.read`, `br` for `cf.br`, `high.call` and `scf.if` as
+    /// they are, and `INT_ADD` for a computation.
     fn name_of(kind: Kind) -> String {
-        let names = if is_computation(kind) {
-            OPCODE_NAMES
+        let names: &[&[(&str, Kind)]] = if is_computation(kind) {
+            &[OPCODE_NAMES]
         } else {
-            CLASS_NAMES
+            &[CLASS_NAMES, MADE_NAMES]
         };
-        let named = names.iter().find(|(_, number)| *number == kind);
+        let mut names = names.iter().copied().flatten();
+        let named = names.find(|(_, number)| *number == kind);
         match named {
             // Only the two dialects every function is made of go unsaid.
             Some((name, _)) => {
@@ -1364,10 +1548,16 @@ pub(crate) mod testing {
     }
 
     /// A function as text, a line a block, for a test to hold against what
-    /// it expects: `^1(v4): v2 = const 0; br(v2) -> ^0`.
+    /// it expects: `^1(v4): v2 = const 0; br(v2) -> ^0`. An operation that
+    /// holds regions has each after it in braces, with ` | ` between the
+    /// blocks of one, and a switch has its cases in square brackets.
     pub(crate) fn text(function: &Function) -> Vec<String> {
+        lines_of(function, RegionId::TOP)
+    }
+
+    fn lines_of(function: &Function, region: RegionId) -> Vec<String> {
         function
-            .blocks_in_order()
+            .blocks_of(region)
             .map(|block| {
                 let mut line = format!("^{}({}):", block.0, list(&function[block].args));
                 let mut between = " ";
@@ -1379,16 +1569,24 @@ pub(crate) mod testing {
                     if !results.is_empty() {
                         write!(line, "{} = ", list(&results)).unwrap();
                     }
-                    if held.kind == CONST {
-                        write!(line, "const {}", held.number).unwrap();
+                    let name = name_of(held.kind);
+                    if matches!(held.kind, CONST | ARITH_CONSTANT) {
+                        write!(line, "{name} {}", held.number).unwrap();
                     } else {
-                        let name = name_of(held.kind);
                         let carried = carried(function, op);
-                        write!(line, "{name}{carried}({})", list(&held.operands)).unwrap();
+                        write!(line, "{name}{carried}").unwrap();
+                        if let Some(switch) = function.switches.get(&op) {
+                            write!(line, "{:?}", &switch.cases[..]).unwrap();
+                        }
+                        write!(line, "({})", list(&held.operands)).unwrap();
                     }
                     for (index, to) in held.successors.iter().enumerate() {
                         line.push_str(if index == 0 { " -> " } else { " " });
                         write!(line, "^{}", to.0).unwrap();
+                    }
+                    for inner in &held.regions {
+                        let blocks = lines_of(function, *inner).join(" | ");
+                        write!(line, " {{ {blocks} }}").unwrap();
                     }
                 }
                 line

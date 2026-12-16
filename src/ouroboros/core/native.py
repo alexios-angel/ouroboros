@@ -63,6 +63,9 @@ TWINS: Final = {
     "decoder": _DECODER,
     "simplify": _SIMPLIFY,
     "heritage": _HERITAGE,
+    # Structuring begins with the clean-ups of `simplify`, and makes operations of
+    # the dialects of structured control flow.
+    "structure": ("passes/structuring.py", "dialects/upstream.py", *_SIMPLIFY),
     # Lifting decodes the function's instructions from the program's bytes, and goes
     # on into those steps.
     "lift": (
