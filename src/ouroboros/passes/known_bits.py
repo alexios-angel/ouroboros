@@ -32,10 +32,16 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.context import FunctionContext, laid_out
 from ouroboros.passes.dataflow import propagate_constants
 from ouroboros.passes.rules import TRUTH, Builder, match, rule
-from ouroboros.passes.simplify import EVERY, RESTED, repeated_by_twin, simplify_and_look
+from ouroboros.passes.simplify import (
+    EVERY,
+    RESTED,
+    repeated_by_twin,
+    simplify_and_look,
+    simplify_held,
+)
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
@@ -54,6 +60,7 @@ MOST_CASES = 4096
 # sets them (`folds.rs` of the crate `ouro-ir`), and a test holds its numbers
 # against these.
 NO_LOADS, NO_SWITCHES, NO_BRANCHES, NO_CONSTANTS = 2, 4, 8, 16
+NOTHING_TO_FOLD = NO_LOADS | NO_SWITCHES | NO_BRANCHES | NO_CONSTANTS
 
 Bits = tuple[int, int]
 NOTHING: Bits = (0, 0)
@@ -471,17 +478,23 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
     return changed
 
 
-def settle(region: Region, context: FunctionContext, groups: tuple[str, ...]) -> bool:
+def settle(
+    region: Region, context: FunctionContext, groups: tuple[str, ...], seen: int | None = None
+) -> bool:
     """Fold everything that is settled, until nothing more is.
 
     True when the function came to rest: `simplify` did, and then no fold found
     anything. Run again on a function left like that, with the same groups or fewer,
     this would change nothing.
+
+    `seen` is what `simplify_and_look` answered, where the function comes straight from
+    it with these groups: the first round then begins after that.
     """
     program = context.analysis.program
     bigendian = context.analysis.language.bigendian
     for _ in range(8):
-        seen = simplify_and_look(region, groups)
+        if seen is None:
+            seen = simplify_and_look(region, groups)
         # A fold is left out where the twin saw that it would find nothing. What it
         # saw holds only while the function is as `simplify` left it.
         changed = False
@@ -496,12 +509,32 @@ def settle(region: Region, context: FunctionContext, groups: tuple[str, ...]) ->
             changed |= propagate_constants(region)
         if not changed:
             return bool(seen & RESTED)
+        seen = None
     return False
+
+
+def settle_held(module: ModuleOp, context: FunctionContext, groups: tuple[str, ...]) -> bool:
+    """`settle`, of a function the compiled twins may still hold.
+
+    Its first `simplify` is then theirs, and the function stays with them where no fold
+    has anything to look at. For a fold that has, and where the twins leave the function
+    to the Python, it is laid out and settled like any other.
+    """
+    seen = None
+    if context.held is not None:
+        simplified = simplify_held(context.held, groups, look=True)
+        if simplified is not None:
+            seen, context.held = simplified
+            if seen & NOTHING_TO_FOLD == NOTHING_TO_FOLD:
+                return bool(seen & RESTED)
+    return settle(laid_out(module, context), context, groups, seen)
 
 
 @register_pass
 class KnownBits:
     name = "known_bits"
+    # A function the compiled twins hold is settled where it is.
+    takes_held = True
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         if context.found_at_rest.issuperset((SIMPLIFY, GROUP, FOLDS)):
@@ -510,7 +543,7 @@ class KnownBits:
             # the same function and get the same answers.
             context.left_at_rest = context.found_at_rest
             return
-        settle(body_of(module), context, (SIMPLIFY, GROUP))
+        settle_held(module, context, (SIMPLIFY, GROUP))
 
 
 repeated_by_twin(GROUP, 1)

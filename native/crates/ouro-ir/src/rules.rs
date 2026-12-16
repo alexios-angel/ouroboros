@@ -84,7 +84,7 @@ pub(crate) fn of(kind: Kind) -> &'static [Rule] {
 }
 
 /// `x, y = values`: both of exactly two.
-fn two(values: &[ValueId]) -> Result<(ValueId, ValueId), Stop> {
+pub(crate) fn two(values: &[ValueId]) -> Result<(ValueId, ValueId), Stop> {
     match values {
         [x, y] => Ok((*x, *y)),
         _ => Err(Stop::NotRepeated(

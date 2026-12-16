@@ -577,6 +577,30 @@ def _by_twin(region: Region, groups: tuple[str, ...], step: int) -> int | None:
     return answer[1]
 
 
+def held_fits(held: Any, groups: tuple[str, ...]) -> bool | None:
+    """`any_fits`, of a function the compiled twins hold. None when they do not say."""
+    told = None if _compiled() is None else _told(groups)
+    if told is None:
+        return None
+    answer = held.fits(told, evaluate)
+    # A reason in words says the twin left the question to the Python.
+    return None if isinstance(answer, str) else answer
+
+
+def simplify_held(held: Any, groups: tuple[str, ...], look: bool = False) -> tuple[int, Any] | None:
+    """`simplify`, of a function the compiled twins hold, which they then hold as it is left.
+
+    Gives what `simplify_and_look` answers, or without `look` its bit `RESTED` alone, and
+    the function. None when the twin leaves it to the Python: the function is held as it
+    was, and the Python's `simplify` is for whoever lays it out.
+    """
+    told = None if _compiled() is None else _told(groups)
+    if told is None:
+        return None
+    answer = held.simplified(told, look, evaluate)
+    return None if isinstance(answer, str) else answer
+
+
 @register_pass
 class Simplify:
     name = "simplify"

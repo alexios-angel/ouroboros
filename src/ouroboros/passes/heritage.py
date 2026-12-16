@@ -38,7 +38,7 @@ from ouroboros.dialects import high
 from ouroboros.dialects.pcode import COMPUTE
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes import flat
-from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.context import FunctionContext, laid_out
 from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.lift import Facts, module_of, spans_of
@@ -221,10 +221,16 @@ def _made(context: FunctionContext, region: Region, answer: Answer) -> None:
 
     It is what `Heritage.apply` leaves of a function and of its context.
     """
+    spaces = [space.name for space in context.analysis.language.spaces]
+    flat.build(region, answer[1], spaces)
+    _noted(context, answer)
+
+
+def _noted(context: FunctionContext, answer: Answer) -> None:
+    """Note what the twin found of the function it answered with, as `Heritage.apply` does."""
     analysis = context.analysis
-    rested, numbers, signature, frame = answer
+    rested, _, signature, frame = answer
     assert signature is not None and frame is not None
-    flat.build(region, numbers, [space.name for space in analysis.language.spaces])
     params, returns = signature
     context.notes["signature"] = {"params": params, "returns": returns}
     integers, _ = integer_registers(analysis.language, analysis.conventions.default)
@@ -300,11 +306,14 @@ class _Numbered:
         return flat.text_number(label), taken, result
 
 
-def lift_by_twin(analysis: Analysis, entry: int, upto: int = EVERY_STEP) -> Answer | None:
+def lift_by_twin(
+    analysis: Analysis, entry: int, upto: int = EVERY_STEP, hold: bool = False
+) -> Answer | None:
     """Have the compiled twin lift the function at `entry` and do what `Heritage.apply` does.
 
     None when the twin does not make it: the Python then lifts the function itself, and
-    meets there whatever the twin stopped at.
+    meets there whatever the twin stopped at. With `hold` the function is not given as
+    the numbers `flat.build` takes: the twin holds it, for the pass after to go on from.
     """
     twin = native.twin("lift")
     if twin is None or not twin_repeats((SIMPLIFY,)):
@@ -342,7 +351,7 @@ def lift_by_twin(analysis: Analysis, entry: int, upto: int = EVERY_STEP) -> Answ
     )
     asked = _Numbered(Facts(analysis))
     calls = _NumberedCalls(Calls(program))
-    answer = twin.lift(decoding, told, asked, calls, entry, blocks, upto, evaluate)
+    answer = twin.lift(decoding, told, asked, calls, entry, blocks, upto, evaluate, hold)
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else answer
 
@@ -350,22 +359,26 @@ def lift_by_twin(analysis: Analysis, entry: int, upto: int = EVERY_STEP) -> Answ
 @register_pass
 class Heritage:
     name = "heritage"
+    # A function `begin` left with the compiled twins is not laid out for `apply`.
+    takes_held = True
 
     def begin(self, context: FunctionContext) -> ModuleOp | None:
         """The function as this pass leaves it, where the compiled twin lifts it and does so.
 
         The pipeline asks this in place of lifting, of the pass it runs first. No object
         is then made for the function as decoded, nor for anything this pass only makes
-        to take away again, and `apply` has nothing left to do.
+        to take away again, and `apply` has nothing left to do. The function stays with
+        the twin (`context.held`), for the passes after to go on from, and the module's
+        body is empty until somebody lays it out.
         """
         analysis = context.analysis
-        made = lift_by_twin(analysis, context.entry)
+        made = lift_by_twin(analysis, context.entry, hold=True)
         if made is None:
             return None
-        module = module_of(analysis.program, context.entry, Region())
-        _made(context, body_of(module), made)
+        context.held = made[1]
+        _noted(context, made)
         context.begun = True
-        return module
+        return module_of(analysis.program, context.entry, Region())
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         begun, context.begun = context.begun, False
@@ -373,7 +386,7 @@ class Heritage:
             # What `begin` left at rest is news for the pass after this one.
             context.left_at_rest = context.found_at_rest
             return
-        region = body_of(module)
+        region = laid_out(module, context)
         if _by_twin(region, context):
             return
         analysis = context.analysis

@@ -1,7 +1,8 @@
 """The compiled `simplify` against the Python: one function after every step, to the reader.
 
 It is held against the Python for each set of rule groups it repeats: `simplify` alone,
-with `known_bits`, and with `mba` as well.
+with `known_bits`, with `mba` as well, and with `double_prec`; and by each door it is asked
+through, of a function written out for it and of one it holds itself.
 
 These tests need `tools/build_native.py` to have been run; without a build they are
 skipped, and the Python is what every other test uses.
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import copy_of, shape_of, small, through_the_pipeline
+from tests.support import SPACES, copy_of, leave, shape_of, small, through_the_pipeline
 from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ModuleOp, i1
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
@@ -28,13 +29,14 @@ from ouroboros.dialects.pcode import (
     Compute,
     ConstOp,
     LoadOp,
+    ReturnOp,
     StoreOp,
     compute,
     int_type,
     size_of,
 )
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import flat, known_bits, mba, rules
+from ouroboros.passes import double_prec, flat, known_bits, mba, rules
 from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import body_of
 from ouroboros.passes.simplify_regions import clean_regions
@@ -51,6 +53,9 @@ MBA = (mba.GROUP,)
 # The sets of groups the passes of the pipeline ask for, of those the twin repeats.
 WITH_BITS = (simplify_module.GROUP, known_bits.GROUP)
 WITH_MBA = (simplify_module.GROUP, known_bits.GROUP, mba.GROUP)
+# The rules of `double_prec` alone, and with those of `simplify` as its pass asks for them.
+HALVES = (double_prec.GROUP,)
+WITH_HALVES = (simplify_module.GROUP, double_prec.GROUP)
 ADD, SUB, COPY, PART, WIDEN, EQUAL = (
     OPCODE_NUMBERS[name]
     for name in ("INT_ADD", "INT_SUB", "COPY", "SUBPIECE", "INT_ZEXT", "INT_EQUAL")
@@ -63,6 +68,7 @@ AND, OR, XOR, MULT, MINUS, NOT, LEFT, RIGHT = (
     )
 )  # fmt: skip
 SEXT, JOIN, NOTEQUAL = (OPCODE_NUMBERS[name] for name in ("INT_SEXT", "PIECE", "INT_NOTEQUAL"))
+CARRY, SCARRY, LESS = (OPCODE_NUMBERS[name] for name in ("INT_CARRY", "INT_SCARRY", "INT_LESS"))
 I4 = int_type(4)
 # Numbers wider than 128 bits whose 64-bit words all differ. Added, the first two carry
 # from one word into the next; the last two go round at 512 bits.
@@ -164,13 +170,14 @@ def test_each_step_leaves_the_function_the_python_leaves(
     faults = compiled.simplify_counts()[2]
     through_the_pipeline(tmp_path, monkeypatch, both, whole_corpus=True)
     assert compiled.simplify_counts()[2] == faults, "the twin failed and left it to the Python"
-    # Each set of groups the passes ask for is met, and none but those of a pass whose
-    # rules the twin does not repeat is left out.
+    # Each set of groups the passes ask for is met, and the twin repeats them all.
     # The pass `mba` settles with the rules of `known_bits` as well, so that pass seldom
-    # has to ask for its own two groups.
+    # has to ask for its own two groups; and the pass `double_prec` asks only for a
+    # function one of its own rules fits.
     assert calls[GROUPS] > 1000 and calls[WITH_MBA] > 100 and calls[WITH_BITS], calls
-    assert set(calls) == {GROUPS, WITH_BITS, WITH_MBA}, calls
-    assert set(not_repeated) <= {(simplify_module.GROUP, "double_prec")}, not_repeated
+    assert calls[WITH_HALVES], calls
+    assert set(calls) == {GROUPS, WITH_BITS, WITH_MBA, WITH_HALVES}, calls
+    assert not not_repeated, not_repeated
     # Each step on its own changes some function; the whole run says only whether it rested.
     assert all(changed[step] for step in STEPS if step), changed
 
@@ -704,6 +711,11 @@ class Made:
         self.entry.add_ops([*self.ops, func.ReturnOp(value)])
         return function(self.entry)
 
+    def leaving(self, value: SSAValue) -> ModuleOp:
+        """The function, ended as a decoded one is: such a one can be written whole."""
+        self.entry.add_ops([*self.ops, leave(value)])
+        return function(self.entry)
+
 
 def always_unequal() -> ModuleOp:
     """`(x | 1) != 0` is true whatever `x` is."""
@@ -814,7 +826,8 @@ def test_what_no_corpus_function_does_is_done_alike(
 
 def returned(module: ModuleOp) -> SSAValue:
     """The number a function returns, from the one block of it that returns."""
-    (last,) = (op for op in body_of(module).walk() if isinstance(op, func.ReturnOp))
+    ends = (func.ReturnOp, ReturnOp)
+    (last,) = (op for op in body_of(module).walk() if isinstance(op, ends))
     return last.operands[0]
 
 
@@ -824,9 +837,9 @@ def left_by(build: Callable[[], ModuleOp], groups: tuple[str, ...], step: int = 
 
 
 def written_out(value: SSAValue) -> str:
-    """A value as an expression over what the function takes, which is `x`, `y` and `z`."""
+    """A value as an expression over what the function takes: `x`, `y`, `z`, `w`, `u`, `v`."""
     if isinstance(value, BlockArgument):
-        return "xyz"[value.index]
+        return "xyzwuv"[value.index]
     owner = value.owner
     if isinstance(owner, ConstOp):
         return str(owner.number)
@@ -880,6 +893,176 @@ def test_the_other_groups_find_what_they_are_for(
 ) -> None:
     """By either way, since the twin is held to leave what the Python leaves."""
     assert written_out(returned(left_by(build, groups, step))) == wanted
+
+
+def high_half(
+    top: int = ADD,
+    inner: int = ADD,
+    overflow: int = CARRY,
+    low: int = 4,
+    high: int = 4,
+    widened: bool = True,
+    flag_first: bool = False,
+) -> ModuleOp:
+    """How a compiler leaves the high half of a wide sum: `(z + w) + zext(carry(x, y))`,
+    of the low halves `x` and `y` and the high halves `z` and `w`.
+
+    Each argument changes one thing about it: what is done to the high halves and the
+    flag, what to the two high halves, what the flag says of the two low ones, how many
+    bytes the low halves and the high ones have, whether the flag is widened, and
+    whether it comes first.
+    """
+    m = Made(low, low, high, high)
+    x, y, z, w = m.entry.args
+    flag = m.op(overflow, x, y, size=1)
+    if widened:
+        flag = m.op(WIDEN, flag, size=high)
+    halves = m.op(inner, z, w, size=high)
+    inputs = (flag, halves) if flag_first else (halves, flag)
+    return m.leaving(m.op(top, *inputs, size=high))
+
+
+def halves_joined(
+    wide: int = ADD,
+    low: int = ADD,
+    skipped: int | None = 4,
+    high: int = 4,
+    exchanged: bool = False,
+    second_is_joined: bool = True,
+    top_is_cut: bool = True,
+) -> ModuleOp:
+    """The two halves of one wide sum joined again: the top of `(z:x) + (w:y)` to `x + y`.
+
+    The function also takes a count `u` and a wide number `v`, for what an argument
+    puts where a constant or a join would be. Each argument changes one thing: what is
+    done to the wide numbers and what to their low halves, how many bytes of the wide
+    result are skipped for its top (None for the count, which nobody knows), how many
+    bytes the high halves have, whether the low halves are computed the other way
+    round, whether the second wide number is joined of halves, and whether the top is
+    cut from the wide result at all.
+    """
+    m = Made(4, 4, high, high, 4, high + 4)
+    x, y, z, w, count, other = m.entry.args
+    first = m.op(JOIN, z, x, size=high + 4)
+    second = m.op(JOIN, w, y, size=high + 4) if second_is_joined else other
+    total = m.op(wide, first, second, size=high + 4)
+    by = count if skipped is None else m.const(skipped, 4)
+    top = m.op(PART, total, by) if top_is_cut else z
+    sides = (y, x) if exchanged else (x, y)
+    return m.leaving(m.op(JOIN, top, m.op(low, *sides), size=8))
+
+
+DIFFERENCE = partial(high_half, top=SUB, inner=SUB, overflow=LESS)
+# Each way a compiler leaves a wide sum or difference in halves, with what the rules of
+# `double_prec` make of it; and each thing about one that makes it no such thing, which
+# they leave as it is.
+HALVED: dict[str, tuple[Callable[[], ModuleOp], str | None]] = {
+    "the high half of a sum": (high_half, "SUBPIECE(INT_ADD(PIECE(z, x), PIECE(w, y)), 4)"),
+    "the carry first": (
+        partial(high_half, flag_first=True),
+        "SUBPIECE(INT_ADD(PIECE(z, x), PIECE(w, y)), 4)",
+    ),
+    "a carry that is not widened": (
+        partial(high_half, low=1, high=1, widened=False),
+        "SUBPIECE(INT_ADD(PIECE(z, x), PIECE(w, y)), 1)",
+    ),
+    # Sixteen bytes are the widest that is put together.
+    "halves of eight bytes": (
+        partial(high_half, low=8, high=8),
+        "SUBPIECE(INT_ADD(PIECE(z, x), PIECE(w, y)), 8)",
+    ),
+    "halves of sixteen bytes": (partial(high_half, low=16, high=16), None),
+    "a signed carry": (partial(high_half, overflow=SCARRY), None),
+    "a borrow added": (partial(high_half, overflow=LESS), None),
+    "high halves that are not added": (partial(high_half, inner=SUB), None),
+    "low halves narrower than the high": (partial(high_half, low=2), None),
+    "the high half of a difference": (
+        DIFFERENCE,
+        "SUBPIECE(INT_SUB(PIECE(z, x), PIECE(w, y)), 4)",
+    ),
+    "a borrow that is not widened": (
+        partial(DIFFERENCE, low=1, high=1, widened=False),
+        "SUBPIECE(INT_SUB(PIECE(z, x), PIECE(w, y)), 1)",
+    ),
+    "a difference of halves of eight bytes": (
+        partial(DIFFERENCE, low=8, high=8),
+        "SUBPIECE(INT_SUB(PIECE(z, x), PIECE(w, y)), 8)",
+    ),
+    "a difference of halves of sixteen bytes": (partial(DIFFERENCE, low=16, high=16), None),
+    "the borrow taken from": (partial(DIFFERENCE, flag_first=True), None),
+    "a carry taken away": (partial(DIFFERENCE, overflow=CARRY), None),
+    "high halves that are not taken apart": (partial(DIFFERENCE, inner=ADD), None),
+    "a difference of low halves narrower than the high": (partial(DIFFERENCE, low=2), None),
+    "the halves of a sum": (halves_joined, "INT_ADD(PIECE(z, x), PIECE(w, y))"),
+    "the halves of a difference": (
+        partial(halves_joined, wide=SUB, low=SUB),
+        "INT_SUB(PIECE(z, x), PIECE(w, y))",
+    ),
+    "a top cut from nothing": (partial(halves_joined, top_is_cut=False), None),
+    "a top that skips less than the low half": (partial(halves_joined, skipped=2), None),
+    "a top that skips nobody knows how much": (partial(halves_joined, skipped=None), None),
+    "a join of a part of a wider sum": (partial(halves_joined, high=12), None),
+    "low halves taken apart and wide numbers added": (partial(halves_joined, low=SUB), None),
+    "low halves added and wide numbers taken apart": (partial(halves_joined, wide=SUB), None),
+    "low halves the other way round": (partial(halves_joined, exchanged=True), None),
+    "a second number that is no join": (partial(halves_joined, second_is_joined=False), None),
+}
+
+
+def held_of(module: ModuleOp) -> Any:
+    """A function as the twin holds one: written whole, as the pass before leaves it."""
+    return twin().Held(flat.write(body_of(module), SPACES).numbers)
+
+
+def held_ways(build: Callable[[], ModuleOp], groups: tuple[str, ...]) -> bool:
+    """Ask the twin of a function it holds what the Python is asked of one laid out.
+
+    Whether a rule of `groups` fits, which is given back, and then `simplify` with
+    them: the same answers, and one function once what the twin holds is laid out.
+    """
+    told = simplify_module._told(groups)
+    assert told is not None, groups
+    module, theirs = build(), build()
+    held = held_of(module)
+    fits = rules.any_fits(body_of(theirs), groups)
+    assert held.fits(told, evaluate) is fits, groups
+    rested = simplify_module._rounds(body_of(theirs), groups)
+    answered, left = held.simplified(told, False, evaluate)
+    assert answered == int(rested), groups
+    flat.build(body_of(module), left.numbers(), SPACES)
+    module.verify()
+    assert shape_of(module) == shape_of(theirs), groups
+    return fits
+
+
+def test_what_the_twin_cannot_read_of_what_it_holds_is_left_to_the_python() -> None:
+    held = twin().Held([flat.VERSION + 1])
+    told = simplify_module._told(GROUPS)
+    why = "not a written function: another version of the layout"
+    assert held.fits(told, evaluate) == held.simplified(told, False, evaluate) == why
+    # A reason in words is no answer, and the pass that asked lays the function out.
+    assert simplify_module.held_fits(held, GROUPS) is None
+    assert simplify_module.simplify_held(held, GROUPS) is None
+
+
+@pytest.mark.parametrize("shown", HALVED)
+def test_double_precision_is_put_back_as_the_python_puts_it(shown: str) -> None:
+    build, wanted = HALVED[shown]
+    module = build()
+    module.verify()
+    written = flat.write(body_of(module)).numbers
+    said, left = both_ways(module, written, HALVES, only=(1,))[1]
+    assert (written_out(returned(left)) if said else None) == wanted
+    assert said or str(left) == str(module)
+    # With the rules and the clean-ups of `simplify` about, as the pass asks for them.
+    both_ways(module, written, WITH_HALVES)
+    # And by the other door: of a function the twin holds, whether a rule fits, and
+    # `simplify` of it.
+    assert held_ways(build, HALVES) is (wanted is not None)
+    held_ways(build, WITH_HALVES)
+    # The rules of a group are not asked unless the group is.
+    assert not both_ways(module, written, BITS, only=(1,))[1][0]
+    assert not held_ways(build, BITS)
 
 
 Make = Callable[[Made, SSAValue, SSAValue], SSAValue]
@@ -1097,8 +1280,9 @@ def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:
     compiled = twin()
     assert all(OPCODE_NUMBERS[name] == number for name, number in compiled.OPCODE_NAMES)
     twinned = simplify_module._TWINNED
-    assert set(twinned) == {simplify_module.GROUP, known_bits.GROUP, mba.GROUP}
-    assert sorted(group.number for group in twinned.values()) == [0, 1, 2]
+    groups = {simplify_module.GROUP, known_bits.GROUP, mba.GROUP, double_prec.GROUP}
+    assert set(twinned) == groups
+    assert sorted(group.number for group in twinned.values()) == [0, 1, 2, 3]
     for name, group in twinned.items():
         # The rules the twin repeats are the ones the group has, and it asks them in order.
         assert rules.registered(name) == group.rules and group.rules, name
@@ -1114,12 +1298,19 @@ def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:
         for kind in (flat.CONST, flat.BOOL, flat.LOAD, flat.BRANCH, flat.SPLIT, flat.OTHER):
             assert compiled.simplify_knows(kind, group.number) == ([], False, False), kind
     with pytest.raises(ValueError, match="no such group"):
-        compiled.simplify_knows(ADD, 3)
+        compiled.simplify_knows(ADD, 4)
     with pytest.raises(ValueError, match="no such group"):
-        compiled.simplify(flat.write(small()[1]).numbers, 0, evaluate, lambda _: 0, [(3, 0)])
+        compiled.simplify(flat.write(small()[1]).numbers, 0, evaluate, lambda _: 0, [(4, 0)])
+    held = held_of(high_half())
+    with pytest.raises(ValueError, match="no such group"):
+        held.fits([(4, 0)], evaluate)
+    with pytest.raises(ValueError, match="no such group"):
+        held.simplified([(4, 0)], False, evaluate)
 
 
-@pytest.mark.parametrize("groups", [GROUPS, WITH_BITS, WITH_MBA, MBA, ()], ids="+".join)
+@pytest.mark.parametrize(
+    "groups", [GROUPS, WITH_BITS, WITH_MBA, MBA, WITH_HALVES, HALVES, ()], ids="+".join
+)
 def test_simplify_is_run_by_the_twin_for_the_groups_it_repeats(groups: tuple[str, ...]) -> None:
     compiled = twin()
     described = compiled.simplify_counts()[0]
@@ -1131,13 +1322,17 @@ def test_simplify_is_run_by_the_twin_for_the_groups_it_repeats(groups: tuple[str
     assert shape_of(module) == shape_of(theirs)
 
 
-@pytest.mark.parametrize("group", [simplify_module.GROUP, known_bits.GROUP, mba.GROUP])
+@pytest.mark.parametrize(
+    "group", [simplify_module.GROUP, known_bits.GROUP, mba.GROUP, double_prec.GROUP]
+)
 def test_simplify_is_run_by_the_python_once_a_rule_was_added(
     group: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     compiled = twin()
+    # The groups a pass asks for that this one is among.
+    asked_for = WITH_HALVES if group == double_prec.GROUP else WITH_MBA
     theirs, other = small()
-    assert simplify_module._rounds(other, WITH_MBA) is True
+    assert simplify_module._rounds(other, asked_for) is True
     described = compiled.simplify_counts()[0]
     # A rule the twin knows nothing of, in any one of its groups: the Python runs, and
     # asks it.
@@ -1152,14 +1347,23 @@ def test_simplify_is_run_by_the_python_once_a_rule_was_added(
         patched.setitem(rules._GROUPS, group, own)
         rules.rule(group, "INT_ADD")(extra)
         module, region = small()
-        assert simplify_module.simplify(region, WITH_MBA) is True
+        assert simplify_module.simplify(region, asked_for) is True
         assert shape_of(module) == shape_of(theirs)
+        # Nor is a function the twin holds asked about or simplified by it.
+        held = held_of(high_half())
+        assert simplify_module.held_fits(held, asked_for) is None
+        assert simplify_module.simplify_held(held, asked_for) is None
     assert asked and compiled.simplify_counts()[0] == described
     # Afterwards the group is as it was, and the twin runs again.
     assert rules.registered(group) == simplify_module._TWINNED[group].rules
     module, region = small()
-    assert simplify_module.simplify(region, WITH_MBA) is True
+    assert simplify_module.simplify(region, asked_for) is True
     assert compiled.simplify_counts()[0] == described + 1
+    region = body_of(high_half())
+    assert simplify_module.held_fits(held, asked_for) is rules.any_fits(region, asked_for)
+    simplified = simplify_module.simplify_held(held, asked_for)
+    assert simplified is not None
+    assert simplified[0] == int(simplify_module._rounds(region, asked_for))
 
 
 def test_simplify_is_run_by_the_python_for_a_group_the_twin_does_not_repeat() -> None:

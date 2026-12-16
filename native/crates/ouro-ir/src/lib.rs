@@ -24,6 +24,7 @@
 //! | `rules`        | the rules of the group `simplify` (`simplify.py`)   |
 //! | `known_bits`   | those of the group `known_bits` (`known_bits.py`)   |
 //! | `mba`          | the one of the group `mba` (`mba.py`)               |
+//! | `double_prec`  | those of the group `double_prec` (`double_prec.py`) |
 //! | `cleanups`     | the three clean-ups of `simplify.py`                |
 //! | `dominance`    | `dominance.py`                                      |
 //! | `regions`      | `clean_regions` of `simplify_regions.py`            |
@@ -73,6 +74,7 @@ mod cleanups;
 mod constants;
 mod dialect;
 mod dominance;
+mod double_prec;
 mod folds;
 mod frame;
 mod function;
@@ -198,6 +200,8 @@ pub enum Group {
         /// expression may have.
         variables: i64,
     },
+    /// `double_prec`: the rules of `passes/double_prec.py`.
+    DoublePrec,
 }
 
 impl Group {
@@ -209,6 +213,7 @@ impl Group {
             0 => Self::Simplify,
             1 => Self::KnownBits,
             2 => Self::Mba { variables: setting },
+            3 => Self::DoublePrec,
             _ => return None,
         })
     }
@@ -223,6 +228,7 @@ impl Group {
             Self::Simplify => rules::of(kind),
             Self::KnownBits => known_bits::of(kind),
             Self::Mba { .. } => mba::of(kind),
+            Self::DoublePrec => double_prec::of(kind),
         }
     }
 }
@@ -251,11 +257,8 @@ pub fn run(
     let mut function = wire::read(written)?;
     let mut apply = rewrite::Apply::new(groups);
     let answered = match step {
-        Step::Simplify => i64::from(simplify::simplify(&mut function, host, &mut apply)?),
-        Step::SimplifyAndLook => {
-            let rested = simplify::simplify(&mut function, host, &mut apply)?;
-            i64::from(rested) | folds::nothing_for(&function, host)
-        }
+        Step::Simplify => simplified(&mut function, &mut apply, false, host)?,
+        Step::SimplifyAndLook => simplified(&mut function, &mut apply, true, host)?,
         Step::Rules => i64::from(rewrite::run_rules(&mut function, host, &mut apply)?),
         Step::NarrowArguments => i64::from(cleanups::narrow_arguments(&mut function)?),
         Step::MergeRepeats => i64::from(cleanups::merge_repeats(&mut function)?),
@@ -266,6 +269,55 @@ pub fn run(
         }
     };
     wire::write(&function, answered)
+}
+
+/// `simplify` of a function, and what [`run`] answers for it: 1 when the
+/// function came to rest and, after a `look`, the bit of each of the
+/// [`FOLDS`] that would find nothing in the function as it is left.
+fn simplified(
+    function: &mut function::Function,
+    apply: &mut rewrite::Apply,
+    look: bool,
+    host: &mut dyn Host,
+) -> Result<i64, Stop> {
+    let rested = i64::from(simplify::simplify(function, host, apply)?);
+    Ok(if look {
+        rested | folds::nothing_for(function, host)
+    } else {
+        rested
+    })
+}
+
+/// `simplify` of a function written whole, for one that is kept as its
+/// numbers from one pass to the next: [`Step::Simplify`], or with `look`
+/// [`Step::SimplifyAndLook`]. Gives what [`run`] answers for that step as its
+/// second number, and the function as it then is, written whole.
+///
+/// # Errors
+///
+/// A [`Stop`], when this crate cannot do what the Python would. Nothing has
+/// happened then that the caller could see.
+pub fn simplify_whole(
+    written: &[i64],
+    groups: &[Group],
+    look: bool,
+    host: &mut dyn Host,
+) -> Result<(i64, Vec<i64>), Stop> {
+    let mut function = wire::read(written)?;
+    let mut apply = rewrite::Apply::new(groups);
+    let answered = simplified(&mut function, &mut apply, look, host)?;
+    Ok((answered, wire::write_whole(&function)?))
+}
+
+/// Whether a rule of `groups` has an answer for some computation of a
+/// written function: `any_fits` of `passes/rules.py`. Nothing is changed.
+///
+/// # Errors
+///
+/// A [`Stop`], when this crate cannot say what the Python would find.
+pub fn fits(written: &[i64], groups: &[Group], host: &mut dyn Host) -> Result<bool, Stop> {
+    let mut function = wire::read(written)?;
+    rewrite::any_fits(&mut function, host, groups)
 }
 
 /// What [`constants`] found of a written function.

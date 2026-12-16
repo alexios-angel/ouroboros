@@ -16,10 +16,10 @@ from xdsl.ir import SSAValue
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import Compute, constant, size_of
-from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.context import FunctionContext, laid_out
 from ouroboros.passes.rules import Builder, any_fits, match, rule
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
-from ouroboros.passes.simplify import simplify
+from ouroboros.passes.simplify import held_fits, repeated_by_twin, simplify, simplify_held
 
 GROUP = "double_prec"
 # The widest value put back together, in bytes.
@@ -83,14 +83,39 @@ def halves_of_one_value(op: Compute, b: Builder) -> SSAValue | None:
     return None
 
 
+def _held(context: FunctionContext) -> bool:
+    """`DoublePrecision.apply`, of a function the compiled twins hold.
+
+    False when they leave it to the Python, which then does all of it.
+    """
+    if SIMPLIFY in context.found_at_rest:
+        fits = held_fits(context.held, (GROUP,))
+        if fits is None:
+            return False
+        if not fits:
+            return True
+    simplified = simplify_held(context.held, (SIMPLIFY, GROUP))
+    if simplified is None:
+        return False
+    context.held = simplified[1]
+    return True
+
+
 @register_pass
 class DoublePrecision:
     name = "double_prec"
+    # A function the compiled twins hold is asked and simplified where it is.
+    takes_held = True
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        region = body_of(module)
+        if context.held is not None and _held(context):
+            return
+        region = laid_out(module, context)
         if SIMPLIFY in context.found_at_rest and not any_fits(region, (GROUP,)):
             # The simplifying rules have nothing left to say, and neither have these:
             # running them all once more would find the function as it is.
             return
         simplify(region, (SIMPLIFY, GROUP))
+
+
+repeated_by_twin(GROUP, 3)

@@ -12,7 +12,7 @@ use crate::function::{Function, OpId, RegionId, ValueId};
 use crate::kinds::Kind;
 use crate::number::{Number, mask};
 use crate::worklist::Worklist;
-use crate::{Group, Host, Stop, known_bits, mba};
+use crate::{Group, Host, Stop, known_bits, mba, nested};
 
 /// What rules have worked out about the function as it stands, for the next
 /// rule that asks: `Builder.kept` of `passes/rules.py`. Each group keeps its
@@ -49,7 +49,27 @@ pub(crate) struct Builder<'a> {
     pub variables: i64,
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    /// The one builder that serves every rule asked of an operation, with
+    /// what the rules keep and `mba.variables` as it stands.
+    fn of(
+        function: &'a mut Function,
+        host: &'a mut dyn Host,
+        kept: &'a mut Kept,
+        variables: i64,
+        op: OpId,
+    ) -> Result<Self, Stop> {
+        let size = function.size_of(function.result(op))?;
+        Ok(Self {
+            function,
+            host,
+            size,
+            made: SmallVec::new(),
+            kept,
+            variables,
+        })
+    }
+
     /// `b.const(value)`: a constant as wide as the computation.
     pub(crate) fn constant(&mut self, value: Number) -> Result<ValueId, Stop> {
         self.constant_of(value, self.size)
@@ -66,10 +86,25 @@ impl Builder<'_> {
 
     /// `b.op(name, *inputs)`: a computation as wide as the one being rewritten.
     pub(crate) fn op(&mut self, kind: Kind, inputs: &[ValueId]) -> ValueId {
-        let ty = self.function.int_type(self.size);
+        self.op_of(kind, inputs, self.size)
+    }
+
+    /// `b.op(name, *inputs, size=size)`: a computation `size` bytes wide.
+    pub(crate) fn op_of(&mut self, kind: Kind, inputs: &[ValueId], size: u32) -> ValueId {
+        let ty = self.function.int_type(size);
         let made = self.function.make(kind, inputs, ty);
         self.made.push(made);
         self.function.result(made)
+    }
+
+    /// Take out again what a rule built and then gave up on, or built on the
+    /// way to an answer nobody takes: each lets go of what it reads, the last
+    /// made first.
+    fn take_back(&mut self) -> Result<(), Stop> {
+        while let Some(made) = self.made.pop() {
+            self.function.erase_op(made, false)?;
+        }
+        Ok(())
     }
 }
 
@@ -77,7 +112,7 @@ impl Builder<'_> {
 /// `passes/rules.py`.
 pub(crate) struct Apply {
     /// The groups, in the order their rules are asked.
-    groups: SmallVec<[Group; 3]>,
+    groups: SmallVec<[Group; 4]>,
     /// `mba.variables`, as it was told with that group.
     variables: i64,
     kept: Kept,
@@ -87,7 +122,7 @@ impl Apply {
     pub(crate) fn new(groups: &[Group]) -> Self {
         let variables = groups.iter().find_map(|group| match group {
             Group::Mba { variables } => Some(*variables),
-            Group::Simplify | Group::KnownBits => None,
+            Group::Simplify | Group::KnownBits | Group::DoublePrec => None,
         });
         Self {
             groups: groups.into(),
@@ -95,6 +130,36 @@ impl Apply {
             variables: variables.unwrap_or(0),
             kept: Kept::default(),
         }
+    }
+
+    /// Whether no group asked has a rule for a kind of operation. Such an
+    /// operation is passed over before anything is asked of it, its width
+    /// least of all.
+    fn asks_nothing_of(&self, kind: Kind) -> bool {
+        self.groups.iter().all(|group| group.rules(kind).is_empty())
+    }
+
+    /// What `any_fits` asks of one operation: whether a rule of its class
+    /// has an answer for it. The operation stays as it is.
+    fn has_an_answer_for(
+        &mut self,
+        function: &mut Function,
+        host: &mut dyn Host,
+        op: OpId,
+    ) -> Result<bool, Stop> {
+        let kind = function[op].kind;
+        if self.asks_nothing_of(kind) {
+            return Ok(false);
+        }
+        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, op)?;
+        for rule in self.groups.iter().flat_map(|group| group.rules(kind)) {
+            let answer = (rule.apply)(&mut builder, op)?;
+            builder.take_back()?;
+            if answer.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// `_Apply.match_and_rewrite`: ask the rules of an operation's class,
@@ -108,29 +173,14 @@ impl Apply {
         op: OpId,
     ) -> Result<bool, Stop> {
         let kind = function[op].kind;
-        // A class that no group asked has a rule for is passed over before
-        // anything is asked of the operation, its width least of all.
-        if self.groups.iter().all(|group| group.rules(kind).is_empty()) {
+        if self.asks_nothing_of(kind) {
             return Ok(false);
         }
         let result = function.result(op);
-        let size = function.size_of(result)?;
-        // One builder serves every rule of the operation.
-        let mut builder = Builder {
-            function,
-            host,
-            size,
-            made: SmallVec::new(),
-            kept: &mut self.kept,
-            variables: self.variables,
-        };
+        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, op)?;
         for rule in self.groups.iter().flat_map(|group| group.rules(kind)) {
             let Some(answer) = (rule.apply)(&mut builder, op)? else {
-                // What a rule built and then gave up on lets go of what it
-                // reads, the last made first.
-                while let Some(made) = builder.made.pop() {
-                    builder.function.erase_op(made, false)?;
-                }
+                builder.take_back()?;
                 continue;
             };
             let Builder {
@@ -150,6 +200,24 @@ impl Apply {
         }
         Ok(false)
     }
+}
+
+/// `any_fits` of `passes/rules.py`: whether a rule of `groups` has an answer
+/// for some computation in the function. Nothing is changed: what a rule
+/// builds on the way to its answer is taken out again.
+pub(crate) fn any_fits(
+    function: &mut Function,
+    host: &mut dyn Host,
+    groups: &[Group],
+) -> Result<bool, Stop> {
+    // What the rules keep serves every operation asked, since none is changed.
+    let mut apply = Apply::new(groups);
+    for op in nested::walk(function, RegionId::TOP, false) {
+        if apply.has_an_answer_for(function, host, op)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Apply the rules of the groups asked all over the function until none

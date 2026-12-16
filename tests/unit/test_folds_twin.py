@@ -144,8 +144,12 @@ def test_settle_by_what_the_twin_says_is_settle_by_the_folds_themselves(
 
         return run
 
-    def both(region: Region, context: FunctionContext, groups: tuple[str, ...]) -> bool:
+    def both(
+        region: Region, context: FunctionContext, groups: tuple[str, ...], seen: int | None = None
+    ) -> bool:
         nonlocal plain
+        # A function somebody lifted is held by no twin, so nothing was seen of it yet.
+        assert seen is None
         function = region.parent
         assert function is not None
         module = cast("ModuleOp", function.parent_op())

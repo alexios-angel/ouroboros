@@ -14,6 +14,18 @@ use pyo3::prelude::*;
 
 use crate::host::Asked;
 
+/// A rule group as the Python tells it: the number of an `ouro_ir::Group`
+/// and the setting told with it.
+pub type Told = (u32, i64);
+
+/// The rule groups the Python told, in their order.
+pub fn groups_of(told: Vec<Told>) -> PyResult<Vec<Group>> {
+    told.into_iter()
+        .map(|(number, setting)| Group::from_number(number, setting))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| PyValueError::new_err("no such group"))
+}
+
 /// How many functions the twin described.
 static DESCRIBED: AtomicU64 = AtomicU64::new(0);
 /// How many it left to the Python.
@@ -47,14 +59,10 @@ pub fn simplify(
     step: u32,
     evaluate: &Bound<'_, PyAny>,
     extras: &Bound<'_, PyAny>,
-    groups: Vec<(u32, i64)>,
+    groups: Vec<Told>,
 ) -> PyResult<Answer> {
     let step = Step::from_number(step).ok_or_else(|| PyValueError::new_err("no such step"))?;
-    let groups = groups
-        .into_iter()
-        .map(|(number, setting)| Group::from_number(number, setting))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| PyValueError::new_err("no such group"))?;
+    let groups = groups_of(groups)?;
     let mut asked = Asked::new(evaluate, Some(extras));
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {

@@ -12,6 +12,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::calls::Callees;
+use crate::held::Held;
 use crate::host::Asked;
 
 static COUNTS: Counts = Counts::new();
@@ -63,12 +64,23 @@ impl Counts {
     }
 
     /// What the Python is given for one run of `heritage` or of `lift`,
-    /// counted as [`Counts::tally`] counts it.
-    pub fn answer(&self, run: std::thread::Result<Result<Done, Stop>>, failed: &str) -> Answer {
+    /// counted as [`Counts::tally`] counts it. With `hold` the function stays
+    /// here, held, and the Python is given that in place of its numbers.
+    pub fn answer(
+        &self,
+        run: std::thread::Result<Result<Done, Stop>>,
+        failed: &str,
+        hold: bool,
+    ) -> Answer {
         match self.tally(run, failed) {
             Ok(done) => {
                 let signature = done.signature.map(|found| (found.params, found.returns));
-                Answer::Described((done.rested, done.function, signature, done.frame))
+                if hold {
+                    let held = Held::of(done.function);
+                    Answer::Held((done.rested, held, signature, done.frame))
+                } else {
+                    Answer::Described((done.rested, done.function, signature, done.frame))
+                }
             }
             Err(why) => Answer::Left(why),
         }
@@ -81,17 +93,19 @@ impl Counts {
     }
 }
 
-/// A function as the Python is given it: whether it is at rest, the list
-/// `flat.build` takes, and what was found of it on the way, each once its
-/// step ran: how many parameters it reads and whether it hands a value back,
-/// and where each object in its stack frame starts and how many bytes it is.
-type Described = (bool, Vec<i64>, Option<(u32, bool)>, Option<Vec<(i64, i64)>>);
+/// A function as the Python is given it: whether it is at rest, the
+/// function itself, and what was found of it on the way, each once its step
+/// ran: how many parameters it reads and whether it hands a value back, and
+/// where each object in its stack frame starts and how many bytes it is.
+type Described<Function> = (bool, Function, Option<(u32, bool)>, Option<Vec<(i64, i64)>>);
 
 /// What [`heritage`] gives back, and `lift` of this module's neighbour.
 #[derive(IntoPyObject)]
 pub enum Answer {
-    /// The function as it now is.
-    Described(Described),
+    /// The function as it now is, as the list `flat.build` takes.
+    Described(Described<Vec<i64>>),
+    /// The same, with the function held here for the pass after.
+    Held(Described<Held>),
     /// Why the function is left to the Python, in words. Nothing was changed.
     Left(String),
 }
@@ -180,7 +194,7 @@ pub fn heritage(
     if let Some(interrupt) = asked.interrupt.or(callees.interrupt) {
         return Err(interrupt);
     }
-    Ok(COUNTS.answer(run, "the compiled heritage failed"))
+    Ok(COUNTS.answer(run, "the compiled heritage failed", false))
 }
 
 /// How many functions the twin described, how many it left to the Python,

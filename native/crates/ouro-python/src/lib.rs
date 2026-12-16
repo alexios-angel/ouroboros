@@ -20,6 +20,7 @@
 mod calls;
 mod constants;
 mod decoder;
+mod held;
 mod heritage;
 mod host;
 mod lift;
@@ -38,6 +39,8 @@ mod module {
     use crate::constants::constants;
     #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Image};
+    #[pymodule_export]
+    use crate::held::{Held, held_counts};
     #[pymodule_export]
     use crate::heritage::{heritage, heritage_counts};
     #[pymodule_export]

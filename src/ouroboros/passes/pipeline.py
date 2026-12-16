@@ -36,7 +36,7 @@ from xdsl.dialects.builtin import ModuleOp
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
-from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.context import FunctionContext, lay_out
 
 DEFAULT_PASSES = (
     "heritage",
@@ -139,7 +139,7 @@ class PassPipeline:
 
     def _made(self, analysis: Analysis, entry: int) -> Made:
         context = FunctionContext(analysis, entry, self.options, self.version)
-        module = self.begin(context)
+        module = self.begin(context, hold=True)
         self.run_passes(module, context)
         text = registry.get("emitters", self.emitter).emit(module, context)
         return Made(
@@ -149,12 +149,14 @@ class PassPipeline:
             list(context.notes.get("accesses", ())),
         )
 
-    def begin(self, context: FunctionContext) -> ModuleOp:
+    def begin(self, context: FunctionContext, hold: bool = False) -> ModuleOp:
         """The function for the passes to work on: lifted, or begun by the first of them.
 
         A pass that can make the function itself, further along than lifting leaves it,
         has a method `begin`. It gives the function, or None for one it does not make,
-        and its `apply` goes on from there.
+        and its `apply` goes on from there. It may leave the function with the compiled
+        twins (`context.held`). Such a function is laid out here, unless `hold` says
+        that whoever asks goes on to `run_passes`, which sees to it.
         """
         analysis = context.analysis
         first = registry.get("passes", self.passes[0]) if self.passes else None
@@ -162,16 +164,28 @@ class PassPipeline:
         module = begin(context) if begin is not None else None
         if module is None:
             module = registry.get("frontends", analysis.frontend).lift(analysis, context.entry)
+        if not hold:
+            lay_out(module, context)
         return module
 
     def run_passes(self, module: ModuleOp, context: FunctionContext) -> None:
-        """Run the passes over a lifted function, in their order."""
+        """Run the passes over a lifted function, in their order.
+
+        A function the compiled twins hold is laid out before the first pass that does
+        not say it `takes_held`, before the IR is checked, and once the passes are done
+        at the latest: whoever reads the module afterwards finds xDSL objects.
+        """
         for name in self.passes:
             # What a pass left at rest is news for the pass right after it, and no other.
             context.found_at_rest, context.left_at_rest = context.left_at_rest, frozenset()
-            registry.get("passes", name).apply(module, context)
+            found = registry.get("passes", name)
+            if not getattr(found, "takes_held", False):
+                lay_out(module, context)
+            found.apply(module, context)
             if self.debug:
+                lay_out(module, context)
                 module.verify()
+        lay_out(module, context)
 
     def store(self, analysis: Analysis, entry: int, made: Made) -> None:
         """Put what `compute` gave for the function at `entry` into the project file."""

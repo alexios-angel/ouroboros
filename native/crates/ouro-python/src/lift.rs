@@ -160,7 +160,8 @@ impl Program for Shown<'_, '_> {
 /// lowest first, each with its bytes. `upto` is the number of an
 /// `ouro_ir::Upto`, and what is given back is what
 /// [`heritage`](crate::heritage::heritage) gives for the function as the
-/// Python would have lifted and written it.
+/// Python would have lifted and written it. With `hold` the function is
+/// given as a [`Held`](crate::held::Held), for the pass after to go on from.
 #[pyfunction]
 #[expect(
     clippy::needless_pass_by_value,
@@ -179,6 +180,7 @@ pub fn lift<'py>(
     blocks: Vec<Block<'py>>,
     upto: u32,
     evaluate: &Bound<'py, PyAny>,
+    hold: bool,
 ) -> PyResult<Answer> {
     let upto = Upto::from_number(upto).ok_or_else(|| PyValueError::new_err("no such step"))?;
     let machine = Machine {
@@ -223,7 +225,7 @@ pub fn lift<'py>(
     if let Some(interrupt) = interrupt {
         return Err(interrupt);
     }
-    Ok(COUNTS.answer(run, "the compiled lifting failed"))
+    Ok(COUNTS.answer(run, "the compiled lifting failed", hold))
 }
 
 /// How many functions the twin lifted, how many it left to the Python, and

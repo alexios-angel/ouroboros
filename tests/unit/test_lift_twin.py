@@ -140,7 +140,7 @@ def printed_the_same(analysis: Analysis, entry: int, monkeypatch: pytest.MonkeyP
     by_twin = printed(analysis, entry)
     assert twin().lift_counts() == (described + 1, left, faults), "the twin lifted it"
     with monkeypatch.context() as patch:
-        patch.setattr(heritage, "lift_by_twin", lambda *_: None)
+        patch.setattr(heritage, "lift_by_twin", lambda *_, **__: None)
         assert printed(analysis, entry) == by_twin
     return by_twin
 
@@ -791,7 +791,7 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         assert context.left_at_rest == rested and context.notes == noted
         # And one the twin leaves is lifted by the front end, for `apply` as before.
         with monkeypatch.context() as patch:
-            patch.setattr(heritage, "lift_by_twin", lambda *_: None)
+            patch.setattr(heritage, "lift_by_twin", lambda *_, **__: None)
             module = PassPipeline().begin(context)
         assert not context.begun and operations(module, ReadOp)
 

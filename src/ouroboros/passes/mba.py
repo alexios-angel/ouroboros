@@ -24,8 +24,8 @@ from xdsl.ir import SSAValue
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import Compute, ConstOp, constant, size_of
-from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.known_bits import FOLDS, settle
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.known_bits import FOLDS, settle_held
 from ouroboros.passes.known_bits import GROUP as KNOWN_BITS
 from ouroboros.passes.rules import Builder, name_of, rule
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
@@ -323,6 +323,8 @@ def _fewer(b: Builder, shape: _Shape, answer: SSAValue) -> SSAValue:
 @register_pass
 class MixedBooleanArithmetic:
     name = "mba"
+    # A function the compiled twins hold is settled where it is.
+    takes_held = True
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         global variables
@@ -330,7 +332,7 @@ class MixedBooleanArithmetic:
         variables = int(context.options.get(self.name, {}).get("variables", before))
         groups = (SIMPLIFY, KNOWN_BITS, GROUP)
         try:
-            if settle(body_of(module), context, groups):
+            if settle_held(module, context, groups):
                 context.left_at_rest = frozenset((*groups, FOLDS))
         finally:
             variables = before
