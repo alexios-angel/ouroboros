@@ -1,4 +1,5 @@
 import sqlite3
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,52 @@ def test_program_file_is_versioned_and_reopens(tmp_path: Path) -> None:
     db.close()
     with pytest.raises(SchemaError):
         ProgramDB(path)
+
+
+class Said(sqlite3.Connection):
+    """A connection that keeps what it was told, in order."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.said: list[str] = []
+
+    def execute(self, sql: str, parameters: object = (), /) -> sqlite3.Cursor:
+        self.said.append(sql)
+        return super().execute(sql, parameters)  # type: ignore[arg-type]
+
+    def executescript(self, script: str, /) -> sqlite3.Cursor:
+        self.said.append(script)
+        return super().executescript(script)
+
+
+def test_only_the_log_of_an_empty_file_is_begun_without_waiting_for_the_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, factory=Said))
+    with ProgramDB(tmp_path / "p.ouro", tmp_path / "blob") as program:
+        said = program._db.said
+        waiting = [index for index, sql in enumerate(said) if "synchronous" in sql]
+        assert [said[index] for index in waiting] == [
+            "PRAGMA synchronous = NORMAL",
+            "PRAGMA synchronous = OFF",
+            "PRAGMA synchronous = NORMAL",
+        ]
+        tables = [index for index, sql in enumerate(said) if sql.startswith("BEGIN;")]
+        # The file itself is made waiting for the disk, and only then is its log begun.
+        assert waiting[0] < said.index("PRAGMA journal_mode = WAL") < waiting[1] < tables[0]
+        # Nothing but the tables is written before the waiting is back.
+        assert waiting[2] == tables[-1] + 1 < len(said) - 1
+        assert program.execute("PRAGMA synchronous").fetchone() == (1,)
+    # A file that was left with its first page and no tables is not empty, and its log
+    # may hold what an earlier try wrote.
+    begun = tmp_path / "begun.ouro"
+    earlier = sqlite3.connect(begun)
+    earlier.execute("PRAGMA journal_mode = WAL")
+    earlier.close()
+    with ProgramDB(begun) as program:
+        said = program._db.said
+        assert any(sql.startswith("BEGIN;") for sql in said)
+        assert not any("OFF" in sql for sql in said)
 
 
 def test_memory_reads_file_bytes_zero_fill_and_patches(tmp_path: Path) -> None:

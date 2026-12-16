@@ -97,6 +97,7 @@ class ProgramDB:
         try:
             if self._db.execute("PRAGMA user_version").fetchone()[0] == 0:
                 self._db.execute("PRAGMA page_size = 1024")
+            empty = self._db.execute("PRAGMA page_count").fetchone()[0] == 0
             # Said before the log is turned on, so that making a new file waits
             # for the disk one time less.
             self._db.execute("PRAGMA synchronous = NORMAL")
@@ -104,7 +105,15 @@ class ProgramDB:
             # The log is folded into the file every 8 MiB of it, not every 1 MiB: a commit
             # is as safe as it was, and far fewer of them wait for the disk.
             self._db.execute("PRAGMA wal_autocheckpoint = 8192")
+            if empty:
+                # The file itself has waited for the disk by now. Its log has not been
+                # begun, and SQLite makes a log's first lines wait only so that lines of
+                # an earlier round of the same log are not taken for part of the new one.
+                # The log of an empty file has no earlier round, and until a log is first
+                # folded into its file nothing in it has waited for the disk anyway.
+                self._db.execute("PRAGMA synchronous = OFF")
             migrate(self._db)
+            self._db.execute("PRAGMA synchronous = NORMAL")
             if binary is not None:
                 self.set_meta("binary", str(Path(binary).resolve()))
             self._buffer: BinaryBuffer | None = None
