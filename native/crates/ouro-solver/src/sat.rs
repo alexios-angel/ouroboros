@@ -56,6 +56,7 @@ enum Watch {
 }
 
 /// Every clause, back to back in one array.
+#[derive(Clone)]
 struct Clauses {
     lits: Vec<Lit>,
     /// Clause `n` is `lits[starts[n]..starts[n + 1]]`, so this has one entry
@@ -118,10 +119,26 @@ fn refill<T: Clone>(list: &mut Vec<T>, size: usize, fill: T) {
     list.resize(size, fill);
 }
 
+/// How much a [`Sat`] holds at one moment: what is added after it can be
+/// dropped again with [`Sat::cut_back`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Extent {
+    clauses: usize,
+    literals: usize,
+    variables: usize,
+    empty: bool,
+}
+
 /// Clauses, and the search over them.
 #[derive(Default)]
 pub(crate) struct Sat {
+    /// Every clause as it was added. A search changes none of them, so when
+    /// the latest are dropped the rest are what they were when they were added.
     clauses: Clauses,
+    /// What a search works on: a copy of `clauses`, in which it moves the
+    /// literals a clause watches to the front, and to which it adds what it
+    /// learns.
+    searched: Clauses,
     /// How many variables there are. They are numbered from 1.
     count: usize,
     /// A clause with no literal was added, which nothing makes true.
@@ -173,6 +190,33 @@ impl Sat {
         self.count = 0;
         self.empty = false;
         self.steps = 0;
+    }
+
+    /// How much there is now.
+    pub(crate) fn extent(&self) -> Extent {
+        Extent {
+            clauses: self.clauses.len(),
+            literals: self.clauses.lits.len(),
+            variables: self.count,
+            empty: self.empty,
+        }
+    }
+
+    /// Drop every clause and variable added since there was `extent`. What is
+    /// left has not been searched.
+    pub(crate) fn cut_back(&mut self, extent: Extent) {
+        self.clauses.lits.truncate(extent.literals);
+        self.clauses.starts.truncate(extent.clauses + 1);
+        self.count = extent.variables;
+        self.empty = extent.empty;
+        self.steps = 0;
+    }
+
+    /// Every clause as it was added, where each begins, and how many
+    /// variables there are: all that a search is made of.
+    #[cfg(test)]
+    pub(crate) fn added(&self) -> (&[Lit], &[u32], usize) {
+        (&self.clauses.lits, &self.clauses.starts, self.count)
     }
 
     /// A new variable.
@@ -228,6 +272,7 @@ impl Sat {
         if self.empty {
             return Found::Nothing;
         }
+        self.searched.clone_from(&self.clauses);
         self.forget_the_last_search();
         if !self.watch_every_clause() {
             return Found::Nothing;
@@ -314,18 +359,18 @@ impl Sat {
     /// A clause of one literal makes it true, and any other is watched by its
     /// first two literals. Gives false when two clauses of one literal disagree.
     fn watch_every_clause(&mut self) -> bool {
-        for number in 0..self.clauses.len() {
-            let (begin, end) = self.clauses.bounds(number);
+        for number in 0..self.searched.len() {
+            let (begin, end) = self.searched.bounds(number);
             if end - begin == 1 {
-                let only = self.clauses.lits[begin];
+                let only = self.searched.lits[begin];
                 match self.holds(only) {
                     0 => self.assign(only, number as u32),
                     state if state < 0 => return false,
                     _ => {}
                 }
             } else {
-                self.watches[slot(self.clauses.lits[begin])].push(number as u32);
-                self.watches[slot(self.clauses.lits[begin + 1])].push(number as u32);
+                self.watches[slot(self.searched.lits[begin])].push(number as u32);
+                self.watches[slot(self.searched.lits[begin + 1])].push(number as u32);
             }
         }
         true
@@ -384,19 +429,19 @@ impl Sat {
     /// What clause `number` does now that `falsified`, which it watches, is false.
     #[inline]
     fn rewatch(&mut self, number: u32, falsified: Lit) -> Watch {
-        let (begin, end) = self.clauses.bounds(number as usize);
+        let (begin, end) = self.searched.bounds(number as usize);
         // The two watched literals are the first two. The false one goes second.
-        if self.clauses.lits[begin] == falsified {
-            self.clauses.lits.swap(begin, begin + 1);
+        if self.searched.lits[begin] == falsified {
+            self.searched.lits.swap(begin, begin + 1);
         }
-        let first = self.clauses.lits[begin];
+        let first = self.searched.lits[begin];
         if self.holds(first) > 0 {
             return Watch::Kept;
         }
         for at in begin + 2..end {
-            if self.holds(self.clauses.lits[at]) >= 0 {
-                self.clauses.lits.swap(begin + 1, at);
-                self.watches[slot(self.clauses.lits[begin + 1])].push(number);
+            if self.holds(self.searched.lits[at]) >= 0 {
+                self.searched.lits.swap(begin + 1, at);
+                self.watches[slot(self.searched.lits[begin + 1])].push(number);
                 return Watch::Moved;
             }
         }
@@ -442,8 +487,8 @@ impl Sat {
         let mut at = self.trail.len();
         let mut pivot: Lit = 0;
         loop {
-            let (begin, end) = self.clauses.bounds(clause);
-            for &literal in &self.clauses.lits[begin..end] {
+            let (begin, end) = self.searched.bounds(clause);
+            for &literal in &self.searched.lits[begin..end] {
                 let variable = variable(literal);
                 if literal == pivot || self.seen[variable] || self.level[variable] == 0 {
                     continue;
@@ -500,9 +545,9 @@ impl Sat {
         let Some(&next) = self.learnt.first() else {
             return NO_CLAUSE;
         };
-        self.clauses.lits.push(must);
-        self.clauses.lits.extend_from_slice(&self.learnt);
-        let number = self.clauses.close();
+        self.searched.lits.push(must);
+        self.searched.lits.extend_from_slice(&self.learnt);
+        let number = self.searched.close();
         self.watches[slot(must)].push(number);
         self.watches[slot(next)].push(number);
         number
@@ -681,5 +726,62 @@ mod tests {
         sat.add(&[-1]);
         assert_eq!(sat.solve(u64::MAX), Found::Model);
         assert!(sat.is_true(-1));
+    }
+
+    #[test]
+    fn a_search_leaves_the_clauses_as_they_were_added() {
+        let mut sat = sat_of(30, &pigeons(6, 5));
+        let added = sat.clauses.lits.clone();
+        assert_eq!(sat.solve(u64::MAX), Found::Nothing);
+        let steps = sat.steps();
+        assert!(
+            sat.searched.len() > sat.clauses.len(),
+            "the search learnt nothing"
+        );
+        assert_ne!(
+            sat.searched.lits[..added.len()],
+            added[..],
+            "the search moved no literal"
+        );
+        assert_eq!(sat.clauses.lits, added);
+        // So the same search can be made again, and is the same search.
+        assert_eq!(sat.solve(u64::MAX), Found::Nothing);
+        assert_eq!(sat.steps(), steps);
+    }
+
+    #[test]
+    fn what_was_added_after_an_extent_is_dropped_by_cutting_back() {
+        // The second variable must be true.
+        let mut sat = sat_of(2, &[vec![1, 2], vec![-1, 2]]);
+        let extent = sat.extent();
+        let before = (sat.clauses.lits.clone(), sat.clauses.starts.clone());
+
+        // And with these it must be false as well.
+        let third = sat.fresh();
+        sat.add(&[-2, third]);
+        sat.add(&[-third]);
+        assert_eq!(sat.solve(u64::MAX), Found::Nothing);
+        assert!(sat.steps() > 0);
+
+        sat.cut_back(extent);
+        assert_eq!(sat.extent(), extent);
+        assert_eq!(
+            (sat.clauses.lits.clone(), sat.clauses.starts.clone()),
+            before
+        );
+        assert_eq!(sat.steps(), 0, "what is left has not been searched");
+        assert_eq!(sat.solve(u64::MAX), Found::Model);
+        assert!(sat.is_true(2));
+        assert_eq!(
+            sat.fresh(),
+            third,
+            "the variable dropped is the next one made"
+        );
+
+        // A clause that nothing makes true is dropped like any other.
+        sat.add(&[]);
+        assert_eq!(sat.solve(u64::MAX), Found::Nothing);
+        sat.cut_back(extent);
+        assert_eq!(sat.solve(u64::MAX), Found::Model);
     }
 }

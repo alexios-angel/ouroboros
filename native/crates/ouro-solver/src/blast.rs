@@ -7,15 +7,20 @@
 //! which gates are made is the order of the Python, so both number their
 //! variables alike.
 
-use rustc_hash::FxHashMap;
+use indexmap::IndexMap;
+use rustc_hash::FxBuildHasher;
 
 use crate::ops::Op;
-use crate::sat::Sat;
+use crate::sat::{Extent, Sat};
 use crate::words::bytes_for;
 use crate::{Bits, Lit, Refused};
 
+/// What was made, by what it was made of, in the order it was made: the
+/// latest can be taken out again.
+type Made<K, V> = IndexMap<K, V, FxBuildHasher>;
+
 /// The gates made so far, by their two inputs, the lower first.
-type Gates = FxHashMap<(Lit, Lit), Lit>;
+type Gates = Made<(Lit, Lit), Lit>;
 
 /// One of `and2`, `or2` and `xor2`.
 type Gate = fn(&mut Blaster, Lit, Lit) -> Lit;
@@ -36,6 +41,15 @@ fn flipped(bits: &[Lit]) -> Bits {
     bits.iter().map(|&bit| -bit).collect()
 }
 
+/// A [`Blaster`] at one moment: how much it had built. See [`Blaster::rewind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Mark {
+    sat: Extent,
+    ands: usize,
+    xors: usize,
+    divisions: usize,
+}
+
 /// Builds the clauses of expressions in a [`Sat`]. Bit 0 of a word is the lowest.
 #[derive(Default)]
 pub(crate) struct Blaster {
@@ -46,7 +60,7 @@ pub(crate) struct Blaster {
     xors: Gates,
     /// A quotient and its remainder are one division, built once. By the
     /// places of the two operands.
-    divisions: FxHashMap<(i32, i32), (Bits, Bits)>,
+    divisions: Made<(i32, i32), (Bits, Bits)>,
 }
 
 impl Blaster {
@@ -59,6 +73,27 @@ impl Blaster {
         self.ands.clear();
         self.xors.clear();
         self.divisions.clear();
+    }
+
+    /// How much is built now.
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            sat: self.sat.extent(),
+            ands: self.ands.len(),
+            xors: self.xors.len(),
+            divisions: self.divisions.len(),
+        }
+    }
+
+    /// Forget what was built after `mark` was taken: its clauses, variables,
+    /// gates and divisions. What is left is what a blaster holds that built
+    /// the same things up to there and no more, so what is built next comes
+    /// out as it would from that one.
+    pub(crate) fn rewind(&mut self, mark: &Mark) {
+        self.sat.cut_back(mark.sat);
+        self.ands.truncate(mark.ands);
+        self.xors.truncate(mark.xors);
+        self.divisions.truncate(mark.divisions);
     }
 
     // Gates
