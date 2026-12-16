@@ -233,6 +233,102 @@ def test_the_twin_finds_what_the_solver_finds_in_a_function_built_by_hand() -> N
     assert known[widened.result] == 0xFFFFFF80
 
 
+def met_from(known_flag: bool, one_branch: bool) -> tuple[ModuleOp, Block]:
+    """Two ways hand a block a 5 and a 6, both made in the first block.
+
+    The ways are the two of one branch, or two blocks of their own. The flag that says
+    which is taken is that of a constant, and then the first way is, or of a number
+    nobody knows.
+    """
+    entry, meet = Block(arg_types=[I4]), Block(arg_types=[I4])
+    five, six = ConstOp.of(5, 4), ConstOp.of(6, 4)
+    tested = five.result if known_flag else entry.args[0]
+    flag = BoolOp.create(operands=(tested,), result_types=(i1,))
+    meet.add_op(func.ReturnOp(meet.args[0]))
+    if one_branch:
+        split = cf.ConditionalBranchOp(flag.result, meet, [five.result], meet, [six.result])
+        entry.add_ops([five, six, flag, split])
+        return function(entry, meet), meet
+    left, right = Block(), Block()
+    left.add_op(cf.BranchOp(meet, five.result))
+    right.add_op(cf.BranchOp(meet, six.result))
+    entry.add_ops([five, six, flag, cf.ConditionalBranchOp(flag.result, left, [], right, [])])
+    return function(entry, left, right, meet), meet
+
+
+@pytest.mark.parametrize(
+    ("known_flag", "one_branch", "handed"),
+    [
+        # The way that cannot be taken hands nothing, though its 6 is known.
+        (True, False, 5),
+        (False, False, None),
+        # Both ways of one branch count, whichever of them is taken.
+        (False, True, None),
+        (True, True, None),
+    ],
+)
+def test_the_twin_counts_the_ways_into_a_block_as_the_solver_does(
+    known_flag: bool, one_branch: bool, handed: int | None
+) -> None:
+    module, meet = met_from(known_flag, one_branch)
+    region = body_of(module)
+    written = flat.write(region)
+    found = as_the_twin_finds(written)
+    assert found == as_the_solver_finds(region, written)
+    assert not isinstance(found, str)
+    assert dict(zip(written.values, found[1], strict=True))[meet.args[0]] == handed
+
+
+def an_argument_nobody_reads() -> ModuleOp:
+    """The one thing to do is to take the argument away, which does not count as a change."""
+    entry, after = Block(arg_types=[I4]), Block(arg_types=[I4])
+    entry.add_op(cf.BranchOp(after, entry.args[0]))
+    after.add_op(func.ReturnOp(entry.args[0]))
+    return function(entry, after)
+
+
+def test_the_step_that_looks_says_whether_the_function_came_to_rest() -> None:
+    """A function `simplify` leaves without having come to rest is not said to rest.
+
+    The rules have not seen it as it now is, so `settle` does not say it rested either.
+    """
+    assert not simplify_module._rounds(body_of(an_argument_nobody_reads()), GROUPS)
+    seen = known_bits.simplify_and_look(body_of(an_argument_nobody_reads()), GROUPS)
+    assert seen == sum(BITS.values())
+    analysis = SimpleNamespace(program=None, language=SimpleNamespace(bigendian=False))
+    context = FunctionContext(cast("Any", analysis), 0)
+    assert not known_bits.settle(body_of(an_argument_nobody_reads()), context, GROUPS)
+
+
+def test_a_block_that_cannot_run_is_left_as_it_is() -> None:
+    """Constant propagation writes only into the blocks that can run.
+
+    Nothing leads to the second block, whose branch tests a constant the first block
+    made. Were it taken to run, its branch would be settled and the function changed.
+    """
+    entry, never, ends = Block(arg_types=[I4]), Block(), [Block(), Block()]
+    made = ConstOp.create(properties={"value": IntegerAttr(1, i1)}, result_types=(i1,))
+    entry.add_ops([made, func.ReturnOp(entry.args[0])])
+    never.add_op(cf.ConditionalBranchOp(made.result, ends[0], [], ends[1], []))
+    for end in ends:
+        end.add_op(func.ReturnOp(entry.args[0]))
+    module = function(entry, never, *ends)
+    before = str(module)
+    assert not dataflow.propagate_constants(body_of(module))
+    assert str(module) == before
+
+
+def test_the_solver_is_not_asked_where_the_twin_says(monkeypatch: pytest.MonkeyPatch) -> None:
+    def never(_: Any) -> Any:
+        raise AssertionError("the solver was asked")
+
+    monkeypatch.setattr(dataflow, "_found_by_solver", never)
+    module = branching_on_a_constant(False, 2)
+    assert dataflow.propagate_constants(body_of(module))
+    # The way that is not taken went with its block.
+    assert len(body_of(module).blocks) == 2
+
+
 def nothing_to_fold() -> ModuleOp:
     entry = Block(arg_types=[I4])
     entry.add_op(func.ReturnOp(entry.args[0]))

@@ -157,6 +157,15 @@ mod tests {
     }
 
     #[test]
+    fn a_load_that_reads_nothing_is_not_looked_up() {
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[]);
+        let loaded = build.op(entry, LOAD, &[], WORD);
+        build.other(entry, &[loaded], &[]);
+        assert_eq!(nothing(&build.done()), EVERY);
+    }
+
+    #[test]
     fn a_computed_jump_is_for_the_switches_to_look_at() {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD]);
@@ -194,6 +203,30 @@ mod tests {
         let x = build.argument(entry, 0);
         let flag = build.op(entry, BOOL, &[x], FLAG);
         tested(&mut build, flag, entry);
+        assert_eq!(nothing(&build.done()), EVERY);
+    }
+
+    #[test]
+    fn only_a_flag_of_a_constant_is_a_condition_to_fold() {
+        // The condition is made from a constant, but by no flag.
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[WORD]);
+        let x = build.argument(entry, 0);
+        let one = build.constant(entry, 1, WORD);
+        let product = build.op(entry, INT_MULT, &[one, x], FLAG);
+        tested(&mut build, product, entry);
+        assert_eq!(nothing(&build.done()), EVERY);
+    }
+
+    #[test]
+    fn only_a_branch_two_ways_is_one_to_fold() {
+        // The block ends in an operation that reads the flag of a constant
+        // and leads nowhere.
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[]);
+        let one = build.constant(entry, 1, WORD);
+        let flag = build.op(entry, BOOL, &[one], FLAG);
+        build.other(entry, &[flag], &[]);
         assert_eq!(nothing(&build.done()), EVERY);
     }
 

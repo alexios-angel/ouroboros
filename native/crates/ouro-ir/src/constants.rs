@@ -400,6 +400,74 @@ mod tests {
     }
 
     #[test]
+    fn a_way_that_cannot_be_taken_hands_nothing_though_what_it_hands_is_known() {
+        // Both numbers are made in the first block, which runs, so the block
+        // that never runs hands on a number that is known.
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[WORD]);
+        let (left, right, meet) = (build.block(&[]), build.block(&[]), build.block(&[WORD]));
+        let x = build.argument(entry, 0);
+        let (one, other) = (
+            build.constant(entry, 5, WORD),
+            build.constant(entry, 6, WORD),
+        );
+        let tested = build.constant(entry, 1, WORD);
+        build.split(entry, tested, (left, &[]), (right, &[]));
+        build.branch(left, meet, &[one]);
+        build.branch(right, meet, &[other]);
+        let met = build.argument(meet, 0);
+        build.op(meet, STORE, &[x, met], WORD);
+        build.other(meet, &[], &[]);
+        let function = build.done();
+        let found = found(&function);
+        assert_eq!(found.runs, [true, true, false, true]);
+        assert_eq!(found.seen[met.index()], five());
+    }
+
+    #[test]
+    fn both_ways_of_one_branch_into_a_block_hand_it_their_values() {
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[WORD]);
+        let meet = build.block(&[WORD]);
+        let x = build.argument(entry, 0);
+        let flag = build.op(entry, BOOL, &[x], FLAG);
+        let (one, other) = (
+            build.constant(entry, 5, WORD),
+            build.constant(entry, 6, WORD),
+        );
+        build.split(entry, flag, (meet, &[one]), (meet, &[other]));
+        let met = build.argument(meet, 0);
+        build.op(meet, STORE, &[x, met], WORD);
+        build.other(meet, &[], &[]);
+        let function = build.done();
+        assert_eq!(found(&function).seen[met.index()], Seen::Many);
+    }
+
+    #[test]
+    fn what_reads_a_value_nothing_is_known_of_yet_waits_for_it() {
+        // The block that makes the number stands after the one that reads
+        // it, so the sum is asked for before its input was given anything.
+        // Taken for no constant then, it would stay none.
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[WORD]);
+        let (early, reads, makes) = (build.block(&[]), build.block(&[]), build.block(&[]));
+        let x = build.argument(entry, 0);
+        let flag = build.op(entry, BOOL, &[x], FLAG);
+        build.split(entry, flag, (makes, &[]), (early, &[]));
+        build.branch(early, reads, &[]);
+        let made = build.constant(makes, 5, WORD);
+        build.branch(makes, reads, &[]);
+        let sum = build.op(reads, INT_ADD, &[made, made], WORD);
+        build.op(reads, STORE, &[x, sum], WORD);
+        build.other(reads, &[], &[]);
+        let function = build.done();
+        assert_eq!(
+            found(&function).seen[sum.index()],
+            Seen::One(Number::from(10_u32))
+        );
+    }
+
+    #[test]
     fn what_is_worked_out_of_constants_is_a_constant() {
         // The sum is of an argument that is 2 on its one way in, so nothing
         // in its own block says what it comes to.
@@ -565,6 +633,22 @@ mod tests {
         build.other(entry, &[], &[after]);
         build.other(after, &[], &[]);
         assert!(Constants::of(&build.done(), &mut Arithmetic).is_err());
+    }
+
+    #[test]
+    fn an_operation_that_leads_on_from_the_middle_of_a_block_stops_the_asking() {
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[]);
+        let after = build.block(&[]);
+        build.branch(entry, after, &[]);
+        build.other(entry, &[], &[]);
+        build.other(after, &[], &[]);
+        assert_eq!(
+            Constants::of(&build.done(), &mut Arithmetic).err(),
+            Some(Stop::NotRepeated(
+                "an operation that leads on from the middle of a block"
+            ))
+        );
     }
 
     #[test]
