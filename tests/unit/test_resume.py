@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import weakref
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -246,3 +248,96 @@ def test_a_worker_freezes_after_a_function_and_frees_a_failure_first(
         assert held[0]() is None
     finally:
         gc.unfreeze()
+
+
+@contextmanager
+def collections() -> Generator[list[int]]:
+    """Which generation each collection that begins meanwhile is of."""
+    seen: list[int] = []
+
+    def note(phase: str, told: dict[str, int]) -> None:
+        if phase == "start":
+            seen.append(told["generation"])
+
+    gc.callbacks.append(note)
+    try:
+        yield seen
+    finally:
+        gc.callbacks.remove(note)
+
+
+def test_the_collector_is_kept_from_a_function_and_frees_it_at_its_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    usual = gc.get_threshold()
+    # More new objects than bring the collector, and fewer than it is held off for.
+    many = 4 * usual[0]
+    assert 0 < many < pipeline.HELD_OFF
+    with collections() as seen:
+        with pipeline.collected_at_its_end():
+            rings = [Ring() for _ in range(many)]
+            first = weakref.ref(rings[0])
+            del rings
+            assert seen == []
+            assert first() is not None
+        # One collection, of the new objects alone, and it freed what the function made.
+        assert seen == [0]
+    assert first() is None
+    assert gc.get_threshold() == usual
+    # Not held off, the collector does come for as many objects as that.
+    monkeypatch.setattr(pipeline, "HELD_OFF", 0)
+    with collections() as seen, pipeline.collected_at_its_end():
+        rings = [Ring() for _ in range(many)]
+        assert seen and len(rings) == many
+
+
+def test_a_function_the_collector_came_to_is_collected_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    usual = gc.get_threshold()
+    monkeypatch.setattr(pipeline, "HELD_OFF", 2 * usual[0])
+    with collections() as seen:
+        with pipeline.collected_at_its_end():
+            assert gc.get_threshold() == (2 * usual[0], *usual[1:])
+            rings = [Ring() for _ in range(8 * usual[0])]
+            # It came, and from then on it comes as often as it usually does.
+            assert seen
+            assert gc.get_threshold() == usual
+            # Alive when the collector came, so no longer among the new objects.
+            old = weakref.ref(rings[0])
+            del rings
+        assert seen[-1] == 2
+    assert old() is None
+    assert gc.get_threshold() == usual
+
+
+def test_the_collector_is_as_it_was_after_a_function_that_failed() -> None:
+    usual, told = gc.get_threshold(), list(gc.callbacks)
+    with pytest.raises(ValueError, match="made to fail"), pipeline.collected_at_its_end():
+        assert gc.get_threshold() != usual
+        assert gc.callbacks != told
+        raise ValueError("made to fail")
+    assert gc.get_threshold() == usual
+    assert gc.callbacks == told
+
+
+def test_a_collector_that_never_comes_by_itself_is_left_so() -> None:
+    usual = gc.get_threshold()
+    gc.set_threshold(0, *usual[1:])
+    try:
+        with pipeline.collected_at_its_end():
+            assert gc.get_threshold()[0] == 0
+        assert gc.get_threshold()[0] == 0
+    finally:
+        gc.set_threshold(*usual)
+
+
+def test_a_function_decompiled_leaves_the_collector_nothing(tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / "elf-x86_64" / "basic.O0") as analysis:
+        entry = next(f.entry for f in analysis.program.functions() if f.name == "collatz")
+        decompiler = PassPipeline()
+        # Once before, for what is made the first time any function is decompiled.
+        decompiler.compute(analysis, entry)
+        gc.collect()
+        assert "collatz" in decompiler.compute(analysis, entry).text
+        assert gc.collect() == 0

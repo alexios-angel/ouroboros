@@ -24,8 +24,9 @@ import multiprocessing
 import os
 import threading
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,44 @@ DEFAULT_PASSES = (
 PASS_SET_VERSION = 6
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
+# How many new objects a function may make before the collector comes to look at
+# them: more than all but the largest functions make, and few enough that what waits
+# to be freed stays small beside the function itself.
+HELD_OFF = 100_000
+
+
+@contextmanager
+def collected_at_its_end() -> Generator[None]:
+    """Keep the collector away from a function while it is worked on, and free it after.
+
+    A function's operations refer to one another in rings, which only the collector
+    frees. Left alone it comes after every two thousand new objects, finds the function
+    still in use, and counts what it has seen as old: to be freed only by a collection
+    of everything there is. Kept away, it finds the whole function among the new
+    objects once the function is done, and a collection of those alone frees it.
+
+    A function that makes more than `HELD_OFF` objects is not waited for. The collector
+    comes, comes as often as it usually does from then on, so that what such a function
+    throws away does not pile up, and everything is collected at the end.
+    """
+    usual = gc.get_threshold()
+    came = False
+
+    def note(phase: str, _told: dict[str, int]) -> None:
+        nonlocal came
+        if phase == "stop" and not came:
+            came = True
+            gc.set_threshold(*usual)
+
+    # A first number of zero means the collector never comes by itself, and it is left so.
+    gc.set_threshold(max(usual[0], HELD_OFF) if usual[0] else 0, *usual[1:])
+    gc.callbacks.append(note)
+    try:
+        yield
+    finally:
+        gc.callbacks.remove(note)
+        gc.set_threshold(*usual)
+        gc.collect(2 if came else 0)
 
 
 @dataclass(slots=True)
@@ -94,19 +133,21 @@ class PassPipeline:
 
     def compute(self, analysis: Analysis, entry: int) -> Made:
         """Decompile the function at `entry`. Reads the project file and writes nothing."""
+        with collected_at_its_end():
+            # The function is let go of where this returns, before the collection.
+            return self._made(analysis, entry)
+
+    def _made(self, analysis: Analysis, entry: int) -> Made:
         context = FunctionContext(analysis, entry, self.options, self.version)
         module = self.begin(context)
         self.run_passes(module, context)
         text = registry.get("emitters", self.emitter).emit(module, context)
-        made = Made(
+        return Made(
             text,
             context.notes.get("signature"),
             list(context.notes.get("findings", ())),
             list(context.notes.get("accesses", ())),
         )
-        del module, context
-        gc.collect()
-        return made
 
     def begin(self, context: FunctionContext) -> ModuleOp:
         """The function for the passes to work on: lifted, or begun by the first of them.
@@ -230,10 +271,6 @@ class PassPipeline:
                 initializer=_start_worker,
                 initargs=(str(program.path),),
             )
-        # What is alive now stays alive through the run, so it is left out of every
-        # collection: after an analysis that is most of what each would otherwise walk.
-        gc.collect()
-        gc.freeze()
         # Whether a failure was handed out whose function no collection has yet freed.
         unsettled = False
         try:
@@ -292,9 +329,13 @@ class PassPipeline:
                     if unsettled:
                         gc.collect()
                         unsettled = False
-                    # What outlived this function's own collection stays for the run as well
-                    # (tables read once, instructions decoded). Left where it is, every later
-                    # collection would walk it again, and a run would slow down as it went on.
+                    # What is alive now stays for the run: what the run began with, and
+                    # what outlived this function's own collection (tables read once,
+                    # instructions decoded). Left where it is, every collection of
+                    # everything would walk it again, as a large function's is, and a run
+                    # would slow down as it went on. The first of these walks all there
+                    # is, once; no collection of everything is needed before it, since an
+                    # analysis leaves the collector nothing to free.
                     gc.freeze()
         finally:
             gc.unfreeze()
