@@ -1,8 +1,8 @@
 """The compiled lifter against the Python's: every function as decoded, number for number.
 
 `Heritage.begin` has the twin lift a function from the bytes of its blocks and go on
-through the steps that make SSA form. Here the twin is stopped before those steps, and
-must have written what `lift_function` builds and `flat.write` writes of it; at each later
+through every step of the pass. Here the twin is stopped before those steps, and must
+have written what `lift_function` builds and `flat.write` writes of it; at each later
 stop it must give what the compiled steps give for that. It must also ask the program
 what the Python asks, in the Python's order.
 
@@ -47,11 +47,12 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.loaders.common import load_binary
-from ouroboros.passes import flat, heritage
+from ouroboros.passes import flat, heritage, simplify
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.lift import Facts, lift_function
 from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.prototype import Calls
 from ouroboros.sleigh.context import ContextDatabase
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import CBRANCH, CONST_SPACE, COPY, RawPcodeOp, Varnode
@@ -112,9 +113,12 @@ def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -
     module = lift_function(analysis, entry)
     by_python = list(listened)
     written = flat.write(body_of(module), told.spaces).numbers
+    calls = heritage._NumberedCalls(Calls(analysis.program))
     for upto in STOPS:
+        after = twin().heritage(written, told, calls, upto, evaluate)
+        # Stopped before the first step, the function is as it was decoded.
+        assert upto or after == (False, written, None, None)
         listened.clear()
-        after = (False, written) if upto == 0 else twin().heritage(written, told, upto, evaluate)
         # Where the compiled steps leave a function, so does the twin that lifts it.
         expected = None if isinstance(after, str) else after
         assert heritage.lift_by_twin(analysis, entry, upto) == expected, (hex(entry), upto)
@@ -728,6 +732,21 @@ def test_a_function_the_twin_stops_at_is_left_to_the_python(
             with pytest.raises(KeyboardInterrupt):
                 heritage.lift_by_twin(analysis, BASE)
 
+        # The steps after lifting ask where each call goes, and it is the same with
+        # what the program answers then.
+        counts = twin().lift_counts()
+        with monkeypatch.context() as patch:
+            patch.setattr(Calls, "at", failing)
+            assert heritage.lift_by_twin(analysis, BASE) is None
+            # Stopped before the calls are cut down, the twin has nothing to ask.
+            assert heritage.lift_by_twin(analysis, BASE, upto=6) is not None
+            assert printed(analysis, BASE) == "RuntimeError: the program could not say"
+        assert twin().lift_counts() == (counts[0] + 1, counts[1] + 2, counts[2])
+        with monkeypatch.context() as patch:
+            patch.setattr(Calls, "at", interrupted)
+            with pytest.raises(KeyboardInterrupt):
+                heritage.lift_by_twin(analysis, BASE)
+
 
 def test_begin_says_that_it_began_and_apply_goes_on_from_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -751,14 +770,25 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         module = PassPipeline().begin(context)
         # The function is in SSA form: no register is read or written by name.
         assert context.begun and not operations(module, ReadOp)
+        # What the pass notes of a function is noted, and that the function is at rest.
+        rested = frozenset((simplify.GROUP,))
+        noted = dict(context.notes)
+        assert set(noted) == {"signature", "parameters", "frame"}
+        assert context.left_at_rest == rested
+        # The pipeline tells a pass what the one before it left, and takes from it what
+        # it leaves. `apply` has nothing to do but to hand that on.
+        context.found_at_rest, context.left_at_rest = context.left_at_rest, frozenset()
         first.apply(module, context)
         assert not context.begun and not steps
+        assert context.left_at_rest == rested and context.notes == noted
         begun = shape_of(module)
         # A function somebody lifted is put into SSA form by `apply`.
         module = lift_function(analysis, BASE)
         assert operations(module, ReadOp)
+        context = FunctionContext(analysis, BASE)
         first.apply(module, context)
         assert steps == ["compiled"] and shape_of(module) == begun
+        assert context.left_at_rest == rested and context.notes == noted
         # And one the twin leaves is lifted by the front end, for `apply` as before.
         with monkeypatch.context() as patch:
             patch.setattr(heritage, "lift_by_twin", lambda *_: None)

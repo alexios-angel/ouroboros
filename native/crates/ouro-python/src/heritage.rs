@@ -1,17 +1,17 @@
-//! The first half of the decompiler's `heritage`: one run of it on a function
-//! written whole.
+//! The decompiler's `heritage`: one run of it on a function written whole.
 //!
-//! [`heritage`] takes the place of the steps of `ouroboros.passes.ssa` and of
-//! the `simplify` after them, between `ouroboros.passes.flat.write` with the
-//! language's spaces and `flat.build`. What it computes is `ouro_ir`.
+//! [`heritage`] takes the place of the steps of `Heritage.apply` in
+//! `ouroboros.passes.heritage`, between `ouroboros.passes.flat.write` with
+//! the language's spaces and `flat.build`. What it computes is `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ouro_ir::{Conventions, Place, Stop, Upto};
+use ouro_ir::{Conventions, Done, Place, Stop, Upto};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::calls::Callees;
 use crate::host::Asked;
 
 static COUNTS: Counts = Counts::new();
@@ -38,16 +38,13 @@ impl Counts {
     /// What the Python is given for one run of a twin, counted. `run` is
     /// what `catch_unwind` gave: a panic in the twin leaves the function to
     /// the Python like any stop, and `failed` says so in words.
-    pub fn answer(
-        &self,
-        run: std::thread::Result<Result<(bool, Vec<i64>), Stop>>,
-        failed: &str,
-    ) -> Answer {
+    pub fn answer(&self, run: std::thread::Result<Result<Done, Stop>>, failed: &str) -> Answer {
         let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
         match run {
-            Ok(Ok(described)) => {
+            Ok(Ok(done)) => {
                 count(&self.described);
-                Answer::Described(described)
+                let signature = done.signature.map(|found| (found.params, found.returns));
+                Answer::Described((done.rested, done.function, signature, done.frame))
             }
             Ok(Err(stop)) => {
                 count(&self.left);
@@ -68,12 +65,17 @@ impl Counts {
     }
 }
 
+/// A function as the Python is given it: whether it is at rest, the list
+/// `flat.build` takes, and what was found of it on the way, each once its
+/// step ran: how many parameters it reads and whether it hands a value back,
+/// and where each object in its stack frame starts and how many bytes it is.
+type Described = (bool, Vec<i64>, Option<(u32, bool)>, Option<Vec<(i64, i64)>>);
+
 /// What [`heritage`] gives back, and `lift` of this module's neighbour.
 #[derive(IntoPyObject)]
 pub enum Answer {
-    /// Whether `simplify` left the function at rest, and the function as it
-    /// now is: the list `flat.build` takes.
-    Described((bool, Vec<i64>)),
+    /// The function as it now is.
+    Described(Described),
     /// Why the function is left to the Python, in words. Nothing was changed.
     Left(String),
 }
@@ -106,6 +108,10 @@ pub struct Facts {
     unaffected: Vec<Told>,
     pointer: Told,
     extra_pop: i64,
+    integers: Vec<Told>,
+    integer_result: Option<Told>,
+    guards: Vec<u32>,
+    memory_bigendian: bool,
 }
 
 impl From<Facts> for Conventions {
@@ -120,16 +126,20 @@ impl From<Facts> for Conventions {
             unaffected: places(facts.unaffected),
             pointer: place(facts.pointer),
             extra_pop: facts.extra_pop,
+            integers: places(facts.integers),
+            integer_result: facts.integer_result.map(place),
+            guards: facts.guards,
+            memory_bigendian: facts.memory_bigendian,
         }
     }
 }
 
-/// Put a function as decoded into SSA form and simplify it once.
+/// Take a function as decoded through the steps of `Heritage.apply`.
 ///
-/// `written` is the function as `flat.write` wrote it whole, and `upto` the
-/// number of an `ouro_ir::Upto`: 6 is every step, and the numbers below it
-/// stop after one of the steps before. Gives whether the function came to
-/// rest and the list `flat.build` takes or, when the function is left to the
+/// `written` is the function as `flat.write` wrote it whole, `calls` answers
+/// where each call goes, and `upto` is the number of an `ouro_ir::Upto`: 13
+/// is every step, and the numbers below it stop after one of the steps
+/// before. Gives the function as it then is or, when it is left to the
 /// Python, the reason in words.
 #[pyfunction]
 #[expect(
@@ -139,17 +149,19 @@ impl From<Facts> for Conventions {
 pub fn heritage(
     written: Vec<i64>,
     facts: Facts,
+    calls: &Bound<'_, PyAny>,
     upto: u32,
     evaluate: &Bound<'_, PyAny>,
 ) -> PyResult<Answer> {
     let upto = Upto::from_number(upto).ok_or_else(|| PyValueError::new_err("no such step"))?;
     let conventions = Conventions::from(facts);
     let mut asked = Asked::new(evaluate, None);
+    let mut callees = Callees::new(calls);
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {
-        ouro_ir::heritage(&written, &conventions, upto, &mut asked)
+        ouro_ir::heritage(&written, &conventions, upto, &mut asked, &mut callees)
     }));
-    if let Some(interrupt) = asked.interrupt {
+    if let Some(interrupt) = asked.interrupt.or(callees.interrupt) {
         return Err(interrupt);
     }
     Ok(COUNTS.answer(run, "the compiled heritage failed"))

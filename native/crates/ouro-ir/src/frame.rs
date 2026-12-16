@@ -1,0 +1,667 @@
+//! The stack frame: which stack slots are plain variables and which are
+//! objects in memory. `passes/frame.py`.
+//!
+//! Every stack address is the stack pointer on entry plus a constant. A slot
+//! the function only ever loads from and stores to directly becomes a
+//! variable, like a register: its loads and stores become reads and writes of
+//! a place in the stack frame, and [`promote`] makes values of those. A slot
+//! whose address is used any other way stays in memory, and so does
+//! everything from it up to the next such slot, since whoever holds the
+//! address may reach that far. What stays in memory is named by a `high.var`.
+
+use std::collections::BTreeSet;
+
+use rustc_hash::FxHashMap;
+
+use crate::Stop;
+use crate::carried::{Carried, More, Place};
+use crate::dialect::write_of;
+use crate::function::{Function, NewOp, Use, ValueId};
+use crate::kinds::opcode::INT_ADD;
+use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
+use crate::number::{Number, mask};
+use crate::ssa::{Conventions, Variables, cover, promote};
+
+/// Where an object above the return address is taken to end: `FAR`. Such an
+/// object has no known end.
+const FAR: i64 = 1 << 31;
+
+/// The values that are stack addresses, each with how far it is from the
+/// stack pointer on entry, in the order they were found: the dictionary
+/// `stack_addresses` gives.
+struct Addresses {
+    found: Vec<(ValueId, i64)>,
+    /// Where in `found` each value is.
+    at: FxHashMap<ValueId, usize>,
+}
+
+impl Addresses {
+    fn new() -> Self {
+        Self {
+            found: Vec::new(),
+            at: FxHashMap::default(),
+        }
+    }
+
+    /// `found[value] = offset`: a value found again keeps its place.
+    fn set(&mut self, value: ValueId, offset: i64) {
+        if let Some(at) = self.at.get(&value) {
+            self.found[*at].1 = offset;
+        } else {
+            self.at.insert(value, self.found.len());
+            self.found.push((value, offset));
+        }
+    }
+
+    fn holds(&self, value: ValueId) -> bool {
+        self.at.contains_key(&value)
+    }
+}
+
+/// `_signed`: a constant added to the stack pointer, which is `size` bytes
+/// wide, read as a number that may be below zero. One that 64 bits do not
+/// hold is left to the Python, and so is one the pointer's own width does
+/// not hold.
+fn signed(step: Number, size: u32) -> Result<i64, Stop> {
+    let stop = Stop::NotRepeated("a stack offset that 64 bits do not hold");
+    // All ones, as wide as the pointer.
+    let ones = mask(size)
+        .filter(|ones| size > 0 && step <= *ones)
+        .ok_or(stop.clone())?;
+    // The top bit of the pointer's width says the step is below zero.
+    if step > ones >> 1 {
+        // It is then as far below zero as it is from all ones, and one more.
+        let below = i64::try_from(ones - step).map_err(|_| stop)?;
+        Ok(-1 - below)
+    } else {
+        i64::try_from(step).map_err(|_| stop)
+    }
+}
+
+/// `stack_addresses`: every value that is the entry stack pointer plus a
+/// constant, with the constant.
+fn stack_addresses(function: &Function, conventions: &Conventions) -> Result<Addresses, Stop> {
+    let pointer = conventions.pointer;
+    let mut addresses = Addresses::new();
+    for block in function.blocks_in_order() {
+        for op in function.ops_of(block) {
+            if function[op].kind != INPUT || function.carried(op)?.more != More::Place(pointer) {
+                continue;
+            }
+            let entry = function.result(op);
+            addresses.set(entry, 0);
+            for reader in function.readers(entry) {
+                let sum = &function[reader.op];
+                if sum.kind != INT_ADD || sum.operands.first() != Some(&entry) {
+                    continue;
+                }
+                let step = sum
+                    .operands
+                    .get(1)
+                    .and_then(|step| function.constant(*step));
+                if let Some(step) = step {
+                    addresses.set(function.result(reader.op), signed(step, pointer.size)?);
+                }
+            }
+        }
+    }
+    Ok(addresses)
+}
+
+/// `_is_kept`: whether a stored value is a register as the caller left it, or
+/// the stack guard.
+fn is_kept(function: &Function, value: ValueId, conventions: &Conventions) -> Result<bool, Stop> {
+    let Some(maker) = function.maker(value) else {
+        return Ok(false);
+    };
+    Ok(match function[maker].kind {
+        INPUT => match function.carried(maker)?.more {
+            More::Place(place) => {
+                Some(place.space) == conventions.register && place != conventions.pointer
+            }
+            _ => return Err(Stop::Malformed("an input that names no place")),
+        },
+        // The guard is read through the thread pointer, as on x86 Linux: a
+        // load from a register as the caller left it, plus something.
+        LOAD => {
+            let address = function[maker].operands.first();
+            let sum = address
+                .and_then(|address| function.maker(*address))
+                .filter(|sum| function[*sum].kind == INT_ADD);
+            let base = sum
+                .and_then(|sum| function[sum].operands.first())
+                .and_then(|base| function.maker(*base));
+            base.is_some_and(|base| function[base].kind == INPUT)
+        }
+        _ => false,
+    })
+}
+
+/// How many bytes a reader of a stack address loads from it or stores to it.
+/// None for a reader that does neither. The address is the first operand of
+/// both.
+fn direct_access(function: &Function, reader: Use) -> Result<Option<u32>, Stop> {
+    if reader.index != 0 {
+        return Ok(None);
+    }
+    let op = &function[reader.op];
+    match op.kind {
+        LOAD => function.size_of(function.result(reader.op)).map(Some),
+        STORE => function.size_of(op.operands[1]).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// What the function does with its stack slots.
+struct Slots {
+    /// The offsets loaded from or stored to directly, with the widest access
+    /// of each in bytes.
+    direct: FxHashMap<i64, u32>,
+    /// The offsets whose address is used some other way.
+    escaped: BTreeSet<i64>,
+    /// Those, and the offsets where the caller's registers and the stack
+    /// guard are kept, in order. No object of the function's own reaches
+    /// past the next of these: the compiler puts them above the locals.
+    ordered: Vec<i64>,
+}
+
+impl Slots {
+    fn of(
+        function: &Function,
+        addresses: &Addresses,
+        conventions: &Conventions,
+    ) -> Result<Self, Stop> {
+        let mut direct: FxHashMap<i64, u32> = FxHashMap::default();
+        let mut escaped = BTreeSet::new();
+        let mut kept = BTreeSet::new();
+        for (value, offset) in &addresses.found {
+            for reader in function.readers(*value) {
+                let op = &function[reader.op];
+                if let Some(size) = direct_access(function, reader)? {
+                    let widest = direct.entry(*offset).or_insert(0);
+                    *widest = size.max(*widest);
+                    if op.kind == STORE && is_kept(function, op.operands[1], conventions)? {
+                        kept.insert(*offset);
+                    }
+                } else if op.results == 0 || !addresses.holds(op.first_result) {
+                    // Another stack address made from this one is no escape.
+                    escaped.insert(*offset);
+                }
+            }
+        }
+        let ordered = escaped.union(&kept).copied().collect();
+        Ok(Self {
+            direct,
+            escaped,
+            ordered,
+        })
+    }
+
+    /// `reach`: where the object whose address escaped at `offset` may
+    /// extend to.
+    fn reach(&self, offset: i64) -> i64 {
+        let later = self.ordered.iter().find(|other| **other > offset);
+        later.copied().unwrap_or(if offset < 0 { 0 } else { FAR })
+    }
+
+    /// `in_memory`: whether `size` bytes at `offset` lie within an object
+    /// whose address escaped.
+    fn in_memory(&self, offset: i64, size: u32) -> bool {
+        let stop = i128::from(offset) + i128::from(size);
+        self.escaped
+            .iter()
+            .any(|start| i128::from(*start) < stop && offset < self.reach(*start))
+    }
+
+    /// Where each object left in memory starts, in order: the slots whose
+    /// address escaped, and those that lie within such an object.
+    fn objects(&self) -> Vec<i64> {
+        let within = self
+            .direct
+            .iter()
+            .filter(|(offset, size)| self.in_memory(**offset, **size))
+            .map(|(offset, _)| *offset);
+        let starts: BTreeSet<i64> = self.escaped.iter().copied().chain(within).collect();
+        starts.into_iter().collect()
+    }
+}
+
+/// Slots nothing else can reach become variables: a load from one becomes a
+/// read of its place in the frame, and a store to one a write of it.
+fn into_variables(
+    function: &mut Function,
+    addresses: &Addresses,
+    slots: &Slots,
+) -> Result<(), Stop> {
+    for (value, offset) in &addresses.found {
+        let readers: Vec<Use> = function.readers(*value).collect();
+        for reader in readers {
+            let op = reader.op;
+            if !function.is_in_a_block(op) {
+                return Err(Stop::NotRepeated(
+                    "a stack address read by what was taken out",
+                ));
+            }
+            let Some(size) = direct_access(function, reader)? else {
+                continue;
+            };
+            if slots.in_memory(*offset, size) {
+                continue;
+            }
+            let place = Place::stack(*offset, size);
+            if function[op].kind == LOAD {
+                // The read makes a value of the type the load made.
+                let loaded = function.result(op);
+                let carried = function.records.id_of(Carried {
+                    at: None,
+                    more: More::Place(place),
+                });
+                let ty = function[loaded].ty;
+                let read = NewOp::reading(READ, &[]).carrying(carried);
+                let read = function.create(read.making(&[ty]));
+                function.insert_before(read, op)?;
+                function.replace_all_uses_with(loaded, function.result(read));
+            } else {
+                let write = write_of(function, place, function[op].operands[1]);
+                function.insert_before(write, op)?;
+            }
+            function.erase_op(op, true)?;
+        }
+    }
+    Ok(())
+}
+
+/// What is left in memory gets a name: a `high.var` for each object, put
+/// before everything else, in place of every stack address that is where the
+/// object starts. Gives where each object starts and how many bytes it is.
+fn name_objects(
+    function: &mut Function,
+    addresses: &Addresses,
+    slots: &Slots,
+) -> Result<Vec<(i64, i64)>, Stop> {
+    let nothing_first = Stop::NotRepeated("the first block holds nothing");
+    let entry = function
+        .first_block
+        .ok_or(Stop::NotRepeated("a function of no blocks"))?;
+    if function[entry].first_op.is_none() {
+        return Err(nothing_first);
+    }
+    // An object's address is as wide as the stack addresses are.
+    let ty = addresses
+        .found
+        .first()
+        .map(|(value, _)| function[*value].ty);
+    let starts = slots.objects();
+    let mut frame = Vec::with_capacity(starts.len());
+    for (index, start) in starts.iter().copied().enumerate() {
+        // An object ends where the next begins, or as far as it may reach.
+        let next = starts.get(index + 1).copied();
+        let stop = next.unwrap_or_else(|| slots.reach(start));
+        let room = (i128::from(stop) - i128::from(start)).max(1);
+        let size = match slots.direct.get(&start) {
+            // One that is only loaded from and stored to is no wider than
+            // the widest of those.
+            Some(widest) if !slots.escaped.contains(&start) => room.min(i128::from(*widest)),
+            _ => room,
+        };
+        let size = i64::try_from(size)
+            .map_err(|_| Stop::NotRepeated("an object in the frame of too many bytes"))?;
+        frame.push((start, size));
+
+        let ty = ty.ok_or(Stop::Malformed("an object in a frame with no address"))?;
+        let carried = function.records.id_of(Carried {
+            at: None,
+            more: More::Variable {
+                offset: start,
+                size,
+            },
+        });
+        let named = NewOp::reading(HIGH_VAR, &[]).carrying(carried);
+        let named = function.create(named.making(&[ty]));
+        let first = function[entry].first_op.ok_or(nothing_first.clone())?;
+        function.insert_before(named, first)?;
+        for (value, offset) in &addresses.found {
+            if *offset == start {
+                function.replace_all_uses_with(*value, function.result(named));
+            }
+        }
+    }
+    Ok(frame)
+}
+
+/// `recover_frame`: make variables of the stack slots nothing else can
+/// reach, and name what is left in memory. Gives the frame: where each named
+/// object starts, counted from the stack pointer on entry, and how many
+/// bytes it is.
+pub(crate) fn recover_frame(
+    function: &mut Function,
+    conventions: &Conventions,
+) -> Result<Vec<(i64, i64)>, Stop> {
+    let addresses = stack_addresses(function, conventions)?;
+    let slots = Slots::of(function, &addresses, conventions)?;
+    into_variables(function, &addresses, &slots)?;
+    let places = cover(function, Variables::stack(conventions))?;
+    promote(function, conventions, &places)?;
+    name_objects(function, &addresses, &slots)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::function::testing::{Build, text};
+    use crate::function::{BlockId, OpId};
+    use crate::kinds::RETURN;
+    use crate::kinds::opcode::INT_SUB;
+    use crate::number::ONE;
+    use crate::testing::{conventions, register};
+
+    /// The types these functions have, each by its place: 64 bits and 32.
+    const WIDTHS: &[i32] = &[64, 32];
+    const QUAD: usize = 0;
+    const HALF: usize = 1;
+
+    /// What a register held when the function was entered.
+    fn input(build: &mut Build, block: BlockId, place: Place) -> ValueId {
+        let carried = Carried {
+            at: None,
+            more: More::Place(place),
+        };
+        let op = build.carrying(block, INPUT, carried, &[], &[QUAD], &[]);
+        build.result(op)
+    }
+
+    /// A function of one block that starts by reading the stack pointer.
+    fn entered() -> (Build, BlockId, ValueId) {
+        let mut build = Build::new(WIDTHS);
+        let block = build.block(&[]);
+        let pointer = input(&mut build, block, conventions().pointer);
+        (build, block, pointer)
+    }
+
+    /// The stack address `offset` bytes from the pointer: a constant, and
+    /// the sum.
+    fn slot(build: &mut Build, block: BlockId, pointer: ValueId, offset: i64) -> ValueId {
+        let step = build.constant(block, offset as u64, QUAD);
+        build.op(block, INT_ADD, &[pointer, step], QUAD)
+    }
+
+    fn store(build: &mut Build, block: BlockId, address: ValueId, value: ValueId) -> OpId {
+        build.carrying(
+            block,
+            STORE,
+            Carried::default(),
+            &[address, value],
+            &[],
+            &[],
+        )
+    }
+
+    fn ret(build: &mut Build, block: BlockId, values: &[ValueId]) {
+        build.carrying(block, RETURN, Carried::default(), values, &[], &[]);
+    }
+
+    #[test]
+    fn a_step_from_the_stack_pointer_may_be_below_zero() {
+        let stop = Stop::NotRepeated("a stack offset that 64 bits do not hold");
+        let step = |step: u64, size| signed(Number::from(step), size);
+        assert_eq!(step(8, 8), Ok(8));
+        assert_eq!(step(u64::MAX - 7, 8), Ok(-8));
+        assert_eq!(step(1 << 63, 8), Ok(i64::MIN));
+        assert_eq!(step(0xffff_fff8, 4), Ok(-8));
+        assert_eq!(step(0x7fff_ffff, 4), Ok(0x7fff_ffff));
+        assert_eq!(step(0x80, 1), Ok(-128));
+        assert_eq!(step(0x7f, 1), Ok(127));
+        // A step the pointer's own width does not hold.
+        assert_eq!(step(0x1_0000_0000, 4), Err(stop.clone()));
+        assert_eq!(signed(ONE << 64, 8), Err(stop.clone()));
+        // A pointer of no bytes, or of more than a number holds.
+        assert_eq!(step(0, 0), Err(stop.clone()));
+        assert_eq!(step(1, 65), Err(stop.clone()));
+        // A pointer wider than a word: the step is cut to 64 bits only where
+        // it is that near zero.
+        let ones = mask(32).expect("a number holds 32 bytes");
+        assert_eq!(step(1, 9), Ok(1));
+        assert_eq!(signed(ones - Number::from(7), 32), Ok(-8));
+        assert_eq!(signed(ones, 32), Ok(-1));
+        assert_eq!(step(i64::MAX as u64, 32), Ok(i64::MAX));
+        assert_eq!(signed(ONE << 63, 32), Err(stop.clone()));
+        let lowest = ones - Number::from(i64::MAX as u64);
+        assert_eq!(signed(lowest, 32), Ok(i64::MIN));
+        assert_eq!(signed(lowest - ONE, 32), Err(stop));
+    }
+
+    #[test]
+    fn a_stack_address_is_the_pointer_on_entry_plus_a_constant() {
+        let (mut build, block, pointer) = entered();
+        let other = input(&mut build, block, register(16, 8));
+        let down = slot(&mut build, block, pointer, -8);
+        let sixteen = build.constant(block, 16, QUAD);
+        // The pointer must come first, be added to, and by a constant.
+        build.op(block, INT_ADD, &[sixteen, pointer], QUAD);
+        build.op(block, INT_SUB, &[pointer, sixteen], QUAD);
+        build.op(block, INT_ADD, &[pointer, other], QUAD);
+        // Another register plus a constant is no stack address.
+        build.op(block, INT_ADD, &[other, sixteen], QUAD);
+        let up = slot(&mut build, block, pointer, 24);
+        ret(&mut build, block, &[]);
+        let addresses = stack_addresses(&build.done(), &conventions()).unwrap();
+        // The pointer itself, and then its readers from the newest on.
+        assert_eq!(addresses.found, [(pointer, 0), (up, 24), (down, -8)]);
+        assert!(addresses.holds(down) && !addresses.holds(other));
+    }
+
+    #[test]
+    fn a_value_found_again_keeps_its_place() {
+        let mut addresses = Addresses::new();
+        let (first, second) = (ValueId::new(4), ValueId::new(2));
+        addresses.set(first, 0);
+        addresses.set(second, -8);
+        addresses.set(first, 16);
+        assert_eq!(addresses.found, [(first, 16), (second, -8)]);
+    }
+
+    #[test]
+    fn what_is_kept_for_the_caller_is_a_register_as_it_was_or_the_guard() {
+        let (mut build, block, pointer) = entered();
+        let register_kept = input(&mut build, block, register(16, 8));
+        let eight = build.constant(block, 8, QUAD);
+        let through = build.op(block, INT_ADD, &[register_kept, eight], QUAD);
+        let guard = build.op(block, LOAD, &[through], QUAD);
+        let swapped = build.op(block, INT_ADD, &[eight, register_kept], QUAD);
+        let not_through = build.op(block, LOAD, &[swapped], QUAD);
+        let plain = build.op(block, LOAD, &[eight], QUAD);
+        let elsewhere = Place {
+            space: 3,
+            ..register(16, 8)
+        };
+        let in_memory = input(&mut build, block, elsewhere);
+        ret(&mut build, block, &[]);
+        let function = build.done();
+        let conventions = conventions();
+        let kept = |value| is_kept(&function, value, &conventions);
+
+        assert_eq!(kept(register_kept), Ok(true));
+        // The stack pointer is no register kept for the caller, and neither
+        // is what was in memory.
+        assert_eq!(kept(pointer), Ok(false));
+        assert_eq!(kept(in_memory), Ok(false));
+        // The guard is loaded from a register as it was plus something.
+        assert_eq!(kept(guard), Ok(true));
+        assert_eq!(kept(not_through), Ok(false));
+        assert_eq!(kept(plain), Ok(false));
+        assert_eq!(kept(through), Ok(false));
+    }
+
+    #[test]
+    fn an_object_reaches_to_the_next_slot_that_bounds_it_or_to_the_end() {
+        let slots = |escaped: &[i64], ordered: &[i64]| Slots {
+            direct: FxHashMap::default(),
+            escaped: escaped.iter().copied().collect(),
+            ordered: ordered.to_vec(),
+        };
+        let bounded = slots(&[-16, 8], &[-16, -8, 8]);
+        assert_eq!(bounded.reach(-16), -8);
+        assert_eq!(bounded.reach(-8), 8);
+        // Above the return address an object has no known end.
+        assert_eq!(bounded.reach(8), FAR);
+        // Below it, one ends where the return address is.
+        let alone = slots(&[-16], &[-16]);
+        assert_eq!(alone.reach(-16), 0);
+        assert_eq!(alone.reach(-1), 0);
+        assert_eq!(alone.reach(0), FAR);
+
+        // Bytes are in memory when they lie within an object, from where it
+        // starts to where it may reach.
+        assert!(alone.in_memory(-16, 1) && alone.in_memory(-1, 1));
+        assert!(alone.in_memory(-20, 8));
+        assert!(!alone.in_memory(-24, 8) && !alone.in_memory(0, 8));
+        assert!(bounded.in_memory(-12, 4) && !bounded.in_memory(-8, 8));
+    }
+
+    #[test]
+    fn a_slot_only_loaded_from_and_stored_to_becomes_a_variable() {
+        let (mut build, block, pointer) = entered();
+        let buffer = slot(&mut build, block, pointer, -16);
+        let saved = slot(&mut build, block, pointer, -8);
+        let kept = input(&mut build, block, register(16, 8));
+        store(&mut build, block, saved, kept);
+        // The buffer's address is worked with, so the buffer stays in memory.
+        build.op(block, INT_ADD, &[buffer, kept], QUAD);
+        let back = build.op(block, LOAD, &[saved], QUAD);
+        ret(&mut build, block, &[back]);
+        let mut function = build.done();
+
+        let frame = recover_frame(&mut function, &conventions()).unwrap();
+        // The buffer ends where the caller's register is kept.
+        assert_eq!(frame, [(-16, 8)]);
+        let expected = "^0(): v9 = high.var[frame:-16:8](); v0 = input[2:20:8](); \
+                        v1 = const 18446744073709551600; v2 = INT_ADD(v0, v1); \
+                        v3 = const 18446744073709551608; v4 = INT_ADD(v0, v3); \
+                        v5 = input[2:10:8](); v6 = INT_ADD(v9, v5); return(v5)";
+        assert_eq!(text(&function), [expected]);
+    }
+
+    /// A function that stores eight bytes at a slot and loads the four of
+    /// them that are furthest from the stack pointer's end of it.
+    fn loading_half() -> Function {
+        let (mut build, block, pointer) = entered();
+        let whole = slot(&mut build, block, pointer, -8);
+        let upper = slot(&mut build, block, pointer, -4);
+        let seven = build.constant(block, 7, QUAD);
+        store(&mut build, block, whole, seven);
+        let half = build.op(block, LOAD, &[upper], HALF);
+        ret(&mut build, block, &[half]);
+        build.done()
+    }
+
+    #[test]
+    fn part_of_a_slot_is_read_out_of_all_of_it() {
+        let after = |conventions: &Conventions| {
+            let mut function = loading_half();
+            assert_eq!(recover_frame(&mut function, conventions), Ok(Vec::new()));
+            text(&function).remove(0)
+        };
+        let head = "^0(): v0 = input[2:20:8](); v1 = const 18446744073709551608; \
+                    v2 = INT_ADD(v0, v1); v3 = const 18446744073709551612; \
+                    v4 = INT_ADD(v0, v3); v5 = const 7; ";
+        // With the least significant byte first, four bytes lie below the half.
+        let little = conventions();
+        let tail = "v9 = const 4; v10 = SUBPIECE(v5, v9); return(v10)";
+        assert_eq!(after(&little), format!("{head}{tail}"));
+        // How the bytes of a register are ordered says nothing of memory.
+        let registers_big = Conventions {
+            bigendian: true,
+            ..conventions()
+        };
+        assert_eq!(after(&registers_big), format!("{head}{tail}"));
+        let memory_big = Conventions {
+            memory_bigendian: true,
+            ..conventions()
+        };
+        let tail = "v9 = const 0; v10 = SUBPIECE(v5, v9); return(v10)";
+        assert_eq!(after(&memory_big), format!("{head}{tail}"));
+    }
+
+    #[test]
+    fn a_slot_read_before_it_is_written_holds_what_it_held_on_entry() {
+        let (mut build, block, pointer) = entered();
+        let local = slot(&mut build, block, pointer, -8);
+        let back = build.op(block, LOAD, &[local], QUAD);
+        ret(&mut build, block, &[back]);
+        let mut function = build.done();
+        assert_eq!(recover_frame(&mut function, &conventions()), Ok(Vec::new()));
+        let expected = "^0(): v5 = input[stack:-8:8](); v0 = input[2:20:8](); \
+                        v1 = const 18446744073709551608; v2 = INT_ADD(v0, v1); return(v5)";
+        assert_eq!(text(&function), [expected]);
+    }
+
+    #[test]
+    fn what_is_left_in_memory_is_named_from_where_it_starts_to_where_it_ends() {
+        let (mut build, block, pointer) = entered();
+        let low = slot(&mut build, block, pointer, -24);
+        let middle = slot(&mut build, block, pointer, -12);
+        let object = slot(&mut build, block, pointer, -8);
+        let above = slot(&mut build, block, pointer, 8);
+        let seven = build.constant(block, 7, QUAD);
+        store(&mut build, block, low, seven);
+        store(&mut build, block, middle, seven);
+        let first = build.op(block, INT_ADD, &[object, seven], QUAD);
+        let second = build.op(block, INT_ADD, &[above, seven], QUAD);
+        ret(&mut build, block, &[first, second]);
+        let mut function = build.done();
+
+        let frame = recover_frame(&mut function, &conventions()).unwrap();
+        // The slot in the middle lies within reach of the object after it,
+        // and is cut off where that starts. The object goes on to the next
+        // one, and the last has no known end.
+        assert_eq!(frame, [(-12, 4), (-8, 16), (8, FAR - 8)]);
+        // The lowest slot became a variable nothing reads, and is gone. Each
+        // object is named before all that was there, the last one first.
+        let expected = "^0(): v14 = high.var[frame:8:2147483640](); \
+                        v13 = high.var[frame:-8:16](); v12 = high.var[frame:-12:4](); \
+                        v0 = input[2:20:8](); v1 = const 18446744073709551592; \
+                        v2 = INT_ADD(v0, v1); v3 = const 18446744073709551604; \
+                        v4 = INT_ADD(v0, v3); v5 = const 18446744073709551608; \
+                        v6 = INT_ADD(v0, v5); v7 = const 8; v8 = INT_ADD(v0, v7); \
+                        v9 = const 7; store(v12, v9); v10 = INT_ADD(v13, v9); \
+                        v11 = INT_ADD(v14, v9); return(v10, v11)";
+        assert_eq!(text(&function), [expected]);
+    }
+
+    #[test]
+    fn an_object_that_starts_where_none_may_reach_is_one_byte() {
+        let (mut build, block, pointer) = entered();
+        let far = slot(&mut build, block, pointer, FAR);
+        let seven = build.constant(block, 7, QUAD);
+        build.op(block, INT_ADD, &[far, seven], QUAD);
+        ret(&mut build, block, &[]);
+        let mut function = build.done();
+        assert_eq!(
+            recover_frame(&mut function, &conventions()),
+            Ok(vec![(FAR, 1)])
+        );
+    }
+
+    #[test]
+    fn a_stack_address_read_by_what_was_taken_out_is_left_to_the_python() {
+        let (mut build, block, pointer) = entered();
+        let far = slot(&mut build, block, pointer, FAR);
+        // The address is stored at itself, where nothing counts as in memory.
+        let stored = store(&mut build, block, far, far);
+        ret(&mut build, block, &[]);
+        let mut function = build.done();
+        // The store reads the address to store to after the one it stores.
+        function.set_operand(stored, 0, far);
+        let found = recover_frame(&mut function, &conventions());
+        let stop = Stop::NotRepeated("a stack address read by what was taken out");
+        assert_eq!(found, Err(stop));
+    }
+
+    #[test]
+    fn a_function_whose_first_block_holds_nothing_is_left_to_the_python() {
+        let mut build = Build::new(WIDTHS);
+        build.block(&[]);
+        let found = recover_frame(&mut build.done(), &conventions());
+        assert!(matches!(found, Err(Stop::NotRepeated(_))), "{found:?}");
+    }
+}

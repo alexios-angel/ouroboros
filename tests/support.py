@@ -18,6 +18,7 @@ from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
+from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     AT,
     BoolOp,
@@ -33,6 +34,7 @@ from ouroboros.dialects.pcode import (
     StoreOp,
     UndefOp,
     VarnodeAttr,
+    WriteOp,
     compute,
     int_type,
 )
@@ -41,9 +43,12 @@ from ouroboros.passes import flat
 from ouroboros.passes import heritage as heritage_module
 from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.prototype import Calls, integer_registers, own_signature, trim_calls
 from ouroboros.passes.ssa import (
     REGISTER,
+    STACK,
     UNIQUE,
     Key,
     call_effects,
@@ -293,6 +298,39 @@ def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
     ]
 
 
+def heritage_steps(
+    analysis: Analysis, region: Region, calls: Calls | None = None
+) -> list[Callable[[], Any]]:
+    """What `Heritage.apply` does to a lifted function, a step at a time.
+
+    Each is run after the one before it. A `simplify`, by the Python alone, gives whether
+    the function came to rest; `own_signature` gives the signature, and the step that
+    recovers the stack frame gives the frame. `calls` answers where each call goes, in
+    place of the program.
+    """
+    integers, result = integer_registers(analysis.language, analysis.conventions.default)
+    asked = Calls(analysis.program) if calls is None else calls
+    context = FunctionContext(analysis, 0)
+
+    def rounds() -> bool:
+        return simplify_module._rounds(region, (simplify_module.GROUP,))
+
+    def framed() -> list[tuple[int, int]]:
+        recover_frame(region, context)
+        return context.notes["frame"]
+
+    return [
+        *ssa_steps(analysis, region),
+        lambda: trim_calls(region, asked, integers),
+        rounds,
+        lambda: own_signature(region, integers, result),
+        lambda: heritage_module.drop_stack_checks(region),
+        rounds,
+        framed,
+        rounds,
+    ]
+
+
 def through_the_pipeline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, around: Around, whole_corpus: bool = False
 ) -> None:
@@ -313,8 +351,8 @@ def through_the_pipeline(
     for name, held in list(sys.modules.items()):
         if name.startswith("ouroboros.") and getattr(held, "simplify", None) is whole:
             monkeypatch.setattr(held, "simplify", watched)
-    # The compiled first half of `heritage` runs its `simplify` itself, where `around`
-    # would not be asked. Here the Python does that half, so every run is seen.
+    # The compiled `heritage` runs every `simplify` of the pass itself, where `around`
+    # would not be asked. Here the Python does the pass, so every run is seen.
     monkeypatch.setattr(heritage_module, "_by_twin", lambda *_: False)
     # The whole corpus is checked after every pass by the decompile tests.
     pipeline = PassPipeline(debug=not whole_corpus)
@@ -345,7 +383,7 @@ def every_form() -> tuple[ModuleOp, Region]:
     given = entry.args[0]
     a0, f0 = VarnodeAttr.of(REG, 0, 8), VarnodeAttr.of(REG, 64, 16)
     # The last eight bytes there are: an offset is written as a signed word.
-    high = ReadOp.of("ram", (1 << 64) - 8, 8)
+    last = ReadOp.of("ram", (1 << 64) - 8, 8)
     known = CallOp.build(
         operands=[[given]],
         properties={
@@ -356,7 +394,7 @@ def every_form() -> tuple[ModuleOp, Region]:
         result_types=[[int_type(8), int_type(16)]],
     )
     computed = CallIndOp.build(
-        operands=[given, [high.result]],
+        operands=[given, [last.result]],
         properties={"inputs": ArrayAttr([a0]), "outputs": ArrayAttr([])},
         result_types=[[]],
     )
@@ -371,7 +409,7 @@ def every_form() -> tuple[ModuleOp, Region]:
         successors=[[first, second]],
         properties={"targets": ArrayAttr([IntAttr(0x1010), IntAttr(0x1020)])},
     )
-    entry.add_ops(noted(0x1000, high, known))
+    entry.add_ops(noted(0x1000, last, known))
     entry.add_ops([computed, *noted(0x1008, other, ConstOp.of(7, 8), ConstOp.of(9, 8))])
     entry.add_ops([ConstOp.of(7, 8), where, *noted(0x100C, jump)])
 
@@ -380,6 +418,29 @@ def every_form() -> tuple[ModuleOp, Region]:
         [flag, *noted(0x1010, cf.ConditionalBranchOp(flag.result, second, [], second, []))]
     )
     loaded, nothing = LoadOp.of(given, 8), UndefOp.create(result_types=(int_type(8),))
-    second.add_ops([loaded, StoreOp.of(given, loaded.result), nothing, leave(nothing.result)])
+    second.add_ops([loaded, StoreOp.of(given, loaded.result), nothing])
+    # What `heritage` makes of calls and of the stack frame. A call cut down to the
+    # arguments its callee takes no longer says which registers they arrive in.
+    trimmed = CallOp.build(
+        operands=[[given]],
+        properties={"target": IntAttr(0x2000), "outputs": ArrayAttr([a0])},
+        result_types=[[int_type(8)]],
+    )
+    through = CallIndOp.build(
+        operands=[given, []], properties={"outputs": ArrayAttr([])}, result_types=[[]]
+    )
+    named = high.CallOp.build(
+        operands=[[given]],
+        properties={"callee": StringAttr("by_name")},
+        result_types=[[int_type(8)]],
+    )
+    held = high.VarOp.build(
+        properties={"offset": IntAttr(-24), "size": IntAttr(16)}, result_types=[int_type(8)]
+    )
+    # A slot of the stack frame lies below the stack pointer on entry, or above it.
+    below = ReadOp.of(STACK, -8, 8)
+    second.add_ops(noted(0x1020, trimmed, named))
+    second.add_ops([through, held, below, WriteOp.of(STACK, 16, 8, below.result)])
+    second.add_ops([leave(nothing.result)])
     region = Region([entry, first, second])
     return ModuleOp([func.FuncOp("f", ((int_type(8),), ()), region)]), region

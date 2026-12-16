@@ -49,8 +49,15 @@ _DECODER: Final = (
     "sleigh/types.py",
     "sleigh/image.py",
 )
-# The steps that make SSA form end in a run of `simplify`.
-_HERITAGE: Final = ("passes/heritage.py", "passes/ssa.py", *_SIMPLIFY)
+# `heritage` runs `simplify` between its steps, and makes operations of the `high` dialect.
+_HERITAGE: Final = (
+    "passes/heritage.py",
+    "passes/ssa.py",
+    "passes/prototype.py",
+    "passes/frame.py",
+    "dialects/high.py",
+    *_SIMPLIFY,
+)
 TWINS: Final = {
     "decoder": _DECODER,
     "simplify": _SIMPLIFY,

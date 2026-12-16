@@ -27,9 +27,8 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.rules import match
-from ouroboros.passes.ssa import REGISTER, Key, cover, promote, register_key
+from ouroboros.passes.ssa import REGISTER, STACK, Key, cover, promote, register_key
 
-STACK = "stack"
 # An object above the return address has no known end.
 FAR = 1 << 31
 

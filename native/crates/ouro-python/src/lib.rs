@@ -16,6 +16,7 @@
 //! a twin is caught and treated the same way, and is counted, so that a test
 //! can require that there were none.
 
+mod calls;
 mod decoder;
 mod heritage;
 mod host;

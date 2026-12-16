@@ -9,7 +9,7 @@ Both are lists of whole numbers.
 
 What is written:
 
-    3 (the version of this layout)
+    4 (the version of this layout)
     how many types, then for each its width in bits, or -1 when it is no plain integer
     how many other classes, then for each: whether it ends a block, whether it is dead
         once nothing reads it
@@ -44,7 +44,9 @@ share one record:
     what else it carries:
         0  nothing
         1  a place (`varnode`): its space, by its place among the language's spaces,
-           its offset and its size
+           its offset and its size. A slot of the stack frame is in no space of the
+           language: it has -1 for its space, and its offset is counted from the stack
+           pointer on entry and may be below zero
         2  where a call goes (`target`)
         3  a call in SSA form: 1 and where it goes, or 0 and 0; then the registers its
            operands arrive in and those its results come back in (`inputs`, `outputs`),
@@ -52,6 +54,13 @@ share one record:
         4  what a processor does that p-code has no operation for (`userop`): the
            number `text_number` gives its name
         5  where a computed jump leads (`targets`): how many addresses, and each
+        6  the function a call by name goes to (`callee`): the number `text_number`
+           gives its name
+        7  an object in the stack frame (`offset`, `size`): where it starts, counted
+           from the stack pointer on entry, and how many bytes it is
+        8  a call cut down to the arguments its callee takes: 1 and where it goes, or
+           0 and 0; then the registers its results come back in (`outputs`), as how
+           many places and the places
 
 With the records written, the numbers are all of the function, and `build` makes it anew
 from them. A twin that works on a function no Python object was made for answers in this
@@ -101,6 +110,7 @@ from xdsl.dialects.builtin import (
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.ir.core import SSAValues, _Operand, _Successor
 
+from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     AT,
     COMPUTE,
@@ -126,17 +136,25 @@ from ouroboros.dialects.pcode import (
     int_type,
 )
 from ouroboros.passes.simplify_regions import _FACTS, _learn
+from ouroboros.passes.ssa import STACK
 
-VERSION = 3
+VERSION = 4
 CONST, BOOL, LOAD, BRANCH, SPLIT = 200, 201, 202, 203, 204
 READ, WRITE, INPUT, UNDEF, STORE = 205, 206, 207, 208, 209
 CALL, CALLIND, CALLOTHER = 210, 211, 212
 # The branches of a function as decoded, before the `cf` dialect's take their place.
 JUMP, CJUMP, JUMPIND, RETURN = 213, 214, 215, 216
+# What `heritage` makes of a function in SSA form: a call by name, and an object in the
+# stack frame.
+HIGH_CALL, HIGH_VAR = 217, 218
 OTHER = 1000
 # The widest constant the twin holds, in bits.
 WIDEST = 512
 _WORD = (1 << 64) - 1
+# The numbers one signed 64-bit word holds.
+_SIGNED_WORDS = range(-(1 << 63), 1 << 63)
+# What a slot of the stack frame is written with for its space.
+_FRAME = -1
 # Where a branch with two ways says how many values it hands each.
 _SEGMENTS = "operandSegmentSizes"
 
@@ -162,6 +180,8 @@ _NAMED: dict[type, int] = {
     CBranchOp: CJUMP,
     BranchIndOp: JUMPIND,
     ReturnOp: RETURN,
+    high.CallOp: HIGH_CALL,
+    high.VarOp: HIGH_VAR,
 }
 # The class of each kind, for `build`.
 _CLASS_OF: dict[int, Any] = {number: made for made, number in _NAMED.items()}
@@ -169,8 +189,10 @@ _COMPUTES = (0, False, True)
 _ACTS = (0, False, False)
 _ENDS = (0, True, False)
 _GRANTED: dict[type, tuple[int, bool, bool]] = {
-    **dict.fromkeys((ConstOp, BoolOp, InputOp, UndefOp), _COMPUTES),
-    **dict.fromkeys((LoadOp, ReadOp, WriteOp, StoreOp, CallOp, CallIndOp, CallOtherOp), _ACTS),
+    **dict.fromkeys((ConstOp, BoolOp, InputOp, UndefOp, high.VarOp), _COMPUTES),
+    **dict.fromkeys(
+        (LoadOp, ReadOp, WriteOp, StoreOp, CallOp, CallIndOp, CallOtherOp, high.CallOp), _ACTS
+    ),
     **dict.fromkeys((BranchOp, CBranchOp, BranchIndOp, ReturnOp), _ENDS),
     cf.BranchOp: (1, True, False),
     cf.ConditionalBranchOp: (2, True, False),
@@ -185,7 +207,7 @@ _PLAIN = {made: ((held, None),) for made, held in _HELD.items()}
 # The names of the properties an operation of a kind has when it carries nothing more.
 _HELD_NAMES = {_NAMED[made]: (held,) for made, held in _HELD.items()}
 # The kinds whose every operation carries something more.
-_CARRIES = frozenset({READ, WRITE, INPUT, CALL, CALLOTHER, JUMPIND})
+_CARRIES = frozenset({READ, WRITE, INPUT, CALL, CALLOTHER, JUMPIND, HIGH_CALL, HIGH_VAR})
 # The names of what processors do besides p-code, each written as its place here. They
 # are few: what a language declares, and the system calls programs make.
 _TEXTS: list[str] = []
@@ -270,6 +292,10 @@ def _place(held: Any, space_of: Mapping[str, int]) -> tuple[int, int, int]:
     found = space_of.get(space)
     if found is None or not 0 <= size < 1 << 31:
         raise NotWritten(f"a place of {size} bytes in {space} has no number")
+    if found == _FRAME:
+        if offset not in _SIGNED_WORDS:
+            raise NotWritten("a slot of the stack frame that 64 bits do not count to")
+        return found, offset, size
     return found, _address(offset), size
 
 
@@ -281,6 +307,11 @@ def _places(held: Any, space_of: Mapping[str, int]) -> list[int]:
     for place in held.data:
         out += _place(place, space_of)
     return out
+
+
+# The names of what a call of a known address carries: as decoded, in SSA form, and
+# once it is cut down to the arguments its callee takes.
+_CALL_NAMES = (("target",), ("target", "outputs"), ("target", "inputs", "outputs"))
 
 
 def _record(op: Operation, kind: int, space_of: Mapping[str, int]) -> tuple[int, ...]:
@@ -302,10 +333,13 @@ def _record(op: Operation, kind: int, space_of: Mapping[str, int]) -> tuple[int,
     held: Any
     if kind in (READ, WRITE, INPUT) and names == ("varnode",):
         return (*noted, 1, *_place(properties["varnode"], space_of))
-    if kind == CALL and names in (("target",), ("target", "inputs", "outputs")):
+    if kind == CALL and names in _CALL_NAMES:
         held = properties["target"]
         if type(held) is IntAttr and len(names) == 1:
             return (*noted, 2, _address(held.data))
+        if type(held) is IntAttr and len(names) == 2:
+            outputs = _places(properties["outputs"], space_of)
+            return (*noted, 8, 1, _address(held.data), *outputs)
         if type(held) is IntAttr:
             inputs = _places(properties["inputs"], space_of)
             outputs = _places(properties["outputs"], space_of)
@@ -313,6 +347,16 @@ def _record(op: Operation, kind: int, space_of: Mapping[str, int]) -> tuple[int,
     elif kind == CALLIND and names == ("inputs", "outputs"):
         inputs = _places(properties["inputs"], space_of)
         return (*noted, 3, 0, 0, *inputs, *_places(properties["outputs"], space_of))
+    elif kind == CALLIND and names == ("outputs",):
+        return (*noted, 8, 0, 0, *_places(properties["outputs"], space_of))
+    elif kind == HIGH_CALL and names == ("callee",):
+        held = properties["callee"]
+        if type(held) is StringAttr:
+            return (*noted, 6, text_number(held.data))
+    elif kind == HIGH_VAR and names == ("offset", "size"):
+        held = [part.data for part in properties.values() if type(part) is IntAttr]
+        if len(held) == 2 and all(part in _SIGNED_WORDS for part in held):
+            return (*noted, 7, *held)
     elif kind == CALLOTHER and names == ("userop",):
         held = properties["userop"]
         if type(held) is StringAttr:
@@ -356,7 +400,8 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
     space_of: dict[str, int] = {}
     if spaces is not None:
         records = {}
-        space_of = {name: index for index, name in enumerate(spaces)}
+        # A language's own space of that name comes before the stack frame's.
+        space_of = {STACK: _FRAME, **{name: index for index, name in enumerate(spaces)}}
     blocks = list(region.blocks)
     block_id = {block: index for index, block in enumerate(blocks)}
     ops: list[Operation] = []
@@ -757,15 +802,21 @@ def _carried(
     def address() -> int:
         return take() & _WORD
 
+    def place() -> VarnodeAttr:
+        space, offset, size = take(), take(), take()
+        if space == _FRAME:
+            return VarnodeAttr.of(STACK, offset, size)
+        return VarnodeAttr.of(spaces[space], offset & _WORD, size)
+
     def places() -> ArrayAttr[VarnodeAttr]:
-        return ArrayAttr([VarnodeAttr.of(spaces[take()], address(), take()) for _ in range(take())])
+        return ArrayAttr([place() for _ in range(take())])
 
     noted, at = take(), address()
     attributes: dict[str, Attribute] = {AT: _noted(at)} if noted else {}
     properties: dict[str, Attribute] = {}
     form = take()
     if form == 1:
-        properties["varnode"] = VarnodeAttr.of(spaces[take()], address(), take())
+        properties["varnode"] = place()
     elif form == 2:
         properties["target"] = _noted(address())
     elif form == 3:
@@ -778,6 +829,16 @@ def _carried(
         properties["userop"] = StringAttr(_TEXTS[take()])
     elif form == 5:
         properties["targets"] = ArrayAttr([_noted(address()) for _ in range(take())])
+    elif form == 6:
+        properties["callee"] = StringAttr(_TEXTS[take()])
+    elif form == 7:
+        properties["offset"] = IntAttr(take())
+        properties["size"] = IntAttr(take())
+    elif form == 8:
+        known, target = take(), address()
+        if known:
+            properties["target"] = _noted(target)
+        properties["outputs"] = places()
     else:
         assert form == 0, form
     assert next(read, None) is None, record

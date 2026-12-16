@@ -4,19 +4,23 @@ SSA construction hands every call all the argument registers of the calling
 convention. Here each call is cut down to the arguments the callee takes:
 from the callee's own recovered signature, from the table of library
 functions, or, when neither knows it, from which registers the caller set.
+
+What the program knows of a callee is asked through `Calls`. The compiled twin
+of `heritage` asks the same questions in the same order, so both are told the
+same.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, NamedTuple
 
 from xdsl.dialects.builtin import StringAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue
 
-from ouroboros.abi import mangled
+from ouroboros.abi import mangled, prototypes
 from ouroboros.abi.libraries import interfaces
-from ouroboros.abi.prototypes import LIBRARY, conversions
+from ouroboros.abi.profiles import Prototype
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -32,8 +36,20 @@ from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.ssa import Key, register_key
+from ouroboros.sleigh.language import Language
 
 LONGEST_FORMAT = 512
+# The ways the number of arguments a call passes is found. The compiled twin knows them
+# by these numbers.
+#
+#   EXACTLY    the callee's own signature, or what is known of a library function, says
+#              how many
+#   FORMATTED  a library function that takes a format: so many always, and one more for
+#              each conversion in the format's text
+#   AT_LEAST   a library's header says how many, and that more may follow
+#   MANGLED    a C++ name states its parameters, but not whether an object comes first
+#   AS_SET     nothing is known: as many as the caller set
+EXACTLY, FORMATTED, AT_LEAST, MANGLED, AS_SET = range(5)
 
 
 def c_string(program: ProgramDB, address: int) -> str | None:
@@ -48,18 +64,88 @@ def c_string(program: ProgramDB, address: int) -> str | None:
         return None
 
 
-def callee_of(program: ProgramDB, op: Operation) -> tuple[str | None, dict[str, Any] | None]:
-    """The name of the function a call goes to and its stored signature, where known."""
-    if isinstance(op, CallOp):
-        function = program.function_at(op.target.data)
+class Called(NamedTuple):
+    """What the program knows of where a call goes."""
+
+    # The name the callee is written under. A call of one that has no name stays a call
+    # of an address or of a value.
+    name: str | None
+    # How the number of its arguments is found: one of the ways above, the count that
+    # way goes by and, for a function that takes a format, which argument the format is.
+    way: int
+    count: int
+    format: int
+
+
+def counted_by(
+    program: ProgramDB, name: str | None, signature: dict[str, Any] | None
+) -> tuple[int, int, int]:
+    """How the arguments of a call of `name` are counted: the way, its count, its format."""
+    if signature is not None:
+        return EXACTLY, int(signature["params"]), 0
+    known = prototypes.LIBRARY.get(name or "")
+    if known is not None:
+        if known.format is None:
+            return EXACTLY, known.arguments, 0
+        return FORMATTED, known.arguments, known.format
+    described = interfaces().functions.get(name or "")
+    if described is not None:
+        # A library's header says how many arguments there are; more may
+        # follow the fixed ones of a variadic function.
+        return (AT_LEAST if described.variadic else EXACTLY), len(described.parameters), 0
+    written = mangled.read(program.meta(f"mangled.{name}") or name or "")
+    if written is not None and written.parameters is not None:
+        # A C++ name states its parameters. It does not say whether an object
+        # comes first, so one more is kept when the caller set one more.
+        return MANGLED, len(written.parameters), 0
+    return AS_SET, 0, 0
+
+
+class Calls:
+    """What `trim_calls` asks of the program: where each call goes, and a format's text."""
+
+    __slots__ = ("program",)
+
+    def __init__(self, program: ProgramDB) -> None:
+        self.program = program
+
+    def at(self, target: int) -> Called:
+        """The function at `target`, for a call of a known address."""
+        function = self.program.function_at(target)
         if function is None:
-            return None, None
-        return function.name, json.loads(function.signature) if function.signature else None
+            return self._called(None, None)
+        signature = json.loads(function.signature) if function.signature else None
+        return self._called(function.name, signature)
+
+    def through(self, slot: int) -> Called:
+        """What is imported at `slot`, for a call through a pointer loaded from there."""
+        return self._called(self.program.import_at(slot), None)
+
+    def nobody(self) -> Called:
+        """A callee nothing is known of, for any other computed call."""
+        return self._called(None, None)
+
+    def conversions(self, address: int) -> int | None:
+        """How many values the format text at `address` asks for. None when no text is there."""
+        text = c_string(self.program, address)
+        return None if text is None else prototypes.conversions(text)
+
+    def _called(self, name: str | None, signature: dict[str, Any] | None) -> Called:
+        program = self.program
+        # A mangled import is written under the identifier chosen for it.
+        written = None if name is None else program.meta(f"cname.{name}", name)
+        return Called(written, *counted_by(program, name, signature))
+
+
+def callee_of(calls: Calls, op: Operation) -> Called:
+    """What the program knows of the function a call goes to."""
+    if isinstance(op, CallOp):
+        return calls.at(op.target.data)
     if isinstance(op, CallIndOp) and isinstance(load := op.callee.owner, LoadOp):
         slot = constant(load.address)
         if slot is not None:
-            return program.import_at(slot), None
-    return None, None
+            return calls.through(slot)
+    return calls.nobody()
 
 
 def _is_set(value: SSAValue, seen: set[SSAValue] | None = None) -> bool:
@@ -77,59 +163,42 @@ def _is_set(value: SSAValue, seen: set[SSAValue] | None = None) -> bool:
     return not isinstance(value.owner, UndefOp | InputOp)
 
 
-def argument_count(
-    program: ProgramDB, name: str | None, signature: dict[str, Any] | None, values: list[SSAValue]
-) -> int:
-    if signature is not None:
-        return min(int(signature["params"]), len(values))
-    known = LIBRARY.get(name or "")
-    if known is not None:
-        count = known.arguments
-        if known.format is not None and known.format < len(values):
-            where = constant(values[known.format])
-            text = None if where is None else c_string(program, where)
+def argument_count(calls: Calls, called: Called, values: list[SSAValue]) -> int:
+    """How many of `values`, the argument registers in their order, a call passes."""
+    way, count = called.way, called.count
+    if way == FORMATTED:
+        if called.format < len(values):
+            where = constant(values[called.format])
+            asked = None if where is None else calls.conversions(where)
             # Without the format text, fall back on what was set.
-            count += conversions(text) if text is not None else max(
-                0, _set_count(values) - count
-            )  # fmt: skip
-        return min(count, len(values))
-    described = interfaces().functions.get(name or "")
-    if described is not None:
-        # A library's header says how many arguments there are; more may
-        # follow the fixed ones of a variadic function.
-        count = len(described.parameters)
-        if described.variadic:
-            count = max(count, _set_count(values))
-        return min(count, len(values))
-    written = mangled.read(program.meta(f"mangled.{name}") or name or "")
-    if written is not None and written.parameters is not None:
-        # A C++ name states its parameters. It does not say whether an object
-        # comes first, so one more is kept when the caller set one more.
-        count = len(written.parameters)
-        return min(count + (_set_count(values) > count), len(values))
-    return _set_count(values)
+            count = count + asked if asked is not None else max(count, _set_count(values))
+    elif way == AT_LEAST:
+        count = max(count, _set_count(values))
+    elif way == MANGLED:
+        count += _set_count(values) > count
+    elif way == AS_SET:
+        count = _set_count(values)
+    return min(count, len(values))
 
 
 def _set_count(values: list[SSAValue]) -> int:
     return max((index + 1 for index, value in enumerate(values) if _is_set(value)), default=0)
 
 
-def trim_calls(region: Region, context: FunctionContext, integers: list[Key]) -> None:
-    program = context.analysis.program
+def trim_calls(region: Region, calls: Calls, integers: list[Key]) -> None:
     for op in tuple(region.walk()):
         if not isinstance(op, CallOp | CallIndOp) or op.inputs is None:
             continue
         keys = [attr.key for attr in op.inputs.data]
         values = [value for key, value in zip(keys, op.arguments, strict=True) if key in integers]
-        name, signature = callee_of(program, op)
-        kept = values[: argument_count(program, name, signature, values)]
+        called = callee_of(calls, op)
+        kept = values[: argument_count(calls, called, values)]
         results = [result.type for result in op.results]
         made: Operation
-        if name is not None:
+        if called.name is not None:
             made = high.CallOp.build(
                 operands=[kept],
-                # A mangled import is written under the identifier chosen for it.
-                properties={"callee": StringAttr(program.meta(f"cname.{name}", name))},
+                properties={"callee": StringAttr(called.name)},
                 attributes=dict(op.attributes),
                 result_types=[results],
             )
@@ -177,20 +246,22 @@ def own_signature(region: Region, integers: list[Key], result: Key | None) -> di
     return {"params": params, "returns": returns}
 
 
-def recover_prototypes(region: Region, context: FunctionContext) -> None:
-    analysis = context.analysis
-    prototype = analysis.conventions.default
+def integer_registers(language: Language, prototype: Prototype) -> tuple[list[Key], Key | None]:
+    """The registers whole numbers and addresses are passed in, in their order, and the
+    one such a result comes back in."""
     integers = [
         key
         for name in prototype.integer_arguments
-        if (key := register_key(analysis.language, name)) is not None
+        if (key := register_key(language, name)) is not None
     ]
-    result = (
-        register_key(analysis.language, prototype.integer_result)
-        if prototype.integer_result
-        else None
-    )
-    trim_calls(region, context, integers)
+    result = register_key(language, prototype.integer_result) if prototype.integer_result else None
+    return integers, result
+
+
+def recover_prototypes(region: Region, context: FunctionContext) -> None:
+    analysis = context.analysis
+    integers, result = integer_registers(analysis.language, analysis.conventions.default)
+    trim_calls(region, Calls(analysis.program), integers)
     # Registers only the untrimmed calls read are not parameters.
     simplify(region)
     context.notes["signature"] = own_signature(region, integers, result)

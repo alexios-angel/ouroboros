@@ -13,13 +13,13 @@ use crate::Stop;
 use crate::carried::{Carried, CarriedId, More, Place, Registers};
 use crate::function::{BlockId, Def, Function, OpId, TypeId, UseId, ValueId, Written, WrittenOp};
 use crate::kinds::{
-    BOOL, BRANCH, CALLIND, CJUMP, CONST, Facts, INPUT, JUMP, Kind, LOAD, OTHER, READ, RETURN,
-    SPLIT, STORE, UNDEF, WRITE, is_computation,
+    BOOL, BRANCH, CALLIND, CJUMP, CONST, Facts, HIGH_CALL, HIGH_VAR, INPUT, JUMP, Kind, LOAD,
+    OTHER, READ, RETURN, SPLIT, STORE, UNDEF, WRITE, is_computation,
 };
 use crate::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
-pub const VERSION: i64 = 3;
+pub const VERSION: i64 = 4;
 
 /// How many 64-bit words a constant `width` bits wide is written in:
 /// `words_of` of `flat.py`. Two at the least, as every constant was written
@@ -168,23 +168,28 @@ fn read_record(numbers: &mut Numbers<'_>) -> Result<Carried, Stop> {
         0 => More::Nothing,
         1 => More::Place(read_place(numbers)?),
         2 => More::Target(numbers.next()? as u64),
-        3 => {
-            let known = numbers.below(1)? == 1;
-            let target = numbers.next()? as u64;
-            More::Registers {
-                target: known.then_some(target),
-                registers: Registers {
-                    inputs: read_places(numbers)?,
-                    outputs: read_places(numbers)?,
-                },
-            }
-        }
+        3 => More::Registers {
+            target: read_target(numbers)?,
+            registers: Registers {
+                inputs: read_places(numbers)?,
+                outputs: read_places(numbers)?,
+            },
+        },
         4 => More::Userop(numbers.below(u32::MAX as usize)? as u32),
         5 => More::Targets(
             (0..numbers.count()?)
                 .map(|_| numbers.next().map(|target| target as u64))
                 .collect::<Result<_, _>>()?,
         ),
+        6 => More::Named(numbers.below(u32::MAX as usize)? as u32),
+        7 => More::Variable {
+            offset: numbers.next()?,
+            size: numbers.next()?,
+        },
+        8 => More::Outputs {
+            target: read_target(numbers)?,
+            outputs: read_places(numbers)?,
+        },
         _ => return Err(Stop::Malformed("a record of no form there is")),
     };
     if !numbers.left.is_empty() {
@@ -196,12 +201,35 @@ fn read_record(numbers: &mut Numbers<'_>) -> Result<Carried, Stop> {
     })
 }
 
+/// Where a call goes, written as 1 and the address, or as 0 and 0 for a
+/// call that does not say.
+fn read_target(numbers: &mut Numbers<'_>) -> Result<Option<u64>, Stop> {
+    let known = numbers.below(1)? == 1;
+    let target = numbers.next()? as u64;
+    Ok(known.then_some(target))
+}
+
+/// The number a slot of the stack frame is written with for its space.
+const STACK_SPACE: i64 = -1;
+
+/// A place: its space, its offset and its size. The offset of a slot of the
+/// stack frame is written as it is counted, below zero or not.
 fn read_place(numbers: &mut Numbers<'_>) -> Result<Place, Stop> {
-    Ok(Place {
-        space: numbers.below(u32::MAX as usize)? as u32,
-        offset: numbers.next()? as u64,
-        size: numbers.below(i32::MAX as usize)? as u32,
-    })
+    let space = numbers.next()?;
+    let offset = numbers.next()?;
+    let size = numbers.below(i32::MAX as usize)? as u32;
+    if space == STACK_SPACE {
+        return Ok(Place::stack(offset, size));
+    }
+    match u32::try_from(space) {
+        // The last number a space could have stands for the stack frame here.
+        Ok(space) if space != Place::STACK => Ok(Place {
+            space,
+            offset: offset as u64,
+            size,
+        }),
+        _ => Err(Stop::Malformed("a number out of its range")),
+    }
 }
 
 fn read_places(numbers: &mut Numbers<'_>) -> Result<Vec<Place>, Stop> {
@@ -281,8 +309,11 @@ fn kind(number: i64, others: usize) -> Result<Kind, Stop> {
 /// leans on when it reads one: `op.result`, `op.input`, a constant's number,
 /// `op.value` of a write, `op.callee` of a computed call.
 fn check_shape(function: &Function, op: &WrittenOp<'_>) -> Result<(), Stop> {
-    let makes_one_value =
-        is_computation(op.kind) || matches!(op.kind, CONST | BOOL | LOAD | READ | INPUT | UNDEF);
+    let makes_one_value = is_computation(op.kind)
+        || matches!(
+            op.kind,
+            CONST | BOOL | LOAD | READ | INPUT | UNDEF | HIGH_VAR
+        );
     if makes_one_value && (op.result_types.len() != 1 || !op.successors.is_empty()) {
         return Err(Stop::NotRepeated(
             "a computation that does not make just one value",
@@ -301,10 +332,11 @@ fn check_shape(function: &Function, op: &WrittenOp<'_>) -> Result<(), Stop> {
         BOOL => reads == 1,
         BRANCH => leads == 1,
         SPLIT => leads == 2 && reads != 0,
-        READ | INPUT | UNDEF => reads == 0,
+        READ | INPUT | UNDEF | HIGH_VAR => reads == 0,
         WRITE => (reads, makes, leads) == (1, 0, 0),
         STORE => (reads, makes, leads) == (2, 0, 0),
         CALLIND => reads != 0 && leads == 0,
+        HIGH_CALL => leads == 0,
         JUMP => (reads, makes, leads) == (0, 0, 1),
         CJUMP => (reads, makes, leads) == (1, 0, 2),
         RETURN => (makes, leads) == (0, 0),
@@ -792,7 +824,8 @@ fn record_numbers(carried: &Carried) -> Vec<i64> {
         }
         More::Target(target) => out.extend([2, *target as i64]),
         More::Registers { target, registers } => {
-            out.extend([3, i64::from(target.is_some()), target.unwrap_or(0) as i64]);
+            out.push(3);
+            out.extend(target_numbers(*target));
             places(&registers.inputs, &mut out);
             places(&registers.outputs, &mut out);
         }
@@ -801,16 +834,29 @@ fn record_numbers(carried: &Carried) -> Vec<i64> {
             out.extend([5, targets.len() as i64]);
             out.extend(targets.iter().map(|target| *target as i64));
         }
+        More::Named(name) => out.extend([6, i64::from(*name)]),
+        More::Variable { offset, size } => out.extend([7, *offset, *size]),
+        More::Outputs { target, outputs } => {
+            out.push(8);
+            out.extend(target_numbers(*target));
+            places(outputs, &mut out);
+        }
     }
     out
 }
 
+/// Where a call goes, as [`read_target`] reads it.
+fn target_numbers(target: Option<u64>) -> [i64; 2] {
+    [i64::from(target.is_some()), target.unwrap_or(0) as i64]
+}
+
+/// A place, as [`read_place`] reads it.
 fn place_numbers(place: Place) -> [i64; 3] {
-    [
-        i64::from(place.space),
-        place.offset as i64,
-        i64::from(place.size),
-    ]
+    let size = i64::from(place.size);
+    match place.stack_offset() {
+        Some(offset) => [STACK_SPACE, offset, size],
+        None => [i64::from(place.space), place.offset as i64, size],
+    }
 }
 
 #[cfg(test)]
@@ -828,7 +874,7 @@ mod tests {
     /// middle one, which ends the function.
     #[rustfmt::skip]
     const SMALL: &[i64] = &[
-        3,
+        VERSION,
         // One type, 32 bits wide, and one other class, which ends a block.
         1, 32,
         1, 1, 0,
@@ -984,7 +1030,7 @@ mod tests {
     /// register at 8, writes it back, calls 0x2000 and returns.
     #[rustfmt::skip]
     const WHOLE: &[i64] = &[
-        3,
+        VERSION,
         1, 64,
         0,
         // Three records of what the operations carry: a place and the
@@ -1035,7 +1081,7 @@ mod tests {
     /// the call goes and what it passes, and returns what comes back.
     #[rustfmt::skip]
     const COMPUTED: &[i64] = &[
-        3,
+        VERSION,
         1, 64,
         0,
         // One record: an address, no target, the register one operand
@@ -1077,6 +1123,107 @@ mod tests {
         assert_eq!(write_whole(&function).unwrap(), COMPUTED);
     }
 
+    /// A function as the steps after SSA form leave one, written whole:
+    /// what a slot of the stack frame held on entry, an object in the frame,
+    /// a call by name, and a call of each kind cut down to its arguments.
+    #[rustfmt::skip]
+    const RAISED: &[i64] = &[
+        VERSION,
+        1, 64,
+        0,
+        5,
+        // The slot sixteen bytes below the stack pointer on entry.
+        6, 0, 0, 1, -1, -16, 8,
+        // An object of 24 bytes that starts 32 below it.
+        5, 0, 0, 7, -32, 24,
+        // A call of the function whose name is numbered 3.
+        4, 1, 0x1000, 6, 3,
+        // A call of 0x2000 whose result comes back in a register, and a
+        // computed call with none.
+        9, 1, 0x1004, 8, 1, 0x2000, 1, 2, 0, 8,
+        6, 1, 0x1008, 8, 0, 0, 0,
+        1,
+        0,
+        6,
+        INPUT as i64, 1, 0, 1, 0, 0,
+        HIGH_VAR as i64, 2, 0, 1, 0, 0,
+        HIGH_CALL as i64, 3, 2, 0, 1, 0, 0,
+        CALLS, 4, 1, 0, 1, 0, 0,
+        CALLIND as i64, 5, 2, 1, 2, 0, 0,
+        LEAVES, 0, 0, 0, 0,
+        // Who reads each of the three values.
+        2, 3, 0, 2, 0,
+        2, 4, 0, 2, 1,
+        1, 4, 1,
+        0,
+    ];
+
+    #[test]
+    fn what_the_steps_after_ssa_form_make_is_read_and_written() {
+        let function = read(RAISED).unwrap();
+        let carried = |op: usize| function.carried(OpId::new(op)).unwrap().more.clone();
+        assert_eq!(carried(0), More::Place(Place::stack(-16, 8)));
+        let variable = More::Variable {
+            offset: -32,
+            size: 24,
+        };
+        assert_eq!(carried(1), variable);
+        assert_eq!(carried(2), More::Named(3));
+        let register = Place {
+            space: 2,
+            offset: 0,
+            size: 8,
+        };
+        let known = More::Outputs {
+            target: Some(0x2000),
+            outputs: vec![register],
+        };
+        assert_eq!(carried(3), known);
+        let computed = More::Outputs {
+            target: None,
+            outputs: Vec::new(),
+        };
+        assert_eq!(carried(4), computed);
+        assert_eq!(write_whole(&function).unwrap(), RAISED);
+    }
+
+    #[test]
+    fn what_a_class_of_the_high_dialect_cannot_be_is_refused() {
+        let refused = |at: usize, number: i64, why: Stop| {
+            let mut numbers = RAISED.to_vec();
+            numbers[at] = number;
+            assert_eq!(read(&numbers).err(), Some(why), "{at}");
+        };
+        let carries = Stop::Malformed("an operation carries what its class has not");
+        let shape = Stop::NotRepeated("an operation of another shape than its class has");
+        let one_value = Stop::NotRepeated("a computation that does not make just one value");
+        // The head is five numbers and the five records take 35, so the
+        // block starts at 40 and its operations at 43. Each names its record
+        // right after its kind.
+        assert_eq!(RAISED[43..45], [i64::from(INPUT), 1]);
+        assert_eq!(RAISED[49..51], [i64::from(HIGH_VAR), 2]);
+        assert_eq!(RAISED[55..57], [i64::from(HIGH_CALL), 3]);
+        assert_eq!(RAISED[62..64], [CALLS, 4]);
+        // An object in the frame is no call, and a call by name no object.
+        refused(50, 3, carries.clone());
+        refused(56, 2, carries.clone());
+        // Neither goes without what it carries.
+        refused(50, 0, carries.clone());
+        refused(56, 0, carries);
+        // An object in the frame makes one value: here it is told to make none.
+        assert_eq!(RAISED[51..53], [0, 1]);
+        refused(52, 0, one_value);
+        // And it reads nothing: here it is told to read the input.
+        let mut reads = RAISED.to_vec();
+        reads.splice(51..52, [1, 0]);
+        assert_eq!(read(&reads).err(), Some(shape.clone()));
+        // A call by name leads nowhere: here it is told to lead to the block.
+        let mut leads = RAISED.to_vec();
+        assert_eq!(leads[60..62], [0, 0]);
+        leads.splice(61..62, [1, 0]);
+        assert_eq!(read(&leads).err(), Some(shape));
+    }
+
     #[test]
     fn types_and_records_are_numbered_as_a_walk_of_the_function_meets_them() {
         let mut function = read(WHOLE).unwrap();
@@ -1098,7 +1245,7 @@ mod tests {
         function.insert_before(input, first).unwrap();
 
         let whole = write_whole(&function).unwrap();
-        assert_eq!(whole[..6], [3, 2, 8, 64, 0, 4]);
+        assert_eq!(whole[..6], [VERSION, 2, 8, 64, 0, 4]);
         assert_eq!(whole[6..13], [6, 0, 0, 1, 2, 0, 1]);
         assert_eq!(whole[13..20], WHOLE[5..12]);
         // The block now has five operations. The input makes value 0, of
@@ -1135,9 +1282,20 @@ mod tests {
         refused(25, 4, "a number out of its range");
         // The first record says its form at 8.
         assert_eq!(WHOLE[5..9], [6, 1, 0x1000, 1]);
-        refused(8, 6, "a record of no form there is");
+        refused(8, 9, "a record of no form there is");
         refused(8, 0, "a record is longer than what it holds");
         refused(8, 4, "a record is longer than what it holds");
+        // A name, and where an object in the frame is, take fewer numbers
+        // than a place; and a call says whether it goes somewhere known
+        // with 0 or 1.
+        refused(8, 6, "a record is longer than what it holds");
+        refused(8, 7, "a record is longer than what it holds");
+        refused(8, 8, "a number out of its range");
+        // The place is in space 2. A space below the stack frame's own, or
+        // the last number a space could have, is none.
+        assert_eq!(WHOLE[9], 2);
+        refused(9, -2, "a number out of its range");
+        refused(9, i64::from(u32::MAX), "a number out of its range");
         refused(5, 2, "the numbers end early");
         refused(6, 2, "a number out of its range");
         // More records than there are numbers left.

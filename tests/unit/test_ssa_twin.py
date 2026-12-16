@@ -1,9 +1,10 @@
-"""The compiled steps that make SSA form against the Python's: one function after every step.
+"""The compiled `heritage` against the Python's: one function after every step.
 
-`heritage` has the twin take a function as decoded to the end of its first `simplify`.
-Here the twin is stopped after each step, and must have written the function the Python
-then has, number for number: every operation, what it carries, and every value's readers
-in their order.
+`heritage` has the twin take a function as decoded through every step of the pass. Here
+the twin is stopped after each step, and must have written the function the Python then
+has, number for number: every operation, what it carries, and every value's readers in
+their order. It must have asked of the program what the Python asked, in the Python's
+order, and have found the signature and the stack frame the Python found.
 
 These tests need `tools/build_native.py` to have been run; without a build they are
 skipped, and the Python is what every other test uses.
@@ -11,7 +12,9 @@ skipped, and the Python is what every other test uses.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -20,35 +23,42 @@ import pytest
 from tests.support import (
     corpus_functions,
     every_form,
+    heritage_steps,
     leave,
     noted,
     shape_of,
     small,
     ssa_steps,
 )
-from xdsl.dialects import func
+from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
-from xdsl.ir import Block, Operation, Region
+from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.abi.profiles import Conventions, Prototype
 from ouroboros.core import native
 from ouroboros.core.registry import registry
+from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     BranchIndOp,
     CallIndOp,
     CallOp,
     CBranchOp,
     ConstOp,
+    InputOp,
+    LoadOp,
     ReadOp,
+    StoreOp,
     WriteOp,
     branch,
     compute,
 )
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import flat, heritage, rules
+from ouroboros.passes import flat, heritage, prototype, rules
 from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.ssa import register_key
+from ouroboros.passes.frame import FAR
+from ouroboros.passes.prototype import Called, Calls, integer_registers
+from ouroboros.passes.ssa import STACK, register_key
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 pytestmark = pytest.mark.skipif(
@@ -58,6 +68,12 @@ pytestmark = pytest.mark.skipif(
 ADD = OPCODE_NUMBERS["INT_ADD"]
 REG, TMP, RAM = "register", "unique", "ram"
 STEPS = range(1, heritage.EVERY_STEP + 1)
+# The step that ends `into_ssa`, the one that asks where calls go, and the two whose
+# answers say what was found of the function.
+IN_SSA, TRIM, SIGNATURE, FRAME = 6, 7, 9, 12
+# What the twin says of a function it leaves to the Python.
+RAISED = "left to the Python: the Python raised when it was asked"
+NOT_HELD = "left to the Python: the Python answered what the twin does not hold"
 
 
 def twin() -> Any:
@@ -77,30 +93,95 @@ def told_for(analysis: Any) -> heritage.Told:
     return told
 
 
-def step_by_step(analysis: Any, module: ModuleOp) -> list[list[int]]:
-    """Put a function into SSA form by the Python, holding the twin against every step.
+class Heard(Calls):
+    """`Calls`, with every question noted beside its answer."""
 
-    The twin is given the function as decoded each time, and told where to stop. Gives
-    the function as written after each step, as decoded first.
+    def __init__(self, program: Any) -> None:
+        super().__init__(program)
+        self.heard: list[tuple[Any, ...]] = []
+
+    def _note(self, *asked: Any) -> Any:
+        self.heard.append(asked)
+        return asked[-1]
+
+    def at(self, target: int) -> Called:
+        return self._note("at", target, super().at(target))
+
+    def through(self, slot: int) -> Called:
+        return self._note("through", slot, super().through(slot))
+
+    def nobody(self) -> Called:
+        return self._note("nobody", super().nobody())
+
+    def conversions(self, address: int) -> int | None:
+        return self._note("conversions", address, super().conversions(address))
+
+
+def asked_of(program: Any) -> Any:
+    """What the twin asks where calls go, answered by `program`."""
+    return heritage._NumberedCalls(Calls(program))
+
+
+class Stepped(NamedTuple):
+    """A function taken through `heritage` by the Python, with the twin held against it."""
+
+    # The function as written after each step, as decoded first.
+    written: list[list[int]]
+    # Whether each step left the function at rest. Only a `simplify` does.
+    rested: list[bool]
+    # What `trim_calls` asked of the program, with the answers.
+    heard: list[tuple[Any, ...]]
+    signature: tuple[int, bool]
+    frame: list[tuple[int, int]]
+
+
+def step_by_step(analysis: Any, module: ModuleOp) -> Stepped:
+    """Take a function through `heritage` by the Python, holding the twin against every step.
+
+    The twin is given the function as decoded each time, and told where to stop.
     """
     compiled = twin()
     told = told_for(analysis)
     region = body_of(module)
     written = [flat.write(region, told.spaces).numbers]
+    rested = [False]
+
+    def by_twin(upto: int) -> tuple[Any, list[tuple[Any, ...]]]:
+        asked = Heard(analysis.program)
+        numbered = heritage._NumberedCalls(asked)
+        return compiled.heritage(written[0], told, numbered, upto, evaluate), asked.heard
+
     # Stopped before its first step, the twin gives back what it was given.
-    assert compiled.heritage(written[0], told, 0, evaluate) == (False, written[0])
-    for upto, step in zip(STEPS, ssa_steps(analysis, region), strict=True):
-        # Only the last step, the `simplify`, has an answer of its own.
-        rested = step() is True
+    assert by_twin(0) == ((False, written[0], None, None), [])
+    by_python = Heard(analysis.program)
+    signature: Any = None
+    frame: Any = None
+    for upto, step in zip(STEPS, heritage_steps(analysis, region, by_python), strict=True):
+        made = step()
+        if upto == SIGNATURE:
+            signature = (made["params"], made["returns"])
+        elif upto == FRAME:
+            frame = made
+        # Only a `simplify` has such an answer of its own.
+        rested.append(made is True)
         written.append(flat.write(region, told.spaces).numbers)
-        answer = compiled.heritage(written[0], told, upto, evaluate)
-        assert answer == (rested, written[-1]), (upto, answer if type(answer) is str else "")
+        answer, heard = by_twin(upto)
+        expected = (rested[-1], written[-1], signature, frame)
+        assert answer == expected, (upto, answer if type(answer) is str else "")
+        # The twin asked of the program what the Python asked, in the Python's order.
+        assert heard == (by_python.heard if upto >= TRIM else []), upto
     # What the twin gave last is the function the Python has, made anew.
     before = shape_of(module)
     flat.build(region, written[-1], told.spaces)
     module.verify()
     assert shape_of(module) == before
-    return written
+    return Stepped(written, rested, by_python.heard, signature, frame)
+
+
+# Each step is held against the Python on at least this many functions of the
+# corpus that it changes. The fewest are changed by taking out the checks of the
+# stack guard, which few functions have.
+CHANGED_BY_AT_LEAST = dict.fromkeys(STEPS, 190) | {10: 10}
 
 
 def test_each_step_leaves_the_function_the_python_leaves(tmp_path: Path) -> None:
@@ -110,7 +191,8 @@ def test_each_step_leaves_the_function_the_python_leaves(tmp_path: Path) -> None
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
         module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         held = {type(op) for op in body_of(module).walk()}
-        written = step_by_step(analysis, module)
+        stepped = step_by_step(analysis, module)
+        written = stepped.written
         met["functions"] += 1
         for upto in STEPS:
             met[f"changed by step {upto}"] += written[upto] != written[upto - 1]
@@ -119,20 +201,62 @@ def test_each_step_leaves_the_function_the_python_leaves(tmp_path: Path) -> None
         met["a branch two ways"] += CBranchOp in held
         met["the stack moved by a call"] += bool(analysis.conventions.default.extra_pop)
         met["nothing moved by a call"] += not analysis.conventions.default.extra_pop
+        for upto in (IN_SSA, 8, 11, 13):
+            met[f"step {upto} left it {'at rest' if stepped.rested[upto] else 'unsettled'}"] += 1
+        for question, *_, answer in stepped.heard:
+            if question == "conversions":
+                met[f"a format {'with' if answer is not None else 'without'} its text"] += 1
+            else:
+                met[f"a callee asked {question}"] += 1
+                met[f"a callee {'with a' if answer.name is not None else 'of no'} name"] += 1
+                met[f"arguments counted the way {answer.way}"] += 1
+        met["a function that hands a value back"] += stepped.signature[1]
+        met["a function that hands nothing back"] += not stepped.signature[1]
+        met["a function that reads a parameter"] += stepped.signature[0] > 0
+        met["an object left in memory"] += bool(stepped.frame)
+        met["a frame of variables alone"] += not stepped.frame
+        after = {type(op) for op in body_of(module).walk()}
+        met["a call cut down that stays a call"] += bool(after & {CallOp, CallIndOp})
+        met["a slot read as the caller left it"] += any(
+            isinstance(op, InputOp) and op.varnode.key[0] == STACK for op in body_of(module).walk()
+        )
     assert met["functions"] >= 600, met
     # Every step has work on many functions, so none is held against nothing.
-    assert all(met[f"changed by step {upto}"] >= 100 for upto in STEPS), met
+    for upto, least in CHANGED_BY_AT_LEAST.items():
+        assert met[f"changed by step {upto}"] >= least, (upto, met)
     for what in (
         "a computed jump",
         "a computed call",
         "a branch two ways",
         "the stack moved by a call",
         "nothing moved by a call",
+        *(f"step {upto} left it at rest" for upto in (IN_SSA, 8, 11, 13)),
+        # A `simplify` that only dropped what nobody read has not seen the function
+        # as it left it.
+        "step 11 left it unsettled",
+        "a format with its text",
+        *(f"a callee asked {question}" for question in ("at", "through", "nobody")),
+        "a callee with a name",
+        "a callee of no name",
+        *(f"arguments counted the way {way}" for way in WAYS_IN_THE_CORPUS),
+        "a function that hands a value back",
+        "a function that hands nothing back",
+        "a function that reads a parameter",
+        "an object left in memory",
+        "a frame of variables alone",
+        "a call cut down that stays a call",
+        "a slot read as the caller left it",
     ):
         assert met[what], (what, met)
     # The twin did every one of them itself.
     runs = met["functions"] * (len(STEPS) + 1)
     assert compiled.heritage_counts() == (described + runs, left, faults)
+
+
+# The ways of counting arguments that functions of the corpus are witnesses for. The
+# functions built by hand below are for the others: no signature is stored for a
+# function before it is decompiled, and the corpus calls no library by its header.
+WAYS_IN_THE_CORPUS = (prototype.EXACTLY, prototype.FORMATTED, prototype.AS_SET)
 
 
 class Space(NamedTuple):
@@ -143,12 +267,19 @@ class Space(NamedTuple):
 class Registers:
     """A language of four spaces and a few registers, for functions built by hand."""
 
-    def __init__(self, bigendian: bool = False, **registers: tuple[int, int, int]) -> None:
-        self.spaces = [Space("const"), Space(TMP), Space(REG, bigendian), Space(RAM)]
+    def __init__(
+        self,
+        bigendian: bool = False,
+        memory_bigendian: bool = False,
+        **registers: tuple[int, int, int],
+    ) -> None:
+        memory = Space(RAM, memory_bigendian)
+        self.spaces = [Space("const"), Space(TMP), Space(REG, bigendian), memory]
         self.register_space = self.spaces[2]
+        self.default_space = memory
         self.registers = {
             **{"a0": (2, 0, 8), "a1": (2, 8, 8), "r0": (2, 0, 8), "f0": (2, 64, 16)},
-            **{"s0": (2, 16, 8), "sp": (2, 32, 8)},
+            **{"s0": (2, 16, 8), "sp": (2, 32, 8), "a2": (2, 96, 8), "a3": (2, 104, 8)},
             **registers,
         }
 
@@ -156,26 +287,103 @@ class Registers:
         return self.registers.get(name)
 
 
-def machine(extra_pop: int | None = None, **language: Any) -> Any:
-    """A language and a calling convention: what `heritage` reads of an analysis."""
+# Where the bytes of a format lie in the program built by hand, and where bytes lie
+# that no NUL ends.
+TEXT, CUT = 0x6000, 0x6010
+# The function a compiler calls when its stack guard was overwritten.
+GUARD = 0x3070
+
+
+class Program:
+    """What `Calls` reads of a program: its functions, its imports, its bytes and its notes."""
+
+    def __init__(self, **known: dict[Any, Any]) -> None:
+        # Each function's name and the signature stored for it.
+        self.functions: dict[int, tuple[str | None, str | None]] = {
+            0x3000: ("takes_one", '{"params": 1, "returns": true}'),
+            0x3010: ("puts", None),
+            0x3020: ("printf", None),
+            0x3030: ("snprintf", None),
+            0x3040: ("curl_easy_setopt", None),
+            0x3050: ("BZ2_bzCompressEnd", None),
+            0x3060: ("_Z3addii", None),
+            GUARD: ("__stack_chk_fail", None),
+            0x3080: (None, '{"params": 3, "returns": false}'),
+            0x3090: ("renamed", None),
+            **known.get("functions", {}),
+        }
+        self.imports: dict[int, str] = {0x5000: "puts", **known.get("imports", {})}
+        self.texts: dict[int, bytes] = {TEXT: b"%d and %s\0", CUT: b"no end to it"}
+        self.noted: dict[str, str] = {"cname.renamed": "written_as", "mangled.renamed": "_Z3addii"}
+
+    def function_at(self, entry: int) -> Any:
+        found = self.functions.get(entry)
+        return None if found is None else SimpleNamespace(name=found[0], signature=found[1])
+
+    def import_at(self, slot: int) -> str | None:
+        return self.imports.get(slot)
+
+    def meta(self, key: str, default: Any = None) -> Any:
+        return self.noted.get(key, default)
+
+    def read(self, address: int, size: int) -> bytes:
+        return self.texts.get(address, b"")[:size]
+
+
+def machine(
+    extra_pop: int | None = None,
+    arguments: tuple[str, ...] = ("a0", "a1", "nowhere"),
+    program: Program | None = None,
+    result: str | None = "r0",
+    **language: Any,
+) -> Any:
+    """A language, a calling convention and a program: what `heritage` reads of an analysis."""
     prototype = Prototype(
         name="made up",
-        integer_arguments=("a0", "a1", "nowhere"),
+        integer_arguments=arguments,
         float_arguments=("f0",),
         stack_arguments=None,
-        integer_result="r0",
+        integer_result=result,
         float_result="f0",
         unaffected=frozenset({"s0", "sp"}),
         killed_by_call=frozenset(),
         extra_pop=extra_pop,
     )
     return SimpleNamespace(
-        language=Registers(**language), conventions=Conventions(prototype, {}, "sp")
+        language=Registers(**language),
+        conventions=Conventions(prototype, {}, "sp"),
+        program=program or Program(),
     )
+
+
+def on(**told: Any) -> Callable[[Any], Any]:
+    """Say which machine a function built by hand is for, where it is not the plain one."""
+
+    def mark(build: Any) -> Any:
+        build.told = told
+        return build
+
+    return mark
+
+
+def machine_for(build: Any, **told: Any) -> Any:
+    return machine(**{**getattr(build, "told", {}), **told})
 
 
 def function(*blocks: Block) -> ModuleOp:
     return ModuleOp([func.FuncOp("f", ((), ()), Region(list(blocks)))])
+
+
+def call_of(target: int) -> CallOp:
+    return CallOp.build(operands=[[]], properties={"target": IntAttr(target)}, result_types=[[]])
+
+
+def call_through(callee: SSAValue) -> CallIndOp:
+    return CallIndOp.build(operands=[callee, []], result_types=[[]])
+
+
+def split(flag: ReadOp, taken: Block, otherwise: Block) -> CBranchOp:
+    return CBranchOp.build(operands=[flag.result], successors=[taken, otherwise])
 
 
 def parts_of_a_register() -> ModuleOp:
@@ -213,10 +421,8 @@ def calls() -> ModuleOp:
     # A place that reaches past the register a callee keeps, and one that holds more
     # than the register a result comes back in.
     beyond, around = ReadOp.of(REG, 40, 8), ReadOp.of(REG, 64, 32)
-    known = CallOp.build(operands=[[]], properties={"target": IntAttr(0x2000)}, result_types=[[]])
-    computed = CallIndOp.build(operands=[lost.result, []], result_types=[[]])
-    ops = noted(0x1000, kept, lost, beyond, around, known)
-    ops += noted(0x1005, computed, WriteOp.of(REG, 36, 8, beyond.result))
+    ops = noted(0x1000, kept, lost, beyond, around, call_of(0x2000))
+    ops += noted(0x1005, call_through(lost.result), WriteOp.of(REG, 36, 8, beyond.result))
     return function(Block([*ops, *noted(0x1008, WriteOp.of(REG, 16, 4, kept.result), leave())]))
 
 
@@ -229,7 +435,7 @@ def ways() -> ModuleOp:
     more = compute(ADD, (count.result, one.result), 8)
     flag = ReadOp.of(REG, 0, 1)
     head.add_ops(noted(0x1004, count, one, more, WriteOp.of(REG, 8, 8, more.result), flag))
-    head.add_ops(noted(0x1008, CBranchOp.build(operands=[flag.result], successors=[left, right])))
+    head.add_ops(noted(0x1008, split(flag, left, right)))
     left.add_ops(noted(0x100C, WriteOp.of(REG, 0, 8, more.result), branch(after)))
     right.add_ops(noted(0x1010, branch(head)))
     after.add_ops(noted(0x1014, leave()))
@@ -273,6 +479,191 @@ def folded() -> ModuleOp:
     )
 
 
+# Where each of the four argument registers of `counted` lies among the registers.
+ARGUMENT = (0, 8, 96, 104)
+# The calls of `counted`, each after the argument registers set for it, and what the
+# call then passes: the name it is called by, or its class where it has none, and how
+# many arguments. After a call the first register holds what the call gave back, which
+# counts as set, and the others hold nothing known.
+COUNTED: list[tuple[dict[int, int], int, tuple[str, int]]] = [
+    # Its own stored signature says one, whatever is set.
+    ({0: 1, 1: 1, 2: 1, 3: 1}, 0x3000, ("takes_one", 1)),
+    # The table of library functions says one.
+    ({}, 0x3010, ("puts", 1)),
+    # A format of two conversions: one and two more.
+    ({0: TEXT}, 0x3020, ("printf", 3)),
+    # No text is where the format points, so what was set is gone by: three.
+    ({0: CUT, 1: 1, 2: 1}, 0x3020, ("printf", 3)),
+    # The format is no constant, and one register is set.
+    ({}, 0x3020, ("printf", 1)),
+    # Three and two more are five, and four registers are all there are.
+    ({2: TEXT}, 0x3030, ("snprintf", 4)),
+    # A library's header says two and that more may follow: the fourth register is set.
+    ({3: 1}, 0x3040, ("curl_easy_setopt", 4)),
+    # The same, with one register set: the header's two.
+    ({}, 0x3040, ("curl_easy_setopt", 2)),
+    # A header says one, and no more may follow.
+    ({1: 1, 2: 1}, 0x3050, ("BZ2_bzCompressEnd", 1)),
+    # A C++ name says two, and one more is kept when one more is set.
+    ({1: 1, 2: 1}, 0x3060, ("_Z3addii", 3)),
+    ({}, 0x3060, ("_Z3addii", 2)),
+    # Nobody knows the function: the two that are set.
+    ({1: 1}, 0x2000, ("pcode.call", 2)),
+    # A function of no name stays a call of its address, with the three of its signature.
+    ({}, 0x3080, ("pcode.call", 3)),
+    # The program writes it under another name, and notes how it is mangled: two.
+    ({}, 0x3090, ("written_as", 2)),
+]
+
+
+@on(arguments=("a0", "a1", "a2", "a3"))
+def counted() -> ModuleOp:
+    """Calls whose arguments are counted each another way, among registers set or not."""
+    lost = ReadOp.of(REG, 24, 8)
+    ops: list[Operation] = [lost]
+    at = 0x1000
+    for sets, target, _ in COUNTED:
+        values = {register: ConstOp.of(value, 8) for register, value in sets.items()}
+        writes = [
+            WriteOp.of(REG, ARGUMENT[register], 8, value.result)
+            for register, value in values.items()
+        ]
+        ops += noted(at, *values.values(), *writes, call_of(target))
+        at += 8
+    # Through a slot `puts` is imported into, through one nothing is, and by a register.
+    slot, empty, one = ConstOp.of(0x5000, 8), ConstOp.of(0x5008, 8), ConstOp.of(1, 8)
+    imported, unknown = LoadOp.of(slot.result, 8), LoadOp.of(empty.result, 8)
+    ops += noted(at, slot, imported, call_through(imported.result))
+    ops += noted(at + 8, empty, unknown, call_through(unknown.result))
+    ops += noted(at + 16, one, WriteOp.of(REG, 8, 8, one.result), call_through(lost.result))
+    return function(Block([*ops, *noted(at + 24, leave())]))
+
+
+COMPUTED = [("puts", 1), ("pcode.callind", 1), ("pcode.callind", 2)]
+
+
+@on(arguments=("a0", "a1", "a2", "a3"))
+def set_on_some_ways() -> ModuleOp:
+    """Registers set on both ways into a block, on one of them, and handed round a loop."""
+    entry, left, right, after, head, body, done = (Block() for _ in range(7))
+    one, two = ConstOp.of(1, 8), ConstOp.of(2, 8)
+    flag, again = ReadOp.of(REG, 120, 1), ReadOp.of(REG, 121, 1)
+    entry.add_ops(noted(0x1000, one, two, flag, again, split(flag, left, right)))
+    # The second register is set on both ways, and the third on one.
+    left.add_ops(noted(0x1010, WriteOp.of(REG, 8, 8, one.result)))
+    left.add_ops(noted(0x1014, WriteOp.of(REG, 96, 8, one.result), branch(after)))
+    right.add_ops(noted(0x1020, WriteOp.of(REG, 8, 8, two.result), branch(after)))
+    after.add_ops(noted(0x1030, call_of(0x2000), WriteOp.of(REG, 8, 8, one.result)))
+    after.add_ops(noted(0x1038, WriteOp.of(REG, 96, 8, two.result), branch(head)))
+    # Round the loop the second and the third change places, so each arrives from the
+    # other, which arrives from it.
+    head.add_ops(noted(0x1040, split(again, body, done)))
+    second, third = ReadOp.of(REG, 8, 8), ReadOp.of(REG, 96, 8)
+    body.add_ops(noted(0x1050, second, third, WriteOp.of(REG, 8, 8, third.result)))
+    body.add_ops(noted(0x1058, WriteOp.of(REG, 96, 8, second.result), branch(head)))
+    done.add_ops(noted(0x1060, call_of(0x2000), leave()))
+    return function(entry, left, right, after, head, body, done)
+
+
+def guarded() -> ModuleOp:
+    """Checks of the stack guard, each another way round, and a branch that is none."""
+    entry, early, check, fails, join, says, plain, fails_too, last, first, second = (
+        Block() for _ in range(11)
+    )
+    one, two = ConstOp.of(1, 8), ConstOp.of(2, 8)
+    flags = [ReadOp.of(REG, 120 + at, 1) for at in range(5)]
+    entry.add_ops(noted(0x1000, one, two, *flags, WriteOp.of(REG, 8, 8, one.result)))
+    entry.add_ops(noted(0x1008, split(flags[0], early, check)))
+    early.add_ops(noted(0x1010, WriteOp.of(REG, 8, 8, two.result), branch(join)))
+    # The way taken reports the guard, and the other is handed the register on its way.
+    check.add_ops(noted(0x1020, split(flags[1], fails, join)))
+    fails.add_ops(noted(0x1030, call_of(GUARD), leave()))
+    # A block that starts with a call of another name reports nothing.
+    join.add_ops(noted(0x1040, call_of(0x2000), split(flags[2], says, plain)))
+    says.add_ops(noted(0x1050, call_of(0x3010), branch(plain)))
+    # The way not taken reports the guard.
+    plain.add_ops(noted(0x1060, split(flags[3], last, fails_too)))
+    fails_too.add_ops(noted(0x1070, call_of(GUARD), leave()))
+    # Both ways report it: the first goes, and the second is where the branch leads.
+    last.add_ops(noted(0x1080, split(flags[4], first, second)))
+    first.add_ops(noted(0x1090, call_of(GUARD), leave()))
+    second.add_ops(noted(0x10A0, call_of(GUARD), leave()))
+    return function(entry, early, check, fails, join, says, plain, fails_too, last, first, second)
+
+
+def framed() -> ModuleOp:
+    """Stack slots that become variables, and objects that stay in memory."""
+    pointer, saved, thread = (ReadOp.of(REG, offset, 8) for offset in (32, 16, 112))
+    one, out, canary = ConstOp.of(1, 8), ConstOp.of(0x4000, 8), ConstOp.of(0x28, 8)
+    two = ConstOp.of(2, 2)
+    ops: list[Operation] = [pointer, saved, thread, one, out, canary, two]
+
+    def slot(offset: int) -> SSAValue:
+        step = ConstOp.of(offset % (1 << 64), 8)
+        address = compute(ADD, (pointer.result, step.result), 8)
+        ops.extend((step, address))
+        return address.result
+
+    def shown(address: SSAValue, size: int) -> SSAValue:
+        """Load from `address`, and store what was loaded among the program's globals,
+        so that the load is of use."""
+        loaded = LoadOp.of(address, size)
+        ops.extend((loaded, StoreOp.of(out.result, loaded.result)))
+        return loaded.result
+
+    low, wide, kept, local, guard = (slot(offset) for offset in (-8, -16, -24, -64, -72))
+    held, across, inside, further = (slot(offset) for offset in (-48, -45, -40, -32))
+    buffer, within, above, beyond = (slot(offset) for offset in (-80, -78, 8, 16))
+    # A slot only stored to and loaded from is a variable. Eight bytes are stored in
+    # the next and four of them loaded: one variable, read in part.
+    ops.append(StoreOp.of(low, one.result))
+    ops.append(StoreOp.of(wide, shown(low, 8)))
+    shown(wide, 4)
+    # A register as the caller left it is kept above the locals, and so is the stack
+    # guard, which is loaded from where the thread keeps it.
+    where = compute(ADD, (thread.result, canary.result), 8)
+    kept_guard = LoadOp.of(where.result, 8)
+    ops += [StoreOp.of(kept, saved.result), where, kept_guard]
+    ops.append(StoreOp.of(guard, kept_guard.result))
+    # The addresses of two slots are handed to a call. Each is an object in memory from
+    # there up to what is kept next, and the slot between the two stays a variable.
+    ops += [WriteOp.of(REG, 0, 8, held), WriteOp.of(REG, 8, 8, buffer), call_of(0x2000)]
+    ops.append(StoreOp.of(local, one.result))
+    shown(local, 8)
+    # What is loaded from within an object stays a load, and what is stored a store.
+    # Such a slot is as wide as the widest that is done with it, whichever comes first,
+    # and ends where the next begins.
+    shown(held, 8)
+    shown(across, 8)
+    shown(inside, 4)
+    shown(inside, 2)
+    shown(further, 1)
+    ops.append(StoreOp.of(further, two.result))
+    shown(within, 4)
+    # Above the stack pointer on entry lies what the caller passed. An object there has
+    # no end that is known. Its address is stored, for whoever reads it there.
+    passed = LoadOp.of(above, 8)
+    ops += [passed, WriteOp.of(REG, 0, 8, passed.result), StoreOp.of(out.result, beyond)]
+    return function(Block(noted(0x1000, *ops, call_of(0x2000), leave())))
+
+
+FRAME_BUILT = [(-80, 2), (-78, 4), (-48, 3), (-45, 5), (-40, 4), (-32, 2), (16, FAR - 16)]
+
+
+def the_pointer_handed_on() -> ModuleOp:
+    """The stack pointer is indexed, and a slot lies as far off as no object reaches."""
+    pointer, index = ReadOp.of(REG, 32, 8), ReadOp.of(REG, 16, 8)
+    out, far = ConstOp.of(0x4000, 8), ConstOp.of(FAR, 8)
+    # Added to what is no constant, the pointer is used as no address of a slot is.
+    indexed = compute(ADD, (pointer.result, index.result), 8)
+    distant = compute(ADD, (pointer.result, far.result), 8)
+    ops: list[Operation] = [pointer, index, out, far, indexed, distant]
+    ops += [StoreOp.of(out.result, indexed.result), StoreOp.of(out.result, distant.result)]
+    return function(Block(noted(0x1000, *ops, leave())))
+
+
+POINTER_FRAME = [(0, FAR), (FAR, 1)]
+
 BUILT_BY_HAND = [
     parts_of_a_register,
     places_that_overlap,
@@ -281,6 +672,11 @@ BUILT_BY_HAND = [
     a_computed_jump,
     unreached,
     folded,
+    counted,
+    set_on_some_ways,
+    guarded,
+    framed,
+    the_pointer_handed_on,
 ]
 
 
@@ -290,6 +686,7 @@ BUILT_BY_HAND = [
     [
         {},
         {"bigendian": True},
+        {"memory_bigendian": True},
         {"extra_pop": 8},
         {"extra_pop": -8},
         {"sp": (2, 32, 32)},
@@ -298,30 +695,36 @@ BUILT_BY_HAND = [
         {"extra_pop": -8, "sp": (2, 32, 64)},
         # The bytes a callee keeps are those of a temporary, and of no register.
         {"s0": (1, 16, 8)},
+        # No register is named for a result that is a whole number.
+        {"result": None},
     ],
     ids=[
         "plain",
         "bigendian",
+        "bigendian memory",
         "popping",
         "pushing",
         "a wide pointer",
         "pushing one",
         "the widest",
         "a temporary kept",
+        "no result register",
     ],
 )
 def test_what_few_corpus_functions_do_is_done_alike(build: Any, told: dict[str, Any]) -> None:
-    step_by_step(machine(**told), build())
+    step_by_step(machine_for(build, **told), build())
 
 
 def test_every_form_of_record_is_read_and_written_as_the_python_writes_it() -> None:
     """Stopped before its first step, the twin gives back the numbers it was given."""
     _, region = every_form()
-    told = told_for(machine())
+    analysis = machine()
+    told = told_for(analysis)
     numbers = flat.write(region, told.spaces).numbers
-    assert twin().heritage(numbers, told, 0, evaluate) == (False, numbers)
+    asked = asked_of(analysis.program)
+    assert twin().heritage(numbers, told, asked, 0, evaluate) == (False, numbers, None, None)
     # Read from what the twin wrote, it is the same function still.
-    assert twin().heritage(numbers, told, 0, evaluate)[1] == numbers
+    assert twin().heritage(numbers, told, asked, 0, evaluate)[1] == numbers
 
 
 def place(space: str, offset: int, size: int) -> str:
@@ -378,55 +781,184 @@ def test_the_functions_built_by_hand_do_what_they_are_for() -> None:
     assert len(body_of(module).blocks) == 7
 
 
-def test_heritage_is_begun_by_the_twin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def by_python(build: Any, analysis: Any, upto: int = heritage.EVERY_STEP) -> tuple[ModuleOp, Any]:
+    """A function built by hand after the Python's first `upto` steps, and the last one's answer."""
+    module = build()
+    made = None
+    for step in heritage_steps(analysis, body_of(module))[:upto]:
+        made = step()
+    return module, made
+
+
+def passed(module: ModuleOp) -> list[tuple[str, int]]:
+    """Every call of a function: its name, or its class where it has none, and how many
+    arguments it passes."""
+    found = []
+    for op in body_of(module).walk():
+        if isinstance(op, high.CallOp):
+            found.append((op.callee.data, len(op.arguments)))
+        elif isinstance(op, CallOp | CallIndOp):
+            found.append((op.name, len(op.arguments)))
+    return found
+
+
+def test_the_calls_built_by_hand_are_counted_each_its_way() -> None:
+    module, _ = by_python(counted, machine_for(counted), TRIM)
+    assert passed(module) == [*(expected for *_, expected in COUNTED), *COMPUTED]
+    # The second register arrives set on both ways and the third on one of them, so two
+    # are passed. Round the loop each arrives from the other: three.
+    module, _ = by_python(set_on_some_ways, machine_for(set_on_some_ways), TRIM)
+    assert passed(module) == [("pcode.call", 2), ("pcode.call", 3)]
+    # Every way of counting is among them, and every question.
+    heard = Heard(Program())
+    for step in heritage_steps(machine_for(counted), body_of(counted()), heard)[:TRIM]:
+        step()
+    asked = [question for question, *_ in heard.heard]
+    assert asked.count("at") == len(COUNTED) and asked.count("through") == 2
+    assert asked.count("nobody") == 1 and asked.count("conversions") == 3
+    answers = [answer for question, *_, answer in heard.heard if question != "conversions"]
+    ways_met = Counter(answer.way for answer in answers)
+    assert ways_met == {
+        prototype.EXACTLY: 5,
+        prototype.FORMATTED: 4,
+        prototype.AT_LEAST: 2,
+        prototype.MANGLED: 3,
+        prototype.AS_SET: 3,
+    }
+    told = [answer for question, *_, answer in heard.heard if question == "conversions"]
+    assert told == [2, None, 2]
+
+
+def test_the_checks_built_by_hand_go_and_the_branch_that_is_none_stays() -> None:
+    def shape(module: ModuleOp) -> tuple[int, int, int]:
+        ops = list(body_of(module).walk())
+        return (
+            len(body_of(module).blocks),
+            sum(isinstance(op, cf.ConditionalBranchOp) for op in ops),
+            sum(isinstance(op, high.CallOp) and op.callee.data == "__stack_chk_fail" for op in ops),
+        )
+
+    analysis = machine_for(guarded)
+    # Three of the five branches check the guard. Each goes, with the block it led to.
+    assert shape(by_python(guarded, analysis, 9)[0]) == (11, 5, 4)
+    after, _ = by_python(guarded, analysis, 10)
+    assert shape(after) == (8, 2, 1)
+    # The way that is left is handed what the branch two ways handed it.
+    assert "cf.br ^bb" in str(after) and str(after).count("cf.br") == 5
+
+
+def test_the_frames_built_by_hand_are_of_variables_and_objects() -> None:
+    module, frame = by_python(framed, machine_for(framed), FRAME)
+    assert frame == FRAME_BUILT
+    ops = list(body_of(module).walk())
+
+    def named(module: ModuleOp) -> list[tuple[int, int]]:
+        found = [op for op in body_of(module).walk() if isinstance(op, high.VarOp)]
+        return [(op.offset.data, op.size.data) for op in found]
+
+    # Each object is named before all that was there, the last one first.
+    assert named(module) == FRAME_BUILT[::-1]
+    # Only what is loaded from within an object stays a load, and the guard besides,
+    # which is no slot's. What is stored within one stays a store.
+    loads = [op for op in ops if isinstance(op, LoadOp)]
+    stores = [op for op in ops if isinstance(op, StoreOp)]
+    assert sum(isinstance(op.address.owner, high.VarOp) for op in loads) == 6
+    assert len(loads) == 7 and len(stores) == 11
+    assert sum(isinstance(op.address.owner, high.VarOp) for op in stores) == 1
+    # What the caller passed is a slot as it was on entry, and no other slot is read
+    # before it is written.
+    slots = [op.varnode.key for op in ops if isinstance(op, InputOp)]
+    assert [key for key in slots if key[0] == STACK] == [(STACK, 8, 8)]
+    # Which four of a slot's eight bytes were loaded goes by the order of memory's
+    # bytes, and not by that of the registers'.
+    little = shape_of(by_python(framed, machine_for(framed))[0])
+    assert little == shape_of(by_python(framed, machine_for(framed, bigendian=True))[0])
+    assert little != shape_of(by_python(framed, machine_for(framed, memory_bigendian=True))[0])
+
+    # The pointer itself is an object from where it stands, and one that starts where
+    # none may reach is a byte.
+    module, frame = by_python(the_pointer_handed_on, machine(), FRAME)
+    assert frame == POINTER_FRAME and named(module) == POINTER_FRAME[::-1]
+
+
+def after_apply(module: ModuleOp, analysis: Any, entry: int = 0) -> FunctionContext:
+    """Run the pass on a lifted function. Gives what it left of the context."""
+    context = FunctionContext(analysis, entry)
+    registry.get("passes", "heritage").apply(module, context)
+    return context
+
+
+def test_the_twin_does_the_whole_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     compiled = twin()
-    whole = registry.get("passes", "heritage")
-    met = 0
+    met: Counter[str] = Counter()
     for analysis, entry in corpus_functions(tmp_path):
         lift = registry.get("frontends", analysis.frontend).lift
-        language, conventions = analysis.language, analysis.conventions
-        theirs, ours, as_one = (lift(analysis, entry) for _ in range(3))
-        for step in ssa_steps(analysis, body_of(theirs)):
-            step()
-        described = compiled.heritage_counts()[0]
-        assert heritage._by_twin(body_of(ours), language, conventions) is True
-        assert compiled.heritage_counts()[0] == described + 1
-        ours.verify()
-        assert shape_of(ours) == shape_of(theirs)
-        # The steps held against the twin above are the pass's own.
-        heritage.into_ssa(body_of(as_one), language, conventions)
-        assert shape_of(as_one) == shape_of(theirs)
-
-        # The rest of the pass makes of the twin's function what it makes of the Python's.
-        theirs, ours = lift(analysis, entry), lift(analysis, entry)
+        theirs, ours, stepped = (lift(analysis, entry) for _ in range(3))
         with monkeypatch.context() as patched:
             patched.setattr(heritage, "_by_twin", lambda *_: False)
-            whole.apply(theirs, FunctionContext(analysis, entry))
+            python = after_apply(theirs, analysis, entry)
         described = compiled.heritage_counts()[0]
-        whole.apply(ours, FunctionContext(analysis, entry))
+        context = after_apply(ours, analysis, entry)
         assert compiled.heritage_counts()[0] == described + 1
         ours.verify()
         assert shape_of(ours) == shape_of(theirs)
-        met += 1
-    assert met >= 12
+        # The twin leaves of the context what the Python leaves, as it would be stored.
+        assert context.notes == python.notes and set(context.notes) == NOTES
+        assert json.dumps(context.notes["signature"]) == json.dumps(python.notes["signature"])
+        assert context.left_at_rest == python.left_at_rest
+        # The steps held against the twin above are the pass's own.
+        for step in heritage_steps(analysis, body_of(stepped)):
+            step()
+        assert shape_of(stepped) == shape_of(theirs)
+        met["functions"] += 1
+        met["left at rest"] += bool(context.left_at_rest)
+    assert met["functions"] >= 12 and met["left at rest"], met
 
 
-def by_python(build: Any, analysis: Any) -> ModuleOp:
-    module = build()
-    for step in ssa_steps(analysis, body_of(module)):
-        step()
-    return module
+# What the pass notes of a function for the passes after it.
+NOTES = {"signature", "parameters", "frame"}
+
+
+def test_what_the_twin_answered_is_laid_onto_the_context() -> None:
+    analysis = machine_for(framed)
+    told = told_for(analysis)
+    written = flat.write(body_of(framed()), told.spaces).numbers
+    asked = asked_of(analysis.program)
+    answer = twin().heritage(written, told, asked, heritage.EVERY_STEP, evaluate)
+    theirs, _ = by_python(framed, analysis)
+    assert answer[0] is True and answer[2:] == ((0, True), FRAME_BUILT)
+    # No function of the corpus is left unsettled by the last `simplify`, so the
+    # answer is given both ways here.
+    for rested in (True, False):
+        module = framed()
+        context = FunctionContext(analysis, 0)
+        heritage._made(context, body_of(module), (rested, *answer[1:]))
+        module.verify()
+        assert shape_of(module) == shape_of(theirs)
+        # The signature is noted as the Python's own pass notes it: `types` adds
+        # to it, and it is stored as it is written.
+        assert json.dumps(context.notes) == json.dumps(
+            {
+                "signature": {"params": 0, "returns": True},
+                "parameters": [[REG, 0, 8], [REG, 8, 8]],
+                "frame": [list(found) for found in FRAME_BUILT],
+            }
+        )
+        assert context.notes["parameters"] == [(REG, 0, 8), (REG, 8, 8)]
+        assert context.notes["frame"] == FRAME_BUILT
+        settled = frozenset((simplify_module.GROUP,)) if rested else frozenset()
+        assert context.left_at_rest == settled
 
 
 def test_the_python_runs_where_the_twin_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
     compiled = twin()
     analysis = machine(extra_pop=8)
-    language, conventions = analysis.language, analysis.conventions
-    theirs = by_python(calls, analysis)
+    theirs, _ = by_python(calls, analysis)
 
-    def begun(module: ModuleOp, language: Any = language) -> tuple[bool, tuple[int, int, int]]:
+    def begun(module: ModuleOp, language: Any = None) -> tuple[bool, tuple[int, int, int]]:
+        shown = SimpleNamespace(**{**vars(analysis), "language": language or analysis.language})
         before = compiled.heritage_counts()
-        went = heritage._by_twin(body_of(module), language, conventions)
+        went = heritage._by_twin(body_of(module), FunctionContext(shown, 0))
         after = compiled.heritage_counts()
         return went, (after[0] - before[0], after[1] - before[1], after[2] - before[2])
 
@@ -454,7 +986,7 @@ def test_the_python_runs_where_the_twin_does_not(monkeypatch: pytest.MonkeyPatch
     # The twin knows a space by its place, and the Python by its name.
     twice = Registers()
     twice.spaces.append(Space(RAM))
-    assert told_by(twice, conventions) is None
+    assert told_by(twice, analysis.conventions) is None
     assert begun(module, twice) == (False, (0, 0, 0))
 
     # An operation of a class that is not made anew.
@@ -467,7 +999,8 @@ def test_the_python_runs_where_the_twin_does_not(monkeypatch: pytest.MonkeyPatch
     told = told_for(analysis)
     written = flat.write(body_of(nothing), told.spaces).numbers
     left = "left to the Python: a function of no blocks"
-    assert compiled.heritage(written, told, heritage.EVERY_STEP, evaluate) == left
+    asked = asked_of(analysis.program)
+    assert compiled.heritage(written, told, asked, heritage.EVERY_STEP, evaluate) == left
     assert shape_of(module) == decoded
     assert begun(module) == (True, (1, 0, 0))
     assert shape_of(module) == shape_of(theirs)
@@ -504,6 +1037,13 @@ def test_what_the_twin_is_told_is_what_the_python_reads(tmp_path: Path) -> None:
         assert sorted(keys(told.unaffected)) == sorted(named(*prototype.unaffected))
         assert keys([told.pointer]) == named(conventions.stack_pointer)
         assert told.extra_pop == (prototype.extra_pop or 0)
+        # The registers of whole numbers are those `recover_prototypes` goes by.
+        integers, result = integer_registers(language, prototype)
+        assert keys(told.integers) == integers and len(integers) >= 4
+        assert told.integer_result is not None and keys([told.integer_result]) == [result]
+        assert len(told.integers) < len(told.arguments) and len(told.results) == 2
+        assert told.memory_bigendian is language.default_space.bigendian
+        assert [flat._TEXTS[number] for number in told.guards] == sorted(heritage.GUARD_FAILURES)
     # The corpus has programs for two processors.
     assert len(seen) == 2, seen
 
@@ -527,6 +1067,17 @@ def test_what_the_twin_cannot_be_told_is_left_to_the_python() -> None:
     bare.spaces[1] = Space("other")
     told = told_by(bare, conventions)
     assert told is not None and told.unique is None and told.register == 2
+    # The twin keeps the stack frame apart from every space, and the Python by a name.
+    framed_too = Registers()
+    framed_too.spaces.append(Space(STACK))
+    assert told_by(framed_too, conventions) is None
+    # A convention may name no register for a result that is a whole number.
+    told = told_by(Registers(), machine().conventions)
+    assert told is not None and told.integer_result == (2, 0, 8)
+    assert told.integers == [(2, 0, 8), (2, 8, 8)] and told.memory_bigendian is False
+    told = told_by(Registers(memory_bigendian=True), machine(result=None).conventions)
+    assert told is not None and told.integer_result is None and told.memory_bigendian is True
+    assert told.bigendian is False and told.results == [(2, 64, 16)]
 
 
 def test_the_twin_knows_each_class_as_the_python_writes_it() -> None:
@@ -539,18 +1090,23 @@ def test_the_twin_knows_each_class_as_the_python_writes_it() -> None:
         for made, kind in named.items()
         if made in flat._GRANTED
     }
+    assert known["high.call"][0] == flat.HIGH_CALL and known["high.var"][0] == flat.HIGH_VAR
+    analysis = machine()
     with pytest.raises(ValueError, match="no such step"):
-        compiled.heritage([], told_for(machine()), heritage.EVERY_STEP + 1, evaluate)
+        compiled.heritage(
+            [], told_for(analysis), asked_of(analysis.program), heritage.EVERY_STEP + 1, evaluate
+        )
 
 
 def test_a_function_that_is_not_written_whole_is_left() -> None:
     compiled = twin()
-    told = told_for(machine())
+    analysis = machine()
+    told, asked = told_for(analysis), asked_of(analysis.program)
     left = compiled.heritage_counts()[1]
     # Without what its operations carry, a function cannot be made anew.
-    answer = compiled.heritage(flat.write(small()[1]).numbers, told, 0, evaluate)
+    answer = compiled.heritage(flat.write(small()[1]).numbers, told, asked, 0, evaluate)
     assert type(answer) is str and answer.startswith("left to the Python"), answer
-    answer = compiled.heritage([flat.VERSION, 0], told, 0, evaluate)
+    answer = compiled.heritage([flat.VERSION, 0], told, asked, 0, evaluate)
     assert type(answer) is str and answer.startswith("not a written function"), answer
     assert compiled.heritage_counts()[1] == left + 2
 
@@ -558,7 +1114,7 @@ def test_a_function_that_is_not_written_whole_is_left() -> None:
 def test_what_the_python_raises_when_asked_is_its_own_to_raise() -> None:
     compiled = twin()
     analysis = machine()
-    told = told_for(analysis)
+    told, calls = told_for(analysis), asked_of(analysis.program)
     written = flat.write(body_of(folded()), told.spaces).numbers
     asked = []
 
@@ -566,20 +1122,177 @@ def test_what_the_python_raises_when_asked_is_its_own_to_raise() -> None:
         asked.append(arguments[0])
         return evaluate(*arguments)
 
-    assert type(compiled.heritage(written, told, 6, counting)) is tuple and ADD in asked
+    assert type(compiled.heritage(written, told, calls, IN_SSA, counting)) is tuple
+    assert ADD in asked
 
     def failing(*_: Any) -> int:
         raise ValueError("not this one")
 
     # An error is the Python's to raise again, when it runs on the function instead.
-    answer = compiled.heritage(written, told, 6, failing)
-    assert answer == "left to the Python: the Python raised when it was asked"
+    assert compiled.heritage(written, told, calls, IN_SSA, failing) == RAISED
 
     def stopped(*_: Any) -> int:
         raise KeyboardInterrupt
 
     # The user's Ctrl+C is no error of the function's, and goes on up.
     with pytest.raises(KeyboardInterrupt):
-        compiled.heritage(written, told, 6, stopped)
+        compiled.heritage(written, told, calls, IN_SSA, stopped)
     # Before the `simplify`, nothing is asked.
-    assert type(compiled.heritage(written, told, 5, stopped)) is tuple
+    assert type(compiled.heritage(written, told, calls, IN_SSA - 1, stopped)) is tuple
+
+
+def one_call(target: int = 0x3000) -> ModuleOp:
+    """A function that sets the first argument register, calls and returns."""
+    where = ConstOp.of(TEXT, 8)
+    ops = noted(0x1000, where, WriteOp.of(REG, 0, 8, where.result), call_of(target), leave())
+    return function(Block(ops))
+
+
+class Answering:
+    """Something for the twin to ask where calls go, which answers as it is told to."""
+
+    def __init__(self, **answers: Any) -> None:
+        self.answers = answers
+        self.heard: list[tuple[Any, ...]] = []
+
+    def __getattr__(self, question: str) -> Any:
+        def answer(*arguments: Any) -> Any:
+            self.heard.append((question, *arguments))
+            told = self.answers[question]
+            if isinstance(told, BaseException):
+                raise told
+            return told
+
+        return answer
+
+
+def test_what_the_program_answers_of_a_call_is_held_or_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compiled = twin()
+    analysis = machine()
+    told = told_for(analysis)
+    written = flat.write(body_of(one_call()), told.spaces).numbers
+
+    def answered(upto: int = TRIM, **answers: Any) -> Any:
+        return compiled.heritage(written, told, Answering(**answers), upto, evaluate)
+
+    def left_as(answer: Any) -> tuple[str, int]:
+        """What the one call is a call of once it is cut down, and how many arguments
+        it was left with."""
+        assert type(answer) is tuple, answer
+        module = one_call()
+        flat.build(body_of(module), answer[1], told.spaces)
+        (found,) = passed(module)
+        return found
+
+    def kept(answer: Any) -> int:
+        name, count = left_as(answer)
+        assert name == "pcode.call"
+        return count
+
+    # The widest numbers the twin holds, and the least.
+    most = (1 << 32) - 1
+    assert kept(answered(at=(None, prototype.EXACTLY, most, 0))) == 2
+    assert kept(answered(at=(None, prototype.EXACTLY, 0, most))) == 0
+    # A callee with a name is called by it. The name is a number, as `flat.py`
+    # writes it.
+    name = flat.text_number("by_this_name")
+    assert left_as(answered(at=(name, prototype.AS_SET, 0, 0))) == ("by_this_name", 1)
+    # A format the call does not reach as far as, and one whose text says how many.
+    formatted = (None, prototype.FORMATTED, 1, most)
+    assert kept(answered(at=formatted)) == 1
+    formatted = (None, prototype.FORMATTED, 0, 0)
+    assert kept(answered(at=formatted, conversions=2)) == 2
+    assert kept(answered(at=formatted, conversions=most)) == 2
+    # The two together are more than either holds.
+    widest = (None, prototype.FORMATTED, most, 0)
+    assert kept(answered(at=widest, conversions=1)) == 2
+    assert kept(answered(at=formatted, conversions=0)) == 0
+    # With no text there, what was set is gone by.
+    assert kept(answered(at=formatted, conversions=None)) == 1
+    # What is no callee, or has no room in the twin's numbers, leaves the function to
+    # the Python, which makes of the same answer what it will.
+    for odd in (
+        None,
+        "puts",
+        (None, 5, 0, 0),
+        (None, prototype.EXACTLY, -1, 0),
+        (None, prototype.EXACTLY, most + 1, 0),
+        (None, prototype.EXACTLY, 0, -1),
+        (None, prototype.EXACTLY, 0, most + 1),
+        (None, prototype.EXACTLY, 0),
+        (None, prototype.EXACTLY, 0, 0, 0),
+        (-1, prototype.EXACTLY, 0, 0),
+        (most + 1, prototype.EXACTLY, 0, 0),
+        ("puts", prototype.EXACTLY, 0, 0),
+        (None, None, 0, 0),
+        (None, -1, 0, 0),
+    ):
+        assert answered(at=odd) == NOT_HELD, odd
+    for odd in (-1, most + 1, "two", (2,)):
+        assert answered(at=formatted, conversions=odd) == NOT_HELD, odd
+    # Before the calls are cut down nothing is asked, whatever would be answered.
+    assert type(answered(IN_SSA, at=None)) is tuple
+
+    # What the program raises when it is asked is its own to raise again.
+    failed = ValueError("the program could not say")
+    assert answered(at=failed) == RAISED
+    assert answered(at=formatted, conversions=failed) == RAISED
+    # The user's Ctrl+C is no error of the program's, and goes on up. So does what
+    # ends the program.
+    with pytest.raises(KeyboardInterrupt):
+        answered(at=KeyboardInterrupt())
+    with pytest.raises(SystemExit):
+        answered(at=formatted, conversions=SystemExit())
+
+    # The pass then runs by the Python, which meets the same failure.
+    bad = Program(functions={0x3000: ("takes_one", "{")})
+    left = compiled.heritage_counts()[1]
+    with pytest.raises(json.JSONDecodeError):
+        after_apply(one_call(), machine(program=bad))
+    assert compiled.heritage_counts()[1] == left + 1
+    # A count the twin has no room for is the Python's to make something of.
+    odd = Program(functions={0x3000: ("takes_one", '{"params": -1, "returns": true}')})
+    left = compiled.heritage_counts()[1]
+    module, ours = one_call(), one_call()
+    after_apply(ours, machine(program=odd))
+    assert compiled.heritage_counts()[1] == left + 1
+    with monkeypatch.context() as patched:
+        patched.setattr(heritage, "_by_twin", lambda *_: False)
+        after_apply(module, machine(program=odd))
+    assert shape_of(ours) == shape_of(module) and passed(ours) == [("takes_one", 1)]
+
+
+def test_a_computed_call_is_asked_about_by_how_it_is_computed() -> None:
+    """The three questions, and which values of a call's the twin asks them of."""
+    compiled = twin()
+    analysis = machine()
+    told = told_for(analysis)
+    named = (None, prototype.EXACTLY, 0, 0)
+
+    def asked_for(*ops: Operation) -> tuple[Any, list[tuple[Any, ...]]]:
+        module = function(Block([*noted(0x1000, *ops), leave()]))
+        written = flat.write(body_of(module), told.spaces).numbers
+        answering = Answering(at=named, through=named, nobody=named)
+        answer = compiled.heritage(written, told, answering, TRIM, evaluate)
+        return (answer if type(answer) is str else None), answering.heard
+
+    def through(address: Operation) -> list[Operation]:
+        """A call of what is loaded from `address`."""
+        loaded = LoadOp.of(address.results[0], 8)
+        return [address, loaded, call_through(loaded.result)]
+
+    assert asked_for(call_of(0x2000)) == (None, [("at", 0x2000)])
+    # Loaded from a slot whose address is a constant, from one whose address is none,
+    # and not loaded at all.
+    assert asked_for(*through(ConstOp.of(0x5000, 8))) == (None, [("through", 0x5000)])
+    furthest = (1 << 64) - 1
+    assert asked_for(*through(ConstOp.of(furthest, 8))) == (None, [("through", furthest)])
+    assert asked_for(*through(ReadOp.of(REG, 24, 8))) == (None, [("nobody",)])
+    value = ReadOp.of(REG, 24, 8)
+    assert asked_for(value, call_through(value.result)) == (None, [("nobody",)])
+    # A slot further than 64 bits count to is asked of the Python, which holds any
+    # number.
+    left = "left to the Python: an address wider than 64 bits"
+    assert asked_for(*through(ConstOp.of(1 << 64, 16))) == (left, [])

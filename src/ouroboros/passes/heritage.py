@@ -9,11 +9,15 @@ of the whole of it, so that every place is one variable.
 A call is given the registers the calling convention passes and returns, and
 the registers it does not promise to keep are left holding nothing known.
 
-The steps up to the first `simplify` have a compiled twin. It is given the
-function written out as numbers and gives it back as it then is, and the
-function is made anew from that, so no object is made for what those steps
-only make to take away again. Where the twin can lift the function as well,
-it does that first, and no object is made for the function as decoded at all.
+With constants folded, each call is cut down to the arguments its callee
+takes, the compiler's check of its stack guard is taken out, and the stack
+frame is read off.
+
+All of it has a compiled twin. It is given the function written out as numbers
+and gives it back as it then is, and the function is made anew from that, so
+no object is made for what the steps only make to take away again. Where the
+twin can lift the function as well, it does that first, and no object is made
+for the function as decoded at all.
 """
 
 from __future__ import annotations
@@ -38,12 +42,13 @@ from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.lift import Facts, module_of, spans_of
-from ouroboros.passes.prototype import recover_prototypes
+from ouroboros.passes.prototype import Called, Calls, integer_registers, recover_prototypes
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify, twin_repeats
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.ssa import (
     REGISTER,
+    STACK,
     UNIQUE,
     call_effects,
     clobber,
@@ -61,7 +66,12 @@ from ouroboros.sleigh.types import Varnode
 Place = tuple[int, int, int]
 # The twin's number for all its steps. The numbers below it stop after one of them, so
 # that a test can hold each against the Python's.
-EVERY_STEP = 6
+EVERY_STEP = 13
+# What the twin answers with: whether its last `simplify` left the function at rest, the
+# function as the numbers `flat.build` takes, and what it found on the way, each once
+# its step ran: how many parameters the function reads and whether it hands a value
+# back, and where each object in its stack frame starts and how many bytes it is.
+Answer = tuple[bool, list[int], tuple[int, bool] | None, list[tuple[int, int]] | None]
 # The p-code numbers the dialect has a computation for, as the twin is told them.
 _COMPUTATIONS: Final = tuple(sorted(COMPUTE))
 # One more than the largest address the twin holds.
@@ -108,7 +118,7 @@ def into_ssa(region: Region, language: Language, conventions: Conventions) -> No
 
 
 class Told(NamedTuple):
-    """What the compiled twin of `into_ssa` is told of the language and the convention."""
+    """What the compiled twin of `heritage` is told of the language and the convention."""
 
     # The names of the language's address spaces, in their order.
     spaces: tuple[str, ...]
@@ -126,6 +136,14 @@ class Told(NamedTuple):
     # The stack pointer, and how far a callee moves it as it returns.
     pointer: Place
     extra_pop: int
+    # The registers whole numbers and addresses are passed in, in their order, and the
+    # one such a result comes back in.
+    integers: list[Place]
+    integer_result: Place | None
+    # The numbers `flat.py` writes the names of `GUARD_FAILURES` as.
+    guards: tuple[int, ...]
+    # Whether memory holds the highest byte of a number first.
+    memory_bigendian: bool
 
 
 def told_of(language: Language, conventions: Conventions) -> Told | None:
@@ -139,6 +157,8 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
 
     pointer = places([conventions.stack_pointer])
     extra_pop = prototype.extra_pop or 0
+    # What `integer_registers` of `passes/prototype.py` finds, as places.
+    result = places([prototype.integer_result])
     told = Told(
         names,
         language.register_space.bigendian,
@@ -150,7 +170,12 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         places(prototype.unaffected),
         pointer[0] if pointer else (0, 0, 0),
         extra_pop,
+        places(prototype.integer_arguments),
+        result[0] if result else None,
+        tuple(flat.text_number(name) for name in sorted(GUARD_FAILURES)),
+        language.default_space.bigendian,
     )
+    # The registers of whole numbers are among the arguments and the results.
     held = all(
         0 <= offset < 1 << 64 and 0 <= size < 1 << 32
         for _, offset, size in (*told.arguments, *told.results, *told.unaffected, told.pointer)
@@ -159,11 +184,58 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
     # one name are not for the twin. With no stack pointer the Python has its say.
     if len(set(names)) != len(names) or not pointer or not held or abs(extra_pop) >= 1 << 63:
         return None
+    # ponytail: the twin keeps the slots of a stack frame apart from every space of the
+    # language, and the Python knows them by the name `stack`. A language with a space of
+    # that name is left to the Python; none of Ghidra's has one.
+    if STACK in names:
+        return None
     return told
 
 
-def _by_twin(region: Region, language: Language, conventions: Conventions) -> bool:
-    """Have the compiled twin do what `into_ssa` does. False when it does not.
+class _NumberedCalls:
+    """`Calls` as the twin asks them: a callee's name is the number `flat.py` writes it as."""
+
+    __slots__ = ("_calls", "conversions")
+
+    def __init__(self, calls: Calls) -> None:
+        self._calls = calls
+        self.conversions = calls.conversions
+
+    def at(self, target: int) -> tuple[int | None, int, int, int]:
+        return _numbered(self._calls.at(target))
+
+    def through(self, slot: int) -> tuple[int | None, int, int, int]:
+        return _numbered(self._calls.through(slot))
+
+    def nobody(self) -> tuple[int | None, int, int, int]:
+        return _numbered(self._calls.nobody())
+
+
+def _numbered(called: Called) -> tuple[int | None, int, int, int]:
+    name = None if called.name is None else flat.text_number(called.name)
+    return name, called.way, called.count, called.format
+
+
+def _made(context: FunctionContext, region: Region, answer: Answer) -> None:
+    """Make the function the twin answered with, and note what the twin found of it.
+
+    It is what `Heritage.apply` leaves of a function and of its context.
+    """
+    analysis = context.analysis
+    rested, numbers, signature, frame = answer
+    assert signature is not None and frame is not None
+    flat.build(region, numbers, [space.name for space in analysis.language.spaces])
+    params, returns = signature
+    context.notes["signature"] = {"params": params, "returns": returns}
+    integers, _ = integer_registers(analysis.language, analysis.conventions.default)
+    context.notes["parameters"] = integers
+    context.notes["frame"] = frame
+    if rested:
+        context.left_at_rest = frozenset((SIMPLIFY,))
+
+
+def _by_twin(region: Region, context: FunctionContext) -> bool:
+    """Have the compiled twin do what `Heritage.apply` does. False when it does not.
 
     The twin works on the function written out as numbers, so the function is untouched
     until the answer is made in its place.
@@ -171,18 +243,20 @@ def _by_twin(region: Region, language: Language, conventions: Conventions) -> bo
     twin = native.twin("heritage")
     if twin is None or not twin_repeats((SIMPLIFY,)):
         return False
-    told = told_of(language, conventions)
+    analysis = context.analysis
+    told = told_of(analysis.language, analysis.conventions)
     if told is None:
         return False
     try:
         written = flat.write(region, told.spaces)
     except flat.NotWritten:
         return False
-    answer = twin.heritage(written.numbers, told, EVERY_STEP, evaluate)
+    calls = _NumberedCalls(Calls(analysis.program))
+    answer = twin.heritage(written.numbers, told, calls, EVERY_STEP, evaluate)
     # A reason in words says the twin left the function to the Python.
     if isinstance(answer, str):
         return False
-    flat.build(region, answer[1], told.spaces)
+    _made(context, region, answer)
     return True
 
 
@@ -226,14 +300,11 @@ class _Numbered:
         return flat.text_number(label), taken, result
 
 
-def lift_by_twin(
-    analysis: Analysis, entry: int, upto: int = EVERY_STEP
-) -> tuple[bool, list[int]] | None:
-    """Have the compiled twin lift the function at `entry` and do what `into_ssa` does.
+def lift_by_twin(analysis: Analysis, entry: int, upto: int = EVERY_STEP) -> Answer | None:
+    """Have the compiled twin lift the function at `entry` and do what `Heritage.apply` does.
 
-    Gives whether `simplify` left the function at rest, and the function as the numbers
-    `flat.build` takes. None when the twin does not make it: the Python then lifts the
-    function itself, and meets there whatever the twin stopped at.
+    None when the twin does not make it: the Python then lifts the function itself, and
+    meets there whatever the twin stopped at.
     """
     twin = native.twin("lift")
     if twin is None or not twin_repeats((SIMPLIFY,)):
@@ -270,7 +341,8 @@ def lift_by_twin(
         flat.text_number("unimplemented"),
     )
     asked = _Numbered(Facts(analysis))
-    answer = twin.lift(decoding, told, asked, entry, blocks, upto, evaluate)
+    calls = _NumberedCalls(Calls(program))
+    answer = twin.lift(decoding, told, asked, calls, entry, blocks, upto, evaluate)
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else answer
 
@@ -280,27 +352,32 @@ class Heritage:
     name = "heritage"
 
     def begin(self, context: FunctionContext) -> ModuleOp | None:
-        """The function in SSA form, where the compiled twin lifts it and makes it so.
+        """The function as this pass leaves it, where the compiled twin lifts it and does so.
 
         The pipeline asks this in place of lifting, of the pass it runs first. No object
-        is then made for the function as decoded, and `apply` goes on from here.
+        is then made for the function as decoded, nor for anything this pass only makes
+        to take away again, and `apply` has nothing left to do.
         """
         analysis = context.analysis
         made = lift_by_twin(analysis, context.entry)
         if made is None:
             return None
         module = module_of(analysis.program, context.entry, Region())
-        flat.build(body_of(module), made[1], [space.name for space in analysis.language.spaces])
+        _made(context, body_of(module), made)
         context.begun = True
         return module
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        analysis = context.analysis
-        region = body_of(module)
-        # A function `begin` made is in SSA form already.
         begun, context.begun = context.begun, False
-        if not begun and not _by_twin(region, analysis.language, analysis.conventions):
-            into_ssa(region, analysis.language, analysis.conventions)
+        if begun:
+            # What `begin` left at rest is news for the pass after this one.
+            context.left_at_rest = context.found_at_rest
+            return
+        region = body_of(module)
+        if _by_twin(region, context):
+            return
+        analysis = context.analysis
+        into_ssa(region, analysis.language, analysis.conventions)
         # With constants folded, the calls and the stack frame can be read off.
         recover_prototypes(region, context)
         drop_stack_checks(region)

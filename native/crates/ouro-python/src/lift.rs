@@ -1,5 +1,5 @@
-//! Lifting: one function made from the bytes of its blocks and put into SSA
-//! form, with no Python object made for the function as decoded.
+//! Lifting: one function made from the bytes of its blocks and taken through
+//! `heritage`, with no Python object made for the function as decoded.
 //!
 //! [`lift`] takes the place of `ouroboros.passes.lift.lift_function`, of
 //! `ouroboros.passes.flat.write` and of [`heritage`](crate::heritage::heritage)
@@ -10,7 +10,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use ouro_ir::{Callee, Conventions, Machine, Program, Stop, Upto, Userop};
+use ouro_ir::{Callee, Conventions, Layout, Machine, Program, Stop, Upto, Userop};
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
@@ -20,14 +20,12 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
+use crate::calls::Callees;
 use crate::decoder::Image;
 use crate::heritage::{Answer, Counts, Facts};
-use crate::host::{Asked, raised};
+use crate::host::{Asked, NOT_HELD, ask, raised};
 
 static COUNTS: Counts = Counts::new();
-
-/// The Python answered a question with what this crate does not hold.
-const NOT_HELD: Stop = Stop::NotRepeated("the Python answered what the twin does not hold");
 
 /// What the Python tells of the language and of how the program's
 /// instructions are decoded: an object with these attributes. The last five
@@ -86,9 +84,7 @@ impl<'py> Shown<'_, 'py> {
     where
         A: PyCallArgs<'py>,
     {
-        self.facts
-            .call_method1(question, arguments)
-            .map_err(|error| raised(self.facts.py(), error, &mut self.interrupt))
+        ask(self.facts, question, arguments, &mut self.interrupt)
     }
 }
 
@@ -156,12 +152,13 @@ impl Program for Shown<'_, '_> {
     }
 }
 
-/// Lift the function at `entry`, put it into SSA form and simplify it once.
+/// Lift the function at `entry` and take it through `heritage`.
 ///
 /// `decoding` and `facts` say what the Python knows of the language and the
-/// calling convention, and `program` answers what lifting asks of the program.
-/// `blocks` are the function's blocks, lowest first, each with its bytes.
-/// `upto` is the number of an `ouro_ir::Upto`, and what is given back is what
+/// calling convention. `program` answers what lifting asks of the program,
+/// and `calls` where each call goes. `blocks` are the function's blocks,
+/// lowest first, each with its bytes. `upto` is the number of an
+/// `ouro_ir::Upto`, and what is given back is what
 /// [`heritage`](crate::heritage::heritage) gives for the function as the
 /// Python would have lifted and written it.
 #[pyfunction]
@@ -169,10 +166,15 @@ impl Program for Shown<'_, '_> {
     clippy::needless_pass_by_value,
     reason = "a Python list is read into a vector of its own"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one thing the Python hands over, as it has it"
+)]
 pub fn lift<'py>(
     decoding: Decoding<'py>,
     facts: Facts,
     program: &Bound<'py, PyAny>,
+    calls: &Bound<'py, PyAny>,
     entry: u64,
     blocks: Vec<Block<'py>>,
     upto: u32,
@@ -199,20 +201,26 @@ pub fn lift<'py>(
         facts: program,
         interrupt: None,
     };
+    let layout = Layout {
+        entry,
+        spans: &spans,
+    };
     let mut asked = Asked::new(evaluate, None);
+    let mut callees = Callees::new(calls);
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {
         ouro_ir::lift(
             &mut shown,
             &machine,
-            entry,
-            &spans,
+            layout,
             &conventions,
             upto,
             &mut asked,
+            &mut callees,
         )
     }));
-    if let Some(interrupt) = shown.interrupt.or(asked.interrupt) {
+    let interrupt = shown.interrupt.or(asked.interrupt).or(callees.interrupt);
+    if let Some(interrupt) = interrupt {
         return Err(interrupt);
     }
     Ok(COUNTS.answer(run, "the compiled lifting failed"))

@@ -15,6 +15,10 @@
 //!
 //! Each makes its operations in the order the Python makes them, because the
 //! order in which a value gains its readers is part of the answer.
+//!
+//! [`cover`] and [`promote`] run a second time, on the slots of the stack
+//! frame, when `frame` makes values of those: [`Variables`] says which places
+//! a run of them is for.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -55,22 +59,66 @@ pub struct Conventions {
     pub pointer: Place,
     /// How many bytes a callee takes off the stack again as it returns.
     pub extra_pop: i64,
+    /// The registers a call passes whole numbers and addresses in, in their
+    /// order. The arguments a call is cut down to are counted among these.
+    pub integers: Vec<Place>,
+    /// The register a whole number comes back in, when there is one.
+    pub integer_result: Option<Place>,
+    /// The numbers `flat.py` writes the names of `GUARD_FAILURES` as: the
+    /// functions a compiler calls when its stack guard was overwritten.
+    pub guards: Vec<u32>,
+    /// Whether the most significant byte comes first in memory, which is
+    /// where the stack frame is.
+    pub memory_bigendian: bool,
 }
 
 impl Conventions {
-    /// Whether the places of a space are variables: `register` and `unique`.
-    fn holds_variables(&self, space: u32) -> bool {
-        Some(space) == self.register || Some(space) == self.unique
-    }
-
     /// What the Python sorts a place by: the name of its space, its offset
-    /// and its size.
+    /// and its size. Slots of the stack frame are only ever sorted among
+    /// themselves, so their space needs no place among the others.
     fn sort_key(&self, place: Place) -> Result<(u32, u64, u32), Stop> {
+        if place.space == Place::STACK {
+            return Ok((u32::MAX, place.offset, place.size));
+        }
         let rank = self
             .ranks
             .get(place.space as usize)
             .ok_or(Stop::Malformed("a place in a space the language has not"))?;
         Ok((*rank, place.offset, place.size))
+    }
+}
+
+/// Which places a run of [`cover`] takes for variables, and how their bytes
+/// are ordered: the `wanted` and the `bigendian` that `cover` of
+/// `passes/ssa.py` is given.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Variables {
+    /// The spaces whose places are variables.
+    spaces: [Option<u32>; 2],
+    /// Whether the most significant byte of a place comes first.
+    bigendian: bool,
+}
+
+impl Variables {
+    /// The registers and the temporaries, which `into_ssa` makes values of.
+    pub(crate) fn registers(conventions: &Conventions) -> Self {
+        Self {
+            spaces: [conventions.register, conventions.unique],
+            bigendian: conventions.bigendian,
+        }
+    }
+
+    /// The slots of the stack frame, which `recover_frame` makes values of.
+    pub(crate) fn stack(conventions: &Conventions) -> Self {
+        Self {
+            spaces: [Some(Place::STACK), None],
+            bigendian: conventions.memory_bigendian,
+        }
+    }
+
+    /// Whether the places of a space are variables.
+    fn holds(self, space: u32) -> bool {
+        self.spaces.contains(&Some(space))
     }
 }
 
@@ -256,7 +304,7 @@ type Runs = Vec<(u64, u64)>;
 
 /// `_places`: the whole places the function touches, per space in the order
 /// the spaces are first met.
-fn whole_places(function: &Function, conventions: &Conventions) -> Result<Vec<(u32, Runs)>, Stop> {
+fn whole_places(function: &Function, variables: Variables) -> Result<Vec<(u32, Runs)>, Stop> {
     let mut touched: Vec<(u32, BTreeSet<(u64, u64)>)> = Vec::new();
     for block in function.blocks_in_order() {
         for op in function.ops_of(block) {
@@ -264,7 +312,7 @@ fn whole_places(function: &Function, conventions: &Conventions) -> Result<Vec<(u
                 continue;
             }
             let place = place_of(function, op)?;
-            if !conventions.holds_variables(place.space) {
+            if !variables.holds(place.space) {
                 continue;
             }
             let stop = place
@@ -296,11 +344,8 @@ fn whole_places(function: &Function, conventions: &Conventions) -> Result<Vec<(u
 
 /// `cover`: rewrite reads and writes of part of a place as reads and writes
 /// of all of it. Gives the whole places, which are the variables to promote.
-pub(crate) fn cover(
-    function: &mut Function,
-    conventions: &Conventions,
-) -> Result<Vec<Place>, Stop> {
-    let places = whole_places(function, conventions)?;
+pub(crate) fn cover(function: &mut Function, variables: Variables) -> Result<Vec<Place>, Stop> {
+    let places = whole_places(function, variables)?;
     let whole = |place: Place| {
         let runs = places.iter().find(|(space, _)| *space == place.space);
         let found = runs.and_then(|(_, runs)| {
@@ -318,7 +363,7 @@ pub(crate) fn cover(
                 continue;
             }
             let part = place_of(function, op)?;
-            if !conventions.holds_variables(part.space) {
+            if !variables.holds(part.space) {
                 continue;
             }
             let (start, stop) = whole(part)?;
@@ -334,7 +379,7 @@ pub(crate) fn cover(
                     .map_err(|_| Stop::NotRepeated("a place of too many bytes"))?,
             };
             // How many bytes of the place are less significant than the part.
-            let below = if conventions.bigendian {
+            let below = if variables.bigendian {
                 stop - part.offset - size
             } else {
                 part.offset - start
@@ -693,12 +738,8 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, readers, text};
     use crate::kinds::{CALL, CONST};
+    use crate::testing::{MEMORY, REGISTER, TEMPORARY, conventions, register};
 
-    /// The spaces of the language these functions are in, by their places.
-    /// By their names they come in another order: const, ram, register, unique.
-    const TEMPORARY: u32 = 1;
-    const REGISTER: u32 = 2;
-    const MEMORY: u32 = 3;
     /// The types these functions start with, and each by its place.
     const WIDTHS: &[i32] = &[64, 8, 16, 1];
     const QUAD: usize = 0;
@@ -711,30 +752,6 @@ mod tests {
         offset: 0x100,
         size: 1,
     };
-
-    const fn register(offset: u64, size: u32) -> Place {
-        Place {
-            space: REGISTER,
-            offset,
-            size,
-        }
-    }
-
-    /// Two registers for arguments, and the first of them for the result. A
-    /// callee keeps the register at 16, and the stack pointer is at 32.
-    fn conventions() -> Conventions {
-        Conventions {
-            bigendian: false,
-            register: Some(REGISTER),
-            unique: Some(TEMPORARY),
-            ranks: vec![0, 3, 2, 1],
-            arguments: vec![register(0, 8), register(8, 8)],
-            results: vec![register(0, 8)],
-            unaffected: vec![register(16, 8)],
-            pointer: register(32, 8),
-            extra_pop: 0,
-        }
-    }
 
     fn of(place: Place) -> Carried {
         Carried {
@@ -911,7 +928,7 @@ mod tests {
             bigendian,
             ..conventions()
         };
-        let places = cover(&mut function, &conventions).unwrap();
+        let places = cover(&mut function, Variables::registers(&conventions)).unwrap();
         (text(&function), places)
     }
 
@@ -960,7 +977,7 @@ mod tests {
         write(&mut build, block, register(2, 1), byte);
         leave(&mut build, block, &[all]);
         let mut function = build.done();
-        cover(&mut function, &conventions()).unwrap();
+        cover(&mut function, Variables::registers(&conventions())).unwrap();
         assert_eq!(
             text(&function),
             [concat!(
@@ -986,12 +1003,12 @@ mod tests {
         let mut function = build.done();
         // Bytes 2 to 6 and 4 to 8 share two. Places that only touch stay apart.
         assert_eq!(
-            whole_places(&function, &conventions()).unwrap(),
+            whole_places(&function, Variables::registers(&conventions())).unwrap(),
             [(REGISTER, vec![(0, 2), (2, 8), (8, 16), (16, 17), (24, 26)])]
         );
         // `cover` gives them as places, in the order of where they start.
         assert_eq!(
-            cover(&mut function, &conventions()).unwrap(),
+            cover(&mut function, Variables::registers(&conventions())).unwrap(),
             [
                 register(0, 2),
                 register(2, 6),
@@ -1011,7 +1028,7 @@ mod tests {
         write(&mut build, block, register(4, 2), part);
         leave(&mut build, block, &[all]);
         let mut function = build.done();
-        cover(&mut function, &conventions()).unwrap();
+        cover(&mut function, Variables::registers(&conventions())).unwrap();
         let shifts: Vec<i32> = function
             .ops_of(block)
             .filter(|op| function[*op].kind == CONST)

@@ -1258,7 +1258,8 @@ pub(crate) mod testing {
         }
     }
 
-    /// `read` for `pcode.read`, `br` for `cf.br`, `INT_ADD` for a computation.
+    /// `read` for `pcode.read`, `br` for `cf.br`, `high.call` as it is, and
+    /// `INT_ADD` for a computation.
     fn name_of(kind: Kind) -> String {
         let names = if is_computation(kind) {
             OPCODE_NAMES
@@ -1267,14 +1268,24 @@ pub(crate) mod testing {
         };
         let named = names.iter().find(|(_, number)| *number == kind);
         match named {
-            Some((name, _)) => name.rsplit('.').next().unwrap_or(name).to_owned(),
+            // Only the two dialects every function is made of go unsaid.
+            Some((name, _)) => {
+                let short = name.strip_prefix("pcode.");
+                short
+                    .or(name.strip_prefix("cf."))
+                    .unwrap_or(name)
+                    .to_owned()
+            }
             None if kind >= OTHER => format!("other{}", kind - OTHER),
             None => format!("p-code {kind}"),
         }
     }
 
     fn place(place: Place) -> String {
-        format!("{}:{:x}:{}", place.space, place.offset, place.size)
+        match place.stack_offset() {
+            Some(offset) => format!("stack:{offset}:{}", place.size),
+            None => format!("{}:{:x}:{}", place.space, place.offset, place.size),
+        }
     }
 
     fn places(places: &[Place]) -> String {
@@ -1284,9 +1295,10 @@ pub(crate) mod testing {
 
     /// What an operation carries, in square brackets after its name: a place
     /// as `space:offset:size`, where a call or a jump goes after `->`, the
-    /// registers of a call after `in` and `out`, a userop as `#number`, and
-    /// last the address the operation came from, after `@`. Nothing for an
-    /// operation that carries nothing.
+    /// registers of a call after `in` and `out`, a userop as `#number`, the
+    /// name of a call by name as `named#number`, an object in the stack frame
+    /// as `frame:offset:size`, and last the address the operation came from,
+    /// after `@`. Nothing for an operation that carries nothing.
     fn carried(function: &Function, op: OpId) -> String {
         let Some(carried) = function.records.get(function[op].carried) else {
             return "[?]".to_owned();
@@ -1305,6 +1317,12 @@ pub(crate) mod testing {
             More::Targets(targets) => {
                 let all: Vec<String> = targets.iter().map(|to| format!("{to:x}")).collect();
                 parts.push(format!("->{}", all.join(",")));
+            }
+            More::Named(number) => parts.push(format!("named#{number}")),
+            More::Variable { offset, size } => parts.push(format!("frame:{offset}:{size}")),
+            More::Outputs { target, outputs } => {
+                parts.extend(target.map(|target| format!("->{target:x}")));
+                parts.push(format!("out({})", places(outputs)));
             }
         }
         parts.extend(carried.at.map(|at| format!("@{at:x}")));

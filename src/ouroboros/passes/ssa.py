@@ -40,6 +40,9 @@ SUBPIECE = OPCODE_NUMBERS["SUBPIECE"]
 
 REGISTER = "register"
 UNIQUE = "unique"
+# Where the slots of a stack frame are, once they are variables. It is no space of the
+# language: a slot is counted from the stack pointer on entry, below zero or not.
+STACK = "stack"
 
 
 def to_cf(region: Region) -> None:

@@ -43,6 +43,11 @@ pub const CJUMP: Kind = 214;
 pub const JUMPIND: Kind = 215;
 /// `pcode.return`: leave the function.
 pub const RETURN: Kind = 216;
+/// `high.call`: a call of a function known by name, with the arguments it
+/// really takes.
+pub const HIGH_CALL: Kind = 217;
+/// `high.var`: the address of an object that lives in the stack frame.
+pub const HIGH_VAR: Kind = 218;
 /// The first of the kinds given to classes this crate knows nothing more of.
 pub const OTHER: Kind = 1000;
 
@@ -175,6 +180,8 @@ pub const CLASS_NAMES: &[(&str, Kind)] = &[
     ("pcode.cbranch", CJUMP),
     ("pcode.branchind", JUMPIND),
     ("pcode.return", RETURN),
+    ("high.call", HIGH_CALL),
+    ("high.var", HIGH_VAR),
 ];
 
 /// Whether a kind is a computation: it works one value out of its inputs and
@@ -282,7 +289,7 @@ impl Facts {
     #[must_use]
     pub const fn named(kind: Kind) -> Option<Self> {
         Some(match kind {
-            LOAD | READ | WRITE | STORE | CALL | CALLIND | CALLOTHER => Self::ACTS,
+            LOAD | READ | WRITE | STORE | CALL | CALLIND | CALLOTHER | HIGH_CALL => Self::ACTS,
             JUMP | CJUMP | JUMPIND | RETURN => Self::ENDS,
             BRANCH => Self {
                 hands: 1,
@@ -294,7 +301,7 @@ impl Facts {
                 ends: true,
                 dead_unread: false,
             },
-            CONST | BOOL | INPUT | UNDEF => Self::COMPUTES,
+            CONST | BOOL | INPUT | UNDEF | HIGH_VAR => Self::COMPUTES,
             _ if is_computation(kind) => Self::COMPUTES,
             _ => return None,
         })
@@ -325,7 +332,7 @@ mod tests {
             Some(false)
         );
         assert_eq!(Facts::named(OTHER), None);
-        assert_eq!(Facts::named(217), None);
+        assert_eq!(Facts::named(219), None);
     }
 
     #[test]
@@ -339,5 +346,9 @@ mod tests {
         assert_eq!(Facts::named(INPUT), Some(Facts::COMPUTES));
         assert_eq!(Facts::named(STORE), Some(Facts::ACTS));
         assert_eq!(Facts::named(RETURN), Some(Facts::ENDS));
+        // A call by name may do anything, and the address of an object in
+        // the frame is only worked out.
+        assert_eq!(Facts::named(HIGH_CALL), Some(Facts::ACTS));
+        assert_eq!(Facts::named(HIGH_VAR), Some(Facts::COMPUTES));
     }
 }

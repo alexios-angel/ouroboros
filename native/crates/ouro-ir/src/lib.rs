@@ -1,5 +1,5 @@
-//! `simplify` of `ouro`'s decompiler, the lifting of a function and the steps
-//! that put it into SSA form, compiled.
+//! `simplify` of `ouro`'s decompiler, the lifting of a function and all of
+//! its `heritage`, compiled.
 //!
 //! This crate is a *twin* of the Python in `src/ouroboros/passes/`. It repeats
 //! what that code does to one function, in the order it does it, and must
@@ -15,6 +15,9 @@
 //! | `dialect`      | the operations `dialects/pcode.py` makes            |
 //! | `lift`         | `lift.py`: one function as decoded                  |
 //! | `ssa`          | the steps of `ssa.py`, which `heritage.py` runs     |
+//! | `prototype`    | `prototype.py`: what calls pass and a function takes |
+//! | `frame`        | `frame.py`: the stack frame                         |
+//! | `heritage`     | `Heritage.apply` of `heritage.py`: those, in order  |
 //! | `number`       | the Python's whole numbers, in 512 bits             |
 //! | `worklist`     | `xdsl/utils/worklist.py`                            |
 //! | `rewrite`      | how a rule is applied (`rules.py`, xDSL's rewriter) |
@@ -51,7 +54,9 @@
 //!
 //! Two things the twin asks of the Python while it works, through a [`Host`]:
 //! what a computation of constants comes to, and whether two operations it
-//! knows nothing more of carry the same attributes.
+//! knows nothing more of carry the same attributes. Lifting asks a
+//! [`Program`] what the program holds, and `heritage` asks [`Calls`] where
+//! each call goes.
 
 #![forbid(unsafe_code)]
 
@@ -59,7 +64,9 @@ mod carried;
 mod cleanups;
 mod dialect;
 mod dominance;
+mod frame;
 mod function;
+mod heritage;
 pub mod kinds;
 mod known_bits;
 mod lift;
@@ -67,6 +74,7 @@ mod liveness;
 mod mba;
 mod merge_blocks;
 mod number;
+mod prototype;
 mod regions;
 mod rewrite;
 mod rules;
@@ -76,8 +84,10 @@ mod wire;
 mod worklist;
 
 pub use carried::Place;
+pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use number::Number;
+pub use prototype::{Called, Calls, Count, Signature};
 pub use rules::Rule;
 pub use ssa::Conventions;
 
@@ -230,49 +240,13 @@ pub fn run(
     wire::write(&function, answered)
 }
 
-/// How far [`heritage`] goes. The stops before the last exist so that a test
-/// can hold each step against the Python's; `ouro` itself asks for them all.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Upto {
-    /// Nothing is done: the function is read and written back.
-    Written,
-    /// `to_cf`.
-    ToCf,
-    /// `call_effects`.
-    CallEffects,
-    /// `cover`.
-    Cover,
-    /// `clobber`.
-    Clobber,
-    /// `promote`.
-    Promote,
-    /// The first `simplify` of `heritage`, with the rules of its own group.
-    Simplify,
-}
-
-impl Upto {
-    /// The stop the Python names by this number.
-    #[must_use]
-    pub const fn from_number(number: u32) -> Option<Self> {
-        Some(match number {
-            0 => Self::Written,
-            1 => Self::ToCf,
-            2 => Self::CallEffects,
-            3 => Self::Cover,
-            4 => Self::Clobber,
-            5 => Self::Promote,
-            6 => Self::Simplify,
-            _ => return None,
-        })
-    }
-}
-
-/// Put a function as decoded into SSA form and simplify it once: the first
-/// half of `Heritage.apply` in `passes/heritage.py`, as far as `upto` says.
+/// Take a function as decoded through `Heritage.apply` of
+/// `passes/heritage.py`, as far as `upto` says: into SSA form, each call cut
+/// down to the arguments it passes, the check of the stack guard taken out
+/// and the stack frame recovered, with a `simplify` after each.
 ///
-/// `written` is the function written whole. Gives whether `simplify` left it
-/// at rest (false when it was not run) and the function as it then is,
-/// written whole.
+/// `written` is the function written whole. `calls` answers where each call
+/// goes.
 ///
 /// # Errors
 ///
@@ -283,37 +257,26 @@ pub fn heritage(
     conventions: &Conventions,
     upto: Upto,
     host: &mut dyn Host,
-) -> Result<(bool, Vec<i64>), Stop> {
+    calls: &mut dyn Calls,
+) -> Result<Done, Stop> {
     let mut function = wire::read(written)?;
-    if upto >= Upto::ToCf {
-        ssa::to_cf(&mut function)?;
-    }
-    if upto >= Upto::CallEffects {
-        ssa::call_effects(&mut function, conventions)?;
-    }
-    if upto >= Upto::Cover {
-        let places = ssa::cover(&mut function, conventions)?;
-        if upto >= Upto::Clobber {
-            ssa::clobber(&mut function, conventions, &places)?;
-        }
-        if upto >= Upto::Promote {
-            ssa::promote(&mut function, conventions, &places)?;
-        }
-    }
-    let mut rested = false;
-    if upto >= Upto::Simplify {
-        let mut apply = rewrite::Apply::new(&[Group::Simplify]);
-        rested = simplify::simplify(&mut function, host, &mut apply)?;
-    }
-    Ok((rested, wire::write_whole(&function)?))
+    heritage::apply(&mut function, conventions, upto, host, calls)
 }
 
-/// Lift the function at `entry` and do with it as [`heritage`] does: all of
-/// `lift_function` of `passes/lift.py`, and then the first half of
-/// `Heritage.apply`, as far as `upto` says.
-///
-/// `spans` are the function's blocks as the program has them, each from its
-/// first address to one past its last, in the order of where they start.
+/// How a function is laid out in the program: where it is entered, and its
+/// blocks.
+#[derive(Clone, Copy, Debug)]
+pub struct Layout<'a> {
+    /// The address the function is entered at.
+    pub entry: u64,
+    /// Its blocks as the program has them, each from its first address to
+    /// one past its last, in the order of where they start.
+    pub spans: &'a [(u64, u64)],
+}
+
+/// Lift a function and do with it as [`heritage`] does: all of
+/// `lift_function` of `passes/lift.py`, and then `Heritage.apply`, as far as
+/// `upto` says.
 ///
 /// # Errors
 ///
@@ -322,25 +285,114 @@ pub fn heritage(
 pub fn lift(
     program: &mut dyn Program,
     machine: &Machine,
-    entry: u64,
-    spans: &[(u64, u64)],
+    layout: Layout<'_>,
     conventions: &Conventions,
     upto: Upto,
     host: &mut dyn Host,
-) -> Result<(bool, Vec<i64>), Stop> {
-    let function = lift::lift(program, machine, entry, spans)?;
+    calls: &mut dyn Calls,
+) -> Result<Done, Stop> {
+    let function = lift::lift(program, machine, layout.entry, layout.spans)?;
     // ponytail: the function is written out and read back, so the steps after
     // see exactly what they see of a function the Python wrote. Hand it over
     // as it is when a profile shows the round trip.
-    heritage(&wire::write_whole(&function)?, conventions, upto, host)
+    let written = wire::write_whole(&function)?;
+    heritage(&written, conventions, upto, host, calls)
 }
 
 /// What the tests of more than one module share.
 #[cfg(test)]
 pub(crate) mod testing {
+    use rustc_hash::FxHashMap;
+
     use crate::kinds::opcode::{INT_ADD, INT_MULT, INT_SUB};
     use crate::number::{Number, mask};
-    use crate::{Host, Stop};
+    use crate::{Called, Calls, Conventions, Count, Host, Place, Stop};
+
+    /// The spaces of the language these tests make their functions in.
+    pub(crate) const TEMPORARY: u32 = 1;
+    pub(crate) const REGISTER: u32 = 2;
+    pub(crate) const MEMORY: u32 = 3;
+    /// The number the name of the function that reports an overwritten
+    /// stack guard is written as.
+    pub(crate) const GUARD: u32 = 9;
+
+    pub(crate) const fn register(offset: u64, size: u32) -> Place {
+        Place {
+            space: REGISTER,
+            offset,
+            size,
+        }
+    }
+
+    /// Two registers for arguments, the first of them for the result, one a
+    /// callee keeps, and the stack pointer. The least significant byte comes
+    /// first, in a register and in memory.
+    pub(crate) fn conventions() -> Conventions {
+        Conventions {
+            bigendian: false,
+            register: Some(REGISTER),
+            unique: Some(TEMPORARY),
+            ranks: vec![0, 3, 2, 1],
+            arguments: vec![register(0, 8), register(8, 8)],
+            results: vec![register(0, 8)],
+            unaffected: vec![register(16, 8)],
+            pointer: register(32, 8),
+            extra_pop: 0,
+            integers: vec![register(0, 8), register(8, 8)],
+            integer_result: Some(register(0, 8)),
+            guards: vec![GUARD],
+            memory_bigendian: false,
+        }
+    }
+
+    /// What a test's program says of a callee it does not know.
+    pub(crate) const NOBODY: Called = Called {
+        name: None,
+        count: Count::AsSet,
+    };
+
+    /// One thing [`Callees`] was asked.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum Question {
+        At(u64),
+        Through(u64),
+        Nobody,
+        Conversions(u64),
+    }
+
+    /// A program as a test says it is: the functions at addresses, what is
+    /// imported at slots, and how many values the format texts at addresses
+    /// ask for. Of anything else it knows nothing. It keeps what it was
+    /// asked, in order.
+    #[derive(Default)]
+    pub(crate) struct Callees {
+        pub at: FxHashMap<u64, Called>,
+        pub through: FxHashMap<u64, Called>,
+        pub formats: FxHashMap<u64, u32>,
+        pub asked: Vec<Question>,
+    }
+
+    impl Calls for Callees {
+        fn at(&mut self, target: u64) -> Result<Called, Stop> {
+            self.asked.push(Question::At(target));
+            Ok(self.at.get(&target).copied().unwrap_or(NOBODY))
+        }
+
+        fn through(&mut self, slot: u64) -> Result<Called, Stop> {
+            self.asked.push(Question::Through(slot));
+            Ok(self.through.get(&slot).copied().unwrap_or(NOBODY))
+        }
+
+        fn nobody(&mut self) -> Result<Called, Stop> {
+            self.asked.push(Question::Nobody);
+            Ok(NOBODY)
+        }
+
+        fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop> {
+            self.asked.push(Question::Conversions(address));
+            Ok(self.formats.get(&address).copied())
+        }
+    }
 
     /// A host that can add, take away and multiply, which is all the tests
     /// fold. Of any other computation it says what `evaluate` says of one it
@@ -372,99 +424,5 @@ pub(crate) mod testing {
         fn extras(&mut self, _: u32) -> Result<u32, Stop> {
             Ok(0)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::testing::Arithmetic;
-    use super::*;
-    use crate::carried::{Carried, More};
-    use crate::function::testing::Build;
-    use crate::kinds::{CALL, JUMP, READ, RETURN, WRITE};
-
-    const REGISTER: u32 = 2;
-
-    const fn register(offset: u64, size: u32) -> Place {
-        Place {
-            space: REGISTER,
-            offset,
-            size,
-        }
-    }
-
-    /// Two registers for arguments, the first of them for the result, and
-    /// one a callee keeps.
-    fn conventions() -> Conventions {
-        Conventions {
-            bigendian: false,
-            register: Some(REGISTER),
-            unique: Some(1),
-            ranks: vec![0, 3, 2, 1],
-            arguments: vec![register(0, 8), register(8, 8)],
-            results: vec![register(0, 8)],
-            unaffected: vec![register(16, 8)],
-            pointer: register(32, 8),
-            extra_pop: 0,
-        }
-    }
-
-    /// A function as decoded on which every step has something to do: it
-    /// jumps to a block that reads half a register, calls, writes the half
-    /// to another register and returns.
-    fn decoded() -> Vec<i64> {
-        let of = |place| Carried {
-            at: None,
-            more: More::Place(place),
-        };
-        let at = |address, more| Carried {
-            at: Some(address),
-            more,
-        };
-        let mut build = Build::new(&[64, 32]);
-        let (entry, body) = (build.block(&[]), build.block(&[]));
-        build.carrying(entry, JUMP, at(0x1000, More::Nothing), &[], &[], &[body]);
-        let half = build.carrying(body, READ, of(register(0, 4)), &[], &[1], &[]);
-        let half = build.result(half);
-        let known = at(0x1004, More::Target(0x2000));
-        build.carrying(body, CALL, known, &[], &[], &[]);
-        build.carrying(body, WRITE, of(register(8, 4)), &[half], &[], &[]);
-        build.carrying(body, RETURN, at(0x1009, More::Nothing), &[], &[], &[]);
-        wire::write_whole(&build.done()).unwrap()
-    }
-
-    #[test]
-    fn each_stop_runs_the_steps_before_it_and_no_other() {
-        let written = decoded();
-        let conventions = conventions();
-        let whole = |function: &function::Function| wire::write_whole(function).unwrap();
-
-        // The function after each step, the steps run here one by one.
-        let mut function = wire::read(&written).unwrap();
-        let mut after = vec![written.clone()];
-        ssa::to_cf(&mut function).unwrap();
-        after.push(whole(&function));
-        ssa::call_effects(&mut function, &conventions).unwrap();
-        after.push(whole(&function));
-        let places = ssa::cover(&mut function, &conventions).unwrap();
-        after.push(whole(&function));
-        ssa::clobber(&mut function, &conventions, &places).unwrap();
-        after.push(whole(&function));
-        ssa::promote(&mut function, &conventions, &places).unwrap();
-        after.push(whole(&function));
-        let mut apply = rewrite::Apply::new(&[Group::Simplify]);
-        let rested = simplify::simplify(&mut function, &mut Arithmetic, &mut apply).unwrap();
-        after.push(whole(&function));
-        // Every step changed the function, so no stop is held against what
-        // another stop gives.
-        assert!(after.windows(2).all(|pair| pair[0] != pair[1]));
-
-        for (number, expected) in after.iter().enumerate() {
-            let upto = Upto::from_number(number as u32).unwrap();
-            let found = heritage(&written, &conventions, upto, &mut Arithmetic).unwrap();
-            let rests = upto == Upto::Simplify && rested;
-            assert_eq!(found, (rests, expected.clone()), "stopped at {upto:?}");
-        }
-        assert_eq!(Upto::from_number(after.len() as u32), None);
     }
 }

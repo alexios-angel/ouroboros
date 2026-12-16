@@ -8,7 +8,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and the first half of `passes/heritage.py`: the steps of `passes/ssa.py` that put a decoded function into SSA form, with the `simplify` that follows them; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/heritage.py` with what it runs: the steps of `passes/ssa.py` that put a decoded function into SSA form, `passes/prototype.py`, the taking out of the stack guard's check and `passes/frame.py`, with the `simplify` after each; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
 
@@ -63,19 +63,24 @@ name some 150 crates that are never built.
 - `simplify` works on a copy of the function that `passes/flat.py` writes
   out as numbers, and its answer is put onto the Python's objects only when
   it is whole, so a stop leaves the function untouched.
-- The first half of `heritage` is given a decoded function written whole:
-  the same numbers, and with them a record of all an operation carries (the
-  address it came from, the place it reads or writes, where a call goes).
-  It answers with the function in SSA form, written the same way, and
-  `flat.build` makes that anew in place of the decoded one. Most of what
-  was decoded is gone by then, so no Python object is made for it. A stop
-  leaves the decoded function as it was, and the Python's own steps run.
+- `heritage` is given a decoded function written whole: the same numbers,
+  and with them a record of all an operation carries (the address it came
+  from, the place it reads or writes, where a call goes). It answers with
+  the function as the pass leaves it (in SSA form, each call cut down to
+  the arguments it passes, the stack frame recovered), written the same
+  way, and with the signature and the frame it found. `flat.build` makes
+  that anew in place of the decoded one. Most of what was decoded is gone
+  by then, so no Python object is made for it. What the twin has to know
+  of a callee (its name, how its arguments are counted, how many values a
+  format's text asks for) it asks the Python: `Calls` of
+  `passes/prototype.py`, which answers the Python's own pass too. A stop
+  leaves the decoded function as it was, and the Python's own pass runs.
 - Lifting is given the bytes of each of the function's blocks and decodes
   them itself. What else it has to know of the program (where a call really
   goes, whether it comes back, where a computed jump leads, which service a
   system call asks for) it asks the Python: `Facts` of `passes/lift.py`,
-  which answers the Python's own lifter too. It goes straight on into the
-  steps above, so no Python object is made for the function as decoded. A
+  which answers the Python's own lifter too. It goes straight on into
+  `heritage`, so no Python object is made for the function as decoded. A
   stop (an instruction the compiled decoder does not take, an answer there
   is no room for) leaves the function to the Python's lifter, which meets
   there whatever the twin stopped at.
