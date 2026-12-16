@@ -70,7 +70,9 @@ What comes back, when the twin did the work (when it did not, it gives its reaso
 words and no numbers):
 
     1
-    1 when the function came to rest
+    what the step answered: for `simplify`, 1 when the function came to rest; where
+        it also looked at what is left for the folds of `known_bits.settle`, the
+        bit of each fold that would find nothing is added
     how many new types, then the width of each
     how many new operations, then for each: its kind, the type of its result, and for
         a constant its number in words, as a constant is written
@@ -600,7 +602,8 @@ def put(region: Region, written: Written, answer: list[int]) -> bool:
     gone is left of it here: no place in a block, and nobody reading or read.
     """
     assert answer[0] == 1
-    rested = bool(answer[1])
+    # The lowest bit: a step that looked at more says so in the bits above it.
+    rested = bool(answer[1] & 1)
     at = 2
     types = list(written.types)
     count = answer[at]

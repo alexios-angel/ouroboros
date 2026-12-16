@@ -18,6 +18,7 @@
 //! can require that there were none.
 
 mod calls;
+mod constants;
 mod decoder;
 mod heritage;
 mod host;
@@ -33,6 +34,8 @@ mod module {
     use pyo3::prelude::*;
 
     #[pymodule_export]
+    use crate::constants::constants;
+    #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Image};
     #[pymodule_export]
     use crate::heritage::{heritage, heritage_counts};
@@ -45,6 +48,7 @@ mod module {
 
     /// Tell the Python which layout of a language image this build reads, the
     /// p-code numbers `simplify` knows by name and those the value sets do,
+    /// the folds of `settle` it can say would find nothing, each with its bit,
     /// and the classes the twins know by name: each with its kind and what
     /// the twins take for granted of it (how many successors it hands values
     /// to, whether it ends a block, whether it is dead once nothing reads it).
@@ -52,6 +56,7 @@ mod module {
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("IMAGE_FORMAT", ouro_sleigh::image::FORMAT)?;
         module.add("OPCODE_NAMES", ouro_ir::kinds::OPCODE_NAMES.to_vec())?;
+        module.add("SETTLE_FOLDS", ouro_ir::FOLDS.to_vec())?;
         module.add("VALUE_SET_OPCODES", ouro_analysis::opcode::NAMES.to_vec())?;
         let classes: Vec<_> = ouro_ir::kinds::CLASS_NAMES
             .iter()

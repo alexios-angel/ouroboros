@@ -99,7 +99,7 @@ impl Host for Asked<'_, '_> {
 
 /// A number as it is handed to the Python: a `BigUint`, which like a Python
 /// integer has no widest. It goes over as its bytes, the lowest first.
-fn to_python(number: &Number) -> BigUint {
+pub fn to_python(number: &Number) -> BigUint {
     BigUint::from_bytes_le(&number.to_le_bytes::<{ Number::BYTES }>())
 }
 

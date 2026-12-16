@@ -30,6 +30,8 @@
 //! | `liveness`     | what is live there, and the deleting of the rest    |
 //! | `merge_blocks` | the merging of blocks that do the same, there       |
 //! | `simplify`     | the rounds of `simplify.py`                         |
+//! | `constants`    | `dataflow.py`: what can run, and what is one number |
+//! | `folds`        | what `settle` of `known_bits.py` would still find   |
 //!
 //! # How a function comes in and goes out
 //!
@@ -62,8 +64,10 @@
 
 mod carried;
 mod cleanups;
+mod constants;
 mod dialect;
 mod dominance;
+mod folds;
 mod frame;
 mod function;
 mod heritage;
@@ -84,6 +88,8 @@ mod wire;
 mod worklist;
 
 pub use carried::Place;
+pub use constants::Seen;
+pub use folds::FOLDS;
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use number::Number;
@@ -146,6 +152,9 @@ pub enum Step {
     DropUnusedLoads,
     /// `clean_regions`.
     CleanRegions,
+    /// `simplify`, and then a look at what is left in the function for the
+    /// folds that `settle` of `passes/known_bits.py` runs after it.
+    SimplifyAndLook,
 }
 
 impl Step {
@@ -159,6 +168,7 @@ impl Step {
             3 => Self::MergeRepeats,
             4 => Self::DropUnusedLoads,
             5 => Self::CleanRegions,
+            6 => Self::SimplifyAndLook,
             _ => return None,
         })
     }
@@ -213,6 +223,9 @@ impl Group {
 /// [`Step::Simplify`] it is 1 when the function came to rest. For the others
 /// it is 1 when the step changed something; [`Step::CleanRegions`] adds 2
 /// when an argument went that did not count as a change.
+/// [`Step::SimplifyAndLook`] answers as [`Step::Simplify`] does, and adds the
+/// bit of each of the [`FOLDS`] that would find nothing in the function as
+/// it is left.
 ///
 /// # Errors
 ///
@@ -228,6 +241,10 @@ pub fn run(
     let mut apply = rewrite::Apply::new(groups);
     let answered = match step {
         Step::Simplify => i64::from(simplify::simplify(&mut function, host, &mut apply)?),
+        Step::SimplifyAndLook => {
+            let rested = simplify::simplify(&mut function, host, &mut apply)?;
+            i64::from(rested) | folds::nothing_for(&function, host)
+        }
         Step::Rules => i64::from(rewrite::run_rules(&mut function, host, &mut apply)?),
         Step::NarrowArguments => i64::from(cleanups::narrow_arguments(&mut function)?),
         Step::MergeRepeats => i64::from(cleanups::merge_repeats(&mut function)?),
@@ -238,6 +255,32 @@ pub fn run(
         }
     };
     wire::write(&function, answered)
+}
+
+/// What [`constants`] found of a written function.
+#[derive(Debug)]
+pub struct Found {
+    /// Whether each block can run, the blocks in the order they were written.
+    pub runs: Vec<bool>,
+    /// What is known of each value, the values in the order they were written.
+    pub seen: Vec<Seen>,
+}
+
+/// Which blocks of a written function can run, and which of its values are
+/// one number whichever way they are reached: `run` of `passes/dataflow.py`.
+/// Nothing is changed; `propagate_constants` of the Python writes what this
+/// finds.
+///
+/// # Errors
+///
+/// A [`Stop`], when this crate cannot say what the Python would find.
+pub fn constants(written: &[i64], host: &mut dyn Host) -> Result<Found, Stop> {
+    let function = wire::read(written)?;
+    let found = constants::Constants::of(&function, host)?;
+    Ok(Found {
+        runs: found.runs,
+        seen: found.seen,
+    })
 }
 
 /// Take a function as decoded through `Heritage.apply` of

@@ -35,6 +35,7 @@ _SIMPLIFY: Final = (
     "passes/rules.py",
     "passes/known_bits.py",
     "passes/mba.py",
+    "passes/dataflow.py",
     "passes/simplify_regions.py",
     "passes/dominance.py",
     "passes/cfg_to_scf.py",

@@ -1068,7 +1068,9 @@ pub(crate) mod testing {
     use super::{BlockId, Function, OpId, TypeId, ValueId, Written, WrittenOp, add_use};
     use crate::carried::{Carried, CarriedId, More, Place};
     use crate::kinds::is_computation;
-    use crate::kinds::{BRANCH, CLASS_NAMES, CONST, Facts, Kind, OPCODE_NAMES, OTHER, SPLIT};
+    use crate::kinds::{
+        BRANCH, CLASS_NAMES, CONST, Facts, JUMPIND, Kind, OPCODE_NAMES, OTHER, SPLIT,
+    };
     use crate::number::Number;
 
     /// Builds a function an operation at a time, each reader put at the head
@@ -1245,6 +1247,20 @@ pub(crate) mod testing {
                     carried,
                 },
             )
+        }
+
+        /// A computed jump on `target` that leads to each of `ways`.
+        pub(crate) fn computed_jump(
+            &mut self,
+            block: BlockId,
+            target: ValueId,
+            ways: &[BlockId],
+        ) -> OpId {
+            let noted = Carried {
+                at: None,
+                more: More::Targets(vec![0x1000; ways.len()]),
+            };
+            self.carrying(block, JUMPIND, noted, &[target], &[], ways)
         }
 
         /// The function, everything in it counted as written by the Python.

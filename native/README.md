@@ -8,7 +8,7 @@ built. `CLAUDE.md` section 29 has the rules.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/heritage.py` with what it runs: the steps of `passes/ssa.py` that put a decoded function into SSA form, `passes/prototype.py`, the taking out of the stack guard's check and `passes/frame.py`, with the `simplify` after each; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/heritage.py` with what it runs: the steps of `passes/ssa.py` that put a decoded function into SSA form, `passes/prototype.py`, the taking out of the stack guard's check and `passes/frame.py`, with the `simplify` after each; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/dataflow.py` finds in one | (nothing; it knows no Python) |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py`, the order `analysis/dataflow/graph.py` gives a function's nodes, and `evaluate` of `emulation/vm.py` | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
@@ -65,6 +65,16 @@ name some 150 crates that are never built.
 - `simplify` works on a copy of the function that `passes/flat.py` writes
   out as numbers, and its answer is put onto the Python's objects only when
   it is whole, so a stop leaves the function untouched.
+- After a `simplify` that `settle` of `passes/known_bits.py` asks for, the
+  twin says which of the four folds `settle` runs next would find nothing
+  in the function as it left it, and `settle` leaves those out. It says so
+  only where that is sure; where it is not, the fold looks for itself.
+- The constant propagation of `passes/dataflow.py` asks the twin which
+  blocks can run and which values are one number, in place of xDSL's
+  solver, and writes what was found itself. Every rule of that analysis
+  only ever lets more run or says less of a value, so there is one answer
+  whatever order the rules are asked in, and the twin asks them block
+  after block.
 - `heritage` is given a decoded function written whole: the same numbers,
   and with them a record of all an operation carries (the address it came
   from, the place it reads or writes, where a call goes). It answers with

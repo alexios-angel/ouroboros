@@ -206,6 +206,18 @@ def well_linked(region: Region) -> None:
     assert slots == len(read_by)
 
 
+def copy_of(module: ModuleOp, numbers: list[int]) -> ModuleOp:
+    """A copy of a function with every list of readers in the function's own order.
+
+    Cloning alone lists a value's readers in the order the clone was built, and the
+    order of work goes by the lists. `numbers` is the function, written.
+    """
+    copy = module.clone()
+    region = body_of(copy)
+    flat.put(region, flat.write(region), unchanged(numbers))
+    return copy
+
+
 def shape_of(module: ModuleOp) -> tuple[str, list[list[tuple[int, int]]]]:
     """A function as printed, and who reads each value and leads to each block, in order.
 
@@ -339,18 +351,36 @@ def through_the_pipeline(
     `around` is given the function, the region, the rule groups that were asked for and a
     call that runs that `simplify`, whichever pass asked. The functions are those
     `corpus_functions` gives.
+
+    The `simplify` that `settle` asks for also says what is left for its folds. `around`
+    is told of that run as of any other, and `settle` still gets all that was said.
     """
     for name in DEFAULT_PASSES:
         registry.get("passes", name)
-    whole = simplify_module.simplify
+    whole, and_look = simplify_module.simplify, simplify_module.simplify_and_look
     now: list[ModuleOp] = []
 
     def watched(region: Region, groups: tuple[str, ...] = (simplify_module.GROUP,)) -> bool:
         return around(now[-1], region, groups, lambda: whole(region, groups))
 
+    def watched_look(region: Region, groups: tuple[str, ...]) -> int:
+        said: list[int] = []
+
+        def run() -> bool:
+            said.append(and_look(region, groups))
+            return bool(said[-1] & simplify_module.RESTED)
+
+        around(now[-1], region, groups, run)
+        (seen,) = said
+        return seen
+
     for name, held in list(sys.modules.items()):
-        if name.startswith("ouroboros.") and getattr(held, "simplify", None) is whole:
+        if not name.startswith("ouroboros."):
+            continue
+        if getattr(held, "simplify", None) is whole:
             monkeypatch.setattr(held, "simplify", watched)
+        if getattr(held, "simplify_and_look", None) is and_look:
+            monkeypatch.setattr(held, "simplify_and_look", watched_look)
     # The compiled `heritage` runs every `simplify` of the pass itself, where `around`
     # would not be asked. Here the Python does the pass, so every run is seen.
     monkeypatch.setattr(heritage_module, "_by_twin", lambda *_: False)

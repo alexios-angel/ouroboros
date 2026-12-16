@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import shape_of, small, through_the_pipeline, unchanged
+from tests.support import copy_of, shape_of, small, through_the_pipeline
 from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ModuleOp, i1
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
@@ -94,18 +94,6 @@ def twin() -> Any:
     module = native.twin("simplify")
     assert module is not None
     return module
-
-
-def copy_of(module: ModuleOp, numbers: list[int]) -> ModuleOp:
-    """A copy of a function with every list of readers in the function's own order.
-
-    Cloning alone lists a value's readers in the order the clone was built, and the
-    order of work goes by the lists. `numbers` is the function, written.
-    """
-    copy = module.clone()
-    region = body_of(copy)
-    flat.put(region, flat.write(region), unchanged(numbers))
-    return copy
 
 
 def both_ways(

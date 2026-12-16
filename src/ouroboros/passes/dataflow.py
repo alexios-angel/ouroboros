@@ -10,11 +10,17 @@ The two analyses feed each other. A block runs only if an edge into it can be
 taken, and a block argument is a constant only over the edges that can be, so
 a value that looks changeable on a path that never runs still comes out
 constant.
+
+Every rule here only ever lets more run, or takes a value from nothing seen to
+one number to no constant. So what the solver ends with does not hang on the
+order it asks the rules in, and the compiled twin (`constants.rs` of the crate
+`ouro-ir`), which asks them block after block, ends with the same. Where it is
+built, `propagate_constants` asks the twin and writes what it found.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, ClassVar
 
 from xdsl.analysis.dataflow import (
@@ -32,8 +38,10 @@ from xdsl.dialects.builtin import IntegerType
 from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
+from ouroboros.core import native
 from ouroboros.dialects.pcode import BoolOp, Compute, ConstOp, opcode_of, size_of
 from ouroboros.emulation.vm import evaluate
+from ouroboros.passes import flat
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 
 # A value no path has given anything yet. None stands for "not a constant".
@@ -294,21 +302,58 @@ def run(function: Operation, *analyses: type[DataFlowAnalysis]) -> DataFlowSolve
     return solver
 
 
+# What the analyses found: whether a block can run, and the number a value is on
+# every way that can be taken, or None where it is not one number.
+Found = tuple[Callable[[Block], bool], Callable[[SSAValue], int | None]]
+
+
+def _found_by_twin(region: Region) -> Found | None:
+    """What `run` finds in `region`, asked of the compiled twin. None when it does not say.
+
+    The twin works on the function written out as numbers, and changes nothing.
+    """
+    twin = native.twin("simplify")
+    if twin is None:
+        return None
+    try:
+        written = flat.write(region)
+    except flat.NotWritten:
+        return None
+    answer = twin.constants(written.numbers, evaluate)
+    if isinstance(answer, str):
+        # A reason in words says the twin left the function to the solver.
+        return None
+    runs, _, numbers = answer
+    live = {block for block, ran in zip(written.blocks, runs, strict=True) if ran}
+    known = dict(zip(written.values, numbers, strict=True))
+    return live.__contains__, known.get
+
+
+def _found_by_solver(function: Operation) -> Found:
+    """What `run` finds in `function`, read from the solver as it is asked."""
+    state = run(function).get_or_create_state
+
+    def number_of(value: SSAValue) -> int | None:
+        number = state(value, Constant).value
+        return None if number is UNSEEN else number
+
+    return (lambda block: state(block, Executable).live), number_of
+
+
 def propagate_constants(region: Region) -> bool:
     """Write the constants the analysis proves into `region`, and cut what cannot run."""
     function = region.parent
     if function is None:
         return False
-    solver = run(function)
-    constants = solver.get_or_create_state  # one lookup, used three times below
+    runs, number_of = _found_by_twin(region) or _found_by_solver(function)
     changed = False
     for block in tuple(region.blocks):
-        if not constants(block, Executable).live:
+        if not runs(block):
             continue
         for value in (*block.args, *(r for op in block.ops for r in op.results)):
-            number = constants(value, Constant).value
+            number = number_of(value)
             kind = value.type
-            if number is UNSEEN or number is None or isinstance(value.owner, ConstOp):
+            if number is None or isinstance(value.owner, ConstOp):
                 continue
             if not isinstance(kind, IntegerType) or kind.width.data % 8 or not value.uses:
                 continue
@@ -321,8 +366,8 @@ def propagate_constants(region: Region) -> bool:
             changed = True
         last = block.last_op
         if isinstance(last, cf.ConditionalBranchOp):
-            flag = constants(last.cond, Constant).value
-            if flag is not UNSEEN and flag is not None and last.then_block is not last.else_block:
+            flag = number_of(last.cond)
+            if flag is not None and last.then_block is not last.else_block:
                 if flag & 1:
                     jump = cf.BranchOp(last.then_block, *last.then_arguments)
                 else:

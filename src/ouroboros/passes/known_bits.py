@@ -35,7 +35,7 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.dataflow import propagate_constants
 from ouroboros.passes.rules import TRUTH, Builder, match, rule
-from ouroboros.passes.simplify import EVERY, repeated_by_twin, simplify
+from ouroboros.passes.simplify import EVERY, RESTED, repeated_by_twin, simplify_and_look
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
@@ -48,6 +48,12 @@ FOLDS = "the folds of settle"
 DEPTH = 8
 # The most cases a recovered switch may have.
 MOST_CASES = 4096
+# Bits of what `simplify_and_look` answers. Each says that one fold of `settle` would
+# look over the function as `simplify` left it and find nothing: `fold_loads`,
+# `recover_switches`, `fold_branches` and `propagate_constants`. The compiled twin
+# sets them (`folds.rs` of the crate `ouro-ir`), and a test holds its numbers
+# against these.
+NO_LOADS, NO_SWITCHES, NO_BRANCHES, NO_CONSTANTS = 2, 4, 8, 16
 
 Bits = tuple[int, int]
 NOTHING: Bits = (0, 0)
@@ -475,14 +481,21 @@ def settle(region: Region, context: FunctionContext, groups: tuple[str, ...]) ->
     program = context.analysis.program
     bigendian = context.analysis.language.bigendian
     for _ in range(8):
-        rested = simplify(region, groups)
-        changed = fold_loads(region, program, bigendian)
-        changed |= recover_switches(region, program, bigendian)
-        changed |= fold_branches(region)
+        seen = simplify_and_look(region, groups)
+        # A fold is left out where the twin saw that it would find nothing. What it
+        # saw holds only while the function is as `simplify` left it.
+        changed = False
+        if not seen & NO_LOADS:
+            changed = fold_loads(region, program, bigendian)
+        if changed or not seen & NO_SWITCHES:
+            changed |= recover_switches(region, program, bigendian)
+        if changed or not seen & NO_BRANCHES:
+            changed |= fold_branches(region)
         # Constants that only hold because some path can never run.
-        changed |= propagate_constants(region)
+        if changed or not seen & NO_CONSTANTS:
+            changed |= propagate_constants(region)
         if not changed:
-            return rested
+            return bool(seen & RESTED)
     return False
 
 

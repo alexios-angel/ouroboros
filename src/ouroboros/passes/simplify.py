@@ -52,6 +52,11 @@ from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 SUBPIECE = OPCODE_NUMBERS["SUBPIECE"]
 
 GROUP = "simplify"
+# The bit of what `simplify_and_look` answers that says the function came to rest.
+RESTED = 1
+# The compiled twin's numbers for all of `simplify`, and for that with a look at what
+# is left afterwards.
+_WHOLE, _AND_LOOK = 0, 6
 EVERY = tuple(OPCODES[number] for number in COMPUTE)
 BINARY = ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR", "INT_LEFT",
           "INT_RIGHT", "INT_SRIGHT", "BOOL_AND", "BOOL_OR", "BOOL_XOR")  # fmt: skip
@@ -450,8 +455,26 @@ def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> bool:
     this would change nothing, so a caller that knows nothing changed since may leave
     the second run out.
     """
-    rested = _by_twin(region, groups)
-    return _rounds(region, groups) if rested is None else rested
+    return bool(_run(region, groups, _WHOLE) & RESTED)
+
+
+def simplify_and_look(region: Region, groups: tuple[str, ...]) -> int:
+    """`simplify`, and what the compiled twin saw of the function as it left it.
+
+    The bit `RESTED` of the answer is what `simplify` returns. Each of the other bits
+    says that one fold of `known_bits.settle` would look the function over and find
+    nothing; that module says which bit is whose. None of them is set when the
+    Python did the work.
+    """
+    return _run(region, groups, _AND_LOOK)
+
+
+def _run(region: Region, groups: tuple[str, ...], step: int) -> int:
+    """`simplify` by the twin, as its step of that number, or else by the Python."""
+    answered = _by_twin(region, groups, step)
+    if answered is None:
+        return RESTED if _rounds(region, groups) else 0
+    return answered
 
 
 def _rounds(region: Region, groups: tuple[str, ...]) -> bool:
@@ -532,7 +555,7 @@ def _told(groups: tuple[str, ...]) -> list[tuple[int, int]] | None:
     return told
 
 
-def _by_twin(region: Region, groups: tuple[str, ...]) -> bool | None:
+def _by_twin(region: Region, groups: tuple[str, ...], step: int) -> int | None:
     """Have the compiled twin run `simplify`. None when it does not, and the Python must.
 
     The twin works on the function written out as numbers, so the function is untouched
@@ -546,9 +569,12 @@ def _by_twin(region: Region, groups: tuple[str, ...]) -> bool | None:
         written = flat.write(region)
     except flat.NotWritten:
         return None
-    answer = twin.simplify(written.numbers, 0, evaluate, flat.extras_of(written), told)
-    # A reason in words says the twin left the function to the Python.
-    return None if isinstance(answer, str) else flat.put(region, written, answer)
+    answer = twin.simplify(written.numbers, step, evaluate, flat.extras_of(written), told)
+    if isinstance(answer, str):
+        # A reason in words says the twin left the function to the Python.
+        return None
+    flat.put(region, written, answer)
+    return answer[1]
 
 
 @register_pass
