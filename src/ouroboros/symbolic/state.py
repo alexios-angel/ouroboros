@@ -95,16 +95,11 @@ class State:
 
     def _join(self, parts: list[Expr], bigendian: bool) -> Expr:
         """One value from its bytes, given in address order."""
-        if not bigendian:
-            parts = parts[::-1]
-        value = parts[0]
-        for part in parts[1:]:
-            value = E.concat(value, part)
-        return value
+        return E.joined(tuple(parts) if bigendian else tuple(reversed(parts)))
 
-    def _bytes(self, value: Expr, bigendian: bool) -> list[Expr]:
+    def _bytes(self, value: Expr, bigendian: bool) -> tuple[Expr, ...]:
         """The bytes of a value, in address order."""
-        parts = [E.extract(value, 8 * index, 8) for index in range(value.width // 8)]
+        parts = E.bytes_of(value)
         return parts[::-1] if bigendian else parts
 
     # Memory

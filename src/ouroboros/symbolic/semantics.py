@@ -35,10 +35,16 @@ def _signed_divide(a: Expr, b: Expr, remainder: bool) -> Expr:
     return E.ite(E.xor(_top(a), _top(b)), E.neg(found), found)
 
 
+_COUNTED: dict[tuple[Expr, int], Expr] = E.kept_builds()
+
+
 def _count_ones(a: Expr, width: int) -> Expr:
-    total = E.const(0, width)
-    for at in range(a.width):
-        total = E.add(total, E.zext(E.extract(a, at, 1), width))
+    total = _COUNTED.get((a, width))
+    if total is None:
+        total = E.const(0, width)
+        for at in range(a.width):
+            total = E.add(total, E.zext(E.extract(a, at, 1), width))
+        _COUNTED[a, width] = total
     return total
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from itertools import count
-from typing import Final
+from typing import Any, Final
 
 CONST: Final = "const"
 VAR: Final = "var"
@@ -71,6 +71,8 @@ def _make(op: str, width: int, args: tuple[Expr, ...] = (), value: int | str | N
 def forget() -> None:
     """Drop every shared expression. For use between functions, to keep memory flat."""
     _TABLE.clear()
+    for kept in _KEPT:
+        kept.clear()
     for kept in (TRUE, FALSE):
         _TABLE[(CONST, 1, kept.value)] = kept
 
@@ -295,6 +297,43 @@ def concat(high: Expr, low: Expr) -> Expr:
     if high.op == "extract" and high.value == low.width and high.args[0] is low:
         return extract(low, 0, high.width + low.width)
     return _make("concat", high.width + low.width, (high, low))
+
+
+# Dictionaries that keep what was built of expressions, by what it was built from.
+# Building it again would make no node, since every node it made stays in the table
+# until `forget`, so what is kept is what would be built, and the numbers handed out
+# later are the same. `forget` empties them with the table.
+_KEPT: list[dict[Any, Any]] = []
+
+
+def kept_builds() -> dict[Any, Any]:
+    """A dictionary for what a function built of expressions, emptied by `forget`."""
+    found: dict[Any, Any] = {}
+    _KEPT.append(found)
+    return found
+
+
+_JOINED: dict[tuple[Expr, ...], Expr] = kept_builds()
+_SPLIT: dict[Expr, tuple[Expr, ...]] = kept_builds()
+
+
+def joined(parts: tuple[Expr, ...]) -> Expr:
+    """The parts side by side, the highest first: `concat` of each with what is before it."""
+    found = _JOINED.get(parts)
+    if found is None:
+        found = parts[0]
+        for part in parts[1:]:
+            found = concat(found, part)
+        _JOINED[parts] = found
+    return found
+
+
+def bytes_of(a: Expr) -> tuple[Expr, ...]:
+    """The bytes of `a`, the lowest first."""
+    found = _SPLIT.get(a)
+    if found is None:
+        found = _SPLIT[a] = tuple(extract(a, 8 * index, 8) for index in range(a.width // 8))
+    return found
 
 
 def zext(a: Expr, width: int) -> Expr:

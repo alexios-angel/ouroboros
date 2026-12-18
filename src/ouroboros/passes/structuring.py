@@ -69,39 +69,59 @@ def _told_by_its_facts(made: type[Operation]) -> bool:
     return not issubclass(made, _ASKED) and not made.has_trait(SymbolOpInterface)
 
 
-def structure_by_twin(function: func.FuncOp, until: int = TIDIED) -> bool:
-    """Have the compiled twin do the pass. False when it does not.
+def _asked(function: func.FuncOp, until: int) -> tuple[flat.Written, list[int]] | None:
+    """The function written out and what the compiled twin answers for it, taken as far
+    as `until`. None where the twin is not asked or leaves the function to the Python.
 
-    `until` is how far it is to go: a stop from the lifting on.
-
-    The twin works on the function written out as numbers, so the function is untouched
-    until an answer is put onto it. It stops where `lift` would refuse the function or
-    leave a branch in it, and wherever a later step would do what it does not repeat.
-    The Python then does all of the work.
+    The twin works on the function written out as numbers, so the function is untouched.
     """
     twin = native.twin("structure")
     if twin is None or not twin_repeats(()):
-        return False
+        return None
     # The twin makes what the lifting makes for a function that gives nothing back and
     # has no place in a source.
     if function.function_type.outputs.data or getattr(function, "location") is not UNKNOWN_LOC:  # noqa: B009
-        return False
-    region = function.body
+        return None
     try:
-        written = flat.write(region)
+        written = flat.write(function.body)
     except flat.NotWritten:
-        return False
+        return None
     if not all(map(_told_by_its_facts, set(map(type, written.ops)))):
-        return False
+        return None
     answer = twin.structure(
         written.numbers, until, evaluate, flat.extras_of(written), flat.exits_of(written)
     )
-    if isinstance(answer, str):
-        # A reason in words says the twin left the function to the Python.
+    # A reason in words says the twin left the function to the Python.
+    return None if isinstance(answer, str) else (written, answer)
+
+
+def structure_by_twin(function: func.FuncOp, until: int = TIDIED) -> bool:
+    """Have the compiled twin do the pass. False when it does not.
+
+    `until` is how far it is to go: a stop from the lifting on. The twin stops where
+    `lift` would refuse the function or leave a branch in it, and wherever a later step
+    would do what it does not repeat; the function is then untouched.
+    """
+    asked = _asked(function, until)
+    if asked is None:
         return False
-    flat.put_nested(region, written, answer)
+    written, answer = asked
+    flat.put_nested(function.body, written, answer)
     # The twin makes no return of this kind, so those written are all there are.
     drop_origins(written.ops)
+    return True
+
+
+def cleaned_by_twin(function: func.FuncOp) -> bool:
+    """Have the compiled twin do the clean-ups the pass begins with. False when it does not.
+
+    For a function it leaves the rest of the pass to the Python, which goes on from there.
+    """
+    asked = _asked(function, CLEANED)
+    if asked is None:
+        return False
+    written, answer = asked
+    flat.put(function.body, written, answer)
     return True
 
 
@@ -113,7 +133,8 @@ class Structuring:
         function = next(op for op in module.ops if isinstance(op, func.FuncOp))
         region = function.body
         if not structure_by_twin(function):
-            simplify_regions([region])
+            if not cleaned_by_twin(function):
+                simplify_regions([region])
             drop_origins(region.walk())
             if any(isinstance(op, BranchIndOp) for op in region.walk()):
                 context.notes["structured"] = "a computed jump is not resolved"

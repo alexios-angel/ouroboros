@@ -185,6 +185,7 @@ def the_pass_both_ways(
     alone = FunctionContext(context.analysis, context.entry)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(structuring, "structure_by_twin", lambda _: False)
+        patch.setattr(structuring, "cleaned_by_twin", lambda _: False)
         run(theirs, alone)
     run(module, context)
     assert context.notes["structured"] == alone.notes["structured"], hex(context.entry)
@@ -203,7 +204,7 @@ def test_the_pass_by_the_twin_is_the_pass_by_the_python(
 
     Copies of the function are taken as far as each stop both ways. Then a copy goes
     through the whole pass by the Python alone, and the function itself through the
-    pass as it is, which asks the twin once and has all of an answer from it.
+    pass as it is, which has all of an answer from the twin, or its clean-ups.
     """
     for name in DEFAULT_PASSES:
         registry.get("passes", name)
@@ -217,7 +218,9 @@ def test_the_pass_by_the_twin_is_the_pass_by_the_python(
         met[left or "done by the twin"] += 1
         described = twin().structure_counts()[0]
         the_pass_both_ways(lambda *given: apply(self, *given), module, context)
-        assert twin().structure_counts()[0] - described == (left is None)
+        # The twin does the whole pass, or the clean-ups it begins with where it leaves
+        # the rest to the Python.
+        assert twin().structure_counts()[0] - described == 1
 
     monkeypatch.setattr(structuring.Structuring, "apply", both)
     pipeline = PassPipeline()
@@ -482,7 +485,8 @@ def test_what_no_corpus_function_need_have_is_lifted_alike(name: str) -> None:
     assert both_ways(module, numbers) == left
     described = twin().structure_counts()[0]
     the_pass_both_ways(structuring.Structuring().apply, module, nowhere())
-    assert twin().structure_counts()[0] - described == (left is None)
+    # The twin does the whole pass, or the clean-ups it begins with.
+    assert twin().structure_counts()[0] - described == 1
 
 
 def test_the_python_does_the_work_where_the_twin_may_not(monkeypatch: pytest.MonkeyPatch) -> None:
