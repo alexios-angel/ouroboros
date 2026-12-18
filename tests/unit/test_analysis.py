@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from ouroboros.abi.profiles import conventions, profile_for
+from ouroboros.analysis import flow
+from ouroboros.analysis.disassembler import Disassembler, data_references, flow_of
 from ouroboros.analysis.patterns import byte_pattern, function_starts, read_pattern
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
@@ -113,6 +115,129 @@ def test_functions_know_what_they_are(tmp_path: Path) -> None:
         assert main is not None and not main.noreturn
         assert "printf" in {function.thunk for function in program.functions()}
         assert any("%" in text for _, _, text in program.strings())
+
+
+@pytest.mark.parametrize("near", [1, 2, 3])
+def test_a_function_read_in_pieces_is_the_function_read_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, near: int
+) -> None:
+    binary = CORPUS / "elf-x86_64" / "data.O0"
+
+    def found(folder: Path) -> tuple[list[tuple[int, ...]], ...]:
+        folder.mkdir()
+        with analysed(folder, binary) as analysis:
+            program = analysis.program
+            return (
+                program.execute("SELECT * FROM blocks ORDER BY start, function").fetchall(),
+                program.execute("SELECT * FROM xrefs ORDER BY source, target, kind").fetchall(),
+                [(f.entry, f.noreturn) for f in program.functions()],
+            )
+
+    whole = found(tmp_path / "whole")
+    # Only the first few instructions of a function are read at once; the rest one by one.
+    monkeypatch.setattr(flow, "NEAR", near)
+    assert found(tmp_path / "pieces") == whole
+
+
+def test_a_call_just_past_what_was_read_at_once_is_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # push rbx; call 0x100b; pop rbx; ret; then at 0x100b a jump to itself.
+    data = bytes.fromhex("53 e805000000 5b c3 909090 ebfe")
+    monkeypatch.setattr(flow, "NEAR", 1)
+    with analysed(tmp_path, code(tmp_path, data), language=X64, base=0x1000) as analysis:
+        program = analysis.program
+        callee = program.function_at(0x100B)
+        assert callee is not None and callee.noreturn
+        caller = program.function_at(0x1000)
+        assert caller is not None and caller.noreturn, "it calls what never comes back"
+
+
+def test_an_instruction_decoded_again_has_what_changed_since(tmp_path: Path) -> None:
+    # mov rbx, rax; then no-ops.
+    binary = code(tmp_path, bytes.fromhex("4889c3") + b"\x90" * 13)
+    project = tmp_path / "p.ouro"
+    load_binary(binary, project, options={"language": X64, "base": 0x1000}).close()
+    with ProgramDB(project, binary) as program:
+        analysis = Analysis(program)
+        try:
+
+            def length(address: int = 0x1000) -> int:
+                return analysis.pcode(address)[0]
+
+            assert (length(), length(0x1001)) == (3, 2)
+            program.add_patch(0x1000, b"\x90")
+            assert length() == 1, "a patch"
+            program.rollback()
+            assert length() == 3, "a patch taken back"
+            program.add_recovered(0x1000, b"\x90", 0, 0)
+            assert length() == 1, "code the program unpacked"
+            program.rollback()
+            # A segment from the next byte on, over the first: no-ops from there.
+            assert length(0x1001) == 2
+            program.add_segment("over", 0x1001, 15, 3, 13)
+            assert (length(), length(0x1001)) == (3, 1), "a segment"
+            program.rollback()
+            assert length(0x1001) == 2
+            # In 32-bit mode the first byte is an instruction of its own.
+            assert length() == 3
+            for name, value in (("longMode", 0), ("addrsize", 1), ("opsize", 1)):
+                analysis.contexts.set(0x1000, *analysis.language.context_mask(name, value))
+            assert length() == 1, "another mode"
+        finally:
+            analysis.close()
+
+
+def test_a_run_of_decoding_stops_where_an_earlier_one_began(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = code(tmp_path, bytes.fromhex("909090c3"))
+    project = tmp_path / "p.ouro"
+    load_binary(binary, project, options={"language": X64, "base": 0x1000}).close()
+    with ProgramDB(project, binary) as program:
+        analysis = Analysis(program)
+        try:
+            Disassembler().run(analysis, 0x1002)
+            decoded: list[int] = []
+            decode = Analysis.decode
+
+            def counted(self: Analysis, address: int) -> object:
+                decoded.append(address)
+                return decode(self, address)
+
+            monkeypatch.setattr(Analysis, "decode", counted)
+            Disassembler().run(analysis, 0x1000)
+            assert decoded == [0x1000, 0x1001], "what was decoded is not decoded again"
+            assert [row.address for row in program.instructions()] == [
+                0x1000, 0x1001, 0x1002, 0x1003
+            ]  # fmt: skip
+        finally:
+            analysis.close()
+
+
+def test_each_kind_of_flow_and_what_is_data(tmp_path: Path) -> None:
+    # mov [0x1010], eax; call rax; call [0x100e]; jmp rax; ret; call 0x1010
+    data = bytes.fromhex("89050a000000 ffd0 ff1500000000 ffe0 c3 e8faffffff")
+    binary = code(tmp_path, data + bytes(16))
+    project = tmp_path / "p.ouro"
+    load_binary(binary, project, options={"language": X64, "base": 0x1000}).close()
+    with ProgramDB(project, binary) as program:
+        analysis = Analysis(program)
+        try:
+            ram = analysis.language.default_space.index
+            flows, references = [], {}
+            for address in (0x1000, 0x1006, 0x1008, 0x100E, 0x1010, 0x1011):
+                ops = analysis.pcode(address)[1]
+                flow = flow_of(ops, ram)
+                flows.append((flow.kind, flow.fallthrough))
+                references[address] = data_references(ops, analysis)
+            assert flows == [
+                ("", True), ("C", True), ("C", True), ("J", False), ("r", False), ("c", True)
+            ]  # fmt: skip
+            assert references[0x1000] == {0x1010}, "a value written straight to an address"
+            assert 0x1010 not in references[0x1011], "where a call goes is not data"
+        finally:
+            analysis.close()
 
 
 def test_stopped_analysis_carries_on_where_it_was(tmp_path: Path) -> None:

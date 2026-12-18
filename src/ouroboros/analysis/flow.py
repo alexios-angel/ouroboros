@@ -9,9 +9,12 @@ control does not come back.
 
 from __future__ import annotations
 
+from itertools import islice
+
 from ouroboros.abi import mangled
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
+from ouroboros.db.program import InstructionRow, ProgramDB, Xref
 from ouroboros.emulation.vm import INDIRECT, VM
 
 # Library functions that do not return to their caller.
@@ -26,6 +29,8 @@ NORETURN_NAMES = frozenset({
 
 # An import read by the emulator comes back as its slot's address with this tag on top.
 IMPORT_TAG_SHIFT = 4
+# The most instructions read at once from a function's entry on.
+NEAR = 4096
 
 
 def never_returns(name: str | None) -> bool:
@@ -70,6 +75,46 @@ def function_containing(analysis: Analysis, address: int) -> int | None:
     return row[0] if row is not None and address < row[1] else None
 
 
+class _Near:
+    """The instructions from a function's entry up to the next function, and the
+    references made from them, read in one go: the walk of a function asks of nearly
+    every one. Whatever lies outside them is asked of the file when it is wanted."""
+
+    __slots__ = ("entry", "following", "high", "program", "refs", "rows")
+
+    def __init__(self, program: ProgramDB, entry: int) -> None:
+        self.program, self.entry = program, entry
+        # Where the next function begins. None begins between.
+        (self.following,) = program.execute(
+            "SELECT min(entry) FROM functions WHERE entry > ?", (entry,)
+        ).fetchone()
+        rows = list(islice(program.instructions(entry, self.following), NEAR))
+        self.rows = {row.address: row for row in rows}
+        # Every instruction from the entry up to here is in `rows`.
+        self.high = rows[-1].address + 1 if rows else entry
+        self.refs: dict[int, list[Xref]] = {}
+        for xref in program.xrefs_within(entry, self.high):
+            self.refs.setdefault(xref.source, []).append(xref)
+
+    def row(self, address: int) -> InstructionRow | None:
+        if self.entry <= address < self.high:
+            return self.rows.get(address)
+        return self.program.instruction_at(address)
+
+    def xrefs(self, address: int) -> list[Xref]:
+        """The references made from `address`, in the order of their targets."""
+        if self.entry <= address < self.high:
+            return self.refs.get(address, [])
+        return list(self.program.xrefs_from(address))
+
+    def starts_function(self, address: int) -> bool:
+        if address in (self.entry, self.following):
+            return True
+        if self.entry < address and (self.following is None or address < self.following):
+            return False
+        return self.program.function_at(address) is not None
+
+
 @register_analyzer
 class FunctionAnalyzer:
     """Works out the blocks of one function and whether it returns."""
@@ -93,23 +138,30 @@ class FunctionAnalyzer:
             if function.name != shown:
                 program.rename_function(entry, shown)
 
-        body: set[int] = set()
+        # Each instruction of the body, by its address.
+        body: dict[int, InstructionRow] = {}
         leaders = {entry}
         returns = thunk is not None and not never_returns(thunk)
+        near = _Near(program, entry)
         work = [entry]
         while work:
             address = work.pop()
             while address not in body:
-                row = program.instruction_at(address)
+                row = near.row(address)
                 if row is None:
                     # Code that was never decoded: assume the function can return.
                     returns = True
                     break
-                body.add(address)
-                targets = {x.kind: x.target for x in program.xrefs_from(address)}
-                jumps = [x.target for x in program.xrefs_from(address) if x.kind == "jump"]
+                body[address] = row
+                xrefs = near.xrefs(address)
+                targets = {x.kind: x.target for x in xrefs}
+                jumps = [x.target for x in xrefs if x.kind == "jump"]
                 for target in jumps:
-                    callee = program.function_at(target) if target != entry else None
+                    callee = (
+                        program.function_at(target)
+                        if target != entry and near.starts_function(target)
+                        else None
+                    )
                     if callee is not None:
                         program.add_xref(address, target, "tailcall")
                         returns = returns or not callee.noreturn
@@ -130,7 +182,7 @@ class FunctionAnalyzer:
                 if stops:
                     break
                 address += row.length
-                if program.function_at(address) is not None:
+                if near.starts_function(address):
                     # Running into the next function is not part of this one. It
                     # happens after a call that turns out never to return.
                     break
@@ -139,9 +191,7 @@ class FunctionAnalyzer:
 
         program.execute("DELETE FROM blocks WHERE function = ?", (entry,))
         start = previous = None
-        for address in sorted(body):
-            row = program.instruction_at(address)
-            assert row is not None
+        for address, row in sorted(body.items()):
             if start is None or address in leaders or address != previous:
                 if start is not None:
                     self._block(analysis, start, previous, entry)

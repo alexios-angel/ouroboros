@@ -55,8 +55,21 @@ def _leading_zeros(a: Expr, width: int) -> Expr:
     return found
 
 
+# What `compute` gave, by the operation, the width and the values. A walk
+# computes the same operation of the same values many times over.
+_COMPUTED: dict[tuple[object, ...], Expr | None] = E.kept_builds()
+
+
 def compute(code: int, args: Sequence[Expr], width: int) -> Expr | None:
     """The result of operation `code`, `width` bits wide, or None when it is not modelled."""
+    key = (code, width, *args)
+    if key in _COMPUTED:
+        return _COMPUTED[key]
+    found = _COMPUTED[key] = _compute(code, args, width)
+    return found
+
+
+def _compute(code: int, args: Sequence[Expr], width: int) -> Expr | None:
     name = _NAMES[code]
     a = args[0]
     if name in floating.NAMES:

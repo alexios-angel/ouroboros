@@ -17,12 +17,14 @@ class ContextDatabase:
     some address on; it holds until the next address that has its own.
     """
 
-    __slots__ = ("_starts", "_values", "default")
+    __slots__ = ("_starts", "_values", "changes", "default")
 
     def __init__(self, default: int) -> None:
         self.default = default
         self._starts: list[int] = []
         self._values: dict[int, int] = {}
+        # How many values were set.
+        self.changes = 0
 
     def get(self, address: int) -> int:
         at = bisect_right(self._starts, address)
@@ -38,3 +40,4 @@ class ContextDatabase:
         if address not in self._values:
             insort(self._starts, address)
         self._values[address] = (current & ~mask) | (value & mask)
+        self.changes += 1

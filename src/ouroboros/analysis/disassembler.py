@@ -21,6 +21,12 @@ from ouroboros.sleigh.types import (
 
 # The kind of finding a call makes when it goes where no part of the file is.
 OUTSIDE = "call outside the program"
+# Past every address.
+NOWHERE = 1 << 64
+# The operations that send control anywhere but on to the next.
+_FLOW = frozenset({BRANCH, CBRANCH, BRANCHIND, CALL, CALLIND, RETURN})
+# The operations whose first operand is where control goes, not data.
+_TARGETED = frozenset({BRANCH, CBRANCH, CALL})
 
 
 @dataclass(slots=True)
@@ -45,6 +51,12 @@ def flow_of(ops: list[RawPcodeOp], ram: int) -> Flow:
     A branch to the constant space moves within the instruction, so the
     operations are walked as a small graph of their own.
     """
+    for op in ops:
+        if op.opcode in _FLOW:
+            break
+    else:
+        # Most instructions only run on into the next.
+        return Flow(fallthrough=True)
     flow = Flow()
     kinds: set[str] = set()
     count = len(ops)
@@ -98,21 +110,16 @@ def data_references(ops: list[RawPcodeOp], analysis: Analysis) -> set[int]:
     ram = analysis.language.default_space.index
     pointer = analysis.pointer_size
     found: set[int] = set()
-    for op in ops:
-        if op.opcode in (BRANCH, CBRANCH, CALL):
+    for code, output, inputs in ops:
+        if code in _TARGETED:
             continue
-        for varnode in (*op.inputs, op.output):
-            if varnode is None:
-                continue
+        for space, offset, size in (*inputs, output) if output is not None else inputs:
             if (
-                varnode.space == ram
-                or (
-                    varnode.space == CONST_SPACE
-                    and varnode.size == pointer
-                    and varnode.offset > 0xFFF
-                )
-            ) and program.segment_at(varnode.offset) is not None:
-                found.add(varnode.offset)
+                (space == ram or (space == CONST_SPACE and size == pointer and offset > 0xFFF))
+                and offset not in found
+                and program.segment_at(offset) is not None
+            ):
+                found.add(offset)
     return found
 
 
@@ -132,11 +139,18 @@ class Disassembler:
     def run(self, analysis: Analysis, address: int) -> None:
         program = analysis.program
         ram = analysis.language.default_space.index
+        # Below `known` no instruction was decoded before this run but those that end
+        # where the run began, so until there an address holds only what the run adds.
+        known = address
         while True:
-            known = program.instruction_containing(address)
-            if known is not None:
-                # Either already decoded, or the middle of another instruction.
-                return
+            if address >= known:
+                if program.instruction_containing(address) is not None:
+                    # Either already decoded, or the middle of another instruction.
+                    return
+                (after,) = program.execute(
+                    "SELECT min(address) FROM instructions WHERE address > ?", (address,)
+                ).fetchone()
+                known = NOWHERE if after is None else after
             segment = program.segment_at(address)
             # Code the program unpacked into a data segment runs though the
             # segment is not executable; disassemble it where it was stored.

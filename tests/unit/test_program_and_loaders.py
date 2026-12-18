@@ -88,6 +88,11 @@ def test_memory_reads_file_bytes_zero_fill_and_patches(tmp_path: Path) -> None:
         assert program.read(0x1000, 8) == bytes([16, 17, 0xAA, 0xBB, 0xCC, 0xDD, 22, 23])
         assert program.read(0x1004, 4) == bytes([0xCC, 0xDD, 22, 23]), "a patch that starts earlier"
         assert program.read_int(0x1002, 4) == 0xDDCCBBAA
+        program.add_patch(0x1010, bytes(range(0xF0, 0x100)))
+        assert program.read(0x101F, 4) == b"\xff", "the furthest back a patch can start"
+        program.add_segment("more", 0x2000, 32, 0, 32)
+        program.add_patch(0x2007, b"\x77")
+        assert program.read(0x2000, 8)[-1] == 0x77, "a patch that starts at the last byte read"
 
 
 def test_a_run_of_bytes_stands_for_every_read_inside_it(tmp_path: Path) -> None:

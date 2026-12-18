@@ -10,14 +10,16 @@ from ouroboros.sleigh.types import RawPcodeOp
 
 # The longest instruction of any supported processor is 15 bytes, on x86.
 WINDOW = 16
+# How many decoded instructions an analysis keeps; past that it begins again.
+KEPT_DECODES = 4096
 
 
 class Analysis:
     """One program open for analysis."""
 
     __slots__ = (
-        "abi", "contexts", "conventions", "decoder", "frontend", "language", "pointer_size",
-        "program",
+        "_decoded", "abi", "contexts", "conventions", "decoder", "frontend", "language",
+        "pointer_size", "program",
     )  # fmt: skip
 
     def __init__(self, program: ProgramDB) -> None:
@@ -35,6 +37,9 @@ class Analysis:
         # switches modes mid-program (ARM and Thumb) needs them stored in the
         # project so that a resumed run decodes the same way.
         self.contexts = ContextDatabase(self.language.default_context())
+        # The length and p-code of instructions decoded lately, by address, with how
+        # many changes the bytes and the context had seen then.
+        self._decoded: dict[int, tuple[tuple[int, int], int, list[RawPcodeOp]]] = {}
         self.abi = profile_for(program.meta("language"), program.meta("os", "none"))
         self.conventions = conventions(self.language, program.meta("compiler", "default"))
 
@@ -62,6 +67,20 @@ class Analysis:
         return decoded
 
     def pcode(self, address: int) -> tuple[int, list[RawPcodeOp]]:
-        """The length and p-code of the instruction at `address`."""
+        """The length and p-code of the instruction at `address`.
+
+        An instruction decoded again, while its bytes and the context are as they
+        were, is what it was: the same list is given, which nobody changes.
+        """
+        now = (self.program.memory_changes, self.contexts.changes)
+        kept = self._decoded.get(address)
+        if kept is not None and kept[0] == now:
+            return kept[1], kept[2]
         decoded = self.decode(address)
-        return decoded.length, decoded.pcode()
+        length, ops = decoded.length, decoded.pcode()
+        # An instruction that sets the context sets it again each time it is decoded.
+        if not decoded.commits:
+            if len(self._decoded) >= KEPT_DECODES:
+                self._decoded.clear()
+            self._decoded[address] = (now, length, ops)
+        return length, ops

@@ -118,8 +118,13 @@ class ProgramDB:
                 self.set_meta("binary", str(Path(binary).resolve()))
             self._buffer: BinaryBuffer | None = None
             self._segments: list[Segment] | None = None
-            self._patched: bool | None = None
+            # Where each patch begins, lowest first, read when first needed: almost no
+            # read has a patch near it, and this says so without asking the file.
+            self._patch_starts: list[int] | None = None
             self._has_recovered: bool | None = None
+            # How often what `read` gives may have changed since the file was opened:
+            # a segment, a patch or recovered code added, or work rolled back.
+            self.memory_changes = 0
         except BaseException:
             self._db.close()
             raise
@@ -148,6 +153,9 @@ class ProgramDB:
     def rollback(self) -> None:
         """Undo everything since the last commit."""
         self._db.rollback()
+        # What was read of the tables may be gone with it.
+        self._segments = self._patch_starts = self._has_recovered = None
+        self.memory_changes += 1
 
     def execute(self, sql: str, parameters: tuple[Any, ...] = ()) -> sqlite3.Cursor:
         """Run any statement. Analyzers use this for queries of their own."""
@@ -194,6 +202,7 @@ class ProgramDB:
             (name, start, size, file_offset, min(file_size, size), readable, writable, executable),
         )
         self._segments = None
+        self.memory_changes += 1
 
     def segments(self) -> list[Segment]:
         """Every segment, lowest address first. Programs have few, so they are kept."""
@@ -211,7 +220,8 @@ class ProgramDB:
 
     def add_patch(self, address: int, data: bytes) -> None:
         self._db.execute("INSERT OR REPLACE INTO patches VALUES (?, ?)", (address, data))
-        self._patched = True
+        self._patch_starts = None
+        self.memory_changes += 1
 
     def add_recovered(self, address: int, data: bytes, source: int, writer: int) -> None:
         """Bytes the program unpacked into itself at run time, read back as code."""
@@ -219,6 +229,7 @@ class ProgramDB:
             "INSERT OR REPLACE INTO recovered VALUES (?, ?, ?, ?)", (address, data, source, writer)
         )
         self._has_recovered = True
+        self.memory_changes += 1
 
     def recovered(self) -> Iterator[tuple[int, bytes, int, int]]:
         yield from self._rows(
@@ -235,6 +246,12 @@ class ProgramDB:
             is not None
         )
 
+    def _starts_of_patches(self) -> list[int]:
+        if self._patch_starts is None:
+            rows = self._db.execute("SELECT address FROM patches ORDER BY address")
+            self._patch_starts = [at for (at,) in rows]
+        return self._patch_starts
+
     def read(self, address: int, size: int) -> bytes:
         """Up to `size` bytes of memory at `address`; shorter at the end of a segment."""
         segment = self.segment_at(address)
@@ -248,8 +265,6 @@ class ProgramDB:
                 segment.file_offset + within, min(size, segment.file_size - within)
             )
         data += bytes(size - len(data))
-        if self._patched is None:
-            self._patched = self._db.execute("SELECT 1 FROM patches LIMIT 1").fetchone() is not None
         if self._has_recovered is None:
             self._has_recovered = (
                 self._db.execute("SELECT 1 FROM recovered LIMIT 1").fetchone() is not None
@@ -268,8 +283,10 @@ class ProgramDB:
             piece = blob[max(0, -start) : size - start]
             image[max(0, start) : max(0, start) + len(piece)] = piece
             data = bytes(image)
-        if self._patched:
-            # No patch is longer than a pointer, so look that far back.
+        # No patch is longer than a pointer, so look that far back.
+        starts = self._starts_of_patches()
+        first = bisect_right(starts, address - LONGEST_PATCH)
+        if first < len(starts) and starts[first] < address + size:
             patches = self._db.execute(
                 "SELECT address, data FROM patches WHERE address > ? AND address < ?",
                 (address - LONGEST_PATCH, address + size),
@@ -297,7 +314,7 @@ class ProgramDB:
         data = self.read(start, stop - start + more)
         long = "SELECT 1 FROM patches WHERE address > ? AND address < ? AND length(data) > ?"
         within = (start - LONGEST_PATCH, start + len(data), LONGEST_PATCH)
-        if self._patched and self._db.execute(long, within).fetchone() is not None:
+        if self._starts_of_patches() and self._db.execute(long, within).fetchone() is not None:
             return None
         return data
 
