@@ -15,7 +15,7 @@ from __future__ import annotations
 import sys
 from array import array
 from collections.abc import Callable, Iterator, Mapping
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from ouroboros.emulation.memory import EXECUTE, PAGE, READ, Memory
 from ouroboros.emulation.translate import Step, translate
@@ -254,6 +254,7 @@ class Processor(VM):
         "_decoded_on",
         "_little",
         "_made",
+        "_order",
         "memory",
         "on_access",
         "on_userop",
@@ -272,10 +273,12 @@ class Processor(VM):
         self.written = Writers()
         self._decoded: dict[int, tuple[int, list[RawPcodeOp]]] = {}
         self._decoded_on: dict[int, set[int]] = {}
-        # The function that runs each decoded instruction, made when it first runs. One
-        # is held only while the instruction it was made from is.
-        self._made: dict[int, Step] = {}
+        # The function that runs each decoded instruction, made when it first runs, and
+        # what `watch` said of its address then. One is held only while the instruction
+        # it was made from is, and while what `watch` says does not change.
+        self._made: dict[int, tuple[Step, bool]] = {}
         language = analysis.language
+        self._order: Literal["big", "little"] = "big" if language.bigendian else "little"
         self.registers = Registers(language)
         # What is not in the registers' buffer is an entry a byte, as in the small machine.
         self._cells = self.registers.cells
@@ -316,6 +319,21 @@ class Processor(VM):
             shift += 8
         return value
 
+    def get_register(self, name: str) -> Value:
+        # A register asked for by name is read from the buffer without the general path,
+        # as `value` would read it when no one notes what was unknown.
+        space, offset, size = self._named.get(name) or self.register(name)
+        if space == self.registers.space and self.unknown_reads is None:
+            return self.registers.get(offset, size)
+        return super().get_register(name)
+
+    def set_register(self, name: str, value: Value) -> None:
+        space, offset, size = self._named.get(name) or self.register(name)
+        if space == self.registers.space:
+            self.registers.put(offset, size, value)
+        else:
+            super().set_register(name, value)
+
     def assign(self, varnode: Varnode, value: Value) -> None:
         space, offset, size = varnode
         if space == self.registers.space:
@@ -339,24 +357,28 @@ class Processor(VM):
         data = self.memory.read(address, size, READ)
         if self.unknown and not self.unknown.isdisjoint(range(address, address + size)):
             return None
-        return int.from_bytes(data, "big" if self.analysis.language.bigendian else "little")
+        return int.from_bytes(data, self._order)
 
     def write_memory(self, address: int, size: int, value: Value) -> None:
         if self.on_access is not None:
             self.on_access(address, size, True)
-        span = range(address, address + size)
-        order = "big" if self.analysis.language.bigendian else "little"
-        self.memory.write(address, (value or 0).to_bytes(size, order))
+        self.memory.write(address, (value or 0).to_bytes(size, self._order))
         if value is None:
-            self.unknown.update(span)
+            self.unknown.update(range(address, address + size))
         elif self.unknown:
-            self.unknown.difference_update(span)
+            self.unknown.difference_update(range(address, address + size))
         self.written.note(address, size, self.pc)
         # An instruction decoded from these bytes is no longer what is there.
-        for page in {address // PAGE, (address + size - 1) // PAGE}:
-            for at in self._decoded_on.pop(page, ()):
-                self._decoded.pop(at, None)
-                self._made.pop(at, None)
+        first, last = address // PAGE, (address + size - 1) // PAGE
+        self._undecode(first)
+        if last != first:
+            self._undecode(last)
+
+    def _undecode(self, page: int) -> None:
+        """Forget the instructions decoded from page number `page`."""
+        for at in self._decoded_on.pop(page, ()):
+            self._decoded.pop(at, None)
+            self._made.pop(at, None)
 
     def fetch(self, address: int) -> tuple[int, list[RawPcodeOp]]:
         """The instruction memory holds at `address` now."""
@@ -387,11 +409,19 @@ class Processor(VM):
         self._decoded_on.clear()
         self._made.clear()
 
+    def watched_anew(self) -> None:
+        """What `watch` says may have changed: the functions that carry it go.
+
+        What it says of an address may also change when the program stores to the address,
+        which drops the function made for it anyway.
+        """
+        self._made.clear()
+
     def run(self, start: int, stop: frozenset[int] | set[int] = frozenset()) -> str:
         """As the small machine's, with each instruction run by the function made for it."""
         if self.on_call is not None or self.unknown_reads is not None:
             return super().run(start, stop)  # the functions are not written for these
-        made, pre, post = self._made, self.pre, self.post
+        made, pre, post, ask, watch = self._made, self.pre, self.post, self.ask, self.watch
         pc = start
         self.target = None
         first = True
@@ -400,18 +430,30 @@ class Processor(VM):
             if pc in stop and not first:
                 return STOPPED
             first = False
-            for hook in pre:
-                if hook(self, pc) is False:
+            known = made.get(pc)
+            if ask is not None and (
+                self.steps >= self.due
+                or (known[1] if known is not None else watch is not None and watch(pc))
+            ):
+                if ask(self, pc) is False:
                     return STOPPED
-            step = made.get(pc)
-            if step is None:
+                known = made.get(pc)  # what was asked may have changed what is there
+            if pre:
+                for hook in pre:
+                    if hook(self, pc) is False:
+                        return STOPPED
+                known = made.get(pc)  # and so may these
+            if known is None:
                 try:
                     length, ops = self.fetch(pc)
                 except DecodeError:
                     return BAD
                 if not ops and length == 0:
                     return BAD
-                step = made[pc] = translate(self, ops, pc + length)
+                step = translate(self, ops, pc + length)
+                made[pc] = (step, watch is not None and watch(pc))
+            else:
+                step = known[0]
             went = step()
             if went < 0:
                 return ENDS[went]

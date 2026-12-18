@@ -171,9 +171,9 @@ class VM:
     """One emulated machine state over an analysed program."""
 
     __slots__ = (
-        "_cells", "_memory", "_named", "analysis", "budget", "on_call", "on_callother", "on_store",
-        "parent", "pc",
-        "post", "pre", "steps", "target", "trust_writable", "unknown_reads",
+        "_cells", "_memory", "_named", "analysis", "ask", "budget", "due", "on_call",
+        "on_callother", "on_store", "parent", "pc",
+        "post", "pre", "steps", "target", "trust_writable", "unknown_reads", "watch",
     )  # fmt: skip
 
     def __init__(self, analysis: Analysis, parent: VM | None = None) -> None:
@@ -193,6 +193,13 @@ class VM:
         # address. A hook that returns False ends the run.
         self.pre: list[Hook] = list(parent.pre) if parent else []
         self.post: list[Hook] = list(parent.post) if parent else []
+        # A question asked before an instruction ahead of the hooks of `pre`, but only where
+        # it may have something to say: at an address `watch` names, and from step `due` on.
+        # It is asked everywhere until whoever set it says from which step; they then keep
+        # `due` so that not asking elsewhere changes nothing.
+        self.ask: Hook | None = parent.ask if parent else None
+        self.watch: Callable[[int], bool] | None = parent.watch if parent else None
+        self.due = 0
         # Called at a call with the machine and the callee, which may be
         # unknown. Returning True means the call was dealt with and the run
         # goes on after it.
@@ -457,6 +464,13 @@ class VM:
             if pc in stop and not first:
                 return STOPPED
             first = False
+            ask = self.ask
+            if (
+                ask is not None
+                and (self.steps >= self.due or (self.watch is not None and self.watch(pc)))
+                and ask(self, pc) is False
+            ):
+                return STOPPED
             if any(hook(self, pc) is False for hook in self.pre):
                 return STOPPED
             try:

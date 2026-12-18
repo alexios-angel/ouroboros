@@ -46,7 +46,7 @@ class Region:
 
 
 class Memory:
-    __slots__ = ("_last", "_starts", "_unwritten", "pages", "regions")
+    __slots__ = ("_last", "_readable", "_starts", "_unwritten", "_writable", "pages", "regions")
 
     def __init__(self) -> None:
         # In order of address, with where each starts beside it for the search.
@@ -59,6 +59,13 @@ class Memory:
         # Pages nothing wrote to, as their sources gave them: code reads its data from the
         # same few again and again. What they hold depends on the regions alone.
         self._unwritten: dict[int, bytes] = {}
+        # What a processor's lookaside buffer is to its page tables: for a page met in a
+        # region that may be read (written), by number, what holds its bytes now and the
+        # offsets within it that region covers. An access between those needs no search
+        # and no check. They are worked out from the regions, and go when the regions or
+        # their permissions change.
+        self._readable: dict[int, tuple[bytes | bytearray, int, int]] = {}
+        self._writable: dict[int, tuple[bytearray, int, int]] = {}
 
     def map(
         self,
@@ -82,6 +89,8 @@ class Memory:
         self._starts = [region.start for region in self.regions]
         self._last = None
         self._unwritten.clear()
+        self._readable.clear()
+        self._writable.clear()
 
     def _exact(self, start: int) -> Region:
         # ponytail: a whole region at a time. Splitting one to unmap or
@@ -101,6 +110,7 @@ class Memory:
 
     def protect(self, start: int, permissions: int) -> None:
         self._exact(start).permissions = permissions
+        self._changed()
 
     def region_at(self, address: int) -> Region | None:
         last = self._last
@@ -113,6 +123,19 @@ class Memory:
                 self._last = found
                 return found
         return None
+
+    def _span(self, region: Region, page: int) -> tuple[int, int]:
+        """The offsets within page number `page` that `region` covers."""
+        low = page * PAGE
+        return max(region.start - low, 0), min(region.start + region.size - low, PAGE)
+
+    def _made(self, page: int) -> bytearray:
+        """A page that is to be written, kept from now on."""
+        made = self.pages[page] = self._fresh(page)
+        known = self._readable.get(page)
+        if known is not None:
+            self._readable[page] = (made, known[1], known[2])
+        return made
 
     def _fresh(self, page: int) -> bytearray:
         """A page as its regions' sources give it, zero where none does."""
@@ -132,6 +155,7 @@ class Memory:
         if found is None:
             if len(self._unwritten) >= UNWRITTEN:
                 self._unwritten.clear()
+                self._readable.clear()  # it would keep the pages just let go
             found = self._unwritten[page] = bytes(self._fresh(page))
         return found
 
@@ -139,14 +163,24 @@ class Memory:
         """`size` bytes at `address`. With `short`, stops where the access is not allowed."""
         # Nearly every read lies in one page of one region; the lines after these give
         # the same bytes for it.
+        offset = address % PAGE
+        if access & READ:
+            known = self._readable.get(address // PAGE)
+            if known is not None and known[1] <= offset and offset + size <= known[2]:
+                return bytes(known[0][offset : offset + size])
         region = self.region_at(address)
-        if region is not None and region.permissions & access:
-            offset = address % PAGE
-            if address + size <= region.start + region.size and offset + size <= PAGE:
-                page = self.pages.get(address // PAGE)
-                if page is None:
-                    return self._clean(address // PAGE)[offset : offset + size]
-                return bytes(page[offset : offset + size])
+        if (
+            region is not None
+            and region.permissions & access
+            and address + size <= region.start + region.size
+            and offset + size <= PAGE
+        ):
+            number = address // PAGE
+            page = self.pages.get(number)
+            held = page if page is not None else self._clean(number)
+            if region.permissions & READ:
+                self._readable[number] = (held, *self._span(region, number))
+            return bytes(held[offset : offset + size])
         out = bytearray()
         while len(out) < size:
             at = address + len(out)
@@ -164,8 +198,12 @@ class Memory:
     def write(self, address: int, data: bytes, *, force: bool = False) -> None:
         """Store `data`. `force` is the loader's way in: it ignores permissions."""
         # As for a read: one page of one region, which the lines after these also handle.
-        region = self.region_at(address)
         offset, size = address % PAGE, len(data)
+        known = self._writable.get(address // PAGE)
+        if known is not None and known[1] <= offset and offset + size <= known[2]:
+            known[0][offset : offset + size] = data
+            return
+        region = self.region_at(address)
         if (
             region is not None
             and size
@@ -173,9 +211,12 @@ class Memory:
             and address + size <= region.start + region.size
             and offset + size <= PAGE
         ):
-            page = self.pages.get(address // PAGE)
+            number = address // PAGE
+            page = self.pages.get(number)
             if page is None:
-                page = self.pages[address // PAGE] = self._fresh(address // PAGE)
+                page = self._made(number)
+            if region.permissions & WRITE:
+                self._writable[number] = (page, *self._span(region, number))
             page[offset : offset + size] = data
             return
         done = 0
@@ -187,7 +228,7 @@ class Memory:
             count = min(len(data) - done, region.stop - at, PAGE - at % PAGE)
             page = self.pages.get(at // PAGE)
             if page is None:
-                page = self.pages[at // PAGE] = self._fresh(at // PAGE)
+                page = self._made(at // PAGE)
             page[at % PAGE : at % PAGE + count] = data[done : done + count]
             done += count
 

@@ -143,7 +143,7 @@ class RanWritten:
                     RAN_WRITTEN, f"control reached {address:#x}, which this run wrote", "T1027.002"
                 )
 
-        engine.hook_add(CODE, check)
+        engine.hook_add(CODE, check, written=True)
         engine.parts.append(self)
 
     def save(self) -> set[int]:

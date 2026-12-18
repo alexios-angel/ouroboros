@@ -57,6 +57,8 @@ OWN = -1
 
 # How many checkpoints a run keeps.
 KEPT = 64
+# A step no run reaches.
+NEVER = 1 << 63
 # How often one event from one place is listed before it is only counted.
 REPEATS = 32
 # The bytes printable text is made of.
@@ -81,7 +83,9 @@ class Engine:
         self.memory = Memory()
         self.cpu = Processor(analysis, self.memory)
         self.cpu.on_userop = self._userop
-        self.cpu.pre.append(self._before)
+        # Asked before an instruction where a code hook may have something to say, and
+        # wherever it is due (`_due`).
+        self.cpu.ask, self.cpu.watch = self._before, self._watched
         self.events: list[Event] = []
         # How often each event was seen, by where and what; see `emit`.
         self.repeats: dict[tuple[int, str, str], int] = {}
@@ -96,6 +100,10 @@ class Engine:
         self._spans: dict[str, tuple[int, float]] = {}
         # Those called before every instruction, which is the list asked for most.
         self._code: tuple[tuple[Callable[..., Any], int, int], ...] = ()
+        # Where each of those may have something to say, and which say nothing before an
+        # instruction this run did not store.
+        self._watching: tuple[tuple[int, int, bool], ...] = ()
+        self._written_only: set[int] = set()
         self._handles = 0
         self._stop: str | None = None
         # Whether the last run was stopped by `pause`, to be gone on with, and not by its end.
@@ -198,11 +206,23 @@ class Engine:
     # Hooks, gates and events
 
     def hook_add(
-        self, kind: str, callback: Callable[..., Any], begin: int = 0, end: int = -1
+        self,
+        kind: str,
+        callback: Callable[..., Any],
+        begin: int = 0,
+        end: int = -1,
+        *,
+        written: bool = False,
     ) -> int:
-        """Call `callback` for events of `kind` at addresses `begin` to `end`. Gives a handle."""
+        """Call `callback` for events of `kind` at addresses `begin` to `end`. Gives a handle.
+
+        A code hook that does nothing before an instruction whose first byte this run did
+        not store says so with `written`, and the engine need not ask it anywhere else.
+        """
         self._handles += 1
         self._hooks.setdefault(kind, {})[self._handles] = (callback, begin, end)
+        if written:
+            self._written_only.add(self._handles)
         self._list()
         if kind in (READS, WRITES):
             self.cpu.on_access = self._access
@@ -219,14 +239,47 @@ class Engine:
             ends = [float("inf") if end < 0 else end for _, _, end in listed]
             self._spans[kind] = (min((b for _, b, _ in listed), default=1), max(ends, default=0))
         self._code = self._listed.get(CODE, ())
+        watching = tuple(
+            (begin, end, handle in self._written_only)
+            for handle, (_, begin, end) in self._hooks.get(CODE, {}).items()
+        )
+        if watching != self._watching:
+            self._watching = watching
+            self.cpu.watched_anew()
+
+    def _watched(self, address: int) -> bool:
+        """Whether a code hook may have something to say before the instruction at `address`."""
+        return any(
+            begin <= address
+            and (end < 0 or address <= end)
+            and (not written or address in self.cpu.written)
+            for begin, end, written in self._watching
+        )
+
+    def _due(self) -> None:
+        """Set the step from which the question before an instruction is asked everywhere.
+
+        Before it, `_before` has nothing to do but where a code hook is: no checkpoint is
+        due, no thread's turn is over, and nothing asked the run to stop or give way.
+        """
+        due = 0 if self._stop is not None or self._yield else NEVER
+        if self.every and not self.held:
+            due = min(due, self._marked + self.every)
+        if self.on_slice is not None:
+            due = min(due, self.slice_end)
+        self.cpu.due = due
 
     def _fire(self, kind: str, address: int, *told: Any) -> list[Any]:
         # A hook added or taken away by one of these is in the next list, not this one.
-        return [
+        answers = [
             callback(self, *told)
             for callback, begin, end in self._listed.get(kind, ())
             if begin <= address and (end < 0 or address <= end)
         ]
+        if answers:
+            # What was called may have changed what the next instruction is to be asked.
+            self.cpu.due = 0
+        return answers
 
     def emit(self, kind: str, detail: str, technique: str = "") -> None:
         event = Event(self.cpu.steps, self.cpu.pc, kind, detail, technique)
@@ -251,6 +304,7 @@ class Engine:
                 callback(self, address)
         if self.on_slice is not None and self.cpu.steps >= self.slice_end:
             self._yield = True
+        self._due()
         return self._stop is None and not self._yield
 
     def _access(self, address: int, size: int, wrote: bool) -> None:
@@ -269,14 +323,17 @@ class Engine:
     def stop(self, reason: str = STOPPED) -> None:
         """End the run at the next instruction."""
         self._stop = self._stop or reason
+        self.cpu.due = 0
 
     def give_way(self) -> None:
         """Have the running thread's turn end before the next instruction."""
         self._yield = True
+        self.cpu.due = 0
 
     def pause(self) -> None:
         """Stop before the next instruction, quietly: the run is to be gone on with."""
         self._stop, self.paused = self._stop or STOPPED, True
+        self.cpu.due = 0
 
     def _returned(self, to: int) -> None:
         """Leave every call that was to return to `to`."""
@@ -313,6 +370,7 @@ class Engine:
                         return self._ended(self._stop)
                 self._yield = False
                 continue
+            self._due()
             try:
                 why = cpu.run(pc, frozenset() if until is None else {until})
             except Fault as fault:

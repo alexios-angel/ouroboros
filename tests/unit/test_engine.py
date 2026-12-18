@@ -53,8 +53,9 @@ def test_memory_snapshot_keeps_what_was_there() -> None:
 
 
 def test_memory_gives_what_reading_a_byte_at_a_time_would() -> None:
-    """Reads and writes of every length, over regions that share a page and leave gaps,
-    against the plain rule: a byte is there when a region holds it and allows the access."""
+    """Reads and writes of every length, over regions that share a page and leave gaps and
+    whose permissions change, against the plain rule: a byte is there when a region holds it
+    and allows the access."""
     memory = Memory()
     rng = random.Random(20261215)
     filler = bytes(rng.randrange(256) for _ in range(0x4000))
@@ -91,6 +92,13 @@ def test_memory_gives_what_reading_a_byte_at_a_time_would() -> None:
         return bytes(out) if data is None else None
 
     for _ in range(6000):
+        if rng.random() < 0.02:
+            # What was found readable or writable before must not outlive a change of mind.
+            region = rng.choice(memory.regions)
+            permissions = rng.choice((READ, READ | WRITE, WRITE, EXECUTE, READ | EXECUTE))
+            memory.protect(region.start, permissions)
+            allowed.update(dict.fromkeys(range(region.start, region.stop), permissions))
+            continue
         address = rng.choice((0xFF0, 0x1000, 0x1FF8, 0x2FF0, 0x3008, 0x3038, 0x3078, 0x4008))
         address += rng.randrange(0x40)
         size = rng.choice((0, 1, 2, 4, 8, 16, 0x30, 0x1100))
@@ -245,6 +253,38 @@ def test_hooks_see_code_and_writes_and_can_be_removed(tmp_path: Path) -> None:
     count = len(seen)
     engine.start(engine.cpu.pc, steps=40)
     assert len(seen) == count
+
+
+@pytest.mark.parametrize(
+    "binary",
+    [
+        "emu-elf-x86_64/cloneraw.O1",
+        "emu-pe-x86_64/threadwin.O1.exe",
+        "unpack-elf-x86_64/selfdecode.O1",
+    ],
+)
+def test_the_engine_asked_before_every_instruction_runs_the_same(
+    tmp_path: Path, binary: str
+) -> None:
+    """The engine is asked before an instruction only where a code hook may have something
+    to say, and from the step a checkpoint or a thread's turn is due, which a hook may
+    change. A hook that does nothing has it asked before every instruction, and must change
+    nothing."""
+
+    def run(everywhere: bool) -> tuple[object, ...]:
+        engine, _, entry = machine(tmp_path, binary)
+
+        def keep_from_here(engine: Engine, _address: int) -> None:
+            engine.every = 997
+
+        engine.hook_add(CODE, keep_from_here, entry, entry)
+        if everywhere:
+            engine.hook_add(CODE, lambda _engine, _address: None)
+        why = engine.start(entry, steps=900_000)
+        events = [(e.step, e.address, e.kind, e.detail) for e in engine.events]
+        return why, engine.cpu.steps, events, [kept[:2] for kept in engine.checkpoints]
+
+    assert run(everywhere=False) == run(everywhere=True)
 
 
 def test_the_command_prints_the_timeline(

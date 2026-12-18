@@ -18,8 +18,8 @@ from tests.support import CORPUS
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.emulation.cpu import Processor
-from ouroboros.emulation.engine import Engine
-from ouroboros.emulation.memory import READ, WRITE, Fault
+from ouroboros.emulation.engine import CODE, FAULT, WRITES, Engine
+from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.emulation.translate import translate
 from ouroboros.emulation.vm import VM
@@ -524,3 +524,156 @@ def test_a_program_ends_the_same_run_either_way(
     written = ran("written")
     monkeypatch.setattr(Processor, "run", VM.run)
     assert ran("plain") == written
+
+
+@pytest.mark.parametrize(
+    ("at", "store"),
+    [(0x7_0FF0, 0x7_0FF0), (0x7_1000, 0x7_0FFC)],
+    ids=["on its own page", "from the page before"],
+)
+def test_code_stored_over_after_it_ran_is_decoded_again(
+    tmp_path: Path, at: int, store: int
+) -> None:
+    """A store over an instruction that ran drops what was decoded and written for it, on
+    each page the store reaches."""
+    engine = engine_of(tmp_path, "emu-elf-x86_64/decode.O1")
+    engine.map(0x7_0000, 0x2000, READ | WRITE | EXECUTE, "code")
+    engine.write(at, bytes.fromhex("b801000000"))  # mov eax, 1
+    engine.start(at, until=at + 5)
+    assert engine.reg_read("EAX") == 1
+    # The program's own store makes it mov eax, 2.
+    code = bytearray(engine.read(store, 8))
+    code[at - store : at - store + 5] = bytes.fromhex("b802000000")
+    engine.cpu.write_memory(store, 8, int.from_bytes(code, "little"))
+    engine.start(at, until=at + 5)
+    assert engine.reg_read("EAX") == 2
+
+
+@pytest.mark.parametrize("hook", ["the engine's", "the processor's own"])
+def test_code_a_hook_stores_over_before_it_runs_is_what_runs(tmp_path: Path, hook: str) -> None:
+    """A hook added after an instruction ran is called before it each time it runs again,
+    and what the hook does to it is what then runs."""
+    engine = engine_of(tmp_path, "emu-elf-x86_64/decode.O1")
+    engine.map(0x7_0000, 0x1000, READ | WRITE | EXECUTE, "code")
+    engine.write(0x7_0000, bytes.fromhex("b801000000"))  # mov eax, 1
+    immediates = iter(range(2, 10))
+
+    def patch(_machine: object, address: int) -> None:
+        if address == 0x7_0000:
+            engine.cpu.write_memory(0x7_0001, 1, next(immediates))  # mov eax, 2; then 3
+
+    engine.start(0x7_0000, until=0x7_0005)  # run once with no hook there
+    assert engine.reg_read("EAX") == 1
+    if hook == "the engine's":
+        engine.hook_add(CODE, patch, 0x7_0000, 0x7_0000)
+    else:
+        engine.cpu.pre.append(patch)
+    for expected in (2, 3):
+        engine.start(0x7_0000, until=0x7_0005)
+        assert engine.reg_read("EAX") == expected
+
+
+def test_a_hook_that_stops_the_run_outside_an_instruction_ends_it_before_the_next(
+    tmp_path: Path,
+) -> None:
+    """A fault hook that maps what was missing and asks the run to stop: the instruction is
+    not run again, and nothing after it runs."""
+    engine = engine_of(tmp_path, "emu-elf-x86_64/decode.O1")
+    engine.map(0x7_0000, 0x1000, READ | WRITE | EXECUTE, "code")
+    # mov eax, [0x5_0000]; mov eax, 1
+    engine.write(0x7_0000, bytes.fromhex("8b042500000500b801000000"))
+    engine.reg_write("EAX", 7)
+
+    def mapped(engine: Engine, fault: Fault) -> bool:
+        engine.map(fault.address & ~0xFFF, 0x1000, READ | WRITE, "late")
+        engine.stop("put right")
+        return True
+
+    engine.hook_add(FAULT, mapped)
+    assert engine.start(0x7_0000, until=0x7_000C) == "put right"
+    assert engine.reg_read("EAX") == 7 and engine.cpu.pc == 0x7_0000
+
+
+@pytest.mark.parametrize("asks", ["stop", "pause", "give_way"])
+@pytest.mark.parametrize("machine", ["translated", "interpreted"])
+def test_a_run_asked_to_end_by_the_processors_own_hook_ends_at_the_next_instruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asks: str, machine: str
+) -> None:
+    """The engine's question comes before the processor's own hooks, as when it was the
+    first of them: one of those that asks the run to end has the instruction it was called
+    before run, and the run ends before the next."""
+    if machine == "interpreted":
+        monkeypatch.setattr(Processor, "run", VM.run)
+    engine = engine_of(tmp_path, "emu-elf-x86_64/decode.O1")
+    engine.map(0x7_0000, 0x1000, READ | WRITE | EXECUTE, "code")
+    engine.write(0x7_0000, bytes.fromhex("b801000000b802000000"))  # mov eax, 1; mov eax, 2
+
+    def meddle(_vm: object, pc: int) -> None:
+        if pc == 0x7_0000:
+            getattr(engine, asks)()
+
+    engine.cpu.pre.append(meddle)
+    engine.start(0x7_0000, until=0x7_000A)
+    assert engine.reg_read("EAX") == 1 and engine.cpu.pc == 0x7_0005
+
+
+@pytest.mark.parametrize("begun", ["between two runs", "by a write hook", "by a code hook"])
+def test_a_turn_ends_before_the_same_instruction_as_when_asked_everywhere(
+    tmp_path: Path, begun: str
+) -> None:
+    """The engine is asked from the step a thread's turn is due to end, which a hook may
+    set. Asked before every instruction instead, it ends each turn before the same one."""
+
+    def turns(everywhere: bool) -> list[tuple[int, int]]:
+        engine = engine_of(tmp_path, "emu-elf-x86_64/decode.O1", name=str(everywhere))
+        engine.map(0x7_0000, 0x1000, READ | WRITE | EXECUTE, "code")
+        # mov [0x7_0800], eax; then inc eax and a jump back to it, for ever
+        engine.write(0x7_0000, bytes.fromhex("89042500080700ffc0ebfc"))
+        engine.reg_write("EAX", 0)
+        ended: list[tuple[int, int]] = []
+
+        def turn(pc: int) -> int:
+            ended.append((engine.cpu.steps, pc))
+            # Turns of every length up to 13 steps: some end where an instruction begins.
+            engine.slice_end = engine.cpu.steps + 1 + len(ended) % 13
+            return pc
+
+        def begin(engine: Engine, *_told: object) -> None:
+            if engine.on_slice is None:
+                engine.on_slice, engine.slice_end = turn, engine.cpu.steps + 7
+
+        if begun == "by a write hook":
+            engine.hook_add(WRITES, begin, 0x7_0800, 0x7_0803)
+        elif begun == "by a code hook":
+            engine.hook_add(CODE, begin, 0x7_0007, 0x7_0007)
+        if everywhere:
+            engine.hook_add(CODE, lambda _engine, _address: None)
+        engine.start(0x7_0000, steps=50)
+        if begun == "between two runs":
+            begin(engine)
+        engine.start(engine.cpu.pc, steps=600)
+        return ended
+
+    plain = turns(everywhere=False)
+    assert len(plain) > 50 and plain == turns(everywhere=True)
+
+
+def test_a_register_read_by_name_is_noted_where_unknown_reads_are_kept(tmp_path: Path) -> None:
+    engine = engine_of(tmp_path, "emu-elf-x86_64/decode.O1")
+    cpu = engine.cpu
+    cpu.set_register("RBX", None)
+    cpu.unknown_reads = []
+    assert cpu.get_register("RBX") is None
+    assert cpu.unknown_reads == [cpu.register("RBX")]
+
+
+def test_a_big_endian_processor_stores_the_highest_byte_first(tmp_path: Path) -> None:
+    binary = tmp_path / "code.bin"
+    binary.write_bytes(bytes.fromhex("d65f03c0"))  # ret
+    options: dict[str, str | int] = {"language": "AARCH64:BE:64:v8A", "base": 0x1_0000}
+    with load_binary(binary, tmp_path / "be.ouro", loader="raw", options=options) as program:
+        engine = Engine(Analysis(program), observers=[])
+        engine.map(0x2_0000, 0x1000)
+        engine.cpu.write_memory(0x2_0000, 4, 0x1122_3344)
+        assert engine.read(0x2_0000, 4) == bytes.fromhex("11223344")
+        assert engine.cpu.read_memory(0x2_0000, 4) == 0x1122_3344
