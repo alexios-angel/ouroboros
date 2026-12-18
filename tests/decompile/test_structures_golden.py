@@ -12,7 +12,7 @@ import pytest
 from tests.decompile.test_decompile_golden import ouro
 from tests.support import CORPUS, golden_c
 
-from ouroboros.__main__ import once
+from ouroboros.api.export import once
 
 SETTINGS = CORPUS / "structures.toml"
 BINARIES = ["elf-x86_64/data.O2", "elf-aarch64/data.O1", "sym-elf-x86_64/gate.O1"]

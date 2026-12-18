@@ -1,0 +1,32 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "ouro",
+     "rules": [
+      {
+       "id": "made up",
+       "shortDescription": {
+        "text": "made up"
+       }
+      }
+     ]
+    }
+   },
+   "artifacts": [
+    {
+     "location": {
+      "uri": "sample.bin"
+     }
+    }
+   ],
+   "results": [
+{"ruleId": "made up", "level": "note", "message": {"text": "a finding in a function"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "sample.bin", "index": 0}, "address": {"absoluteAddress": 4112}}, "logicalLocations": [{"name": "helper", "kind": "function"}]}]},
+{"ruleId": "made up", "level": "note", "message": {"text": "a finding in data"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "sample.bin", "index": 0}, "address": {"absoluteAddress": 65528}}}]}
+]
+  }
+ ]
+}

@@ -19,26 +19,24 @@ from functools import cache
 from pathlib import Path
 
 from ouroboros import __version__
-from ouroboros.abi import mangled
 from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api import headless, workspace
+from ouroboros.api import export, headless, workspace
+from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.script import SHIPPED, Current, Headless, Script
 from ouroboros.codegen import names
-from ouroboros.codegen.c_printer import thread_local
 from ouroboros.core.interfaces import Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
-from ouroboros.db.program import Function, ProgramDB
+from ouroboros.db.program import ProgramDB
 from ouroboros.emulation import both, keep, report
 from ouroboros.emulation.debug import Debugger
 from ouroboros.emulation.engine import REPEATS, Engine
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.passes.pipeline import PassPipeline, processes
-from ouroboros.passes.shared import report_unguarded, shared_globals
 from ouroboros.ui import tui
 
 SQLITE_MAGIC = b"SQLite format 3\0"
@@ -164,100 +162,8 @@ def jobs_of(args: argparse.Namespace) -> int:
 
 
 def decompile(analysis: Analysis, pipeline: PassPipeline, jobs: int = 1) -> None:
-    done = failed = 0
-    for _entry, result in pipeline.work(analysis, jobs=jobs):
-        done += 1
-        failed += isinstance(result, Exception)
-    if done:
-        report_unguarded(analysis.program)
-        analysis.program.commit()
+    done, failed = export.decompile_queued(analysis, pipeline, jobs)
     say(f"decompile: {done} functions done, {failed} failed, {pipeline.pending(analysis)} left")
-
-
-def thunk_text(program: ProgramDB, function: Function, emitter: str) -> str:
-    """One line for a function that only passes control on: what it is and where it goes."""
-    hop = program.trampoline_at(function.entry)
-    kind = "import" if hop is None else hop.kind
-    if hop is not None and hop.final is None and hop.register:
-        body = f"void {function.name}(void) {{ (*{hop.register})(); }}"
-    elif kind == "import":
-        body = f"extern {function.thunk}();"
-    else:
-        body = f"void {function.name}(void) {{ {function.thunk}(); }}"
-    said = f"{kind} trampoline at {function.entry:#x}"
-    # Python has no comment that opens and closes.
-    return f"# {said}: {body}\n" if emitter == "python" else f"{body} /* {said} */\n"
-
-
-def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> dict[int, str]:
-    """The stored output of every function, by entry address, in address order.
-
-    Functions that only pass control on are left out unless `thunks` asks for them.
-    """
-    program = analysis.program
-    failures = dict(
-        program.execute("SELECT function, error FROM decompile_state WHERE error IS NOT NULL")
-    )
-    texts = {}
-    for function in program.functions():
-        if function.thunk:
-            if thunks:
-                texts[function.entry] = thunk_text(program, function, emitter)
-            continue
-        text = program.output(function.entry, emitter)
-        if function.entry in failures:
-            said = f"{function.name}: not decompiled: {failures[function.entry]}"
-            # Python has no comment that opens and closes.
-            text = f"# {said}\n" if emitter == "python" else f"/* {said} */\n"
-        if text is not None:
-            texts[function.entry] = text.rstrip("\n") + "\n"
-    return texts
-
-
-def once(text: str, declared: set[str]) -> str:
-    """A function's text without the structure declarations an earlier function printed."""
-    kept = []
-    while text.startswith("struct "):
-        block, _, text = text.partition("};\n\n")
-        if block not in declared:
-            declared.add(block)
-            kept.append(block + "};\n\n")
-    return "".join(kept) + text
-
-
-def listing(
-    analysis: Analysis,
-    emitter: str,
-    only: str | None = None,
-    naming: names.Naming | None = None,
-    version: str = "",
-    thunks: bool = False,
-) -> str:
-    """Every function's text in address order, under suggested names when some are given."""
-    parts = []
-    if not only and emitter in ("c", "c++"):
-        # What several threads share, and what each has its own copy of, is declared first.
-        word = thread_local(Target.of(emitter, version))
-        declared = [place.declaration(word) for place in shared_globals(analysis.program)]
-        if declared:
-            parts.append("\n".join(declared) + "\n")
-    declared: set[str] = set()
-    for entry, text in function_texts(analysis, emitter, thunks).items():
-        function = analysis.program.function_at(entry)
-        assert function is not None
-        if naming is not None:
-            text = naming.apply(entry, text)
-        if only and only not in (function.name, f"{entry:#x}", names.defined_name(text)):
-            continue
-        text = once(text, declared)
-        written = analysis.program.meta(f"mangled.{function.name}")
-        readable = mangled.read(written) if written and emitter in ("c", "c++", "rust") else None
-        if readable is not None:
-            # The name as its own language writes it, right above the C spelling of it.
-            cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
-            text = f"{text[:cut]}/* {readable.demangled} */\n{text[cut:]}"
-        parts.append(text)
-    return "\n".join(parts)
 
 
 def _analyze(args: argparse.Namespace) -> int:
@@ -563,6 +469,27 @@ def _decompile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export(args: argparse.Namespace) -> int:
+    """Write the program out as C, its listing as text or HTML, JSON, SARIF or Intel HEX."""
+    with opened(args) as analysis:
+        analyse(analysis)
+        pipeline = pipeline_of(analysis, None, "c") if args.format == "c" else None
+        out = sys.stdout if args.output is None else args.output.open("w", encoding="utf-8")
+        try:
+            export.write(
+                analysis,
+                args.format,
+                out,
+                pipeline=pipeline,
+                jobs=jobs_of(args),
+                record_size=args.record_size,
+            )
+        finally:
+            if out is not sys.stdout:
+                out.close()
+    return 0
+
+
 def _agreed(analysis: Analysis, suggester: object, yes: bool) -> bool:
     """Whether the user lets this project's code go to a suggester that sends it away."""
     if not getattr(suggester, "remote", False):
@@ -836,6 +763,17 @@ def build_parser() -> argparse.ArgumentParser:
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
     command("shell", _shell, "Python's console on a program, with the names Ghidra's scripts use")
+    made = command(
+        "export",
+        _export,
+        "write the program out: C, the listing as text or HTML, everything as JSON, "
+        "the findings as SARIF, or memory as Intel HEX",
+    )
+    made.add_argument("--format", required=True, choices=export.FORMATS)
+    made.add_argument("-o", "--output", type=Path, help="write here instead of printing")
+    made.add_argument(
+        "--record-size", type=int, default=16, help="bytes in each Intel HEX record (1 to 255)"
+    )
 
     linked = commands.add_parser("link", help="find the links between several analysed programs")
     linked.add_argument("targets", type=Path, nargs="+", help="binaries or their project files")

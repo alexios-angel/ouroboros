@@ -105,6 +105,73 @@ def decompile_binaries() -> list[Path]:
     return found
 
 
+# The file name each exporter's golden has (C has none: the decompile goldens hold it).
+EXPORT_GOLDENS = {
+    "ascii": "sample.txt",
+    "html": "sample.html",
+    "json": "sample.json",
+    "sarif": "sample.sarif",
+    "ihex": "sample.hex",
+}
+
+
+def golden_export(format: str) -> Path:
+    return CORPUS / "golden" / "export" / EXPORT_GOLDENS[format]
+
+
+def export_sample(scratch: Path) -> Path:
+    """A project file made by hand for the exporters' goldens, so that they show what each
+    exporter writes and nothing of what the analysis finds: two functions, labels, strings, each
+    kind of comment, a bookmark, findings in and out of a function, a patch, an instruction
+    decoded inside another (as code that jumps into an instruction has), and a segment that runs
+    across a 64 KiB line and on past the file's bytes."""
+    code = bytes.fromhex("55 4889e5 e807000000 5d c3 cccccccccc 488d05e1ef0000 c3 cccccccccccccccc")
+    data = b"hi\0<&>\0\0" + (1).to_bytes(8, "little")
+    (scratch / "sample.bin").write_bytes(code + data)
+    project = scratch / "sample.bin.ouro"
+    with ProgramDB(project) as program:
+        for key, value in (("binary", "sample.bin"), ("language", "x86:LE:64:default")):
+            program.set_meta(key, value)
+        program.set_meta("format", "raw")
+        program.set_meta("pointer_size", 8)
+        # A value with no form in JSON, which the JSON gives as hexadecimal.
+        program.set_meta("stamp", bytes.fromhex("0b5e55ed"))
+        program.add_segment(".text", 0x1000, 0x20, 0, 0x20, executable=True)
+        program.add_segment(".data", 0xFFF8, 0x20, 0x20, 0x10, writable=True)
+        program.add_patch(0x10000, (2).to_bytes(8, "little"))
+        for entry, name, stop in ((0x1000, "main", 0x100B), (0x1010, "helper", 0x1018)):
+            program.add_function(entry, name)
+            program.add_symbol(entry, name, "function")
+            program.execute("INSERT INTO blocks VALUES (?, ?, ?)", (entry, stop, entry))
+        program.add_entry(0x1000, "main")
+        program.add_symbol(0xFFF8, "greeting", "object", 3)
+        program.add_symbol(0x10000, "counter", "object", 8)
+        for row in (
+            (0x1000, 1, "PUSH RBP", "", True),
+            (0x1001, 3, "MOV RBP,RSP", "", True),
+            (0x1004, 5, "CALL 0x1010", "C", True),
+            (0x1006, 2, "ADD byte ptr [RAX],AL", "", True),
+            (0x1009, 1, "POP RBP", "", True),
+            (0x100A, 1, "RET", "r", False),
+            (0x1010, 7, "LEA RAX,[0xfff8]", "", True),
+            (0x1017, 1, "RET", "r", False),
+        ):
+            program.add_instruction(*row)
+        program.add_xref(0x1004, 0x1010, "call")
+        program.add_xref(0x1010, 0xFFF8, "data")
+        program.add_string(0xFFF8, 3, "hi")
+        program.add_string(0xFFFB, 4, "<&>")
+        program.set_comment(0x1000, "The program starts here.\nIt calls helper.", "plate")
+        program.set_comment(0x1004, "the only call", "pre")
+        program.set_comment(0x1004, "into helper", "eol")
+        program.set_comment(0x100A, "end of main", "post")
+        program.set_comment(0x1010, "gives the greeting", "repeatable")
+        program.add_bookmark(0x1010, "Note", "review", "look here")
+        program.add_finding(0x1010, "made up", "a finding in a function")
+        program.add_finding(0xFFF8, "made up", "a finding in data")
+    return project
+
+
 def golden_c(binary: Path) -> Path:
     return CORPUS / "golden" / "c" / f"{binary.parent.name}.{binary.name}.c"
 

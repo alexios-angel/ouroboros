@@ -1,0 +1,54 @@
+{
+"meta": {"binary": "sample.bin", "format": "raw", "language": "x86:LE:64:default", "pointer_size": 8, "stamp": "0b5e55ed"},
+"segments": [
+{"id": 1, "name": ".text", "start": 4096, "size": 32, "file_offset": 0, "file_size": 32, "readable": 1, "writable": 0, "executable": 1},
+{"id": 2, "name": ".data", "start": 65528, "size": 32, "file_offset": 32, "file_size": 16, "readable": 1, "writable": 1, "executable": 0}
+],
+"entries": [
+{"address": 4096, "name": "main"}
+],
+"imports": [
+],
+"symbols": [
+{"id": 1, "address": 4096, "name": "main", "kind": "function", "size": 0, "source": "loader"},
+{"id": 2, "address": 4112, "name": "helper", "kind": "function", "size": 0, "source": "loader"},
+{"id": 3, "address": 65528, "name": "greeting", "kind": "object", "size": 3, "source": "loader"},
+{"id": 4, "address": 65536, "name": "counter", "kind": "object", "size": 8, "source": "loader"}
+],
+"functions": [
+{"entry": 4096, "name": "main", "noreturn": 0, "thunk": null, "convention": null, "signature": null, "blocks": [[4096, 4107]]},
+{"entry": 4112, "name": "helper", "noreturn": 0, "thunk": null, "convention": null, "signature": null, "blocks": [[4112, 4120]]}
+],
+"instructions": [
+{"address": 4096, "length": 1, "text": "PUSH RBP", "flow": "", "fallthrough": 1},
+{"address": 4097, "length": 3, "text": "MOV RBP,RSP", "flow": "", "fallthrough": 1},
+{"address": 4100, "length": 5, "text": "CALL 0x1010", "flow": "C", "fallthrough": 1},
+{"address": 4102, "length": 2, "text": "ADD byte ptr [RAX],AL", "flow": "", "fallthrough": 1},
+{"address": 4105, "length": 1, "text": "POP RBP", "flow": "", "fallthrough": 1},
+{"address": 4106, "length": 1, "text": "RET", "flow": "r", "fallthrough": 0},
+{"address": 4112, "length": 7, "text": "LEA RAX,[0xfff8]", "flow": "", "fallthrough": 1},
+{"address": 4119, "length": 1, "text": "RET", "flow": "r", "fallthrough": 0}
+],
+"xrefs": [
+{"source": 4100, "target": 4112, "kind": "call"},
+{"source": 4112, "target": 65528, "kind": "data"}
+],
+"comments": [
+{"address": 4096, "kind": "plate", "text": "The program starts here.\nIt calls helper."},
+{"address": 4100, "kind": "eol", "text": "into helper"},
+{"address": 4100, "kind": "pre", "text": "the only call"},
+{"address": 4106, "kind": "post", "text": "end of main"},
+{"address": 4112, "kind": "repeatable", "text": "gives the greeting"}
+],
+"bookmarks": [
+{"id": 1, "address": 4112, "type": "Note", "category": "review", "comment": "look here"}
+],
+"strings": [
+{"address": 65528, "length": 3, "value": "hi"},
+{"address": 65531, "length": 4, "value": "<&>"}
+],
+"findings": [
+{"address": 4112, "kind": "made up", "detail": "a finding in a function", "function": null},
+{"address": 65528, "kind": "made up", "detail": "a finding in data", "function": null}
+]
+}

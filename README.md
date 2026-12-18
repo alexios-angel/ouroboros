@@ -33,6 +33,10 @@ uv run ouro resume program               # carry on after a stop or a kill
 uv run ouro suggest program --export names.json   # propose better names
 uv run ouro decompile program --names names.json  # print C under those names
 uv run ouro tui program                  # browse in the terminal
+uv run ouro shell program                # Python's console, with the names Ghidra's scripts use
+uv run ouro export program --format html -o program.html   # also c, ascii, json, sarif, ihex
+uv run ouro headless projects demo -import program -postScript ListFunctions.py   # after analyzeHeadless
+uv run ouro ghidra analyzeHeadless projects demo -import program   # Ghidra's own command line
 uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->field structure types
 ```
 
