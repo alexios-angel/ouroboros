@@ -22,7 +22,7 @@ from ouroboros import __version__
 from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api import export, headless, workspace
+from ouroboros.api import export, headless, sleigh, workspace
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.script import SHIPPED, Current, Headless, Script
@@ -44,7 +44,7 @@ SQLITE_MAGIC = b"SQLite format 3\0"
 INTERRUPTED = 130
 # Ghidra's programs that `ouro` takes the command line of, as Ghidra spells it, when
 # run as `ouro ghidra <program>` or under the program's own name.
-GHIDRA = {"analyzeHeadless": headless.main}
+GHIDRA = {"analyzeHeadless": headless.main, "sleigh": sleigh.main}
 
 
 def project_path(target: Path, project: Path | None = None) -> Path:
@@ -786,10 +786,12 @@ def build_parser() -> argparse.ArgumentParser:
     differ.add_argument("new", type=Path, help="the program to compare it with")
     differ.set_defaults(run=_diff)
 
-    # These two read their own command lines (`main` hands them over); they are here to
+    # These three read their own command lines (`main` hands them over); they are here to
     # be listed.
     text = "import, analyse and run scripts on a project of programs, as analyzeHeadless does"
     commands.add_parser("headless", help=text, description=text, add_help=False)
+    text = "compile SLEIGH source into the .sla file Ghidra reads, as Ghidra's sleigh does"
+    commands.add_parser("sleigh", help=text, description=text, add_help=False)
     text = "run as one of Ghidra's programs, with its command line: " + ", ".join(GHIDRA)
     commands.add_parser("ghidra", help=text, description=text, add_help=False)
     text = "list the languages read and printed, their versions, and which pairs work"
@@ -818,6 +820,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return GHIDRA[named](words, prog=named)
     if words[:1] == ["headless"]:
         return headless.main(words[1:])
+    if words[:1] == ["sleigh"]:
+        return sleigh.main(words[1:])
     if words[:1] == ["ghidra"]:
         return _ghidra(words[1:])
     args = build_parser().parse_args(words)

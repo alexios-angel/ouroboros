@@ -78,8 +78,9 @@ _LAYOUT = ("endian", "alignment", "space", "varnodes", "token", "context", "bitr
 
 
 class Compiler:
-    def __init__(self, source: list[Line]) -> None:
+    def __init__(self, source: list[Line], enforce_local: bool = False) -> None:
         self.source = source
+        self.enforce_local = enforce_local
         self.spec = Specification()
         spec = self.spec
         spec.spaces = [
@@ -114,6 +115,7 @@ class Compiler:
         self.spec.symbols[symbol.name] = symbol
         self.spec.born += 1
         symbol.born = self.spec.born
+        symbol.where = self.where(at)
         return symbol
 
     def lookup(self, name: Token, *kinds: str) -> Symbol:
@@ -124,8 +126,10 @@ class Compiler:
 
     # Definitions.
 
-    def run(self, tree: Tree[Token]) -> Specification:
+    def run(self, tree: Tree[Token], case_sensitive: bool = False) -> Specification:
         self.items(tree.children)
+        if not case_sensitive:
+            self.check_register_case()
         # A table no constructor uses is dropped, as the reference compiler does.
         used = {
             operand.symbol.name
@@ -143,9 +147,26 @@ class Compiler:
             for made in table.constructors:
                 if made.template is not None:
                     optimize(made, exports)
-                    mark_truncations(made.template)
+                    mark_truncations(self.spec, made, exports)
         self.spec.unique_base = self.meaning().unique
         return self.spec
+
+    def check_register_case(self) -> None:
+        """Two registers whose names differ only in case are an error, every one reported."""
+        first: dict[str, Symbol] = {}
+        found = []
+        for symbol in sorted(self.spec.symbols.values(), key=lambda symbol: symbol.name):
+            kind = self.spec.spaces[symbol.space][1]
+            if symbol.kind != "varnode" or kind in ("const", "unique"):
+                continue
+            other = first.setdefault(symbol.name.upper(), symbol)
+            if other is not symbol:
+                found.append(
+                    f"{symbol.where}: Name collision: {symbol.name} --- Duplicate symbol "
+                    f"{other.name} defined at {other.where}"
+                )
+        if found:
+            raise SleighError("\n".join(found))
 
     def items(self, items: list[Any]) -> None:
         for item in items:
@@ -183,12 +204,13 @@ class Compiler:
     def do_varnodes(self, item: Any) -> None:
         space = self.spec.space_index(str(item.children[1]))
         offset, size = number(item.children[4]), number(item.children[7])
-        for place, name in enumerate(self.names(item.children[8])):
-            if name != "_":
+        for place, name in enumerate(item.children[8].find_data("name")):
+            token = name.children[0]
+            if token != "_":
                 symbol = Symbol(
-                    "varnode", name, space=space, offset=offset + place * size, size=size
+                    "varnode", str(token), space=space, offset=offset + place * size, size=size
                 )
-                self.define(symbol, item)
+                self.define(symbol, token)
 
     def do_bitranges(self, item: Any) -> None:
         for entry in item.find_data("bitrange"):
@@ -289,7 +311,7 @@ class Compiler:
     def meaning(self) -> Semantics:
         # Made at the first semantic block, when the address spaces are known.
         if self.semantics is None:
-            self.semantics = Semantics(self.spec, self.where)
+            self.semantics = Semantics(self.spec, self.where, self.enforce_local)
         return self.semantics
 
     def do_macro(self, item: Any) -> None:
@@ -668,6 +690,12 @@ def _fields(expression: Expression) -> set[Symbol]:
     return found
 
 
-def compile_specification(folder: Traversable, name: str) -> Specification:
-    tree, source = parse(folder, name)
-    return Compiler(source).run(tree)
+def compile_specification(
+    folder: Traversable,
+    name: str,
+    defines: dict[str, str] | None = None,
+    case_sensitive: bool = False,
+    enforce_local: bool = False,
+) -> Specification:
+    tree, source = parse(folder, name, defines)
+    return Compiler(source, enforce_local).run(tree, case_sensitive)

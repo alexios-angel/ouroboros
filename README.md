@@ -37,6 +37,7 @@ uv run ouro shell program                # Python's console, with the names Ghid
 uv run ouro export program --format html -o program.html   # also c, ascii, json, sarif, ihex
 uv run ouro headless projects demo -import program -postScript ListFunctions.py   # after analyzeHeadless
 uv run ouro ghidra analyzeHeadless projects demo -import program   # Ghidra's own command line
+uv run ouro sleigh x86-64.slaspec        # compile a SLEIGH specification, as Ghidra's sleigh does
 uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->field structure types
 ```
 

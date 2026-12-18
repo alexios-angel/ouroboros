@@ -21,3 +21,21 @@ instruction per distinct byte string.
 
 PyGhidra prints `Java slot is null` tracebacks while it starts. They come from
 its Swing helpers and do not affect the output.
+
+## SLEIGH
+
+```bash
+uv run tools/golden/dump_sleigh.py
+```
+
+runs Ghidra's own compiler, `support/sleigh`, on each specification under
+`tests/corpus/sleigh/` with the options `tests.support.SLEIGH_CASES` gives it,
+and writes what it makes under `tests/corpus/golden/sleigh/`. It runs Java with a
+heap of 512 MiB.
+
+`dump_sla_types.py` wrote `src/ouroboros/sleigh/slatypes.py`, the type Ghidra
+gives each attribute of a `.sla` file, from the vendored `.sla` files; Ghidra
+is not run for it.
+
+Neither writes over what exists: to make a file again, delete it first and say
+why in the commit.

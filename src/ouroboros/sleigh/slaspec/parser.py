@@ -20,12 +20,15 @@ def _grammar() -> Lark:
     return compiled(text, lexer="contextual", maybe_placeholders=True)
 
 
-def parse(folder: Traversable, name: str) -> tuple[Tree[Token], list[Line]]:
+def parse(
+    folder: Traversable, name: str, defines: dict[str, str] | None = None
+) -> tuple[Tree[Token], list[Line]]:
     """The tree of the specification `name`, and the source lines its tokens point into.
 
-    A token's `line` counts from 1 into the returned list.
+    A token's `line` counts from 1 into the returned list. `defines` are the macros
+    defined before the source begins.
     """
-    source = list(lines(folder, name, {}))
+    source = list(lines(folder, name, dict(defines or {})))
     try:
         tree = _grammar().parse("\n".join(text for _, text, _ in source))
     except UnexpectedInput as error:

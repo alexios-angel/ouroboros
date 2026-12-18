@@ -182,11 +182,19 @@ def events(spec: Specification) -> Iterator[Event]:
         for made in table.constructors
         for operand in made.operands
     ]
-    # Symbols and operands are numbered together, in the order they were created.
+    # Symbols and operands are numbered together, in the order they were created,
+    # and written in that order.
     everything: list[Symbol | Operand] = [*emitted, *(operand for operand, _ in operands)]
-    for ident, thing in enumerate(sorted(everything, key=lambda thing: thing.born)):
+    everything.sort(key=lambda thing: thing.born)
+    for ident, thing in enumerate(everything):
         thing.ident = ident
-    ident = len(everything)
+    # A constructor with operands has a scope of its own for them, numbered in the
+    # order the constructors were made; scope 0 holds everything else.
+    made_by = {id(operand): made for operand, made in operands}
+    scopes: dict[int, int] = {}
+    for thing in everything:
+        if isinstance(thing, Operand):
+            scopes.setdefault(id(made_by[id(thing)]), len(scopes) + 1)
 
     yield ("start", "sleigh", None)
     for key, value in (
@@ -220,40 +228,46 @@ def events(spec: Specification) -> Iterator[Event]:
     yield ("end", "spaces", None)
 
     yield ("start", "symbol_table", None)
-    yield ("attr", "scopesize", 1)
-    yield ("attr", "symbolsize", ident)
-    yield from element("scope", {"id": 0, "parent": 0})
-    for symbol in emitted:
-        kind = _head_kind(symbol)
-        tag = "userop_head" if kind == "userop" else f"{kind}_sym_head"
-        yield from element(tag, {"name": symbol.name, "id": symbol.ident, "scope": 0})
-    for operand, _ in operands:
-        yield from element(
-            "operand_sym_head", {"name": operand.name, "id": operand.ident, "scope": 0}
-        )
-    for symbol in emitted:
-        yield from _symbol(symbol)
-    for operand, made in operands:
-        attrs: dict[str, Any] = {"id": operand.ident}
-        defined = operand.defined_by
-        symbol = operand.symbol
-        if symbol is not None:
-            if symbol.kind in ("value", "context"):
-                defined = ("field", symbol)
-            else:
-                attrs["subsym"] = symbol.ident
-        attrs |= {
-            "off": operand.offset, "base": operand.base, "minlen": operand.min_length,
-            "index": operand.index,
-        }  # fmt: skip
-        if operand.is_code:
-            attrs["code"] = True
-        inner = [*_operand_value(operand, made)]
-        if defined is not None:
-            inner += _expression(defined, made)
-        yield from element("operand_sym", attrs, inner)
+    yield ("attr", "scopesize", len(scopes) + 1)
+    yield ("attr", "symbolsize", len(everything))
+    for scope in range(len(scopes) + 1):
+        yield from element("scope", {"id": scope, "parent": 0})
+    for thing in everything:
+        if isinstance(thing, Operand):
+            scope = scopes[id(made_by[id(thing)])]
+            yield from element(
+                "operand_sym_head", {"name": thing.name, "id": thing.ident, "scope": scope}
+            )
+        else:
+            kind = _head_kind(thing)
+            tag = "userop_head" if kind == "userop" else f"{kind}_sym_head"
+            yield from element(tag, {"name": thing.name, "id": thing.ident, "scope": 0})
+    for thing in everything:
+        if isinstance(thing, Operand):
+            yield from _operand(thing, made_by[id(thing)])
+        else:
+            yield from _symbol(thing)
     yield ("end", "symbol_table", None)
     yield ("end", "sleigh", None)
+
+
+def _operand(operand: Operand, made: Constructor) -> Iterator[Event]:
+    attrs: dict[str, Any] = {"id": operand.ident}
+    defined = operand.defined_by
+    symbol = operand.symbol
+    if symbol is not None:
+        if symbol.kind in ("value", "context"):
+            defined = ("field", symbol)
+        else:
+            attrs["subsym"] = symbol.ident
+    attrs |= {"off": operand.offset, "base": operand.base, "minlen": operand.min_length}
+    if operand.is_code:
+        attrs["code"] = True
+    attrs["index"] = operand.index
+    inner = [*_operand_value(operand, made)]
+    if defined is not None:
+        inner += _expression(defined, made)
+    yield from element("operand_sym", attrs, inner)
 
 
 def _symbol(symbol: Symbol) -> Iterator[Event]:

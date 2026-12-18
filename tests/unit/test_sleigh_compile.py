@@ -7,7 +7,9 @@ import pytest
 
 from ouroboros.sleigh import specs
 from ouroboros.sleigh.compile_sla import constructor_key, unpack
-from ouroboros.sleigh.packed import SlaFormatError, events
+from ouroboros.sleigh.packed import SlaFormatError, events, write
+
+VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "ghidra-data"
 
 
 def sla(body: bytes) -> io.BytesIO:
@@ -36,6 +38,16 @@ def test_packed_stream_decodes_every_attribute_type() -> None:
 def test_packed_stream_rejects_other_files() -> None:
     with pytest.raises(SlaFormatError):
         list(events(io.BytesIO(b"<sleigh version=...")))
+
+
+@pytest.mark.parametrize("path", sorted(VENDOR.rglob("*.sla")), ids=lambda path: path.stem)
+def test_writing_a_files_elements_gives_its_stream(path: Path) -> None:
+    """Every attribute is written with the type Ghidra's compiler gave it, so writing
+    what a `.sla` file holds gives back its stream, byte for byte."""
+    written = io.BytesIO()
+    with path.open("rb") as stream:
+        write(written, events(stream))
+    assert zlib.decompress(written.getvalue()[4:]) == zlib.decompress(path.read_bytes()[4:])
 
 
 @pytest.fixture(scope="module")

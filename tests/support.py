@@ -119,6 +119,22 @@ def golden_export(format: str) -> Path:
     return CORPUS / "golden" / "export" / EXPORT_GOLDENS[format]
 
 
+# The SLEIGH sources written for the tests, each with the options it is compiled with, the
+# name of the `.sla` file Ghidra's own compiler made of it, and how many constructors that
+# do nothing it counted.
+SLEIGH = CORPUS / "sleigh"
+SLEIGH_CASES = (
+    ("tiny.slaspec", (), "tiny.sla", 1),
+    ("tiny.slaspec", ("-DEXTRA=1",), "tiny-extra.sla", 1),
+    ("nops.slaspec", (), "nops.sla", 2),
+    ("big.slaspec", (), "big.sla", 1),
+)
+
+
+def golden_sla(name: str) -> Path:
+    return CORPUS / "golden" / "sleigh" / name
+
+
 def export_sample(scratch: Path) -> Path:
     """A project file made by hand for the exporters' goldens, so that they show what each
     exporter writes and nothing of what the analysis finds: two functions, labels, strings, each

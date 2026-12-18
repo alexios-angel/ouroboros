@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from importlib.resources.abc import Traversable
+from pathlib import PurePosixPath
 
 from lark import Token, Transformer, Tree
-from lark.exceptions import LarkError
+from lark.exceptions import LarkError, VisitError
 
 from ouroboros.core.grammar import compiled
-from ouroboros.sleigh.slaspec.errors import SleighError
+from ouroboros.sleigh.slaspec.errors import PreprocessorError
 
 Line = tuple[str, str, int]
 
@@ -58,7 +59,7 @@ class _Condition(Transformer[Token, bool]):
         if token.type == "STRING":
             return token[1:-1]
         if token not in self.defines:
-            raise SleighError(f"{token} is not defined")
+            raise PreprocessorError(f"{token} is not defined")
         return self.defines[token]
 
     def either(self, items: list[bool]) -> bool:
@@ -77,9 +78,12 @@ class _Condition(Transformer[Token, bool]):
         return self._text(items[0]) != self._text(items[1])
 
 
-def _holds(condition: object, defines: dict[str, str]) -> bool:
+def _holds(condition: object, defines: dict[str, str], where: str) -> bool:
     assert isinstance(condition, Tree)
-    return _Condition(defines).transform(condition)
+    try:
+        return _Condition(defines).transform(condition)
+    except VisitError as error:
+        raise PreprocessorError(f"{where}: {error.orig_exc}") from None
 
 
 def _expand(line: str, defines: dict[str, str]) -> str:
@@ -101,8 +105,13 @@ def _expand(line: str, defines: dict[str, str]) -> str:
 
 
 def lines(folder: Traversable, name: str, defines: dict[str, str]) -> Iterator[Line]:
-    """The lines of `name` and everything it includes, with conditionals resolved."""
-    # One entry per open conditional: is this branch live, has any branch been, is the parent.
+    """The lines of `name` and everything it includes, with conditionals resolved.
+
+    An included file is looked for beside the file that includes it, and is known
+    by its own name, as Ghidra's preprocessor has it.
+    """
+    # One entry per open conditional: is this branch live, has any branch been, is the
+    # parent, has its `@else` been.
     stack: list[list[bool]] = []
     text = folder.joinpath(name).read_text(encoding="utf-8")
     for number, line in enumerate(text.split("\n"), 1):
@@ -111,23 +120,30 @@ def lines(folder: Traversable, name: str, defines: dict[str, str]) -> Iterator[L
             if live:
                 yield name, _expand(line, defines), number
             continue
+        where = f"{name}:{number}"
         try:
             directive = _DIRECTIVES.parse(line)
         except LarkError as error:
-            raise SleighError(f"{name}:{number}: bad directive: {line.strip()}") from error
+            raise PreprocessorError(f"{where}: bad directive: {line.strip()}") from error
         word, items = directive.data, directive.children
+        said = "@" + word.removesuffix("_")
+        if word in ("elif_", "else_", "endif") and not stack:
+            raise PreprocessorError(f"{where}: {said} with no @if before it")
+        if word in ("elif_", "else_") and stack[-1][3]:
+            raise PreprocessorError(f"{where}: {said} after the @else")
         if word in ("ifdef", "ifndef"):
             holds = (items[0] in defines) == (word == "ifdef")
-            stack.append([holds, holds, live])
+            stack.append([holds, holds, live, False])
         elif word == "if_":
-            holds = live and _holds(items[0], defines)
-            stack.append([holds, holds, live])
+            holds = live and _holds(items[0], defines, where)
+            stack.append([holds, holds, live, False])
         elif word == "elif_":
             entry = stack[-1]
-            entry[0] = entry[2] and not entry[1] and _holds(items[0], defines)
+            entry[0] = entry[2] and not entry[1] and _holds(items[0], defines, where)
             entry[1] = entry[1] or entry[0]
         elif word == "else_":
             stack[-1][0] = not stack[-1][1]
+            stack[-1][3] = True
         elif word == "endif":
             stack.pop()
         elif not live:
@@ -138,4 +154,8 @@ def lines(folder: Traversable, name: str, defines: dict[str, str]) -> Iterator[L
         elif word == "undef":
             defines.pop(str(items[0]), None)
         elif word == "include":
-            yield from lines(folder, str(items[0])[1:-1], defines)
+            included = PurePosixPath(str(items[0])[1:-1])
+            place = folder.joinpath(*included.parent.parts) if included.parent.parts else folder
+            if not place.joinpath(included.name).is_file():
+                raise PreprocessorError(f'{where}: the included file "{included}" is not there')
+            yield from lines(place, included.name, defines)

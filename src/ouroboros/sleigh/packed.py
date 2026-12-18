@@ -1,4 +1,4 @@
-"""Reads the packed element stream that Ghidra's compiled SLEIGH files hold.
+"""Reads and writes the packed element stream that Ghidra's compiled SLEIGH files hold.
 
 The stream is a flattened tree. Every item starts with a header byte whose top
 two bits say what it is: an element opening, an element closing, or an
@@ -9,10 +9,11 @@ extended by seven more bits from a second byte when bit five is set.
 from __future__ import annotations
 
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import IO
 
 from ouroboros.sleigh.slaformat import ATTRIBUTES, ELEMENTS, FORMAT_VERSION
+from ouroboros.sleigh.slatypes import BOOLEAN, SPECIAL, STRING, TYPES
 
 START = 0x40
 END = 0x80
@@ -79,3 +80,65 @@ def events(stream: IO[bytes]) -> Iterator[Event]:
             yield ("attr", ATTRIBUTES[number], value)
         else:
             raise SlaFormatError(f"bad header byte {header:#x}")
+
+
+_ELEMENT_NUMBERS = {name: number for number, name in ELEMENTS.items()}
+_ATTRIBUTE_NUMBERS = {name: number for number, name in ATTRIBUTES.items()}
+# The second byte of a header and every byte of a number carry this mark, as Ghidra writes them.
+_MARK = 0x80
+
+
+def _header(kind: int, number: int) -> bytes:
+    if number < 0x20:
+        return bytes([kind | number])
+    return bytes([kind | 0x20 | number >> 7, _MARK | number & 0x7F])
+
+
+def _number(value: int) -> bytes:
+    """A number as seven bits a byte, highest first, with as few bytes as it needs."""
+    chunks = []
+    while value:
+        chunks.append(_MARK | value & 0x7F)
+        value >>= 7
+    return bytes(reversed(chunks))
+
+
+def _value(element: str, name: str, value: Value | None) -> bytes:
+    kind = TYPES.get((element, name))
+    if kind is None:
+        raise SlaFormatError(f"the type of {name} in {element} in a .sla file is not known")
+    if kind == BOOLEAN:
+        return bytes([BOOLEAN << 4 | bool(value)])
+    if kind == SPECIAL:
+        return bytes([SPECIAL << 4 | int(value or 0)])
+    if kind == STRING:
+        text = str(value).encode("utf-8")
+        size = _number(len(text))
+        return bytes([STRING << 4 | len(size)]) + size + text
+    whole = int(value or 0)
+    # A signed number below zero is written as its size, with a type of its own.
+    if whole < 0:
+        kind, whole = kind + 1, -whole
+    digits = _number(whole)
+    return bytes([kind << 4 | len(digits)]) + digits
+
+
+def write(stream: IO[bytes], items: Iterable[Event]) -> None:
+    """Write `items` as a `.sla` file, as Ghidra's compiler writes one."""
+    stream.write(b"sla" + bytes([FORMAT_VERSION]))
+    deflater = zlib.compressobj()
+    open_elements: list[str] = []
+    pending = bytearray()
+    for kind, name, value in items:
+        if kind == "start":
+            pending += _header(START, _ELEMENT_NUMBERS[name])
+            open_elements.append(name)
+        elif kind == "end":
+            pending += _header(END, _ELEMENT_NUMBERS[open_elements.pop()])
+        else:
+            pending += _header(ATTRIBUTE, _ATTRIBUTE_NUMBERS[name])
+            pending += _value(open_elements[-1], name, value)
+        if len(pending) >= _CHUNK:
+            stream.write(deflater.compress(pending))
+            pending.clear()
+    stream.write(deflater.compress(pending) + deflater.flush())

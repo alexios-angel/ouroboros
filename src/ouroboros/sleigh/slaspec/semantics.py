@@ -251,9 +251,11 @@ def propagate_sizes(ops: list[Op]) -> bool:
 
 
 class Semantics:
-    def __init__(self, spec: Specification, where: Any) -> None:
+    def __init__(self, spec: Specification, where: Any, enforce_local: bool = False) -> None:
         self.spec = spec
         self.where = where
+        # Ghidra's `-e`: a temporary must be made with `local`.
+        self.enforce_local = enforce_local
         self.unique = 0
         self.macros: dict[str, tuple[int, Template]] = {}
         self.macro_list: list[Template] = []
@@ -371,8 +373,7 @@ class Semantics:
         if low % 8 or count % 8:
             return None
         if base.offset[0] == "handle":
-            # ponytail: right for little-endian targets only; a big-endian one must
-            # move the offset once operand sizes are known.
+            # Counted from the least significant byte until operand sizes are known.
             offset: Const = ("handle", base.offset[1], OFFSET_PLUS, first)
         elif base.offset[0] == "real":
             if base.size[0] != "real":
@@ -545,6 +546,10 @@ class Semantics:
             if "local" in kind or not self.known(name):
                 if self.is_bit_range(name) and "local" not in kind:
                     raise SleighError(f"{self.where(name)}: assignment to a bit range")
+                if self.enforce_local and "local" not in kind:
+                    raise SleighError(
+                        f"{self.where(name)}: Must use 'local' keyword to define symbol '{name}'"
+                    )
                 ops += self.new_local(name, value, size)
             elif size:
                 raise SleighError(f"{self.where(name)}: {name} already has a size")
@@ -752,6 +757,10 @@ class Semantics:
         statements = [child for child in made.body.children if isinstance(child, Tree)]
         try:
             template = self.block(statements)
+            if not template.ops and template.result is None:
+                self.spec.nops.append(f"{self.spec.source_files[made.source]}:{made.line}")
+            if template.result is not None and made.table.name == "instruction":
+                raise SleighError("Cannot have export statement in root constructor")
             self.expand(template)
             # Every table operand is built: where the block says, or else first.
             built = {op.ins[0].offset[1] for op in template.ops if op.code == TPL_BUILD}
@@ -766,7 +775,10 @@ class Semantics:
                 raise SleighError("could not work out the size of every value")
             self.force_export_size(template)
         except SleighError as error:
+            # Most errors say their own line; the rest are given the constructor's.
             file = self.spec.source_files[made.source]
+            if str(error).startswith(f"{file}:"):
+                raise
             raise SleighError(f"{file}:{made.line}: {error}") from None
         made.template = template
 
@@ -788,21 +800,27 @@ class Semantics:
                         return
 
 
-def mark_truncations(template: Template) -> None:
+def mark_truncations(spec: Specification, made: Constructor, exports: dict[str, int]) -> None:
     """Give each part of an operand the two byte offsets the decoder reads.
 
-    The low half is the offset into a place in memory or a register, the high
-    half the shift for a constant.
+    The high half is the shift for a constant, counted from the least significant
+    byte. The low half is the offset into a place in memory or a register, which a
+    big-endian target counts from the other end of the operand.
     """
-    for op in template.ops:
+    for op in made.template.ops:
         for varnode in (op.out, *op.ins):
             if varnode is None or varnode.offset[0] != "handle":
                 continue
-            if varnode.offset[2] == OFFSET_PLUS:
-                # ponytail: little-endian only; a big-endian target counts the low
-                # half from the other end of the operand, whose size is needed.
-                first = varnode.offset[3]
-                varnode.offset = ("handle", varnode.offset[1], OFFSET_PLUS, first << 16 | first)
+            if varnode.offset[2] != OFFSET_PLUS:
+                continue
+            _, index, _, first = varnode.offset
+            whole = known_size(("handle", index, SIZE), made, exports)
+            part = varnode.size[1] if varnode.size[0] == "real" else whole + 1
+            if whole <= 0 or first + part > whole:
+                where = f"{spec.source_files[made.source]}:{made.line}"
+                raise SleighError(f"{where}: part of an operand past its end")
+            low = whole - (first + part) if spec.big_endian else first
+            varnode.offset = ("handle", index, OFFSET_PLUS, first << 16 | low)
 
 
 def _may_overlap(a: V, b: V) -> bool:

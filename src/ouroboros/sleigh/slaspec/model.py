@@ -35,6 +35,8 @@ class Symbol:
     ident: int = -1
     # Where it comes in the order everything was created, which numbers the output.
     born: int = 0
+    # Where it was defined, as "file:line".
+    where: str = ""
     # A varnode's place, and the place a context field lives in.
     space: int = 0
     offset: int = 0
@@ -117,6 +119,8 @@ class Specification:
     # A bit range of a register: name to (register, low bit, bit count).
     bit_ranges: dict[str, tuple[Symbol, int, int]] = field(default_factory=dict)
     source_files: list[str] = field(default_factory=list)
+    # Where each constructor whose semantics do nothing is, as "file:line", in order.
+    nops: list[str] = field(default_factory=list)
     userops: int = 0
     # The first offset in the unique space that no template uses.
     unique_base: int = 0

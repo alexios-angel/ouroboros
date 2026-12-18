@@ -1,0 +1,22 @@
+# A big-endian processor of five registers. Its operand table exports a register,
+# and two instructions take a part of it, which a big-endian target counts from the
+# register's other end. The registers come from a file in a folder of its own, which
+# includes the file beside it.
+define endian=big;
+define alignment=2;
+define space ram type=ram_space size=4 default;
+define space register type=register_space size=4;
+@include "inc/regs.sinc"
+define token instr(16)
+  op=(8,15)
+  rd=(4,7)
+  rs=(0,3)
+;
+attach variables [ rd rs ] [ r0 r1 r2 r3 _ _ _ _ _ _ _ _ _ _ _ _ ];
+
+src: rs is rs { export rs; }
+
+:nop is op=0 & rd=0 & rs=0 { }
+:movb rd, src is op=1 & rd & src { rd = zext(src:1); }
+:movh rd, src is op=2 & rd & src { rd = zext(src:2); }
+:jump rs is op=3 & rd=0 & rs { pc = rs; goto [rs]; }
