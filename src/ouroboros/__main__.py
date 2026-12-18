@@ -8,6 +8,7 @@ running it again or by `ouro resume`.
 from __future__ import annotations
 
 import argparse
+import code
 import dataclasses
 import difflib
 import json
@@ -23,6 +24,8 @@ from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api import headless, workspace
+from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.script import SHIPPED, Current, Headless, Script
 from ouroboros.codegen import names
 from ouroboros.codegen.c_printer import thread_local
 from ouroboros.core.interfaces import Frontend
@@ -647,6 +650,20 @@ def _tui(args: argparse.Namespace) -> int:
         return tui.run(analysis.program)
 
 
+def _shell(args: argparse.Namespace) -> int:
+    """Python's own console on the program, with the names a script of `ouro headless` has."""
+    with opened(args) as analysis:
+        analyse(analysis)
+        scripts = Headless(script_paths=[Path.home() / "ouro_scripts", SHIPPED])
+        shell = Script(scripts, Current(FlatProgramAPI(analysis)), Path("shell"), ())
+        banner = f"ouro shell on {analysis.program.path.name}: Ghidra's script names, in Python"
+        try:
+            code.interact(banner=banner, local=shell.namespace(), exitmsg="")
+        finally:
+            shell.release()
+    return 0
+
+
 def _plugins_list(args: argparse.Namespace) -> int:
     for kind in KINDS:
         for name in registry.names(kind):
@@ -818,6 +835,7 @@ def build_parser() -> argparse.ArgumentParser:
             made.add_argument("--resume", type=Path, help="start from a machine --keep wrote")
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
+    command("shell", _shell, "Python's console on a program, with the names Ghidra's scripts use")
 
     linked = commands.add_parser("link", help="find the links between several analysed programs")
     linked.add_argument("targets", type=Path, nargs="+", help="binaries or their project files")

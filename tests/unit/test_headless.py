@@ -3,6 +3,7 @@ section 30), its scripts, and what they may change of a program."""
 
 from __future__ import annotations
 
+import io
 import random
 import shutil
 import stat
@@ -390,6 +391,20 @@ def test_decompile_keeps_every_functions_c(
     assert ", 0 failed" in capsys.readouterr().err
     with ProgramDB(tmp_path / "p" / "basic.O0.ouro") as program:
         assert program.execute("SELECT count(*) FROM decompiled").fetchone()[0] > 0
+
+
+def test_the_shell_has_a_scripts_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "basic.O0"
+    shutil.copy(BASIC, target)
+    typed = 'println(getFunction("gcd").entry)\ncurrentProgram.getName()\n'
+    monkeypatch.setattr(sys, "stdin", io.StringIO(typed))
+    assert main(["shell", str(target)]) == 0
+    printed = capsys.readouterr().out
+    with ProgramDB(f"{target}.ouro") as program:
+        gcd = next(one for one in program.functions() if one.name == "gcd")
+    assert f"{gcd.entry}\n" in printed and "'basic.O0'" in printed
 
 
 def test_writes_bookmarks_and_removing_a_function(tmp_path: Path) -> None:
