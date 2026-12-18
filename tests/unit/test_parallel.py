@@ -69,7 +69,7 @@ def test_jobs_are_refused_when_memory_is_short(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = binary_in(tmp_path, "basic.O0")
-    monkeypatch.setattr("ouroboros.__main__._free_memory", lambda: 1000 * 4096)
+    monkeypatch.setattr("ouroboros.passes.pipeline.free_memory", lambda: 1000 * 4096)
     assert main(["decompile", str(target), "-j", "4", "-o", os.devnull]) == 1
     assert "needs 2048 MiB free" in capsys.readouterr().err
     assert main(["decompile", str(target), "-j", "1", "-o", os.devnull]) == 0

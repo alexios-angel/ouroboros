@@ -11,7 +11,6 @@ import argparse
 import dataclasses
 import difflib
 import json
-import os
 import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -23,7 +22,7 @@ from ouroboros.abi import mangled
 from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api import workspace
+from ouroboros.api import headless, workspace
 from ouroboros.codegen import names
 from ouroboros.codegen.c_printer import thread_local
 from ouroboros.core.interfaces import Frontend
@@ -35,15 +34,16 @@ from ouroboros.emulation.debug import Debugger
 from ouroboros.emulation.engine import REPEATS, Engine
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, load_binary
-from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.pipeline import PassPipeline, processes
 from ouroboros.passes.shared import report_unguarded, shared_globals
 from ouroboros.ui import tui
 
 SQLITE_MAGIC = b"SQLite format 3\0"
 # The exit status of a command the user interrupted.
 INTERRUPTED = 130
-# What one worker process may use (CLAUDE.md section 11, item 12).
-WORKER_BUDGET = 512 << 20
+# Ghidra's programs that `ouro` takes the command line of, as Ghidra spells it, when
+# run as `ouro ghidra <program>` or under the program's own name.
+GHIDRA = {"analyzeHeadless": headless.main}
 
 
 def project_path(target: Path, project: Path | None = None) -> Path:
@@ -155,29 +155,9 @@ def analyse(analysis: Analysis) -> None:
     say(f"analysis: {done} items done, {scheduler.pending()} left")
 
 
-def _free_memory() -> int:
-    """Bytes of memory new processes can have, counting what the file cache would give up."""
-    meminfo = Path("/proc/meminfo")
-    if meminfo.exists():
-        for line in meminfo.read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) << 10
-    return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-
-
 def jobs_of(args: argparse.Namespace) -> int:
     """How many processes to decompile with: what `-j` says, checked against free memory."""
-    asked = getattr(args, "jobs", 1)
-    jobs = (os.cpu_count() or 1) if asked == 0 else max(1, asked)
-    try:
-        free = _free_memory()
-    except (AttributeError, ValueError, OSError):
-        return jobs  # This system does not say how much is free.
-    if jobs > 1 and jobs * WORKER_BUDGET > free:
-        raise ValueError(
-            f"-j {jobs} needs {jobs * WORKER_BUDGET >> 20} MiB free and there are {free >> 20}"
-        )
-    return jobs
+    return processes(getattr(args, "jobs", 1))
 
 
 def decompile(analysis: Analysis, pipeline: PassPipeline, jobs: int = 1) -> None:
@@ -850,6 +830,12 @@ def build_parser() -> argparse.ArgumentParser:
     differ.add_argument("new", type=Path, help="the program to compare it with")
     differ.set_defaults(run=_diff)
 
+    # These two read their own command lines (`main` hands them over); they are here to
+    # be listed.
+    text = "import, analyse and run scripts on a project of programs, as analyzeHeadless does"
+    commands.add_parser("headless", help=text, description=text, add_help=False)
+    text = "run as one of Ghidra's programs, with its command line: " + ", ".join(GHIDRA)
+    commands.add_parser("ghidra", help=text, description=text, add_help=False)
     text = "list the languages read and printed, their versions, and which pairs work"
     commands.add_parser("languages", help=text, description=text).set_defaults(run=_languages)
     plugins = commands.add_parser("plugins", help="inspect installed plugins")
@@ -859,8 +845,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _ghidra(words: list[str]) -> int:
+    """One of Ghidra's programs, by its name and with its own command line."""
+    if not words or words[0] not in GHIDRA:
+        say(f"ouro ghidra: name one of Ghidra's programs that ouro is: {', '.join(GHIDRA)}")
+        return 0 if words[:1] in (["-h"], ["--help"]) else 2
+    return GHIDRA[words[0]](words[1:], prog=words[0])
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    # Run under the name of one of Ghidra's programs (a link named analyzeHeadless), it is
+    # that program.
+    named = Path(sys.argv[0]).stem if argv is None else ""
+    if named in GHIDRA:
+        return GHIDRA[named](words, prog=named)
+    if words[:1] == ["headless"]:
+        return headless.main(words[1:])
+    if words[:1] == ["ghidra"]:
+        return _ghidra(words[1:])
+    args = build_parser().parse_args(words)
     try:
         result: int = args.run(args)
     except KeyboardInterrupt:

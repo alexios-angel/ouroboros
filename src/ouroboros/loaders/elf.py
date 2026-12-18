@@ -176,6 +176,8 @@ class Elf:
 @register_loader
 class ElfLoader:
     name = "elf"
+    # Where a position-independent file is placed.
+    options = frozenset({"base"})
 
     def sniff(self, buf: BinaryBuffer) -> int:
         return 100 if buf.read(0, 4) == MAGIC else 0

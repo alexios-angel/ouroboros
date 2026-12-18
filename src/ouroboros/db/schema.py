@@ -132,6 +132,13 @@ MIGRATIONS: list[str] = [
         entry INTEGER PRIMARY KEY, kind TEXT NOT NULL, target INTEGER, final INTEGER,
         register TEXT NOT NULL DEFAULT '', chain TEXT NOT NULL DEFAULT '[]');
     """,
+    # 10: places a person or a script marked, as Ghidra's bookmarks are.
+    """
+    CREATE TABLE bookmarks (
+        id INTEGER PRIMARY KEY, address INTEGER NOT NULL, type TEXT NOT NULL,
+        category TEXT NOT NULL, comment TEXT NOT NULL);
+    CREATE INDEX bookmarks_by_address ON bookmarks (address);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

@@ -9,6 +9,8 @@ the list, so a run killed at any moment loses that one item at most.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 
@@ -36,13 +38,14 @@ class Scheduler:
         (count,) = self.analysis.program.execute("SELECT count(*) FROM worklist").fetchone()
         return int(count)
 
-    def run(self, limit: int | None = None) -> int:
-        """Work through the list, or `limit` items of it. Returns how many items ran."""
+    def run(self, limit: int | None = None, stop: Callable[[], bool] | None = None) -> int:
+        """Work through the list, or `limit` items of it, or until `stop` says so before an
+        item. Returns how many items ran."""
         program = self.analysis.program
         self.seed()
         done = 0
         try:
-            while limit is None or done < limit:
+            while (limit is None or done < limit) and not (stop is not None and stop()):
                 row = program.execute(
                     "SELECT id, analyzer, address FROM worklist ORDER BY priority, id LIMIT 1"
                 ).fetchone()

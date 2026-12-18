@@ -152,6 +152,7 @@ def _looks_like(
 @register_loader
 class IntelHexLoader:
     name = "ihex"
+    options = frozenset({"base", "entry", "compiler", "os"})
 
     def sniff(self, buf: BinaryBuffer) -> int:
         return _looks_like(buf, b":", intel_hex)
@@ -164,6 +165,7 @@ class IntelHexLoader:
 @register_loader
 class SRecordLoader:
     name = "srec"
+    options = frozenset({"base", "entry", "compiler", "os"})
 
     def sniff(self, buf: BinaryBuffer) -> int:
         return _looks_like(buf, b"S", s_record)

@@ -58,6 +58,8 @@ def _strip(name: str) -> str:
 @register_loader
 class MachoLoader:
     name = "macho"
+    # Which program of a universal file is read.
+    options = frozenset({"arch"})
 
     def sniff(self, buf: BinaryBuffer) -> int:
         return 100 if _slice(buf, None) >= 0 else 0

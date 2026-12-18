@@ -87,6 +87,31 @@ class Xref:
     kind: str
 
 
+@dataclass(slots=True, frozen=True)
+class Bookmark:
+    id: int
+    address: int
+    type: str
+    category: str
+    comment: str
+
+
+# What else is kept of a function, by the column that names it: removing a
+# function takes these with it.
+_OF_A_FUNCTION = (
+    ("blocks", "function"),
+    ("decompiled", "function"),
+    ("decompile_queue", "function"),
+    ("decompile_state", "function"),
+    ("suggestions", "function"),
+    ("findings", "function"),
+    ("roots", "function"),
+    ("accesses", "function"),
+    ("sketches", "function"),
+    ("trampolines", "entry"),
+)
+
+
 class ProgramDB:
     """A `.ouro` file and the binary it describes."""
 
@@ -176,10 +201,16 @@ class ProgramDB:
         self._db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
 
     @property
+    def binary_path(self) -> Path:
+        """Where the binary is. A path kept relative is from the project file's folder,
+        so that the two can be moved together."""
+        return self.path.parent / self.meta("binary")
+
+    @property
     def buffer(self) -> BinaryBuffer:
         """The binary itself, opened on first use."""
         if self._buffer is None:
-            self._buffer = BinaryBuffer(self.meta("binary")).__enter__()
+            self._buffer = BinaryBuffer(self.binary_path).__enter__()
         return self._buffer
 
     # Memory
@@ -220,6 +251,40 @@ class ProgramDB:
 
     def add_patch(self, address: int, data: bytes) -> None:
         self._db.execute("INSERT OR REPLACE INTO patches VALUES (?, ?)", (address, data))
+        self._patch_starts = None
+        self.memory_changes += 1
+
+    def write(self, address: int, data: bytes) -> None:
+        """Change what memory holds at `address`, as the program's model sees it: later
+        reads give `data` there. The file itself is never changed.
+
+        Patches that reach what is written, and those that reach them, are taken into
+        the write, so no older patch lies over the newer bytes, none begins where a new
+        one does, and none is longer than `read` looks back for.
+        """
+        if not data:
+            return
+        stop = address + len(data)
+        segment = self.segment_at(address)
+        if segment is None or stop > segment.stop:
+            raise ValueError(f"no memory holds {len(data)} bytes at {address:#x}")
+        low, high, reached = address, stop, []
+        while True:
+            reached = self._db.execute(
+                "SELECT address, length(data) FROM patches WHERE address > ? AND address < ?",
+                (low - LONGEST_PATCH, high),
+            ).fetchall()
+            wider = min([low, *(at for at, _ in reached)])
+            higher = max([high, *(at + size for at, size in reached)])
+            if (wider, higher) == (low, high):
+                break
+            low, high = wider, higher
+        image = bytearray(self.read(low, high - low))
+        image[address - low : stop - low] = data
+        self._db.executemany("DELETE FROM patches WHERE address = ?", [(at,) for at, _ in reached])
+        for at in range(low, high, LONGEST_PATCH):
+            piece = bytes(image[at - low : at - low + LONGEST_PATCH])
+            self._db.execute("INSERT INTO patches VALUES (?, ?)", (at, piece))
         self._patch_starts = None
         self.memory_changes += 1
 
@@ -508,6 +573,16 @@ class ProgramDB:
         for row in self._rows("SELECT * FROM functions ORDER BY entry"):
             yield Function(row[0], row[1], bool(row[2]), *row[3:])
 
+    def remove_function(self, entry: int) -> bool:
+        """Forget the function at `entry` and what was kept of it; its instructions stay.
+        False when there was none."""
+        if self.function_at(entry) is None:
+            return False
+        for table, column in _OF_A_FUNCTION:
+            self._db.execute(f"DELETE FROM {table} WHERE {column} = ?", (entry,))
+        self._db.execute("DELETE FROM functions WHERE entry = ?", (entry,))
+        return True
+
     def rename_function(self, entry: int, name: str) -> None:
         self._db.execute("UPDATE functions SET name = ? WHERE entry = ?", (name, entry))
         self.events.publish(SYMBOL_RENAMED, entry, name)
@@ -554,6 +629,27 @@ class ProgramDB:
         return None if row is None else row[0]
 
     # Threads and processes
+
+    def add_bookmark(self, address: int, kind: str, category: str, comment: str) -> Bookmark:
+        cursor = self._db.execute(
+            "INSERT INTO bookmarks (address, type, category, comment) VALUES (?, ?, ?, ?)",
+            (address, kind, category, comment),
+        )
+        assert cursor.lastrowid is not None
+        return Bookmark(cursor.lastrowid, address, kind, category, comment)
+
+    def bookmarks(self, address: int | None = None) -> list[Bookmark]:
+        """The bookmarks at `address`, or every one, in the order they were made."""
+        if address is None:
+            rows = self._db.execute("SELECT * FROM bookmarks ORDER BY id")
+        else:
+            rows = self._db.execute(
+                "SELECT * FROM bookmarks WHERE address = ? ORDER BY id", (address,)
+            )
+        return [Bookmark(*row) for row in rows]
+
+    def remove_bookmark(self, ident: int) -> None:
+        self._db.execute("DELETE FROM bookmarks WHERE id = ?", (ident,))
 
     def add_thread_local(self, offset: int, name: str, size: int) -> None:
         self._db.execute(

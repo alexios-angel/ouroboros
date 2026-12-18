@@ -60,6 +60,33 @@ REDO_LIMIT = 2
 # them: more than all but the largest functions make, and few enough that what waits
 # to be freed stays small beside the function itself.
 HELD_OFF = 100_000
+# What one worker process may use (CLAUDE.md section 11, item 12).
+WORKER_BUDGET = 512 << 20
+
+
+def free_memory() -> int:
+    """Bytes of memory new processes can have, counting what the file cache would give up."""
+    meminfo = Path("/proc/meminfo")
+    if meminfo.exists():
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) << 10
+    return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+
+
+def processes(asked: int) -> int:
+    """How many processes to decompile with: `asked`, where 0 means one for each core,
+    checked against the memory that is free."""
+    jobs = (os.cpu_count() or 1) if asked == 0 else max(1, asked)
+    try:
+        free = free_memory()
+    except (AttributeError, ValueError, OSError):
+        return jobs  # This system does not say how much is free.
+    if jobs > 1 and jobs * WORKER_BUDGET > free:
+        raise ValueError(
+            f"-j {jobs} needs {jobs * WORKER_BUDGET >> 20} MiB free and there are {free >> 20}"
+        )
+    return jobs
 
 
 @contextmanager
