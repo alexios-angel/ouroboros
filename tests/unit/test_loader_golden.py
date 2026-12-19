@@ -1,9 +1,8 @@
 """Every loader against what CLE, angr's loader, finds for the same binary.
 
-CLE is the oracle only (CLAUDE.md hard rule 2 and section 12 item 15a): it
-needs native code, so nothing under `src/` uses it. `tools/golden/dump_loader.py`
-wrote these goldens with `uv run --with cle`; here `ouro`'s own loaders are
-compared against them.
+CLE is the oracle only: it needs native code, so nothing under `src/` uses it.
+`tools/golden/dump_loader.py` wrote these goldens with `uv run --with cle`; here
+`ouro`'s own loaders are compared against them.
 
 Addresses are compared as offsets from the entry point, so the comparison does
 not care that CLE rebases a position-independent object while `ouro` keeps the

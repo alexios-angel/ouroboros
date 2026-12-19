@@ -5,8 +5,8 @@ stub writes the real instructions into memory and jumps to them. `ouro` never
 runs the program, so the stub is followed in the bounded emulator
 (`emulation/vm.py`) over the binary's own bytes. What the stub writes is
 captured, and when control is about to enter a written address the written
-region is the recovered code. It is stored as an overlay (section 20 of
-CLAUDE.md) so the ordinary disassembler and decompiler read it like any other
+region is the recovered code. It is stored as an overlay so the ordinary
+disassembler and decompiler read it like any other
 code, and a finding records where it came from.
 
 Packers, licence checks and installers all do this, so a finding describes

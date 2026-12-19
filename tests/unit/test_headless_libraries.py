@@ -1,5 +1,5 @@
 """The libraries a program names, found, loaded, linked and tied as Ghidra's headless
-analyzer does it (`api/libraries.py`, CLAUDE.md section 30): what the loaders read of them,
+analyzer does it (`api/libraries.py`): what the loaders read of them,
 and what `ouro headless` does with them, in Ghidra's words."""
 
 from __future__ import annotations

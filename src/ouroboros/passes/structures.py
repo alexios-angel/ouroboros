@@ -6,8 +6,8 @@ When the evidence fits together (two fields or more, none overlapping, every
 use of one place the same width), the parameter becomes a pointer to a
 structure with those fields and the accesses become `p->field_8`.
 
-This is the constraint-based recovery of CLAUDE.md section 12 item 12 for the
-simplest case: one function, its own parameters. It is asked for with
+This is constraint-based type recovery in its simplest case: one function, its
+own parameters. It is asked for with
 `[options.types] structures = true`.
 """
 

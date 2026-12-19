@@ -33,7 +33,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "tests" / "corpus"
 BASELINE = ROOT / "tools" / "bench_baseline.json"
-# No workload may hold more than this (hard rule 8).
+# No workload may hold more than this: the machine it was written on crashes under more.
 ADDRESS_SPACE = 3_000_000 * 1024
 
 # A measurement: how much was done (and of what), how long it took, and a digest of the output.

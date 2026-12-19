@@ -7,9 +7,7 @@ runtime: only the Python standard library, [xDSL](https://xdsl.dev) and
 
 **Status:** work in progress. It loads ELF, PE, Mach-O and raw files, lifts
 x86-64 and AArch64 to p-code from Ghidra's processor definitions, and
-decompiles to C. [CLAUDE.md](CLAUDE.md) lists the milestones;
-[DEVIATIONS.md](DEVIATIONS.md) says what does not work yet, and
-[HUMAN.md](HUMAN.md) what is left for a person to write.
+decompiles to C.
 
 ## Use
 
@@ -55,8 +53,8 @@ Java (`.class`, `.jar`) and Python (`.pyc`, written by the Python `ouro` runs
 under) are read too: `ouro decompile Shapes.class` prints each method as a
 listing by block, with what it does with threads, monitors, generators and
 coroutines noted above it. `ouro decompile Shapes.class --to java` prints the
-methods as Java statements (what the bytecode does, not a class that compiles;
-see `DEVIATIONS.md`). `--to python` does the same for Python compiled by CPython
+methods as Java statements (what the bytecode does, not a class that compiles).
+`--to python` does the same for Python compiled by CPython
 3.14, and for Python source, which is read by compiling it and never run.
 
 JavaScript source is read, never run: `ouro decompile script.js` prints it
@@ -81,11 +79,6 @@ code under the names is never changed.
 
 Set `OURO_SLEIGH=source` to compile the processor definitions from their
 SLEIGH source here, instead of reading the files Ghidra's compiler wrote.
-
-## Plan
-
-- [SPEC.md](SPEC.md): what is being built, and the six phases.
-- [CLAUDE.md](CLAUDE.md): the rules and milestone order for the agent doing the work.
 
 ## Development
 

@@ -87,7 +87,7 @@ def test_imports_respect_layers(path: Path) -> None:
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: module_name(p))
 def test_only_stdlib_and_xdsl(path: Path) -> None:
-    # Z3 is the one native package the user allowed, in this one module (CLAUDE.md hard rule 1).
+    # The native packages the user allowed, each in its one module: Z3 and QuickJS.
     extra = {"ouroboros.solver.z3_backend": {"z3"}, "ouroboros.loaders.js_acorn": {"quickjs"}}.get(
         module_name(path), set()
     )

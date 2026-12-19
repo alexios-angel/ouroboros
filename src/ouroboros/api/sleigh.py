@@ -10,7 +10,7 @@ zlib differ. The exit status is Ghidra's: 0 when the file is written, 1 for a co
 line it cannot take, 2 for errors in the source, 3 when the input cannot be read or the
 output written, and 5 for an error in a directive; with `-a`, minus the number of files
 that failed. Ghidra's options that only ask for more warnings are taken, and a line on
-standard error says which warnings are not given; DEVIATIONS.md lists them.
+standard error says which warnings are not given.
 """
 
 from __future__ import annotations

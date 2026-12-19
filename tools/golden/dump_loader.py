@@ -2,7 +2,7 @@
 """Write what angr's loader CLE finds in each corpus binary, as loader goldens.
 
 CLE is the oracle only: it needs native code, so nothing under `src/` may use
-it (CLAUDE.md hard rule 2). Addresses are written relative to the base CLE
+it. Addresses are written relative to the base CLE
 loaded the object at, so they can be compared with any other base.
 
     tools/golden/dump_loader.py --out-dir tests/corpus/golden/loader <binaries>

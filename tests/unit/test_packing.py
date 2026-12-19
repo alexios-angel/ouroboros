@@ -1,4 +1,4 @@
-"""Signs of packing: entropy, odd sections, packer names and imports (section 16)."""
+"""Signs of packing: entropy, odd sections, packer names and imports."""
 
 from __future__ import annotations
 

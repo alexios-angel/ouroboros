@@ -25,7 +25,7 @@ a function gives its neighbours new evidence, so the comparison repeats until
 nothing changes. Likeness names a function only together with what its caller
 says; by itself it is reported as a lead ("may be") and nothing is renamed. Every name given is
 a finding that says what the evidence was; "exact" and "likely" are kept
-apart, and nothing here is a verdict (CLAUDE.md section 11 item 8).
+apart, and nothing here is a verdict.
 
 The p-code is what the decompiler's IR is lifted from, operation for
 operation. It is used here because a function must have its name before the

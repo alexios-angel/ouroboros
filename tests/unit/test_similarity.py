@@ -1,4 +1,4 @@
-"""How alike two functions are, through several views, and why (CLAUDE.md section 17)."""
+"""How alike two functions are, through several views, and why."""
 
 from __future__ import annotations
 

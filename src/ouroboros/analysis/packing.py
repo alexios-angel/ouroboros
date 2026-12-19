@@ -1,4 +1,4 @@
-"""Signs that a file's code is stored packed or encrypted (CLAUDE.md section 16).
+"""Signs that a file's code is stored packed or encrypted.
 
 Four cheap measurements are taken: how random each section's bytes are, odd
 section properties, the names packers leave, and what the import table holds.

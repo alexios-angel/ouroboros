@@ -69,7 +69,7 @@ SPAN = 1 << 20
 FORMAT = 1
 
 # How many stack depths an offset keeps before the rest are folded into
-# "many". The paper's own default is not known here; see DEVIATIONS.md.
+# "many". The paper's own default is not known here, as its text was not to hand.
 K = 3
 # How often the offsets of a loop are gone over.
 ROUNDS = 3

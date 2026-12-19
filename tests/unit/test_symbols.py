@@ -401,7 +401,7 @@ def test_labels_of_two_programs_are_equal_by_name_and_place(tmp_path: Path):
         theirs = table(two).getSymbol("alpha", CALLEE, None)
         assert alpha == theirs
         # Python asks that equal objects hash alike, so a symbol hashes by its place; Ghidra's
-        # hashes by its ID, which `ouro` has not (DEVIATIONS.md).
+        # hashes by its ID, which `ouro` has not.
         assert len({alpha, theirs}) == 1
         # A label and a function's symbol of one name and place are not equal: they are of
         # two types.

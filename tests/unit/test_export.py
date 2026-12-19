@@ -1,4 +1,4 @@
-"""The exporters (`ouro export`, `api/export.py`; CLAUDE.md section 30 item 4): each format
+"""The exporters (`ouro export`, `api/export.py`): each format
 against a golden of a project made by hand, and each on a corpus program, read back."""
 
 from __future__ import annotations

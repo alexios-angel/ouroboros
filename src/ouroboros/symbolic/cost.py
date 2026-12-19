@@ -4,7 +4,7 @@ Every p-code operation has a weight: a copy is cheap, a multiply or a write to
 memory makes formulas the solver pays for later. A run adds up, per block, how
 often it was entered, the operations stepped, their weight and the questions
 asked of the solver. Counts are the same on every machine, so the ranking of
-blocks repeats exactly (CLAUDE.md section 12 item 16, after the LIFT paper).
+blocks repeats exactly. The idea is the LIFT paper's (Wang et al., arXiv:2507.04931).
 """
 
 from __future__ import annotations

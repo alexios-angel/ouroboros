@@ -3,8 +3,7 @@
 Most libraries keep a banner in their data: zlib's ` deflate 1.3 Copyright`,
 `OpenSSL 3.0.13 30 Jan 2024`, `libpng version 1.6.43`. The string scanner has
 already recorded the program's strings, so a banner names the library, and
-usually its version, even in a file with no symbols (CLAUDE.md section 21
-item 10, the first of its three layers).
+usually its version, even in a file with no symbols.
 
 A finding says which text was found. It is evidence that the library's code
 is in the file, not proof of the exact build.

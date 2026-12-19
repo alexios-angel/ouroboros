@@ -1,5 +1,5 @@
-"""`ouro headless`: Ghidra's analyzeHeadless command line on ouro's projects (CLAUDE.md
-section 30), its scripts, and what they may change of a program."""
+"""`ouro headless`: Ghidra's analyzeHeadless command line on ouro's projects, its scripts,
+and what they may change of a program."""
 
 from __future__ import annotations
 

@@ -224,7 +224,7 @@ class Profile:
     fixed: dict[int, tuple[str, str]] = {}  # noqa: RUF012
     # Functions the kernel maps at fixed addresses.
     fixed_functions: dict[int, str] = {}  # noqa: RUF012
-    # What asking about the surroundings looks like: section 19 of CLAUDE.md.
+    # What asking about the surroundings looks like: the calls and instructions that do it.
     environment_calls: dict[str, Indicator] = environment.CALLS
     environment_instructions: dict[str, Indicator] = environment.INSTRUCTIONS
     environment_fields: dict[str, Indicator] = environment.FIELDS

@@ -1,4 +1,4 @@
-"""How alike two functions are, seen several ways at once (CLAUDE.md section 17).
+"""How alike two functions are, seen several ways at once.
 
 One way of looking at a function is easy to blind: packing hides the
 operations, a different compiler setting moves the bytes. So a function is

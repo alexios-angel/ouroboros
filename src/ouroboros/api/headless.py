@@ -112,7 +112,7 @@ NOT_HERE = {
     "loadOnlyLibraries": "ouro loads a program's libraries as it imports the program",
     "ordinalLookup": "ouro names an import by ordinal by its number",
     "parseCliHeaders": "ouro does not read .NET headers",
-    "showDebugLineNumbers": "ouro does not read line numbers yet (CLAUDE.md section 13 item 7)",
+    "showDebugLineNumbers": "ouro does not read line numbers from debug information yet",
     "reexport": "ouro does not follow re-exports from one library to another",
 }
 # Ghidra's options for the libraries a program names, as `libraries.Settings` names them.

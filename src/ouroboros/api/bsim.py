@@ -4,7 +4,7 @@
 
 A database is one SQLite file. Ghidra's URL of a local database names it, so that
 `file:/<folder>/<name>` is the file `/<folder>/<name>.sqlite`; a path names it too. It
-keeps each program's functions with the sketches section 17 makes of them
+keeps each program's functions with the sketches made of them
 (`analysis/similarity.py`), and the bands those sketches are found by as a table of their
 own, so a query compares a function only with those that share a band.
 

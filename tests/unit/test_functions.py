@@ -92,7 +92,8 @@ def test_a_function_taken_away_takes_every_thunk_of_it(tmp_path: Path):
         api.createFunction(DATA_BASE, "helper")
         api.createFunction(DATA_BASE + 8)
         api.createFunction(DATA_BASE + 0x10)
-        # Ghidra takes the first thunk it finds and leaves the others (DEVIATIONS.md).
+        # Every thunk of it goes too. Ghidra 12.2 takes only the first it finds, though its
+        # code says it means to take them all.
         api.removeFunction(api.getFunctionAt(DATA_BASE))
         assert api.getFunctionAt(DATA_BASE) is None
         assert api.getFunctionAt(DATA_BASE + 8) is None

@@ -179,8 +179,8 @@ def _answer(live: list[Expr], budget: int, solver: str) -> Answer:
 def second() -> str | None:
     """The solver asked what the search here gives up on: Z3, when it is installed.
 
-    Asked first, Z3 took many times longer over the questions an analysis asks
-    (`BENCHMARKS.md`); asked second, it answers most of what the search leaves.
+    Asked first, Z3 took many times longer over the questions an analysis asks;
+    asked second, it answers most of what the search leaves.
     """
     z3 = registry.get("solvers", "z3")
     return z3.name if z3.available() else None

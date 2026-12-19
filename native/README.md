@@ -3,7 +3,7 @@
 Rust that repeats some of `ouro`'s Python modules step for step, for speed.
 The Python stays the reference: it runs as it is, and a test gives both the
 same questions and requires the same answers. Nothing needs this folder to be
-built. `CLAUDE.md` section 29 has the rules.
+built.
 
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |

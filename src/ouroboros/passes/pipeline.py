@@ -60,7 +60,7 @@ REDO_LIMIT = 2
 # them: more than all but the largest functions make, and few enough that what waits
 # to be freed stays small beside the function itself.
 HELD_OFF = 100_000
-# What one worker process may use (CLAUDE.md section 11, item 12).
+# What one worker process may use; -j asks this much free memory for each worker.
 WORKER_BUDGET = 512 << 20
 
 

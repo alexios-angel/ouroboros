@@ -5,12 +5,12 @@ S-box, the SHA-256 round constants, the CRC32 table of a polynomial. When one
 turns up in a program's data, the function that uses it is doing that
 algorithm, so `ouro` names it (`sha256_transform`, `aes`, `crc32`) and
 notes what it is. A reader then sees the algorithm instead of a page of shifts
-and table lookups (section 21 of CLAUDE.md).
+and table lookups.
 
 This is identification for readability, the same thing FLIRT, findcrypt and
 signsrch do; `ouro` never runs the program, recovers no keys and breaks no
-cipher, and a finding states what was recognised without judging it
-(section 11 item 8). The table is open data: a plugin or a new row adds a rare
+cipher, and a finding states what was recognised without judging it.
+The table is open data: a plugin or a new row adds a rare
 or home-grown algorithm without changing this scanner.
 """
 

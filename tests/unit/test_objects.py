@@ -126,7 +126,7 @@ def test_a_wrapper_is_copied_without_reading_its_private_names_through(
 def test_the_factory_has_one_space_and_the_whole_of_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Ghidra's has its `OTHER` space as well (DEVIATIONS.md).
+    # Ghidra's has its register, stack, constant, unique and `OTHER` spaces as well.
     printed = run(
         tmp_path,
         capsys,
@@ -188,7 +188,8 @@ def test_a_set_given_by_its_keyword_is_taken_as_its_ranges(
 def test_a_number_pyghidra_cannot_pass_is_the_address_java_s_long_gives(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # PyGhidra gives every number to `toAddr(int)`, and refuses a wider one (DEVIATIONS.md).
+    # PyGhidra gives every number to `toAddr(int)`, and refuses a wider one with an
+    # OverflowError; `ouro` gives the address Java's `toAddr(long)` gives.
     printed = run(tmp_path, capsys, "print(toAddr(0x80000000), toAddr(-0x80000001))\n")
     assert printed == "80000000 ffffffff7fffffff\n"
 
@@ -197,7 +198,8 @@ def test_an_expression_too_wide_to_print_or_to_make_is_said_as_java_says_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Java writes every digit of a value no address can be, past the 4,300 Python's `str`
-    # writes, and shifts further than `ouro` lets a number grow (DEVIATIONS.md).
+    # writes, and shifts to 2**31 bits, where `ouro` stops a number at 2**20 with Java's
+    # message for a number too wide.
     printed = run(
         tmp_path,
         capsys,

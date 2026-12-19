@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run
 """Write the names files of the corpus binaries, and the named C they give, as goldens.
 
-No model is called here (CLAUDE.md section 7, rule 6). The answers were written
+No model is called here, so nothing is paid for. The answers were written
 by the agent that did this work, reading the same request `ouro suggest` sends
 for each function. They are kept in `names_answers.json`: per source program
 and function, and per binary where one needs its own. An answer is cut down to

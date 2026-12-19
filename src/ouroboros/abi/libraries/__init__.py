@@ -1,4 +1,4 @@
-"""The public interface of well-known libraries, as data (CLAUDE.md section 22).
+"""The public interface of well-known libraries, as data.
 
 Each JSON file beside this one describes one library: what every exported
 function takes and gives back, the named constants its parameters accept, and a

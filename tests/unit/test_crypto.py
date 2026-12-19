@@ -1,4 +1,4 @@
-"""Known cryptography recognised from the constants it carries (section 21).
+"""Known cryptography recognised from the constants it carries.
 
 The fixture carries a CRC-32 table and the AES S-box verbatim. `ouro` finds
 them, names the stripped functions that use them, and records a finding, so the
