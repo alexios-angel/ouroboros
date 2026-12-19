@@ -20,7 +20,6 @@ from ouroboros.api.flat import (
     CodeUnitInsertionException,
     Data,
     FlatProgramAPI,
-    MemoryAccessException,
 )
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
@@ -113,13 +112,13 @@ def test_a_search_looks_where_it_is_told(tmp_path: Path):
         assert api.findPascalStrings([(short - 2, END)], 3, 1, False)[0].value == "short"
 
     # Memory with no bytes in the file is not read, so text that runs to the end of the
-    # file's bytes is not ended by a zero there.
+    # file's bytes is not ended by a zero there, and a string is not found to end there.
     with ProgramDB(project) as program:
         program.add_segment("bss", END, 0x100, 0, 0, writable=True, executable=False)
         program.commit()
     name, _, _, _, searches = STRING_CASES[0]
     assert lines_of(project, searches) == golden_strings(name).read_text().splitlines()
-    with FlatProgramAPI(project) as api, pytest.raises(MemoryAccessException):
+    with FlatProgramAPI(project) as api, pytest.raises(CodeUnitInsertionException):
         api.createAsciiString(END)
 
     # A block is searched alone.
@@ -141,7 +140,7 @@ def test_strings_are_held_as_data(tmp_path: Path):
     with FlatProgramAPI(loaded(tmp_path)) as api:
         hello = STRING_BASE + SAMPLE.index(b"Hello")
         made = api.createAsciiString(hello)
-        assert made == Data(hello, 13, "Hello, world")
+        assert made == Data(hello, 13, "Hello, world", "TerminatedCString")
         with ProgramDB(api.program.path) as other:
             assert other.string_at(hello) == "Hello, world", "held as soon as it is made"
         assert api.createAsciiString(hello) == made, "a string held already is given back"
@@ -151,29 +150,40 @@ def test_strings_are_held_as_data(tmp_path: Path):
         assert api.getDataAfter(hello - 1) == made
         assert api.getDataBefore(hello + 1) == made
         assert api.getDataAfter(made) is None and api.getDataBefore(made) is None
-        for overlapping in ((hello + 1, None), (hello, 5)):
-            with pytest.raises(CodeUnitInsertionException, match="Data conflict"):
-                api.createAsciiString(*overlapping)
+        # Over data that begins elsewhere Ghidra says where it is; at data with another
+        # length, only that there is a conflict.
+        with pytest.raises(CodeUnitInsertionException, match="Conflicting data exists at"):
+            api.createAsciiString(hello + 1)
+        with pytest.raises(CodeUnitInsertionException, match="Data conflict"):
+            api.createAsciiString(hello, 5)
 
-        # A length of 0 or less is no length.
+        # A length of 0 or less asks for a terminated string, which Ghidra refuses where one
+        # is held already.
         for none in (0, -1):
-            assert api.createAsciiString(hello, none) == made
+            with pytest.raises(CodeUnitInsertionException, match="Data conflict"):
+                api.createAsciiString(hello, none)
 
         # A byte that is not ASCII reads as U+FFFD; a length is taken as it is given.
         bad = STRING_BASE + SAMPLE.index(b"\xffab")
         assert api.createAsciiString(bad, 3) == Data(bad, 3, "�ab")
         assert api.getDataAfter(made) == Data(bad, 3, "�ab")
         wide = STRING_BASE + SAMPLE.index("wide text".encode("utf-16-le"))
-        assert api.createUnicodeString(wide) == Data(wide, 20, "wide text")
+        assert api.createUnicodeString(wide) == Data(wide, 20, "wide text", "TerminatedUnicode")
         # A zero character begins at an even byte of the string, wherever the string begins.
         odd = STRING_BASE + SAMPLE.index("odd wide".encode("utf-16-le"))
-        assert odd % 2 and api.createUnicodeString(odd) == Data(odd, 18, "odd wide")
+        found = api.createUnicodeString(odd)
+        assert odd % 2 and found == Data(odd, 18, "odd wide", "TerminatedUnicode")
 
-        # With no zero, a string runs to the end of its block.
+        # With no zero before the end of memory, a terminated string has no end, and one of a
+        # length memory does not hold has no room.
         last = END - len(b"the end of memory")
-        assert api.createAsciiString(last) == Data(last, 17, "the end of memory")
-        with pytest.raises(MemoryAccessException):
+        with pytest.raises(CodeUnitInsertionException, match="Failed to resolve data length"):
+            api.createAsciiString(last)
+        assert api.createAsciiString(last, 17) == Data(last, 17, "the end of memory")
+        with pytest.raises(CodeUnitInsertionException, match="Failed to resolve data length"):
             api.createAsciiString(END)
+        with pytest.raises(CodeUnitInsertionException, match="Insufficent memory"):
+            api.createAsciiString(END - 1, 2)
 
         api.removeDataAt(hello + 3)
         assert api.getDataAt(hello) is None and api.getDataAt(bad) is not None
@@ -185,7 +195,7 @@ def test_strings_are_held_as_data(tmp_path: Path):
         # Two pairs of zero bytes that straddle characters come before the zero character.
         api.setBytes(STRING_BASE, "A\u0100B\u0100\0".encode("utf-16-le"))
         straddled = api.createUnicodeString(STRING_BASE)
-        assert straddled == Data(STRING_BASE, 10, "A\u0100B\u0100")
+        assert straddled == Data(STRING_BASE, 10, "A\u0100B\u0100", "TerminatedUnicode")
 
 
 def test_strings_the_analysis_let_overlap_are_told_apart(tmp_path: Path):
@@ -228,4 +238,4 @@ def test_a_two_byte_length_is_signed(tmp_path: Path):
 def test_two_byte_characters_are_read_in_the_programs_order(tmp_path: Path):
     with FlatProgramAPI(loaded(tmp_path, "AARCH64:BE:64:v8A", "default")) as api:
         big = STRING_BASE + SAMPLE.index("big wide".encode("utf-16-be"))
-        assert api.createUnicodeString(big) == Data(big, 18, "big wide")
+        assert api.createUnicodeString(big) == Data(big, 18, "big wide", "TerminatedUnicode")

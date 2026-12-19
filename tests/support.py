@@ -3,6 +3,7 @@ and how to hold two functions of the decompiler against each other."""
 
 from __future__ import annotations
 
+import struct
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -247,6 +248,122 @@ def string_line(address: int, length: int, kind: str, value: str) -> str:
     written `\\uXXXX`."""
     text = "".join(c if " " <= c <= "~" and c != "\\" else f"\\u{ord(c):04x}" for c in value)
     return f"{address:x} {length} {kind} {text}"
+
+
+# Where the data sample is loaded.
+DATA_BASE = 0x10000
+
+
+def data_sample() -> bytes:
+    """Bytes laid out for Ghidra's data to meet each of its cases, loaded raw for its goldens:
+    numbers of each width with their top bit set, a float and a double, a character in ASCII
+    and one out of it, a string of one-byte characters and one of two-byte characters, code
+    (`xchg ax, ax` and `ret` for x86), a string of two-byte characters that begins with a
+    byte-order mark, and bytes with no zero among them to the end of memory."""
+    return b"".join(
+        [
+            bytes.fromhex("ff018000"),
+            (0x80000001).to_bytes(4, "little"),
+            (0x8000000000000001).to_bytes(8, "little"),
+            struct.pack("<f", -2.25) + bytes(4),
+            struct.pack("<d", 1 / 3),
+            b"A\xe9\0\0",
+            b"hi\0\0",
+            "h\xe9\0".encode("utf-16-le") + bytes(2),
+            bytes.fromhex("6690c3cccccccccc"),
+            "\ufeffA\0".encode("utf-16-le") + bytes(2),
+            bytes.fromhex("1122334455667788"),
+        ]
+    )
+
+
+# The steps each data golden takes, as `tools/golden/ghidra/DumpData.java` reads them. Both
+# languages take these: each type, on bytes read in the language's order; data given back,
+# refused for each reason in Ghidra's order, and strings whose end is not found; lookups and
+# walks over what is defined and what is not; clearing and removing; strings of each type.
+DATA_STEPS = (
+    "first",
+    "last",
+    "undefinedAt,10000",
+    "undefinedAt,20000",
+    "undefinedAfter,10047",
+    "undefinedBefore,10000",
+    "data,10000,byte",
+    "first",
+    "data,10000,byte",
+    "data,10000,char",
+    "data,10001,word",
+    "data,10002,byte",
+    "data,10004,dword",
+    "data,10008,qword",
+    "data,10010,float",
+    "data,10018,double",
+    "data,1000c,qword",
+    "data,10020,char",
+    "data,10021,char",
+    "ascii,10024",
+    "unicode,10028",
+    "unicode,10038",
+    "data,10044,qword",
+    "data,20000,byte",
+    "data,10040,TerminatedCString",
+    "data,10040,string",
+    "data,10044,TerminatedUnicode",
+    "at,10003",
+    "at,10005",
+    "containing,10006",
+    "containing,10003",
+    "after,10004",
+    "before,10010",
+    "undefinedAt,10006",
+    "undefinedAfter,10000",
+    "undefinedAfter,10004",
+    "undefinedBefore,10010",
+    "undefinedBefore,10024",
+    "clear,10005,10006",
+    "at,10004",
+    "remove,10009",
+    "at,10008",
+    "dwords,10004,3",
+    "dwords,10014,2",
+    "at,10014",
+    "data,1002e,string",
+    "data,10024,unicode",
+    "ascii,10024",
+    "ascii,10024,3",
+    "ascii,10024,2",
+    "ascii,10024,0",
+    "clear,10020,1002f",
+    "ascii,10020,2",
+    "ascii,10022,6",
+    "data,10028,unicode",
+    "data,10040,qword",
+    "last",
+)
+# Steps on x86 alone, after those: data over code, walks past it, and code cleared.
+CODE_STEPS = (
+    "disassemble,10030",
+    "data,10031,byte",
+    "data,1002f,word",
+    "undefinedAt,10031",
+    "undefinedAfter,1002f",
+    "undefinedBefore,10033",
+    "clear,10031,10031",
+    "undefinedAt,10030",
+    "undefinedAt,10032",
+    "clear,10000,10047",
+    "first",
+    "last",
+)
+# Each data golden's name, the language and compiler the sample is loaded with, and its steps.
+DATA_CASES = (
+    ("x86-64-gcc", "x86:LE:64:default", "gcc", (*DATA_STEPS, *CODE_STEPS)),
+    ("aarch64-be", "AARCH64:BE:64:v8A", "default", DATA_STEPS),
+)
+
+
+def golden_data(name: str) -> Path:
+    return CORPUS / "golden" / "data" / f"{name}.txt"
 
 
 def export_sample(scratch: Path) -> Path:

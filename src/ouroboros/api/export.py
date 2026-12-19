@@ -52,6 +52,9 @@ TABLES = {
     "comments": "SELECT * FROM comments ORDER BY address, kind",
     "bookmarks": "SELECT * FROM bookmarks ORDER BY address, id",
     "strings": "SELECT * FROM strings ORDER BY address",
+    "data": "SELECT * FROM data ORDER BY address",
+    "libraries": "SELECT * FROM libraries ORDER BY position",
+    "exports": "SELECT * FROM exports ORDER BY name, address",
     "findings": "SELECT * FROM findings ORDER BY address, kind, detail",
 }
 

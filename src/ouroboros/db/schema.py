@@ -150,6 +150,15 @@ MIGRATIONS: list[str] = [
         name TEXT NOT NULL, address INTEGER NOT NULL,
         PRIMARY KEY (name, address)) WITHOUT ROWID;
     """,
+    # 12: data of a type, as Ghidra's listing defines it, and the type of each string.
+    """
+    -- A string's type by Ghidra's name: `string` (what the analysis finds),
+    -- `TerminatedCString`, `unicode` or `TerminatedUnicode`.
+    ALTER TABLE strings ADD COLUMN type TEXT NOT NULL DEFAULT 'string';
+    -- Data of another type (`byte`, `word`, `dword`, `qword`, `float`, `double`,
+    -- `char`); its value is read from memory.
+    CREATE TABLE data (address INTEGER PRIMARY KEY, length INTEGER NOT NULL, type TEXT NOT NULL);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

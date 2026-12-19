@@ -38,16 +38,26 @@ class Scheduler:
         (count,) = self.analysis.program.execute("SELECT count(*) FROM worklist").fetchone()
         return int(count)
 
-    def run(self, limit: int | None = None, stop: Callable[[], bool] | None = None) -> int:
+    def run(
+        self,
+        limit: int | None = None,
+        stop: Callable[[], bool] | None = None,
+        only: str | None = None,
+    ) -> int:
         """Work through the list, or `limit` items of it, or until `stop` says so before an
-        item. Returns how many items ran."""
+        item; or through the items of the analyzer `only` names, with no analyzer's first items
+        queued. Returns how many items ran."""
         program = self.analysis.program
-        self.seed()
+        if only is None:
+            self.seed()
+        which = "" if only is None else " WHERE analyzer = ?"
         done = 0
         try:
             while (limit is None or done < limit) and not (stop is not None and stop()):
                 row = program.execute(
-                    "SELECT id, analyzer, address FROM worklist ORDER BY priority, id LIMIT 1"
+                    f"SELECT id, analyzer, address FROM worklist{which}"
+                    " ORDER BY priority, id LIMIT 1",
+                    () if only is None else (only,),
                 ).fetchone()
                 if row is None:
                     break

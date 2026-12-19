@@ -1,0 +1,69 @@
+first: 10000 1 undefined false scalar 8 true -1
+last: 10047 1 undefined false scalar 8 true -120
+undefinedAt,10000: 10000 1 undefined false scalar 8 true -1
+undefinedAt,20000: null
+undefinedAfter,10047: null
+undefinedBefore,10000: null
+data,10000,byte: 10000 1 byte true scalar 8 false 255
+first: 10000 1 byte true scalar 8 false 255
+data,10000,byte: 10000 1 byte true scalar 8 false 255
+data,10000,char: error CodeUnitInsertionException Data conflict at address 00010000
+data,10001,word: 10001 2 word true scalar 16 false 32769
+data,10002,byte: error CodeUnitInsertionException Conflicting data exists at address 00010001 to 00010002
+data,10004,dword: 10004 4 dword true scalar 32 false 2147483649
+data,10008,qword: 10008 8 qword true scalar 64 false 9223372036854775809
+data,10010,float: 10010 4 float true float c002000000000000
+data,10018,double: 10018 8 double true float 3fd5555555555555
+data,1000c,qword: error CodeUnitInsertionException Conflicting data exists at address 00010010 to 00010013
+data,10020,char: 10020 1 char true char 65
+data,10021,char: 10021 1 char true char 233
+ascii,10024: 10024 3 TerminatedCString true text hi
+unicode,10028: 10028 6 TerminatedUnicode true text h\u00e9
+unicode,10038: 10038 6 TerminatedUnicode true text A
+data,10044,qword: error CodeUnitInsertionException Insufficent memory at address 00010044 (length: 8 bytes)
+data,20000,byte: error CodeUnitInsertionException Insufficent memory at address 00020000 (length: 1 bytes)
+data,10040,TerminatedCString: error CodeUnitInsertionException Failed to resolve data length for TerminatedCString
+data,10040,string: error CodeUnitInsertionException Failed to resolve data length for string
+data,10044,TerminatedUnicode: error CodeUnitInsertionException Failed to resolve data length for TerminatedUnicode
+at,10003: null
+at,10005: null
+containing,10006: 10004 4 dword true scalar 32 false 2147483649
+containing,10003: null
+after,10004: 10008 8 qword true scalar 64 false 9223372036854775809
+before,10010: 10008 8 qword true scalar 64 false 9223372036854775809
+undefinedAt,10006: null
+undefinedAfter,10000: 10003 1 undefined false scalar 8 true 0
+undefinedAfter,10004: 10014 1 undefined false scalar 8 true 0
+undefinedBefore,10010: 10003 1 undefined false scalar 8 true 0
+undefinedBefore,10024: 10023 1 undefined false scalar 8 true 0
+clear,10005,10006: done
+at,10004: null
+remove,10009: done
+at,10008: null
+dwords,10004,3: done
+dwords,10014,2: error CodeUnitInsertionException Data conflict at address 00010018
+at,10014: 10014 4 dword true scalar 32 false 0
+data,1002e,string: 1002e 1 string true text 
+data,10024,unicode: error CodeUnitInsertionException Data conflict at address 00010024
+ascii,10024: 10024 3 TerminatedCString true text hi
+ascii,10024,3: 10024 3 TerminatedCString true text hi
+ascii,10024,2: error CodeUnitInsertionException Data conflict at address 00010024
+ascii,10024,0: error CodeUnitInsertionException Data conflict at address 00010024
+clear,10020,1002f: done
+ascii,10020,2: 10020 2 string true text A\ufffd
+ascii,10022,6: 10022 6 string true text \u0000\u0000hi
+data,10028,unicode: 10028 6 unicode true text h\u00e9
+data,10040,qword: 10040 8 qword true scalar 64 false 9833440827789222417
+last: 10040 8 qword true scalar 64 false 9833440827789222417
+disassemble,10030: true
+data,10031,byte: error CodeUnitInsertionException Conflicting instruction exists at address 00010030 to 00010031
+data,1002f,word: error CodeUnitInsertionException Conflicting instruction exists at address 00010030 to 00010031
+undefinedAt,10031: null
+undefinedAfter,1002f: 10033 1 undefined false scalar 8 true -52
+undefinedBefore,10033: 1002f 1 undefined false scalar 8 true 0
+clear,10031,10031: done
+undefinedAt,10030: 10030 1 undefined false scalar 8 true 102
+undefinedAt,10032: null
+clear,10000,10047: done
+first: 10000 1 undefined false scalar 8 true -1
+last: 10047 1 undefined false scalar 8 true -120

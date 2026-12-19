@@ -721,9 +721,11 @@ class ProgramDB:
         ).fetchone()
         return None if row is None else row[0] % (1 << 64)
 
-    def add_string(self, address: int, length: int, value: str) -> None:
+    def add_string(self, address: int, length: int, value: str, type: str = "string") -> None:
+        """A string, by Ghidra's name of its type (`flat.STRING_TYPES`)."""
         self._db.execute(
-            "INSERT OR REPLACE INTO strings VALUES (?, ?, ?)", (address, length, value)
+            "INSERT OR REPLACE INTO strings (address, length, value, type) VALUES (?, ?, ?, ?)",
+            (address, length, value, type),
         )
 
     def string_at(self, address: int) -> str | None:

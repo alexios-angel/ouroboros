@@ -173,5 +173,5 @@ class Strings:
                 if match.start() < CHUNK:
                     text = match.group()[:-2]
                     program.add_string(
-                        base + match.start(), len(text) + 2, text.decode("utf-16-le")
+                        base + match.start(), len(text) + 2, text.decode("utf-16-le"), "unicode"
                     )

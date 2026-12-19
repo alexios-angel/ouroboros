@@ -44,8 +44,14 @@
 {"id": 1, "address": 4112, "type": "Note", "category": "review", "comment": "look here"}
 ],
 "strings": [
-{"address": 65528, "length": 3, "value": "hi"},
-{"address": 65531, "length": 4, "value": "<&>"}
+{"address": 65528, "length": 3, "value": "hi", "type": "string"},
+{"address": 65531, "length": 4, "value": "<&>", "type": "string"}
+],
+"data": [
+],
+"libraries": [
+],
+"exports": [
 ],
 "findings": [
 {"address": 4112, "kind": "made up", "detail": "a finding in a function", "function": null},
