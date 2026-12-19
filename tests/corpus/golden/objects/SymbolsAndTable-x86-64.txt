@@ -1,0 +1,62 @@
+made | LAB_00030010 00030010 Label DEFAULT primary made | SUB_00030020 00030020 Label DEFAULT primary made
+none | None | None
+kept | 0 | True | False
+all | [] | ['LAB_00030010@00030010', 'SUB_00030020@00030020']
+labels | loop 00030010 Label USER_DEFINED primary kept | again 00030010 Label USER_DEFINED not primary kept
+same | True | False
+at | ['loop', 'again'] | loop 00030010 Label USER_DEFINED primary kept
+made primary | ['third', 'again', 'loop'] | loop 00030010 Label USER_DEFINED not primary kept | third 00030010 Label USER_DEFINED primary kept
+taken | True | False
+after | ['again', 'loop'] | again 00030010 Label USER_DEFINED primary kept | loop 00030010 Label USER_DEFINED not primary kept
+by name | ['loop@00030010', 'loop@00030008'] | ['loop@00030008', 'loop@00030010']
+global | ['again@00030010'] | []
+one | again 00030010 Label USER_DEFINED primary kept
+not here | None
+promoted | first | ['first', 'second']
+its symbol | first 00030030 Function USER_DEFINED primary kept
+function | FUN_00030020 00030020 Function DEFAULT primary kept | FUN_00030020
+renamed | helper 00030020 Function USER_DEFINED primary kept | helper | ['helper']
+beside | ['helper', 'assist'] | assist 00030020 Label USER_DEFINED not primary kept
+not primary | False | assist 00030020 Label USER_DEFINED not primary kept
+swapped | ['assist', 'helper'] | assist 00030020 Function USER_DEFINED primary kept | assist
+old name | helper 00030020 Label USER_DEFINED not primary kept
+given | loop | ['loop', 'again'] | again 00030010 Label USER_DEFINED not primary kept
+words | again | ['again'] | Global | True | False | again
+types | True | Function | Label
+function type | True
+set | over 00030010 Label USER_DEFINED not primary kept | ['loop', 'over']
+not named | 'loop' | duplicate | A symbol named loop already exists at this address!
+not named | 'bad name' | invalid | Symbol name contains invalid characters: bad name
+not named | '' | invalid | Symbol name can't be empty string
+set primary | False | over 00030010 Label USER_DEFINED not primary kept
+deleted | True | None | True
+made again | None | loop 00030010 Function USER_DEFINED primary kept
+taken from | True | second
+next | ['second'] | second 00030030 Function USER_DEFINED primary kept
+taken again | True | FUN_00030030
+made name | FUN_00030030 00030030 Function DEFAULT primary kept
+not taken | False | False
+count | 5
+forward | ['over@00030010', 'loop@00030010', 'assist@00030020', 'helper@00030020', 'FUN_00030030@00030030']
+backward | ['FUN_00030030@00030030', 'helper@00030020', 'assist@00030020', 'loop@00030010', 'over@00030010']
+from | ['over@00030010', 'loop@00030010', 'assist@00030020', 'helper@00030020', 'FUN_00030030@00030030']
+primaries | ['loop@00030010', 'assist@00030020', 'FUN_00030030@00030030']
+everything | ['over@00030010', 'loop@00030010', 'assist@00030020', 'helper@00030020', 'FUN_00030030@00030030']
+next | loop 00030010 Function USER_DEFINED primary kept | assist 00030020 Function USER_DEFINED primary kept
+previous | loop 00030010 Function USER_DEFINED primary kept | None
+label or function | ['assist@00030020']
+made named | SUB_00031010 00031010 Label DEFAULT primary made | False | False
+made kept | callee 00031010 Label USER_DEFINED primary kept | callee 00031010 Label USER_DEFINED primary kept | 6
+made deleted | False | False | LAB_00031020 00031020 Label DEFAULT primary made
+own symbol | callee 00031010 Function USER_DEFINED primary kept | ['callee', 'side']
+restored | ['callee', 'side'] | callee 00031010 Label USER_DEFINED primary kept
+unnamed | FUN_00031020 | ['FUN_00031020', 'b1', 'c1', 'a1']
+last made | ['c1', 'b1', 'a1'] | c1 00031020 Label USER_DEFINED primary kept
+twice | There are multiple symbols named twice in namespace null
+at named | twice 00031008 Label USER_DEFINED primary kept | None
+analysed | seen 0003100a Label ANALYSIS primary kept
+no default | Can't set source to DEFAULT for symbol 'nope' since it is a Label symbol type.
+bad function | None
+entry | True | True
+entry gone | True | False
+count again | 13

@@ -10,14 +10,14 @@
 "imports": [
 ],
 "symbols": [
-{"id": 1, "address": 4096, "name": "main", "kind": "function", "size": 0, "source": "loader"},
-{"id": 2, "address": 4112, "name": "helper", "kind": "function", "size": 0, "source": "loader"},
-{"id": 3, "address": 65528, "name": "greeting", "kind": "object", "size": 3, "source": "loader"},
-{"id": 4, "address": 65536, "name": "counter", "kind": "object", "size": 8, "source": "loader"}
+{"id": 1, "address": 4096, "name": "main", "kind": "function", "size": 0, "source": "loader", "is_primary": 0},
+{"id": 2, "address": 4112, "name": "helper", "kind": "function", "size": 0, "source": "loader", "is_primary": 0},
+{"id": 3, "address": 65528, "name": "greeting", "kind": "object", "size": 3, "source": "loader", "is_primary": 0},
+{"id": 4, "address": 65536, "name": "counter", "kind": "object", "size": 8, "source": "loader", "is_primary": 0}
 ],
 "functions": [
-{"entry": 4096, "name": "main", "noreturn": 0, "thunk": null, "convention": null, "signature": null, "blocks": [[4096, 4107]]},
-{"entry": 4112, "name": "helper", "noreturn": 0, "thunk": null, "convention": null, "signature": null, "blocks": [[4112, 4120]]}
+{"entry": 4096, "name": "main", "noreturn": 0, "thunk": null, "convention": null, "signature": null, "source": "ANALYSIS", "made_after": 0, "symbol": 1, "blocks": [[4096, 4107]]},
+{"entry": 4112, "name": "helper", "noreturn": 0, "thunk": null, "convention": null, "signature": null, "source": "ANALYSIS", "made_after": 1, "symbol": 2, "blocks": [[4112, 4120]]}
 ],
 "instructions": [
 {"address": 4096, "length": 1, "text": "PUSH RBP", "flow": "", "fallthrough": 1},

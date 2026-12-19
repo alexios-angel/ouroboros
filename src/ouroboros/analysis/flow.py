@@ -276,7 +276,10 @@ class Sweep:
                 for row in program.execute(
                     "SELECT entry FROM functions AS f WHERE"
                     " NOT EXISTS (SELECT 1 FROM entries WHERE address = f.entry) AND"
-                    " NOT EXISTS (SELECT 1 FROM xrefs WHERE target = f.entry)"
+                    " NOT EXISTS (SELECT 1 FROM xrefs WHERE target = f.entry) AND"
+                    # Where the loader says the program starts, an entry point or not.
+                    " f.entry IS NOT ?",
+                    (program.meta("entry"),),
                 )
             ]
             for entry in unused:

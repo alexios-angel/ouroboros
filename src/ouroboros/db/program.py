@@ -71,6 +71,11 @@ class Function:
     thunk: str | None
     convention: str | None
     signature: str | None
+    # Where the name came from, the last number a label had when the function was made,
+    # and the number of the function's own symbol.
+    source: str | None = None
+    made_after: int = 0
+    symbol: int = 0
 
 
 @dataclass(slots=True, frozen=True)
@@ -504,16 +509,20 @@ class ProgramDB:
             yield Symbol(*row)
 
     def name_at(self, address: int) -> str | None:
-        """The best name for `address`: a function's, else a symbol's, the user's own first."""
+        """The best name for `address`: a function's, else its primary symbol's."""
         row = self._db.execute("SELECT name FROM functions WHERE entry = ?", (address,)).fetchone()
         if row is None:
-            row = self._db.execute(
-                "SELECT name FROM symbols WHERE address = ?"
-                # A name that starts with `$` is a marker the assembler left.
-                " ORDER BY source = 'user' DESC, name LIKE '$%', id LIMIT 1",
-                (address,),
-            ).fetchone()
+            row = self.label_at(address)
         return None if row is None else row[0]
+
+    def label_at(self, address: int) -> tuple[str, str] | None:
+        """The name of the primary label at `address`, and where it came from."""
+        return self._db.execute(
+            "SELECT name, source FROM symbols WHERE address = ?"
+            # A name that starts with `$` is a marker the assembler left.
+            " ORDER BY is_primary DESC, name LIKE '$%', id LIMIT 1",
+            (address,),
+        ).fetchone()
 
     def add_import(self, slot: int, name: str, library: str = "") -> None:
         self._db.execute("INSERT OR REPLACE INTO imports VALUES (?, ?, ?)", (slot, name, library))
@@ -589,13 +598,29 @@ class ProgramDB:
         for row in rows:
             yield InstructionRow(*row[:4], bool(row[4]))
 
-    def add_function(self, entry: int, name: str | None = None) -> bool:
-        """Record a function at `entry`. False when it was already known."""
+    def add_function(self, entry: int, name: str | None = None, source: str | None = None) -> bool:
+        """Record a function at `entry`, named `name` from `source`, as `symbols.source`
+        keeps one. With no name it is named as the primary label of its place and from where
+        that came, or else by the name Ghidra makes, from `DEFAULT`; with no source, from
+        where a label of its name there came, or else the analysis. False when it was
+        already known."""
         if self._db.execute("SELECT 1 FROM functions WHERE entry = ?", (entry,)).fetchone():
             return False
         if name is None:
-            name = self.name_at(entry) or f"FUN_{entry:08x}"
-        self._db.execute("INSERT INTO functions (entry, name) VALUES (?, ?)", (entry, name))
+            name, source = self.label_at(entry) or (f"FUN_{entry:08x}", "DEFAULT")
+        elif source is None:
+            row = self._db.execute(
+                "SELECT source FROM symbols WHERE address = ? AND name = ? ORDER BY id",
+                (entry, name),
+            ).fetchone()
+            source = "ANALYSIS" if row is None else row[0]
+        self._db.execute("UPDATE function_symbols SET last = last + 1")
+        self._db.execute(
+            "INSERT INTO functions (entry, name, source, made_after, symbol) VALUES (?, ?, ?,"
+            " coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'symbols'), 0),"
+            " (SELECT last FROM function_symbols))",
+            (entry, name, source),
+        )
         self.events.publish(FUNCTION_CREATED, entry, name)
         return True
 
@@ -638,8 +663,11 @@ class ProgramDB:
         self._db.execute("DELETE FROM functions WHERE entry = ?", (entry,))
         return True
 
-    def rename_function(self, entry: int, name: str) -> None:
-        self._db.execute("UPDATE functions SET name = ? WHERE entry = ?", (name, entry))
+    def rename_function(self, entry: int, name: str, source: str | None = None) -> None:
+        """Rename a function, with where the name came from if a script said."""
+        self._db.execute(
+            "UPDATE functions SET name = ?, source = ? WHERE entry = ?", (name, source, entry)
+        )
         self.events.publish(SYMBOL_RENAMED, entry, name)
 
     def set_function(self, entry: int, **fields: Any) -> None:

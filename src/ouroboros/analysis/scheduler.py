@@ -48,6 +48,9 @@ class Scheduler:
         item; or through the items of the analyzer `only` names, with no analyzer's first items
         queued. Returns how many items ran."""
         program = self.analysis.program
+        # What was written before is the caller's, and stays whatever an item does: an item
+        # that fails takes back its own work only.
+        program.commit()
         if only is None:
             self.seed()
         which = "" if only is None else " WHERE analyzer = ?"

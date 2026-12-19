@@ -304,8 +304,10 @@ class PassPipeline:
         done = 0
         longest = longest_block(analysis)
         pool = None
+        # What was written before is the caller's, and stays whatever a function does: one
+        # that fails takes back its own work only. Workers read the file as it stands, too.
+        program.commit()
         if jobs > 1:
-            program.commit()
             pool = ProcessPoolExecutor(
                 jobs,
                 mp_context=multiprocessing.get_context("spawn"),

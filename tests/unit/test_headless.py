@@ -418,6 +418,13 @@ def test_writes_bookmarks_and_removing_a_function(tmp_path: Path) -> None:
         assert gcd is not None
         start = gcd.entry
         model = bytearray(api.getBytes(start, 64))
+        # Ghidra refuses a change of memory under decoded code (`checkRangeForInstructions`),
+        # naming the instruction it meets first; a script that patches code clears it first.
+        with pytest.raises(MemoryAccessException) as refused:
+            api.setBytes(start + 1, b"\0")
+        assert str(refused.value) == f"Memory change conflicts with instruction at ram:{start:08x}"
+        assert api.getBytes(start, 64) == model
+        api.clearListing(start, start + 63)
         # Two patches that lie over each other, as the analysis may leave them; a write
         # that reaches the first must take in the second as well.
         api.program.add_patch(start + 2, bytes(range(16)))
@@ -438,5 +445,7 @@ def test_writes_bookmarks_and_removing_a_function(tmp_path: Path) -> None:
         assert api.getBookmarks(start) == [mark]
         api.removeBookmark(mark)
         assert api.getBookmarks(start) == []
-        assert api.removeFunction(gcd) and api.getFunctionAt(start) is None
-        assert not api.removeFunctionAt(start)
+        api.removeFunction(gcd)
+        assert api.getFunctionAt(start) is None
+        # Ghidra's gives nothing back, and where no function is does nothing.
+        assert api.removeFunctionAt(start) is None

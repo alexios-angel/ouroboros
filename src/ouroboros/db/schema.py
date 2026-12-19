@@ -176,6 +176,40 @@ MIGRATIONS: list[str] = [
     -- are these, and its `file_offset` is not read.
     CREATE TABLE block_bytes (segment INTEGER PRIMARY KEY, data BLOB NOT NULL);
     """,
+    # 15: what Ghidra's symbol table keeps of a name beside the name.
+    """
+    -- Symbols numbered as Ghidra numbers them, each number given once, so that a script's
+    -- object of a symbol that is deleted stays deleted; the table is made again for that.
+    -- `is_primary` marks the label a script made the primary one of its place; where none
+    -- of a place's labels is marked, the first made is the primary one.
+    CREATE TABLE symbols_numbered (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, address INTEGER NOT NULL, name TEXT NOT NULL,
+        kind TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL,
+        is_primary INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO symbols_numbered (id, address, name, kind, size, source)
+        SELECT id, address, name, kind, size, source FROM symbols;
+    DROP TABLE symbols;
+    ALTER TABLE symbols_numbered RENAME TO symbols;
+    CREATE INDEX symbols_by_address ON symbols (address);
+    CREATE INDEX symbols_by_name ON symbols (name);
+    -- Where a function's name came from, as `symbols.source` keeps it (`user`, `loader`,
+    -- else Ghidra's name for it); none in a file made before.
+    ALTER TABLE functions ADD COLUMN source TEXT;
+    -- The last number a label was given when the function was made: Ghidra makes a
+    -- function's own symbol with the function, and orders the symbols of a place by when
+    -- they were made.
+    ALTER TABLE functions ADD COLUMN made_after INTEGER NOT NULL DEFAULT 0;
+    UPDATE functions SET made_after = (SELECT coalesce(max(id), 0) FROM symbols);
+    -- The number of the function's own symbol, which no other function's is given, so that
+    -- a function made again where one was has a symbol of its own; `function_symbols`
+    -- holds the last given.
+    ALTER TABLE functions ADD COLUMN symbol INTEGER NOT NULL DEFAULT 0;
+    UPDATE functions SET symbol = numbered.n FROM
+        (SELECT entry, row_number() OVER (ORDER BY entry) AS n FROM functions) AS numbered
+        WHERE functions.entry = numbered.entry;
+    CREATE TABLE function_symbols (last INTEGER NOT NULL);
+    INSERT INTO function_symbols SELECT count(*) FROM functions;
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

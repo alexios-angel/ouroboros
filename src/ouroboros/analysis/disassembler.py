@@ -131,7 +131,12 @@ class Disassembler:
     priority = 10
 
     def seed(self, analysis: Analysis) -> None:
-        for address, name in analysis.program.entries():
+        entries = list(analysis.program.entries())
+        # A program with no entry point, as one of no format loaded as Ghidra loads it, is
+        # read from where its loader says it starts.
+        if not entries and (start := analysis.program.meta("entry")) is not None:
+            entries = [(int(start), "")]
+        for address, name in entries:
             analysis.program.add_function(address, name or None)
             analysis.schedule(self.name, address)
             analysis.schedule("function", address)

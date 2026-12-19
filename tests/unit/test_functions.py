@@ -93,7 +93,8 @@ def test_a_function_taken_away_takes_every_thunk_of_it(tmp_path: Path):
         api.createFunction(DATA_BASE + 8)
         api.createFunction(DATA_BASE + 0x10)
         # Ghidra takes the first thunk it finds and leaves the others (DEVIATIONS.md).
-        assert api.removeFunction(api.getFunctionAt(DATA_BASE))
+        api.removeFunction(api.getFunctionAt(DATA_BASE))
+        assert api.getFunctionAt(DATA_BASE) is None
         assert api.getFunctionAt(DATA_BASE + 8) is None
         assert api.getFunctionAt(DATA_BASE + 0x10) is None
 
@@ -147,7 +148,9 @@ def test_a_java_method_is_taken_away_without_asking_a_processor(tmp_path: Path):
     load_binary(CORPUS / "bytecode" / "Shapes.class", project).close()
     with FlatProgramAPI(project) as api:
         gcd = api.getFunction("Shapes.gcd")
-        assert gcd is not None and api.removeFunction(gcd)
+        assert gcd is not None
+        api.removeFunction(gcd)
+        assert api.getFunction("Shapes.gcd") is None
         assert api.getFunction("Shapes.main") is not None
 
 

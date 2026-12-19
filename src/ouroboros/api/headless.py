@@ -950,6 +950,11 @@ class Run:
             program.close()
             self.fail(f"import: {label}: {problem}")
             return None
+        # Ghidra's `BinaryLoader`, which a file of no format is loaded by, marks no entry
+        # point, and nor does `ouro`'s here unless `-loader-entry` names one; the analysis
+        # starts where the file is placed all the same (`Disassembler.seed`).
+        if loader.name == "raw" and "entry" not in self.options:
+            program.execute("DELETE FROM entries")
         # The bytes are beside the project file, and are named as such.
         program.set_meta("binary", bytes_path.name)
         program.set_meta("executable", label)

@@ -27,7 +27,7 @@ import bisect
 import decimal
 import enum
 import functools
-import string
+import itertools
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
@@ -39,7 +39,10 @@ from lark.exceptions import LarkError
 
 from ouroboros.api import flat
 from ouroboros.api.flat import (
+    AddressFormatException,
+    AddressOutOfBoundsException,
     AddressOverflowException,
+    ConcurrentModificationException,
     DuplicateNameException,
     IllegalArgumentException,
     IllegalStateException,
@@ -47,7 +50,10 @@ from ouroboros.api.flat import (
     JavaException,
     MemoryAccessException,
     MemoryConflictException,
+    UnsupportedOperationException,
     _long,
+    parse_offset,
+    space_offset,
 )
 from ouroboros.core.grammar import Grammar
 from ouroboros.db.program import Function as FunctionRecord
@@ -59,20 +65,8 @@ if TYPE_CHECKING:
 LONG = 1 << 64
 
 
-class AddressOutOfBoundsException(JavaException):
-    """An address that its space does not hold, as Ghidra says it."""
-
-    unsaid = "Address not contained in memory."
-
-
 class ArithmeticException(JavaException):
     """A sum Java's numbers cannot do, as Java says it."""
-
-
-class AddressFormatException(JavaException):
-    """Text that is no address, as Ghidra says it."""
-
-    unsaid = "Cannot parse string into address."
 
 
 class Bean:
@@ -206,36 +200,9 @@ class AddressSpace(Bean):
         `ram:10000`): None for text that names another space. A negative offset is
         a Java `long`, taken back from sign extension as Ghidra takes it."""
         if isinstance(offset, str):
-            return self._parse(offset)
-        top = self.space.mask
-        if -top - 1 <= offset < 0:
-            offset += top + 1
-        if not 0 <= offset <= top:
-            raise AddressOutOfBoundsException(
-                f"Offset must be between 0x0 and 0x{top:x}, got 0x{offset % LONG:x} instead!"
-            )
-        return Address(offset, self)
-
-    def _parse(self, text: str) -> Address | None:
-        digits = text
-        if ":" in text:
-            name, _, digits = text.rpartition(":")
-            if name != self.space.name:
-                return None
-        if digits[:2] in ("0x", "0X"):
-            digits = digits[2:]
-        # Read as Java's `BigInteger` reads hexadecimal: a sign, then digits only.
-        body = digits[1:] if digits[:1] in "+-" else digits
-        if not body or body.strip(string.hexdigits):
-            raise AddressFormatException(f"{text} contains invalid address hex offset")
-        offset = int(digits, 16)
-        # Java's `BigInteger.bitLength`, then the `long` it gives.
-        if (offset if offset >= 0 else ~offset).bit_length() > 64:
-            raise AddressFormatException(f"unsupported address offset: {digits}")
-        try:
-            return self.getAddress(_long(offset))
-        except AddressOutOfBoundsException as error:
-            raise AddressFormatException(str(error)) from None
+            found = parse_offset(offset, self.space)
+            return None if found is None else Address(found, self)
+        return Address(space_offset(self.space, offset), self)
 
     def truncateOffset(self, offset: int) -> int:
         """`offset` cut to the bits of an address, as a Java `long`."""
@@ -946,6 +913,12 @@ class Program(Wrapper):
     def getFunctionManager(self) -> FunctionManager:
         return FunctionManager(self)
 
+    def getSymbolTable(self) -> SymbolTable:
+        return SymbolTable(self)
+
+    def getGlobalNamespace(self) -> Namespace:
+        return GLOBAL
+
     def toString(self) -> str:
         return f"{self._inner.getName()} - .ProgramDB"
 
@@ -994,37 +967,17 @@ class Function(Wrapper):
     def __hash__(self) -> int:
         return hash(self._inner.entry)
 
-    def _default(self) -> bool:
-        """Whether the function has the name Ghidra makes for it, which a name from the
-        source `DEFAULT` is in Ghidra."""
-        return self._now().name == f"FUN_{self._inner.entry:08x}"
-
     def _thunked(self) -> Function | None:
-        """The function this one passes control straight on to: by its code, as Ghidra finds
-        where a thunk goes, else by the name `ouro`'s analysis kept for an import stub or a
-        trampoline."""
-        api, entry = self._program._inner.api, self._inner.entry
-        target = api.passes_to(entry)
-        found = None if target is None else api.getFunctionAt(target)
-        if found is None and (name := self._now().thunk) is not None:
-            found = api.getFunction(name)
-        return None if found is None or found.entry == entry else Function(found, self._program)
+        """The function this one passes control straight on to (`SymbolTable.thunked` of
+        `api/flat.py`)."""
+        found = self._program._inner.api.symbols.thunked(self._inner.entry)
+        return None if found is None else Function(found, self._program)
 
     def getName(self) -> str:
-        """The function's name. A thunk with the name Ghidra makes goes by the name of the
-        function at the end of its chain, as in Ghidra: with `thunk_` before it where that is
-        a name Ghidra made too."""
-        found, seen = self, {self._inner.entry}
-        while found._default():
-            after = found._thunked()
-            if after is None or after._inner.entry in seen:
-                break
-            found = after
-            seen.add(after._inner.entry)
-        name = found._now().name
-        # The chain ends at a function that is no thunk, or where it would close a ring,
-        # which Ghidra does not let be made.
-        return f"thunk_{name}" if found is not self and found._default() else name
+        """The function's name as Ghidra gives it (`SymbolTable.function_name` of
+        `api/flat.py`): a thunk with no name of its own goes by the name of the function at
+        the end of its chain."""
+        return self._program._inner.api.symbols.function_name(self._now())
 
     def toString(self) -> str:
         return self.getName()
@@ -1032,23 +985,27 @@ class Function(Wrapper):
     __str__ = toString
 
     def setName(self, name: str | None, source: SourceType) -> None:
-        """Gives the function `name` as Ghidra renames a function's symbol: no name gives
-        back the name Ghidra makes, from any source, and `DEFAULT` with a name gives that
-        name; a name Ghidra refuses is refused in its words. Where a name came from is not
-        kept otherwise."""
-        database, entry = self._program._inner.database, self._inner.entry
-        made = f"FUN_{entry:08x}"
-        name = name or made
-        if name != made:
+        """Gives the function `name` as Ghidra renames a function's symbol
+        (`SymbolTable.settled` of `api/flat.py`): no name, or the name Ghidra makes, is that
+        name from `DEFAULT`, and `DEFAULT` gives any other name the analysis's; a name Ghidra
+        refuses, or one a symbol there already has, is refused in its words."""
+        table, entry = self._program._inner.api.symbols, self._inner.entry
+        name, kept = table.settled(entry, name, source.name)
+        if kept != "DEFAULT":
             flat.validate_name(name)
             if name == self.getName():
                 return
-            if any(symbol.name == name for symbol in database.symbols_at(entry)):
+            if table.symbol(name, entry) is not None:
                 raise DuplicateNameException(
                     f"A symbol named {name} already exists at this address!"
                 )
-        database.rename_function(entry, name)
-        database.commit()
+        table.rename_function(entry, name, kept)
+        self._program._inner.database.commit()
+
+    def getSymbol(self) -> Symbol | None:
+        """The function's own symbol."""
+        found = self._program._inner.api.symbols.own(self._inner.entry)
+        return None if found is None else Symbol(found, self._program)
 
     def getEntryPoint(self) -> Address:
         return Address(self._inner.entry, self._program._space)
@@ -1175,7 +1132,357 @@ class FunctionManager(Wrapper):
         return self.getFunctionContaining(address) is not None
 
     def removeFunction(self, address: int) -> bool:
-        return self._program._inner.api.removeFunctionAt(address)
+        done = self._program._inner.api._remove_function(address)
+        self._program._inner.database.commit()
+        return done
+
+
+class SymbolType(enum.Enum):
+    """What a symbol is, as Ghidra's `SymbolType` has it, in its words. `ouro` keeps
+    labels and functions; the others are there to be compared with."""
+
+    LABEL = "Label"
+    LIBRARY = "Library"
+    NAMESPACE = "Namespace"
+    CLASS = "Class"
+    FUNCTION = "Function"
+    PARAMETER = "Parameter"
+    LOCAL_VAR = "Local Var"
+    GLOBAL_VAR = "Global Register Var"
+    GLOBAL = "Global"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class Namespace(Bean):
+    """Ghidra's global namespace, the one namespace `ouro` has."""
+
+    __slots__ = ()
+
+    def getName(self, qualified: bool = False) -> str:
+        return "Global"
+
+    def getID(self) -> int:
+        return 0
+
+    def isGlobal(self) -> bool:
+        return True
+
+    def getParentNamespace(self) -> None:
+        return None
+
+    def toString(self) -> str:
+        return "Global"
+
+    __str__ = toString
+
+
+GLOBAL = Namespace()
+
+
+class Symbol(Wrapper):
+    """A label or a function's symbol as Ghidra's `Symbol` answers, or the symbol made for
+    a place that keeps none (`isDynamic`). Every object of one symbol shares one cell
+    (`flat.Held`), as each holder of Ghidra's has the one object its cache gives: what may
+    change of it is read when it is asked for, and one that is deleted answers as it last
+    stood. How symbols are kept is said by `api/flat.py`'s `SymbolTable`."""
+
+    _inner: flat.Symbol
+
+    def __init__(self, symbol: flat.Symbol, program: Program) -> None:
+        super().__init__(symbol)
+        self._program = program
+        self._cell = self._table().hold(symbol)
+
+    def _table(self) -> flat.SymbolTable:
+        return self._program._inner.api.symbols
+
+    def _made(self) -> flat.Held | None:
+        """The cell of a made symbol that is not yet named."""
+        return self._cell if self._cell.key is None else None
+
+    def _now(self) -> flat.Symbol | None:
+        """The symbol as it is now, or None once it is deleted."""
+        return self._table().look(self._cell)
+
+    def _current(self) -> flat.Symbol:
+        """The symbol as it is now, or as it last stood where it is deleted. A made one is
+        named as its place is now, deleted or not, as Ghidra names one."""
+        if self._made() is not None:
+            made = self._table().made(self._cell.address, held=True)
+            assert made is not None
+            return made
+        return self._now() or self._cell.last or self._inner
+
+    def _alive(self) -> flat.Symbol:
+        """The symbol as it is now; one that is gone is refused, as Ghidra's `checkDeleted`
+        refuses it, before anything changes."""
+        now = self._now()
+        if now is None:
+            raise ConcurrentModificationException("Object has been deleted.")
+        return now
+
+    def _key(self) -> tuple[object, int]:
+        """What makes the symbol one in its program, as Ghidra's ID does: a made one's is its
+        place's."""
+        return self._cell.key or ("made", self._cell.address)
+
+    def __eq__(self, other: object) -> bool:
+        """As Ghidra's `SymbolDB.equals`: one symbol of one program; else, of any programs, of
+        one name, address and type, and both made or both kept, as their parent symbols are
+        both none or both the global namespace's."""
+        if not isinstance(other, Symbol):
+            return False
+        if (
+            other._program._inner.database is self._program._inner.database
+            and other._key() == self._key()
+        ):
+            return True
+        mine, theirs = self.getAddress(), other.getAddress()
+        return (
+            self.getName() == other.getName()
+            and (mine.getAddressSpace(), int(mine)) == (theirs.getAddressSpace(), int(theirs))
+            and self.getSymbolType() == other.getSymbolType()
+            and self.isDynamic() == other.isDynamic()
+        )
+
+    def __hash__(self) -> int:
+        return hash(self._inner.address)
+
+    def getName(self, qualified: bool = False) -> str:
+        """The symbol's name; a function's symbol has the function's, as Ghidra names it
+        (`SymbolTable.function_name`). Every symbol is in the global namespace, so its full
+        name is its name."""
+        return self._current().name
+
+    def toString(self) -> str:
+        return self.getName()
+
+    __str__ = toString
+
+    def getAddress(self) -> Address:
+        return Address(self._inner.address, self._program._space)
+
+    def getSymbolType(self) -> SymbolType:
+        return SymbolType.FUNCTION if self._inner.function else SymbolType.LABEL
+
+    def getSource(self) -> SourceType:
+        return SourceType[self._current().source]
+
+    def getPath(self) -> list[str]:
+        return [self.getName()]
+
+    def getParentNamespace(self) -> Namespace:
+        return GLOBAL
+
+    def getProgram(self) -> Program:
+        return self._program
+
+    def isPrimary(self) -> bool:
+        return self._current().primary
+
+    def isDynamic(self) -> bool:
+        return self._made() is not None
+
+    def isDeleted(self) -> bool:
+        return self._now() is None
+
+    def isGlobal(self) -> bool:
+        return True
+
+    def isExternal(self) -> bool:
+        return False
+
+    def isExternalEntryPoint(self) -> bool:
+        return self._table().is_entry(self._inner.address)
+
+    def setPrimary(self) -> bool:
+        """Make a label its place's primary symbol (`SymbolTable.set_primary`); a function's
+        is not made so, as Ghidra's `SymbolDB.setPrimary` makes none."""
+        if self._inner.function:
+            return False
+        done = self._table().set_primary(self._alive())
+        self._program._inner.database.commit()
+        return done
+
+    def setName(self, name: str | None, source: SourceType) -> None:
+        """Rename the symbol: a function's as the function is renamed (`Function.setName`),
+        a label as Ghidra renames one (`SymbolTable.rename_label`), and one made for a place
+        becomes a label kept there, for each object of it."""
+        now = self._alive()
+        if now.function:
+            function = self._program._inner.database.function_at(now.address)
+            assert function is not None
+            Function(function, self._program).setName(name, source)
+            return
+        self._table().keep(self._cell, self._table().rename_label(now, name, source.name))
+        self._program._inner.database.commit()
+
+    def delete(self) -> bool:
+        """Delete the symbol: a function's takes the function with it; one made for a place
+        is not deleted, and nothing is asked of the program, as it has no record."""
+        if self._made() is not None:
+            return False
+        now = self._now()
+        if now is None:
+            return False
+        if now.function:
+            done = self._program._inner.api._remove_function(now.address)
+        else:
+            done = self._table().delete(now)
+        self._program._inner.database.commit()
+        return done
+
+
+class SymbolTable(Wrapper):
+    """The program's symbols, as Ghidra's `SymbolTable` hands them out; how they are kept
+    is said by `api/flat.py`'s `SymbolTable`, which this wraps."""
+
+    _inner: flat.SymbolTable
+
+    def __init__(self, program: Program) -> None:
+        super().__init__(program._inner.api.symbols)
+        self._program = program
+
+    def _symbol(self, found: flat.Symbol | None) -> Symbol | None:
+        return None if found is None else Symbol(found, self._program)
+
+    def _symbols(self, found: Iterable[flat.Symbol]) -> list[Symbol]:
+        return [Symbol(one, self._program) for one in found]
+
+    def _walk(self, where: tuple[Any, ...]) -> Iterator[flat.Symbol]:
+        """The symbols from where a walk is asked to begin: `()`, `(forward)` or
+        `(start, forward)`."""
+        match where:
+            case ():
+                return self._inner.walk()
+            case (bool() as forward,):
+                return self._inner.walk(None, forward)
+            case (int() as start, bool() as forward):
+                return self._inner.walk(start, forward)
+        raise TypeError(f"no walk of the symbol table begins at {where!r}")
+
+    def getProgram(self) -> Program:
+        return self._program
+
+    def getSymbols(self, *where: Any) -> list[Symbol] | JavaIterator:
+        """The symbols at an address, as a list; those with a name, as an iterator; those
+        with a name in a namespace, as a list; or those of a namespace, or of the namespace
+        with an ID, as an iterator. A number is an ID, as PyGhidra passes it to Java; only
+        an `Address` is an address."""
+        match where:
+            case (Address() as address,):
+                return self._symbols(self._inner.at(address))
+            case (str() as name,):
+                return JavaIterator(self._symbols(self._inner.named(name)))
+            case (str() as name, namespace):
+                flat.in_global(namespace)
+                return self._symbols(self._inner.named_in(name))
+            case (int() as ident,):
+                return JavaIterator(self._symbols(self._inner.in_namespace(ident)))
+            case (namespace,) if namespace is not None:
+                flat.in_global(namespace)
+                return JavaIterator(self._symbols(self._inner.in_namespace(0)))
+        raise TypeError(f"no symbols are found by {where!r}")
+
+    def getSymbolsAsIterator(self, address: int) -> JavaIterator:
+        return JavaIterator(self._symbols(self._inner.at(address)))
+
+    def getUserSymbols(self, address: int) -> list[Symbol]:
+        """The symbols kept at `address`, of any source, in the order they were made; not the
+        one made for a place, as Ghidra's `getUserSymbols` gives them."""
+        return self._symbols(self._inner.kept(address))
+
+    def getSymbol(self, name: str, address: int, namespace: object = None) -> Symbol | None:
+        flat.in_global(namespace)
+        return self._symbol(self._inner.symbol(name, address))
+
+    def getGlobalSymbol(self, name: str, address: int) -> Symbol | None:
+        return self._symbol(self._inner.symbol(name, address))
+
+    def getGlobalSymbols(self, name: str) -> list[Symbol]:
+        return self._symbols(self._inner.named_in(name))
+
+    def getLabelOrFunctionSymbols(self, name: str, namespace: object = None) -> list[Symbol]:
+        flat.in_global(namespace)
+        return self._symbols(self._inner.named_in(name))
+
+    def getPrimarySymbol(self, address: int) -> Symbol | None:
+        return self._symbol(self._inner.primary(address))
+
+    def getNumSymbols(self) -> int:
+        return self._inner.count()
+
+    def hasSymbol(self, address: int) -> bool:
+        return self._inner.has(address)
+
+    def getSymbolIterator(self, *where: Any) -> JavaIterator:
+        return JavaIterator(map(self._symbol, self._walk(where)))
+
+    def getPrimarySymbolIterator(self, *where: Any) -> JavaIterator:
+        """The primary symbols kept, as Ghidra walks its index of them: `(forward)` over the
+        memory, `(start, forward)` over the addresses from `start` to the program's last, so
+        that going back begins at that last address, as in Ghidra, and `(set, forward)` over
+        a set of addresses."""
+        match where:
+            case (bool() as forward,):
+                within: AddressSet | Memory | None = self._program.getMemory()
+                low, high = within.getMinAddress(), within.getMaxAddress()
+            case (int() as low, bool() as forward):
+                within, high = None, self._program.getMaxAddress()
+            case (AddressSet() as within, bool() as forward):
+                low, high = within.getMinAddress(), within.getMaxAddress()
+            case _:
+                raise TypeError(f"no walk of the primary symbols begins at {where!r}")
+        if low is None or high is None:
+            return JavaIterator([])
+        walk = self._inner.walk(int(low) if forward else int(high), forward)
+        inside = itertools.takewhile(
+            lambda one: (one.address <= high) if forward else (one.address >= low), walk
+        )
+        return JavaIterator(
+            self._symbol(one)
+            for one in inside
+            if one.primary and (within is None or within.contains(one.address))
+        )
+
+    def getAllSymbols(self, includeDynamic: bool) -> JavaIterator:
+        walk = self._inner.walk_all() if includeDynamic else self._inner.walk()
+        return JavaIterator(map(self._symbol, walk))
+
+    def createLabel(self, address: int, name: str, *rest: Any) -> Symbol:
+        """A label made as Ghidra's `createLabel` makes one (`SymbolTable.create_label`),
+        from `(source)` or `(namespace, source)`."""
+        match rest:
+            case (SourceType() as source,):
+                pass
+            case (namespace, SourceType() as source):
+                flat.in_global(namespace)
+            case _:
+                raise TypeError(f"no label is made from {rest!r}")
+        made = self._inner.create_label(address, name, source.name)
+        self._program._inner.database.commit()
+        return Symbol(made, self._program)
+
+    def removeSymbolSpecial(self, symbol: Symbol) -> bool:
+        now = symbol._now()
+        done = now is not None and self._inner.remove(now)
+        self._program._inner.database.commit()
+        return done
+
+    def isExternalEntryPoint(self, address: int) -> bool:
+        return self._inner.is_entry(address)
+
+    def addExternalEntryPoint(self, address: int) -> None:
+        self._program._inner.api.addEntryPoint(address)
+
+    def removeExternalEntryPoint(self, address: int) -> None:
+        self._program._inner.api.removeEntryPoint(address)
+
+    def getExternalEntryPointIterator(self) -> JavaIterator:
+        found = self._program._inner.database.entries()
+        return JavaIterator(Address(address, self._program._space) for address, _ in found)
 
 
 class _NoValue(Exception):
@@ -1277,13 +1584,9 @@ def _word(program: Program, word: str) -> int | Address | None:
     address = AddressFactory(space).getAddress(word)
     if address is not None:
         return address
-    named = program._inner.database.execute(
-        "SELECT address FROM symbols WHERE name = ? UNION SELECT entry FROM functions"
-        " WHERE name = ?",
-        (word, word),
-    ).fetchall()
-    if len(named) == 1:
-        return Address(named[0][0], space)
+    places = {symbol.address for symbol in program._inner.api.symbols.named(word)}
+    if len(places) == 1:
+        return Address(places.pop(), space)
     block = program._inner.api.getMemoryBlock(word)
     return None if block is None else Address(block.start, space)
 
@@ -1462,6 +1765,8 @@ def _unwrapped(value: Any) -> Any:
     address after its end."""
     if isinstance(value, Wrapper):
         value = value._inner
+    if isinstance(value, SourceType):
+        return value.name
     if isinstance(value, AddressSet):
         return [(low, high + 1) for low, high in zip(value._lows, value._highs, strict=True)]
     return value
@@ -1484,6 +1789,8 @@ class Objects:
             return Program(value)
         if isinstance(value, FunctionRecord) and self.program is not None:
             return Function(value, self.program)
+        if isinstance(value, flat.Symbol) and self.program is not None:
+            return Symbol(value, self.program)
         if isinstance(value, Segment) and self.program is not None:
             return MemoryBlock(value, self.program._space)
         if isinstance(value, bytes):
@@ -1558,7 +1865,12 @@ PACKAGES: dict[str, dict[str, type]] = {
         "Function": Function,
         "FunctionManager": FunctionManager,
     },
-    "ghidra.program.model.symbol": {"SourceType": SourceType},
+    "ghidra.program.model.symbol": {
+        "SourceType": SourceType,
+        "Symbol": Symbol,
+        "SymbolTable": SymbolTable,
+        "SymbolType": SymbolType,
+    },
     "ghidra.util.exception": {
         "DuplicateNameException": DuplicateNameException,
         "InvalidInputException": InvalidInputException,
@@ -1567,6 +1879,10 @@ PACKAGES: dict[str, dict[str, type]] = {
         "ArithmeticException": ArithmeticException,
         "IllegalArgumentException": IllegalArgumentException,
         "IllegalStateException": IllegalStateException,
+        "UnsupportedOperationException": UnsupportedOperationException,
+    },
+    "java.util": {
+        "ConcurrentModificationException": ConcurrentModificationException,
     },
 }
 
