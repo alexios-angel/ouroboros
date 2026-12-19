@@ -36,6 +36,9 @@ class Segment:
     readable: bool
     writable: bool
     executable: bool
+    # Whether the bytes it was loaded with are held in the project file, not read from the
+    # binary: a block a script made.
+    held: bool = False
 
     @property
     def stop(self) -> int:
@@ -226,19 +229,29 @@ class ProgramDB:
         readable: bool = True,
         writable: bool = False,
         executable: bool = False,
+        data: bytes | None = None,
     ) -> None:
-        self._db.execute(
+        """Map memory at `start`. With `data`, its first bytes are those, held in the project
+        file, and `file_offset` and `file_size` are not used."""
+        if data is not None:
+            file_offset, file_size = 0, len(data)
+        added = self._db.execute(
             "INSERT INTO segments (name, start, size, file_offset, file_size, readable,"
             " writable, executable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (name, start, size, file_offset, min(file_size, size), readable, writable, executable),
         )
+        if data is not None:
+            self._db.execute("INSERT INTO block_bytes VALUES (?, ?)", (added.lastrowid, data))
         self._segments = None
         self.memory_changes += 1
 
     def segments(self) -> list[Segment]:
         """Every segment, lowest address first. Programs have few, so they are kept."""
         if self._segments is None:
-            rows = self._db.execute("SELECT * FROM segments ORDER BY start")
+            rows = self._db.execute(
+                "SELECT segments.*, block_bytes.segment IS NOT NULL FROM segments"
+                " LEFT JOIN block_bytes ON block_bytes.segment = segments.id ORDER BY start"
+            )
             self._segments = [Segment(*row[:6], *map(bool, row[6:])) for row in rows]
         return self._segments
 
@@ -248,6 +261,27 @@ class ProgramDB:
         if at and address < segments[at - 1].stop:
             return segments[at - 1]
         return None
+
+    def remove_segment(self, segment: Segment) -> None:
+        """Unmap a segment, with the patches and recovered code that lie in it."""
+        span = (segment.start, segment.stop - 1)
+        self._db.execute("DELETE FROM patches WHERE address BETWEEN ? AND ?", span)
+        self._db.execute("DELETE FROM recovered WHERE address BETWEEN ? AND ?", span)
+        self._db.execute("DELETE FROM block_bytes WHERE segment = ?", (segment.id,))
+        self._db.execute("DELETE FROM segments WHERE id = ?", (segment.id,))
+        self._segments = self._patch_starts = self._has_recovered = None
+        self.memory_changes += 1
+
+    def loaded(self, segment: Segment, within: int, size: int) -> bytes:
+        """`size` bytes of what a segment was loaded with, from `within` bytes into it; all
+        of them must be below its `file_size`."""
+        if segment.held:
+            row = self._db.execute(
+                "SELECT substr(data, ?, ?) FROM block_bytes WHERE segment = ?",
+                (within + 1, size, segment.id),
+            ).fetchone()
+            return bytes(row[0])
+        return self.buffer.read(segment.file_offset + within, size)
 
     def add_patch(self, address: int, data: bytes) -> None:
         self._db.execute("INSERT OR REPLACE INTO patches VALUES (?, ?)", (address, data))
@@ -326,9 +360,7 @@ class ProgramDB:
         within = address - segment.start
         data = b""
         if within < segment.file_size:
-            data = self.buffer.read(
-                segment.file_offset + within, min(size, segment.file_size - within)
-            )
+            data = self.loaded(segment, within, min(size, segment.file_size - within))
         data += bytes(size - len(data))
         if self._has_recovered is None:
             self._has_recovered = (

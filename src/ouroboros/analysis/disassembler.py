@@ -154,7 +154,11 @@ class Disassembler:
             segment = program.segment_at(address)
             # Code the program unpacked into a data segment runs though the
             # segment is not executable; disassemble it where it was stored.
-            if segment is None or (not segment.executable and not program.is_recovered(address)):
+            if segment is None or not (
+                segment.executable
+                or program.is_recovered(address)
+                or (analysis.anywhere and address < segment.start + segment.file_size)
+            ):
                 return
             try:
                 decoded = analysis.decode(address)

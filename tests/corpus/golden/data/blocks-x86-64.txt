@@ -1,0 +1,70 @@
+imageBase: 0
+blocks: ram 10000 1002e true rwx
+block,20000,,c3: error IllegalArgumentException Invalid block name: 
+block,20000,extra,c3: extra 20000 20000 true r--
+blockAt,20000: extra 20000 20000 true r--
+block,1002e,overlap,0000: error MemoryConflictException Part of range (0001002e, 0001002f) already exists in memory.
+block,fff8,span,00000000000000000000000000000000: error MemoryConflictException Part of range (0000fff8, 00010007) already exists in memory.
+block,fffffffffffffff8,wrap,00000000000000000000000000000000: error AddressOverflowException Address Overflow in add: fffffffffffffff8 0xf
+block,40000,none,: error IllegalArgumentException Block must have a non-zero length
+uninitialized,40000,empty,0: error IllegalArgumentException Block must have a non-zero length
+uninitialized,30000,bss,10: bss 30000 3000f false r--
+byte,30000: error MemoryAccessException Attempted to read from uninitialized block
+setByte,30000,ff: error MemoryAccessException Attempted to write to an uninitialized block
+byte,20000: c3
+setByte,20000,90: done
+byte,20000: 90
+setByte,20000,c3: done
+stream,50000,stream,01020304,2: stream 50000 50001 true r--
+byte,50001: 2
+byte,50002: error MemoryAccessException Address ram:00050002 does not exist in memory
+setByte,50002,1: error MemoryAccessException Address ram:00050002 does not exist in memory
+stream,50010,short,0102,4: short 50010 50013 true r--
+byte,50011: 2
+byte,50012: 0
+block,70000,-,00:     70000 70000 true r--
+blocks: ram 10000 1002e true rwx | extra 20000 20000 true r-- | bss 30000 3000f false r-- | stream 50000 50001 true r-- | short 50010 50013 true r-- |     70000 70000 true r--
+block,60000,a,9090: a 60000 60001 true r--
+block,60002,b,c3: b 60002 60002 true r--
+disassemble,60000: true
+function,60000,across: across
+what,60002: labels none; comment null; bookmarks 0; from none; to none; function across; code true
+disassemble,20000: true
+function,20000,there: there
+label,20000,THERE: THERE
+comment,20000,note: true
+bookmark,20000,note: done
+reference,10000,20000: done
+reference,20000,10005: done
+what,20000: labels THERE; comment note; bookmarks 1; from 10005; to 10000; function there; code true
+removeBlock,20000: done
+what,20000: labels none; comment null; bookmarks 0; from none; to 10000; function null; code false
+what,10000: labels none; comment null; bookmarks 0; from 20000; to none; function null; code false
+what,10005: labels none; comment null; bookmarks 0; from none; to none; function null; code false
+blockAt,20000: null
+block,20000,again,90: again 20000 20000 true r--
+what,20000: labels none; comment null; bookmarks 0; from none; to 10000; function null; code false
+byte,20000: 90
+removeBlock,60002: done
+what,60000: labels across; comment null; bookmarks 0; from none; to none; function null; code true
+function,60000,second: second
+what,60000: labels across; comment null; bookmarks 0; from none; to none; function second; code true
+removeFunction,60000: done
+what,60000: labels across second; comment null; bookmarks 0; from none; to none; function null; code true
+block,80000,c,90c3: c 80000 80001 true r--
+block,80002,d,c3: d 80002 80002 true r--
+disassemble,80000: true
+function,80000,inside: inside
+entry,80002: done
+isEntry,80002: true
+removeBlock,80002: done
+what,80000: labels none; comment null; bookmarks 0; from none; to none; function inside; code true
+isEntry,80002: true
+block,90000,u,c3: u 90000 90000 true r--
+function,90000,undecoded: undecoded
+what,90000: labels none; comment null; bookmarks 0; from none; to none; function undecoded; code false
+function,30000,nocode: nocode
+what,30000: labels none; comment null; bookmarks 0; from none; to none; function nocode; code false
+removeBlock,10000: done
+block,fff0,span,0000000000000000000000000000000000000000000000000000000000000000: span fff0 1000f true r--
+blocks: span fff0 1000f true r-- | again 20000 20000 true r-- | bss 30000 3000f false r-- | stream 50000 50001 true r-- | short 50010 50013 true r-- | a 60000 60001 true r-- |     70000 70000 true r-- | c 80000 80001 true r-- | u 90000 90000 true r--

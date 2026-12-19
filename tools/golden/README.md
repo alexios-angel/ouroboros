@@ -70,7 +70,8 @@ uv run tools/golden/dump_data.py
 ```
 
 loads `tests.support.data_sample` raw for each case of `tests.support.DATA_CASES`,
-and `tests.support.equate_sample` for each case of `tests.support.EQUATE_CASES`,
+and `tests.support.equate_sample` for each case of `tests.support.EQUATE_CASES`
+and `tests.support.BLOCK_CASES`,
 in `support/analyzeHeadless`, with no analysis, and runs `ghidra/DumpData.java`
 with the case's steps, which writes what each step gave under
 `tests/corpus/golden/data/`. It runs Java with a heap of 768 MiB.

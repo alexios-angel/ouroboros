@@ -90,7 +90,7 @@ def section_entropy(program: ProgramDB, segment: Segment) -> float:
     counts: Counter[int] = Counter()
     for offset in range(0, segment.file_size, _CHUNK):
         size = min(_CHUNK, segment.file_size - offset)
-        counts.update(program.buffer.read(segment.file_offset + offset, size))
+        counts.update(program.loaded(segment, offset, size))
     return entropy(counts)
 
 

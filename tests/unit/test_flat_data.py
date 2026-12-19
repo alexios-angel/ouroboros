@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 from tests.support import (
+    BLOCK_CASES,
+    CORPUS,
     DATA_BASE,
     DATA_CASES,
     EQUATE_CASES,
@@ -19,23 +21,31 @@ from tests.support import (
     golden_data,
 )
 
+from ouroboros.analysis.packing import section_entropy
+from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api.export import write
 from ouroboros.api.flat import (
+    MASK64,
     STRING_TYPES,
+    AddressOverflowException,
     CodeUnitInsertionException,
     Data,
     DuplicateNameException,
     Equate,
     FlatProgramAPI,
+    IllegalArgumentException,
+    IllegalStateException,
     InvalidInputException,
+    MemoryAccessException,
+    MemoryConflictException,
     Program,
 )
 from ouroboros.core.registry import registry
-from ouroboros.db.program import InstructionRow, ProgramDB
+from ouroboros.db.program import InstructionRow, ProgramDB, Segment
 from ouroboros.db.schema import MIGRATIONS
 from ouroboros.loaders.common import load_binary
-from ouroboros.sleigh.decoder import Scalar
+from ouroboros.sleigh.decoder import DecodeError, Scalar
 
 
 def loaded(
@@ -110,6 +120,36 @@ def datum(api: FlatProgramAPI, address: int) -> Data:
     return found
 
 
+def block_line(block: Segment | None) -> str:
+    """A block as the goldens write it: name, first and last address, whether it is
+    initialized, and its permissions."""
+    if block is None:
+        return "null"
+    allowed = (block.readable, block.writable, block.executable)
+    rights = "".join(letter if yes else "-" for letter, yes in zip("rwx", allowed, strict=True))
+    initialized = str(block.file_size == block.size).lower()
+    return f"{block.name} {block.start:x} {block.stop - 1:x} {initialized} {rights}"
+
+
+def what(api: FlatProgramAPI, at: int) -> str:
+    """What is at an address, as the goldens' `what` step writes it."""
+    labels = sorted(symbol.name for symbol in api.program.symbols_at(at) if symbol.kind == "label")
+    sources = sorted(f"{xref.source:x}" for xref in api.getReferencesTo(at))
+    targets = sorted(f"{xref.target:x}" for xref in api.getReferencesFrom(at))
+    function = api.getFunctionContaining(at)
+    return "; ".join(
+        [
+            f"labels {' '.join(labels) or 'none'}",
+            f"comment {api.getEOLComment(at) or 'null'}",
+            f"bookmarks {len(api.getBookmarks(at))}",
+            f"from {' '.join(targets) or 'none'}",
+            f"to {' '.join(sources) or 'none'}",
+            f"function {'null' if function is None else function.name}",
+            f"code {str(api.getInstructionAt(at) is not None).lower()}",
+        ]
+    )
+
+
 def taken(api: FlatProgramAPI, step: str) -> str:
     """What one step of `tools/golden/ghidra/DumpData.java` gives, as it writes it."""
     name, *rest = step.split(",")
@@ -161,6 +201,57 @@ def taken(api: FlatProgramAPI, step: str) -> str:
                 return str(api.disassemble(at)).lower()
             case "first" | "last":
                 return line(getattr(api, f"get{name.title()}Data")())
+            case "block":
+                return block_line(
+                    api.createMemoryBlock(block_name(rest[1]), at, bytes.fromhex(rest[2]), False)
+                )
+            case "stream":
+                stream = io.BytesIO(bytes.fromhex(rest[2]))
+                made = api.createMemoryBlock(block_name(rest[1]), at, stream, int(rest[3], 16))
+                return block_line(made)
+            case "uninitialized":
+                made = api.createMemoryBlock(block_name(rest[1]), at, None, int(rest[2], 16))
+                return block_line(made)
+            case "blockAt":
+                return block_line(api.getMemoryBlock(at))
+            case "blocks":
+                return " | ".join(map(block_line, api.getMemoryBlocks())) or "none"
+            case "removeBlock":
+                block = api.getMemoryBlock(at)
+                assert block is not None
+                api.removeMemoryBlock(block)
+                return "done"
+            case "byte":
+                return f"{api.getByte(at):x}"
+            case "setByte":
+                api.setByte(at, int(rest[1], 16))
+                return "done"
+            case "label":
+                symbol = api.createLabel(at, rest[1], False)
+                return "null" if symbol is None else symbol.name
+            case "comment":
+                return str(api.setEOLComment(at, rest[1])).lower()
+            case "bookmark":
+                api.createBookmark(at, "golden", rest[1])
+                return "done"
+            case "reference":
+                api.createMemoryReference(at, int(rest[1], 16))
+                return "done"
+            case "function":
+                function = api.createFunction(at, rest[1])
+                return "null" if function is None else function.name
+            case "removeFunction":
+                api.removeFunctionAt(at)
+                return "done"
+            case "entry":
+                api.addEntryPoint(at)
+                return "done"
+            case "isEntry":
+                return str(any(address == at for address, _ in api.program.entries())).lower()
+            case "imageBase":
+                return f"{api.currentProgram.getImageBase():x}"
+            case "what":
+                return what(api, at)
         lookups = {
             "at": api.getDataAt,
             "containing": api.getDataContaining,
@@ -171,7 +262,16 @@ def taken(api: FlatProgramAPI, step: str) -> str:
             "undefinedBefore": api.getUndefinedDataBefore,
         }
         return line(lookups[name](at))
-    except (CodeUnitInsertionException, DuplicateNameException, InvalidInputException) as error:
+    except (
+        AddressOverflowException,
+        CodeUnitInsertionException,
+        DuplicateNameException,
+        IllegalArgumentException,
+        IllegalStateException,
+        InvalidInputException,
+        MemoryAccessException,
+        MemoryConflictException,
+    ) as error:
         return f"error {type(error).__name__} {error}"
 
 
@@ -184,8 +284,13 @@ def test_data_is_what_ghidra_makes_of_it(
     assert lines == golden_data(name).read_text().splitlines()
 
 
-@pytest.mark.parametrize(("name", "language", "compiler", "steps"), EQUATE_CASES)
-def test_equates_are_what_ghidra_makes_of_them(
+def block_name(given: str) -> str:
+    """A block's name in a step: the goldens' \"-\" stands for three blanks."""
+    return "   " if given == "-" else given
+
+
+@pytest.mark.parametrize(("name", "language", "compiler", "steps"), (*EQUATE_CASES, *BLOCK_CASES))
+def test_equates_and_blocks_are_what_ghidra_makes_of_them(
     tmp_path: Path, name: str, language: str, compiler: str, steps: tuple[str, ...]
 ):
     with FlatProgramAPI(loaded(tmp_path, language, compiler, equate_sample())) as api:
@@ -433,3 +538,127 @@ def test_an_equate_takes_a_number_unsigned_in_the_bits_it_is_shown_in(tmp_path: 
         move = instruction(api, DATA_BASE)
         assert api.getOpObjects(move, 1) == [Scalar(32, -1, True)]
         assert api.createEquate(move, 1, "ALL").value == 0xFFFFFFFF
+
+
+def test_blocks_ghidra_puts_in_a_space_of_their_own_or_cannot_hold(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path, sample=equate_sample())) as api:
+        with pytest.raises(IllegalArgumentException, match="overlay"):
+            api.createMemoryBlock("over", 0x20000, b"\x90", True)
+        with pytest.raises(IllegalArgumentException, match="Invalid block name: a\tb"):
+            api.createMemoryBlock("a\tb", 0x20000, b"\x90", False)
+        with pytest.raises(IllegalStateException, match="memory block byte size of 16 GByte"):
+            api.createMemoryBlock("huge", 0x20000, None, (16 << 30) + 1, False)
+        with pytest.raises(IllegalStateException, match="program size of 16 GBytes"):
+            api.createMemoryBlock("negative", 0x20000, None, -(1 << 40), False)
+        with pytest.raises(IllegalArgumentException, match="Length must be > 0, got -1"):
+            api.createMemoryBlock("negative", 0x20000, None, -1, False)
+        # A block of 16 GiB is no bigger than a block may be, but more than a program may hold.
+        with pytest.raises(IllegalStateException, match="program size of 16 GBytes"):
+            api.createMemoryBlock("exact", 0x20000, None, 16 << 30, False)
+        # Ghidra makes a block at the last address of all; the project file holds no address
+        # past 2**63 - 1, so there it is refused by name, and not as an overflow.
+        with pytest.raises(IllegalArgumentException, match="past 7fffffffffffffff"):
+            api.createMemoryBlock("top", MASK64, b"\xff", False)
+        assert api.createMemoryBlock("last", MASK64 >> 1, b"\xff", False).size == 1
+        # All of a program's blocks may hold 16 GiB together, and no more.
+        held = len(equate_sample()) + 1
+        api.createMemoryBlock("big", 1 << 40, None, (16 << 30) - held, False)
+        with pytest.raises(IllegalStateException, match="program size of 16 GBytes"):
+            api.createMemoryBlock("more", 0x20000, None, 1, False)
+
+
+def test_a_block_is_kept_by_the_project_and_taken_away_whole(tmp_path: Path):
+    project = loaded(tmp_path, sample=equate_sample())
+    with FlatProgramAPI(project) as api:
+        api.createMemoryBlock("made", 0x20000, bytes(range(256)), False)
+        api.createMemoryBlock("bss", 0x30000, None, 8, False)
+    with FlatProgramAPI(project) as api:
+        block = api.getMemoryBlock("made")
+        assert block is not None and block.held and block.file_size == 256
+        assert api.getBytes(0x20010, 4) == bytes(range(0x10, 0x14))
+        assert section_entropy(api.program, block) == 8.0
+        # The analysis decodes only memory that may run; a script's `disassemble` decodes any
+        # memory that has bytes.
+        api.analysis.schedule("disassemble", 0x20090)
+        Scheduler(api.analysis).run(only="disassemble")
+        assert api.getInstructionAt(0x20090) is None
+        assert api.disassemble(0x20090) and not api.analysis.anywhere
+        assert not api.disassemble(0x30000)
+        api.addEntryPoint(0x20004)
+        api.program.add_import(0x20008, "puts")
+        api.analysis.schedule("disassemble", 0x20002)
+        api.program.commit()
+        api.removeMemoryBlock(block)
+        assert api.getMemoryBlock(0x20000) is None
+        # As in Ghidra, an entry point stays where its memory has gone.
+        assert [address for address, _ in api.program.entries()] == [DATA_BASE, 0x20004]
+        assert api.program.import_at(0x20008) is None
+        for table in ("worklist", "block_bytes", "instructions"):
+            assert api.program.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,), table
+
+
+def test_memory_a_block_was_not_loaded_with_is_not_read_or_written(tmp_path: Path):
+    project = loaded(tmp_path)
+    end = DATA_BASE + len(data_sample())
+    with ProgramDB(project) as program:
+        # Eight bytes from the file, then eight it does not have.
+        program.add_segment("part", end + 0x100, 0x10, 0, 8, writable=True)
+        program.commit()
+    with FlatProgramAPI(project) as api:
+        assert api.getLong(end + 0x100) == int.from_bytes(data_sample()[:8], "little")
+        with pytest.raises(MemoryAccessException, match="read from uninitialized block"):
+            api.getShort(end + 0x107)
+        with pytest.raises(MemoryAccessException, match="write to an uninitialized block"):
+            api.setBytes(end + 0x107, b"\0\0")
+        with pytest.raises(MemoryAccessException, match=f"ram:{end + 0x10:08x} does not exist"):
+            api.getByte(end + 0x10)
+
+
+def test_a_removed_function_leaves_a_name_it_was_given_once(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path, sample=equate_sample())) as api:
+        api.createFunction(DATA_BASE)
+        api.removeFunctionAt(DATA_BASE)
+        assert api.program.symbols_at(DATA_BASE) == []
+        api.createLabel(DATA_BASE, "here", False)
+        assert api.createFunction(DATA_BASE).name == "here"
+        api.removeFunctionAt(DATA_BASE)
+        assert [symbol.name for symbol in api.program.symbols_at(DATA_BASE)] == ["here"]
+
+
+def test_a_block_may_not_reach_over_the_image_base(tmp_path: Path):
+    # A file that can be put anywhere is put at 0x100000, which is its image base, as in Ghidra.
+    load_binary(CORPUS / "elf-x86_64/data.O0", tmp_path / "p.ouro").close()
+    with FlatProgramAPI(tmp_path / "p.ouro") as api:
+        assert api.currentProgram.getImageBase() == 0x100000
+        with pytest.raises(MemoryConflictException, match=r"span image base address \(00100000\)"):
+            api.createMemoryBlock("over", 0xFFFFF, b"\0\0", False)
+        # The base itself may begin a block: nothing of this file is mapped there.
+        assert api.createMemoryBlock("at", 0x100000, b"\0", False).start == 0x100000
+        assert api.createMemoryBlock("below", 0xFFFF0, bytes(16), False).stop == 0x100000
+
+
+def test_a_block_takes_what_it_holds_of_a_stream_and_is_seen_at_once(tmp_path: Path):
+    project = loaded(tmp_path, sample=equate_sample())
+    stream = io.BytesIO(b"\x01\x02\x03\x04")
+    with FlatProgramAPI(project) as api:
+        api.createMemoryBlock("two", 0x20000, stream, 2, False)
+        assert stream.read() == b"\x03\x04", "the rest is left to whoever reads on"
+        with ProgramDB(project) as other:
+            assert other.segment_at(0x20000) is not None
+        api.removeMemoryBlock(api.getMemoryBlock(0x20000))
+        with ProgramDB(project) as other:
+            assert other.segment_at(0x20000) is None
+
+
+def test_a_removed_block_leaves_nothing_of_what_it_held(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path, sample=equate_sample())) as api:
+        block = api.createMemoryBlock("code", 0x20000, bytes.fromhex("c3c3"), False)
+        api.program.add_recovered(0x20000, b"\x90", 0x20000, 0x20000)
+        assert api.analysis.pcode(0x20000)[0] == 1
+        api.createFunction(0x20001, "nothing")
+        api.removeMemoryBlock(block)
+        assert api.getFunctionAt(0x20001) is None, "a function with no code goes by its entry"
+        with pytest.raises(DecodeError):
+            api.analysis.pcode(0x20000)
+        api.createMemoryBlock("again", 0x20000, bytes.fromhex("cc"), False)
+        assert api.getBytes(0x20000, 1) == b"\xcc", "unpacked code went with its block"

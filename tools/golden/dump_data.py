@@ -1,7 +1,8 @@
 #!/usr/bin/env -S uv run
 """Write the data goldens: what Ghidra's flat interface does with data, step by step, in
 `tests.support.data_sample` loaded raw, for each case of `tests.support.DATA_CASES`; and with
-equates, in `tests.support.equate_sample`, for each case of `tests.support.EQUATE_CASES`.
+equates and with memory blocks, in `tests.support.equate_sample`, for each case of
+`tests.support.EQUATE_CASES` and `tests.support.BLOCK_CASES`.
 
 Ghidra's `support/analyzeHeadless` is run under `GHIDRA_INSTALL_DIR` (or `--ghidra`) with a
 heap of 768 MiB; it imports the sample with no analysis and runs
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from tests.support import (  # noqa: E402
+    BLOCK_CASES,
     DATA_BASE,
     DATA_CASES,
     EQUATE_CASES,
@@ -39,7 +41,7 @@ def main() -> int:
         parser.error("set GHIDRA_INSTALL_DIR or give --ghidra")
     with tempfile.TemporaryDirectory() as scratch:
         cases = [(*case, data_sample()) for case in DATA_CASES]
-        cases += [(*case, equate_sample()) for case in EQUATE_CASES]
+        cases += [(*case, equate_sample()) for case in (*EQUATE_CASES, *BLOCK_CASES)]
         for name, language, compiler, steps, contents in cases:
             golden = golden_data(name)
             if golden.exists():

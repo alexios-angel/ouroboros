@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Literal, Self
+from typing import BinaryIO, Literal, Self
 
 from ouroboros.analysis import string_search
 from ouroboros.analysis.scheduler import Scheduler
@@ -67,7 +67,25 @@ class InvalidInputException(Exception):
     """What was given cannot be used, as Ghidra says it."""
 
 
+class IllegalArgumentException(Exception):
+    """What was given is not allowed, as Ghidra says it."""
+
+
+class IllegalStateException(Exception):
+    """The program cannot take more, as Ghidra says it."""
+
+
+class MemoryConflictException(Exception):
+    """A block would lie over memory there is, as Ghidra says it."""
+
+
+class AddressOverflowException(Exception):
+    """An address would go past the end of its space, as Ghidra says it."""
+
+
 MASK64 = (1 << 64) - 1
+# The most one block, and all of a program's blocks together, may hold, as in Ghidra.
+MAX_BLOCK_SIZE = MAX_PROGRAM_SIZE = 16 << 30
 # What Java's `String.trim` takes off the ends of a name.
 JAVA_BLANKS = "".join(map(chr, range(0x21)))
 
@@ -209,7 +227,20 @@ class FlatProgramAPI:
     def getBytes(self, address: int, length: int) -> bytes:
         return self.program.read(address, length)
 
+    def _initialized(self, address: int, length: int, attempt: str) -> None:
+        """Refuse, in Ghidra's words, where no block holds `address`, or where the bytes from
+        there go past what their block was loaded with."""
+        block = self.program.segment_at(address)
+        if block is None:
+            space = self.analysis.language.default_space.name
+            raise MemoryAccessException(
+                f"Address {space}:{self._text(address)} does not exist in memory"
+            )
+        if block.start + block.file_size < min(address + length, block.stop):
+            raise MemoryAccessException(f"Attempted to {attempt} uninitialized block")
+
     def _exactly(self, address: int, length: int) -> bytes:
+        self._initialized(address, length, "read from")
         data = self.program.read(address, length)
         if len(data) < length:
             raise MemoryAccessException(f"no memory holds {length} bytes at {address:#x}")
@@ -245,6 +276,7 @@ class FlatProgramAPI:
 
     def setBytes(self, address: int, data: bytes) -> None:
         """Change memory as the program's model sees it. The file is never changed."""
+        self._initialized(address, len(data), "write to an")
         try:
             self.program.write(address, bytes(data))
         except ValueError as problem:
@@ -280,6 +312,103 @@ class FlatProgramAPI:
         if isinstance(place, int):
             return self.program.segment_at(place)
         return next((block for block in self.program.segments() if block.name == place), None)
+
+    def createMemoryBlock(
+        self,
+        name: str,
+        start: int,
+        source: bytes | bytearray | BinaryIO | None,
+        length: int | bool = False,
+        overlay: bool = False,
+    ) -> Segment:
+        """A new block of memory, readable only, made and refused as Ghidra's are.
+
+        As in Ghidra, it is given its bytes (`createMemoryBlock(name, start, data, overlay)`),
+        or `length` bytes of a stream, the rest zeros if the stream ends first, or none at
+        all (`source` None), which leaves it uninitialized. An overlay block, which Ghidra puts
+        in an address space of its own, is refused: `ouro`'s addresses are plain numbers.
+        """
+        if isinstance(source, bytes | bytearray):
+            data: bytes | None = bytes(source)
+            size, overlay, stream = len(source), bool(length), None
+        else:
+            data, size, stream = None, int(length), source
+        if not name or min(name) < " ":
+            raise IllegalArgumentException(f"Invalid block name: {name}")
+        if size > MAX_BLOCK_SIZE:
+            raise IllegalStateException(
+                "New memory block NOT added: exceeds the maximum memory block byte size of"
+                f" {MAX_BLOCK_SIZE >> 30} GByte(s)"
+            )
+        total = size + sum(block.size for block in self.program.segments())
+        if not 0 <= total <= MAX_PROGRAM_SIZE:
+            raise IllegalStateException(
+                "New memory block NOT added: would cause total number of initialized program"
+                f" bytes to exceed the maximum program size of {MAX_PROGRAM_SIZE >> 30} GBytes"
+            )
+        if overlay:
+            raise IllegalArgumentException(
+                "no overlay block can be made: ouro's addresses are numbers, with no space"
+                " of their own"
+            )
+        if size == 0:
+            raise IllegalArgumentException("Block must have a non-zero length")
+        if size < 0:
+            raise IllegalArgumentException(f"Length must be > 0, got {size}")
+        end = start + size - 1
+        if end > self.analysis.language.default_space.mask:
+            raise AddressOverflowException(
+                f"Address Overflow in add: {self._text(start)} {size - 1:#x}"
+            )
+        if end >> 63:
+            raise IllegalArgumentException(
+                "no block can reach past 7fffffffffffffff: the project file keeps addresses"
+                " as signed 64-bit numbers"
+            )
+        base = self.currentProgram.getImageBase()
+        if start < base <= end:
+            raise MemoryConflictException(
+                f"Block may not span image base address ({self._text(base)})"
+            )
+        if any(block.start <= end and start < block.stop for block in self.program.segments()):
+            raise MemoryConflictException(
+                f"Part of range ({self._text(start)}, {self._text(end)}) already exists in memory."
+            )
+        if stream is not None:
+            # ponytail: a stream is read whole into memory; a block of gigabytes would want
+            # it read a piece at a time into the project file.
+            data = stream.read(size).ljust(size, b"\0")
+        self.program.add_segment(name, start, size, 0, 0, data=data)
+        self.program.commit()
+        return next(block for block in self.program.segments() if block.start == start)
+
+    def removeMemoryBlock(self, block: Segment) -> None:
+        """Take a block away with everything in it, as Ghidra does: what is listed there, the
+        references from it, its labels, comments and bookmarks, and each function that reaches
+        into it. A name given to such a function stays as a label at its entry, where that is
+        outside the block. References into the block from elsewhere stay, and so do entry
+        points."""
+        first, last = block.start, block.stop - 1
+        reaching = self.program.execute(
+            "SELECT entry FROM functions WHERE entry BETWEEN ? AND ?"
+            " UNION SELECT function FROM blocks WHERE start <= ? AND stop > ?",
+            (first, last, last, first),
+        ).fetchall()
+        for (entry,) in reaching:
+            self._remove_function(entry)
+        self.clearListing(first, last)
+        for table, column in (
+            ("symbols", "address"),
+            ("comments", "address"),
+            ("bookmarks", "address"),
+            ("imports", "slot"),
+            ("worklist", "address"),
+        ):
+            self.program.execute(
+                f"DELETE FROM {table} WHERE {column} BETWEEN ? AND ?", (first, last)
+            )
+        self.program.remove_segment(block)
+        self.program.commit()
 
     def _pieces(self, start: int | None) -> Iterator[tuple[int, bytes]]:
         """Memory from `start` on, a piece at a time, each reaching a little into the next."""
@@ -354,7 +483,13 @@ class FlatProgramAPI:
         `disassemble` does; what else that gives the analysis to do waits for
         `analyzeChanges`. True when an instruction is there afterwards."""
         self.analysis.schedule("disassemble", address)
-        Scheduler(self.analysis).run(only="disassemble")
+        # As Ghidra's does, it decodes in memory that may not run, but not where there are
+        # no bytes.
+        self.analysis.anywhere = True
+        try:
+            Scheduler(self.analysis).run(only="disassemble")
+        finally:
+            self.analysis.anywhere = False
         return self.program.instruction_at(address) is not None
 
     def removeInstruction(self, instruction: InstructionRow) -> None:
@@ -381,6 +516,10 @@ class FlatProgramAPI:
         return [found for (entry,) in rows.fetchall() if (found := self.program.function_at(entry))]
 
     def getFunctionContaining(self, address: int) -> Function | None:
+        """The function that starts at `address`, else the one whose body holds it."""
+        at = self.program.function_at(address)
+        if at is not None:
+            return at
         row = self.program.execute(
             "SELECT function FROM blocks WHERE start <= ? AND stop > ?", (address, address)
         ).fetchone()
@@ -410,20 +549,31 @@ class FlatProgramAPI:
         return self._next_function(place, after=False)
 
     def createFunction(self, address: int, name: str | None = None) -> Function | None:
-        """A function at `address`, with its code found by the analysis."""
+        """A function at `address`, its body the code already decoded from there, or only its
+        entry where there is none, as Ghidra's is; nothing is decoded, and nothing else is
+        analysed until `analyzeChanges`."""
         self.program.add_function(address, name)
-        self.analysis.schedule("disassemble", address)
         self.analysis.schedule("function", address)
-        self.analyzeChanges()
+        Scheduler(self.analysis).run(only="function")
         return self.program.function_at(address)
 
     def removeFunction(self, function: Function) -> bool:
         return self.removeFunctionAt(function.entry)
 
     def removeFunctionAt(self, address: int) -> bool:
-        removed = self.program.remove_function(address)
+        removed = self._remove_function(address)
         self.program.commit()
         return removed
+
+    def _remove_function(self, entry: int) -> bool:
+        """Forget a function. As in Ghidra, a name it was given stays, as a label."""
+        function = self.program.function_at(entry)
+        if function is None:
+            return False
+        named = {symbol.name for symbol in self.program.symbols_at(entry)}
+        if function.name != f"FUN_{entry:08x}" and function.name not in named:
+            self.program.add_symbol(entry, function.name, "label", source="user")
+        return self.program.remove_function(entry)
 
     def decompileFunction(self, function: Function | int) -> str:
         """The C text of a function, decompiled now if its stored text is out of date."""
@@ -500,9 +650,9 @@ class FlatProgramAPI:
         return self._symbol_near(address, after=False)
 
     def createLabel(self, address: int, name: str, makePrimary: bool = True) -> Symbol | None:
-        """Name an address. A function there takes the name too."""
+        """Name an address. A function there takes the name too, when it is made primary."""
         self.program.add_symbol(address, name, "label", source="user")
-        if self.program.function_at(address) is not None:
+        if makePrimary and self.program.function_at(address) is not None:
             self.program.rename_function(address, name)
         self.program.commit()
         return next(
@@ -1243,6 +1393,9 @@ class Program:
         return str(self.database.meta("compiler", "default"))
 
     def getImageBase(self) -> int:
+        # Ghidra's loader of raw files leaves the image base at 0, wherever the file is put.
+        if self.database.meta("format") == "raw":
+            return 0
         base = self.database.meta("base")
         return int(base) if base is not None else self.getMinAddress()
 

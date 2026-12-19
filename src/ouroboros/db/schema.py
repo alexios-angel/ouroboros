@@ -170,6 +170,12 @@ MIGRATIONS: list[str] = [
         address INTEGER NOT NULL, operand INTEGER NOT NULL, name TEXT NOT NULL);
     CREATE INDEX equate_references_at ON equate_references (address, operand);
     """,
+    # 14: memory blocks a script made from bytes the file does not have.
+    """
+    -- What a segment was loaded with, in place of the file's bytes: its `file_size` bytes
+    -- are these, and its `file_offset` is not read.
+    CREATE TABLE block_bytes (segment INTEGER PRIMARY KEY, data BLOB NOT NULL);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)
