@@ -22,6 +22,7 @@ import hashlib
 import heapq
 import re
 import struct
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,6 +101,31 @@ MASK64 = (1 << 64) - 1
 MAX_BLOCK_SIZE = MAX_PROGRAM_SIZE = 16 << 30
 # What Java's `String.trim` takes off the ends of a name.
 JAVA_BLANKS = "".join(map(chr, range(0x21)))
+
+
+# The kinds of character Ghidra refuses in a name, by their Unicode categories: blanks,
+# marks, controls, and what is no character.
+UNNAMEABLE = frozenset({"Zs", "Mc", "Cc", "Me", "Cf", "Zl", "Mn", "Zp", "Co", "Cs", "Cn"})
+LONGEST_NAME = 2000
+# The references along which control passes on from an instruction. A tail call is a jump
+# too, and the analysis notes one from the start of a chain of trampolines to its end.
+PASSING = frozenset({"jump", "call"})
+
+
+def validate_name(name: str | None) -> None:
+    """Refuses a name as Ghidra's `SymbolUtilities.validateName` does, in its words. Java
+    measures a name in UTF-16 units."""
+    if name is None:
+        raise InvalidInputException("Symbol name can't be null")
+    if not name:
+        raise InvalidInputException("Symbol name can't be empty string")
+    length = len(name.encode("utf-16-le", "surrogatepass")) // 2
+    if length > LONGEST_NAME:
+        raise InvalidInputException(
+            f"Symbol name exceeds maximum length of {LONGEST_NAME}, length={length}"
+        )
+    if any(unicodedata.category(one) in UNNAMEABLE for one in name):
+        raise InvalidInputException(f"Symbol name contains invalid characters: {name}")
 
 
 def _long(value: int) -> int:
@@ -506,16 +532,15 @@ class FlatProgramAPI:
 
     def disassemble(self, address: int) -> bool:
         """Decode the code from `address` on, and the code it jumps and calls to, as Ghidra's
-        `disassemble` does; what else that gives the analysis to do waits for
-        `analyzeChanges`. True when an instruction is there afterwards."""
+        `disassemble` does: in memory that may not run too, but not where there are no bytes.
+        What else that gives the analysis to do, a function where a call goes among it,
+        waits for `analyzeChanges`. True when an instruction is there afterwards."""
         self.analysis.schedule("disassemble", address)
-        # As Ghidra's does, it decodes in memory that may not run, but not where there are
-        # no bytes.
-        self.analysis.anywhere = True
+        self.analysis.scripted = True
         try:
             Scheduler(self.analysis).run(only="disassemble")
         finally:
-            self.analysis.anywhere = False
+            self.analysis.scripted = False
         return self.program.instruction_at(address) is not None
 
     def removeInstruction(self, instruction: InstructionRow) -> None:
@@ -577,11 +602,39 @@ class FlatProgramAPI:
     def createFunction(self, address: int, name: str | None = None) -> Function | None:
         """A function at `address`, its body the code already decoded from there, or only its
         entry where there is none, as Ghidra's is; nothing is decoded, and nothing else is
-        analysed until `analyzeChanges`."""
+        analysed until `analyzeChanges`. Where its code passes straight on to an instruction
+        no function holds, a function is made there too, and so on along the chain, as
+        Ghidra makes the function a thunk goes to."""
         self.program.add_function(address, name)
         self.analysis.schedule("function", address)
+        target = self.passes_to(address)
+        while (
+            target is not None
+            and self.getFunctionContaining(target) is None
+            and self.program.instruction_at(target) is not None
+        ):
+            self.program.add_function(target)
+            self.analysis.schedule("function", target)
+            target = self.passes_to(target)
         Scheduler(self.analysis).run(only="function")
         return self.program.function_at(address)
+
+    def passes_to(self, entry: int) -> int | None:
+        """Where code at `entry` passes control straight on to, as Ghidra finds where a thunk
+        goes: its first instruction, or the next where that one has no p-code, is a jump
+        that is not conditional, or a call that does not come back, with one target."""
+        if self.analysis.frontend != "machine":
+            return None
+        row = self.program.instruction_at(entry)
+        if row is not None and not self.analysis.pcode(entry)[1]:
+            row = self.getInstructionAfter(entry)
+        if row is None or "b" in row.flow:
+            return None
+        flow = set(row.flow)
+        if not (flow & {"j", "J"} or (flow & {"c", "C"} and not row.fallthrough)):
+            return None
+        targets = {x.target for x in self.program.xrefs_from(row.address) if x.kind in PASSING}
+        return targets.pop() if len(targets) == 1 else None
 
     def removeFunction(self, function: Function) -> bool:
         return self.removeFunctionAt(function.entry)
@@ -592,14 +645,26 @@ class FlatProgramAPI:
         return removed
 
     def _remove_function(self, entry: int) -> bool:
-        """Forget a function. As in Ghidra, a name it was given stays, as a label."""
-        function = self.program.function_at(entry)
-        if function is None:
+        """Forget a function, and each function that passes control straight on to one that
+        goes, as Ghidra forgets a function's thunks with it. As in Ghidra, a name a function
+        was given stays, as a label."""
+        if self.program.function_at(entry) is None:
             return False
-        named = {symbol.name for symbol in self.program.symbols_at(entry)}
-        if function.name != f"FUN_{entry:08x}" and function.name not in named:
-            self.program.add_symbol(entry, function.name, "label", source="user")
-        return self.program.remove_function(entry)
+        work = [entry]
+        while work:
+            gone = work.pop()
+            function = self.program.function_at(gone)
+            if function is None:
+                continue
+            named = {symbol.name for symbol in self.program.symbols_at(gone)}
+            if function.name != f"FUN_{gone:08x}" and function.name not in named:
+                self.program.add_symbol(gone, function.name, "label", source="user")
+            self.program.remove_function(gone)
+            for xref in self.program.xrefs_to(gone):
+                holder = self.getFunctionContaining(xref.source)
+                if holder is not None and self.passes_to(holder.entry) == gone:
+                    work.append(holder.entry)
+        return True
 
     def decompileFunction(self, function: Function | int) -> str:
         """The C text of a function, decompiled now if its stored text is out of date."""
@@ -676,7 +741,9 @@ class FlatProgramAPI:
         return self._symbol_near(address, after=False)
 
     def createLabel(self, address: int, name: str, makePrimary: bool = True) -> Symbol | None:
-        """Name an address. A function there takes the name too, when it is made primary."""
+        """Name an address. A function there takes the name too, when it is made primary.
+        A name Ghidra refuses is refused, in its words."""
+        validate_name(name)
         self.program.add_symbol(address, name, "label", source="user")
         if makePrimary and self.program.function_at(address) is not None:
             self.program.rename_function(address, name)
@@ -725,36 +792,42 @@ class FlatProgramAPI:
 
     # Comments: the five kinds Ghidra has, by the names it gives them.
 
-    def _set_comment(self, address: int, text: str, kind: str) -> bool:
-        self.program.set_comment(address, text, kind)
+    def _set_comment(self, address: int, text: str | None, kind: str) -> bool:
+        """Set a comment of one kind; None takes it away, as in Ghidra."""
+        if text is None:
+            self.program.execute(
+                "DELETE FROM comments WHERE address = ? AND kind = ?", (address, kind)
+            )
+        else:
+            self.program.set_comment(address, text, kind)
         self.program.commit()
         return True
 
-    def setEOLComment(self, address: int, text: str) -> bool:
+    def setEOLComment(self, address: int, text: str | None) -> bool:
         return self._set_comment(address, text, "eol")
 
     def getEOLComment(self, address: int) -> str | None:
         return self.program.comment_at(address)
 
-    def setPreComment(self, address: int, text: str) -> bool:
+    def setPreComment(self, address: int, text: str | None) -> bool:
         return self._set_comment(address, text, "pre")
 
     def getPreComment(self, address: int) -> str | None:
         return self.program.comment_at(address, "pre")
 
-    def setPostComment(self, address: int, text: str) -> bool:
+    def setPostComment(self, address: int, text: str | None) -> bool:
         return self._set_comment(address, text, "post")
 
     def getPostComment(self, address: int) -> str | None:
         return self.program.comment_at(address, "post")
 
-    def setPlateComment(self, address: int, text: str) -> bool:
+    def setPlateComment(self, address: int, text: str | None) -> bool:
         return self._set_comment(address, text, "plate")
 
     def getPlateComment(self, address: int) -> str | None:
         return self.program.comment_at(address, "plate")
 
-    def setRepeatableComment(self, address: int, text: str) -> bool:
+    def setRepeatableComment(self, address: int, text: str | None) -> bool:
         return self._set_comment(address, text, "repeatable")
 
     def getRepeatableComment(self, address: int) -> str | None:

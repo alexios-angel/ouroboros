@@ -157,7 +157,7 @@ class Disassembler:
             if segment is None or not (
                 segment.executable
                 or program.is_recovered(address)
-                or (analysis.anywhere and address < segment.start + segment.file_size)
+                or (analysis.scripted and address < segment.start + segment.file_size)
             ):
                 return
             try:
@@ -184,7 +184,9 @@ class Disassembler:
                     detail = f"calls {target:#x}, where the file maps nothing"
                     program.add_finding(address, OUTSIDE, detail)
                     continue
-                if program.add_function(target):
+                if analysis.scripted:
+                    analysis.schedule("called", target)
+                elif program.add_function(target):
                     analysis.schedule("function", target)
                 analysis.schedule(self.name, target)
             for slot in flow.slots:
@@ -196,3 +198,21 @@ class Disassembler:
             if not flow.fallthrough:
                 return
             address = end
+
+
+@register_analyzer
+class Called:
+    """Makes a function where a call goes, in code a script's `disassemble` decoded: as in
+    Ghidra, that makes none, and the analysis after it does."""
+
+    name = "called"
+    priority = 10
+    # Only the disassembler queues its items, so it begins with none for any front end.
+    frontends = ()
+
+    def seed(self, analysis: Analysis) -> None:
+        pass
+
+    def run(self, analysis: Analysis, address: int) -> None:
+        if analysis.program.add_function(address):
+            analysis.schedule("function", address)

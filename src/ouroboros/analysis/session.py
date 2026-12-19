@@ -18,8 +18,8 @@ class Analysis:
     """One program open for analysis."""
 
     __slots__ = (
-        "_decoded", "abi", "anywhere", "contexts", "conventions", "decoder", "frontend",
-        "language", "pointer_size", "program",
+        "_decoded", "abi", "contexts", "conventions", "decoder", "frontend", "language",
+        "pointer_size", "program", "scripted",
     )  # fmt: skip
 
     def __init__(self, program: ProgramDB) -> None:
@@ -29,9 +29,10 @@ class Analysis:
         # has none of them, and nothing that runs for it may ask.
         self.frontend = str(program.meta("frontend", "machine"))
         self.pointer_size = int(program.meta("pointer_size"))
-        # Whether code is decoded wherever memory has bytes, as a script's `disassemble`
-        # asks, and not only in memory that may run.
-        self.anywhere = False
+        # Whether a script's `disassemble` is at work: as Ghidra's, it decodes wherever
+        # memory has bytes, not only in memory that may run, and leaves making a function
+        # where a call goes to the analysis after it.
+        self.scripted = False
         if self.frontend != "machine":
             return
         self.language = Language(program.meta("language"))

@@ -582,7 +582,7 @@ def test_a_block_is_kept_by_the_project_and_taken_away_whole(tmp_path: Path):
         api.analysis.schedule("disassemble", 0x20090)
         Scheduler(api.analysis).run(only="disassemble")
         assert api.getInstructionAt(0x20090) is None
-        assert api.disassemble(0x20090) and not api.analysis.anywhere
+        assert api.disassemble(0x20090) and not api.analysis.scripted
         assert not api.disassemble(0x30000)
         api.addEntryPoint(0x20004)
         api.program.add_import(0x20008, "puts")

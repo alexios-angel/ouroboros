@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import bisect
 import decimal
+import enum
 import functools
 import string
 import sys
@@ -39,14 +40,17 @@ from lark.exceptions import LarkError
 from ouroboros.api import flat
 from ouroboros.api.flat import (
     AddressOverflowException,
+    DuplicateNameException,
     IllegalArgumentException,
     IllegalStateException,
+    InvalidInputException,
     JavaException,
     MemoryAccessException,
     MemoryConflictException,
     _long,
 )
 from ouroboros.core.grammar import Grammar
+from ouroboros.db.program import Function as FunctionRecord
 from ouroboros.db.program import Segment
 
 if TYPE_CHECKING:
@@ -139,6 +143,24 @@ class JavaIterator(Bean):
 
     def __next__(self) -> Any:
         return self.next()
+
+
+class JavaSet(set):
+    """A set as a script sees Java's: written `[a, b]`, with Java's `size`, `isEmpty` and
+    `contains`. Java walks a `HashSet` in the order of its hashes, which this does not
+    keep."""
+
+    def __str__(self) -> str:
+        return "[" + ", ".join(map(str, self)) + "]"
+
+    def size(self) -> int:
+        return len(self)
+
+    def isEmpty(self) -> bool:
+        return not self
+
+    def contains(self, item: object) -> bool:
+        return item in self
 
 
 class AddressSpace(Bean):
@@ -921,10 +943,239 @@ class Program(Wrapper):
     def getMemory(self) -> Memory:
         return Memory(self._inner.api, self._space)
 
+    def getFunctionManager(self) -> FunctionManager:
+        return FunctionManager(self)
+
     def toString(self) -> str:
         return f"{self._inner.getName()} - .ProgramDB"
 
     __str__ = toString
+
+
+class SourceType(enum.Enum):
+    """Where a name came from, as Ghidra's `SourceType` has it: its words, how much it
+    counts for against another, and the number Ghidra stores it as."""
+
+    DEFAULT = ("Default", 1, 2)
+    ANALYSIS = ("Analysis", 2, 0)
+    AI = ("AI", 2, 4)
+    IMPORTED = ("Imported", 3, 3)
+    USER_DEFINED = ("User Defined", 4, 1)
+
+    def __str__(self) -> str:
+        return self.name
+
+    def getDisplayString(self) -> str:
+        return self.value[0]
+
+
+class Function(Wrapper):
+    """A function as Ghidra's `Function` answers. What may change of it (its name, its
+    comment) is read when it is asked for, so a function renamed after it was found says
+    so, as in Ghidra."""
+
+    _inner: FunctionRecord
+
+    def __init__(self, function: FunctionRecord, program: Program) -> None:
+        super().__init__(function)
+        self._program = program
+
+    def _now(self) -> FunctionRecord:
+        found = self._program._inner.database.function_at(self._inner.entry)
+        return self._inner if found is None else found
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Function)
+            and other._program._inner.database is self._program._inner.database
+            and other._inner.entry == self._inner.entry
+        )
+
+    def __hash__(self) -> int:
+        return hash(self._inner.entry)
+
+    def _default(self) -> bool:
+        """Whether the function has the name Ghidra makes for it, which a name from the
+        source `DEFAULT` is in Ghidra."""
+        return self._now().name == f"FUN_{self._inner.entry:08x}"
+
+    def _thunked(self) -> Function | None:
+        """The function this one passes control straight on to: by its code, as Ghidra finds
+        where a thunk goes, else by the name `ouro`'s analysis kept for an import stub or a
+        trampoline."""
+        api, entry = self._program._inner.api, self._inner.entry
+        target = api.passes_to(entry)
+        found = None if target is None else api.getFunctionAt(target)
+        if found is None and (name := self._now().thunk) is not None:
+            found = api.getFunction(name)
+        return None if found is None or found.entry == entry else Function(found, self._program)
+
+    def getName(self) -> str:
+        """The function's name. A thunk with the name Ghidra makes goes by the name of the
+        function at the end of its chain, as in Ghidra: with `thunk_` before it where that is
+        a name Ghidra made too."""
+        found, seen = self, {self._inner.entry}
+        while found._default():
+            after = found._thunked()
+            if after is None or after._inner.entry in seen:
+                break
+            found = after
+            seen.add(after._inner.entry)
+        name = found._now().name
+        # The chain ends at a function that is no thunk, or where it would close a ring,
+        # which Ghidra does not let be made.
+        return f"thunk_{name}" if found is not self and found._default() else name
+
+    def toString(self) -> str:
+        return self.getName()
+
+    __str__ = toString
+
+    def setName(self, name: str | None, source: SourceType) -> None:
+        """Gives the function `name` as Ghidra renames a function's symbol: no name gives
+        back the name Ghidra makes, from any source, and `DEFAULT` with a name gives that
+        name; a name Ghidra refuses is refused in its words. Where a name came from is not
+        kept otherwise."""
+        database, entry = self._program._inner.database, self._inner.entry
+        made = f"FUN_{entry:08x}"
+        name = name or made
+        if name != made:
+            flat.validate_name(name)
+            if name == self.getName():
+                return
+            if any(symbol.name == name for symbol in database.symbols_at(entry)):
+                raise DuplicateNameException(
+                    f"A symbol named {name} already exists at this address!"
+                )
+        database.rename_function(entry, name)
+        database.commit()
+
+    def getEntryPoint(self) -> Address:
+        return Address(self._inner.entry, self._program._space)
+
+    def getBody(self) -> AddressSet:
+        """The addresses of the function's code: those of its blocks, or its entry alone
+        where it has none, as in Ghidra."""
+        entry = self._inner.entry
+        rows = self._program._inner.database.execute(
+            "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
+        ).fetchall()
+        space = self._program._space
+        body = AddressSet()
+        for start, stop in rows or [(entry, entry + 1)]:
+            body.add(Address(start, space), Address(stop - 1, space))
+        return body
+
+    def getProgram(self) -> Program:
+        return self._program
+
+    def isThunk(self) -> bool:
+        return self._now().thunk is not None or self._thunked() is not None
+
+    def getThunkedFunction(self, recursive: bool) -> Function | None:
+        """The function this one passes control straight on to, if it is a thunk; with
+        `recursive`, the last of a chain of thunks."""
+        found, seen = self._thunked(), {self._inner.entry}
+        while recursive and found is not None:
+            seen.add(found._inner.entry)
+            after = found._thunked()
+            if after is None or after._inner.entry in seen:
+                break
+            found = after
+        return found
+
+    def hasNoReturn(self) -> bool:
+        return bool(self._now().noreturn)
+
+    def getCallingConventionName(self) -> str:
+        return self._now().convention or "unknown"
+
+    def getComment(self) -> str | None:
+        """The function's comment, which is the plate comment at its entry, as in Ghidra."""
+        return self._program._inner.api.getPlateComment(self._inner.entry)
+
+    def setComment(self, comment: str | None) -> None:
+        self._program._inner.api.setPlateComment(self._inner.entry, comment)
+
+    def getRepeatableComment(self) -> str | None:
+        return self._program._inner.api.getRepeatableComment(self._inner.entry)
+
+    def setRepeatableComment(self, comment: str | None) -> None:
+        self._program._inner.api.setRepeatableComment(self._inner.entry, comment)
+
+    def getCalledFunctions(self, monitor: object = None) -> JavaSet:
+        """The functions a call in this one's body goes to."""
+        database = self._program._inner.database
+        called = JavaSet()
+        for low, high in zip(*(self.getBody()._lows, self.getBody()._highs), strict=True):
+            for xref in database.xrefs_within(low, high + 1):
+                callee = database.function_at(xref.target)
+                if xref.kind == "call" and callee is not None:
+                    called.add(Function(callee, self._program))
+        return called
+
+    def getCallingFunctions(self, monitor: object = None) -> JavaSet:
+        """The functions whose bodies hold a call of this one."""
+        api = self._program._inner.api
+        calling = JavaSet()
+        for xref in api.program.xrefs_to(self._inner.entry):
+            caller = api.getFunctionContaining(xref.source)
+            if xref.kind == "call" and caller is not None:
+                calling.add(Function(caller, self._program))
+        return calling
+
+
+class FunctionManager(Wrapper):
+    """The program's functions, as Ghidra's `FunctionManager` hands them out."""
+
+    _inner: flat.FunctionManager
+
+    def __init__(self, program: Program) -> None:
+        super().__init__(flat.FunctionManager(program._inner.api))
+        self._program = program
+
+    def _function(self, found: FunctionRecord | None) -> Function | None:
+        return None if found is None else Function(found, self._program)
+
+    def getProgram(self) -> Program:
+        return self._program
+
+    def getFunctions(self, *where: Any) -> JavaIterator:
+        """The functions in order of their entries, forward or back: all of them, those from
+        an address on (back to it, going back), or those whose entries are in a set."""
+        *place, forward = where
+        found = self._inner.getFunctions(forward)
+        if place and isinstance(place[0], AddressSet):
+            found = (one for one in found if place[0].contains(self._entry(one)))
+        elif place:
+            start = place[0]
+            found = (one for one in found if (one.entry >= start) == forward or one.entry == start)
+        return JavaIterator(map(self._function, found))
+
+    def _entry(self, function: FunctionRecord) -> Address:
+        return Address(function.entry, self._program._space)
+
+    def getFunctionsNoStubs(self, *where: Any) -> JavaIterator:
+        """The functions `getFunctions` gives whose entries hold an instruction."""
+        database = self._program._inner.database
+        found = self.getFunctions(*where)
+        return JavaIterator(one for one in found if database.instruction_at(one._inner.entry))
+
+    def getExternalFunctions(self) -> JavaIterator:
+        """None: `ouro` keeps what a program imports as imports, not as functions."""
+        return JavaIterator(())
+
+    def getFunctionAt(self, address: int) -> Function | None:
+        return self._function(self._inner.getFunctionAt(address))
+
+    def getFunctionContaining(self, address: int) -> Function | None:
+        return self._function(self._inner.getFunctionContaining(address))
+
+    def isInFunction(self, address: int) -> bool:
+        return self.getFunctionContaining(address) is not None
+
+    def removeFunction(self, address: int) -> bool:
+        return self._program._inner.api.removeFunctionAt(address)
 
 
 class _NoValue(Exception):
@@ -1231,6 +1482,8 @@ class Objects:
             if self.program is not None and value is self.program._inner:
                 return self.program
             return Program(value)
+        if isinstance(value, FunctionRecord) and self.program is not None:
+            return Function(value, self.program)
         if isinstance(value, Segment) and self.program is not None:
             return MemoryBlock(value, self.program._space)
         if isinstance(value, bytes):
@@ -1300,6 +1553,15 @@ PACKAGES: dict[str, dict[str, type]] = {
         "MemoryAccessException": MemoryAccessException,
         "MemoryBlock": MemoryBlock,
         "MemoryConflictException": MemoryConflictException,
+    },
+    "ghidra.program.model.listing": {
+        "Function": Function,
+        "FunctionManager": FunctionManager,
+    },
+    "ghidra.program.model.symbol": {"SourceType": SourceType},
+    "ghidra.util.exception": {
+        "DuplicateNameException": DuplicateNameException,
+        "InvalidInputException": InvalidInputException,
     },
     "java.lang": {
         "ArithmeticException": ArithmeticException,

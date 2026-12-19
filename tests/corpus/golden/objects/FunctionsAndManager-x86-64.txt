@@ -1,0 +1,69 @@
+before | None
+function | main | main | 00030000
+body | [[00030000, 0003001a]] | False | False
+function | helper | helper | 00030020
+body | [[00030020, 00030025]] | False | False
+function | helper | helper | 00030028
+body | [[00030028, 0003002c]] | True | False
+function | thunk_FUN_00030038 | thunk_FUN_00030038 | 00030030
+body | [[00030030, 00030034]] | True | False
+function | FUN_00030038 | FUN_00030038 | 00030038
+body | [[00030038, 0003003d]] | False | False
+function | FUN_0003003e | FUN_0003003e | 0003003e
+body | [[0003003e, 0003003e]] | False | False
+function | helper | helper | 00030040
+body | [[00030040, 00030044]] | True | False
+function | FUN_00030048 | FUN_00030048 | 00030048
+body | [[00030048, 0003004c]] | False | False
+function | FUN_00030050 | FUN_00030050 | 00030050
+body | [[00030050, 00030054]] | False | False
+function | helper | helper | 00030058
+body | [[00030058, 00030060]] | True | False
+count | 10
+forward | main | helper | helper | thunk_FUN_00030038 | FUN_00030038 | FUN_0003003e | helper | FUN_00030048 | FUN_00030050 | helper
+backward | helper | FUN_00030050 | FUN_00030048 | helper | FUN_0003003e | FUN_00030038 | thunk_FUN_00030038 | helper | helper | main
+from | helper | thunk_FUN_00030038 | FUN_00030038 | FUN_0003003e | helper | FUN_00030048 | FUN_00030050 | helper
+back from | helper | main
+at | main | None
+containing | main
+not containing | None
+in a function | True | False
+called | helper
+calling | main
+thunked | helper | helper
+chained | FUN_00030038 | FUN_00030038
+second | 00030028 | 00030020
+no stubs | main | helper | helper | thunk_FUN_00030038 | FUN_00030038 | helper | FUN_00030048 | FUN_00030050 | helper
+set | 1 | False | True | False
+convention | unknown | unknown
+called set | [helper] | [helper]
+source | USER_DEFINED | Default
+equal | True | False
+hashed | True
+comment | None
+comment | the first | the first
+comment | None | None
+renamed | begin | begin | None
+flat | begin | helper | helper | begin
+not named | 'bad name' | invalid | Symbol name contains invalid characters: bad name
+named | '' | USER_DEFINED | FUN_00030000
+named | 'work' | USER_DEFINED | work
+not named | 'tab\tname' | invalid | Symbol name contains invalid characters: tab	name
+not named | 'alias' | duplicate | A symbol named alias already exists at this address!
+named | 'custom' | USER_DEFINED | custom
+named | 'custom' | USER_DEFINED | custom
+named | 'anything' | DEFAULT | anything
+no label | Symbol name can't be null
+no label | Symbol name can't be empty string
+no label | Symbol name exceeds maximum length of 2000, length=2001
+no label | Symbol name exceeds maximum length of 2000, length=2002
+label | 1000
+follows | assist | assist | assist
+own name | trampoline | trampoline | True
+removed | None | 6
+made again | FUN_00030000
+comments | None | at the end
+from an entry | FUN_00030038 | FUN_0003003e | FUN_00030048 | FUN_00030050
+back from an entry | FUN_00030038 | thunk_FUN_00030038 | FUN_00030000
+jumps call | []
+made along | thunk_FUN_00030078 | thunk_FUN_00030078 | FUN_00030078

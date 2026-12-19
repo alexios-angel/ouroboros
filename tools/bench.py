@@ -21,6 +21,7 @@ import json
 import math
 import os
 import platform
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,10 @@ EMULATED = (
     "emu-pe-i386/walkwin.O1.exe",
 )  # fmt: skip
 LARGE = "elf-x86_64/basic.static"
+# How many migrations of `db/schema.py` the baseline's project files had. What a later one
+# adds is not part of what the baseline's digests cover, so a table or a column added since
+# changes no digest.
+BASELINE_SCHEMA = 9
 
 
 def measured(units: int, unit: str, seconds: float, digest: Any) -> Measured:
@@ -92,16 +97,25 @@ def lift() -> dict[str, Measured]:
 
 
 def tables(program: Any, digest: Any) -> None:
-    """Add every row of the project file to `digest`, in an order of its own."""
+    """Add every row of the project file to `digest`, in an order of its own: of each table
+    the baseline's schema has, the columns it has."""
+    from ouroboros.db.schema import MIGRATIONS
+
+    schema = sqlite3.connect(":memory:")
+    for migration in MIGRATIONS[:BASELINE_SCHEMA]:
+        schema.executescript(migration)
     names = [
         name
-        for (name,) in program.execute(
+        for (name,) in schema.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
         )
         if not name.startswith("sqlite_") and name != "worklist"
     ]
     for name in names:
-        rows = [row for row in program.execute(f"SELECT * FROM {name}") if row[0] != "binary"]
+        columns = ", ".join(row[1] for row in schema.execute(f"PRAGMA table_info({name})"))
+        rows = [
+            row for row in program.execute(f"SELECT {columns} FROM {name}") if row[0] != "binary"
+        ]
         digest.update(f"{name} {len(rows)}\n".encode())
         for line in sorted(map(repr, rows)):
             digest.update(line.encode())
