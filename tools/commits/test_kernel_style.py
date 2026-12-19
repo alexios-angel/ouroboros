@@ -38,6 +38,7 @@ def ids(message: str) -> list[str]:
             "The fixtures stay harmless and are never run.",
         ),
         ("A rewrite is proved (items 17 to 22, see section 7).", "A rewrite is proved."),
+        ("It is measured as before (`BENCHMARKS.md`).", "It is measured as before."),
         ("It runs in one step (as Ghidra does).", "It runs in one step (as Ghidra does)."),
     ],
 )

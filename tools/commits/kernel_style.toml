@@ -239,7 +239,8 @@ pattern = [{ORTH = "I", TAG = "PRP"}]
 [references]
 reason = "Points into a notes file git does not track; say what it says instead"
 patterns = [
-    [{TEXT = {IN = ["CLAUDE.md", "DEVIATIONS.md", "BENCHMARKS.md", "HUMAN.md", "SPEC.md"]}}],
+    # A notes file's name, alone or inside a word of code: `BENCHMARKS.md`, quoted, is one.
+    [{TEXT = {REGEX = "(CLAUDE|DEVIATIONS|BENCHMARKS|HUMAN|SPEC)\\.md"}}],
     [{LOWER = {IN = ["section", "sections", "item", "items"]}}, {LIKE_NUM = true}],
     [{LEMMA = "milestone"}],
     [{LOWER = {IN = ["part", "parts", "section", "sections", "appendix"]}}, {TEXT = {REGEX = "^[A-Z]\\.?$"}}],
