@@ -1,0 +1,147 @@
+findStrings,1,1,false,true
+10002 13 string Hello, world
+1000d 2 unicode d
+10010 3 string ab
+10013 2 string c
+10011 4 unicode bc
+10016 20 string tab\u0009here\u000d\u000anext line
+1002a 1 string x
+10028 2 unicode e
+1002c 9 string odd start
+1003a 2 string w
+1003c 2 string i
+1003e 2 string d
+10040 2 string e
+10042 2 string  
+10044 2 string t
+10046 2 string e
+10048 2 string x
+1004a 2 string t
+1003a 20 unicode wide text
+1004f 2 string o
+1004a 4 unicode32 t
+10051 2 string d
+10053 2 string d
+10055 2 string  
+10057 2 string w
+10059 2 string i
+1005b 2 string d
+1005d 2 string e
+1004f 18 unicode odd wide
+10061 2 string n
+10063 2 string o
+1005d 4 unicode32 e
+10065 2 string  
+10067 2 string z
+10069 2 string e
+1006b 2 string r
+1006d 2 string o
+10061 14 unicode no zero
+10072 2 string b
+10074 2 string i
+10076 2 string g
+10078 2 string  
+1007a 2 string w
+1007c 2 string i
+1007e 2 string d
+10080 2 string e
+10072 18 unicode big wide
+10086 2 string f
+10080 4 unicode32 e
+10086 4 unicode f
+1008a 2 string o
+1008a 4 unicode o
+1008e 2 string u
+1008e 4 unicode u
+10092 2 string r
+10092 4 unicode r
+10086 20 unicode32 four
+1009b 2 string f
+1009b 4 unicode f
+1009f 2 string o
+1009f 4 unicode o
+100a3 2 string u
+100a3 4 unicode u
+100a7 2 string r
+100a7 4 unicode r
+100ab 2 string ,
+100ab 4 unicode ,
+100af 2 string  
+100af 4 unicode  
+100b3 2 string o
+100b3 4 unicode o
+100b7 2 string d
+100b7 4 unicode d
+100bb 2 string d
+100bb 4 unicode d
+1009b 40 unicode32 four, odd
+100c6 2 string b
+100c6 4 unicode b
+100ca 2 string i
+100ca 4 unicode i
+100ce 2 string g
+100ce 4 unicode g
+100d2 2 string  
+100d2 4 unicode  
+100d6 2 string f
+100d6 4 unicode f
+100da 2 string o
+100da 4 unicode o
+100de 2 string u
+100de 4 unicode u
+100e2 2 string r
+100e2 4 unicode r
+100c6 32 unicode32 big four
+100e9 6 string short
+100ed 2 unicode t
+100f1 7 string pascal
+100f6 2 unicode l
+100f9 8 string seven..
+100ff 2 unicode .
+10102 8 string eight...
+1010b 39 string %xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10130 2 unicode x
+10133 33 string  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+10157 2 string w
+10159 2 string i
+1015b 2 string d
+1015d 2 string e
+10157 10 unicode wide
+1015d 4 unicode32 e
+10161 5 string aaaa
+10164 2 unicode a
+10166 5 string bbbb
+10169 2 unicode b
+1016b 3 string cc
+1016c 2 unicode c
+1016f 16 string misaligned text
+1017d 2 unicode t
+1017f 3 string del
+10183 4 string ete
+10185 2 unicode e
+10188 2 string d
+10188 4 unicode d
+1018d 2 string c
+1018d 2 unicode c
+10188 4 unicode32 d
+findStrings,4,1,false,true
+10002 13 string Hello, world
+10016 20 string tab\u0009here\u000d\u000anext line
+1002c 9 string odd start
+1003a 20 unicode wide text
+1004f 18 unicode odd wide
+10061 14 unicode no zero
+10072 18 unicode big wide
+10086 20 unicode32 four
+1009b 40 unicode32 four, odd
+100c6 32 unicode32 big four
+100e9 6 string short
+100f1 7 string pascal
+100f9 8 string seven..
+10102 8 string eight...
+1010b 39 string %xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10133 33 string  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+10157 10 unicode wide
+10161 5 string aaaa
+10166 5 string bbbb
+1016f 16 string misaligned text

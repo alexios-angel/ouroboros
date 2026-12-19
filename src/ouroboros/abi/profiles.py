@@ -96,13 +96,15 @@ def _prototype(node: list[Any]) -> Prototype:
 
 @dataclass(slots=True)
 class Conventions:
-    """Everything one `.cspec` file says that analysis uses."""
+    """Everything one `.cspec` file says that `ouro` uses."""
 
     default: Prototype
     prototypes: dict[str, Prototype]
     stack_pointer: str
     # The names of functions a call fixup applies to, by fixup name.
     call_fixups: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # The bytes a `wchar_t` takes; 2, as in Ghidra, where the compiler does not say.
+    wide_char_size: int = 2
 
 
 def conventions(language: Language, compiler: str) -> Conventions:
@@ -115,6 +117,7 @@ def conventions(language: Language, compiler: str) -> Conventions:
     prototypes: dict[str, Prototype] = {}
     fixups: dict[str, tuple[str, ...]] = {}
     stack_pointer = ""
+    wide_char_size = 2
     for node in tree[3]:
         if node[0] == "default_proto":
             default = _prototype(node[3][0])
@@ -125,9 +128,13 @@ def conventions(language: Language, compiler: str) -> Conventions:
             stack_pointer = node[1]["register"]
         elif node[0] == "callfixup":
             fixups[node[1]["name"]] = tuple(c[1]["name"] for c in node[3] if c[0] == "target")
+        elif node[0] == "data_organization":
+            for part in node[3]:
+                if part[0] == "wchar_size":
+                    wide_char_size = int(part[1]["value"])
     if default is None:
         raise ValueError(f"no default calling convention for {compiler}")
-    return Conventions(default, prototypes, stack_pointer, fixups)
+    return Conventions(default, prototypes, stack_pointer, fixups, wide_char_size)
 
 
 @dataclass(slots=True, frozen=True)

@@ -1,0 +1,43 @@
+findStrings,4,1,true,false
+10002 13 string Hello, world
+10016 20 string tab\u0009here\u000d\u000anext line
+1003a 20 unicode wide text
+1004f 18 unicode odd wide
+10072 18 unicode big wide
+100e9 6 string short
+100f1 7 string pascal
+100f9 8 string seven..
+1010b 39 string %xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10157 10 unicode wide
+10161 5 string aaaa
+10166 5 string bbbb
+1016f 16 string misaligned text
+1018f 301 string zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+findStrings,2,4,false,false
+10004 11 string llo, world
+10010 3 string ab
+10018 18 string b\u0009here\u000d\u000anext line
+1002c 9 string odd start
+1003c 18 unicode ide text
+10074 16 unicode ig wide
+100ec 3 string rt
+100f4 4 string cal
+100fc 5 string en..
+10104 6 string ght...
+1010c 38 string xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10134 32 string yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+10168 3 string bb
+10170 15 string isaligned text
+10180 2 string el
+10184 3 string te
+10190 300 string zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+102c0 16 string he end of memory
+findPascalStrings,3,1
+100e7 7 PascalString short
+100f0 7 PascalString255 pascal
+100f8 8 PascalString255 seven..
+10101 9 PascalString255 eight...
+1010b 38 PascalString255 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10133 33 PascalString255 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+10155 10 PascalUnicode wide
+findPascalStrings,2,4

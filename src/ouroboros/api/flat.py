@@ -6,9 +6,9 @@ change is committed as it is made; nothing is held in memory between calls.
 
 Addresses are numbers. What a call gives back is `ouro`'s own record, read by
 its fields (`Function`, `Symbol`, `Xref`, `InstructionRow`, `Segment`,
-`Bookmark`), and a number read from memory is unsigned, as Python reads bytes.
-What `ouro`'s model does not hold (data types, equates, namespaces, fragments)
-has no method here.
+`Bookmark`, `FoundString`, `Data`), and a number read from memory is unsigned,
+as Python reads bytes. What `ouro`'s model does not hold (data of other types
+than strings, equates, namespaces, fragments) has no method here.
 
     with FlatProgramAPI("program.ouro") as api:
         main = api.getFunction("main")
@@ -21,12 +21,15 @@ import hashlib
 import re
 import struct
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Literal, Self
 
+from ouroboros.analysis import string_search
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
+from ouroboros.analysis.string_search import FoundString, Where
 from ouroboros.db.program import (
     Bookmark,
     Function,
@@ -47,6 +50,20 @@ SEARCH_REACH = 4096
 
 class MemoryAccessException(Exception):
     """No memory holds what was asked for, as Ghidra says it."""
+
+
+class CodeUnitInsertionException(Exception):
+    """What was to be defined would overlap what is defined already, as Ghidra says it."""
+
+
+@dataclass(slots=True, frozen=True)
+class Data:
+    """A string the project holds, which is the one kind of data `ouro` defines: where it
+    starts, the bytes it takes, and its text."""
+
+    address: int
+    length: int
+    value: str
 
 
 class Monitor:
@@ -517,6 +534,143 @@ class FlatProgramAPI:
     def removeBookmark(self, bookmark: Bookmark) -> None:
         self.program.remove_bookmark(bookmark.id)
         self.program.commit()
+
+    # Strings: found in memory, and held by the project, where they are its only data
+
+    def findStrings(
+        self,
+        addressSet: Where,
+        minimumStringLength: int,
+        alignment: int,
+        requireNullTermination: bool,
+        includeAllCharWidths: bool,
+    ) -> list[FoundString]:
+        """Runs of text in memory with bytes from the file, as Ghidra's search finds them
+        (`analysis/string_search.py`), in `addressSet` or, when it is None, everywhere.
+
+        Characters of one byte are looked for always, and of two or four bytes when
+        `includeAllCharWidths` is set or the compiler's `wchar_t` is that wide. A string
+        begins at a multiple of `alignment` (1, 2 or 4) and has at least
+        `minimumStringLength` characters, a zero that ends it not counted.
+        """
+        wide = self.analysis.conventions.wide_char_size
+        widths = [width for width in (1, 2, 4) if width in (1, wide) or includeAllCharWidths]
+        order = self._order()
+        runs = string_search.search(
+            self.program, addressSet, minimumStringLength, alignment, widths, order
+        )
+        return [
+            string_search.text(self.program, run, order)
+            for run in runs
+            if run.ended or not requireNullTermination
+        ]
+
+    def findPascalStrings(
+        self,
+        addressSet: Where,
+        minimumStringLength: int,
+        alignment: int,
+        includePascalUnicode: bool,
+    ) -> list[FoundString]:
+        """Runs of text with their length written before them, as Ghidra's search finds them.
+
+        As in Ghidra, characters of two bytes are looked at when the compiler's `wchar_t` is
+        two bytes wide, whatever `includePascalUnicode` says.
+        """
+        widths = [1, 2] if self.analysis.conventions.wide_char_size == 2 else [1]
+        order = self._order()
+        runs = string_search.search(
+            self.program, addressSet, minimumStringLength, alignment, widths, order
+        )
+        return [
+            found
+            for run in runs
+            if (found := string_search.pascal(self.program, run, alignment, order)) is not None
+        ]
+
+    def createAsciiString(self, address: int, length: int | None = None) -> Data:
+        """Hold the string at `address`: of `length` bytes, or, with none (or 0 or less),
+        up to and with the zero that ends it. A byte that is not ASCII is read as U+FFFD,
+        as Ghidra reads it."""
+        if length is None or length <= 0:
+            length = self._terminated(address, 1)
+        return self._hold(address, length, "ascii")
+
+    def createUnicodeString(self, address: int) -> Data:
+        """Hold the string of two-byte characters at `address`, up to and with the zero
+        character that ends it."""
+        return self._hold(
+            address, self._terminated(address, 2), string_search.codec(2, self._order())
+        )
+
+    def _terminated(self, address: int, width: int) -> int:
+        """The bytes from `address` through the zero character that ends the string there,
+        or to the end of the bytes its block has from the file."""
+        block = self.program.segment_at(address)
+        if block is None or address >= block.start + block.file_size:
+            raise MemoryAccessException(f"no memory holds {address:#x}")
+        stop = block.start + min(block.file_size, block.size)
+        zero, at = bytes(width), address
+        while at < stop:
+            data = self.program.read(at, min(SEARCH_PIECE, stop - at))
+            found = data.find(zero)
+            while found != -1 and found % width:
+                found = data.find(zero, found + 1)
+            if found != -1:
+                return at + found + width - address
+            at += len(data)
+        return stop - address
+
+    def _hold(self, address: int, length: int, codec: str) -> Data:
+        """The string of `length` bytes at `address`, which the project then holds: given
+        back if it holds it already, refused where it would overlap other data or code."""
+        held = self.getDataAt(address)
+        if held is not None and held.length == length:
+            return held
+        overlaps = self.program.execute(
+            "SELECT 1 FROM strings WHERE address < ? AND address + length > ?"
+            " UNION ALL SELECT 1 FROM instructions WHERE address < ? AND address + length > ?",
+            (address + length, address) * 2,
+        ).fetchone()
+        if overlaps:
+            raise CodeUnitInsertionException(f"Data conflict at address {address:x}")
+        value = self._exactly(address, length).decode(codec, "replace").split("\0", 1)[0]
+        self.program.add_string(address, length, value)
+        self.program.commit()
+        return Data(address, length, value)
+
+    def _data(self, condition: str, *values: int) -> Data | None:
+        row = self.program.execute(
+            f"SELECT address, length, value FROM strings WHERE {condition} LIMIT 1", values
+        ).fetchone()
+        return None if row is None else Data(*row)
+
+    def getDataAt(self, address: int) -> Data | None:
+        return self._data("address = ?", address)
+
+    def getDataContaining(self, address: int) -> Data | None:
+        return self._data(
+            "address <= ? AND address + length > ? ORDER BY address DESC", address, address
+        )
+
+    def getDataAfter(self, place: Data | int) -> Data | None:
+        """The first string that begins after an address, or after a string's last byte."""
+        after = place if isinstance(place, int) else place.address + place.length - 1
+        return self._data("address > ? ORDER BY address", after)
+
+    def getDataBefore(self, place: Data | int) -> Data | None:
+        before = place if isinstance(place, int) else place.address
+        return self._data("address < ? ORDER BY address DESC", before)
+
+    def removeData(self, data: Data) -> None:
+        self.removeDataAt(data.address)
+
+    def removeDataAt(self, address: int) -> None:
+        """Let go of the string that holds `address`, if there is one."""
+        held = self.getDataContaining(address)
+        if held is not None:
+            self.program.execute("DELETE FROM strings WHERE address = ?", (held.address,))
+            self.program.commit()
 
 
 class FunctionManager:

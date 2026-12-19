@@ -135,6 +135,120 @@ def golden_sla(name: str) -> Path:
     return CORPUS / "golden" / "sleigh" / name
 
 
+def strings_sample() -> bytes:
+    """Bytes laid out for Ghidra's string search to meet each of its cases, loaded raw for
+    its goldens: text ended by a zero, by a byte that is not text and by the end of memory;
+    runs too short, and runs that begin off their alignment; characters of two and four
+    bytes in both byte orders and at each offset; and lengths of one byte and of two, before
+    text and as its first bytes. `STRINGS_CUT` bytes of it end with characters of two and of
+    four bytes that both run to the end."""
+    little, big = "utf-16-le", "utf-16-be"
+    return b"".join(
+        [
+            b"\x01\x02",
+            b"Hello, world\x00",
+            b"\xffab\x00c\x00",
+            b"\x80tab\there\r\nnext line\x00",
+            b"x\x81odd start\x81\x82",
+            b"\x00\x00\x00",
+            "wide text\0".encode(little),
+            b"\x00",
+            "odd wide\0".encode(little),
+            "no zero".encode(little),
+            b"\xff\xfe",
+            "big wide\0".encode(big),
+            b"\x00\x00\x00",
+            "four\0".encode("utf-32-le"),
+            b"\x00",
+            "four, odd\0".encode("utf-32-le"),
+            "big four\0".encode("utf-32-be"),
+            (5).to_bytes(2, "little") + b"short\x00",
+            (6).to_bytes(2, "big") + b"pascal\x00",
+            b"\x07seven..\x00",
+            b"\x08eight...\x90",
+            b"%" + b"x" * 37 + b"\x00",
+            b"\x00 " + b"y" * 32 + b"\x90",
+            (4).to_bytes(2, "little") + "wide".encode(little) + b"\x00\x00",
+            b"aaaa\x00bbbb\x00cc\x00",
+            b"\x01misaligned text\x00",
+            b"del\x7fete\x00",
+            b"\x90" + STRINGS_TAIL,
+            b"z" * 300 + b"\x00",
+            b"\x90\x91\x92",
+            b"the end of memory",
+        ]
+    )
+
+
+# A character of four bytes, then one of two whose last byte ends the bytes, both runs of
+# text that memory cut at `STRINGS_CUT` ends.
+STRINGS_TAIL = b"d\x00\x00\x00\x00c\x00"
+
+
+# Where the string sample is loaded, and for each golden of Ghidra's string search: its name,
+# the language and compiler the sample is loaded with, how many of its bytes (None for all),
+# and the searches run, each written
+# `findStrings,<shortest>,<alignment>,<zero needed>,<every width>` or
+# `findPascalStrings,<shortest>,<alignment>`.
+STRING_BASE = 0x10000
+STRINGS_CUT = strings_sample().index(STRINGS_TAIL) + len(STRINGS_TAIL)
+STRING_CASES = (
+    (
+        "x86-64-gcc",
+        "x86:LE:64:default",
+        "gcc",
+        None,
+        (
+            "findStrings,4,1,true,false",
+            "findStrings,4,1,false,true",
+            "findStrings,3,2,false,true",
+            "findStrings,5,4,true,true",
+            "findStrings,1,1,false,false",
+            "findPascalStrings,3,1",
+            "findPascalStrings,1,2",
+        ),
+    ),
+    (
+        "x86-64-gcc-cut",
+        "x86:LE:64:default",
+        "gcc",
+        STRINGS_CUT,
+        ("findStrings,1,1,false,true", "findStrings,4,1,false,true"),
+    ),
+    (
+        "x86-64-windows",
+        "x86:LE:64:default",
+        "windows",
+        None,
+        (
+            "findStrings,4,1,true,false",
+            "findStrings,2,4,false,false",
+            "findPascalStrings,3,1",
+            "findPascalStrings,2,4",
+        ),
+    ),
+    (
+        "aarch64-be",
+        "AARCH64:BE:64:v8A",
+        "default",
+        None,
+        ("findStrings,4,1,false,true", "findStrings,3,2,true,true", "findPascalStrings,3,1"),
+    ),
+)
+
+
+def golden_strings(name: str) -> Path:
+    return CORPUS / "golden" / "strings" / f"{name}.txt"
+
+
+def string_line(address: int, length: int, kind: str, value: str) -> str:
+    """One string as the string goldens write it: where it starts in hexadecimal, its length,
+    its kind and its text, with each character outside printable ASCII, and the backslash,
+    written `\\uXXXX`."""
+    text = "".join(c if " " <= c <= "~" and c != "\\" else f"\\u{ord(c):04x}" for c in value)
+    return f"{address:x} {length} {kind} {text}"
+
+
 def export_sample(scratch: Path) -> Path:
     """A project file made by hand for the exporters' goldens, so that they show what each
     exporter writes and nothing of what the analysis finds: two functions, labels, strings, each

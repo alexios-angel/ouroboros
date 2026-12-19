@@ -1,0 +1,159 @@
+findStrings,4,1,true,false
+10002 13 string Hello, world
+10016 20 string tab\u0009here\u000d\u000anext line
+10086 20 unicode32 four
+1009b 40 unicode32 four, odd
+100e9 6 string short
+100f1 7 string pascal
+100f9 8 string seven..
+1010b 39 string %xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10161 5 string aaaa
+10166 5 string bbbb
+1016f 16 string misaligned text
+1018f 301 string zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+findStrings,4,1,false,true
+10002 13 string Hello, world
+10016 20 string tab\u0009here\u000d\u000anext line
+1002c 9 string odd start
+1003a 20 unicode wide text
+1004f 18 unicode odd wide
+10061 14 unicode no zero
+10072 18 unicode big wide
+10086 20 unicode32 four
+1009b 40 unicode32 four, odd
+100c6 32 unicode32 big four
+100e9 6 string short
+100f1 7 string pascal
+100f9 8 string seven..
+10102 8 string eight...
+1010b 39 string %xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10133 33 string  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+10157 10 unicode wide
+10161 5 string aaaa
+10166 5 string bbbb
+1016f 16 string misaligned text
+1018f 301 string zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+102bf 17 string the end of memory
+findStrings,3,2,false,true
+10002 13 string Hello, world
+10016 20 string tab\u0009here\u000d\u000anext line
+1002c 9 string odd start
+1003a 20 unicode wide text
+10072 18 unicode big wide
+10086 20 unicode32 four
+100c6 32 unicode32 big four
+100ea 5 string hort
+100f2 6 string ascal
+100fa 7 string even..
+10102 8 string eight...
+1010c 38 string xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10134 32 string yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+10162 4 string aaa
+10166 5 string bbbb
+10170 15 string isaligned text
+10190 300 string zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+102c0 16 string he end of memory
+findStrings,5,4,true,true
+10004 11 string llo, world
+10018 18 string b\u0009here\u000d\u000anext line
+1003c 18 unicode ide text
+10074 16 unicode ig wide
+1010c 38 string xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10170 15 string isaligned text
+10190 300 string zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+findStrings,1,1,false,false
+10002 13 string Hello, world
+10010 3 string ab
+10013 2 string c
+10016 20 string tab\u0009here\u000d\u000anext line
+1002a 1 string x
+1002c 9 string odd start
+1003a 2 string w
+1003c 2 string i
+1003e 2 string d
+10040 2 string e
+10042 2 string  
+10044 2 string t
+10046 2 string e
+10048 2 string x
+1004a 2 string t
+1004f 2 string o
+1004a 4 unicode32 t
+10051 2 string d
+10053 2 string d
+10055 2 string  
+10057 2 string w
+10059 2 string i
+1005b 2 string d
+1005d 2 string e
+10061 2 string n
+10063 2 string o
+1005d 4 unicode32 e
+10065 2 string  
+10067 2 string z
+10069 2 string e
+1006b 2 string r
+1006d 2 string o
+10072 2 string b
+10074 2 string i
+10076 2 string g
+10078 2 string  
+1007a 2 string w
+1007c 2 string i
+1007e 2 string d
+10080 2 string e
+10086 2 string f
+10080 4 unicode32 e
+1008a 2 string o
+1008e 2 string u
+10092 2 string r
+10086 20 unicode32 four
+1009b 2 string f
+1009f 2 string o
+100a3 2 string u
+100a7 2 string r
+100ab 2 string ,
+100af 2 string  
+100b3 2 string o
+100b7 2 string d
+100bb 2 string d
+1009b 40 unicode32 four, odd
+100c6 2 string b
+100ca 2 string i
+100ce 2 string g
+100d2 2 string  
+100d6 2 string f
+100da 2 string o
+100de 2 string u
+100e2 2 string r
+100c6 32 unicode32 big four
+100e9 6 string short
+100f1 7 string pascal
+100f9 8 string seven..
+10102 8 string eight...
+1010b 39 string %xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10133 33 string  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+10157 2 string w
+10159 2 string i
+1015b 2 string d
+1015d 2 string e
+1015d 4 unicode32 e
+10161 5 string aaaa
+10166 5 string bbbb
+1016b 3 string cc
+1016f 16 string misaligned text
+1017f 3 string del
+10183 4 string ete
+10188 2 string d
+1018d 2 string c
+10188 4 unicode32 d
+1018f 301 string zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+102bf 17 string the end of memory
+findPascalStrings,3,1
+100e7 7 PascalString short
+100f0 7 PascalString255 pascal
+100f8 8 PascalString255 seven..
+10101 9 PascalString255 eight...
+1010b 38 PascalString255 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10133 33 PascalString255 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+findPascalStrings,1,2

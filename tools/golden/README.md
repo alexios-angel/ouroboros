@@ -37,5 +37,17 @@ heap of 512 MiB.
 gives each attribute of a `.sla` file, from the vendored `.sla` files; Ghidra
 is not run for it.
 
-Neither writes over what exists: to make a file again, delete it first and say
-why in the commit.
+## Strings
+
+```bash
+uv run tools/golden/dump_strings.py
+```
+
+loads `tests.support.strings_sample` raw for each case of
+`tests.support.STRING_CASES` in `support/analyzeHeadless`, with no analysis, and
+runs `ghidra/DumpStrings.java`, which writes what `findStrings` and
+`findPascalStrings` find under `tests/corpus/golden/strings/`. It runs Java with
+a heap of 768 MiB.
+
+None of these writes over what exists: to make a file again, delete it first and
+say why in the commit.
