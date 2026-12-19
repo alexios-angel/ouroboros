@@ -828,8 +828,8 @@ def test_a_label_has_the_source_it_is_given(tmp_path: Path):
         made = table(api).createLabel(STORE, "seen", None, SourceType.ANALYSIS)
         assert str(made) == "seen" and str(made.getSource()) == "ANALYSIS"
         # `createLabel` as a script is given it, which hands `ouro` Ghidra's `SourceType`.
-        createLabel = Objects(api.currentProgram).method("createLabel", api.createLabel)
-        made = createLabel(PAD, "pad", False, SourceType.ANALYSIS)
+        create_label = Objects(api.currentProgram).method("createLabel", api.createLabel)
+        made = create_label(PAD, "pad", False, SourceType.ANALYSIS)
         assert str(made) == "pad" and str(made.getSource()) == "ANALYSIS"
         # Ghidra's table has no `createLabel(address, name)`: a source is always given.
         with pytest.raises(TypeError):
