@@ -49,5 +49,31 @@ runs `ghidra/DumpStrings.java`, which writes what `findStrings` and
 `findPascalStrings` find under `tests/corpus/golden/strings/`. It runs Java with
 a heap of 768 MiB.
 
+## Operands
+
+```bash
+cd tools/golden
+JAVA_TOOL_OPTIONS=-Xmx1500m uv run --no-project --python 3.13 \
+    --find-links "$GHIDRA_INSTALL_DIR/Ghidra/Features/PyGhidra/pypkg/dist" \
+    --with pyghidra==3.2.0 python dump_operands.py \
+    --out-dir ../../tests/corpus/golden/operands ../../tests/corpus/elf-x86_64/basic.O0
+```
+
+writes what `Instruction.getOpObjects` gives for each operand of every
+instruction, one JSON line each, as the p-code script does; `--unique` is for a
+large binary here too.
+
+## Data and equates
+
+```bash
+uv run tools/golden/dump_data.py
+```
+
+loads `tests.support.data_sample` raw for each case of `tests.support.DATA_CASES`,
+and `tests.support.equate_sample` for each case of `tests.support.EQUATE_CASES`,
+in `support/analyzeHeadless`, with no analysis, and runs `ghidra/DumpData.java`
+with the case's steps, which writes what each step gave under
+`tests/corpus/golden/data/`. It runs Java with a heap of 768 MiB.
+
 None of these writes over what exists: to make a file again, delete it first and
 say why in the commit.

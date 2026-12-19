@@ -55,6 +55,8 @@ TABLES = {
     "data": "SELECT * FROM data ORDER BY address",
     "libraries": "SELECT * FROM libraries ORDER BY position",
     "exports": "SELECT * FROM exports ORDER BY name, address",
+    "equates": "SELECT * FROM equates ORDER BY rowid",
+    "equate_references": "SELECT * FROM equate_references ORDER BY rowid",
     "findings": "SELECT * FROM findings ORDER BY address, kind, detail",
 }
 

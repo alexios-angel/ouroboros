@@ -53,6 +53,10 @@
 ],
 "exports": [
 ],
+"equates": [
+],
+"equate_references": [
+],
 "findings": [
 {"address": 4112, "kind": "made up", "detail": "a finding in a function", "function": null},
 {"address": 65528, "kind": "made up", "detail": "a finding in data", "function": null}

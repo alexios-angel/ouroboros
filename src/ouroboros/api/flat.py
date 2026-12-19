@@ -6,9 +6,10 @@ change is committed as it is made; nothing is held in memory between calls.
 
 Addresses are numbers. What a call gives back is `ouro`'s own record, read by
 its fields (`Function`, `Symbol`, `Xref`, `InstructionRow`, `Segment`,
-`Bookmark`, `FoundString`, `Data`), and a number read from memory is unsigned,
-as Python reads bytes. A data type is its name. What `ouro`'s model does not
-hold (equates, namespaces, fragments) has no method here.
+`Bookmark`, `FoundString`, `Data`, `Equate`, and an operand's `Scalar`), and a
+number read from memory is unsigned, as Python reads bytes. A data type is its
+name. What `ouro`'s model does not hold (namespaces, fragments) has no method
+here.
 
     with FlatProgramAPI("program.ouro") as api:
         main = api.getFunction("main")
@@ -29,7 +30,7 @@ from typing import Literal, Self
 
 from ouroboros.analysis import string_search
 from ouroboros.analysis.scheduler import Scheduler
-from ouroboros.analysis.session import Analysis
+from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.analysis.string_search import FoundString, Where
 from ouroboros.db.program import (
     Bookmark,
@@ -41,6 +42,7 @@ from ouroboros.db.program import (
     Xref,
 )
 from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.sleigh.decoder import Scalar, decode, operand_objects
 from ouroboros.symbolic.call import call
 
 # How much memory a search reads at a time, and how far each piece reaches into the
@@ -55,6 +57,24 @@ class MemoryAccessException(Exception):
 
 class CodeUnitInsertionException(Exception):
     """What was to be defined would overlap what is defined already, as Ghidra says it."""
+
+
+class DuplicateNameException(Exception):
+    """A name is taken already, as Ghidra says it."""
+
+
+class InvalidInputException(Exception):
+    """What was given cannot be used, as Ghidra says it."""
+
+
+MASK64 = (1 << 64) - 1
+# What Java's `String.trim` takes off the ends of a name.
+JAVA_BLANKS = "".join(map(chr, range(0x21)))
+
+
+def _long(value: int) -> int:
+    """`value` in 64 bits, as a Java `long` holds it, and so as SQLite stores it."""
+    return (value + (1 << 63)) % (1 << 64) - (1 << 63)
 
 
 # The types data is defined as, by Ghidra's names, with the bytes each takes on the
@@ -87,6 +107,17 @@ class Data:
     value: str | int | float | None
     datatype: str = "string"
     defined: bool = True
+
+
+@dataclass(slots=True, frozen=True)
+class Equate:
+    """A name the program gives a number, where an operand or data shows it (Ghidra's
+    `Equate`): the name, the number (unsigned, in 64 bits), and where it is shown, each an
+    address and an operand, in the order it was put there."""
+
+    name: str
+    value: int
+    references: tuple[tuple[int, int], ...] = ()
 
 
 class Monitor:
@@ -945,10 +976,17 @@ class FlatProgramAPI:
         for first, last in ranges:
             around = self._around(first)
             first = first if around is None else around
-            for table, column in (("xrefs", "source"), *((table, "address") for table in UNITS)):
+            shown = self.program.execute(
+                "SELECT DISTINCT name FROM equate_references WHERE address BETWEEN ? AND ?",
+                (first, last),
+            )
+            names = [name for (name,) in shown]
+            tables = (("xrefs", "source"), ("equate_references", "address"))
+            for table, column in (*tables, *((table, "address") for table in UNITS)):
                 self.program.execute(
                     f"DELETE FROM {table} WHERE {column} BETWEEN ? AND ?", (first, last)
                 )
+            self._forget(names)
         self.program.commit()
 
     def removeData(self, data: Data) -> None:
@@ -959,6 +997,144 @@ class FlatProgramAPI:
         held = self.getDataContaining(address)
         if held is not None:
             self.removeData(held)
+
+    # Operands and equates
+
+    def _operands(self, instruction: InstructionRow) -> list[list[Scalar | int | str]]:
+        analysis = self.analysis
+        address = instruction.address
+        data = self.program.read(address, WINDOW)
+        return operand_objects(
+            decode(analysis.language, data, address, analysis.contexts.get(address))
+        )
+
+    def getNumOperands(self, instruction: InstructionRow) -> int:
+        return len(self._operands(instruction))
+
+    def getOpObjects(self, instruction: InstructionRow, index: int) -> list[Scalar | int | str]:
+        """What operand `index` of `instruction` shows, as Ghidra's `Instruction.getOpObjects`
+        gives it: registers by name, addresses as numbers, and numbers as `Scalar`s; nothing for
+        an operand the instruction does not have."""
+        operands = self._operands(instruction)
+        return operands[index] if 0 <= index < len(operands) else []
+
+    def _equate(self, name: str) -> Equate | None:
+        row = self.program.execute("SELECT value FROM equates WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            return None
+        shown = self.program.execute(
+            "SELECT address, operand FROM equate_references WHERE name = ? ORDER BY rowid",
+            (name,),
+        )
+        return Equate(
+            name, row[0] & MASK64, tuple((address, operand) for address, operand in shown)
+        )
+
+    def _shown(self, address: int, operand: int) -> list[str]:
+        """The names of the equates at an operand, in the order they were put there."""
+        rows = self.program.execute(
+            "SELECT name FROM equate_references WHERE address = ? AND operand = ? ORDER BY rowid",
+            (address, operand),
+        )
+        return [name for (name,) in rows]
+
+    def createEquate(
+        self, place: InstructionRow | Data, operand: int | str, name: str | None = None
+    ) -> Equate:
+        """Name the number that operand `operand` of an instruction shows, or, as
+        `createEquate(data, name)`, the number data holds, as Ghidra's `createEquate` does: the
+        number unsigned in the bits it is shown in, and the equate in place of any other at that
+        operand, which keeps its name though it is then shown nowhere."""
+        if isinstance(place, Data):
+            name, operand = str(operand), 0
+            if not isinstance(place.value, int):
+                raise InvalidInputException(
+                    f"Unable to create equate on non-scalar value at {self._text(place.address)}"
+                )
+            value = place.value & ((1 << (8 * place.length)) - 1)
+        else:
+            assert isinstance(operand, int) and name is not None
+            scalars = (thing for thing in self.getOpObjects(place, operand))
+            scalar = next((thing for thing in scalars if isinstance(thing, Scalar)), None)
+            if scalar is None:
+                raise InvalidInputException(
+                    "Unable to create equate on non-scalar instruction operand at "
+                    + self._text(place.address)
+                )
+            value = scalar.unsigned
+        if self._equate(name) is not None:
+            raise DuplicateNameException(f"{name} already exists for an equate.")
+        if not name.strip(JAVA_BLANKS):
+            raise InvalidInputException("Name is empty string.")
+        execute = self.program.execute
+        execute("INSERT INTO equates (name, value) VALUES (?, ?)", (name, _long(value)))
+        at = (place.address, operand)
+        execute("DELETE FROM equate_references WHERE address = ? AND operand = ?", at)
+        execute(
+            "INSERT INTO equate_references (address, operand, name) VALUES (?, ?, ?)", (*at, name)
+        )
+        self.program.commit()
+        made = self._equate(name)
+        assert made is not None
+        return made
+
+    def getEquate(
+        self, place: InstructionRow | Data, operand: int = 0, value: int | None = None
+    ) -> Equate | None:
+        """The equate at operand `operand` of an instruction whose number is `value`, or, as
+        `getEquate(data)`, the one at data whose number is the data's value as Ghidra reads it,
+        which is signed for a byte nothing defines."""
+        if isinstance(place, Data):
+            if not isinstance(place.value, int):
+                return None
+            operand, value = 0, place.value
+        assert value is not None
+        for name in self._shown(place.address, operand):
+            equate = self._equate(name)
+            if equate is not None and equate.value == value & MASK64:
+                return equate
+        return None
+
+    def getEquates(self, instruction: InstructionRow, operand: int) -> list[Equate]:
+        found = (self._equate(name) for name in self._shown(instruction.address, operand))
+        return [equate for equate in found if equate is not None]
+
+    def removeEquate(
+        self, place: InstructionRow | Data, operand: int = 0, value: int | None = None
+    ) -> None:
+        """Take the equate whose number is `value` off operand `operand` of an instruction, or,
+        as `removeEquate(data)`, every equate off data. An equate then shown nowhere is removed.
+        Where there is no such equate Ghidra fails, and this does nothing."""
+        if isinstance(place, Data):
+            self._unshow(self._shown(place.address, 0), place.address, 0)
+            return
+        equate = self.getEquate(place, operand, value)
+        if equate is not None:
+            self._unshow([equate.name], place.address, operand)
+
+    def removeEquates(self, instruction: InstructionRow, operand: int) -> None:
+        address = instruction.address
+        self._unshow(self._shown(address, operand), address, operand)
+
+    def _unshow(self, names: list[str], address: int, operand: int) -> None:
+        execute = self.program.execute
+        for name in names:
+            execute(
+                "DELETE FROM equate_references WHERE rowid = (SELECT min(rowid) FROM"
+                " equate_references WHERE name = ? AND address = ? AND operand = ?)",
+                (name, address, operand),
+            )
+        self._forget(names)
+        self.program.commit()
+
+    def _forget(self, names: list[str]) -> None:
+        """Remove each of these equates that is shown nowhere now."""
+        for name in names:
+            self.program.execute(
+                "DELETE FROM equates WHERE name = ? AND NOT EXISTS"
+                " (SELECT 1 FROM equate_references WHERE name = ?)",
+                (name, name),
+            )
 
 
 class FunctionManager:
@@ -1011,6 +1187,23 @@ class Listing:
 
     def getFunctions(self, forward: bool = True) -> Iterator[Function]:
         return FunctionManager(self.api).getFunctions(forward)
+
+
+class EquateTable:
+    """Equates as Ghidra's `EquateTable` hands them out, in the order they were made."""
+
+    def __init__(self, api: FlatProgramAPI) -> None:
+        self.api = api
+
+    def getEquate(self, name: str) -> Equate | None:
+        return self.api._equate(name)
+
+    def getEquates(self) -> Iterator[Equate]:
+        names = self.api.program.execute("SELECT name FROM equates ORDER BY rowid").fetchall()
+        for (name,) in names:
+            equate = self.api._equate(name)
+            if equate is not None:
+                yield equate
 
 
 class Program:
@@ -1072,3 +1265,6 @@ class Program:
 
     def getListing(self) -> Listing:
         return Listing(self.api)
+
+    def getEquateTable(self) -> EquateTable:
+        return EquateTable(self.api)

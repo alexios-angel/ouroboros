@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run
 """Write the data goldens: what Ghidra's flat interface does with data, step by step, in
-`tests.support.data_sample` loaded raw, for each case of `tests.support.DATA_CASES`.
+`tests.support.data_sample` loaded raw, for each case of `tests.support.DATA_CASES`; and with
+equates, in `tests.support.equate_sample`, for each case of `tests.support.EQUATE_CASES`.
 
 Ghidra's `support/analyzeHeadless` is run under `GHIDRA_INSTALL_DIR` (or `--ghidra`) with a
 heap of 768 MiB; it imports the sample with no analysis and runs
@@ -20,7 +21,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from tests.support import DATA_BASE, DATA_CASES, data_sample, golden_data  # noqa: E402
+from tests.support import (  # noqa: E402
+    DATA_BASE,
+    DATA_CASES,
+    EQUATE_CASES,
+    data_sample,
+    equate_sample,
+    golden_data,
+)
 
 
 def main() -> int:
@@ -30,13 +38,15 @@ def main() -> int:
     if args.ghidra is None:
         parser.error("set GHIDRA_INSTALL_DIR or give --ghidra")
     with tempfile.TemporaryDirectory() as scratch:
-        for name, language, compiler, steps in DATA_CASES:
+        cases = [(*case, data_sample()) for case in DATA_CASES]
+        cases += [(*case, equate_sample()) for case in EQUATE_CASES]
+        for name, language, compiler, steps, contents in cases:
             golden = golden_data(name)
             if golden.exists():
                 continue
             golden.parent.mkdir(parents=True, exist_ok=True)
             sample = Path(scratch) / f"{name}.bin"
-            sample.write_bytes(data_sample())
+            sample.write_bytes(contents)
             command = [
                 str(args.ghidra / "support" / "analyzeHeadless"),
                 scratch,

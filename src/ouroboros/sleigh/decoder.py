@@ -10,6 +10,7 @@ tree with those handles.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
@@ -674,4 +675,155 @@ def _symbol_text(walker: Walker, symbol: Symbol) -> str:
     return _number(value)
 
 
-__all__ = ["DecodeError", "Decoded", "Decoder", "Language", "Subtable"]
+@dataclass(slots=True, frozen=True)
+class Scalar:
+    """A number an operand shows, as Ghidra's `Scalar` holds it: `bits` wide, and read
+    signed or not as it was made. `value` is the number read that way."""
+
+    bits: int
+    value: int
+    signed: bool
+
+    @property
+    def unsigned(self) -> int:
+        return self.value & ((1 << self.bits) - 1)
+
+
+def _scalar(bits: int, value: int, signed: bool) -> Scalar:
+    kept = value & ((1 << bits) - 1)
+    if signed and kept >> (bits - 1):
+        kept -= 1 << bits
+    return Scalar(bits, kept, signed)
+
+
+class _Shown:
+    """The handle of one operand as it is printed, which printing may turn from a
+    constant into the address a constructor exports it as."""
+
+    __slots__ = ("fixable", "offset_size", "size", "space", "value")
+
+    def __init__(self, state: State) -> None:
+        # A handle printed is always a varnode, never memory at a computed address.
+        self.space = state.space
+        self.value = state.value
+        self.size = state.size
+        self.offset_size = state.offset_size
+        self.fixable = True
+
+
+def operand_objects(decoded: Decoded) -> list[list[Scalar | int | str]]:
+    """What each operand of `decoded` shows, in the order the operands print, as
+    Ghidra's `Instruction.getOpObjects` gives them: a register by its name, an address,
+    a scalar, or text for a register the language has no name for.
+
+    `decoded` is one this module's `decode` made: the compiled decoder keeps no tree.
+    """
+    walker = decoded._walker
+    state = decoded.root
+    ct = state.ct
+    assert ct is not None
+    while ct.flowthru >= 0 and ct.operands[ct.flowthru].subtable is not None:
+        state = state.subs[ct.operands[ct.flowthru].index]
+        ct = state.ct
+        assert ct is not None
+    pieces = [] if ct.first < 0 else ct.pieces[ct.first + 1 :]
+    operands = []
+    for piece in pieces:
+        if isinstance(piece, int):
+            listed: list[str | _Shown] = []
+            _listed(walker, state, piece, listed)
+            shown = (
+                _object(walker.language, thing) for thing in listed if isinstance(thing, _Shown)
+            )
+            operands.append([thing for thing in shown if thing is not None])
+    walker.point = decoded.root
+    return operands
+
+
+def _listed(walker: Walker, state: State, piece: int, out: list[str | _Shown]) -> None:
+    """Add what operand `piece` of the constructor at `state` prints: its characters, and
+    a handle for each value."""
+    ct = state.ct
+    assert ct is not None
+    operand = ct.operands[piece]
+    sub = state.subs[operand.index]
+    if operand.subtable is not None:
+        _constructor_listed(walker, sub, out)
+        return
+    symbol = operand.symbol
+    if symbol is not None and symbol.kind == "name":
+        assert symbol.expression is not None
+        walker.point = sub
+        out.extend(str(symbol.table[symbol.expression(walker)]))
+        return
+    shown = _Shown(sub)
+    if symbol is None and shown.offset_size == 0:
+        shown.offset_size = sub.length
+    out.append(shown)
+
+
+def _constructor_listed(walker: Walker, state: State, out: list[str | _Shown]) -> None:
+    """Add what the constructor at `state` prints. Where it prints one value, and exports
+    that value as the address of a varnode, the value is shown as that address."""
+    ct = state.ct
+    assert ct is not None
+    printed = 0
+    last: _Shown | None = None
+    last_piece = -1
+    for piece in ct.pieces:
+        if isinstance(piece, str):
+            out.extend(piece)
+            continue
+        before = len(out)
+        _listed(walker, state, piece, out)
+        if len(out) == before:
+            continue
+        printed += 1
+        if printed == 1:
+            for thing in out[before:]:
+                if not isinstance(thing, _Shown):
+                    continue
+                if last is not None:
+                    last = None
+                    break
+                last, last_piece = thing, piece
+    template = ct.template
+    if printed != 1 or last is None or not last.fixable or template is None:
+        return
+    result = template[2]
+    if result is None:
+        return
+    space, size, _, ptr_offset = result[:4]
+    if last.space != CONST_SPACE or (
+        space[0] == _SPACEID and walker.language.spaces[int(space[1])].kind == "unique"
+    ):
+        last.fixable = False
+        return
+    if ptr_offset[0] != _HANDLE or ptr_offset[1] != last_piece:
+        last.fixable = False
+        return
+    walker.point = state
+    # ponytail: every space `ouro` reads is addressed by the byte, so the value needs no
+    # scaling by the space's word size, as Ghidra's does.
+    last.space = _fix_space(walker, space)
+    last.size = _fix(walker, size)
+
+
+def _object(language: Language, shown: _Shown) -> Scalar | int | str | None:
+    space = language.spaces[shown.space]
+    if space.name == "register":
+        name = language.register_name(shown.space, shown.value, shown.size)
+        return name or f"<BAD_register_{shown.value}:{shown.size}>"
+    if shown.space == CONST_SPACE:
+        size = shown.size or shown.offset_size or language.default_space.size
+        # Ghidra holds the value in 64 bits, and calls it signed when that reads negative.
+        value = (shown.value + (1 << 63)) % (1 << 64) - (1 << 63)
+        return _scalar(8 * size, value, value < 0)
+    if space.kind != "ram":
+        return None
+    # ponytail: a register mapped into memory is shown as its address; no language `ouro`
+    # reads maps one.
+    return shown.value & space.mask
+
+
+__all__ = ["DecodeError", "Decoded", "Decoder", "Language", "Scalar", "Subtable", "operand_objects"]

@@ -362,6 +362,75 @@ DATA_CASES = (
 )
 
 
+def equate_sample() -> bytes:
+    """x86-64 code whose operands show numbers of each kind Ghidra makes of them, loaded raw
+    at `DATA_BASE` for the equate golden, then bytes for data: a byte, one nothing will
+    define (its top bit set), a word and a character."""
+    return b"".join(
+        [
+            bytes.fromhex("b810000000"),  # mov eax, 0x10
+            bytes.fromhex("4883c4f8"),  # add rsp, -0x8
+            bytes.fromhex("488b45f8"),  # mov rax, qword ptr [rbp - 0x8]
+            bytes.fromhex("807dff41"),  # cmp byte ptr [rbp - 0x1], 0x41
+            bytes.fromhex("48b9abaaaaaaaaaaaaaa"),  # mov rcx, 0xaaaaaaaaaaaaaaab
+            bytes.fromhex("6a05"),  # push 0x5
+            bytes.fromhex("c3cccc"),  # ret
+            bytes.fromhex("ff8034124100000000000000000000"),
+        ]
+    )
+
+
+# The steps of the equate golden: equates made on operands and on data, refused for each of
+# Ghidra's reasons, found, taken over by another at the same operand, removed one way and
+# another, and taken away with what they are on.
+EQUATE_STEPS = (
+    "disassemble,10000",
+    "equate,10000,1,SIXTEEN",
+    "equate,10000,0,REGISTER",
+    "equate,10000,2,NONE",
+    "equate,10005,1,MINUS8",
+    "equate,10009,1,DISPLACEMENT",
+    "equate,1000d,0,DISPLACEMENT",
+    "equate,1000d,1,-",
+    "equate,1000d,1,LETTER",
+    "equate,1000d,1,LETTER2",
+    "equates,1000d,1",
+    "equates,1000d,0",
+    "getEquate,1000d,1,41",
+    "getEquate,1000d,1,42",
+    "getEquate,10005,1,fffffffffffffff8",
+    "getEquate,10005,1,f8",
+    "equate,10011,1,BIG",
+    "equate,1001b,0,FIVE",
+    "equate,1001d,0,RETURN",
+    "data,10020,byte",
+    "dataEquate,10020,FF",
+    "getDataEquate,10020",
+    "dataEquate,10021,UNDEFINED",
+    "getDataEquate,10021",
+    "data,10022,word",
+    "dataEquate,10022,WORD",
+    "data,10024,char",
+    "dataEquate,10024,CHAR",
+    "getDataEquate,10024",
+    "dataEquate,10020,FF2",
+    "equateTable",
+    "removeDataEquate,10020",
+    "removeEquate,10005,1,fffffffffffffff8",
+    "removeEquate,1000d,1,41",
+    "removeEquates,10009,1",
+    "equateTable",
+    "clear,10011,10011",
+    "removeInstruction,1001b",
+    "equate,10000,1,AFTER",
+    "clear,10021,10022",
+    "equateTable",
+)
+# Each equate golden's name, the language and compiler the sample is loaded with, and its
+# steps.
+EQUATE_CASES = (("equates-x86-64", "x86:LE:64:default", "gcc", EQUATE_STEPS),)
+
+
 def golden_data(name: str) -> Path:
     return CORPUS / "golden" / "data" / f"{name}.txt"
 

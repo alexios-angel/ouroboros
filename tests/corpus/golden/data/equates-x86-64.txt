@@ -1,0 +1,41 @@
+disassemble,10000: true
+equate,10000,1,SIXTEEN: SIXTEEN 10 1 10000:1
+equate,10000,0,REGISTER: error InvalidInputException Unable to create equate on non-scalar instruction operand at 00010000
+equate,10000,2,NONE: error InvalidInputException Unable to create equate on non-scalar instruction operand at 00010000
+equate,10005,1,MINUS8: MINUS8 fffffffffffffff8 1 10005:1
+equate,10009,1,DISPLACEMENT: DISPLACEMENT fffffffffffffff8 1 10009:1
+equate,1000d,0,DISPLACEMENT: error DuplicateNameException DISPLACEMENT already exists for an equate.
+equate,1000d,1,-: error InvalidInputException Name is empty string.
+equate,1000d,1,LETTER: LETTER 41 1 1000d:1
+equate,1000d,1,LETTER2: LETTER2 41 1 1000d:1
+equates,1000d,1: LETTER2 41 1 1000d:1
+equates,1000d,0: none
+getEquate,1000d,1,41: LETTER2 41 1 1000d:1
+getEquate,1000d,1,42: null
+getEquate,10005,1,fffffffffffffff8: MINUS8 fffffffffffffff8 1 10005:1
+getEquate,10005,1,f8: null
+equate,10011,1,BIG: BIG aaaaaaaaaaaaaaab 1 10011:1
+equate,1001b,0,FIVE: FIVE 5 1 1001b:0
+equate,1001d,0,RETURN: error InvalidInputException Unable to create equate on non-scalar instruction operand at 0001001d
+data,10020,byte: 10020 1 byte true scalar 8 false 255
+dataEquate,10020,FF: FF ff 1 10020:0
+getDataEquate,10020: FF ff 1 10020:0
+dataEquate,10021,UNDEFINED: UNDEFINED 80 1 10021:0
+getDataEquate,10021: null
+data,10022,word: 10022 2 word true scalar 16 false 4660
+dataEquate,10022,WORD: WORD 1234 1 10022:0
+data,10024,char: 10024 1 char true char 65
+dataEquate,10024,CHAR: error InvalidInputException Unable to create equate on non-scalar value at 00010024
+getDataEquate,10024: null
+dataEquate,10020,FF2: FF2 ff 1 10020:0
+equateTable: SIXTEEN 10 1 10000:1 | MINUS8 fffffffffffffff8 1 10005:1 | DISPLACEMENT fffffffffffffff8 1 10009:1 | LETTER 41 0 | LETTER2 41 1 1000d:1 | BIG aaaaaaaaaaaaaaab 1 10011:1 | FIVE 5 1 1001b:0 | FF ff 0 | UNDEFINED 80 1 10021:0 | WORD 1234 1 10022:0 | FF2 ff 1 10020:0
+removeDataEquate,10020: done
+removeEquate,10005,1,fffffffffffffff8: done
+removeEquate,1000d,1,41: done
+removeEquates,10009,1: done
+equateTable: SIXTEEN 10 1 10000:1 | LETTER 41 0 | BIG aaaaaaaaaaaaaaab 1 10011:1 | FIVE 5 1 1001b:0 | FF ff 0 | UNDEFINED 80 1 10021:0 | WORD 1234 1 10022:0
+clear,10011,10011: done
+removeInstruction,1001b: done
+equate,10000,1,AFTER: AFTER 10 1 10000:1
+clear,10021,10022: done
+equateTable: SIXTEEN 10 0 | LETTER 41 0 | FF ff 0 | AFTER 10 1 10000:1

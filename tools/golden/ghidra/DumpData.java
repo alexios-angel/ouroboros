@@ -7,6 +7,17 @@
 // "clear,<start>,<end>", "remove,<address>" and "disassemble,<address>". A string's
 // length of 0 is given to createAsciiString as it is.
 //
+// The equate steps name the instruction at an address and one of its operands, or the data at
+// an address (defined, or else the byte nothing defines): "equate,<address>,<operand>,<name>",
+// "dataEquate,<address>,<name>", "getEquate,<address>,<operand>,<value>",
+// "getDataEquate,<address>", "equates,<address>,<operand>",
+// "removeEquate,<address>,<operand>,<value>", "removeDataEquate,<address>",
+// "removeEquates,<address>,<operand>", "removeInstruction,<address>", and "equateTable", which
+// lists every equate of the program. A value is in hexadecimal, and the name "-" stands for
+// three blanks. An equate is written as its name, its value in hexadecimal, how many references
+// it has, and each reference as an address, a colon and an operand; a list of them is joined
+// by " | ", and "none" when empty.
+//
 // Each step's line is the step, a colon, and what it gave back: "null"; "done"; "true" or
 // "false"; "error", the exception's class and its message; or data, as where it starts, its
 // length, its type, whether it is defined, and its value. A value is "null", "scalar" with
@@ -20,6 +31,9 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 
 import ghidra.app.script.GhidraScript;
 import ghidra.pcode.floatformat.BigFloat;
@@ -37,6 +51,8 @@ import ghidra.program.model.data.TerminatedUnicodeDataType;
 import ghidra.program.model.data.UnicodeDataType;
 import ghidra.program.model.data.WordDataType;
 import ghidra.program.model.listing.Data;
+import ghidra.program.model.symbol.Equate;
+import ghidra.program.model.symbol.EquateReference;
 import ghidra.program.model.scalar.Scalar;
 
 public class DumpData extends GhidraScript {
@@ -100,6 +116,37 @@ public class DumpData extends GhidraScript {
 				return "done";
 			case "disassemble":
 				return String.valueOf(disassemble(at));
+			case "equate":
+				return line(createEquate(getInstructionAt(at), Integer.parseInt(step[2]),
+					name(step[3])));
+			case "dataEquate":
+				return line(createEquate(datum(at), name(step[2])));
+			case "getEquate":
+				return line(getEquate(getInstructionAt(at), Integer.parseInt(step[2]),
+					Long.parseUnsignedLong(step[3], 16)));
+			case "getDataEquate":
+				return line(getEquate(datum(at)));
+			case "equates":
+				return lines(getEquates(getInstructionAt(at), Integer.parseInt(step[2])));
+			case "removeEquate":
+				removeEquate(getInstructionAt(at), Integer.parseInt(step[2]),
+					Long.parseUnsignedLong(step[3], 16));
+				return "done";
+			case "removeDataEquate":
+				removeEquate(datum(at));
+				return "done";
+			case "removeEquates":
+				removeEquates(getInstructionAt(at), Integer.parseInt(step[2]));
+				return "done";
+			case "removeInstruction":
+				removeInstructionAt(at);
+				return "done";
+			case "equateTable": {
+				List<Equate> all = new ArrayList<>();
+				Iterator<Equate> equates = currentProgram.getEquateTable().getEquates();
+				equates.forEachRemaining(all::add);
+				return lines(all);
+			}
 			default:
 				throw new IllegalArgumentException("no step " + step[0]);
 		}
@@ -132,6 +179,43 @@ public class DumpData extends GhidraScript {
 			default:
 				throw new IllegalArgumentException("no type " + name);
 		}
+	}
+
+	private Data datum(Address at) {
+		Data data = getDataAt(at);
+		return data != null ? data : getUndefinedDataAt(at);
+	}
+
+	private static String name(String given) {
+		return given.equals("-") ? "   " : given;
+	}
+
+	private static String line(Equate equate) {
+		if (equate == null) {
+			return "null";
+		}
+		StringBuilder out = new StringBuilder(equate.getName()).append(' ')
+				.append(Long.toHexString(equate.getValue()))
+				.append(' ')
+				.append(equate.getReferenceCount());
+		for (EquateReference reference : equate.getReferences()) {
+			out.append(' ')
+					.append(Long.toHexString(reference.getAddress().getOffset()))
+					.append(':')
+					.append(reference.getOpIndex());
+		}
+		return out.toString();
+	}
+
+	private static String lines(List<Equate> equates) {
+		if (equates.isEmpty()) {
+			return "none";
+		}
+		List<String> each = new ArrayList<>();
+		for (Equate equate : equates) {
+			each.add(line(equate));
+		}
+		return String.join(" | ", each);
 	}
 
 	private static String line(Data data) {

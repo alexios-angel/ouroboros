@@ -1,5 +1,5 @@
-"""The flat interface's data: defined, refused, found and cleared as Ghidra's are, held against
-goldens Ghidra wrote (`tools/golden/dump_data.py`), and kept by the project."""
+"""The flat interface's data and equates: defined, refused, found and cleared as Ghidra's are,
+held against goldens Ghidra wrote (`tools/golden/dump_data.py`), and kept by the project."""
 
 from __future__ import annotations
 
@@ -10,7 +10,14 @@ import struct
 from pathlib import Path
 
 import pytest
-from tests.support import DATA_BASE, DATA_CASES, data_sample, golden_data
+from tests.support import (
+    DATA_BASE,
+    DATA_CASES,
+    EQUATE_CASES,
+    data_sample,
+    equate_sample,
+    golden_data,
+)
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.api.export import write
@@ -18,18 +25,28 @@ from ouroboros.api.flat import (
     STRING_TYPES,
     CodeUnitInsertionException,
     Data,
+    DuplicateNameException,
+    Equate,
     FlatProgramAPI,
+    InvalidInputException,
+    Program,
 )
 from ouroboros.core.registry import registry
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import InstructionRow, ProgramDB
 from ouroboros.db.schema import MIGRATIONS
 from ouroboros.loaders.common import load_binary
+from ouroboros.sleigh.decoder import Scalar
 
 
-def loaded(folder: Path, language: str = "x86:LE:64:default", compiler: str = "gcc") -> Path:
-    """The data sample loaded raw, as Ghidra loaded it for the goldens."""
+def loaded(
+    folder: Path,
+    language: str = "x86:LE:64:default",
+    compiler: str = "gcc",
+    sample: bytes | None = None,
+) -> Path:
+    """The data sample, or `sample`, loaded raw, as Ghidra loaded it for the goldens."""
     binary = folder / "data.bin"
-    binary.write_bytes(data_sample())
+    binary.write_bytes(data_sample() if sample is None else sample)
     project = folder / "data.ouro"
     options: dict[str, str | int] = {"language": language, "compiler": compiler}
     load_binary(binary, project, "raw", options | {"base": DATA_BASE}).close()
@@ -68,12 +85,63 @@ def line(data: Data | None) -> str:
     return f"{data.address:x} {data.length} {data.datatype} {str(data.defined).lower()} {shown}"
 
 
+def equated(equate: Equate | None) -> str:
+    """An equate as the goldens write it."""
+    if equate is None:
+        return "null"
+    shown = "".join(f" {address:x}:{operand}" for address, operand in equate.references)
+    return f"{equate.name} {equate.value:x} {len(equate.references)}{shown}"
+
+
+def listed(equates: list[Equate]) -> str:
+    return " | ".join(map(equated, equates)) or "none"
+
+
+def instruction(api: FlatProgramAPI, address: int) -> InstructionRow:
+    found = api.getInstructionAt(address)
+    assert found is not None
+    return found
+
+
+def datum(api: FlatProgramAPI, address: int) -> Data:
+    """The data at `address`, or else the byte nothing defines there, as the goldens take it."""
+    found = api.getDataAt(address) or api.getUndefinedDataAt(address)
+    assert found is not None
+    return found
+
+
 def taken(api: FlatProgramAPI, step: str) -> str:
     """What one step of `tools/golden/ghidra/DumpData.java` gives, as it writes it."""
     name, *rest = step.split(",")
     at = int(rest[0], 16) if rest else 0
+    # The goldens' name for three blanks.
+    named = "   " if rest and rest[-1] == "-" else rest[-1] if rest else ""
     try:
         match name:
+            case "equate":
+                return equated(api.createEquate(instruction(api, at), int(rest[1]), named))
+            case "dataEquate":
+                return equated(api.createEquate(datum(api, at), named))
+            case "getEquate":
+                return equated(api.getEquate(instruction(api, at), int(rest[1]), int(rest[2], 16)))
+            case "getDataEquate":
+                return equated(api.getEquate(datum(api, at)))
+            case "equates":
+                return listed(api.getEquates(instruction(api, at), int(rest[1])))
+            case "removeEquate":
+                api.removeEquate(instruction(api, at), int(rest[1]), int(rest[2], 16))
+                return "done"
+            case "removeDataEquate":
+                api.removeEquate(datum(api, at))
+                return "done"
+            case "removeEquates":
+                api.removeEquates(instruction(api, at), int(rest[1]))
+                return "done"
+            case "removeInstruction":
+                api.removeInstructionAt(at)
+                return "done"
+            case "equateTable":
+                return listed(list(Program(api).getEquateTable().getEquates()))
             case "data":
                 return line(api.createData(at, rest[1]))
             case "dwords":
@@ -103,8 +171,8 @@ def taken(api: FlatProgramAPI, step: str) -> str:
             "undefinedBefore": api.getUndefinedDataBefore,
         }
         return line(lookups[name](at))
-    except CodeUnitInsertionException as error:
-        return f"error CodeUnitInsertionException {error}"
+    except (CodeUnitInsertionException, DuplicateNameException, InvalidInputException) as error:
+        return f"error {type(error).__name__} {error}"
 
 
 @pytest.mark.parametrize(("name", "language", "compiler", "steps"), DATA_CASES)
@@ -112,6 +180,15 @@ def test_data_is_what_ghidra_makes_of_it(
     tmp_path: Path, name: str, language: str, compiler: str, steps: tuple[str, ...]
 ):
     with FlatProgramAPI(loaded(tmp_path, language, compiler)) as api:
+        lines = [f"{step}: {taken(api, step)}" for step in steps]
+    assert lines == golden_data(name).read_text().splitlines()
+
+
+@pytest.mark.parametrize(("name", "language", "compiler", "steps"), EQUATE_CASES)
+def test_equates_are_what_ghidra_makes_of_them(
+    tmp_path: Path, name: str, language: str, compiler: str, steps: tuple[str, ...]
+):
+    with FlatProgramAPI(loaded(tmp_path, language, compiler, equate_sample())) as api:
         lines = [f"{step}: {taken(api, step)}" for step in steps]
     assert lines == golden_data(name).read_text().splitlines()
 
@@ -307,3 +384,52 @@ def test_strings_kept_before_their_types_were_are_ghidras_string(tmp_path: Path)
     db.close()
     with ProgramDB(path) as program:
         assert program.execute("SELECT type FROM strings").fetchall() == [("string",)]
+
+
+def test_equates_are_kept_exported_and_shown_on_operands(tmp_path: Path):
+    project = loaded(tmp_path, sample=equate_sample())
+    with FlatProgramAPI(project) as api:
+        api.disassemble(DATA_BASE)
+        move = instruction(api, DATA_BASE)
+        assert api.getNumOperands(move) == 2
+        assert api.getOpObjects(move, 0) == ["EAX"]
+        assert api.getOpObjects(move, 1) == [Scalar(32, 0x10, False)]
+        assert api.getOpObjects(move, 2) == api.getOpObjects(move, -1) == []
+        api.createEquate(move, 1, "SIXTEEN")
+        # A name of Java's blanks alone is empty, as `String.trim` makes it.
+        with pytest.raises(InvalidInputException, match="Name is empty string"):
+            api.createEquate(move, 1, "\x01 \t")
+        # Where Ghidra fails for want of the equate, nothing is done.
+        api.removeEquate(move, 1, 0x11)
+        api.removeEquate(instruction(api, DATA_BASE + 5), 1, 0x10)
+    with FlatProgramAPI(project) as api:
+        assert api.getEquate(instruction(api, DATA_BASE), 1, 0x10) == Equate(
+            "SIXTEEN", 0x10, ((DATA_BASE, 1),)
+        )
+        # A number is looked for in 64 bits, as a Java `long` holds it.
+        add = instruction(api, DATA_BASE + 5)
+        assert api.createEquate(add, 1, "MINUS8").value == (1 << 64) - 8
+        assert api.getEquate(add, 1, -8) == api.getEquate(add, 1, (1 << 64) - 8) is not None
+    with ProgramDB(project) as program:
+        out = io.StringIO()
+        write(Analysis(program), "json", out)
+        tables = json.loads(out.getvalue())
+    # The number is kept as Ghidra keeps it, a signed 64-bit integer.
+    assert tables["equates"] == [
+        {"name": "SIXTEEN", "value": 0x10},
+        {"name": "MINUS8", "value": -8},
+    ]
+    assert tables["equate_references"] == [
+        {"address": DATA_BASE, "operand": 1, "name": "SIXTEEN"},
+        {"address": DATA_BASE + 5, "operand": 1, "name": "MINUS8"},
+    ]
+
+
+def test_an_equate_takes_a_number_unsigned_in_the_bits_it_is_shown_in(tmp_path: Path):
+    # mov qword ptr [rbp - 0x60], -0x1: Ghidra shows the -1 in 32 bits.
+    project = loaded(tmp_path, sample=bytes.fromhex("48c745a0ffffffff"))
+    with FlatProgramAPI(project) as api:
+        api.disassemble(DATA_BASE)
+        move = instruction(api, DATA_BASE)
+        assert api.getOpObjects(move, 1) == [Scalar(32, -1, True)]
+        assert api.createEquate(move, 1, "ALL").value == 0xFFFFFFFF

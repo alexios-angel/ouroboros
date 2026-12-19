@@ -159,6 +159,17 @@ MIGRATIONS: list[str] = [
     -- `char`); its value is read from memory.
     CREATE TABLE data (address INTEGER PRIMARY KEY, length INTEGER NOT NULL, type TEXT NOT NULL);
     """,
+    # 13: equates, as Ghidra's equate table holds them.
+    """
+    -- A name for a number, with the number as Ghidra keeps it, a signed 64-bit integer. The
+    -- rowid is the order equates were made in.
+    CREATE TABLE equates (name TEXT NOT NULL UNIQUE, value INTEGER NOT NULL);
+    -- Where an equate is shown: an operand of the instruction at `address`, or operand 0 of
+    -- the data there. The rowid is the order they were put there in.
+    CREATE TABLE equate_references (
+        address INTEGER NOT NULL, operand INTEGER NOT NULL, name TEXT NOT NULL);
+    CREATE INDEX equate_references_at ON equate_references (address, operand);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)
