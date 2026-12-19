@@ -228,24 +228,24 @@ pattern = [{LOWER = "this"}, {LOWER = {IN = ["commit", "patch"]}}]
 reason = "Describe the change in the imperative, not as 'I did'"
 pattern = [{ORTH = "I", TAG = "PRP"}]
 
-[[banned]]
-reason = "Plans are kept out of git; say what changed instead"
-pattern = [{LEMMA = "milestone"}]
-
-[[banned]]
-reason = "Names a notes file git does not track"
-pattern = [{TEXT = {IN = ["CLAUDE.md", "DEVIATIONS.md", "BENCHMARKS.md", "HUMAN.md", "SPEC.md"]}}]
-
-# Places in the notes files, which git does not track, so that a message pointing at one
-# ("section 12 item 16", "hard rule 9", "Part E") points at nothing. A parenthesis that holds
-# only such places and the small words of `filler` is taken out of a body as it is styled;
-# a place named anywhere else is banned, for a person to say in other words.
+# The notes files, which git does not track, and places in them, so that text pointing at one
+# ("DEVIATIONS.md", "section 12 item 16", "hard rule 9", "Part E", a milestone) points at
+# nothing. A parenthesis that holds only such pointers and the small words of `filler` is
+# taken out of a body as it is styled; a pointer anywhere else is banned, for a person to say
+# in other words. `patterns` hold in code as well (code_style.py); `in_messages` only in a
+# commit message, since code names steps, parts and rules of its own ("step 2 of the walk",
+# "each part 32 bits") and chapters of public specifications.
 [references]
 reason = "Points into a notes file git does not track; say what it says instead"
 patterns = [
-    [{LOWER = {IN = ["section", "sections", "item", "items", "part", "parts", "chapter", "chapters", "milestone", "milestones", "gate", "gates", "phase", "phases", "step", "steps", "rule", "rules"]}}, {LIKE_NUM = true}],
+    [{TEXT = {IN = ["CLAUDE.md", "DEVIATIONS.md", "BENCHMARKS.md", "HUMAN.md", "SPEC.md"]}}],
+    [{LOWER = {IN = ["section", "sections", "item", "items"]}}, {LIKE_NUM = true}],
+    [{LEMMA = "milestone"}],
     [{LOWER = {IN = ["part", "parts", "section", "sections", "appendix"]}}, {TEXT = {REGEX = "^[A-Z]\\.?$"}}],
     [{LOWER = "hard"}, {LOWER = {IN = ["rule", "rules"]}}],
     [{TEXT = {REGEX = "§"}}],
+]
+in_messages = [
+    [{LOWER = {IN = ["part", "parts", "chapter", "chapters", "gate", "gates", "phase", "phases", "step", "steps", "rule", "rules"]}}, {LIKE_NUM = true}],
 ]
 filler = ["and", "or", "to", "see", "as", "in", "of", "under", "below", "above", "its", "the"]

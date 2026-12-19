@@ -538,9 +538,9 @@ def cite(text: str, citations: Mapping[str, str]) -> str:
 
 @functools.cache
 def references() -> Matcher:
-    """kernel_style.toml's `references` patterns: places in the notes files."""
+    """kernel_style.toml's `references` patterns: the notes files and places in them."""
     matcher = Matcher(english().vocab)
-    matcher.add("reference", REFERENCES["patterns"])
+    matcher.add("reference", REFERENCES["patterns"] + REFERENCES["in_messages"])
     return matcher
 
 
@@ -760,7 +760,7 @@ def banned() -> Matcher:
     matcher = Matcher(english().vocab)
     for ban in STYLE["banned"]:
         matcher.add(ban["reason"], [ban["pattern"]])
-    matcher.add(REFERENCES["reason"], REFERENCES["patterns"])
+    matcher.add(REFERENCES["reason"], REFERENCES["patterns"] + REFERENCES["in_messages"])
     return matcher
 
 
