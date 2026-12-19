@@ -1,0 +1,163 @@
+"""Ghidra's objects for scripts (`api/objects.py`): a Python script for Ghidra, run unchanged by
+`ouro headless`, prints what it prints when Ghidra's PyGhidra runs it."""
+
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+
+import pytest
+from tests.support import (
+    DATA_BASE,
+    OBJECT_LANGUAGES,
+    OBJECT_SCRIPTS,
+    equate_sample,
+    golden_objects,
+    object_options,
+)
+
+from ouroboros.__main__ import main
+from ouroboros.api.objects import Address, AddressFactory, AddressSpace
+from ouroboros.sleigh.language import Space
+
+
+@pytest.mark.parametrize("language", OBJECT_LANGUAGES)
+@pytest.mark.parametrize("script", sorted(path.name for path in OBJECT_SCRIPTS.glob("*.py")))
+def test_a_script_for_ghidra_prints_what_it_prints_under_ghidra(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], script: str, language: str
+) -> None:
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(equate_sample())
+    options = object_options(sample, script, language)
+    assert main(["headless", str(tmp_path), "objects", *options]) == 0
+    assert capsys.readouterr().out == golden_objects(script, language).read_text()
+    # Ghidra's packages were there for the script only.
+    assert not [name for name in sys.modules if name.split(".")[0] == "ghidra"]
+
+
+def run(tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str) -> str:
+    """What a script of `text` prints, run on the sample."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir(exist_ok=True)
+    (scripts / "Inline.py").write_text(text)
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(equate_sample())
+    words = [str(tmp_path), "objects", "-import", str(sample), "-loader", "BinaryLoader"]
+    words += ["-loader-baseAddr", hex(DATA_BASE), "-processor", "x86:LE:64:default"]
+    words += ["-noanalysis", "-scriptPath", str(scripts), "-postScript", "Inline.py"]
+    assert main(["headless", *words, "-deleteProject"]) == 0
+    return capsys.readouterr().out
+
+
+def test_a_package_or_class_ouro_has_not_is_not_found_by_its_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = run(
+        tmp_path,
+        capsys,
+        "for package, name in [('ghidra.app.decompiler', 'DecompInterface'),\n"
+        "                      ('ghidra.program.model.address', 'AddressSetView')]:\n"
+        "    try:\n"
+        "        getattr(__import__(package, fromlist=[name]), name)\n"
+        "    except (ImportError, AttributeError) as error:\n"
+        "        print(type(error).__name__, error)\n",
+    )
+    assert printed.splitlines() == [
+        "ModuleNotFoundError No module named 'ghidra.app'",
+        "AttributeError module 'ghidra.program.model.address' has no attribute 'AddressSetView'",
+    ]
+
+
+def test_a_script_method_is_given_ghidra_objects_and_a_record_reads_through(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # `println` is the script's own method, so the block it is given stays Ghidra's object
+    # and prints as Ghidra prints it. A field of `ouro`'s record that Ghidra's object has no
+    # getter for still reads, as a script written for the records reads it.
+    printed = run(
+        tmp_path,
+        capsys,
+        "block = getMemoryBlock('ram')\n"
+        "println(block)\n"
+        "print(block.file_offset, block.file_size, block.name)\n",
+    )
+    size = len(equate_sample())
+    assert printed.splitlines() == [
+        f"ram({DATA_BASE:08x} - {DATA_BASE + size - 1:08x})",
+        f"0 {size} ram",
+    ]
+
+
+def test_a_wrapper_is_copied_without_reading_its_private_names_through(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # `copy` asks a new wrapper for `__setstate__` before it holds a record; reading that
+    # name through to the record would ask for the record without end.
+    text = "import copy\nblock = getMemoryBlock('ram')\nprint(copy.copy(block) == block)\n"
+    assert run(tmp_path, capsys, text) == "True\n"
+
+
+def test_the_factory_has_one_space_and_the_whole_of_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Ghidra's has its `OTHER` space as well (DEVIATIONS.md).
+    printed = run(
+        tmp_path,
+        capsys,
+        "factory = currentProgram.getAddressFactory()\n"
+        "print(factory.getNumAddressSpaces(), factory.getAddressSet())\n",
+    )
+    assert printed == "1 [[00000000, ffffffffffffffff]]\n"
+
+
+def test_a_module_of_a_package_name_there_before_a_script_is_put_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = types.ModuleType("java")
+    monkeypatch.setitem(sys.modules, "java", before)
+    run(tmp_path, capsys, "from java.lang import IllegalArgumentException\n")
+    assert sys.modules["java"] is before
+
+
+def test_what_a_script_method_gives_is_ghidra_s_object(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Java's bytes are signed.
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "Inline.properties").write_text("Ask Bytes = 80 01\n")
+    printed = run(tmp_path, capsys, "print(list(askBytes('Ask', 'Bytes')))\n")
+    assert printed == "[-128, 1]\n"
+
+
+def test_a_set_given_by_its_keyword_is_taken_as_its_ranges(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = run(
+        tmp_path,
+        capsys,
+        "from ghidra.program.model.address import AddressSet\n"
+        "createByte(toAddr(0x10000))\n"
+        "clearListing(start=AddressSet(toAddr(0x10000), toAddr(0x10002)))\n"
+        "print(getDataAt(toAddr(0x10000)))\n",
+    )
+    assert printed == "None\n"
+
+
+def test_a_number_pyghidra_cannot_pass_is_the_address_java_s_long_gives(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # PyGhidra gives every number to `toAddr(int)`, and refuses a wider one (DEVIATIONS.md).
+    printed = run(tmp_path, capsys, "print(toAddr(0x80000000), toAddr(-0x80000001))\n")
+    assert printed == "80000000 ffffffff7fffffff\n"
+
+
+def test_two_spaces_are_one_where_ghidra_takes_them_as_one() -> None:
+    # Ghidra compares spaces by size and name, so two programs' `ram` of one size meet.
+    made = [AddressSpace(Space(3, "ram", "ram", size, False)) for size in (8, 8, 4)]
+    ram, again, narrow = made
+    assert ram == again and Address(1, ram).equals(Address(1, again))
+    assert not Address(1, ram).equals(Address(1, narrow))
+    assert not Address(1, ram).hasSameAddressSpace(Address(1, narrow))
+    assert not AddressFactory(ram).isValidAddress(Address(1, narrow))

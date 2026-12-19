@@ -1,0 +1,104 @@
+package | True
+no message | Address not contained in memory. | said
+unsaid | Cannot parse string into address. | Displacement would result in an illegal address value. | None
+space | 32 | ffffffff | 4294967295 | 4294967295
+signs | ffffffff | 00000010
+other space | None | None
+parse a sign | format | ram:- contains invalid address hex offset
+parse too long | format | unsupported address offset: 11111111111111111
+parse past the top | format | Offset must be between 0x0 and 0xffffffff, got 0x100000000 instead!
+parse no digits | format | zz contains invalid address hex offset
+parse 64 bits | ffffffff
+parse the least | 00000000
+parse past the least | format | unsupported address offset: -10000000000000001
+offset past the top | out of bounds | Offset must be between 0x0 and 0xffffffff, got 0x100000000 instead!
+least sign extended | 00000000
+below sign extension | out of bounds | Offset must be between 0x0 and 0xffffffff, got 0xfffffffeffffffff instead!
+space units | 1 | 417
+space kinds | False | False | False | False | False
+space loaded | True | False | False
+space signs | False
+back one | 0000ffff
+to the top | ffffffff
+down to zero | 00000000
+ahead by a minus | 00010004
+long apart | 4294967295 | -4294967295
+past the top | out of bounds | Address Overflow in add: ffffffff 0x1
+past the top, no wrap | overflow | Address Overflow in add: ffffffff 0x1
+below, no wrap | overflow | Address Overflow in subtract: 00000000 - 0x1
+far | out of bounds | Address Overflow in add: 00010000 0x100000000
+far back | out of bounds | Address Overflow in subtract: 00010000 - 0x100000000
+farthest | overflow | Address Overflow in subtract: 00010000 - 0x8000000000000000
+new address | ffffffff | 00000020
+new address past the top | out of bounds | Offset must be between 0x0 and 0xffffffff, got 0x100000000 instead!
+below by a minus | out of bounds | Address Overflow in subtract: 00000000 - 0x1
+below by a minus, no wrap | overflow | Address Overflow in subtract: 00000000 - 0x1
+farther | out of bounds | Address Overflow in add: 00010000 + 0x100000001
+farther, no wrap | overflow | Address Overflow in add: 00010000 + 0x100000001
+wrap far | 00010000 | 00010000
+successor | True | False | False
+equal | False | True
+unsigned | 4294967295 | 4294967295
+text forms | ram:00010000 | at 00010000
+text padded | 00010000 | ram:ffffffff
+small | 80000000 | 7fffffff
+range | [00010000, 00010003] | 4 | 4
+range holds | True | False | False
+range meets | True | False | True
+range order | -1 | 0
+range against | -1 | 0 | 1
+range walk | ['00010000', '00010001', '00010002', '00010003']
+range equal | True | False
+whole | [00000000, ffffffff] | 4294967296 | 4294967296
+set backwards | argument | Start address must be less than or equal to end address:  Start 00010004   end = 00010000
+joined below | [[00010000, 00010007]] | 8
+add backwards | argument | Start address must be less than or equal to end address:  Start 00010009   end = 00010008
+delete backwards | argument | Start address (00010009) is greater than end address (00010008)
+holds backwards | argument | Start address must be less than or equal to end address:  Start 00010009   end = 00010008
+meets backwards | True
+meets apart | False
+back from inside | ['[00010008, 00010009]', '[00010000, 00010003]']
+back from a gap | ['[00010000, 00010003]']
+forward from a gap | ['[00010008, 00010009]', '[0001000c, 0001000c]']
+addresses back | ['00010009', '00010008', '00010003', '00010002', '00010001', '00010000']
+addresses back from a gap | ['00010003', '00010002', '00010001', '00010000']
+addresses from a gap | ['0001000c']
+same | True | False
+equal sets | True | False
+whole set | 4294967296
+one address set | [[00010000, 00010000]] | 1
+set of a range | [[00010000, 00010003]]
+back from a low | ['[00010008, 00010009]', '[00010000, 00010003]']
+iterator back | ['[0001000c, 0001000c]', '[00010008, 00010009]', '[00010000, 00010003]']
+iterator back from | ['[00010008, 00010009]', '[00010000, 00010003]']
+addresses all back | ['0001000c', '00010009', '00010008', '00010003', '00010002', '00010001', '00010000']
+same lows | False
+factory | True | None
+valid | True
+asked | 00010010 | 00010020 | 00010030
+parse no address | argument | Invalid address zz
+made | made(00020000 - 00020003) | True | True | False | False
+made | blank(00030000 - 0003000f) | False | True | False | False
+blocks | ['ram(00010000 - 0001002e)', 'made(00020000 - 00020003)', 'blank(00030000 - 0003000f)']
+found | True | blank
+memory now | [00010000, 0001002e] [00020000, 00020003] [00030000, 0003000f]  | 67
+memory sets | [[00010000, 0001002e]] | [[00010000, 0001002e] [00020000, 00020003]]
+block edge | True | False
+made bytes | -128 | 32767
+made bytes big | -129 | -1
+no bytes | memory | Attempted to read from uninitialized block
+no flat bytes | memory | Unable to read bytes at ram:00030000
+array slice | [-128, -1]
+bytes past the end | [-1, 127, 0, 0]
+no bytes asked | [] | []
+int past the end | memory | Could not get int at ram:00020002
+float past the end | memory | Could not get int at ram:00020002
+this program | True | True
+is beans | True | False | True | True
+block beans | 00020000 | 00020003 | made | 16 | 16
+blocks apart | False
+no bean | False | False
+memory ranges | ['[00010000, 0001002e]', '[00020000, 00020003]', '[00030000, 0003000f]']
+cleared | True | True | False
+emptied | True | 0 | [empty]
+

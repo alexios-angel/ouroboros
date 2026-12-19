@@ -25,6 +25,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.api import bsim, export, headless, sleigh, workspace
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.objects import importable
 from ouroboros.api.script import SHIPPED, Current, Headless, Script
 from ouroboros.codegen import names
 from ouroboros.core.interfaces import Frontend
@@ -586,7 +587,8 @@ def _shell(args: argparse.Namespace) -> int:
         shell = Script(scripts, Current(FlatProgramAPI(analysis)), Path("shell"), ())
         banner = f"ouro shell on {analysis.program.path.name}: Ghidra's script names, in Python"
         try:
-            code.interact(banner=banner, local=shell.namespace(), exitmsg="")
+            with importable():
+                code.interact(banner=banner, local=shell.namespace(), exitmsg="")
         finally:
             shell.release()
     return 0

@@ -606,8 +606,13 @@ def test_memory_a_block_was_not_loaded_with_is_not_read_or_written(tmp_path: Pat
         program.commit()
     with FlatProgramAPI(project) as api:
         assert api.getLong(end + 0x100) == int.from_bytes(data_sample()[:8], "little")
-        with pytest.raises(MemoryAccessException, match="read from uninitialized block"):
+        # Ghidra reads a number across blocks and stops at one that is not initialized.
+        with pytest.raises(
+            MemoryAccessException, match=f"Could not get short at ram:{end + 0x107:08x}"
+        ):
             api.getShort(end + 0x107)
+        with pytest.raises(MemoryAccessException, match="read from uninitialized block"):
+            api.getByte(end + 0x108)
         with pytest.raises(MemoryAccessException, match="write to an uninitialized block"):
             api.setBytes(end + 0x107, b"\0\0")
         with pytest.raises(MemoryAccessException, match=f"ram:{end + 0x10:08x} does not exist"):

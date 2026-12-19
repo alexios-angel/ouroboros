@@ -51,36 +51,48 @@ SEARCH_PIECE = 1 << 20
 SEARCH_REACH = 4096
 
 
-class MemoryAccessException(Exception):
+class JavaException(Exception):
+    """An error as Ghidra's Java has it: a script asks it for its message."""
+
+    # What it says when it is made with nothing to say; Java's say nothing.
+    unsaid: str | None = None
+
+    def getMessage(self) -> str | None:
+        return str(self.args[0]) if self.args else self.unsaid
+
+
+class MemoryAccessException(JavaException):
     """No memory holds what was asked for, as Ghidra says it."""
 
 
-class CodeUnitInsertionException(Exception):
+class CodeUnitInsertionException(JavaException):
     """What was to be defined would overlap what is defined already, as Ghidra says it."""
 
 
-class DuplicateNameException(Exception):
+class DuplicateNameException(JavaException):
     """A name is taken already, as Ghidra says it."""
 
 
-class InvalidInputException(Exception):
+class InvalidInputException(JavaException):
     """What was given cannot be used, as Ghidra says it."""
 
 
-class IllegalArgumentException(Exception):
+class IllegalArgumentException(JavaException):
     """What was given is not allowed, as Ghidra says it."""
 
 
-class IllegalStateException(Exception):
+class IllegalStateException(JavaException):
     """The program cannot take more, as Ghidra says it."""
 
 
-class MemoryConflictException(Exception):
+class MemoryConflictException(JavaException):
     """A block would lie over memory there is, as Ghidra says it."""
 
 
-class AddressOverflowException(Exception):
+class AddressOverflowException(JavaException):
     """An address would go past the end of its space, as Ghidra says it."""
+
+    unsaid = "Displacement would result in an illegal address value."
 
 
 MASK64 = (1 << 64) - 1
@@ -225,35 +237,48 @@ class FlatProgramAPI:
     # Memory
 
     def getBytes(self, address: int, length: int) -> bytes:
-        return self.program.read(address, length)
+        """`length` bytes from `address`, as Ghidra reads them: from blocks with bytes that
+        follow one another, and 0 for each byte after them."""
+        return self._run(address, length).ljust(length, b"\0")
+
+    def _place(self, address: int) -> str:
+        """An address as Ghidra writes it with its space, in what it refuses."""
+        return f"{self.analysis.language.default_space.name}:{self._text(address)}"
 
     def _initialized(self, address: int, length: int, attempt: str) -> None:
         """Refuse, in Ghidra's words, where no block holds `address`, or where the bytes from
         there go past what their block was loaded with."""
         block = self.program.segment_at(address)
         if block is None:
-            space = self.analysis.language.default_space.name
-            raise MemoryAccessException(
-                f"Address {space}:{self._text(address)} does not exist in memory"
-            )
+            raise MemoryAccessException(f"Address {self._place(address)} does not exist in memory")
         if block.start + block.file_size < min(address + length, block.stop):
             raise MemoryAccessException(f"Attempted to {attempt} uninitialized block")
 
-    def _exactly(self, address: int, length: int) -> bytes:
-        self._initialized(address, length, "read from")
-        data = self.program.read(address, length)
-        if len(data) < length:
-            raise MemoryAccessException(f"no memory holds {length} bytes at {address:#x}")
-        return data
+    def _run(self, address: int, length: int) -> bytes:
+        """What Ghidra's `Memory.getBytes` reads at `address`: up to `length` bytes, from blocks
+        with bytes that follow one another. A read of none is refused in its words."""
+        held = self._file_bytes(address, length)
+        if length > 0 and not held:
+            raise MemoryAccessException(f"Unable to read bytes at {self._place(address)}")
+        return held
 
     def _order(self) -> Literal["little", "big"]:
         return "big" if self.analysis.language.bigendian else "little"
 
-    def _number(self, address: int, length: int) -> int:
-        return int.from_bytes(self._exactly(address, length), self._order())
+    def _number(
+        self, address: int, length: int, order: Literal["little", "big"] | None = None
+    ) -> int:
+        """The number of `length` bytes at `address`, unsigned, in the program's byte order or
+        in `order`; refused in Ghidra's words where memory has fewer bytes there."""
+        data = self._run(address, length)
+        if len(data) < length:
+            word = {2: "short", 4: "int", 8: "long"}[length]
+            raise MemoryAccessException(f"Could not get {word} at {self._place(address)}")
+        return int.from_bytes(data, order or self._order())
 
     def getByte(self, address: int) -> int:
-        return self._exactly(address, 1)[0]
+        self._initialized(address, 1, "read from")
+        return self.program.read(address, 1)[0]
 
     def getShort(self, address: int) -> int:
         return self._number(address, 2)
@@ -265,8 +290,9 @@ class FlatProgramAPI:
         return self._number(address, 8)
 
     def _real(self, address: int, letter: str, length: int) -> float:
-        order = ">" if self._order() == "big" else "<"
-        return struct.unpack(f"{order}{letter}", self._exactly(address, length))[0]
+        # Ghidra reads the bits as a number first, and refuses as it does for one.
+        bits = self._number(address, length)
+        return struct.unpack(f">{letter}", bits.to_bytes(length, "big"))[0]
 
     def getFloat(self, address: int) -> float:
         return self._real(address, "f", 4)

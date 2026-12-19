@@ -398,13 +398,17 @@ def test_the_shell_has_a_scripts_names(
 ) -> None:
     target = tmp_path / "basic.O0"
     shutil.copy(BASIC, target)
-    typed = 'println(getFunction("gcd").entry)\ncurrentProgram.getName()\n'
+    typed = (
+        'println(getFunction("gcd").entry)\ncurrentProgram.getName()\n'
+        "from ghidra.program.model.address import AddressSet\nprintln(AddressSet())\n"
+    )
     monkeypatch.setattr(sys, "stdin", io.StringIO(typed))
     assert main(["shell", str(target)]) == 0
     printed = capsys.readouterr().out
     with ProgramDB(f"{target}.ouro") as program:
         gcd = next(one for one in program.functions() if one.name == "gcd")
     assert f"{gcd.entry}\n" in printed and "'basic.O0'" in printed
+    assert "[empty]\n" in printed
 
 
 def test_writes_bookmarks_and_removing_a_function(tmp_path: Path) -> None:

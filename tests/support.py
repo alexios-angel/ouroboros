@@ -512,6 +512,42 @@ def golden_data(name: str) -> Path:
     return CORPUS / "golden" / "data" / f"{name}.txt"
 
 
+# Python scripts for Ghidra, each run unchanged by Ghidra's PyGhidra
+# (`tools/golden/dump_objects.py`) and by `ouro headless` (`tests/unit/test_objects.py`), on
+# `equate_sample` loaded raw at `DATA_BASE` as each of these languages, by a short name. What
+# a script prints is its golden.
+OBJECT_SCRIPTS = CORPUS / "scripts"
+OBJECT_LANGUAGES = {"x86-64": "x86:LE:64:default", "x86-32": "x86:LE:32:default"}
+
+
+def object_options(sample: Path, script: str, language: str) -> list[str]:
+    """What both are given after the project's place and name: `sample` imported as
+    `language` (a short name) with no analysis and `script` run on it, then the project
+    deleted."""
+    return [
+        "-import",
+        str(sample),
+        "-loader",
+        "BinaryLoader",
+        "-loader-baseAddr",
+        hex(DATA_BASE),
+        "-processor",
+        OBJECT_LANGUAGES[language],
+        "-cspec",
+        "gcc",
+        "-noanalysis",
+        "-scriptPath",
+        str(OBJECT_SCRIPTS),
+        "-postScript",
+        script,
+        "-deleteProject",
+    ]
+
+
+def golden_objects(script: str, language: str) -> Path:
+    return CORPUS / "golden" / "objects" / f"{Path(script).stem}-{language}.txt"
+
+
 def export_sample(scratch: Path) -> Path:
     """A project file made by hand for the exporters' goldens, so that they show what each
     exporter writes and nothing of what the analysis finds: two functions, labels, strings, each

@@ -76,5 +76,20 @@ in `support/analyzeHeadless`, with no analysis, and runs `ghidra/DumpData.java`
 with the case's steps, which writes what each step gave under
 `tests/corpus/golden/data/`. It runs Java with a heap of 768 MiB.
 
+## Objects
+
+```bash
+GHIDRA_INSTALL_DIR=<ghidra>/libexec uv run tools/golden/dump_objects.py
+```
+
+runs each Python script under `tests/corpus/scripts/` in Ghidra's PyGhidra, on
+`tests.support.equate_sample` loaded raw as each language of
+`tests.support.OBJECT_LANGUAGES`, with no analysis, and writes what the script
+prints under `tests/corpus/golden/objects/`. `pyghidra_printed.py` starts Ghidra
+with only the script's printing going to the file. PyGhidra is installed by uv from
+the wheel Ghidra ships (`Ghidra/Features/PyGhidra/pypkg/dist`, which the script
+gives uv as `UV_FIND_LINKS`) and JPype from PyPI, for this run alone: neither is a
+dependency of `ouro`. It runs Java with a heap of 768 MiB.
+
 None of these writes over what exists: to make a file again, delete it first and
 say why in the commit.

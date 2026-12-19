@@ -4,8 +4,10 @@ A script is a Python file. It runs with the names of Ghidra's `GhidraScript` and
 `HeadlessScript` in its namespace, beside those of the flat interface
 (`api/flat.py`): `currentProgram`, `currentAddress`, `monitor`, `println`,
 `printf`, `printerr`, `getScriptArgs`, `runScript`, the `askXxx` methods and the
-headless methods. A script that `ouro` ships asks for the same through
-`running()`, so that ruff and ty can check it.
+headless methods. These take and give Ghidra's objects (`api/objects.py`), and the
+script may import Ghidra's classes from Ghidra's packages. A script that `ouro`
+ships asks for the flat interface itself through `running()`, so that ruff and ty
+can check it.
 
 An `askXxx` method takes the script's next argument, when the script was given
 any, and otherwise the value that its parameters, joined by one space, name in
@@ -31,7 +33,8 @@ from typing import Any, NamedTuple, TextIO, TypeVar
 
 from lark import Token, Transformer, v_args
 
-from ouroboros.api.flat import FlatProgramAPI, Monitor, Program
+from ouroboros.api.flat import FlatProgramAPI, IllegalArgumentException, Monitor, Program
+from ouroboros.api.objects import Objects, importable
 from ouroboros.core.grammar import Grammar
 from ouroboros.sleigh.specs import all_languages
 
@@ -219,7 +222,7 @@ def running() -> Script:
     return _RUNNING.get()
 
 
-def _methods(owner: object, leave: frozenset[str] = frozenset()) -> dict[str, object]:
+def _methods(owner: object, leave: frozenset[str] = frozenset()) -> dict[str, Callable[..., Any]]:
     """The methods of `owner` that a script calls by name: those whose names begin with a
     small letter, as Ghidra's do."""
     kind = type(owner)
@@ -259,13 +262,17 @@ class Script:
         return Monitor() if self.current is None else self.current.api.monitor
 
     def namespace(self) -> dict[str, object]:
-        """What the script sees: the flat interface for its program, these methods, and
-        the variables Ghidra gives a script."""
+        """What the script sees: the flat interface for its program and these methods,
+        taking and giving Ghidra's objects, and the variables Ghidra gives a script."""
+        made = Objects(self.currentProgram)
         names: dict[str, object] = {}
-        program = self.currentProgram
         if self.current is not None:
-            names.update(_methods(self.current.api, frozenset({"close"})))
-        names.update(_methods(self, frozenset({"namespace", "release"})))
+            for name, method in _methods(self.current.api, frozenset({"close"})).items():
+                names[name] = made.method(name, method)
+            names["toAddr"] = made.toAddr
+        for name, method in _methods(self, frozenset({"namespace", "release"})).items():
+            names[name] = made.method(name, method, unwrap=False)
+        program = made.program
         names.update(
             currentProgram=program,
             currentAddress=None if program is None else program.getMinAddress(),
@@ -367,8 +374,20 @@ class Script:
         return self._ask(_key(title, question), _true)
 
     def askAddress(self, title: str, message: str, defaultValue: str | None = None) -> int:
-        """An address, in hexadecimal with or without `0x`, as Ghidra writes one."""
-        return self._ask(_key(title, message), lambda text: int(text, 16), defaultValue)
+        """An address, read by `parseAddress`."""
+        return self._ask(_key(title, message), self.parseAddress, defaultValue)
+
+    def parseAddress(self, val: str) -> int:
+        """`val` read as the program's address factory reads an address (`10000`, `0x10000`,
+        `ram:10000`), and refused as Ghidra refuses it. With no program, where Ghidra has
+        no address, it is read as a number in hexadecimal."""
+        program = Objects(self.currentProgram).program
+        if program is None:
+            return int(val, 16)
+        found = program.getAddressFactory().getAddress(val)
+        if found is None:
+            raise IllegalArgumentException(f"Invalid address {val}")
+        return found
 
     def askBytes(self, title: str, message: str) -> bytes:
         """Bytes in hexadecimal, as `AA BB CC` or `AABBCC`."""
@@ -518,7 +537,8 @@ def run(
         script = Script(headless, current, path, args)
         token = _RUNNING.set(script)
         try:
-            runpy.run_path(str(path), init_globals=script.namespace(), run_name="__main__")
+            with importable():
+                runpy.run_path(str(path), init_globals=script.namespace(), run_name="__main__")
         finally:
             _RUNNING.reset(token)
             script.release()

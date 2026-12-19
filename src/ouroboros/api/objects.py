@@ -1,0 +1,1051 @@
+"""Ghidra's objects, made of `ouro`'s model, for scripts.
+
+Ghidra's flat interface hands a script Java objects, and the script asks them for what
+they hold: `getFunctionAt(address).getEntryPoint().getOffset()`, or, with the beans of
+PyGhidra, `function.entryPoint.offset`. `api/flat.py` keeps `ouro`'s model in records and
+plain numbers; this module gives a script those as Ghidra's objects:
+
+- an address is a number (`Address`, a subclass of `int`) that also answers as Ghidra's
+  `Address` does, in the program's address space (`AddressSpace`);
+- `AddressSet` and `AddressRange` are Ghidra's sets and ranges of addresses, and
+  `AddressFactory` makes addresses from text;
+- `Program`, `Memory` and `MemoryBlock` answer as Ghidra's do, over `api/flat.py`'s
+  `Program` and the records it gives;
+- each object answers `x.foo` with `x.getFoo()` or `x.isFoo()`, as PyGhidra's beans do,
+  and an iterator answers `hasNext` and `next` as well as Python's `for`;
+- `Objects` gives a script the flat interface's methods with these in and out, and numbers
+  read from memory signed, as Java reads them; `importable` lets the script import the
+  classes from Ghidra's packages.
+
+What Ghidra's objects do that `ouro`'s model has nothing for is not here: a script that
+asks for it gets an `AttributeError` or an `ImportError` that names it.
+"""
+
+from __future__ import annotations
+
+import bisect
+import functools
+import string
+import sys
+from collections.abc import Callable, Generator, Iterable, Iterator
+from contextlib import contextmanager
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
+
+from ouroboros.api import flat
+from ouroboros.api.flat import (
+    AddressOverflowException,
+    IllegalArgumentException,
+    IllegalStateException,
+    JavaException,
+    MemoryAccessException,
+    MemoryConflictException,
+    _long,
+)
+from ouroboros.db.program import Segment
+
+if TYPE_CHECKING:
+    from ouroboros.sleigh.language import Space
+
+LONG = 1 << 64
+
+
+class AddressOutOfBoundsException(JavaException):
+    """An address that its space does not hold, as Ghidra says it."""
+
+    unsaid = "Address not contained in memory."
+
+
+class AddressFormatException(JavaException):
+    """Text that is no address, as Ghidra says it."""
+
+    unsaid = "Cannot parse string into address."
+
+
+class Bean:
+    """Gives `x.foo` for `x.getFoo()` or `x.isFoo()`, as PyGhidra's beans do."""
+
+    __slots__ = ()
+
+    def __getattr__(self, name: str) -> Any:
+        if name[:1].islower():
+            tail = name[0].upper() + name[1:]
+            for prefix in ("get", "is"):
+                method = getattr(type(self), prefix + tail, None)
+                if callable(method):
+                    return method(self)
+        raise AttributeError(f"{type(self).__name__} has no {name}")
+
+
+class Wrapper(Bean):
+    """One of `ouro`'s records or objects as Ghidra's object: what this has no getter for is
+    read through to what it wraps, a field (`function.entry`) or a getter of its own."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        try:
+            return super().__getattr__(name)
+        except AttributeError:
+            pass
+        inner = self._inner
+        if hasattr(inner, name):
+            return getattr(inner, name)
+        tail = name[:1].upper() + name[1:]
+        for prefix in ("get", "is"):
+            method = getattr(inner, prefix + tail, None)
+            if callable(method):
+                return method()
+        raise AttributeError(f"{type(self).__name__} has no {name}")
+
+
+class JavaIterator(Bean):
+    """An iterator that a script may walk with `for`, or with `hasNext` and `next` as in
+    Java."""
+
+    __slots__ = ("_ahead", "_items")
+
+    _NONE: Any = object()
+
+    def __init__(self, items: Iterable[Any]) -> None:
+        self._items = iter(items)
+        self._ahead = self._NONE
+
+    def hasNext(self) -> bool:
+        if self._ahead is self._NONE:
+            self._ahead = next(self._items, self._NONE)
+        return self._ahead is not self._NONE
+
+    def next(self) -> Any:
+        if not self.hasNext():
+            raise StopIteration
+        item, self._ahead = self._ahead, self._NONE
+        return item
+
+    def __iter__(self) -> JavaIterator:
+        return self
+
+    def __next__(self) -> Any:
+        return self.next()
+
+
+class AddressSpace(Bean):
+    """An address space of the program's language, as Ghidra's `AddressSpace` answers.
+    `ouro` reads memory in the language's default space only."""
+
+    __slots__ = ("space",)
+
+    def __init__(self, space: Space) -> None:
+        self.space = space
+
+    def getName(self) -> str:
+        return self.space.name
+
+    def getSize(self) -> int:
+        """The size of an address, in bits."""
+        return 8 * self.space.size
+
+    def getPointerSize(self) -> int:
+        return self.space.size
+
+    def getAddressableUnitSize(self) -> int:
+        return 1
+
+    def getSpaceID(self) -> int:
+        """Ghidra's number for the space: its index in the language, the size of its
+        addresses and its kind, memory (1)."""
+        size = {8: 0, 16: 1, 32: 2, 64: 3}.get(self.getSize(), 7)
+        return self.space.index << 7 | size << 4 | 1
+
+    def getMinAddress(self) -> Address:
+        return Address(0, self)
+
+    def getMaxAddress(self) -> Address:
+        return Address(self.space.mask, self)
+
+    def getAddress(self, offset: int | str) -> Address | None:
+        """The address at `offset`, or written as `text` (`10000`, `0x10000` or
+        `ram:10000`): None for text that names another space. A negative offset is
+        a Java `long`, taken back from sign extension as Ghidra takes it."""
+        if isinstance(offset, str):
+            return self._parse(offset)
+        top = self.space.mask
+        if -top - 1 <= offset < 0:
+            offset += top + 1
+        if not 0 <= offset <= top:
+            raise AddressOutOfBoundsException(
+                f"Offset must be between 0x0 and 0x{top:x}, got 0x{offset % LONG:x} instead!"
+            )
+        return Address(offset, self)
+
+    def _parse(self, text: str) -> Address | None:
+        digits = text
+        if ":" in text:
+            name, _, digits = text.rpartition(":")
+            if name != self.space.name:
+                return None
+        if digits[:2] in ("0x", "0X"):
+            digits = digits[2:]
+        # Read as Java's `BigInteger` reads hexadecimal: a sign, then digits only.
+        body = digits[1:] if digits[:1] in "+-" else digits
+        if not body or body.strip(string.hexdigits):
+            raise AddressFormatException(f"{text} contains invalid address hex offset")
+        offset = int(digits, 16)
+        # Java's `BigInteger.bitLength`, then the `long` it gives.
+        if (offset if offset >= 0 else ~offset).bit_length() > 64:
+            raise AddressFormatException(f"unsupported address offset: {digits}")
+        try:
+            return self.getAddress(_long(offset))
+        except AddressOutOfBoundsException as error:
+            raise AddressFormatException(str(error)) from None
+
+    def truncateOffset(self, offset: int) -> int:
+        """`offset` cut to the bits of an address, as a Java `long`."""
+        return _long(offset & self.space.mask)
+
+    def isMemorySpace(self) -> bool:
+        return True
+
+    def isLoadedMemorySpace(self) -> bool:
+        return True
+
+    def isNonLoadedMemorySpace(self) -> bool:
+        return False
+
+    def isStackSpace(self) -> bool:
+        return False
+
+    def isRegisterSpace(self) -> bool:
+        return False
+
+    def isConstantSpace(self) -> bool:
+        return False
+
+    def isUniqueSpace(self) -> bool:
+        return False
+
+    def isOverlaySpace(self) -> bool:
+        return False
+
+    def isExternalSpace(self) -> bool:
+        return False
+
+    def hasSignedOffset(self) -> bool:
+        return False
+
+    def toString(self) -> str:
+        return f"{self.space.name}:"
+
+    __str__ = toString
+    __repr__ = toString
+
+    def __eq__(self, other: object) -> bool:
+        # By size and name, as Ghidra's are: two programs' `ram` of one size are one.
+        same = (self.getName(), self.getSize())
+        return isinstance(other, AddressSpace) and (other.getName(), other.getSize()) == same
+
+    def __hash__(self) -> int:
+        return hash(self.space.name)
+
+
+class Address(int, Bean):
+    """An address of the program's memory: the number it is, and Ghidra's `Address` for
+    a script. `+` and `-` give plain numbers, as for any number; `add` and `subtract` give
+    addresses and are refused past either end of the space, as in Ghidra."""
+
+    space: AddressSpace
+
+    def __new__(cls, offset: int, space: AddressSpace) -> Address:
+        address = super().__new__(cls, offset)
+        address.space = space
+        return address
+
+    def _at(self, offset: int) -> Address:
+        return Address(offset, self.space)
+
+    def getOffset(self) -> int:
+        """The offset as a Java `long`: past 2**63 it is negative, as in Ghidra."""
+        return _long(self)
+
+    def getUnsignedOffset(self) -> int:
+        """The offset as Ghidra gives it for a space whose offsets are not signed: a Java
+        `long`, as `getOffset` is."""
+        return _long(self)
+
+    def getAddressableWordOffset(self) -> int:
+        return _long(self)
+
+    def getAddressSpace(self) -> AddressSpace:
+        return self.space
+
+    def getSize(self) -> int:
+        return self.space.getSize()
+
+    def getPhysicalAddress(self) -> Address:
+        return self
+
+    def getNewAddress(self, offset: int) -> Address | None:
+        return self.space.getAddress(offset)
+
+    def addNoWrap(self, displacement: int) -> Address:
+        if displacement < 0:
+            return self.subtractNoWrap(-displacement)
+        size = 1 << self.space.getSize()
+        if size < LONG and displacement > size:
+            raise AddressOverflowException(f"Address Overflow in add: {self} + 0x{displacement:x}")
+        if self + displacement > self.space.space.mask:
+            raise AddressOverflowException(f"Address Overflow in add: {self} 0x{displacement:x}")
+        return self._at(self + displacement)
+
+    def subtractNoWrap(self, displacement: int) -> Address:
+        if displacement < 0:
+            if displacement == -(1 << 63):
+                raise AddressOverflowException(
+                    f"Address Overflow in subtract: {self} - 0x{displacement % LONG:x}"
+                )
+            return self.addNoWrap(-displacement)
+        if self - displacement < 0:
+            raise AddressOverflowException(
+                f"Address Overflow in subtract: {self} - 0x{displacement:x}"
+            )
+        return self._at(self - displacement)
+
+    def add(self, displacement: int) -> Address:
+        try:
+            return self.addNoWrap(displacement)
+        except AddressOverflowException as error:
+            raise AddressOutOfBoundsException(str(error)) from None
+
+    def subtract(self, other: int) -> Any:
+        """The distance to another address, as a Java `long`; or the address `other` bytes
+        before this one."""
+        if isinstance(other, Address):
+            return _long(self - other)
+        try:
+            return self.subtractNoWrap(other)
+        except AddressOverflowException as error:
+            raise AddressOutOfBoundsException(str(error)) from None
+
+    def addWrap(self, displacement: int) -> Address:
+        return self._at((self + displacement) & self.space.space.mask)
+
+    def subtractWrap(self, displacement: int) -> Address:
+        return self._at((self - displacement) & self.space.space.mask)
+
+    addWrapSpace = addWrap
+    subtractWrapSpace = subtractWrap
+
+    def next(self) -> Address | None:
+        return None if self == self.space.space.mask else self._at(self + 1)
+
+    def previous(self) -> Address | None:
+        return None if self == 0 else self._at(self - 1)
+
+    def isSuccessor(self, other: Address) -> bool:
+        return self.hasSameAddressSpace(other) and other == self + 1
+
+    def compareTo(self, other: Address) -> int:
+        return (self > other) - (self < other)
+
+    def equals(self, other: object) -> bool:
+        return (
+            isinstance(other, Address) and int(self) == int(other) and (other.space == self.space)
+        )
+
+    def hasSameAddressSpace(self, other: Address) -> bool:
+        return other.space == self.space
+
+    def isMemoryAddress(self) -> bool:
+        return True
+
+    def isLoadedMemoryAddress(self) -> bool:
+        return True
+
+    def isNonLoadedMemoryAddress(self) -> bool:
+        return False
+
+    def isStackAddress(self) -> bool:
+        return False
+
+    def isRegisterAddress(self) -> bool:
+        return False
+
+    def isConstantAddress(self) -> bool:
+        return False
+
+    def isUniqueAddress(self) -> bool:
+        return False
+
+    def isExternalAddress(self) -> bool:
+        return False
+
+    def isVariableAddress(self) -> bool:
+        return False
+
+    def toString(self, first: bool | str | None = None, digits: bool | int = 8) -> str:
+        """As Ghidra writes the address: `toString()`, `toString(prefix)`,
+        `toString(showSpace)`, `toString(showSpace, pad)` or `toString(showSpace, digits)`."""
+        if isinstance(first, str):
+            return first + self.toString(False)
+        if isinstance(digits, bool):
+            digits = 16 if digits else 8
+        width = min(digits, (self.space.getSize() - 1) // 4 + 1)
+        shown = str(self.space) if first else ""
+        return f"{shown}{int(self):0{width}x}"
+
+    def __str__(self) -> str:
+        return self.toString()
+
+    __repr__ = __str__
+
+
+class AddressRange(Bean):
+    """The addresses from one to another, both in, as Ghidra's `AddressRange` is."""
+
+    __slots__ = ("high", "low")
+
+    def __init__(self, low: Address, high: Address) -> None:
+        if high < low:
+            low, high = high, low
+        self.low, self.high = low, high
+
+    def getMinAddress(self) -> Address:
+        return self.low
+
+    def getMaxAddress(self) -> Address:
+        return self.high
+
+    def getLength(self) -> int:
+        """How many addresses the range holds, as a Java `long`: 0 for a whole space of 64
+        bits."""
+        return _long(self.high - self.low + 1)
+
+    def getBigLength(self) -> int:
+        return self.high - self.low + 1
+
+    def getAddressSpace(self) -> AddressSpace:
+        return self.low.space
+
+    def contains(self, address: int) -> bool:
+        return self.low <= address <= self.high
+
+    def intersects(self, other: AddressRange | int, high: int | None = None) -> bool:
+        low = other.low if isinstance(other, AddressRange) else other
+        high = other.high if isinstance(other, AddressRange) else high
+        return low is not None and high is not None and low <= self.high and self.low <= high
+
+    def compareTo(self, other: AddressRange | Address) -> int:
+        """Against a range, by the lowest addresses and then the highest; against an address,
+        -1 for a range below it, 1 for one above it and 0 for one that holds it."""
+        if isinstance(other, Address):
+            return -1 if self.high < other else 1 if self.low > other else 0
+        return self.low.compareTo(other.low) or self.high.compareTo(other.high)
+
+    def iterator(self) -> JavaIterator:
+        return JavaIterator(self.low._at(offset) for offset in range(self.low, self.high + 1))
+
+    __iter__ = iterator
+
+    def equals(self, other: object) -> bool:
+        return self == other
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, AddressRange) and (other.low, other.high) == (
+            self.low,
+            self.high,
+        )
+
+    def __hash__(self) -> int:
+        return hash((int(self.low), int(self.high)))
+
+    def toString(self) -> str:
+        return f"[{self.low}, {self.high}]"
+
+    __str__ = toString
+    __repr__ = toString
+
+
+# What Ghidra says of two ends of a range the wrong way round.
+ORDERED = "Start address must be less than or equal to end address:  Start {low}   end = {high}"
+
+
+class AddressSet(Bean):
+    """A set of addresses, kept as ranges in order with none touching another, as Ghidra's
+    `AddressSet` keeps it. It is made empty, of one address, of the addresses from one to
+    another, or of a range or another set."""
+
+    __slots__ = ("_highs", "_lows")
+
+    def __init__(self, *what: Any) -> None:
+        self._lows: list[Address] = []
+        self._highs: list[Address] = []
+        if what and hasattr(what[0], "getMemory"):
+            what = what[1:]  # Ghidra's `AddressSet(program, start, end)`.
+        if what:
+            self.add(*what)
+
+    @staticmethod
+    def _ranges(what: tuple[Any, ...], refusal: str = "") -> list[tuple[Address, Address]]:
+        """The ranges of one address, of two that end a range, of a range or of a set. Two
+        ends the wrong way round are refused with `refusal`, when there is one."""
+        if len(what) == 2:
+            low, high = what
+            if refusal and low > high:
+                raise IllegalArgumentException(refusal.format(low=low, high=high))
+            return [(low, high)]
+        (one,) = what
+        if isinstance(one, AddressSet):
+            return list(zip(one._lows, one._highs, strict=True))
+        if isinstance(one, AddressRange):
+            return [(one.low, one.high)]
+        return [(one, one)]
+
+    def add(self, *what: Any) -> AddressSet:
+        for low, high in self._ranges(what, ORDERED):
+            self._add(low, high)
+        return self
+
+    def addRange(self, low: Address, high: Address) -> None:
+        self.add(low, high)
+
+    def _add(self, low: Address, high: Address) -> None:
+        # Every range that touches the new one is taken into it.
+        first = bisect.bisect_left(self._highs, low - 1)
+        last = bisect.bisect_right(self._lows, high + 1)
+        if first < last:
+            low = min(low, self._lows[first])
+            high = max(high, self._highs[last - 1])
+        self._lows[first:last] = [low]
+        self._highs[first:last] = [high]
+
+    def delete(self, *what: Any) -> AddressSet:
+        refusal = "Start address ({low}) is greater than end address ({high})"
+        for low, high in self._ranges(what, refusal):
+            self._delete(low, high)
+        return self
+
+    def deleteRange(self, low: Address, high: Address) -> None:
+        self.delete(low, high)
+
+    def _delete(self, low: Address, high: Address) -> None:
+        first = bisect.bisect_left(self._highs, low)
+        last = bisect.bisect_right(self._lows, high)
+        kept: list[tuple[Address, Address]] = []
+        for start, stop in zip(self._lows[first:last], self._highs[first:last], strict=True):
+            if start < low:
+                kept.append((start, low._at(low - 1)))
+            if stop > high:
+                kept.append((high._at(high + 1), stop))
+        self._lows[first:last] = [start for start, _ in kept]
+        self._highs[first:last] = [stop for _, stop in kept]
+
+    def clear(self) -> None:
+        self._lows.clear()
+        self._highs.clear()
+
+    def contains(self, *what: Any) -> bool:
+        for low, high in self._ranges(what, ORDERED):
+            index = bisect.bisect_right(self._lows, low) - 1
+            if index < 0 or self._highs[index] < high:
+                return False
+        return True
+
+    def intersects(self, *what: Any) -> bool:
+        # Two ends the wrong way round meet the set where one of its ranges holds both, as
+        # in Ghidra.
+        for low, high in self._ranges(what):
+            index = bisect.bisect_left(self._highs, low)
+            if index < len(self._lows) and self._lows[index] <= high:
+                return True
+        return False
+
+    def isEmpty(self) -> bool:
+        return not self._lows
+
+    def getMinAddress(self) -> Address | None:
+        return self._lows[0] if self._lows else None
+
+    def getMaxAddress(self) -> Address | None:
+        return self._highs[-1] if self._highs else None
+
+    def getNumAddresses(self) -> int:
+        """How many addresses the set holds, as a Java `long`."""
+        ranges = zip(self._lows, self._highs, strict=True)
+        return _long(sum(high - low + 1 for low, high in ranges))
+
+    def getNumAddressRanges(self) -> int:
+        return len(self._lows)
+
+    def _list(self) -> list[AddressRange]:
+        return [AddressRange(low, high) for low, high in zip(self._lows, self._highs, strict=True)]
+
+    def getAddressRanges(self, first: bool | Address = True, forward: bool = True) -> JavaIterator:
+        """The ranges in order, or from the one that holds or follows `start`."""
+        ranges = self._list()
+        if isinstance(first, Address):
+            ranges = [one for one in ranges if one.high >= first]
+            if not forward:
+                ranges = [one for one in self._list() if one.low <= first][::-1]
+        elif not first:
+            ranges.reverse()
+        return JavaIterator(ranges)
+
+    iterator = getAddressRanges
+
+    def __iter__(self) -> Iterator[AddressRange]:
+        return self.getAddressRanges(True)
+
+    def getAddresses(self, first: bool | Address = True, forward: bool = True) -> JavaIterator:
+        """Each address of the set in order, or from `start` on."""
+        start = first if isinstance(first, Address) else None
+        ahead = forward if start is not None else bool(first)
+
+        def walk() -> Iterator[Address]:
+            for one in self._list() if ahead else self._list()[::-1]:
+                offsets = range(one.low, one.high + 1)
+                for offset in offsets if ahead else reversed(offsets):
+                    if start is None or (offset >= start if ahead else offset <= start):
+                        yield one.low._at(offset)
+
+        return JavaIterator(walk())
+
+    def getFirstRange(self) -> AddressRange | None:
+        return AddressRange(self._lows[0], self._highs[0]) if self._lows else None
+
+    def getLastRange(self) -> AddressRange | None:
+        return AddressRange(self._lows[-1], self._highs[-1]) if self._lows else None
+
+    def getRangeContaining(self, address: int) -> AddressRange | None:
+        index = bisect.bisect_right(self._lows, address) - 1
+        if index < 0 or self._highs[index] < address:
+            return None
+        return AddressRange(self._lows[index], self._highs[index])
+
+    def union(self, other: AddressSet) -> AddressSet:
+        return AddressSet(self).add(other)
+
+    def subtract(self, other: AddressSet) -> AddressSet:
+        return AddressSet(self).delete(other)
+
+    def intersect(self, other: AddressSet) -> AddressSet:
+        return self.subtract(self.subtract(other))
+
+    def intersectRange(self, low: Address, high: Address) -> AddressSet:
+        return self.intersect(AddressSet(low, high))
+
+    def xor(self, other: AddressSet) -> AddressSet:
+        return self.union(other).subtract(self.intersect(other))
+
+    def hasSameAddresses(self, other: AddressSet) -> bool:
+        return (self._lows, self._highs) == (other._lows, other._highs)
+
+    def equals(self, other: object) -> bool:
+        return self == other
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, AddressSet) and self.hasSameAddresses(other)
+
+    def toString(self) -> str:
+        if not self._lows:
+            return "[empty]\n"
+        return "[" + " ".join(str(one) for one in self._list()) + "]"
+
+    __str__ = toString
+    __repr__ = toString
+
+
+class AddressFactory(Bean):
+    """The program's address spaces, and addresses made from text, as Ghidra's
+    `AddressFactory` gives them; `ouro` has one space for memory."""
+
+    __slots__ = ("space",)
+
+    def __init__(self, space: AddressSpace) -> None:
+        self.space = space
+
+    def getDefaultAddressSpace(self) -> AddressSpace:
+        return self.space
+
+    def getAddressSpace(self, name: str) -> AddressSpace | None:
+        return self.space if name == self.space.getName() else None
+
+    def getAddressSpaces(self) -> list[AddressSpace]:
+        return [self.space]
+
+    getAllAddressSpaces = getAddressSpaces
+    getPhysicalSpaces = getAddressSpaces
+
+    def getNumAddressSpaces(self) -> int:
+        return 1
+
+    def getAddress(self, text: str) -> Address | None:
+        try:
+            return self.space.getAddress(text)
+        except AddressFormatException:
+            return None
+
+    def isValidAddress(self, address: object) -> bool:
+        return isinstance(address, Address) and address.space == self.space
+
+    def getAddressSet(self, low: Address | None = None, high: Address | None = None) -> AddressSet:
+        if low is None or high is None:
+            return AddressSet(self.space.getMinAddress(), self.space.getMaxAddress())
+        return AddressSet(low, high)
+
+
+class ByteArray(bytes):
+    """Bytes as a Java array of them: each one read signed, from -128 to 127. As bytes it is
+    what memory holds (`bytes(array).hex()`)."""
+
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return ByteArray(super().__getitem__(index))
+        return _signed(super().__getitem__(index), 8)
+
+    def __iter__(self) -> Iterator[int]:
+        return (_signed(one, 8) for one in super().__iter__())
+
+
+def _signed(value: int, bits: int) -> int:
+    """`value`, of `bits` bits, as Java reads it: signed."""
+    return value - (1 << bits) if value >> (bits - 1) else value
+
+
+class MemoryBlock(Wrapper):
+    """A block of the program's memory, as Ghidra's `MemoryBlock` answers; `ouro`'s record
+    of it (`Segment`) is read through."""
+
+    _inner: Segment
+
+    def __init__(self, block: Segment, space: AddressSpace) -> None:
+        super().__init__(block)
+        self._space = space
+
+    def getName(self) -> str:
+        return self._inner.name
+
+    def getStart(self) -> Address:
+        return Address(self._inner.start, self._space)
+
+    def getEnd(self) -> Address:
+        return Address(self._inner.stop - 1, self._space)
+
+    def getSize(self) -> int:
+        return self._inner.size
+
+    def getAddressRange(self) -> AddressRange:
+        return AddressRange(self.getStart(), self.getEnd())
+
+    def contains(self, address: int) -> bool:
+        return self._inner.start <= address < self._inner.stop
+
+    def isInitialized(self) -> bool:
+        return self._inner.file_size > 0
+
+    def isRead(self) -> bool:
+        return self._inner.readable
+
+    def isWrite(self) -> bool:
+        return self._inner.writable
+
+    def isExecute(self) -> bool:
+        return self._inner.executable
+
+    def isLoaded(self) -> bool:
+        return True
+
+    def isVolatile(self) -> bool:
+        return False
+
+    def isOverlay(self) -> bool:
+        return False
+
+    def isMapped(self) -> bool:
+        return False
+
+    def isExternalBlock(self) -> bool:
+        return False
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, MemoryBlock) and other._inner == self._inner
+
+    def __hash__(self) -> int:
+        return hash(self._inner)
+
+    def toString(self) -> str:
+        return f"{self.getName()}({self.getStart()} - {self.getEnd()})"
+
+    __str__ = toString
+    __repr__ = toString
+
+
+class Memory(Wrapper):
+    """The program's memory as Ghidra's `Memory` answers: its blocks, and numbers read from
+    them signed, as Java reads them. It is also the set of addresses its blocks hold, as
+    they are when asked (`contains`, `getMinAddress`, `getAddressRanges`)."""
+
+    def __init__(self, api: flat.FlatProgramAPI, space: AddressSpace) -> None:
+        self._api, self._space = api, space
+
+    def _set(self, ranges: Iterable[tuple[int, int]]) -> AddressSet:
+        found = AddressSet()
+        for start, size in ranges:
+            if size > 0:
+                found.add(Address(start, self._space), Address(start + size - 1, self._space))
+        return found
+
+    @property
+    def _inner(self) -> AddressSet:
+        return self._set((block.start, block.size) for block in self._api.getMemoryBlocks())
+
+    def __iter__(self) -> Iterator[AddressRange]:
+        return iter(self._inner)
+
+    def getBlocks(self) -> list[MemoryBlock]:
+        return [MemoryBlock(block, self._space) for block in self._api.getMemoryBlocks()]
+
+    def getBlock(self, place: int | str) -> MemoryBlock | None:
+        """The block that holds an address, or the block of that name."""
+        block = self._api.getMemoryBlock(place)
+        return None if block is None else MemoryBlock(block, self._space)
+
+    def getSize(self) -> int:
+        return sum(block.size for block in self._api.getMemoryBlocks())
+
+    def getExecuteSet(self) -> AddressSet:
+        blocks = self._api.getMemoryBlocks()
+        return self._set((block.start, block.size) for block in blocks if block.executable)
+
+    def getLoadedAndInitializedAddressSet(self) -> AddressSet:
+        blocks = self._api.getMemoryBlocks()
+        return self._set((block.start, block.file_size) for block in blocks)
+
+    # `ouro` loads every block it has.
+    getAllInitializedAddressSet = getLoadedAndInitializedAddressSet
+
+    def _number(self, address: int, length: int, bigEndian: bool | None) -> int:
+        order = None if bigEndian is None else "big" if bigEndian else "little"
+        return _signed(self._api._number(address, length, order), 8 * length)
+
+    def getByte(self, address: int) -> int:
+        return _signed(self._api.getByte(address), 8)
+
+    def getShort(self, address: int, bigEndian: bool | None = None) -> int:
+        return self._number(address, 2, bigEndian)
+
+    def getInt(self, address: int, bigEndian: bool | None = None) -> int:
+        return self._number(address, 4, bigEndian)
+
+    def getLong(self, address: int, bigEndian: bool | None = None) -> int:
+        return self._number(address, 8, bigEndian)
+
+    def toString(self) -> str:
+        blocks = self.getBlocks()
+        if not blocks:
+            return "[empty]\n"
+        return "".join(f"[{block.getStart()}, {block.getEnd()}] " for block in blocks)
+
+    __str__ = toString
+    __repr__ = toString
+
+
+class CompilerSpec(Bean):
+    """The convention a program was compiled with, as Ghidra's `CompilerSpec` names it."""
+
+    __slots__ = ("name",)
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def getCompilerSpecID(self) -> str:
+        return self.name
+
+
+# The names Ghidra's loaders give the formats they read, by `ouro`'s names for them.
+FORMATS = {
+    "raw": "Raw Binary",
+    "elf": "Executable and Linking Format (ELF)",
+    "pe": "Portable Executable (PE)",
+    "macho": "Mac OS X Mach-O",
+    "ihex": "Intel Hex",
+    "srec": "Motorola Hex",
+    "class": "Java Class File",
+}
+
+
+class Program(Wrapper):
+    """The program a script works on, as Ghidra's `Program` answers. Everything else is
+    read through to `api/flat.py`'s `Program` (`getName`, `analysis`)."""
+
+    _inner: flat.Program
+
+    def __init__(self, program: flat.Program) -> None:
+        super().__init__(program)
+        self._space = AddressSpace(program.api.analysis.language.default_space)
+
+    def getExecutableFormat(self) -> str:
+        made = self._inner.getExecutableFormat()
+        return FORMATS.get(made, made)
+
+    def getCompilerSpec(self) -> CompilerSpec:
+        return CompilerSpec(self._inner.getCompiler())
+
+    def getImageBase(self) -> Address:
+        return Address(self._inner.getImageBase(), self._space)
+
+    def getMinAddress(self) -> Address:
+        return Address(self._inner.getMinAddress(), self._space)
+
+    def getMaxAddress(self) -> Address:
+        return Address(self._inner.getMaxAddress(), self._space)
+
+    def getAddressFactory(self) -> AddressFactory:
+        return AddressFactory(self._space)
+
+    def getMemory(self) -> Memory:
+        return Memory(self._inner.api, self._space)
+
+    def toString(self) -> str:
+        return f"{self._inner.getName()} - .ProgramDB"
+
+    __str__ = toString
+
+
+# The methods whose numbers are addresses, and those whose numbers are read from memory,
+# with the bits each reads, which Java reads signed.
+ADDRESSES = frozenset({"find", "findBytes"})
+SIGNED = {"getByte": 8, "getShort": 16, "getInt": 32, "getLong": 64}
+
+
+def _unwrapped(value: Any) -> Any:
+    """What `api/flat.py` takes for one of Ghidra's objects: the record a wrapper holds,
+    and for a set of addresses (the memory is one) its ranges, each a start and the
+    address after its end."""
+    if isinstance(value, Wrapper):
+        value = value._inner
+    if isinstance(value, AddressSet):
+        return [(low, high + 1) for low, high in zip(value._lows, value._highs, strict=True)]
+    return value
+
+
+class Objects:
+    """The methods a script calls by name, as Ghidra's flat interface has them: they take
+    and give Ghidra's objects where `api/flat.py`'s take and give records and numbers."""
+
+    def __init__(self, program: flat.Program | None) -> None:
+        self.program = None if program is None else Program(program)
+
+    def wrap(self, value: Any) -> Any:
+        """A record or object of `ouro`'s as Ghidra's object; anything else as it is."""
+        if isinstance(value, list):
+            return [self.wrap(one) for one in value]
+        if isinstance(value, flat.Program):
+            if self.program is not None and value is self.program._inner:
+                return self.program
+            return Program(value)
+        if isinstance(value, Segment) and self.program is not None:
+            return MemoryBlock(value, self.program._space)
+        if isinstance(value, bytes):
+            return ByteArray(value)
+        return value
+
+    def _address(self, value: Any) -> Any:
+        if isinstance(value, list):
+            return [self._address(one) for one in value]
+        if isinstance(value, int) and self.program is not None:
+            return Address(value, self.program._space)
+        return value
+
+    def method(
+        self, name: str, method: Callable[..., Any], unwrap: bool = True
+    ) -> Callable[..., Any]:
+        """`method` as a script calls it: what it gives as Ghidra's objects, and what it is
+        given as `ouro`'s records, unless `unwrap` is false (`println` prints what it is
+        given)."""
+        bits = SIGNED.get(name)
+
+        @functools.wraps(method)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if unwrap:
+                args = tuple(map(_unwrapped, args))
+                kwargs = {key: _unwrapped(one) for key, one in kwargs.items()}
+            value = method(*args, **kwargs)
+            if bits is not None:
+                return _signed(value, bits)
+            if name in ADDRESSES:
+                return self._address(value)
+            return self.wrap(value)
+
+        return call
+
+    def toAddr(self, value: int | str) -> Address | None:
+        """An address from a number, or from text as Ghidra's address factory reads it:
+        None for text that is no address."""
+        # A script is given `toAddr` only with a program.
+        assert self.program is not None
+        space = self.program._space
+        if isinstance(value, str):
+            return AddressFactory(space).getAddress(value)
+        # PyGhidra gives a number that fits in a Java `int` to `toAddr(int)`, which reads it
+        # unsigned, and a wider one to `toAddr(long)`.
+        if -(1 << 31) <= value < 0:
+            value += 1 << 32
+        return space.getAddress(value)
+
+
+# The classes a script imports from Ghidra's packages and Java's, by package and name.
+PACKAGES: dict[str, dict[str, type]] = {
+    "ghidra.program.model.address": {
+        "Address": Address,
+        "AddressFactory": AddressFactory,
+        "AddressFormatException": AddressFormatException,
+        "AddressOutOfBoundsException": AddressOutOfBoundsException,
+        "AddressOverflowException": AddressOverflowException,
+        "AddressRange": AddressRange,
+        # The class Ghidra makes a range of; `AddressRange` is its interface.
+        "AddressRangeImpl": AddressRange,
+        "AddressSet": AddressSet,
+        "AddressSpace": AddressSpace,
+    },
+    "ghidra.program.model.mem": {
+        "Memory": Memory,
+        "MemoryAccessException": MemoryAccessException,
+        "MemoryBlock": MemoryBlock,
+        "MemoryConflictException": MemoryConflictException,
+    },
+    "java.lang": {
+        "IllegalArgumentException": IllegalArgumentException,
+        "IllegalStateException": IllegalStateException,
+    },
+}
+
+
+@contextmanager
+def importable() -> Generator[None]:
+    """Ghidra's packages, as `PACKAGES` has them, importable while this lasts. A package
+    or class that is not there is not found, by its name."""
+    made: dict[str, ModuleType] = {}
+    for package, classes in PACKAGES.items():
+        name = ""
+        for part in package.split("."):
+            parent, name = made.get(name), f"{name}.{part}" if name else part
+            if name not in made:
+                made[name] = ModuleType(name)
+                made[name].__dict__["__path__"] = []
+                if parent is not None:
+                    setattr(parent, part, made[name])
+        for named, one in classes.items():
+            setattr(made[package], named, one)
+    kept = {name: sys.modules.get(name) for name in made}
+    sys.modules.update(made)
+    try:
+        yield
+    finally:
+        for name, module in kept.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module

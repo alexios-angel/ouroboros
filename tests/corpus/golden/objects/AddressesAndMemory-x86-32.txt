@@ -1,0 +1,63 @@
+program | sample.bin | x86:LE:32:default | Raw Binary
+compiler | gcc
+bounds | 00000000 | 00010000 | 0001002e
+space | ram: | ram | 32 | 4
+space ends | 00000000 | ffffffff | True
+parsed | 00010004 | 00010008
+not parsed | None | None
+address | 00010000 | 65536 | ram:
+text | ram:00010000 | 0x00010000 | 00010000
+moved | 00010004 | 0000ffff | 00010001 | 0000ffff
+apart | 32 | -32
+order | -1 | 1 | 0
+same | True | False
+top | ffffffff | 4294967295 | None | None
+wrapped | 00000001 | ffffffff
+past the top | refused | Address Overflow in add: ffffffff 0x1
+below the bottom | refused | Address Overflow in subtract: 00000000 - 0x1
+no wrap | refused | Address Overflow in add: ffffffff 0x10
+beans | 65536 | ram | sample.bin
+set | [[00010000, 0001001f] [00010040, 00010040]] | 33 | 2
+set ends | 00010000 | 00010040 | False
+holds | True | False
+holds range | True | False
+meets | True | False
+cut | [[00010000, 00010003] [00010008, 0001001f] [00010040, 00010040]]
+range | [00010000, 00010003] | 00010000 | 00010003 | 4
+range | [00010008, 0001001f] | 00010008 | 0001001f | 24
+range | [00010040, 00010040] | 00010040 | 00010040 | 1
+from | ['[00010008, 0001001f]', '[00010040, 00010040]']
+back | ['[00010040, 00010040]', '[00010008, 0001001f]', '[00010000, 00010003]']
+addresses | ['0001001e', '0001001f', '00010040']
+union | [[00010000, 0001001f] [00010040, 00010040]]
+intersect | [[00010002, 00010003] [00010008, 00010009]]
+subtract | [[00010000, 00010001] [0001000a, 0001001f] [00010040, 00010040]]
+xor | [[00010000, 00010001] [00010004, 00010007] [0001000a, 0001001f] [00010040, 00010040]]
+range at | [00010008, 0001001f] | None
+first last | [00010000, 00010003] | [00010040, 00010040]
+empty | [empty]
+ | True | None
+memory | [00010000, 0001002e]  | 47 | 00010000 | 0001002e
+memory holds | True | False
+sets | [[00010000, 0001002e]] | [[00010000, 0001002e]]
+block | ram(00010000 - 0001002e) | ram | 00010000 | 0001002e | 47
+block is | True | True | True | True
+block also | False | False | False | True
+block holds | True | False
+block by name | ram(00010000 - 0001002e) | None
+block at | ram(00010000 - 0001002e) | None
+bytes | -72 | 4280 | 4280
+long | -6148914691218782143 | -1206910976
+flat bytes | -72 | 4280 | 4280 | -4286503255489376072
+flat signed int | -2092433408
+byte list | [-72, 16, 0, 0, 0, 72] | b81000000048
+unmapped | refused | Address ram:00050000 does not exist in memory
+unmapped memory | refused | Address ram:00050000 does not exist in memory
+program text | sample.bin - .ProgramDB
+current | 00010000
+flat addresses | 00010008 | None | ffffffff
+found | 00010009 | None
+found all | ['00010014', '00010016', '00010018']
+block range | [00010000, 0001002e]
+array | -72 | 72 | 6
+program set | [[00010000, 00010003]]
