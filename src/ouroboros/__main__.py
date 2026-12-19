@@ -22,7 +22,7 @@ from ouroboros import __version__
 from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api import export, headless, sleigh, workspace
+from ouroboros.api import bsim, export, headless, sleigh, workspace
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.script import SHIPPED, Current, Headless, Script
@@ -30,48 +30,49 @@ from ouroboros.codegen import names
 from ouroboros.core.interfaces import Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
-from ouroboros.db.program import ProgramDB
 from ouroboros.emulation import both, keep, report
 from ouroboros.emulation.debug import Debugger
 from ouroboros.emulation.engine import REPEATS, Engine
 from ouroboros.emulation.os import SYSTEMS
-from ouroboros.loaders.common import LoaderError, load_binary
+from ouroboros.loaders.common import LoaderError, open_project, project_path
 from ouroboros.passes.pipeline import PassPipeline, processes
 from ouroboros.ui import tui
 
-SQLITE_MAGIC = b"SQLite format 3\0"
 # The exit status of a command the user interrupted.
 INTERRUPTED = 130
 # Ghidra's programs that `ouro` takes the command line of, as Ghidra spells it, when
 # run as `ouro ghidra <program>` or under the program's own name.
-GHIDRA = {"analyzeHeadless": headless.main, "sleigh": sleigh.main}
-
-
-def project_path(target: Path, project: Path | None = None) -> Path:
-    """Where the project of `target` is: itself if it is one, else beside the binary."""
-    if project is not None:
-        return project
-    with target.open("rb") as handle:
-        if handle.read(len(SQLITE_MAGIC)) == SQLITE_MAGIC:
-            return target
-    return target.with_name(target.name + ".ouro")
+GHIDRA = {"analyzeHeadless": headless.main, "bsim": bsim.main, "sleigh": sleigh.main}
+# Ghidra's other programs, which `ouro` is not, and why.
+NOT_GHIDRA = {
+    "bsim_ctl": "it runs a PostgreSQL server for BSim; ouro starts no server, and its "
+    "databases are files (ouro bsim createdatabase file:/<folder>/<name> <template>)",
+    "svrAdmin": "it runs Ghidra's server; ouro opens no network service, and a project is a "
+    "folder, shared as files are",
+    "updateServerAllowList": "it runs Ghidra's server; ouro opens no network service",
+    "GhidraGo": "it opens ghidra:// URLs of a Ghidra server; ouro opens no network service",
+    "convertStorage": "it converts the storage of Ghidra's server; ouro opens no network service",
+    "pyghidraRun": "ouro shell <program> is Python's console with the names Ghidra's scripts use",
+    "jshellRun": "ouro has no Java machine; ouro shell <program> is a Python console",
+    "ghidraClean": "it tidies Ghidra's own install; ouro has none",
+    "ghidraDebug": "it runs Ghidra's Java under a debugger; ouro has no Java machine",
+    "buildGhidraJar": "ouro's one file is its zipapp (tools/build_zipapp.py)",
+    "createPdbXmlFiles": "ouro reads PDB files itself",
+}
 
 
 @contextmanager
 def opened(args: argparse.Namespace) -> Generator[Analysis]:
     """The analysis session of the command's target, its project made if need be."""
-    target: Path = args.target
-    project = project_path(target, getattr(args, "project", None))
-    if project.exists():
-        program = ProgramDB(project)
-    else:
-        # Loader settings; they are read only now, when the project file is made.
-        options: dict[str, str | int] = {
-            name: value
-            for name in ("os_build", "language", "base", "entry")
-            if (value := getattr(args, name, None)) is not None
-        }
-        program = load_binary(target, project, getattr(args, "loader", None), options)
+    # Loader settings; they are read only when the project file is made.
+    options: dict[str, str | int] = {
+        name: value
+        for name in ("os_build", "language", "base", "entry")
+        if (value := getattr(args, name, None)) is not None
+    }
+    program = open_project(
+        args.target, getattr(args, "project", None), getattr(args, "loader", None), options
+    )
     analysis = Analysis(program)
     try:
         yield analysis
@@ -786,12 +787,14 @@ def build_parser() -> argparse.ArgumentParser:
     differ.add_argument("new", type=Path, help="the program to compare it with")
     differ.set_defaults(run=_diff)
 
-    # These three read their own command lines (`main` hands them over); they are here to
+    # These four read their own command lines (`main` hands them over); they are here to
     # be listed.
     text = "import, analyse and run scripts on a project of programs, as analyzeHeadless does"
     commands.add_parser("headless", help=text, description=text, add_help=False)
     text = "compile SLEIGH source into the .sla file Ghidra reads, as Ghidra's sleigh does"
     commands.add_parser("sleigh", help=text, description=text, add_help=False)
+    text = "keep and ask a database of function signatures, as Ghidra's bsim does"
+    commands.add_parser("bsim", help=text, description=text, add_help=False)
     text = "run as one of Ghidra's programs, with its command line: " + ", ".join(GHIDRA)
     commands.add_parser("ghidra", help=text, description=text, add_help=False)
     text = "list the languages read and printed, their versions, and which pairs work"
@@ -805,6 +808,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _ghidra(words: list[str]) -> int:
     """One of Ghidra's programs, by its name and with its own command line."""
+    if words[:1] and words[0] in NOT_GHIDRA:
+        say(f"ouro ghidra: {words[0]}: {NOT_GHIDRA[words[0]]}")
+        return 2
     if not words or words[0] not in GHIDRA:
         say(f"ouro ghidra: name one of Ghidra's programs that ouro is: {', '.join(GHIDRA)}")
         return 0 if words[:1] in (["-h"], ["--help"]) else 2
@@ -822,6 +828,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return headless.main(words[1:])
     if words[:1] == ["sleigh"]:
         return sleigh.main(words[1:])
+    if words[:1] == ["bsim"]:
+        return bsim.main(words[1:])
     if words[:1] == ["ghidra"]:
         return _ghidra(words[1:])
     args = build_parser().parse_args(words)

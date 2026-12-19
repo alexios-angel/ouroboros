@@ -534,6 +534,17 @@ def stored(program: ProgramDB) -> Iterator[Sketched]:
 # Search
 
 
+def bands(views: Mapping[str, Any]) -> list[tuple[int, ...]]:
+    """The bands of a function's opcode sketch that it fills: where each begins, then its
+    slots."""
+    sketch = views.get("opcode", {}).get("sketch", ())
+    return [
+        (at, *sketch[at : at + BAND])
+        for at in range(0, len(sketch), BAND)
+        if _EMPTY not in sketch[at : at + BAND]
+    ]
+
+
 class Index:
     """Finds the functions worth comparing with one, without comparing with all.
 
@@ -547,22 +558,11 @@ class Index:
         self.functions = list(functions)
         self._bands: dict[tuple[int, ...], list[int]] = {}
         for at, function in enumerate(self.functions):
-            for band in self._bands_of(function):
+            for band in bands(function.views):
                 self._bands.setdefault(band, []).append(at)
 
-    @staticmethod
-    def _bands_of(function: Sketched) -> list[tuple[int, ...]]:
-        sketch = function.views.get("opcode", {}).get("sketch", ())
-        return [
-            (at, *sketch[at : at + BAND])
-            for at in range(0, len(sketch), BAND)
-            if _EMPTY not in sketch[at : at + BAND]
-        ]
-
     def candidates(self, function: Sketched) -> list[Sketched]:
-        found = sorted(
-            {at for band in self._bands_of(function) for at in self._bands.get(band, [])}
-        )
+        found = sorted({at for band in bands(function.views) for at in self._bands.get(band, [])})
         if len(found) < FEW_CANDIDATES:
             # The opcode view sees too little here to choose by, so the others must.
             return self.functions

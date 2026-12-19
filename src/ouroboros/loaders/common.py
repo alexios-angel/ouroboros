@@ -58,3 +58,30 @@ def load_binary(
             Path(f"{project}{suffix}").unlink(missing_ok=True)
         raise
     return program
+
+
+# How an SQLite file, and so a project file, begins.
+SQLITE_MAGIC = b"SQLite format 3\0"
+
+
+def project_path(target: Path, project: Path | None = None) -> Path:
+    """Where the project of `target` is: itself if it is one, else beside the binary."""
+    if project is not None:
+        return project
+    with target.open("rb") as handle:
+        if handle.read(len(SQLITE_MAGIC)) == SQLITE_MAGIC:
+            return target
+    return target.with_name(target.name + ".ouro")
+
+
+def open_project(
+    target: Path,
+    project: Path | None = None,
+    loader: str | None = None,
+    options: dict[str, str | int] | None = None,
+) -> ProgramDB:
+    """The project of `target`, made by loading it when there is none yet."""
+    where = project_path(target, project)
+    if where.exists():
+        return ProgramDB(where)
+    return load_binary(target, where, loader, options)

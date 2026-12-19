@@ -208,9 +208,13 @@ def test_the_index_finds_candidates_by_bands_and_falls_back_when_they_are_few() 
 
     near = [function(at, [7] * 60 + [at] * 4) for at in range(similarity.FEW_CANDIDATES)]
     far = [function(100 + at, [100 + at] * similarity.SLOTS) for at in range(20)]
-    index = Index(near + far)
+    bare = list(similarity.minhash({}))
+    empty = [function(200 + at, bare) for at in range(similarity.FEW_CANDIDATES)]
+    index = Index(near + far + empty)
     assert index.candidates(near[0]) == near, "only those that share a band"
-    assert index.candidates(far[0]) == near + far, "too few share one, so all are compared"
+    everything = near + far + empty
+    assert index.candidates(far[0]) == everything, "too few share one, so all are compared"
+    assert index.candidates(empty[0]) == everything, "slots nothing filled are no likeness"
 
 
 def test_every_built_in_view_is_a_plugin_and_a_missing_view_is_left_out() -> None:

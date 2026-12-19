@@ -38,6 +38,8 @@ uv run ouro export program --format html -o program.html   # also c, ascii, json
 uv run ouro headless projects demo -import program -postScript ListFunctions.py   # after analyzeHeadless
 uv run ouro ghidra analyzeHeadless projects demo -import program   # Ghidra's own command line
 uv run ouro sleigh x86-64.slaspec        # compile a SLEIGH specification, as Ghidra's sleigh does
+uv run ouro bsim generatesigs program --bsim file:/tmp/sigs   # into a database, as Ghidra's bsim (createdatabase first)
+uv run ouro bsim query file:/tmp/sigs other   # the functions most like each of other's, and why
 uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->field structure types
 ```
 
