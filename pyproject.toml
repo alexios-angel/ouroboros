@@ -56,8 +56,10 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ty.src]
 include = ["src", "tools"]
-# The golden scripts run inside Ghidra's own Python environment.
-exclude = ["tools/golden"]
+# The golden scripts run inside Ghidra's own Python environment, and the commit-message tool
+# in its own (its PEP 723 header names it); check that one with
+#   ty check --python <its environment> --extra-search-path tools/commits tools/commits
+exclude = ["tools/golden", "tools/commits"]
 
 [tool.ty.terminal]
 error-on-warning = true
