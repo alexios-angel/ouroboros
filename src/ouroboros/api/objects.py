@@ -984,6 +984,11 @@ class Function(Wrapper):
 
     __str__ = toString
 
+    def isGlobal(self) -> bool:
+        """A function is a namespace in Ghidra, of its parameters, locals and labels, and is
+        not the global one (`Namespace.isGlobal`: its ID is not 0)."""
+        return False
+
     def setName(self, name: str | None, source: SourceType) -> None:
         """Gives the function `name` as Ghidra renames a function's symbol
         (`SymbolTable.settled` of `api/flat.py`): no name, or the name Ghidra makes, is that

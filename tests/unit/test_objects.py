@@ -112,6 +112,20 @@ def test_the_factory_has_one_space_and_the_whole_of_it(
     assert printed == "1 [[00000000, ffffffffffffffff]]\n"
 
 
+def test_the_exception_of_a_refusal_is_found_by_ghidras_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # What `ouro` refuses (a namespace other than the global one) raises Java's own, which a
+    # script catches by its name.
+    printed = run(
+        tmp_path,
+        capsys,
+        "from java.lang import UnsupportedOperationException\n"
+        "print(UnsupportedOperationException.__name__)\n",
+    )
+    assert printed == "UnsupportedOperationException\n"
+
+
 def test_a_module_of_a_package_name_there_before_a_script_is_put_back(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

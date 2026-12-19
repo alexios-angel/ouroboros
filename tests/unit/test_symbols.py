@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,10 @@ from tests.support import DATA_BASE
 
 from ouroboros.api.export import write
 from ouroboros.api.flat import (
+    AddressFormatException,
     ConcurrentModificationException,
     FlatProgramAPI,
+    MemoryAccessException,
     UnsupportedOperationException,
 )
 from ouroboros.api.objects import (
@@ -29,6 +32,7 @@ from ouroboros.api.objects import (
     evaluate,
 )
 from ouroboros.core.registry import registry
+from ouroboros.db import schema
 from ouroboros.loaders.common import load_binary
 
 # At 0, a call of 0x10; at 5, an instruction of 11 bytes (`mov qword ptr [rip], 0`); at
@@ -827,6 +831,9 @@ def test_a_label_has_the_source_it_is_given(tmp_path: Path):
         createLabel = Objects(api.currentProgram).method("createLabel", api.createLabel)
         made = createLabel(PAD, "pad", False, SourceType.ANALYSIS)
         assert str(made) == "pad" and str(made.getSource()) == "ANALYSIS"
+        # Ghidra's table has no `createLabel(address, name)`: a source is always given.
+        with pytest.raises(TypeError):
+            table(api).createLabel(THROUGH, "through")
 
 
 # Walks over the table.
@@ -1231,11 +1238,13 @@ def test_a_namespace_other_than_the_global_one_is_refused(tmp_path: Path):
             lambda: symbols.getLabelOrFunctionSymbols("callee", function),
             lambda: symbols.createLabel(CALLEE, "x", function, SourceType.USER_DEFINED),
             lambda: api.getSymbols("callee", function),
+            lambda: api.getSymbol("callee", function),
             lambda: api.createLabel(CALLEE, "x", function, True, "USER_DEFINED"),
         ):
             with pytest.raises(UnsupportedOperationException, match="global namespace"):
                 ask()
         assert names(symbols.getSymbols(at(api, CALLEE))) == ["callee"]
+        assert function.isGlobal() is False
 
 
 # Writes a script made stay, whatever fails after them.
@@ -1287,3 +1296,266 @@ def test_what_was_written_before_stays_when_a_unit_of_work_fails(
             api.createFunction(CALLEE)
         assert names(table(api).getUserSymbols(STORE)) == ["before", "again"]
         assert api.getFunctionAt(CALLEE) is not None
+
+
+# Names of Ghidra's form, read as Java reads them.
+
+
+def test_a_place_in_hexadecimal_is_read_as_java_reads_its_digits(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        space = Program(api.currentProgram).getAddressFactory().getDefaultAddressSpace()
+        # Java's `Character.digit` takes `A` to `F` full width too, and no letter past them;
+        # a character past 16 bits is two units to Java, neither of them a digit.
+        assert space.getAddress("1000\uff21").getOffset() == 0x1000A
+        for text in ("G000", "1000\U0001d7ce"):
+            with pytest.raises(AddressFormatException, match="invalid address hex offset"):
+                space.getAddress(text)
+
+
+@pytest.mark.parametrize("name", ["_x_00010000", "00010000", "callee"])
+def test_a_default_thunk_is_not_found_by_a_name_no_place_is_read_from(tmp_path: Path, name: str):
+    with FlatProgramAPI(loaded(tmp_path, JUMP)) as api:
+        assert api.disassemble(DATA_BASE)
+        api.createFunction(DATA_BASE + 8, name)
+        api.createFunction(DATA_BASE)
+        symbol = table(api).getPrimarySymbol(DATA_BASE)
+        assert symbol is not None and str(symbol) == name
+        # The thunk's record has no name, and `parseDynamicName` reads no place from a name
+        # that starts with `_`, has no `_`, or has no address after its last.
+        assert table(api).getSymbol(name, DATA_BASE, None) is None
+
+
+def test_a_name_of_ghidras_form_past_what_the_program_keeps_finds_nothing(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        # A place of the space past what a signed 64-bit number holds, where `ouro` keeps
+        # nothing.
+        name = f"LAB_{(1 << 64) - 1:x}"
+        assert names(table(api).getSymbols(name)) == [] and api.getSymbols(name) == []
+
+
+# A function named as Ghidra names one, beside a label of that name.
+
+
+def test_a_label_of_the_name_ghidra_gives_a_function_is_a_symbol_beside_it(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        made = f"FUN_{CALLEE:08x}"
+        assert api.createFunction(CALLEE, "callee") is not None
+        api.createLabel(CALLEE, made, False)
+        function = Program(api.currentProgram).getFunctionManager().getFunctionAt(CALLEE)
+        function.setName(made, SourceType.USER_DEFINED)
+        # The function has the name Ghidra makes, from `DEFAULT`, and the label has it too:
+        # two symbols of one name, each counted.
+        symbols = table(api)
+        assert names(symbols.getSymbols(at(api, CALLEE))) == [made, made]
+        assert symbols.getNumSymbols() == 2
+        # The label is the symbol of that name a script finds and deletes; the function's
+        # stays.
+        own = symbols.getPrimarySymbol(CALLEE)
+        assert own is not None and str(own.getSymbolType()) == "Function"
+        assert api.removeSymbol(CALLEE, made)
+        assert not own.isDeleted() and names(symbols.getSymbols(at(api, CALLEE))) == [made]
+
+
+def test_a_label_made_at_a_function_named_from_a_label_of_ghidras_name_is_a_label(
+    tmp_path: Path,
+):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        made = f"FUN_{CALLEE:08x}"
+        api.createLabel(CALLEE, made, False)
+        assert api.createFunction(CALLEE) is not None
+        # The function's name is the one Ghidra makes, but from the label, not `DEFAULT`, so
+        # `createLabel` does not rename it (`tryUpdatingDefaultFunction`).
+        api.createLabel(CALLEE, "x", False)
+        assert names(table(api).getSymbols(at(api, CALLEE))) == [made, "x"]
+
+
+def test_a_label_of_ghidras_name_made_primary_at_a_named_function_leaves_no_old_name(
+    tmp_path: Path,
+):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        made = f"FUN_{CALLEE:08x}"
+        assert api.createFunction(CALLEE, "callee") is not None
+        api.createLabel(CALLEE, made, False)
+        # SetLabelPrimaryCmd gives the function the label's name, Ghidra's, so from
+        # `DEFAULT`; the old name comes back as a label only beside a name of its own.
+        api.createLabel(CALLEE, made, True)
+        assert names(table(api).getSymbols(at(api, CALLEE))) == [made]
+
+
+def made_from_label(api: FlatProgramAPI) -> Any:
+    """The label `main` at CALLEE, which the analysis makes the function called there from."""
+    main = table(api).createLabel(CALLEE, "main", SourceType.USER_DEFINED)
+    assert api.disassemble(CALL)
+    api.analyzeChanges()
+    assert api.getFunctionAt(CALLEE).name == "main"
+    return main
+
+
+def test_a_label_the_analysis_makes_a_function_from_is_its_symbol(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        main = made_from_label(api)
+        # Ghidra's createMemoryFunctionSymbol makes the label the function's symbol: the
+        # label is deleted, and the symbols are the functions' (the entry point's too).
+        assert main.isDeleted() and table(api).getNumSymbols() == 2
+        # Renamed, the function keeps no label of its old name.
+        functions = Program(api.currentProgram).getFunctionManager()
+        functions.getFunctionAt(CALLEE).setName("g", SourceType.USER_DEFINED)
+        assert names(table(api).getSymbols(at(api, CALLEE))) == ["g"]
+
+
+def test_a_function_made_from_a_label_leaves_its_name_as_a_label_made_then(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        made_from_label(api)
+        api.createLabel(CALLEE, "later", False)
+        api.removeFunctionAt(CALLEE)
+        assert names(table(api).getUserSymbols(CALLEE)) == ["later", "main"]
+
+
+def test_functions_of_one_name_come_in_the_order_they_were_made(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL) and api.disassemble(THROUGH)
+        assert api.createFunction(THROUGH, "f") is not None
+        assert api.createFunction(CALLEE, "f") is not None
+        symbols = table(api)
+        # Ghidra numbers each function's symbol when it is made, and gives the symbols of a
+        # name, and of a namespace, in the order of their numbers.
+        for found in (symbols.getSymbols("f"), symbols.getSymbols(0)):
+            assert [one.getAddress().getOffset() for one in found] == [THROUGH, CALLEE]
+        first, second = symbols.getPrimarySymbol(THROUGH), symbols.getPrimarySymbol(CALLEE)
+        assert first != second and second.getAddress().getOffset() == CALLEE
+
+
+def test_functions_kept_before_their_symbols_were_numbered_each_have_a_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # A file of the version before symbols were numbered.
+    monkeypatch.setattr(schema, "VERSION", 14)
+    project = loaded(tmp_path)
+    monkeypatch.undo()
+    with contextlib.closing(sqlite3.connect(project)) as db:
+        db.execute(
+            "INSERT INTO symbols (address, name, kind, source) VALUES (?, ?, 'label', 'user')",
+            (CALLEE, "label"),
+        )
+        db.executemany(
+            "INSERT INTO functions (entry, name) VALUES (?, ?)",
+            [(THROUGH, "through"), (CALLEE, "callee")],
+        )
+        db.commit()
+    with FlatProgramAPI(project) as api:
+        symbols = table(api)
+        # When each function was made is not known: each comes after every label kept
+        # then, numbered by its place, and a function made since has a number of its own.
+        assert names(symbols.getSymbols(0)) == ["label", "callee", "through"]
+        assert api.createFunction(STORE, "store") is not None
+        held = [symbols.getPrimarySymbol(place) for place in (CALLEE, THROUGH, STORE)]
+        assert [one.getAddress().getOffset() for one in held] == [CALLEE, THROUGH, STORE]
+        assert held[0] != held[1] and held[0] != held[2] and held[1] != held[2]
+
+
+# What a script holds of a symbol that goes.
+
+
+def test_a_made_symbol_named_is_the_object_of_the_label_found_after(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        made = table(api).getPrimarySymbol(CALLEE)
+        assert made is not None and made.isDynamic()
+        made.setName("x", SourceType.USER_DEFINED)
+        found = table(api).getPrimarySymbol(CALLEE)
+        assert found is not None
+        found.setName("y", SourceType.USER_DEFINED)
+        assert found.delete()
+        # Ghidra's cache gives the label's object back: one object, renamed and deleted.
+        assert made.isDeleted() and str(made) == "y"
+
+
+def test_a_function_s_symbol_deleted_with_it_answers_as_it_last_stood(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        assert api.createFunction(CALLEE, "callee") is not None
+        own = table(api).getPrimarySymbol(CALLEE)
+        assert own is not None
+        function = Program(api.currentProgram).getFunctionManager().getFunctionAt(CALLEE)
+        function.setName("g", SourceType.USER_DEFINED)
+        api.removeFunctionAt(CALLEE)
+        # One object of the function's symbol, renamed through the function, deleted with it.
+        assert own.isDeleted() and str(own) == "g"
+
+
+def test_a_label_deleted_after_another_was_made_primary_is_not_primary(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        label = table(api).createLabel(CALLEE, "a", SourceType.USER_DEFINED)
+        assert label.isPrimary()
+        api.createLabel(CALLEE, "b", True)
+        assert api.removeSymbol(CALLEE, "a")
+        assert label.isDeleted() and not label.isPrimary()
+
+
+def test_a_place_s_made_symbol_after_its_named_one_went_is_another(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        made = table(api).getPrimarySymbol(CALLEE)
+        assert made is not None
+        made.setName("main", SourceType.USER_DEFINED)
+        api.analyzeChanges()
+        assert api.getFunctionAt(CALLEE).name == "main"
+        api.removeFunctionAt(CALLEE)
+        assert api.removeSymbol(CALLEE, "main")
+        # The label went into the function, and the function and its name after it; the
+        # place's made symbol now is another.
+        again = table(api).getPrimarySymbol(CALLEE)
+        assert again is not None and again.isDynamic() and not again.isDeleted()
+        assert made.isDeleted() and again != made
+
+
+def test_a_walk_of_all_symbols_meets_a_place_referred_to_after_it_met_none_past_it(
+    tmp_path: Path,
+):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        api.createLabel(CALLEE, "callee", False)
+        api.createLabel(THROUGH, "z", False)
+        seen = []
+        for symbol in table(api).getAllSymbols(True):
+            seen.append(str(symbol))
+            if str(symbol) == "callee":
+                api.createMemoryReference(CALL, PAD, "data")
+        # The entry point has a made symbol, and Ghidra's walk of the made symbols looks
+        # again each time it is asked, so it meets a place referred to since it met the last.
+        assert seen == [f"EXT_{CALL:08x}", "callee", f"DAT_{PAD:08x}", "z"]
+
+
+# Code and memory.
+
+
+def test_a_write_that_ends_on_an_instruction_is_refused(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(THROUGH)
+        with pytest.raises(MemoryAccessException) as refused:
+            api.setBytes(THROUGH - 2, b"\0\0\0")
+        assert (
+            str(refused.value) == f"Memory change conflicts with instruction at ram:{THROUGH:08x}"
+        )
+
+
+def test_a_function_of_its_entry_alone_is_given_back_once_it_holds_more(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        # Nothing is decoded at THROUGH, so the function holds its entry alone.
+        assert api.createFunction(THROUGH) is not None
+        # `CreateFunctionCmd` finds the body of a function already there again
+        # (`fixupFunctionBody`), and fails while it is the entry alone.
+        assert api.createFunction(THROUGH) is None
+        assert api.disassemble(THROUGH)
+        function = api.createFunction(THROUGH)
+        assert function is not None and function.entry == THROUGH
+
+
+def test_a_listing_is_cleared_up_to_the_last_address_of_the_space(tmp_path: Path):
+    with FlatProgramAPI(loaded(tmp_path)) as api:
+        assert api.disassemble(CALL)
+        api.clearListing(CALL, (1 << 64) - 1)
+        assert api.getInstructionAt(CALL) is None

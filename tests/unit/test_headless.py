@@ -252,6 +252,17 @@ def test_a_raw_blob_by_ghidras_loader_and_its_options(tmp_path: Path) -> None:
         assert program.function_at(0x1000) is not None
 
 
+def test_a_raw_blob_keeps_the_entry_point_its_options_name(tmp_path: Path) -> None:
+    blob = tmp_path / "blob.bin"
+    blob.write_bytes(bytes.fromhex("554889e5b8070000005dc3"))
+    language = ("-loader", "BinaryLoader", "-processor", "x86:LE:64:default")
+    # Ghidra's `BinaryLoader` marks no entry point; `ouro`'s own option names one.
+    placed = ("-loader-baseAddr", "1000", "-loader-entry", "0x1004")
+    assert headless(tmp_path, "p", "-import", blob, *language, *placed, "-noanalysis") == 0
+    with ProgramDB(tmp_path / "p" / "blob.bin.ouro") as program:
+        assert [address for address, _ in program.entries()] == [0x1004]
+
+
 @pytest.mark.parametrize(
     ("words", "named"),
     [
