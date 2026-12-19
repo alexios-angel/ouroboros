@@ -1,0 +1,86 @@
+# What code_style.py checks Python code against: what carries over from the Linux kernel's
+# Documentation/process/coding-style.rst. Lines are at most 100 columns, as checkpatch.pl
+# has them, which ruff checks already. What a comment, docstring or string may not say of the
+# notes git does not track is kernel_style.toml's `references`, shared with the checks of
+# commit messages, and so is what is code in a sentence.
+
+[paths]
+# Files that are not code to style: what is vendored, and output kept as it was printed.
+skip = ["vendor/*", "tests/corpus/golden/*"]
+
+[limits]
+# "Functions should be short and sweet, and do just one thing. They should fit on one or two
+# screenfuls of text (the ISO/ANSI screen size is 80x24, as we all know)": the lines from a
+# function's `def` to its end.
+lines = 48
+# "If you need more than 3 levels of indentation, you're screwed anyway, and should fix your
+# program." A function's body is its first level and each block in it one more; the cases
+# of a `match` are one level with it, as the kernel's switch statements have their labels.
+levels = 3
+# "Another measure of the function is the number of local variables. They shouldn't exceed
+# 5-10, or you're doing something wrong." Its parameters are not counted.
+locals = 10
+
+# Types of problem a file may have for a reason, by the paths that may.
+[exempt]
+# The tools that look for pointers into the notes say what one looks like.
+NOTES_REFERENCE = ["tools/commits/*"]
+# A name written as another program writes it keeps its case: Ghidra's interface for scripts
+# (getCurrentProgram), the trees JavaScript's parsers give (ArrowFunctionExpression), and the
+# scripts written to run in Ghidra and PyGhidra.
+MIXED_CASE = [
+    "src/ouroboros/api/*",
+    "src/ouroboros/codegen/js_printer.py",
+    "tests/corpus/*",
+    "tools/golden/*",
+]
+# The tests of the prose rules hold, as their inputs, what each rule finds.
+CONTRACTION = ["tools/commits/test_code_style.py"]
+RETIRED_TERM = ["tools/commits/test_code_style.py"]
+
+# What prose may not say, as patterns of spaCy's Matcher over kernel_style.py's model of
+# English, which reads each piece of code as one word. `in` says where each is looked for: a
+# comment; a docstring, which is any string that is a statement of its own; any other string;
+# and a name the code defines, read as its words ("deny_list" as "deny list").
+[[prose]]
+type = "CAPITAL_LEAD_IN"
+in = ["comment", "docstring"]
+reason = "Say it in a plain sentence, with no lead-in in capitals"
+patterns = [
+    [{TEXT = {IN = ["TODO", "FIXME", "XXX", "HACK"]}}],
+    [{TEXT = {IN = ["NOTE", "NB", "WARNING", "IMPORTANT", "CAUTION", "BUG"]}}, {ORTH = ":"}],
+]
+
+# "Do not use incorrect contractions like dont; use do not or don't instead." spaCy's
+# English tokenizer splits such a word as it splits don't: dont is do and nt, cant is ca and
+# nt. So the mistake is a word with nt written straight after it, where don't has n't.
+[[prose]]
+type = "CONTRACTION"
+in = ["comment", "docstring", "string"]
+reason = "Write the contraction with its apostrophe, or as two words"
+patterns = [
+    [{IS_ALPHA = true, SPACY = false}, {LOWER = "nt"}],
+]
+
+# "For symbol names and documentation, avoid introducing new usage of 'master / slave' (or
+# 'slave' independent of 'master') and 'blacklist / whitelist'."
+[[prose]]
+type = "RETIRED_TERM"
+in = ["comment", "docstring", "string", "name"]
+reason = "Say primary and secondary, or deny list and allow list"
+patterns = [
+    [{LOWER = {IN = ["slave", "slaves", "blacklist", "blacklists", "blacklisted", "blacklisting", "whitelist", "whitelists", "whitelisted", "whitelisting"]}}],
+    [{LOWER = {IN = ["black", "white"]}}, {LOWER = {IN = ["list", "lists", "listed", "listing"]}}],
+]
+
+# "Some editors can interpret configuration information embedded in source files, indicated
+# with special markers ... Do not include any of these in source files."
+[[prose]]
+type = "MODELINE"
+in = ["comment"]
+reason = "Leave the editor's settings to the editor"
+patterns = [
+    [{LOWER = {IN = ["vim", "vi"]}}, {ORTH = ":"}],
+    [{ORTH = "-*-"}],
+    [{LOWER = "local"}, {LOWER = "variables"}, {ORTH = ":"}],
+]
