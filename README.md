@@ -91,6 +91,7 @@ SLEIGH source here, instead of reading the files Ghidra's compiler wrote.
 
 ```bash
 uv sync
+pre-commit install      # checks each commit message in the Linux kernel's style
 uv run tools/check.py   # every gate; the project is done when this passes
 ```
 
