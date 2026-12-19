@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
@@ -14,10 +16,13 @@ LANGUAGES = {CPU_X86_64: "x86:LE:64:default", CPU_ARM64: "AARCH64:LE:64:v8A"}
 
 LC_SYMTAB, LC_DYSYMTAB, LC_SEGMENT_64, LC_FUNCTION_STARTS = 0x2, 0xB, 0x19, 0x26
 LC_MAIN, LC_CHAINED_FIXUPS = 0x80000028, 0x80000034
+# The commands that name a library the program needs, as Ghidra reads them: to load,
+# weakly, to export again, lazily and upward; a sub-library; and one prebound.
+LC_LIBRARIES = frozenset({0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023, 0x15, 0x10})
 S_ZEROFILL, S_NON_LAZY_POINTERS, S_LAZY_POINTERS, S_STUBS = 1, 6, 7, 8
 S_GB_ZEROFILL, S_THREAD_ZEROFILL = 0xC, 0x12
 VM_WRITE, VM_EXECUTE = 2, 4
-N_STAB, N_TYPE, N_SECT = 0xE0, 0x0E, 0x0E
+N_STAB, N_TYPE, N_SECT, N_EXT = 0xE0, 0x0E, 0x0E, 0x01
 INDIRECT_LOCAL_OR_ABS = 0xC0000000
 # Chained pointer formats whose 64 bit entries this loader understands.
 PTR_64, PTR_64_OFFSET = 2, 6
@@ -119,6 +124,12 @@ class MachoLoader:
                 starts = buf.unpack_from("<II", at + 8)
             elif command == LC_CHAINED_FIXUPS:
                 fixups = buf.unpack_from("<II", at + 8)
+            elif command in LC_LIBRARIES:
+                (offset,) = buf.unpack_from("<I", at + 8)
+                library = _name(buf.read(at + offset, max(size - offset, 0)))
+                # A library that names itself is not one it needs.
+                if library.rsplit("/", 1)[-1] != Path(program.meta("binary", "")).name:
+                    program.add_library(library)
             at += size
         program.set_meta("base", text_base)
         if main is not None:
@@ -150,6 +161,8 @@ class MachoLoader:
                     program.add_entry(value, name)
                 else:
                     program.add_symbol(value, name, "object")
+                if kind & N_EXT:
+                    program.add_export(value, name)
         if dysymtab is not None:
             self._indirect(buf, program, start, sections, names, *dysymtab)
         if starts is not None:

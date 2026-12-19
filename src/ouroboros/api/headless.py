@@ -44,10 +44,15 @@ from pathlib import Path, PurePosixPath
 from string import Template
 from typing import IO, Any, TextIO
 
+from lark import LarkError, Token, Transformer, v_args
+
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.libraries import READERS, Libraries, Loaded
+from ouroboros.api.libraries import Settings as LibrarySettings
 from ouroboros.api.script import SHIPPED, Current, Headless, ScriptError, run
+from ouroboros.core.grammar import Grammar
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import PluginError, registry
 from ouroboros.db.program import ProgramDB
@@ -104,15 +109,20 @@ NOT_HERE = {
     "dataImageBase": "ouro places a program's data with its code",
     "includeOtherBlocks": "ouro's loaders read the blocks a program is run from",
     "maxSegmentDiscardSize": "ouro's loaders read the blocks a program is run from",
-    "loadLibraries": "libraries are not loaded with a program yet (CLAUDE.md section 13 item 1)",
-    "libraryLoadDepth": "libraries are not loaded with a program yet",
-    "libraryDestinationFolder": "libraries are not loaded with a program yet",
-    "linkExistingProjectLibraries": "libraries are not loaded with a program yet",
-    "projectLibrarySearchFolder": "libraries are not loaded with a program yet",
+    "loadOnlyLibraries": "ouro loads a program's libraries as it imports the program",
     "ordinalLookup": "ouro names an import by ordinal by its number",
     "parseCliHeaders": "ouro does not read .NET headers",
     "showDebugLineNumbers": "ouro does not read line numbers yet (CLAUDE.md section 13 item 7)",
     "reexport": "ouro does not follow re-exports from one library to another",
+}
+# Ghidra's options for the libraries a program names, as `libraries.Settings` names them.
+LIBRARY_OPTIONS = {
+    "loadLibraries": "load",
+    "libraryLoadDepth": "depth",
+    "libraryDestinationFolder": "destination",
+    "linkExistingProjectLibraries": "link",
+    "projectLibrarySearchFolder": "link_folder",
+    "libraryMirrorLayout": "mirror",
 }
 # Options of Ghidra's that this command takes, to refuse them by name.
 NO_SERVER = "ouro has no project server; a project is a folder"
@@ -122,7 +132,6 @@ REFUSED = {
     "-keystore": NO_SERVER,
     "-commit": NO_SERVER,
     "-allowAllAccess": NO_SERVER,
-    "-librarySearchPaths": "libraries are not loaded with a program yet (CLAUDE.md section 13)",
 }
 
 
@@ -292,7 +301,14 @@ def parser(prog: str) -> tuple[argparse.ArgumentParser, Spelled]:
         action="store_true",
         help="decompile every function and keep its C (ouro's own)",
     )
-    for name in dict.fromkeys([*GHIDRA_OPTIONS, *OURO_OPTIONS, *NOT_HERE]):
+    add(
+        "-librarySearchPaths",
+        "--library-search-paths",
+        dest="library_search_paths",
+        metavar="PATHS",
+        help="where to look for the libraries a program names, between ;, instead of the usual",
+    )
+    for name in dict.fromkeys([*GHIDRA_OPTIONS, *OURO_OPTIONS, *LIBRARY_OPTIONS, *NOT_HERE]):
         add(f"-loader-{name}", f"--loader-{name}", dest=f"loader_{name}", help=argparse.SUPPRESS)
     for name in REFUSED:
         add(name, dest="refused_" + name.lstrip("-"), nargs="?", const=True, help=argparse.SUPPRESS)
@@ -331,6 +347,50 @@ def _safe(name: str) -> tuple[str, ...] | None:
     if any(part in (".", "..") or {"\\", ":", "\0"} & set(part) for part in parts):
         return None
     return parts
+
+
+# A whole number as Ghidra reads a loader's number option, with Java's `Integer.decode`:
+# a sign, then hexadecimal after `0x` or `#`, octal after a `0`, decimal otherwise.
+_DECODED = Grammar(
+    r"""
+    start: number | "+" number | "-" number -> negative
+    ?number: C_HEX | "#" HEX_DIGITS -> hexadecimal | C_OCTAL | C_DECIMAL
+    HEX_DIGITS: HEXDIGIT+
+    %import common.HEXDIGIT
+    %import ouro (C_HEX, C_OCTAL, C_DECIMAL)
+    """
+)
+
+
+@v_args(inline=True)
+class _Decoded(Transformer[Token, int]):
+    def start(self, value: int) -> int:
+        return value
+
+    def negative(self, value: int) -> int:
+        return -value
+
+    def hexadecimal(self, digits: Token) -> int:
+        return int(digits, 16)
+
+    def C_HEX(self, token: Token) -> int:
+        return int(token, 16)
+
+    def C_OCTAL(self, token: Token) -> int:
+        return int(token, 8)
+
+    def C_DECIMAL(self, token: Token) -> int:
+        return int(token)
+
+
+def _decoded(text: str) -> int | None:
+    """The number, or None where Ghidra refuses it (Java's `int` holds 32 bits)."""
+    # ponytail: digits are ASCII; Java also reads the digits of other scripts (`١٢` is 12).
+    try:
+        value = _Decoded().transform(_DECODED.parse(text))
+    except LarkError:
+        return None
+    return value if -(2**31) <= value < 2**31 else None
 
 
 def container(path: Path) -> str | None:
@@ -449,6 +509,7 @@ class Run:
         self.folder = parts[1:]
         self.loader = self._loader()
         self.options = self._loader_options()
+        self.libraries = self._library_settings()
         self.language, self.compiler = self._language()
         self.failed = False
         self.made_folder = False
@@ -495,6 +556,35 @@ class Run:
             except ValueError:
                 raise HeadlessError(f"-loader-{name} takes a number, not {value}") from None
         return options
+
+    def _library_settings(self) -> LibrarySettings:
+        settings = LibrarySettings()
+        for name, field in LIBRARY_OPTIONS.items():
+            value = getattr(self.args, f"loader_{name}")
+            if value is None:
+                continue
+            # Ghidra takes these two words only as they are written here, and a number as
+            # `_decoded` reads it; any other value stops the import.
+            if field in ("load", "link", "mirror"):
+                if value not in ("true", "false"):
+                    raise HeadlessError(f"-loader-{name} takes true or false, not {value}")
+                setattr(settings, field, value == "true")
+            elif field == "depth":
+                depth = _decoded(value)
+                if depth is None:
+                    raise HeadlessError(f"-loader-{name} takes a number, not {value}")
+                settings.depth = depth
+            else:
+                inside = value.strip("/")
+                if (value and not value.startswith("/")) or (inside and _safe(inside) is None):
+                    raise HeadlessError(
+                        f"-loader-{name} takes a folder of the project from its top, such as"
+                        f" /libraries, not {value}"
+                    )
+                setattr(settings, field, value)
+        if self.args.library_search_paths is not None:
+            settings.paths = self.args.library_search_paths.split(";")
+        return settings
 
     def _language(self) -> tuple[str | None, str | None]:
         """The language and compiler the command line names, of those `ouro` has."""
@@ -704,7 +794,10 @@ class Run:
         if path.is_dir():
             self._directory(path, (*base, path.name), 0 if depth is None else depth)
         else:
-            self._file(path, base, path.name, 1 if depth is None else depth, str(path.absolute()))
+            self._file(
+                path, base, path.name, 1 if depth is None else depth, str(path.absolute()),
+                path.absolute().parent,
+            )  # fmt: skip
 
     def _directory(self, folder: Path, parts: tuple[str, ...], depth: int) -> None:
         for entry in sorted(folder.iterdir()):
@@ -715,15 +808,26 @@ class Run:
                 if self.args.recursive is not None and not entry.is_symlink():
                     self._directory(entry, (*parts, entry.name), depth)
             elif entry.is_file():
-                self._file(entry, parts, entry.name, depth, str(entry.absolute()))
+                self._file(
+                    entry, parts, entry.name, depth, str(entry.absolute()), folder.absolute()
+                )
 
-    def _file(self, path: Path, parts: tuple[str, ...], name: str, depth: int, label: str) -> None:
+    def _file(
+        self,
+        path: Path,
+        parts: tuple[str, ...],
+        name: str,
+        depth: int,
+        label: str,
+        origin: Path | None,
+    ) -> None:
+        """One file to import; `origin` is the folder it is in, None for a file in an archive."""
         with self._guard(f"import: {label}"):
             kind = container(path) if depth > 0 else None
             if kind is not None and not self._is_program(path):
                 self._archive(path, kind, (*parts, name), depth, label)
             else:
-                self._program(path, parts, name, label)
+                self._program(path, parts, name, label, origin)
 
     def _is_program(self, path: Path) -> bool:
         """Whether a loader of a format takes the file, as one does an APE file or a jar,
@@ -744,14 +848,16 @@ class Run:
                 piece = work / "member"
                 save(piece)
                 inside = f"{label}!/{'/'.join(inner)}"
-                self._file(piece, (*parts, *inner[:-1]), inner[-1], depth - 1, inside)
+                self._file(piece, (*parts, *inner[:-1]), inner[-1], depth - 1, inside, None)
                 taken += 1
         finally:
             shutil.rmtree(work, ignore_errors=True)
         if not taken:
             self.log(f"import: {label} holds no file to import")
 
-    def _program(self, source: Path, parts: tuple[str, ...], name: str, label: str) -> None:
+    def _program(
+        self, source: Path, parts: tuple[str, ...], name: str, label: str, origin: Path | None
+    ) -> None:
         where = "/".join((*parts, name))
         if (
             not self.args.read_only
@@ -769,17 +875,56 @@ class Run:
             self.log(
                 f"import: {label} as {where} ({program.meta('loader')}, {program.meta('language')})"
             )
+            libraries = self._libraries(Loaded(program, parts, name, work), origin)
             current = self._session(program, label)
             if (
                 self.args.read_only
                 or current.option.deletes
                 or current.api.currentProgram.temporary
             ):
-                self.log(f"import: {where} is not saved")
+                # Its libraries go with it, as in Ghidra.
+                for one in (where, *(library.path.lstrip("/") for library in libraries)):
+                    self.log(f"import: {one} is not saved")
             else:
-                self._save(work, parts, name)
+                self._save(work, name, self._saved(parts, name))
+                for library in libraries:
+                    target = self.root.joinpath(*library.folder, library.name + SUFFIX)
+                    self._save(library.work, library.name, target)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+
+    def _libraries(self, primary: Loaded, origin: Path | None) -> list[Loaded]:
+        """Find, load and link the libraries the program names, as Ghidra does on import."""
+        loader = str(primary.program.meta("loader"))
+        if loader not in READERS:
+            return []
+        return Libraries(
+            self.libraries,
+            self.root,
+            primary,
+            root_path=self.folder if self.args.mirror else primary.folder,
+            mirror=self.args.mirror,
+            origin=origin,
+            load=lambda path: self._load_library(path, loader),
+            say=lambda text: self.log(f"library: {text}"),
+        ).run()
+
+    def _load_library(self, bytes_path: Path, loader: str) -> ProgramDB | None:
+        """A library read as the program that names it was read, or None when that program's
+        loader cannot read it."""
+        options = dict(self.options)
+        if self.language is not None:
+            options["language"] = self.language
+        project = bytes_path.with_name(bytes_path.name + SUFFIX)
+        try:
+            program = load_binary(bytes_path, project, loader, options)
+        except LoaderError:
+            return None
+        program.set_meta("binary", bytes_path.name)
+        if self.compiler is not None:
+            program.set_meta("compiler", self.compiler)
+        program.commit()
+        return program
 
     def _load(self, bytes_path: Path, label: str) -> ProgramDB | None:
         options = dict(self.options)
@@ -794,6 +939,10 @@ class Run:
             problem = (
                 f"no {', '.join(unread)}: the {loader.name} loader reads {', '.join(sorted(reads))}"
             )
+        elif (
+            given := [name for name in LIBRARY_OPTIONS if getattr(self.args, f"loader_{name}")]
+        ) and loader.name not in READERS:
+            problem = f"no {', '.join(given)}: the {loader.name} loader reads no libraries"
         elif self.language is not None and program.meta("language") != self.language:
             read_as = program.meta("language")
             problem = f"the {loader.name} loader reads it as {read_as}, not {self.language}"
@@ -820,8 +969,8 @@ class Run:
             parts = (*top, *parts[len(self.folder) :])
         return self.root.joinpath(*parts, name + SUFFIX)
 
-    def _save(self, work: Path, parts: tuple[str, ...], name: str) -> None:
-        target = self._saved(parts, name)
+    def _save(self, work: Path, name: str, target: Path) -> None:
+        """The program the work folder holds, of that name, saved as the project file named."""
         where = target.relative_to(self.root).with_suffix("").as_posix()
         if target.exists():
             if not self.args.overwrite:

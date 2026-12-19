@@ -493,6 +493,29 @@ class ProgramDB:
     def imports(self) -> Iterator[tuple[int, str, str]]:
         yield from self._rows("SELECT slot, name, library FROM imports ORDER BY slot")  # type: ignore[misc]
 
+    def import_from(self, name: str, library: str) -> None:
+        """The library that gives every import of that name."""
+        self._db.execute("UPDATE imports SET library = ? WHERE name = ?", (library, name))
+
+    def add_library(self, name: str) -> None:
+        """A library the program names, after those it named before; again, nothing."""
+        self._db.execute("INSERT OR IGNORE INTO libraries (name) VALUES (?)", (name,))
+
+    def libraries(self) -> list[tuple[str, str | None]]:
+        """Each library the program names, in its order, and the project path of the
+        program it is linked to, if it is."""
+        return self._db.execute("SELECT name, path FROM libraries ORDER BY position").fetchall()
+
+    def link_library(self, name: str, path: str) -> None:
+        self._db.execute("UPDATE libraries SET path = ? WHERE name = ?", (path, name))
+
+    def add_export(self, address: int, name: str) -> None:
+        """A name another program may link to, at its address."""
+        self._db.execute("INSERT OR IGNORE INTO exports VALUES (?, ?)", (name, address))
+
+    def exports(self) -> Iterator[tuple[int, str]]:
+        yield from self._rows("SELECT address, name FROM exports ORDER BY address, name")  # type: ignore[misc]
+
     def add_entry(self, address: int, name: str) -> None:
         self._db.execute("INSERT OR IGNORE INTO entries VALUES (?, ?)", (address, name))
 

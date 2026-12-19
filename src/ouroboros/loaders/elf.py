@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
 
 from ouroboros.core.io import BinaryBuffer
@@ -12,7 +13,8 @@ from ouroboros.loaders.dwarf import read_dwarf
 
 MAGIC = b"\x7fELF"
 ET_DYN = 3
-PT_LOAD = 1
+PT_LOAD, PT_DYNAMIC = 1, 2
+DT_NEEDED, DT_STRTAB = 1, 5
 PF_X, PF_W, PF_R = 1, 2, 4
 # Where a position independent file is placed, the address Ghidra also picks.
 PIE_BASE = 0x100000
@@ -21,6 +23,7 @@ SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_REL, SHT_DYNSYM = 2, 4, 8, 9, 11
 SHT_INIT_ARRAY, SHT_FINI_ARRAY, SHT_PREINIT_ARRAY = 14, 15, 16
 SHF_WRITE, SHF_ALLOC, SHF_EXEC = 1, 2, 4
 STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE, STT_TLS = 1, 2, 3, 4, 6
+STB_GLOBAL, STB_WEAK = 1, 2
 SHF_TLS = 0x400
 SYMBOL_KINDS = {STT_OBJECT: "object", STT_FUNC: "function"}
 
@@ -75,6 +78,7 @@ class ElfSymbol:
     size: int
     type: int
     section: int
+    bind: int
 
 
 class Elf:
@@ -152,8 +156,47 @@ class Elf:
                 name, info, _, section, value, size = self.buf.unpack_from(f"{self.end}IBBHQQ", at)
             else:
                 name, value, size, info, _, section = self.buf.unpack_from(f"{self.end}IIIBBH", at)
-            found.append(ElfSymbol(self.string(strings, name), value, size, info & 0xF, section))
+            symbol = ElfSymbol(
+                self.string(strings, name), value, size, info & 0xF, section, info >> 4
+            )
+            found.append(symbol)
         return found
+
+    def needed(self) -> list[str]:
+        """The libraries the dynamic table names (its `DT_NEEDED` entries), in its order."""
+        table = next((part for part in self.loads if part.type == PT_DYNAMIC), None)
+        if table is None:
+            return []
+        entry = 2 * self.word
+        data = self.buf.read(table.offset, table.filesz - table.filesz % entry)
+        entries = []
+        for tag, value in struct.iter_unpack(self.end + ("qQ" if self.wide else "iI"), data):
+            if tag == 0:
+                break
+            entries.append((tag, value))
+        strings = next((value for tag, value in entries if tag == DT_STRTAB), None)
+        # The table names its strings by address, which a loaded part of the file holds.
+        part = next(
+            (
+                part
+                for part in self.loads
+                if part.type == PT_LOAD
+                and strings is not None
+                and part.address <= strings < part.address + part.filesz
+            ),
+            None,
+        )
+        if part is None or strings is None:
+            return []
+        at = part.offset + strings - part.address
+        stop = part.offset + part.filesz
+        names = []
+        for tag, value in entries:
+            if tag == DT_NEEDED and at + value < stop:
+                end = self.buf.find(b"\0", at + value, stop)
+                text = self.buf.read(at + value, (end if end >= 0 else stop) - at - value)
+                names.append(text.decode("utf-8", "replace"))
+        return names
 
     def relocations(self, table: Section) -> list[tuple[int, int, int, int | None]]:
         """(offset, type, symbol index, addend); the addend is None when memory holds it."""
@@ -273,6 +316,11 @@ class ElfLoader:
                     program.add_symbol(base + symbol.value, symbol.name, kind, symbol.size)
                     if kind == "function":
                         program.add_entry(base + symbol.value, symbol.name)
+                    # A weak symbol is one too, as Ghidra has it, so others may link to it.
+                    if symbol.bind in (STB_GLOBAL, STB_WEAK):
+                        program.add_export(base + symbol.value, symbol.name)
+        for name in elf.needed():
+            program.add_library(name)
 
         # A -g build names its functions in DWARF too; use those only where the
         # symbol table left a function unnamed (a build stripped of .symtab but

@@ -139,6 +139,17 @@ MIGRATIONS: list[str] = [
         category TEXT NOT NULL, comment TEXT NOT NULL);
     CREATE INDEX bookmarks_by_address ON bookmarks (address);
     """,
+    # 11: the libraries a program names, and the names it lets other programs link to.
+    """
+    -- In the order the program names them. `path` is the program of the project a
+    -- library is linked to, as Ghidra writes a project path (`/folder/name`).
+    CREATE TABLE libraries (
+        position INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, path TEXT);
+    -- A global symbol of an ELF file, an export of a PE or Mach-O file.
+    CREATE TABLE exports (
+        name TEXT NOT NULL, address INTEGER NOT NULL,
+        PRIMARY KEY (name, address)) WITHOUT ROWID;
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

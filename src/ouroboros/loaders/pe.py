@@ -115,6 +115,8 @@ class PeLoader:
             if not name_rva and not thunks:
                 return
             library = _cstring(program, base + name_rva)
+            # Ghidra names a DLL in capitals.
+            program.add_library(library.upper())
             index = 0
             while True:
                 value = program.read_int(base + (lookup or thunks) + index * word, word)
@@ -160,6 +162,7 @@ class PeLoader:
                 program.add_entry(base + target, name)
             else:
                 program.add_symbol(base + target, name, "object")
+            program.add_export(base + target, name)
 
     def _unwind(self, program: ProgramDB, base: int, rva: int, size: int) -> None:
         """Function starts from the x64 exception table."""
