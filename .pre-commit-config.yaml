@@ -1,11 +1,19 @@
 # Git hooks, run by pre-commit (https://pre-commit.com). Install them once in a clone with
 #   pre-commit install
-# A commit's message is checked in the Linux kernel's style as the commit is made. That is
-# git's commit-msg stage: at its pre-commit stage the message is not written yet.
-default_install_hook_types: [commit-msg]
+# A commit is checked in the Linux kernel's style as it is made: the Python it adds at git's
+# pre-commit stage, and its message at the commit-msg stage, since at the pre-commit stage
+# the message is not written yet.
+default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: local
     hooks:
+      - id: kernel-code-style
+        name: code in the Linux kernel's style
+        entry: tools/commits/code_style.py check --staged
+        language: script
+        pass_filenames: false
+        types: [python]
+        stages: [pre-commit]
       - id: kernel-style
         name: commit message in the Linux kernel's style
         entry: tools/commits/kernel_style.py lint --message
