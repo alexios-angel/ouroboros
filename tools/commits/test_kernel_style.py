@@ -95,5 +95,10 @@ def test_an_old_id_is_cited_by_its_new_id_and_subject() -> None:
     )
 
 
+def test_a_backtick_after_a_word_closes_a_quotation() -> None:
+    doc = ks.english()("Run `ouro bsim`; then read the file (`x.py`) once.")
+    assert [token.text for token in doc if ks.is_code(token)] == ["`ouro bsim`", "`x.py`"]
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

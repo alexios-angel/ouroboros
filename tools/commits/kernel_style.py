@@ -212,6 +212,7 @@ def english() -> Language:
             f"is_{name}", getter=lambda token, check=check: check(token.text), force=True
         )
     Token.set_extension("is_code", getter=lambda token: is_code_word(token.text), force=True)
+    Token.set_extension("opens_code", getter=opens_code, force=True)
     joining = set(CODE["joining"])
     tokenizer = nlp.tokenizer
     assert isinstance(tokenizer, Tokenizer)
@@ -238,6 +239,18 @@ def english() -> Language:
 
 def is_code(token: Token) -> bool:
     return token.ent_type_ == "CODE"
+
+
+def opens_code(token: Token) -> bool:
+    """Whether a backtick opens a quotation of code: it begins the text, or follows a blank or
+    an opening bracket. One straight after a word closes the quotation before it, even with
+    punctuation after it (`a`; then `b`)."""
+    if token.text != "`":
+        return False
+    if token.i == 0:
+        return True
+    before = token.doc[token.i - 1]
+    return bool(before.whitespace_) or before.is_space or before.is_left_punct
 
 
 @functools.cache

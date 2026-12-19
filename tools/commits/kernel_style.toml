@@ -152,9 +152,10 @@ pattern = [{_ = {is_code = true}}]
 [[code.patterns]]
 label = "CODE"
 # Anything in backticks, which the tokenizer splits off: `x.foo`, `ouro decompile -j N`.
-# A backtick with a blank after it closes a quotation and opens none.
+# A quotation opens with a backtick `_.opens_code` says opens one, with no blank after it; a
+# backtick straight after a word closes the quotation before it.
 pattern = [
-    {ORTH = "`", SPACY = false},
+    {_ = {opens_code = true}, SPACY = false},
     {ORTH = {NOT_IN = ["`"]}, OP = "*"},
     {ORTH = {NOT_IN = ["`"]}, SPACY = false},
     {ORTH = "`"},
