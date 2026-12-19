@@ -35,6 +35,13 @@ from ouroboros.analysis import string_search
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.analysis.string_search import FoundString, Where
+from ouroboros.api.java import (
+    IllegalArgumentException,
+    IllegalStateException,
+    JavaException,
+    RuntimeException,
+    UnsupportedOperationException,
+)
 from ouroboros.db.program import (
     Bookmark,
     Function,
@@ -54,69 +61,56 @@ SEARCH_PIECE = 1 << 20
 SEARCH_REACH = 4096
 
 
-class JavaException(Exception):
-    """An error as Ghidra's Java has it: a script asks it for its message."""
-
-    # What it says when it is made with nothing to say; Java's say nothing.
-    unsaid: str | None = None
-
-    def getMessage(self) -> str | None:
-        return str(self.args[0]) if self.args else self.unsaid
+class UsrException(JavaException, java="ghidra.util.exception.UsrException"):
+    """Ghidra's error for what a user asked that cannot be done."""
 
 
-class MemoryAccessException(JavaException):
+class MemoryAccessException(UsrException, java="ghidra.program.model.mem.MemoryAccessException"):
     """No memory holds what was asked for, as Ghidra says it."""
 
 
-class CodeUnitInsertionException(JavaException):
+class CodeUnitInsertionException(
+    UsrException, java="ghidra.program.model.util.CodeUnitInsertionException"
+):
     """What was to be defined would overlap what is defined already, as Ghidra says it."""
 
 
-class DuplicateNameException(JavaException):
+class DuplicateNameException(UsrException, java="ghidra.util.exception.DuplicateNameException"):
     """A name is taken already, as Ghidra says it."""
 
 
-class InvalidInputException(JavaException):
+class InvalidInputException(UsrException, java="ghidra.util.exception.InvalidInputException"):
     """What was given cannot be used, as Ghidra says it."""
 
 
-class IllegalArgumentException(JavaException):
-    """What was given is not allowed, as Ghidra says it."""
-
-
-class IllegalStateException(JavaException):
-    """The program cannot take more, as Ghidra says it."""
-
-
-class MemoryConflictException(JavaException):
+class MemoryConflictException(
+    UsrException, java="ghidra.program.model.mem.MemoryConflictException"
+):
     """A block would lie over memory there is, as Ghidra says it."""
 
 
-class AddressOverflowException(JavaException):
+class AddressOverflowException(
+    UsrException, java="ghidra.program.model.address.AddressOverflowException"
+):
     """An address would go past the end of its space, as Ghidra says it."""
 
     unsaid = "Displacement would result in an illegal address value."
 
 
-class AddressOutOfBoundsException(JavaException):
+class AddressOutOfBoundsException(
+    RuntimeException, java="ghidra.program.model.address.AddressOutOfBoundsException"
+):
     """An address that its space does not hold, as Ghidra says it."""
 
     unsaid = "Address not contained in memory."
 
 
-class AddressFormatException(JavaException):
+class AddressFormatException(
+    UsrException, java="ghidra.program.model.address.AddressFormatException"
+):
     """Text that is no address, as Ghidra says it."""
 
     unsaid = "Cannot parse string into address."
-
-
-class ConcurrentModificationException(JavaException):
-    """What a script holds changed under it, as Java says it: Ghidra says so of a symbol
-    deleted since it was found, when the symbol is asked to change."""
-
-
-class UnsupportedOperationException(JavaException):
-    """What `ouro` does not do, as Java says it: a namespace other than the global one."""
 
 
 MASK64 = (1 << 64) - 1
@@ -197,7 +191,7 @@ def parse_offset(text: str, space: Space) -> int | None:
     try:
         return space_offset(space, _long(offset))
     except AddressOutOfBoundsException as error:
-        raise AddressFormatException(str(error)) from None
+        raise AddressFormatException(error.getMessage()) from None
 
 
 def java_hex(text: str) -> int:

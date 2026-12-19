@@ -1,0 +1,278 @@
+arguments | JavaThroughJPype.py | []
+folder | scripts | __main__ | JavaThroughJPype.py
+this | JavaThroughJPype.py | True | JavaThroughJPype.py | JavaThroughJPype.py
+set | True
+state | sample.bin | 00010000
+location | ProgramLocation@00010000, row=0, col=0, charOffset=0 | None | None
+headless | True | True
+start again | raised | OSError | JVM is already started
+byte array | <java class 'byte[]'> | 8 | 8 | [0, 0, 0, 0, 0, 0, 0, 0] | <java array 'byte[]'>
+shortcut | <java class 'byte[]'> | 3
+memory read | <java class 'JInt'> | 8
+filled | [-72, 16, 0, 0, 0, 72, -125, -60] | b8100000004883c4
+memory read part | <java class 'JInt'> | 3
+filled part | [-72, 16, 0, 0, 0, 0, 0, -60]
+block read | <java class 'JInt'> | 8
+block read end | <java class 'JInt'> | 1
+filled end | [0, 16, 0, 0, 0, 72, -125, -60]
+block read outside | raised | ghidra.program.model.mem.MemoryAccessException | ghidra.program.model.mem.MemoryAccessException: Address not contained in block: 00020000
+memory read outside | raised | ghidra.program.model.mem.MemoryAccessException | ghidra.program.model.mem.MemoryAccessException: Unable to read bytes at ram:00020000
+read past array | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException
+element | 0 | -60 | <java class 'JByte'>
+element past | raised | IndexError | array index out of bounds
+set -128 | <class 'NoneType'> | None
+set 127 | <class 'NoneType'> | None
+set 128 | raised | OverflowError | Cannot convert value to Java byte
+set -129 | raised | OverflowError | Cannot convert value to Java byte
+set 255 | raised | OverflowError | Cannot convert value to Java byte
+set 1.5 | raised | TypeError | Unable to convert to Java byte
+set 'a' | raised | TypeError | Unable to convert to Java byte
+after sets | [127, 16, 0, 0, 0, 72, -125, -60]
+slice | <java class 'byte[]'> | [16, 0] | [127, 0, -125]
+slice set | [127, 16, 5, 6, 0, 72, -125, -60]
+slice of other length | raised | ValueError | Slice assignment must be of equal lengths : 4 != 1
+in | True | False
+equal | True | False | False
+from bytes | [-1, 1, 72, 105] | Hi
+from too big | raised | OverflowError | Cannot convert value to Java byte
+truth | True | False
+put | <java class 'JInt'> | 2
+after put | [72, 105]
+after set | [1, -1] | <java class 'byte[]'>
+ints | <java class 'int[]'> | [1, 2, 3] | <java array 'int[]'> | 2 | <java class 'JInt'>
+int too big | raised | OverflowError | Cannot convert value to Java int
+others | [1099511627776] | [0, 0] | [1.5, 2.0]
+strings | <java class 'java.lang.String[]'> | ['a', 'b'] | a | [None, None]
+two deep | <java class 'int[][]'> | [None, None]
+objects | [1, 'a']
+JByte(200) | <java class 'JByte'> | -56
+JShort(32768) | <java class 'JShort'> | -32768
+JInt(2147483648) | <java class 'JInt'> | -2147483648
+JLong(9223372036854775808) | <java class 'JLong'> | -9223372036854775808
+JInt(2.5) | <java class 'JInt'> | 2
+JInt('5') | <java class 'JInt'> | 5
+JDouble | <java class 'JDouble'> | 1.5
+JFloat | <java class 'JFloat'> | 1.100000023841858
+JBoolean | <java class 'JBoolean'> | True
+JChar | <java class 'JChar'> | A
+JChar(66) | <java class 'JChar'> | B
+as int | True | 6 | <class 'int'> | True
+string | <java class 'java.lang.String'> | abc | 'abc' | True | 3 | abcd
+string methods | 3 | ABC | a | <java class 'JChar'>
+Integer | 5 | 6 | 2147483647
+Integer text | ffffffff | 12 | -255
+parseInt | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "zz"
+parseInt radix | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "zz" under radix 16
+parseInt wide | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "2147483648"
+Long | ff | ffffffffffffffff | 2147483648
+linked | <java class 'java.util.LinkedList'> | [1, 2, 3] | 1 | 3 | [1, 2]
+linked walk | [2, 4, 6] | 3 | True | False
+linked past | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index: 5, Size: 3
+mixed | [1, a, 2.5, true, null] | [0.001, 1.0E7, 1.0E-5]
+add | True | True | None | [x, y, z, w]
+pop | w | x | [y, z]
+del | [z] | 0 | -1 | 1 | False
+remove missing | raised | ValueError | item not in list
+past | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index 3 out of bounds for length 1
+compare | False | True
+compare kinds | True
+plus | [a, b] | ['a', 'b']
+reversed | ['b', 'a'] | 6
+hash | 128 | False | True
+map | {banana=6, date=4, apple=5, cherry=6, fig=3, grape=5, elderberry=10} | ['banana', 'date', 'apple', 'cherry', 'fig', 'grape', 'elderberry'] | ['banana', 'date', 'apple', 'cherry', 'fig', 'grape', 'elderberry']
+map views | [6, 4, 5, 6, 3, 5, 10] | [banana, date, apple, cherry, fig, grape, elderberry] | [banana=6, date=4, apple=5, cherry=6, fig=3, grape=5, elderberry=10]
+map get | 3 | 3 | None | True | 7
+map missing | raised | KeyError | 'nope'
+map items | ['banana:6', 'date:4', 'apple:5', 'cherry:6', 'fig:3', 'grape:5', 'elderberry:10']
+map put | 3 | None | 4
+map remove again | None
+map dict | {'banana': 6, 'date': 4, 'apple': 5, 'cherry': 6, 'fig': 4, 'grape': 5, 'elderberry': 10}
+map numbers | {64=64, 17=17, 33=33, 1=1, -3=-3, 100=100, 5=5, 1000=1000}
+map grown | ['k11', 'k10', 'k13', 'k12', 'k15', 'k14', 'k17', 'k16', 'k19', 'k18', 'k0', 'k1', 'k2', 'k3', 'k20', 'k4', 'k5', 'k22', 'k6', 'k21', 'k7', 'k24', 'k8', 'k23', 'k9', 'k26', 'k25', 'k28', 'k27', 'k29']
+map twelve | ['s3', 's4', 's5', 's11', 's6', 's10', 's7', 's8', 's9', 's0', 's1', 's2']
+set | [banana, apple, cherry] | [17, 33, 100, 5]
+set twelve | [s3, s4, s5, s11, s6, s10, s7, s8, s9, s0, s1, s2]
+tree | {a=2, b=1} | {a=2, b=1}
+caught | <java class 'ghidra.program.model.mem.MemoryAccessException'> | ghidra.program.model.mem.MemoryAccessException | ghidra.program.model.mem.MemoryAccessException: Address ram:00000001 does not exist in memory | MemoryAccessException('Address ram:00000001 does not exist in memory')
+caught words | Address ram:00000001 does not exist in memory | Address ram:00000001 does not exist in memory | ghidra.program.model.mem.MemoryAccessException: Address ram:00000001 does not exist in memory
+caught class | ghidra.program.model.mem.MemoryAccessException | True
+caught kinds | True | True
+raised | java.lang.IllegalStateException: from python | IllegalStateException('from python') | from python
+raised empty | java.lang.IllegalArgumentException | IllegalArgumentException() | None
+kinds | True
+kinds checked | False
+class | <java class 'ghidra.program.model.listing.Function'> | ghidra.program.model.listing.Function
+class object | interface ghidra.program.model.listing.Function | ghidra.program.model.listing.Function | Function
+no class | raised | TypeError | Class no.such.Thing is not found
+package | <java class 'ghidra.program.model.listing.Function'>
+program | True | sample.bin - .ProgramDB | sample.bin - .ProgramDB
+program class | ghidra.program.database.ProgramDB | ghidra.program.database.mem.MemoryMapDB
+block class | ghidra.program.database.mem.MemoryBlockDB | ghidra.program.model.address.GenericAddress
+manager class | ghidra.program.database.function.FunctionManagerDB
+table class | ghidra.program.database.symbol.SymbolManager
+beans | sample.bin | ['ram']
+more beans | True | 00010000 | ram(00010000 - 0001002e)
+function | java_function | java_function | ghidra.program.database.function.FunctionDB
+bean set | set as a bean | 1
+flat | 4096 | sample.bin
+flat more | 00010004 | True
+string more | e | False | True | hello
+string tests | True | True | True
+string find | 2 | -1 | 69609650 | True
+string parts | ello | el | False
+string slice | <class 'str'> | el
+boxed | 42 | -255 | 7 | -2147483648
+boxed text | 10 | 101 | 1777777777777777777777
+boxed hash | 7 | 256
+parse '8' 8 | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "8" under radix 8
+parse '+5' 10 | <java class 'JInt'> | 5
+parse '-' 10 | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "-"
+parse '' 10 | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: ""
+parse '-80000000' 16 | <java class 'JInt'> | -2147483648
+parseLong wide | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "9223372036854775808"
+double from text | raised | TypeError | Unable to convert to Java double
+other arrays | [True, False] | [False, False] | [0.0, 0.0]
+int array more | 3 | [1, 2, 3] | False
+int array part | [2, 3] | <java class 'int[]'> | True | False
+int slice set | [7, 8, 3]
+int past | raised | IndexError | array index out of bounds
+int slice other length | raised | ValueError | Slice assignment must be of equal lengths : 2 != 1
+string slice set | ['z', 'b'] | 2
+byte more | True | False | é | [-61, -87, -1]
+byte clone | False | 3
+iterator | True | a | b | False
+iterator past | raised | java.util.NoSuchElementException | java.util.NoSuchElementException
+list sized | 0 | True | []
+list insert | [d, c, a] | b | [d, c, a] | True | False
+list parts | [d, c] | ['d', 'c', 'a'] | <java class 'java.lang.Object[]'>
+list more | [d, c, e, f] | 4000993 | True | False
+list add past | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index: 9, Size: 4
+list set past | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index 9 out of bounds for length 4
+list addAll past | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index: 9, Size: 4
+linked empty first | raised | java.util.NoSuchElementException | java.util.NoSuchElementException
+linked empty last | raised | java.util.NoSuchElementException | java.util.NoSuchElementException
+linked ends | [b] | a | c | a | c
+linked left | [b] | [1, 2] | [x]
+map absent | None | 1 | 0
+map has | True | True | False
+map size | False | 2 | 192 | True
+map setdefault | raised | AttributeError | 'java.util.HashMap' object has no attribute 'setdefault'
+map update | raised | AttributeError | 'java.util.HashMap' object has no attribute 'update'
+map pop | raised | AttributeError | 'java.util.HashMap' object has no attribute 'pop'
+map popitem | raised | AttributeError | 'java.util.HashMap' object has no attribute 'popitem'
+map copy | raised | AttributeError | 'java.util.HashMap' object has no attribute 'copy'
+entry | banana | 6 | banana=6 | 2 | banana | 6
+entry past | raised | IndexError | Pairs are always length 2
+map odd keys | {null=1, 1099511627776=1, 0.1=1, 2.5=1, false=1, -7=1, 1.5=1, x=1, true=1}
+doubles | [1.0E-5, 1.2345E10, -1.0E7, 123456.0, 0.001, 1.0E21, 0.5]
+map sized | ['s11', 's10', 's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9']
+map merged | ['s11', 's10', 's13', 's12', 's15', 's14', 's17', 's16', 's19', 's18', 's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's20', 's22', 's21', 's24', 's23', 's26', 's25', 's28', 's27', 's29']
+set add | True | False | True | True | 1
+set size | 1 | False | True | False | []
+set walk | ['p', 'q'] | ['p', 'q'] | 225
+set equal | True | False
+set cleared | [] | True | [b, a] | [a, b]
+jclass | True | <java class 'java.lang.String'> | <java class 'java.lang.String'>
+objects made | <java class 'java.lang.Long'> | <java class 'java.lang.String'>
+register | None
+implements | ran
+more classes | ghidra.program.model.address.GenericAddressSpace | ghidra.program.model.address.AddressRangeImpl
+factory class | ghidra.program.database.ProgramAddressFactory
+body class | ghidra.program.model.address.AddressSet
+spec class | ghidra.program.database.ProgramCompilerSpec
+namespace class | ghidra.program.model.address.GlobalNamespace
+symbol classes | ghidra.program.database.symbol.FunctionSymbol | ghidra.program.database.symbol.CodeSymbol
+enums | ANALYSIS | Label | [USER_DEFINED]
+called | [] | []
+no attribute | raised | AttributeError | 'ghidra.program.database.ProgramDB' object has no attribute 'noSuchThing'
+no attribute on block | raised | AttributeError | 'ghidra.program.database.mem.MemoryBlockDB' object has no attribute 'noSuchThing'
+memory set | [8, 7, -2]
+memory set outside | raised | ghidra.program.model.mem.MemoryAccessException | ghidra.program.model.mem.MemoryAccessException: Address ram:00020000 does not exist in memory
+put outside | raised | ghidra.program.model.mem.MemoryAccessException | ghidra.program.model.mem.MemoryAccessException: ram does not contain address ram:00020000
+memory read past array | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException
+put end | <java class 'JInt'> | 1
+class more | True | True
+class kind | True
+entry class | java.util.HashMap$Node | Node
+entry equal | True
+cause | None
+stacktrace | <class 'str'> | java.lang.IllegalStateException: with no cause
+message none | <class 'str'> | None
+message of a Java string | <class 'str'> | x
+kinds more | True | True | True | True | True
+primitive hashes | -1875595474 | [1.5, 1.5, 1099511627776, true, A, -1]
+JFloat wide | <java class 'JFloat'> | inf
+JFloat wide below | <java class 'JFloat'> | -inf
+float hashes | 264270943
+doubles more | [NaN, Infinity, -Infinity, 0.0, -0.0]
+nan hash | 2146959391 | -1
+string wide | 3 | <java class 'JChar'> | False
+valueOf bad | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "x"
+valueOf wide | raised | OverflowError | Cannot convert value to Java int
+Integer made wide | raised | OverflowError | Cannot convert value to Java int
+Integer made from text | <java class 'java.lang.Integer'> | 12
+Integer made from bad text | raised | ValueError | invalid literal for int() with base 10: 'x'
+Long made wide | raised | OverflowError | int too big to convert
+Integer made from a float | <java class 'java.lang.Integer'> | 1
+Integer made past 64 bits | raised | OverflowError | int too big to convert
+int set past 64 bits | raised | OverflowError | int too big to convert
+objects cast wide | raised | OverflowError | int too big to convert
+parse '1_0' | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: "1_0"
+parse ' 5' | raised | java.lang.NumberFormatException | java.lang.NumberFormatException: For input string: " 5"
+arrays more | True | True | True
+arrays hash | True | True
+array by name | <java class 'java.lang.String[]'> | ['a']
+array of a package | raised | java.lang.ClassNotFoundException | java.lang.ClassNotFoundException: java.lang
+int slice too big | raised | OverflowError | Cannot convert value to Java int
+byte slice negative | [-1, -2, 5, 6, 0, 72, -125, -60]
+list get negative | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index -1 out of bounds for length 4
+list add negative | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index: -1, Size: 4
+list addAll none | False | False | True
+list slice set | [s, c, e, f]
+list slice del | [c, e, f]
+list del past | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index 9 out of bounds for length 3
+list pop past | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException: Index 9 out of bounds for length 3
+list insert end | [c, e, n, f, gh]
+list made | <java class 'java.util.ArrayList'> | [a, a] | <java class 'java.util.ArrayList'>
+map assigned | {q=2, b=1} | {e=2, b=1}
+map grown 20 | ['k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k11', 'k6', 'k10', 'k7', 'k13', 'k8', 'k12', 'k9', 'k15', 'k14', 'k17', 'k16', 'k19', 'k18']
+map missing number | raised | KeyError | '7'
+set del | [b] | <java class 'java.lang.Object[]'> | [null, 1.5, true]
+set order | [b, e] | [a, b, q] | 97
+no package | <class '_jpype._JPackage'> | no.such
+no package class | raised | AttributeError | Java package 'no.such' is not valid
+no jpype name | raised | AttributeError | module 'jpype' has no attribute 'nothing'
+objects cast true | <java class 'java.lang.Boolean'> | True
+objects cast int | <java class 'java.lang.Integer'> | 5
+objects cast long | <java class 'java.lang.Long'> | 5
+flat close | raised | AttributeError | 'ghidra.program.flatapi.FlatProgramAPI' object has no attribute 'close'
+location parts | 00010000 | 00010000
+location program | True
+state more | None | None
+state location | ProgramLocation@00010000, row=0, col=0, charOffset=0
+plain object | ghidra.program.flatapi.FlatProgramAPI | True | True
+memory read negative | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException
+memory read none | <java class 'JInt'> | 0
+block read negative | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException
+block read none | <java class 'JInt'> | 0
+memory read end | <java class 'JInt'> | 1
+memory read none at -1 | <java class 'JInt'> | 0
+block read none at -1 | raised | java.lang.IndexOutOfBoundsException | java.lang.IndexOutOfBoundsException
+memory set list | <class 'NoneType'> | None
+memory set list read | [1, 2]
+memory set part | [8, 7, 120]
+is bean | <class 'bool'> | True
+doc | <class 'NoneType'> | None
+annotations | {'value': <class 'int'>, 'return': None}
+memory set none | <class 'NoneType'> | None
+memory set none read | [8, 7, 120]
+package more | <class '_jpype._JPackage'> | <java package 'java.lang'>
+package no class | raised | AttributeError | Java package 'java.lang' has no attribute 'NoSuchThing'
+objects box boolean | <java class 'java.lang.Boolean'> | True
+objects box int | <java class 'java.lang.Integer'> | 5
+objects cast one to boolean | <java class 'java.lang.Boolean'> | True
+boolean box | True | false | 1231
+boolean class | True | True
+class not found kind | False | True
+block read blank | raised | ghidra.program.model.mem.MemoryAccessException | ghidra.program.model.mem.MemoryAccessException: Attempted to read from uninitialized block
+implements more | got

@@ -41,6 +41,7 @@ from ouroboros.api.flat import (
     MemoryConflictException,
     Program,
 )
+from ouroboros.api.java import java_str
 from ouroboros.core.registry import registry
 from ouroboros.db.program import InstructionRow, ProgramDB, Segment
 from ouroboros.db.schema import MIGRATIONS
@@ -272,7 +273,8 @@ def taken(api: FlatProgramAPI, step: str) -> str:
         MemoryAccessException,
         MemoryConflictException,
     ) as error:
-        return f"error {type(error).__name__} {error}"
+        said = java_str(error.getMessage())
+        return f"error {error.getClass().getSimpleName()} {said}"
 
 
 @pytest.mark.parametrize(("name", "language", "compiler", "steps"), DATA_CASES)

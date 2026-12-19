@@ -28,32 +28,40 @@ import decimal
 import enum
 import functools
 import itertools
+import keyword
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, Any, ClassVar, overload
 
 from lark import Token, Tree
 from lark.exceptions import LarkError
 
-from ouroboros.api import flat
+from ouroboros.api import flat, java, jpype
 from ouroboros.api.flat import (
     AddressFormatException,
     AddressOutOfBoundsException,
     AddressOverflowException,
-    ConcurrentModificationException,
     DuplicateNameException,
-    IllegalArgumentException,
-    IllegalStateException,
     InvalidInputException,
-    JavaException,
     MemoryAccessException,
     MemoryConflictException,
-    UnsupportedOperationException,
     _long,
     parse_offset,
     space_offset,
+)
+from ouroboros.api.java import (
+    ArithmeticException,
+    ByteArray,
+    ConcurrentModificationException,
+    IllegalArgumentException,
+    IllegalStateException,
+    IndexOutOfBoundsException,
+    JavaIterator,
+    JInt,
+    Object,
+    UnsupportedOperationException,
 )
 from ouroboros.core.grammar import Grammar
 from ouroboros.db.program import Function as FunctionRecord
@@ -65,23 +73,40 @@ if TYPE_CHECKING:
 LONG = 1 << 64
 
 
-class ArithmeticException(JavaException):
-    """A sum Java's numbers cannot do, as Java says it."""
+def bean(name: str) -> str:
+    """What follows `get`, `is` or `set` in the name of the method a bean stands for:
+    `EntryPoint` for `entryPoint`, and `Global` for `global_`, as JPype writes a name that
+    Python keeps for itself."""
+    if name.endswith("_") and keyword.iskeyword(name[:-1]):
+        name = name[:-1]
+    return name[:1].upper() + name[1:]
 
 
-class Bean:
-    """Gives `x.foo` for `x.getFoo()` or `x.isFoo()`, as PyGhidra's beans do."""
+def no_attribute(owner: Object, name: str) -> AttributeError:
+    """What JPype says of a name that a Java object has nothing for."""
+    return AttributeError(f"'{type(owner).java_impl}' object has no attribute '{name}'")
+
+
+class Bean(Object):
+    """Gives `x.foo` for `x.getFoo()` or `x.isFoo()`, and `x.foo = value` for
+    `x.setFoo(value)`, as PyGhidra's beans do."""
 
     __slots__ = ()
 
     def __getattr__(self, name: str) -> Any:
         if name[:1].islower():
-            tail = name[0].upper() + name[1:]
             for prefix in ("get", "is"):
-                method = getattr(type(self), prefix + tail, None)
+                method = getattr(type(self), prefix + bean(name), None)
                 if callable(method):
                     return method(self)
-        raise AttributeError(f"{type(self).__name__} has no {name}")
+        raise no_attribute(self, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setter = getattr(type(self), "set" + bean(name), None) if name[:1].islower() else None
+        if setter is None:
+            object.__setattr__(self, name, value)
+        else:
+            setter(self, value)
 
 
 class Wrapper(Bean):
@@ -101,42 +126,11 @@ class Wrapper(Bean):
         inner = self._inner
         if hasattr(inner, name):
             return getattr(inner, name)
-        tail = name[:1].upper() + name[1:]
         for prefix in ("get", "is"):
-            method = getattr(inner, prefix + tail, None)
+            method = getattr(inner, prefix + bean(name), None)
             if callable(method):
                 return method()
-        raise AttributeError(f"{type(self).__name__} has no {name}")
-
-
-class JavaIterator(Bean):
-    """An iterator that a script may walk with `for`, or with `hasNext` and `next` as in
-    Java."""
-
-    __slots__ = ("_ahead", "_items")
-
-    _NONE: Any = object()
-
-    def __init__(self, items: Iterable[Any]) -> None:
-        self._items = iter(items)
-        self._ahead = self._NONE
-
-    def hasNext(self) -> bool:
-        if self._ahead is self._NONE:
-            self._ahead = next(self._items, self._NONE)
-        return self._ahead is not self._NONE
-
-    def next(self) -> Any:
-        if not self.hasNext():
-            raise StopIteration
-        item, self._ahead = self._ahead, self._NONE
-        return item
-
-    def __iter__(self) -> JavaIterator:
-        return self
-
-    def __next__(self) -> Any:
-        return self.next()
+        raise no_attribute(self, name)
 
 
 class JavaSet(set):
@@ -146,6 +140,8 @@ class JavaSet(set):
 
     def __str__(self) -> str:
         return "[" + ", ".join(map(str, self)) + "]"
+
+    __repr__ = __str__
 
     def size(self) -> int:
         return len(self)
@@ -157,7 +153,12 @@ class JavaSet(set):
         return item in self
 
 
-class AddressSpace(Bean):
+class AddressSpace(
+    Bean,
+    java="ghidra.program.model.address.AddressSpace",
+    interface=True,
+    impl="ghidra.program.model.address.GenericAddressSpace",
+):
     """An address space of the program's language, as Ghidra's `AddressSpace` answers.
     `ouro` reads memory in the language's default space only."""
 
@@ -253,7 +254,13 @@ class AddressSpace(Bean):
         return hash(self.space.name)
 
 
-class Address(int, Bean):
+class Address(
+    int,
+    Bean,
+    java="ghidra.program.model.address.Address",
+    interface=True,
+    impl="ghidra.program.model.address.GenericAddress",
+):
     """An address of the program's memory: the number it is, and Ghidra's `Address` for
     a script. `+` and `-` give plain numbers, as for any number; `add` and `subtract` give
     addresses and are refused past either end of the space, as in Ghidra."""
@@ -319,7 +326,7 @@ class Address(int, Bean):
         try:
             return self.addNoWrap(displacement)
         except AddressOverflowException as error:
-            raise AddressOutOfBoundsException(str(error)) from None
+            raise AddressOutOfBoundsException(error.getMessage()) from None
 
     def subtract(self, other: int) -> Any:
         """The distance to another address, as a Java `long`; or the address `other` bytes
@@ -329,7 +336,7 @@ class Address(int, Bean):
         try:
             return self.subtractNoWrap(other)
         except AddressOverflowException as error:
-            raise AddressOutOfBoundsException(str(error)) from None
+            raise AddressOutOfBoundsException(error.getMessage()) from None
 
     def addWrap(self, displacement: int) -> Address:
         return self._at((self + displacement) & self.space.space.mask)
@@ -404,7 +411,12 @@ class Address(int, Bean):
     __repr__ = __str__
 
 
-class AddressRange(Bean):
+class AddressRange(
+    Bean,
+    java="ghidra.program.model.address.AddressRange",
+    interface=True,
+    impl="ghidra.program.model.address.AddressRangeImpl",
+):
     """The addresses from one to another, both in, as Ghidra's `AddressRange` is."""
 
     __slots__ = ("high", "low")
@@ -474,7 +486,7 @@ class AddressRange(Bean):
 ORDERED = "Start address must be less than or equal to end address:  Start {low}   end = {high}"
 
 
-class AddressSet(Bean):
+class AddressSet(Bean, java="ghidra.program.model.address.AddressSet"):
     """A set of addresses, kept as ranges in order with none touching another, as Ghidra's
     `AddressSet` keeps it. It is made empty, of one address, of the addresses from one to
     another, or of a range or another set."""
@@ -659,7 +671,12 @@ class AddressSet(Bean):
     __repr__ = toString
 
 
-class AddressFactory(Bean):
+class AddressFactory(
+    Bean,
+    java="ghidra.program.model.address.AddressFactory",
+    interface=True,
+    impl="ghidra.program.database.ProgramAddressFactory",
+):
     """The program's address spaces, and addresses made from text, as Ghidra's
     `AddressFactory` gives them; `ouro` has one space for memory."""
 
@@ -698,33 +715,46 @@ class AddressFactory(Bean):
         return AddressSet(low, high)
 
 
-class ByteArray(bytes):
-    """Bytes as a Java array of them: each one read signed, from -128 to 127. As bytes it is
-    what memory holds (`bytes(array).hex()`)."""
-
-    def __getitem__(self, index: Any) -> Any:
-        if isinstance(index, slice):
-            return ByteArray(super().__getitem__(index))
-        return _signed(super().__getitem__(index), 8)
-
-    def __iter__(self) -> Iterator[int]:
-        return (_signed(one, 8) for one in super().__iter__())
-
-
 def _signed(value: int, bits: int) -> int:
     """`value`, of `bits` bits, as Java reads it: signed."""
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
-class MemoryBlock(Wrapper):
+def _within(array: Any, at: int, length: int) -> None:
+    """Refuses, as Ghidra's blocks do, `length` items of an array from `at` that are not
+    all in it; a length below 0 is none."""
+    if at < 0 or at + length > len(array):
+        raise IndexOutOfBoundsException()
+
+
+def _fill(array: bytearray, at: int, data: bytes) -> None:
+    """Puts `data` in a Java array of bytes from `at`, as a method Java gives it fills it."""
+    bytearray.__setitem__(array, slice(at, at + len(data)), data)
+
+
+def _part(array: Any, at: int, length: int) -> bytes:
+    """`length` bytes of a Java array of bytes from `at`; Python's bytes are one too, and
+    a list of numbers is made one, as JPype makes it."""
+    if not isinstance(array, bytes | bytearray):
+        array = ByteArray(array)
+    _within(array, at, length)
+    return bytes(memoryview(array)[at : at + max(length, 0)])
+
+
+class MemoryBlock(
+    Wrapper,
+    java="ghidra.program.model.mem.MemoryBlock",
+    interface=True,
+    impl="ghidra.program.database.mem.MemoryBlockDB",
+):
     """A block of the program's memory, as Ghidra's `MemoryBlock` answers; `ouro`'s record
     of it (`Segment`) is read through."""
 
     _inner: Segment
 
-    def __init__(self, block: Segment, space: AddressSpace) -> None:
+    def __init__(self, block: Segment, space: AddressSpace, api: flat.FlatProgramAPI) -> None:
         super().__init__(block)
-        self._space = space
+        self._space, self._api = space, api
 
     def getName(self) -> str:
         return self._inner.name
@@ -743,6 +773,34 @@ class MemoryBlock(Wrapper):
 
     def contains(self, address: int) -> bool:
         return self._inner.start <= address < self._inner.stop
+
+    def getBytes(self, address: int, b: bytearray, off: int = 0, length: int | None = None) -> JInt:
+        """Fills `b` from `off` with up to `length` bytes of this block from `address`, no
+        further than its end, as Ghidra's `MemoryBlock.getBytes` does; the count read."""
+        if not self.contains(address):
+            raise MemoryAccessException(
+                f"Address not contained in block: {Address(address, self._space)}"
+            )
+        length = len(b) if length is None else length
+        _within(b, off, length)
+        length = min(length, self._inner.stop - address)
+        if length <= 0:
+            return JInt(0)
+        self._api._initialized(address, length, "read from")
+        _fill(b, off, self._api.program.read(address, length))
+        return JInt(length)
+
+    def putBytes(self, address: int, b: Any, off: int = 0, length: int | None = None) -> JInt:
+        """Writes up to `length` bytes of `b` from `off` into this block from `address`, no
+        further than its end, as Ghidra's `MemoryBlock.putBytes` does; the count written."""
+        if not self.contains(address):
+            raise MemoryAccessException(
+                f"{self.getName()} does not contain address {self._api._place(address)}"
+            )
+        length = len(b) if length is None else length
+        data = _part(b, off, length)[: self._inner.stop - address]
+        self._api.setBytes(address, data)
+        return JInt(len(data))
 
     def isInitialized(self) -> bool:
         return self._inner.file_size > 0
@@ -784,7 +842,12 @@ class MemoryBlock(Wrapper):
     __repr__ = toString
 
 
-class Memory(Wrapper):
+class Memory(
+    Wrapper,
+    java="ghidra.program.model.mem.Memory",
+    interface=True,
+    impl="ghidra.program.database.mem.MemoryMapDB",
+):
     """The program's memory as Ghidra's `Memory` answers: its blocks, and numbers read from
     them signed, as Java reads them. It is also the set of addresses its blocks hold, as
     they are when asked (`contains`, `getMinAddress`, `getAddressRanges`)."""
@@ -807,12 +870,13 @@ class Memory(Wrapper):
         return iter(self._inner)
 
     def getBlocks(self) -> list[MemoryBlock]:
-        return [MemoryBlock(block, self._space) for block in self._api.getMemoryBlocks()]
+        blocks = self._api.getMemoryBlocks()
+        return [MemoryBlock(block, self._space, self._api) for block in blocks]
 
     def getBlock(self, place: int | str) -> MemoryBlock | None:
         """The block that holds an address, or the block of that name."""
         block = self._api.getMemoryBlock(place)
-        return None if block is None else MemoryBlock(block, self._space)
+        return None if block is None else MemoryBlock(block, self._space, self._api)
 
     def getSize(self) -> int:
         return sum(block.size for block in self._api.getMemoryBlocks())
@@ -844,6 +908,26 @@ class Memory(Wrapper):
     def getLong(self, address: int, bigEndian: bool | None = None) -> int:
         return self._number(address, 8, bigEndian)
 
+    def getBytes(
+        self, address: int, dest: bytearray, dIndex: int = 0, size: int | None = None
+    ) -> JInt:
+        """Fills `dest` from `dIndex` with up to `size` bytes from `address`, from blocks with
+        bytes that follow one another, as Ghidra's `Memory.getBytes` does; the count read."""
+        size = len(dest) if size is None else size
+        if size <= 0:
+            return JInt(0)
+        data = self._api._run(address, size)
+        _within(dest, dIndex, size)
+        _fill(dest, dIndex, data)
+        return JInt(len(data))
+
+    def setBytes(self, address: int, source: Any, sIndex: int = 0, size: int | None = None) -> None:
+        size = len(source) if size is None else size
+        self._api.setBytes(address, _part(source, sIndex, size))
+
+    def setByte(self, address: int, value: int) -> None:
+        self._api.setByte(address, value)
+
     def toString(self) -> str:
         blocks = self.getBlocks()
         if not blocks:
@@ -854,7 +938,12 @@ class Memory(Wrapper):
     __repr__ = toString
 
 
-class CompilerSpec(Bean):
+class CompilerSpec(
+    Bean,
+    java="ghidra.program.model.lang.CompilerSpec",
+    interface=True,
+    impl="ghidra.program.database.ProgramCompilerSpec",
+):
     """The convention a program was compiled with, as Ghidra's `CompilerSpec` names it."""
 
     __slots__ = ("name",)
@@ -878,7 +967,12 @@ FORMATS = {
 }
 
 
-class Program(Wrapper):
+class Program(
+    Wrapper,
+    java="ghidra.program.model.listing.Program",
+    interface=True,
+    impl="ghidra.program.database.ProgramDB",
+):
     """The program a script works on, as Ghidra's `Program` answers. Everything else is
     read through to `api/flat.py`'s `Program` (`getName`, `analysis`)."""
 
@@ -938,11 +1032,18 @@ class SourceType(enum.Enum):
     def __str__(self) -> str:
         return self.name
 
+    __repr__ = __str__
+
     def getDisplayString(self) -> str:
         return self.value[0]
 
 
-class Function(Wrapper):
+class Function(
+    Wrapper,
+    java="ghidra.program.model.listing.Function",
+    interface=True,
+    impl="ghidra.program.database.function.FunctionDB",
+):
     """A function as Ghidra's `Function` answers. What may change of it (its name, its
     comment) is read when it is asked for, so a function renamed after it was found says
     so, as in Ghidra."""
@@ -1087,7 +1188,12 @@ class Function(Wrapper):
         return calling
 
 
-class FunctionManager(Wrapper):
+class FunctionManager(
+    Wrapper,
+    java="ghidra.program.model.listing.FunctionManager",
+    interface=True,
+    impl="ghidra.program.database.function.FunctionManagerDB",
+):
     """The program's functions, as Ghidra's `FunctionManager` hands them out."""
 
     _inner: flat.FunctionManager
@@ -1159,8 +1265,15 @@ class SymbolType(enum.Enum):
     def __str__(self) -> str:
         return self.value
 
+    __repr__ = __str__
 
-class Namespace(Bean):
+
+class Namespace(
+    Bean,
+    java="ghidra.program.model.symbol.Namespace",
+    interface=True,
+    impl="ghidra.program.model.address.GlobalNamespace",
+):
     """Ghidra's global namespace, the one namespace `ouro` has."""
 
     __slots__ = ()
@@ -1186,7 +1299,7 @@ class Namespace(Bean):
 GLOBAL = Namespace()
 
 
-class Symbol(Wrapper):
+class Symbol(Wrapper, java="ghidra.program.model.symbol.Symbol", interface=True):
     """A label or a function's symbol as Ghidra's `Symbol` answers, or the symbol made for
     a place that keeps none (`isDynamic`). Every object of one symbol shares one cell
     (`flat.Held`), as each holder of Ghidra's has the one object its cache gives: what may
@@ -1272,6 +1385,10 @@ class Symbol(Wrapper):
     def getSymbolType(self) -> SymbolType:
         return SymbolType.FUNCTION if self._inner.function else SymbolType.LABEL
 
+    def getClass(self) -> java.Class:
+        kind = "FunctionSymbol" if self._inner.function else "CodeSymbol"
+        return java.Class(f"ghidra.program.database.symbol.{kind}")
+
     def getSource(self) -> SourceType:
         return SourceType[self._current().source]
 
@@ -1340,7 +1457,12 @@ class Symbol(Wrapper):
         return done
 
 
-class SymbolTable(Wrapper):
+class SymbolTable(
+    Wrapper,
+    java="ghidra.program.model.symbol.SymbolTable",
+    interface=True,
+    impl="ghidra.program.database.symbol.SymbolManager",
+):
     """The program's symbols, as Ghidra's `SymbolTable` hands them out; how they are kept
     is said by `api/flat.py`'s `SymbolTable`, which this wraps."""
 
@@ -1781,8 +1903,10 @@ class Objects:
     """The methods a script calls by name, as Ghidra's flat interface has them: they take
     and give Ghidra's objects where `api/flat.py`'s take and give records and numbers."""
 
-    def __init__(self, program: flat.Program | None) -> None:
-        self.program = None if program is None else Program(program)
+    def __init__(self, program: flat.Program | Program | None) -> None:
+        if isinstance(program, flat.Program):
+            program = Program(program)
+        self.program = program
 
     def wrap(self, value: Any) -> Any:
         """A record or object of `ouro`'s as Ghidra's object; anything else as it is."""
@@ -1797,7 +1921,7 @@ class Objects:
         if isinstance(value, flat.Symbol) and self.program is not None:
             return Symbol(value, self.program)
         if isinstance(value, Segment) and self.program is not None:
-            return MemoryBlock(value, self.program._space)
+            return MemoryBlock(value, self.program._space, self.program._inner.api)
         if isinstance(value, bytes):
             return ByteArray(value)
         return value
@@ -1846,8 +1970,86 @@ class Objects:
         return space.getAddress(value)
 
 
+class FlatProgramAPI(Bean, java="ghidra.program.flatapi.FlatProgramAPI"):
+    """Ghidra's flat interface, as a script makes one for a program
+    (`FlatProgramAPI(currentProgram)`): `api/flat.py`'s for that program, taking and giving
+    Ghidra's objects as the script's own names do."""
+
+    __slots__ = ("_made",)
+    MAX_REFERENCES_TO: ClassVar[JInt] = JInt(0x1000)
+
+    def __init__(self, program: Program, monitor: object = None) -> None:
+        self._made = Objects(program)
+
+    def getCurrentProgram(self) -> Program:
+        assert self._made.program is not None
+        return self._made.program
+
+    def toAddr(self, value: int | str) -> Address | None:
+        return self._made.toAddr(value)
+
+    def __getattr__(self, name: str) -> Any:
+        api = self.getCurrentProgram()._inner.api
+        method = getattr(api, name, None) if name[:1].islower() and name != "close" else None
+        if callable(method):
+            return self._made.method(name, method)
+        return super().__getattr__(name)
+
+
+class ProgramLocation(Bean, java="ghidra.program.util.ProgramLocation"):
+    """A place in a program, as Ghidra's `ProgramLocation` gives a script's
+    `currentLocation`: an address, at the first row and column of what is shown there."""
+
+    __slots__ = ("_address", "_program")
+
+    def __init__(self, program: Program, address: Address) -> None:
+        self._program, self._address = program, address
+
+    def getProgram(self) -> Program:
+        return self._program
+
+    def getAddress(self) -> Address:
+        return self._address
+
+    getByteAddress = getAddress
+
+    def toString(self) -> str:
+        return f"ProgramLocation@{self._address}, row=0, col=0, charOffset=0"
+
+    __str__ = toString
+
+
+class GhidraState(Bean, java="ghidra.app.script.GhidraState"):
+    """What a script runs on, as Ghidra's `GhidraState` gives it (`getState()`): the program
+    and the place in it, its first address. A headless run selects and highlights nothing."""
+
+    __slots__ = ("_program",)
+
+    def __init__(self, program: Program | None) -> None:
+        self._program = program
+
+    def getCurrentProgram(self) -> Program | None:
+        return self._program
+
+    def getCurrentAddress(self) -> Address | None:
+        return None if self._program is None else self._program.getMinAddress()
+
+    def getCurrentLocation(self) -> ProgramLocation | None:
+        address = self.getCurrentAddress()
+        if self._program is None or address is None:
+            return None
+        return ProgramLocation(self._program, address)
+
+    def getCurrentSelection(self) -> None:
+        return None
+
+    def getCurrentHighlight(self) -> None:
+        return None
+
+
 # The classes a script imports from Ghidra's packages and Java's, by package and name.
 PACKAGES: dict[str, dict[str, type]] = {
+    "ghidra.program.flatapi": {"FlatProgramAPI": FlatProgramAPI},
     "ghidra.program.model.address": {
         "Address": Address,
         "AddressFactory": AddressFactory,
@@ -1869,6 +2071,7 @@ PACKAGES: dict[str, dict[str, type]] = {
     "ghidra.program.model.listing": {
         "Function": Function,
         "FunctionManager": FunctionManager,
+        "Program": Program,
     },
     "ghidra.program.model.symbol": {
         "SourceType": SourceType,
@@ -1876,26 +2079,51 @@ PACKAGES: dict[str, dict[str, type]] = {
         "SymbolTable": SymbolTable,
         "SymbolType": SymbolType,
     },
+    "ghidra.program.util": {"ProgramLocation": ProgramLocation},
     "ghidra.util.exception": {
         "DuplicateNameException": DuplicateNameException,
         "InvalidInputException": InvalidInputException,
     },
     "java.lang": {
         "ArithmeticException": ArithmeticException,
+        "Boolean": java.Boolean,
+        "Class": java.Class,
+        "ClassNotFoundException": java.ClassNotFoundException,
+        "Exception": java.JavaException,
         "IllegalArgumentException": IllegalArgumentException,
         "IllegalStateException": IllegalStateException,
+        "IndexOutOfBoundsException": IndexOutOfBoundsException,
+        "Integer": java.Integer,
+        "Long": java.Long,
+        "NumberFormatException": java.NumberFormatException,
+        "Object": java.Object,
+        "RuntimeException": java.RuntimeException,
+        "String": java.String,
+        "Throwable": java.Throwable,
         "UnsupportedOperationException": UnsupportedOperationException,
     },
     "java.util": {
+        "ArrayList": java.ArrayList,
+        "Arrays": java.Arrays,
         "ConcurrentModificationException": ConcurrentModificationException,
+        "HashMap": java.HashMap,
+        "HashSet": java.HashSet,
+        "Iterator": JavaIterator,
+        "LinkedHashMap": java.LinkedHashMap,
+        "LinkedHashSet": java.LinkedHashSet,
+        "LinkedList": java.LinkedList,
+        "NoSuchElementException": java.NoSuchElementException,
+        "TreeMap": java.TreeMap,
+        "TreeSet": java.TreeSet,
     },
 }
 
 
 @contextmanager
 def importable() -> Generator[None]:
-    """Ghidra's packages, as `PACKAGES` has them, importable while this lasts. A package
-    or class that is not there is not found, by its name."""
+    """Ghidra's packages, as `PACKAGES` has them, and JPype's `jpype` (`api/jpype.py`),
+    importable while this lasts. A package or class that is not there is not found, by its
+    name."""
     made: dict[str, ModuleType] = {}
     for package, classes in PACKAGES.items():
         name = ""
@@ -1908,6 +2136,7 @@ def importable() -> Generator[None]:
                     setattr(parent, part, made[name])
         for named, one in classes.items():
             setattr(made[package], named, one)
+    made.update({"jpype": jpype, "jpype.imports": jpype.imports, "jpype.types": jpype.types})
     kept = {name: sys.modules.get(name) for name in made}
     sys.modules.update(made)
     try:

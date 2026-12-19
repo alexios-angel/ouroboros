@@ -433,7 +433,8 @@ def test_writes_bookmarks_and_removing_a_function(tmp_path: Path) -> None:
         # naming the instruction it meets first; a script that patches code clears it first.
         with pytest.raises(MemoryAccessException) as refused:
             api.setBytes(start + 1, b"\0")
-        assert str(refused.value) == f"Memory change conflicts with instruction at ram:{start:08x}"
+        said = refused.value.getMessage()
+        assert said == f"Memory change conflicts with instruction at ram:{start:08x}"
         assert api.getBytes(start, 64) == model
         api.clearListing(start, start + 63)
         # Two patches that lie over each other, as the analysis may leave them; a write

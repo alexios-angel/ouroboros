@@ -19,7 +19,10 @@ from tests.support import (
 )
 
 from ouroboros.__main__ import main
+from ouroboros.api.java import Object
 from ouroboros.api.objects import Address, AddressFactory, AddressSpace
+from ouroboros.api.script import Headless
+from ouroboros.api.script import run as run_script
 from ouroboros.sleigh.language import Space
 
 
@@ -37,8 +40,10 @@ def test_a_script_for_ghidra_prints_what_it_prints_under_ghidra(
     assert not [name for name in sys.modules if name.split(".")[0] == "ghidra"]
 
 
-def run(tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str) -> str:
-    """What a script of `text` prints, run on the sample."""
+def run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, args: tuple[str, ...] = ()
+) -> str:
+    """What a script of `text` prints, run on the sample and given `args`."""
     scripts = tmp_path / "scripts"
     scripts.mkdir(exist_ok=True)
     (scripts / "Inline.py").write_text(text)
@@ -46,9 +51,28 @@ def run(tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str) -> str:
     sample.write_bytes(equate_sample())
     words = [str(tmp_path), "objects", "-import", str(sample), "-loader", "BinaryLoader"]
     words += ["-loader-baseAddr", hex(DATA_BASE), "-processor", "x86:LE:64:default"]
-    words += ["-noanalysis", "-scriptPath", str(scripts), "-postScript", "Inline.py"]
+    words += ["-noanalysis", "-scriptPath", str(scripts), "-postScript", "Inline.py", *args]
     assert main(["headless", *words, "-deleteProject"]) == 0
     return capsys.readouterr().out
+
+
+def test_a_script_has_its_arguments_and_its_folder_and_leaves_python_s_as_they_were(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv, path = list(sys.argv), list(sys.path)
+    text = "import os, sys\nprint(sys.argv[1:], os.path.basename(sys.path[0]))\n"
+    assert run(tmp_path, capsys, text, ("one", "two")) == "['one', 'two'] scripts\n"
+    assert sys.argv == argv and sys.path == path
+
+
+def test_a_script_run_with_no_program_has_none_of_a_program_s_names(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "Bare.py").write_text(
+        "print(currentProgram, currentAddress, currentLocation, getState().getCurrentLocation())\n"
+    )
+    run_script(Headless([tmp_path]), None, "Bare.py")
+    assert capsys.readouterr().out == "None None None None\n"
 
 
 def test_a_package_or_class_ouro_has_not_is_not_found_by_its_name(
@@ -116,14 +140,15 @@ def test_the_exception_of_a_refusal_is_found_by_ghidras_name(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # What `ouro` refuses (a namespace other than the global one) raises Java's own, which a
-    # script catches by its name.
+    # script catches by its name. JPype names the class by its package as well
+    # (JavaThroughJPype's golden).
     printed = run(
         tmp_path,
         capsys,
         "from java.lang import UnsupportedOperationException\n"
         "print(UnsupportedOperationException.__name__)\n",
     )
-    assert printed == "UnsupportedOperationException\n"
+    assert printed == "java.lang.UnsupportedOperationException\n"
 
 
 def test_a_module_of_a_package_name_there_before_a_script_is_put_back(
@@ -190,6 +215,14 @@ def test_an_expression_too_wide_to_print_or_to_make_is_said_as_java_says_it(
     said = [decimal.Decimal(line.rsplit(" ", 1)[1]) for line in (large, negative)]
     assert said == [1 << 0x4000, -(1 << 0x4000)]
     assert wider == "BigInteger would overflow supported range"
+
+
+def test_java_s_identity_hash_is_its_31_low_bits() -> None:
+    class Plain(Object):
+        def __hash__(self) -> int:
+            return 0xFFFFFFFF
+
+    assert Plain().hashCode() == 0x7FFFFFFF
 
 
 def test_two_spaces_are_one_where_ghidra_takes_them_as_one() -> None:

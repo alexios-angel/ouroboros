@@ -16,11 +16,11 @@ from tests.support import DATA_BASE
 from ouroboros.api.export import write
 from ouroboros.api.flat import (
     AddressFormatException,
-    ConcurrentModificationException,
     FlatProgramAPI,
     MemoryAccessException,
     UnsupportedOperationException,
 )
+from ouroboros.api.java import ConcurrentModificationException
 from ouroboros.api.objects import (
     Address,
     AddressSet,
@@ -1538,7 +1538,8 @@ def test_a_write_that_ends_on_an_instruction_is_refused(tmp_path: Path):
         with pytest.raises(MemoryAccessException) as refused:
             api.setBytes(THROUGH - 2, b"\0\0\0")
         assert (
-            str(refused.value) == f"Memory change conflicts with instruction at ram:{THROUGH:08x}"
+            refused.value.getMessage()
+            == f"Memory change conflicts with instruction at ram:{THROUGH:08x}"
         )
 
 

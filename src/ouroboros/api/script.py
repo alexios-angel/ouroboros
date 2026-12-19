@@ -16,13 +16,19 @@ anything: a value that is not there is an error that says where to put it.
 
 `println` writes to the standard output, and to the script log with the
 script's name in front; Python's own `print` writes to the standard output only.
+
+A script runs as PyGhidra runs one: as the program `__main__`, with its path and
+its arguments in `sys.argv` and its folder first in `sys.path`; `this` is the
+script itself, and a name it has not set is read as one of its beans
+(`scriptName` for `getScriptName()`) before it is read as Python's own.
 """
 
 from __future__ import annotations
 
-import runpy
+import inspect
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
@@ -34,7 +40,7 @@ from typing import Any, NamedTuple, TextIO, TypeVar
 from lark import Token, Transformer, v_args
 
 from ouroboros.api.flat import FlatProgramAPI, IllegalArgumentException, Monitor, Program
-from ouroboros.api.objects import Objects, importable
+from ouroboros.api.objects import GhidraState, Objects, bean, importable
 from ouroboros.core.grammar import Grammar
 from ouroboros.sleigh.specs import all_languages
 
@@ -233,6 +239,59 @@ def _methods(owner: object, leave: frozenset[str] = frozenset()) -> dict[str, Ca
     }
 
 
+def _bare(method: Callable[..., Any]) -> bool:
+    """Whether `method` is called with nothing, as a bean's getter is."""
+    try:
+        inspect.signature(method).bind()
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+class Names(dict[str, Any]):
+    """A script's globals, as PyGhidra gives them: a name the script has not set is read
+    as one of the script's beans (`scriptName` for `getScriptName()`), and else as one of
+    Python's own."""
+
+    def __missing__(self, name: str) -> Any:
+        for prefix in ("get", "is"):
+            method = dict.get(self, prefix + bean(name))
+            if callable(method) and _bare(method):
+                return method()
+        raise KeyError(name)
+
+
+class This:
+    """The script itself, as PyGhidra gives it to the script (`this`): what it reads is
+    what the script's names are."""
+
+    def __init__(self, names: Names) -> None:
+        self._names = names
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self._names[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def __str__(self) -> str:
+        return self._names["getScriptName"]()
+
+
+@contextmanager
+def _as_program(path: Path, args: Sequence[str]) -> Generator[None]:
+    """`sys.argv` and `sys.path` as a script run as a program sees them: its path and its
+    arguments, and its folder first."""
+    folder, argv = str(path.parent), sys.argv
+    sys.argv = [str(path), *args]
+    sys.path.insert(0, folder)
+    try:
+        yield
+    finally:
+        sys.argv = argv
+        sys.path.remove(folder)
+
+
 class Script:
     """One script being run, and the names of Ghidra's script classes for it."""
 
@@ -261,25 +320,30 @@ class Script:
     def monitor(self) -> Monitor:
         return Monitor() if self.current is None else self.current.api.monitor
 
-    def namespace(self) -> dict[str, object]:
+    def namespace(self) -> Names:
         """What the script sees: the flat interface for its program and these methods,
         taking and giving Ghidra's objects, and the variables Ghidra gives a script."""
         made = Objects(self.currentProgram)
-        names: dict[str, object] = {}
+        names = Names(__name__="__main__", __file__=str(self.path), __doc__=None)
         if self.current is not None:
             for name, method in _methods(self.current.api, frozenset({"close"})).items():
                 names[name] = made.method(name, method)
             names["toAddr"] = made.toAddr
         for name, method in _methods(self, frozenset({"namespace", "release"})).items():
             names[name] = made.method(name, method, unwrap=False)
-        program = made.program
+        state = GhidraState(made.program)
         names.update(
-            currentProgram=program,
-            currentAddress=None if program is None else program.getMinAddress(),
+            currentProgram=made.program,
+            currentAddress=state.getCurrentAddress(),
+            currentLocation=state.getCurrentLocation(),
+            currentSelection=None,
+            currentHighlight=None,
+            getState=lambda: state,
             monitor=self.monitor,
             HeadlessContinuationOption=HeadlessContinuationOption,
             script=self,
         )
+        names["this"] = names["__this__"] = This(names)
         return names
 
     def release(self) -> None:
@@ -537,8 +601,9 @@ def run(
         script = Script(headless, current, path, args)
         token = _RUNNING.set(script)
         try:
-            with importable():
-                runpy.run_path(str(path), init_globals=script.namespace(), run_name="__main__")
+            with importable(), _as_program(path, args):
+                code = compile(path.read_bytes(), str(path), "exec", dont_inherit=True)
+                exec(code, script.namespace())
         finally:
             _RUNNING.reset(token)
             script.release()
