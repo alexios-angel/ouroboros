@@ -82,3 +82,7 @@ $RECYCLE.BIN/
 
 # Worktrees of helper agents.
 /.claude/worktrees/
+
+# Notes and plans stay out of git; only the READMEs are tracked.
+*.md
+!README.md
