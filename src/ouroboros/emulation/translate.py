@@ -215,7 +215,8 @@ class _Writer:
             return None
         name = self.where.get(place)
         if name is None:
-            name = self.where[place] = self.argument("r", offset // size)
+            name = self.argument("r", offset // size)
+            self.where[place] = name
         return f"{_VIEWS[size]}[{name}]"
 
     def read(self, varnode: Varnode) -> str:
@@ -231,7 +232,8 @@ class _Writer:
             name = self.held.get(place)
             if name is None:
                 word = self.word(place) or f"get({self.argument('r', offset)}, {size})"
-                name = self.held[place] = self.variable()
+                name = self.variable()
+                self.held[place] = name
                 self.lines.append(f"{name} = {word}")
             return name
         if space == self.ram and not self.has_read:
@@ -270,7 +272,8 @@ class _Writer:
             for other in [other for other in self.held if _overlap(place, other)]:
                 del self.held[other]
             if self.last_read.get(place, -1) > at:
-                name = self.held[place] = self.variable()
+                name = self.variable()
+                self.held[place] = name
                 self.lines.append(f"{name} = {text}")
                 text = name
             word = self.word(place)
@@ -440,7 +443,8 @@ def _maker(text: str) -> Callable[..., Step]:
             _makers.clear()
         scope: dict[str, Any] = {}
         exec(compile(text, "<an instruction>", "exec"), scope)
-        found = _makers[text] = scope["make"]
+        found = scope["make"]
+        _makers[text] = found
     return found
 
 

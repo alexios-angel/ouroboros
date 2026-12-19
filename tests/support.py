@@ -632,7 +632,8 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
     assert take() == -1
     blocks: list[tuple[list[int], list[int]]] = []
     wiring: list[tuple[list[int], list[int]]] = []
-    values = ops = 0
+    values = 0
+    ops = 0
     for _ in range(take()):
         count = take()
         for _ in range(count):

@@ -154,7 +154,8 @@ def test_a_packed_file_moves_weight_to_the_byte_and_system_views(tmp_path: Path)
     assert calling.views["opcode"]["packed"] and calling.views["graph"]["packed"]
     # The same function as it would be seen in a file that is not packed.
     plain = copy.deepcopy(calling.views)
-    plain["opcode"]["packed"] = plain["graph"]["packed"] = False
+    plain["opcode"]["packed"] = False
+    plain["graph"]["packed"] = False
     packed = compare(calling.views, calling.views).weights
     unpacked = compare(plain, plain).weights
     assert abs(sum(packed.values()) - 1) < 1e-9 and abs(sum(unpacked.values()) - 1) < 1e-9

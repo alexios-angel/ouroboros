@@ -148,7 +148,8 @@ class State:
             fresh = self._initial(base, offset, size)
             for index, byte in enumerate(self._bytes(fresh, bigendian)):
                 if parts[index] is None:
-                    parts[index] = self._memory[(key, offset + index)] = byte
+                    parts[index] = byte
+                    self._memory[(key, offset + index)] = byte
         return self._join([part for part in parts if part is not None], bigendian)
 
     def _initial(self, base: Expr | None, offset: int, size: int) -> Expr:
@@ -218,7 +219,8 @@ class State:
             fresh = E.var(name, 8 * size)
             for index, byte in enumerate(self._bytes(fresh, bigendian)):
                 if parts[index] is None:
-                    parts[index] = self._cells[(space, offset + index)] = byte
+                    parts[index] = byte
+                    self._cells[(space, offset + index)] = byte
         return self._join([part for part in parts if part is not None], bigendian)
 
     def assign(self, varnode: Varnode, value: Expr) -> None:

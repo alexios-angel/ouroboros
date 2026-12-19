@@ -753,7 +753,8 @@ class Run:
             # Ghidra's -max-cpu of 0 or less is one.
             jobs = processes(max(1, self.args.max_cpu))
             queued = pipeline.enqueue(analysis)
-            done = failed = 0
+            done = 0
+            failed = 0
             for _entry, result in pipeline.work(analysis, jobs=jobs):
                 done += 1
                 failed += isinstance(result, Exception)

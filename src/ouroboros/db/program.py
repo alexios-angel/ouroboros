@@ -187,7 +187,9 @@ class ProgramDB:
         """Undo everything since the last commit."""
         self._db.rollback()
         # What was read of the tables may be gone with it.
-        self._segments = self._patch_starts = self._has_recovered = None
+        self._segments = None
+        self._patch_starts = None
+        self._has_recovered = None
         self.memory_changes += 1
 
     def execute(self, sql: str, parameters: tuple[Any, ...] = ()) -> sqlite3.Cursor:
@@ -274,7 +276,9 @@ class ProgramDB:
         self._db.execute("DELETE FROM recovered WHERE address BETWEEN ? AND ?", span)
         self._db.execute("DELETE FROM block_bytes WHERE segment = ?", (segment.id,))
         self._db.execute("DELETE FROM segments WHERE id = ?", (segment.id,))
-        self._segments = self._patch_starts = self._has_recovered = None
+        self._segments = None
+        self._patch_starts = None
+        self._has_recovered = None
         self.memory_changes += 1
 
     def loaded(self, segment: Segment, within: int, size: int) -> bytes:

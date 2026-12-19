@@ -189,7 +189,8 @@ def function_graph(analysis: Analysis, entry: int) -> Graph:
 
             for number, first in enumerate(cuts):
                 last = cuts[number + 1] if number + 1 < len(cuts) else len(ops)
-                node = nodes[(address, first)] = Node((address, first), ops[first:last])
+                node = Node((address, first), ops[first:last])
+                nodes[(address, first)] = node
                 tail = ops[last - 1] if last > first else None
                 code = tail.opcode if tail is not None else -1
                 goes: list[Point | None] = []

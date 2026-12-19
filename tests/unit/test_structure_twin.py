@@ -269,7 +269,8 @@ def laid_out(
     given = entry.insert_arg(I4, 0)
     sums, owns, flags = {}, {}, {}
     for number, (name, block) in enumerate(blocks.items(), 1):
-        owns[name] = own = ConstOp.of(number, 4)
+        own = ConstOp.of(number, 4)
+        owns[name] = own
         sums[name] = compute(ADD, (given, own.result), 4)
         block.add_ops([own, sums[name], StoreOp.of(given, own.result)])
     for name, block in blocks.items():
@@ -289,7 +290,8 @@ def laid_out(
                 if name in (tests or {}):
                     flag = flags[(tests or {})[name]]
                 else:
-                    flags[name] = flag = BoolOp.create(operands=(given,), result_types=(i1,))
+                    flag = BoolOp.create(operands=(given,), result_types=(i1,))
+                    flags[name] = flag
                     block.add_op(flag)
                 block.add_op(
                     cf.ConditionalBranchOp(

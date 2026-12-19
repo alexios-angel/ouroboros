@@ -91,7 +91,8 @@ class Writers:
             return
         page = self.pages.get(number)
         if page is None:
-            page = self.pages[number] = array("Q", bytes(8 * PAGE))
+            page = array("Q", bytes(8 * PAGE))
+            self.pages[number] = page
         cell = pc + 1
         for at in range(low, low + size):
             page[at] = cell
@@ -308,7 +309,8 @@ class Processor(VM):
         if space not in self._little:
             return super().value(varnode)
         get = self._cells.get
-        value = shift = 0
+        value = 0
+        shift = 0
         for at in range(offset, offset + size):
             byte = get((space, at), 0)
             if byte is None:
@@ -398,7 +400,8 @@ class Processor(VM):
                 analysis.contexts.set(target, mask, value)
             if len(self._decoded) >= CACHED:
                 self.forget()
-            found = self._decoded[address] = (skipped + decoded.length, decoded.pcode())
+            found = (skipped + decoded.length, decoded.pcode())
+            self._decoded[address] = found
             for page in {address // PAGE, (address + found[0] - 1) // PAGE}:
                 self._decoded_on.setdefault(page, set()).add(address)
         return found

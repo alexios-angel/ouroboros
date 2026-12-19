@@ -231,7 +231,8 @@ def _constructor(node: Node) -> dict[str, Any]:
 
 def _block(node: Node) -> list[Any]:
     """[byte offset, nonzero size, mask, value], the words joined into one number each."""
-    mask = value = 0
+    mask = 0
+    value = 0
     for word in node.children:
         mask = (mask << 32) | int(word.attrs["mask"])
         value = (value << 32) | int(word.attrs["val"])

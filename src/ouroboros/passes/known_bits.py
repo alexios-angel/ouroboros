@@ -157,7 +157,8 @@ def _row(
         inputs = owner.inputs
         first = _by_depth(inputs[0], depth - 1, kept)
         second = _by_depth(inputs[1], depth - 1, kept) if len(inputs) > 1 else FLAT
-        last = seen = None
+        last = None
+        seen = None
         for pair in zip(first[:depth], second[:depth], strict=True):
             # Most rows say the same at every depth, and that is worked out once.
             if pair != seen:

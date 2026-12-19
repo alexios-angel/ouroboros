@@ -267,7 +267,8 @@ class Compiler:
             key=lambda f: (f[0].register.name if f[0].register else "", f[0].low),
         )
         self.context_fields = []
-        packed = start = 0
+        packed = 0
+        start = 0
         top = -1
         for symbol, at in fields:
             if symbol.low > top:
@@ -492,7 +493,8 @@ class Compiler:
                 return Equation("constraint", Pattern())
             operand = operands.get(str(name))
             if operand is None:
-                operand = operands[str(name)] = Operand(str(name))
+                operand = Operand(str(name))
+                operands[str(name)] = operand
             if operand.symbol is None:
                 symbol = self.lookup(name, "subtable", *FIELD_KINDS, *FIXED_KINDS, *ATTACHED)
                 operand.symbol = symbol

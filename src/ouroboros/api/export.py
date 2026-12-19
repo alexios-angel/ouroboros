@@ -152,7 +152,8 @@ def listing(
 
 def decompile_queued(analysis: Analysis, pipeline: PassPipeline, jobs: int = 1) -> tuple[int, int]:
     """Decompile what the pipeline has queued: how many functions were done, and how many failed."""
-    done = failed = 0
+    done = 0
+    failed = 0
     for _entry, result in pipeline.work(analysis, jobs=jobs):
         done += 1
         failed += isinstance(result, Exception)

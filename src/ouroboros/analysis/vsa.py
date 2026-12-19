@@ -212,7 +212,8 @@ class ValueSets:
     def __init__(self, analysis: Analysis, graph: Graph) -> None:
         self.analysis = analysis
         self.graph = graph
-        self.known = known = Known(analysis)
+        known = Known(analysis)
+        self.known = known
         self.ram = known.ram
         self.pointer = known.pointer
         self.sp = known.sp

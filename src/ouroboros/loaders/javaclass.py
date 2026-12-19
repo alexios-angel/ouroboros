@@ -196,7 +196,8 @@ def decoded(code: bytes, pool: Pool, owner: str) -> Iterator[Instruction]:
         at += 1
         argument, flow, falls = "", "", True
         targets: tuple[int, ...] = ()
-        calls = string = None
+        calls = None
+        string = None
         if name == "wide":
             name = NAMES[signed(">B", at)]
             argument = str(signed(">H", at + 1))

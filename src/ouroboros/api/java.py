@@ -556,9 +556,10 @@ def JArray(component: Any, dims: int = 1) -> Any:
     made = _ARRAYS.get(component)
     if made is None:
         name = f"{getattr(component, 'java_primitive', None) or component.__name__}[]"
-        made = _ARRAYS[component] = types.new_class(
+        made = types.new_class(
             name, (Array,), {"java": name}, lambda space: space.update(component=component)
         )
+        _ARRAYS[component] = made
     return made
 
 

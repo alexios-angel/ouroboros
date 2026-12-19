@@ -115,7 +115,8 @@ class AddressFormatException(
 
 MASK64 = (1 << 64) - 1
 # The most one block, and all of a program's blocks together, may hold, as in Ghidra.
-MAX_BLOCK_SIZE = MAX_PROGRAM_SIZE = 16 << 30
+MAX_BLOCK_SIZE = 16 << 30
+MAX_PROGRAM_SIZE = 16 << 30
 # What Java's `String.trim` takes off the ends of a name.
 JAVA_BLANKS = "".join(map(chr, range(0x21)))
 
@@ -2095,11 +2096,13 @@ class SymbolTable:
         if symbol.key is not None:
             cell = self.cells.get(symbol.key)
             if cell is None:
-                cell = self.cells[symbol.key] = Held(symbol.address, symbol.key, last=symbol)
+                cell = Held(symbol.address, symbol.key, last=symbol)
+                self.cells[symbol.key] = cell
             return cell
         cell = self.held.get(symbol.address)
         if cell is None or cell.deleted or cell.key is not None:
-            cell = self.held[symbol.address] = Held(symbol.address)
+            cell = Held(symbol.address)
+            self.held[symbol.address] = cell
         return cell
 
     def look(self, cell: Held) -> Symbol | None:

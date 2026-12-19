@@ -131,7 +131,8 @@ class Memory:
 
     def _made(self, page: int) -> bytearray:
         """A page that is to be written, kept from now on."""
-        made = self.pages[page] = self._fresh(page)
+        made = self._fresh(page)
+        self.pages[page] = made
         known = self._readable.get(page)
         if known is not None:
             self._readable[page] = (made, known[1], known[2])
@@ -156,7 +157,8 @@ class Memory:
             if len(self._unwritten) >= UNWRITTEN:
                 self._unwritten.clear()
                 self._readable.clear()  # it would keep the pages just let go
-            found = self._unwritten[page] = bytes(self._fresh(page))
+            found = bytes(self._fresh(page))
+            self._unwritten[page] = found
         return found
 
     def read(self, address: int, size: int, access: int = READ, *, short: bool = False) -> bytes:

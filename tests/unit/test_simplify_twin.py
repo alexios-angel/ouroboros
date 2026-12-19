@@ -1185,7 +1185,8 @@ def probed(make: Make) -> ModuleOp:
 
 @pytest.mark.parametrize("shown", PROBED)
 def test_what_is_known_of_a_value_is_known_bit_by_bit(shown: str) -> None:
-    known = total = 0
+    known = 0
+    total = 0
     for name, make in PROBED[shown]:
         module = probed(make)
         module.verify()

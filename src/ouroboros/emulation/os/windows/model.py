@@ -185,7 +185,8 @@ class Windows(Process):
     def thread_block(self, identity: int, low: int, high: int) -> None:
         """A thread block for a new thread: its own stack limits, number and empty slots."""
         engine, word, at = self.engine, self.word, self.at
-        block = self.teb = self.allocate(0x2000)
+        block = self.allocate(0x2000)
+        self.teb = block
         self.words(block + at["stack"], high, low)
         self.words(block + at["self"], block)
         self.words(block + at["ids"], 1000, identity)
@@ -215,7 +216,8 @@ class Windows(Process):
 
     def start(self, arguments: tuple[str, ...]) -> None:
         engine, word = self.engine, self.word
-        at = self.at = LAYOUT[word]
+        at = LAYOUT[word]
+        self.at = at
         self.build = str(BUILD)
         self.last_error = 0
         # The running thread's block.
@@ -229,7 +231,8 @@ class Windows(Process):
         # Functions the program found in a library's export table and called.
         self.found: set[str] = set()
         program = self.analysis.program
-        base = self.base = int(program.meta("base", 0))
+        base = int(program.meta("base", 0))
+        self.base = base
         self.record, self.vector = RAISED, 0
         if word == 8:
             engine.hook_add(FAULT, self._fault)
@@ -389,7 +392,8 @@ class Windows(Process):
         key = name.lower().removesuffix(".dll")
         base = self.modules.get(key)
         if base is None:
-            base = self.modules[key] = self.at["modules"] + len(self.modules) * IMAGE
+            base = self.at["modules"] + len(self.modules) * IMAGE
+            self.modules[key] = base
             self.link(name if "." in name else name + ".dll", base)
             self.image(key, base)
         return base

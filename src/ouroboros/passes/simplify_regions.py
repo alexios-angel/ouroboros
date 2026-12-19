@@ -64,7 +64,8 @@ def _learn(op: Operation) -> _Facts:
         # With no effect trait at all the effects are unknown, and that too is the same
         # for every operation of the class.
         dead = is_side_effect_free(op) if answers <= _SAME_FOR_ALL else None
-    _FACTS[kind] = found = (hands, ends, dead)
+    found = (hands, ends, dead)
+    _FACTS[kind] = found
     return found
 
 

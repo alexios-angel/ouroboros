@@ -343,7 +343,8 @@ class Script:
             HeadlessContinuationOption=HeadlessContinuationOption,
             script=self,
         )
-        names["this"] = names["__this__"] = This(names)
+        names["this"] = This(names)
+        names["__this__"] = names["this"]
         return names
 
     def release(self) -> None:

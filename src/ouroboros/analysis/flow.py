@@ -190,7 +190,8 @@ class FunctionAnalyzer:
                     leaders.add(address)
 
         program.execute("DELETE FROM blocks WHERE function = ?", (entry,))
-        start = previous = None
+        start = None
+        previous = None
         for address, row in sorted(body.items()):
             if start is None or address in leaders or address != previous:
                 if start is not None:

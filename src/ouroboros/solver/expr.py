@@ -64,7 +64,8 @@ def _make(op: str, width: int, args: tuple[Expr, ...] = (), value: int | str | N
     key = (op, width, value, *(arg.number for arg in args))
     found = _TABLE.get(key)
     if found is None:
-        found = _TABLE[key] = Expr(op, width, args, value, next(_NUMBERS))
+        found = Expr(op, width, args, value, next(_NUMBERS))
+        _TABLE[key] = found
     return found
 
 
@@ -332,7 +333,8 @@ def bytes_of(a: Expr) -> tuple[Expr, ...]:
     """The bytes of `a`, the lowest first."""
     found = _SPLIT.get(a)
     if found is None:
-        found = _SPLIT[a] = tuple(extract(a, 8 * index, 8) for index in range(a.width // 8))
+        found = tuple(extract(a, 8 * index, 8) for index in range(a.width // 8))
+        _SPLIT[a] = found
     return found
 
 

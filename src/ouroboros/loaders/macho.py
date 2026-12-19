@@ -88,7 +88,11 @@ class MachoLoader:
         text_base = 0
         segment_bases: list[int] = []
         sections: list[tuple[int, int, int, int, int, bool]] = []
-        symtab = dysymtab = main = starts = fixups = None
+        symtab = None
+        dysymtab = None
+        main = None
+        starts = None
+        fixups = None
         at = start + 32
         for _ in range(commands):
             command, size = buf.unpack_from("<II", at)
@@ -207,7 +211,8 @@ class MachoLoader:
         data = buf.read(at, size)
         index = 0
         while index < len(data):
-            gap = shift = 0
+            gap = 0
+            shift = 0
             while True:
                 byte = data[index]
                 index += 1

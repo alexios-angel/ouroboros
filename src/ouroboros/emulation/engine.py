@@ -235,7 +235,8 @@ class Engine:
 
     def _list(self) -> None:
         for kind, hooks in self._hooks.items():
-            listed = self._listed[kind] = tuple(hooks.values())
+            listed = tuple(hooks.values())
+            self._listed[kind] = listed
             ends = [float("inf") if end < 0 else end for _, _, end in listed]
             self._spans[kind] = (min((b for _, b, _ in listed), default=1), max(ends, default=0))
         self._code = self._listed.get(CODE, ())
@@ -289,7 +290,8 @@ class Engine:
         # ponytail: events that differ each time (a clock read) are all kept; give the
         # record to the project file in pieces if a run of those is ever too long.
         key = (event.address, kind, detail)
-        seen = self.repeats[key] = self.repeats.get(key, 0) + 1
+        seen = self.repeats.get(key, 0) + 1
+        self.repeats[key] = seen
         if seen <= REPEATS:
             self.events.append(event)
         for observer in self.observers:

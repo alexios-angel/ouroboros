@@ -180,7 +180,8 @@ def constant(value: SSAValue) -> int | None:
     kind = type(owner)
     held = _IS_CONST.get(kind)
     if held is None:
-        held = _IS_CONST[kind] = isinstance(owner, ConstOp)
+        held = isinstance(owner, ConstOp)
+        _IS_CONST[kind] = held
     return owner.number if held else None
 
 

@@ -295,7 +295,8 @@ def _kind_of(op: Operation) -> int:
     if hands or dead is None:
         raise NotWritten(f"{made.name} settles too little by its class")
     _OTHERS.append((int(ends), int(dead)))
-    _KIND[made] = kind = OTHER + len(_OTHERS) - 1
+    kind = OTHER + len(_OTHERS) - 1
+    _KIND[made] = kind
     return kind
 
 
@@ -330,7 +331,8 @@ def text_number(text: str) -> int:
     """The number `text` is written as, in this process."""
     found = _TEXT_NUMBERS.get(text)
     if found is None:
-        found = _TEXT_NUMBERS[text] = len(_TEXTS)
+        found = len(_TEXTS)
+        _TEXT_NUMBERS[text] = found
         _TEXTS.append(text)
     return found
 
@@ -484,7 +486,8 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
     def type_id(kind: Attribute) -> int:
         found = by_value.get(kind)
         if found is None:
-            found = by_value[kind] = len(types)
+            found = len(types)
+            by_value[kind] = found
             types.append(kind)
             plain = isinstance(kind, IntegerType) and kind.signedness.data == Signedness.SIGNLESS
             widths.append(kind.width.data if plain else -1)
@@ -796,7 +799,8 @@ def _put_block(
     for index, number in enumerate(answer[at : at + size]):
         argument: Any = values[number]
         if argument is None:
-            argument = values[number] = BlockArgument(arguments[number], block, index)
+            argument = BlockArgument(arguments[number], block, index)
+            values[number] = argument
         else:
             argument.index = index
         own.append(argument)
@@ -834,20 +838,29 @@ def _let_go(
     """Leave of what was written and is gone what xDSL would have left of it."""
     for op in written.ops:
         if op not in alive_ops:
-            op.parent = op._prev_op = op._next_op = None
+            op.parent = None
+            op._prev_op = None
+            op._next_op = None
             for use in op._operand_uses:
-                use._prev_use = use._next_use = None
+                use._prev_use = None
+                use._next_use = None
             for branch in op._successor_uses:
-                branch._prev_use = branch._next_use = None
-            op._operand_uses = op._successor_uses = op._successors = ()
+                branch._prev_use = None
+                branch._next_use = None
+            op._operand_uses = ()
+            op._successor_uses = ()
+            op._successors = ()
     for value in written.values:
         if value not in alive_values:
             value.first_use = None
     left = set(kept_blocks)
     for block in written.blocks:
         if block not in left:
-            block.parent = block._prev_block = block._next_block = None
-            block._first_op = block._last_op = None
+            block.parent = None
+            block._prev_block = None
+            block._next_block = None
+            block._first_op = None
+            block._last_op = None
             block.first_use = None
 
 
@@ -1131,12 +1144,13 @@ def build(region: Region, numbers: Sequence[int], spaces: Sequence[str]) -> None
     wiring: list[tuple[Sequence[int], Sequence[int]]] = []
     for block in blocks:
         stop = at + 1 + numbers[at]
-        block._args = own = tuple(
+        own = tuple(
             [
                 BlockArgument(types[kind], block, index)
                 for index, kind in enumerate(numbers[at + 1 : stop])
             ]
         )
+        block._args = own
         values += own
         at = stop + 1
         before: Operation | None = None
@@ -1176,7 +1190,8 @@ def build(region: Region, numbers: Sequence[int], spaces: Sequence[str]) -> None
             op._operands = SSAValues([values[number] for number in read])
             op._operand_uses = tuple([_Operand(op, index) for index in range(len(read))])
         if led:
-            op._successors = successors = tuple([blocks[number] for number in led])
+            successors = tuple([blocks[number] for number in led])
+            op._successors = successors
             op._successor_uses = tuple([_Successor(op, index) for index in range(len(led))])
             if type(op) is cf.ConditionalBranchOp:
                 # It says how many values it hands each way, as `Edge.assign` has it say.
@@ -1199,7 +1214,9 @@ def build(region: Region, numbers: Sequence[int], spaces: Sequence[str]) -> None
     assert at == len(numbers), (at, len(numbers))
 
     for old in tuple(region.blocks):
-        old.parent = old._prev_block = old._next_block = None
+        old.parent = None
+        old._prev_block = None
+        old._next_block = None
     before_block: Block | None = None
     for block in blocks:
         block.parent = region

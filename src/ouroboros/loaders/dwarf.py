@@ -104,7 +104,8 @@ class _Unsupported(ValueError):
 
 
 def _uleb(data: bytes, pos: int) -> tuple[int, int]:
-    result = shift = 0
+    result = 0
+    shift = 0
     while True:
         byte = data[pos]
         pos += 1
@@ -115,7 +116,8 @@ def _uleb(data: bytes, pos: int) -> tuple[int, int]:
 
 
 def _sleb(data: bytes, pos: int) -> tuple[int, int]:
-    result = shift = 0
+    result = 0
+    shift = 0
     while True:
         byte = data[pos]
         pos += 1

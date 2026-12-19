@@ -345,7 +345,9 @@ class Descriptors:
         self.made: dict[str, bytearray] = {}
         # What standard input holds; empty unless whoever runs the model fills it.
         self.input = bytearray()
-        self.keys = self.drawn = self.errno_at = 0
+        self.keys = 0
+        self.drawn = 0
+        self.errno_at = 0
 
     def add(self, thing: Open, least: int = 0) -> int:
         """Give `thing` the lowest free number from `least` up, as the system does."""

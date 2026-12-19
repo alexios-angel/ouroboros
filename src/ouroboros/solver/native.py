@@ -262,7 +262,8 @@ def question(conditions: Sequence[Expr]) -> Question | None:
                         stack += [(arg, False) for arg in node.args]
                     continue
                 op, width, value = node.op, node.width, node.value
-                place[number] = at = base + len(ops)
+                at = base + len(ops)
+                place[number] = at
                 ops.append(OPS[op])
                 widths.append(width)
                 operands.extend([place[arg.number] for arg in node.args])

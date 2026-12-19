@@ -350,7 +350,8 @@ def name_atomics(region: Region) -> bool:
             if block.parent is None:
                 continue
             if locked(block) or exclusive(block, region):
-                changed = again = True
+                changed = True
+                again = True
     return changed
 
 

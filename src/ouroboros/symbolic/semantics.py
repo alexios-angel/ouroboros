@@ -65,7 +65,8 @@ def compute(code: int, args: Sequence[Expr], width: int) -> Expr | None:
     key = (code, width, *args)
     if key in _COMPUTED:
         return _COMPUTED[key]
-    found = _COMPUTED[key] = _compute(code, args, width)
+    found = _compute(code, args, width)
+    _COMPUTED[key] = found
     return found
 
 

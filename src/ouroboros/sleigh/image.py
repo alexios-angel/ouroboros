@@ -115,7 +115,8 @@ class _Writer:
         if found is None:
             data = text.encode()
             _need(len(self.text) < 1 << 31 and len(data) < 1 << 31, "the text is too long")
-            found = self._texts[text] = len(self.text) << 32 | len(data)
+            found = len(self.text) << 32 | len(data)
+            self._texts[text] = found
             self.text += data
         return found
 
@@ -151,7 +152,8 @@ class _Writer:
                 "SELECT tree FROM subtables WHERE id = ?", (subtable,)
             ).fetchone()
             _need(packed is not None, "a table of constructors with no decision tree")
-            found = self._trees[subtable] = self._tree_node(subtable, unpack(packed))
+            found = self._tree_node(subtable, unpack(packed))
+            self._trees[subtable] = found
         return found
 
     def _tree_node(self, subtable: int, node: list[Any]) -> int:
@@ -291,7 +293,8 @@ class _Writer:
     def symbol(self, ident: int) -> int:
         found = self._symbols.get(ident)
         if found is None:
-            found = self._symbols[ident] = self._symbol(ident)
+            found = self._symbol(ident)
+            self._symbols[ident] = found
         return found
 
     def _symbol(self, ident: int) -> int:

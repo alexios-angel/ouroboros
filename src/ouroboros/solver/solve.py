@@ -43,7 +43,8 @@ def known_bits(root: Expr) -> tuple[int, int]:
     for node in E.post_order([root]):
         full = E.mask(node.width)
         got = [known[arg.number] for arg in node.args]
-        zeros = ones = 0
+        zeros = 0
+        ones = 0
         op = node.op
         if op == E.CONST:
             zeros, ones = ~node.const & full, node.const
@@ -141,7 +142,8 @@ def _kept(key: tuple[object, ...], live: list[Expr], budget: int, solver: str) -
     if kept is None:
         if len(_ANSWERED) >= ANSWERS_KEPT:
             _ANSWERED.clear()
-        kept = _ANSWERED[key] = _answer(live, budget, solver)
+        kept = _answer(live, budget, solver)
+        _ANSWERED[key] = kept
     return kept
 
 

@@ -943,7 +943,8 @@ class Attrib(Program):
         _SWITCH.2: /[-+\/]/ /[^\x00]/* Z
         """
     )
-    on = off = 0
+    on = 0
+    off = 0
 
     def plus(self, letter: Token) -> Any:
         bit = LETTERS.get(letter.lower(), 0)

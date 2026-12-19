@@ -347,7 +347,8 @@ def alive(os: Windows) -> list[tuple[int, int, int, str]]:
 def _walked(os: Windows, handle: int, kind: int, first: bool) -> int:
     """Where a snapshot's walk of one kind of thing now stands."""
     key = handle + (kind << 40)
-    index = os.store.walks[key] = 0 if first else os.store.walks.get(key, 0) + 1
+    index = 0 if first else os.store.walks.get(key, 0) + 1
+    os.store.walks[key] = index
     return index
 
 

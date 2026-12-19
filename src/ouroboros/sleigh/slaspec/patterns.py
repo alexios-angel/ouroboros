@@ -184,7 +184,8 @@ class Pattern:
 
 def token_block(size: int, big: bool, low: int, high: int, value: int) -> Block:
     """The block for bits `low` to `high` of a token of `size` bytes holding `value`."""
-    mask = found = 0
+    mask = 0
+    found = 0
     for bit in range(low, high + 1):
         byte = size - 1 - bit // 8 if big else bit // 8
         place = 8 * (size - 1 - byte) + bit % 8

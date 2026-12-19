@@ -158,7 +158,9 @@ class Registers:
         slots, pointer, space, unique = self.slots, self.pointer, self.space, self.unique
         registers: dict[int, _Value] = {}
         temporaries: dict[int, _Value] = {}
-        reads = writes = needs = 0
+        reads = 0
+        writes = 0
+        needs = 0
         moves: list[tuple[int, int, int, int]] = []
         opaque = False
 
@@ -548,7 +550,8 @@ class Facts:
             while calls:
                 node = calls[-1]
                 if index[node] < 0:
-                    index[node] = low[node] = counter
+                    index[node] = counter
+                    low[node] = counter
                     counter += 1
                     stack.append(node)
                     waiting[node] = 1
@@ -643,7 +646,8 @@ class Facts:
             votes: dict[tuple[int, int, int], int] = {}
             total = 0
             if kind & RET:
-                votes[S_REG, register, 0] = total = 1
+                votes[S_REG, register, 0] = 1
+                total = 1
             for after in successors:
                 packed = self._saved[after * width + column]
                 if not packed:
@@ -912,8 +916,14 @@ def run(analysis: Analysis, k: int = K, say: Callable[[str], None] = print) -> N
         return
     program = analysis.program
     registers = Registers(analysis.language, analysis.conventions)
-    offsets = fresh = struck = regions = doubtful = judged = 0
-    spent = thought = 0.0
+    offsets = 0
+    fresh = 0
+    struck = 0
+    regions = 0
+    doubtful = 0
+    judged = 0
+    spent = 0.0
+    thought = 0.0
     for segment in program.segments():
         if not segment.executable:
             continue

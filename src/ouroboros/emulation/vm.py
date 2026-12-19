@@ -321,7 +321,8 @@ class VM:
             found = self.analysis.language.register(name)
             if found is None:
                 raise KeyError(name)
-            known = self._named[name] = Varnode(*found)
+            known = Varnode(*found)
+            self._named[name] = known
         return known
 
     def get_register(self, name: str) -> Value:

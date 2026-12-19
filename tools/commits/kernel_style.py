@@ -969,7 +969,8 @@ def main() -> int:
         for problem in found:
             print(problem)
         return 1 if found else 0
-    checked = bad = 0
+    checked = 0
+    bad = 0
     for commit in commits_in(repo, args.revisions):
         about = {
             "sha": str(commit.id),

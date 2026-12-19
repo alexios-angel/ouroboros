@@ -185,7 +185,8 @@ class Debugger:
             self._collected, self._until, self._test = [], edge, test
             self._run()
             found = [moment for moment in self._collected if moment < edge]
-            self._collected = self._until = None
+            self._collected = None
+            self._until = None
             if found:
                 return self.goto(found[-1])
             if taken <= first:

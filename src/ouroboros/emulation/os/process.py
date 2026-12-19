@@ -592,7 +592,8 @@ class Process:
         name = self.alias(name)
         gate = self.import_gates.get(name)
         if gate is None:
-            gate = self.import_gates[name] = IMPORTS + len(self.import_gates) * 16
+            gate = IMPORTS + len(self.import_gates) * 16
+            self.import_gates[name] = gate
             self.import_names[gate] = name
             self.engine.gates[gate] = self._imported
         if library_name:

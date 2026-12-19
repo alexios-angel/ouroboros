@@ -193,7 +193,8 @@ class Language:
                 "SELECT name, tree FROM subtables WHERE id = ?", (ident,)
             ).fetchone()
             built = None if tree is None else _tree(unpack(tree))
-            found = _TREES[key] = Subtable(ident, name, built)
+            found = Subtable(ident, name, built)
+            _TREES[key] = found
         return found
 
     def _symbol(self, ident: int) -> Symbol | Subtable:

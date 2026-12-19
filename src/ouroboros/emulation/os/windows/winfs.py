@@ -491,7 +491,8 @@ def _find_next(os: Windows, args: list[Value], wide: bool) -> Value:
     rows = os.store.searches.get(args[0] or 0)
     if rows is None or not args[1]:
         return fail(os, 18)
-    index = os.store.walks[args[0] or 0] = os.store.walks.get(args[0] or 0, 0) + 1
+    index = os.store.walks.get(args[0] or 0, 0) + 1
+    os.store.walks[args[0] or 0] = index
     if index >= len(rows):
         return fail(os, 18)
     _find_data(os, args[1], rows[index], wide)
@@ -745,7 +746,8 @@ def _is_root(path: str) -> bool:
 
 def _without_file(path: str) -> str:
     start = len(path) - len(path.lstrip("\\")) if path[:1] == "\\" else 0
-    index = spec = min(start, 2)
+    index = min(start, 2)
+    spec = index
     while index < len(path):
         if path[index] == "\\":
             spec = index

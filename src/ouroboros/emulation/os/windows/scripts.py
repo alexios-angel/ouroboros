@@ -601,7 +601,8 @@ def script_text(
         elif piece.type != "COMMENT":
             current += piece
     script = script or _Script(session, language)
-    read = passed = 0
+    read = 0
+    passed = 0
     for statement in filter(None, (one.strip() for one in [*statements, current])):
         try:
             tree = _STATEMENT.parse(statement)

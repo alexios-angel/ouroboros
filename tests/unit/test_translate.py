@@ -263,7 +263,8 @@ def either_way(
     """What `ops` leave, by the interpreter first and then by the function written for
     them, on two machines alike: it has to be one thing."""
     plain, written = (Trial(engine, registers, memory, unknown, meddles) for engine in engines)
-    plain.cpu.budget = written.cpu.budget = budget
+    plain.cpu.budget = budget
+    written.cpu.budget = budget
     expected = plain.after(ops, written=False)
     assert written.after(ops, written=True) == expected, ops
     return expected

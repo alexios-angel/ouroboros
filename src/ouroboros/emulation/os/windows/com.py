@@ -240,7 +240,8 @@ def made(os: Windows, interface: str, root: int = 0, parent: int = 0) -> int:
     table = store.vtables.get(interface)
     if table is None:
         slots = _slots(interface)
-        table = store.vtables[interface] = os.allocate(len(slots) * os.word)
+        table = os.allocate(len(slots) * os.word)
+        store.vtables[interface] = table
         os.words(table, *(os.gate_for(f"{interface}::{slot.name}") for slot in slots))
     thing = os.allocate(2 * os.word)
     os.words(thing, table)

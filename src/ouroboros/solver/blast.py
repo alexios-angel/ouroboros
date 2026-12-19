@@ -34,7 +34,8 @@ class Blaster:
         key = ("and", min(a, b), max(a, b))
         out = self._gates.get(key)
         if out is None:
-            out = self._gates[key] = self.sat.new()
+            out = self.sat.new()
+            self._gates[key] = out
             self.sat.add([-out, a])
             self.sat.add([-out, b])
             self.sat.add([out, -a, -b])
@@ -62,7 +63,8 @@ class Blaster:
         key = ("xor", min(abs(a), abs(b)), max(abs(a), abs(b)))
         out = self._gates.get(key)
         if out is None:
-            out = self._gates[key] = self.sat.new()
+            out = self.sat.new()
+            self._gates[key] = out
             x, y = abs(a), abs(b)
             for clause in ([-out, x, y], [-out, -x, -y], [out, -x, y], [out, x, -y]):
                 self.sat.add(clause)
@@ -161,7 +163,8 @@ class Blaster:
                 out = self.number(node.const, node.width)
             elif op == VAR:
                 assert isinstance(node.value, str)
-                out = self.unknowns[node.value] = [self.sat.new() for _ in range(node.width)]
+                out = [self.sat.new() for _ in range(node.width)]
+                self.unknowns[node.value] = out
             elif op == "not":
                 out = [-bit for bit in got[0]]
             elif op in ("and", "or", "xor"):
