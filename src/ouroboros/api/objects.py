@@ -30,7 +30,7 @@ import functools
 import itertools
 import keyword
 import sys
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, ClassVar, overload
@@ -988,6 +988,9 @@ class Program(
 
     def getCompilerSpec(self) -> CompilerSpec:
         return CompilerSpec(self._inner.getCompiler())
+
+    def isClosed(self) -> bool:
+        return self._inner.api.program.closed
 
     def getImageBase(self) -> Address:
         return Address(self._inner.getImageBase(), self._space)
@@ -2120,10 +2123,10 @@ PACKAGES: dict[str, dict[str, type]] = {
 
 
 @contextmanager
-def importable() -> Generator[None]:
-    """Ghidra's packages, as `PACKAGES` has them, and JPype's `jpype` (`api/jpype.py`),
-    importable while this lasts. A package or class that is not there is not found, by its
-    name."""
+def importable(more: Mapping[str, ModuleType] | None = None) -> Generator[None]:
+    """Ghidra's packages, as `PACKAGES` has them, JPype's `jpype` (`api/jpype.py`) and the
+    modules `more` names (PyGhidra's `pyghidra`, which is above this module), importable
+    while this lasts. A package or class that is not there is not found, by its name."""
     made: dict[str, ModuleType] = {}
     for package, classes in PACKAGES.items():
         name = ""
@@ -2137,6 +2140,7 @@ def importable() -> Generator[None]:
         for named, one in classes.items():
             setattr(made[package], named, one)
     made.update({"jpype": jpype, "jpype.imports": jpype.imports, "jpype.types": jpype.types})
+    made.update(more or {})
     kept = {name: sys.modules.get(name) for name in made}
     sys.modules.update(made)
     try:

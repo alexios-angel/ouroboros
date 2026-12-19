@@ -107,12 +107,17 @@ class Conventions:
     wide_char_size: int = 2
 
 
+def compiler_id(language: Language, compiler: str) -> str:
+    """The compiler `language` is read with when a program names `compiler`: that one when
+    the language has it, else the first its `.ldefs` entry lists, as Ghidra gives a program
+    loaded with no compiler named."""
+    ids = language.compilers()
+    return compiler if compiler in ids or not ids else ids[0]
+
+
 def conventions(language: Language, compiler: str) -> Conventions:
     """Read the calling conventions `compiler` uses with `language`."""
-    ids = language.spec_ids("cspec")
-    tree = language.spec("cspec", compiler if compiler in ids else "default")
-    if tree is None:
-        tree = language.spec("cspec", ids[0])
+    tree = language.spec("cspec", compiler_id(language, compiler))
     default: Prototype | None = None
     prototypes: dict[str, Prototype] = {}
     fixups: dict[str, tuple[str, ...]] = {}

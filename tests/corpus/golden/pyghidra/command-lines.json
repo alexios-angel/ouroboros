@@ -1,0 +1,586 @@
+[
+ {
+  "words": [],
+  "binary": null,
+  "script": null,
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin"
+  ],
+  "binary": "bin",
+  "script": null,
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "s.py"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "s.py",
+   "a",
+   "b"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [
+   "a",
+   "b"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "s.py"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "s.py",
+   "a",
+   "b"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [
+   "a",
+   "b"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "s.py",
+   "t.py"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [
+   "t.py"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "s.py",
+   "bin"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [
+   "bin"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "other"
+  ],
+  "binary": "bin",
+  "script": null,
+  "args": [],
+  "valid": false,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "other",
+   "s.py"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [],
+  "valid": false,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "nofile"
+  ],
+  "binary": "nofile",
+  "script": null,
+  "args": [],
+  "valid": false,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "missing.py"
+  ],
+  "binary": null,
+  "script": "missing.py",
+  "args": [],
+  "valid": false,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "nofile",
+   "s.py"
+  ],
+  "binary": "nofile",
+  "script": "s.py",
+  "args": [],
+  "valid": false,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "--skip-analysis",
+   "bin",
+   "s.py",
+   "a"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [
+   "a"
+  ],
+  "valid": true,
+  "skip_analysis": true,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "--skip-analysis",
+   "s.py"
+  ],
+  "binary": "bin",
+  "script": null,
+  "args": [
+   "--skip-analysis",
+   "s.py"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "s.py",
+   "--skip-analysis"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [
+   "--skip-analysis"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "s.py",
+   "--skip-analysis",
+   "a"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [
+   "--skip-analysis",
+   "a"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "s.py",
+   "a",
+   "--project-name",
+   "p"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [
+   "a",
+   "--project-name",
+   "p"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "s.py",
+   "-x",
+   "1"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [
+   "-x",
+   "1"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "s.py",
+   "--foo"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [
+   "--foo"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "bin",
+   "s.py",
+   "-v"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [
+   "-v"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "--project-name",
+   "p",
+   "--project-path",
+   "dir",
+   "bin",
+   "s.py"
+  ],
+  "binary": "bin",
+  "script": "s.py",
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": "p",
+  "project_path": "dir",
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "--project-name",
+   "p.py",
+   "bin"
+  ],
+  "binary": "bin",
+  "script": null,
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": "p.py",
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "-D",
+   "a=b",
+   "-X",
+   "mx1g",
+   "bin"
+  ],
+  "binary": "bin",
+  "script": null,
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": [
+   "-Da=b",
+   "-Xmx1g"
+  ]
+ },
+ {
+  "words": [
+   "-Da=b",
+   "-Xmx1g",
+   "s.py"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": [
+   "-Da=b",
+   "-Xmx1g"
+  ]
+ },
+ {
+  "words": [
+   "-v",
+   "-d",
+   "-g"
+  ],
+  "binary": null,
+  "script": null,
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": true,
+  "debug": true,
+  "gui": true,
+  "java": []
+ },
+ {
+  "words": [
+   "--install-dir",
+   "dir",
+   "s.py"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": "dir",
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "--",
+   "s.py",
+   "a"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [
+   "a"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ },
+ {
+  "words": [
+   "s.py",
+   "--",
+   "a"
+  ],
+  "binary": null,
+  "script": "s.py",
+  "args": [
+   "a"
+  ],
+  "valid": true,
+  "skip_analysis": false,
+  "project_name": null,
+  "project_path": null,
+  "install_dir": null,
+  "verbose": false,
+  "debug": false,
+  "gui": false,
+  "java": []
+ }
+]

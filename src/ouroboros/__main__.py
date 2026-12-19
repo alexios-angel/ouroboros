@@ -22,7 +22,7 @@ from ouroboros import __version__
 from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api import bsim, export, headless, sleigh, workspace
+from ouroboros.api import bsim, export, headless, pyghidra, sleigh, workspace
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.objects import importable
@@ -41,9 +41,22 @@ from ouroboros.ui import tui
 
 # The exit status of a command the user interrupted.
 INTERRUPTED = 130
-# Ghidra's programs that `ouro` takes the command line of, as Ghidra spells it, when
-# run as `ouro ghidra <program>` or under the program's own name.
-GHIDRA = {"analyzeHeadless": headless.main, "bsim": bsim.main, "sleigh": sleigh.main}
+
+
+def _headless(words: Sequence[str], prog: str = "ouro headless") -> int:
+    """`ouro headless`, whose scripts import PyGhidra's `pyghidra` as well."""
+    return headless.main(words, prog, pyghidra.modules())
+
+
+# Ghidra's programs, and PyGhidra's `pyghidra`, that `ouro` takes the command line of, as
+# they spell it, when run as `ouro ghidra <program>` or under the program's own name.
+GHIDRA = {
+    "analyzeHeadless": _headless,
+    "bsim": bsim.main,
+    "sleigh": sleigh.main,
+    "pyghidra": pyghidra.main,
+    "pyghidraRun": pyghidra.launch,
+}
 # Ghidra's other programs, which `ouro` is not, and why.
 NOT_GHIDRA = {
     "bsim_ctl": "it runs a PostgreSQL server for BSim; ouro starts no server, and its "
@@ -53,7 +66,6 @@ NOT_GHIDRA = {
     "updateServerAllowList": "it runs Ghidra's server; ouro opens no network service",
     "GhidraGo": "it opens ghidra:// URLs of a Ghidra server; ouro opens no network service",
     "convertStorage": "it converts the storage of Ghidra's server; ouro opens no network service",
-    "pyghidraRun": "ouro shell <program> is Python's console with the names Ghidra's scripts use",
     "jshellRun": "ouro has no Java machine; ouro shell <program> is a Python console",
     "ghidraClean": "it tidies Ghidra's own install; ouro has none",
     "ghidraDebug": "it runs Ghidra's Java under a debugger; ouro has no Java machine",
@@ -583,11 +595,12 @@ def _shell(args: argparse.Namespace) -> int:
     """Python's own console on the program, with the names a script of `ouro headless` has."""
     with opened(args) as analysis:
         analyse(analysis)
+        # A script the console runs finds PyGhidra's modules where the console found them.
         scripts = Headless(script_paths=[Path.home() / "ouro_scripts", SHIPPED])
         shell = Script(scripts, Current(FlatProgramAPI(analysis)), Path("shell"), ())
         banner = f"ouro shell on {analysis.program.path.name}: Ghidra's script names, in Python"
         try:
-            with importable():
+            with importable(pyghidra.modules()):
                 code.interact(banner=banner, local=shell.namespace(), exitmsg="")
         finally:
             shell.release()
@@ -827,7 +840,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if named in GHIDRA:
         return GHIDRA[named](words, prog=named)
     if words[:1] == ["headless"]:
-        return headless.main(words[1:])
+        return _headless(words[1:])
+    if words[:1] == ["pyghidra"]:
+        return pyghidra.main(words[1:])
     if words[:1] == ["sleigh"]:
         return sleigh.main(words[1:])
     if words[:1] == ["bsim"]:

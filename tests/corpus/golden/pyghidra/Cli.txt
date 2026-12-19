@@ -1,0 +1,4 @@
+cli | one two
+cli program | gate.O1 | x86:LE:64:default | gcc
+cli format | Executable and Linking Format (ELF)
+cli interpreter | True | gate.O1

@@ -1,0 +1,23 @@
+started | True | HeadlessPyGhidraLauncher
+launcher | ['one.jar', 'two.jar'] | ['-Dthree=3'] | ['four.class']
+debug_callback | 4 | twice | 6 | thrice
+interpreter | True | None
+program | sample.bin | x86:LE:64:default
+compiler | windows
+block | ram | 00000000 | 0000002e
+bytes | [-72, 16, 0, 0, 0, 72]
+label | here
+function | begin
+kept | here | begin
+compiler given | gcc
+script | one two | False | True
+script interpreter | False | None
+script program | sample.bin | here | begin
+script | none | True | True
+script interpreter | False | None
+script | fresh | False | True
+script interpreter | False | None
+script program | sample.bin | None | None
+refused | language | ValueError
+refused | compiler | ValueError
+refused | loader | ValueError

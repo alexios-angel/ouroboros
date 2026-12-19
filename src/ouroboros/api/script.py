@@ -35,6 +35,7 @@ from enum import Enum
 from importlib.resources import as_file, files
 from importlib.resources.abc import Traversable
 from pathlib import Path
+from types import ModuleType
 from typing import Any, NamedTuple, TextIO, TypeVar
 
 from lark import Token, Transformer, v_args
@@ -108,6 +109,9 @@ class Headless:
     import_directory: str | None = None
     stored: dict[str, object] = field(default_factory=dict)
     script_log: TextIO | None = None
+    # Modules a script imports besides Ghidra's and JPype's, by name: PyGhidra's `pyghidra`,
+    # which the commands above this module give.
+    modules: dict[str, ModuleType] = field(default_factory=dict)
 
     def write(self, text: str, logged: str, error: bool = False) -> None:
         (sys.stderr if error else sys.stdout).write(text)
@@ -228,6 +232,12 @@ def running() -> Script:
     return _RUNNING.get()
 
 
+# The first script whose names were made in this process. PyGhidra keeps the first of its
+# scripts as the one `get_current_interpreter` gives when there is no window, for the life of
+# the process.
+FIRST_SCRIPT: list[This] = []
+
+
 def _methods(owner: object, leave: frozenset[str] = frozenset()) -> dict[str, Callable[..., Any]]:
     """The methods of `owner` that a script calls by name: those whose names begin with a
     small letter, as Ghidra's do."""
@@ -305,6 +315,8 @@ class Script:
         self.own: HeadlessContinuationOption | None = None
         self._properties: dict[str, str] | None = None
         self._opened: list[FlatProgramAPI] = []
+        # The script as its `this` names it, once its names are made.
+        self.this: This | None = None
 
     @property
     def api(self) -> FlatProgramAPI:
@@ -329,6 +341,9 @@ class Script:
             for name, method in _methods(self.current.api, frozenset({"close"})).items():
                 names[name] = made.method(name, method)
             names["toAddr"] = made.toAddr
+        else:
+            # Ghidra's script with no program has the method all the same, giving null.
+            names["getCurrentProgram"] = lambda: None
         for name, method in _methods(self, frozenset({"namespace", "release"})).items():
             names[name] = made.method(name, method, unwrap=False)
         state = GhidraState(made.program)
@@ -345,6 +360,9 @@ class Script:
         )
         names["this"] = This(names)
         names["__this__"] = names["this"]
+        self.this = names["this"]
+        if not FIRST_SCRIPT:
+            FIRST_SCRIPT.append(self.this)
         return names
 
     def release(self) -> None:
@@ -602,7 +620,7 @@ def run(
         script = Script(headless, current, path, args)
         token = _RUNNING.set(script)
         try:
-            with importable(), _as_program(path, args):
+            with importable(headless.modules), _as_program(path, args):
                 code = compile(path.read_bytes(), str(path), "exec", dont_inherit=True)
                 exec(code, script.namespace())
         finally:

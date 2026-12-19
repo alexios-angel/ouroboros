@@ -127,6 +127,7 @@ class ProgramDB:
         self.path = Path(path)
         self.events = EventBus()
         self._db = sqlite3.connect(self.path)
+        self.closed = False
         try:
             if self._db.execute("PRAGMA user_version").fetchone()[0] == 0:
                 self._db.execute("PRAGMA page_size = 1024")
@@ -179,6 +180,7 @@ class ProgramDB:
             self._buffer = None
         self._db.commit()
         self._db.close()
+        self.closed = True
 
     def commit(self) -> None:
         self._db.commit()

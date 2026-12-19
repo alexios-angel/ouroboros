@@ -3,6 +3,7 @@ and how to hold two functions of the decompiler against each other."""
 
 from __future__ import annotations
 
+import shutil
 import struct
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -546,6 +547,81 @@ def object_options(sample: Path, script: str, language: str) -> list[str]:
 
 def golden_objects(script: str, language: str) -> Path:
     return CORPUS / "golden" / "objects" / f"{Path(script).stem}-{language}.txt"
+
+
+# Programs and scripts written for PyGhidra, and what PyGhidra's command line wrote running
+# them (tools/golden/dump_pyghidra.py).
+PYGHIDRA = CORPUS / "pyghidra"
+# The files of the folder the command lines below are read in; `nofile` and `missing.py`
+# are not there.
+PYGHIDRA_FILES = ("bin", "other", "s.py", "t.py")
+PYGHIDRA_COMMAND_LINES = (
+    [],
+    ["bin"],
+    ["s.py"],
+    ["s.py", "a", "b"],
+    ["bin", "s.py"],
+    ["bin", "s.py", "a", "b"],
+    ["bin", "s.py", "t.py"],
+    ["s.py", "bin"],
+    ["bin", "other"],
+    ["bin", "other", "s.py"],
+    ["nofile"],
+    ["missing.py"],
+    ["nofile", "s.py"],
+    ["--skip-analysis", "bin", "s.py", "a"],
+    ["bin", "--skip-analysis", "s.py"],
+    ["bin", "s.py", "--skip-analysis"],
+    ["s.py", "--skip-analysis", "a"],
+    ["bin", "s.py", "a", "--project-name", "p"],
+    ["s.py", "-x", "1"],
+    ["s.py", "--foo"],
+    ["bin", "s.py", "-v"],
+    ["--project-name", "p", "--project-path", "dir", "bin", "s.py"],
+    ["--project-name", "p.py", "bin"],
+    ["-D", "a=b", "-X", "mx1g", "bin"],
+    ["-Da=b", "-Xmx1g", "s.py"],
+    ["-v", "-d", "-g"],
+    ["--install-dir", "dir", "s.py"],
+    ["--", "s.py", "a"],
+    ["s.py", "--", "a"],
+)
+
+
+def golden_pyghidra(name: str) -> Path:
+    return CORPUS / "golden" / "pyghidra" / name
+
+
+def pyghidra_runs(scratch: Path) -> list[tuple[str, Path, list[str]]]:
+    """The runs of PyGhidra's command line whose goldens are under `golden/pyghidra`: the
+    golden's name, the file the run writes it to, and the words after PyGhidra's own options
+    for Java and its install. Each run has a folder of its own in `scratch`."""
+    runs = []
+    for name in ("Legacy", "Cli"):
+        place = scratch / name
+        place.mkdir()
+        (place / "sample.bin").write_bytes(equate_sample())
+        out = place / "out.txt"
+        if name == "Legacy":
+            words = [str(PYGHIDRA / "Legacy.py"), str(out), str(place / "sample.bin"), str(place)]
+        else:
+            # A copy, so that nothing a run makes beside its binary lands in the corpus.
+            binary = place / "gate.O1"
+            shutil.copyfile(CORPUS / "sym-elf-x86_64" / "gate.O1", binary)
+            words = [
+                "--skip-analysis",
+                "--project-path",
+                str(place),
+                "--project-name",
+                "cli",
+                str(binary),
+                str(PYGHIDRA / "Cli.py"),
+                str(out),
+                "one",
+                "two",
+            ]
+        runs.append((f"{name}.txt", out, words))
+    return runs
 
 
 def export_sample(scratch: Path) -> Path:

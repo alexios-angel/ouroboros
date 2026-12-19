@@ -304,6 +304,12 @@ class Language:
             ident for (ident,) in self._db.execute("SELECT id FROM specs WHERE kind = ?", (kind,))
         ]
 
+    def compilers(self) -> list[str]:
+        """The compilers this language's `.ldefs` entry lists, in its order; the first is the
+        one Ghidra gives a program loaded with none named."""
+        row = self._db.execute("SELECT data FROM specs WHERE kind = 'ldefs'").fetchone()
+        return [] if row is None else [one["id"] for one in unpack(row[0])["compilers"]]
+
     # Context
 
     def context_field(self, name: str) -> tuple[int, int] | None:

@@ -42,6 +42,7 @@ from contextlib import closing, contextmanager
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from string import Template
+from types import ModuleType
 from typing import IO, Any, TextIO
 
 from lark import LarkError, Token, Transformer, v_args
@@ -485,6 +486,17 @@ def _copy_run(path: Path, start: int, length: int, target: Path) -> None:
             length -= len(data)
 
 
+def make_project(root: Path) -> bool:
+    """Make the project `root`, in a folder that is not there or holds nothing; whether the
+    folder was made for it."""
+    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        raise HeadlessError(f"{root} is not an ouro project, nor an empty folder")
+    made = not root.exists()
+    root.mkdir(parents=True, exist_ok=True)
+    (root / MARK).write_text("")
+    return made
+
+
 def _remove(project: Path) -> None:
     """A program of a project: its `.ouro` file and the bytes beside it."""
     for suffix in ("", "-wal", "-shm"):
@@ -495,8 +507,18 @@ def _remove(project: Path) -> None:
 class Run:
     """One run of the command: its options, its project and how it has gone."""
 
-    def __init__(self, args: argparse.Namespace) -> None:
+    def __init__(
+        self,
+        args: argparse.Namespace,
+        *,
+        modules: dict[str, ModuleType] | None = None,
+        named: str | None = None,
+    ) -> None:
+        """`modules` are what a script imports besides Ghidra's and JPype's (`pyghidra`);
+        `named` is the name a file imported is saved under in place of its own, as PyGhidra's
+        `program_name` asks."""
         self.args = args
+        self.named = named
         for name, why in REFUSED.items():
             if getattr(args, "refused_" + name.lstrip("-")) is not None:
                 raise HeadlessError(f"{name}: {why}")
@@ -512,6 +534,7 @@ class Run:
         self.libraries = self._library_settings()
         self.language, self.compiler = self._language()
         self.failed = False
+        self.problems: list[str] = []
         self.made_folder = False
         self.log = Log(args.log)
         script_log = (
@@ -523,6 +546,7 @@ class Run:
             importing=bool(args.imports),
             analysis_enabled=not args.no_analysis,
             script_log=script_log,
+            modules=dict(modules or {}),
         )
 
     def _loader(self) -> str | None:
@@ -605,6 +629,7 @@ class Run:
 
     def fail(self, text: str) -> None:
         self.failed = True
+        self.problems.append(text)
         self.log(text)
 
     @contextmanager
@@ -637,11 +662,7 @@ class Run:
             raise HeadlessError(f"there is no project {self.root}")
         if not self.args.imports:
             return False
-        if self.root.exists() and (not self.root.is_dir() or any(self.root.iterdir())):
-            raise HeadlessError(f"{self.root} is not an ouro project, nor an empty folder")
-        self.made_folder = not self.root.exists()
-        self.root.mkdir(parents=True, exist_ok=True)
-        (self.root / MARK).write_text("")
+        self.made_folder = make_project(self.root)
         self.headless.root = self.root
         self.log(f"project: made {self.root}")
         return True
@@ -796,8 +817,8 @@ class Run:
             self._directory(path, (*base, path.name), 0 if depth is None else depth)
         else:
             self._file(
-                path, base, path.name, 1 if depth is None else depth, str(path.absolute()),
-                path.absolute().parent,
+                path, base, self.named or path.name, 1 if depth is None else depth,
+                str(path.absolute()), path.absolute().parent,
             )  # fmt: skip
 
     def _directory(self, folder: Path, parts: tuple[str, ...], depth: int) -> None:
@@ -1055,11 +1076,16 @@ class Run:
             shutil.rmtree(work, ignore_errors=True)
 
 
-def main(argv: Sequence[str], prog: str = "ouro headless") -> int:
+def main(
+    argv: Sequence[str],
+    prog: str = "ouro headless",
+    modules: dict[str, ModuleType] | None = None,
+) -> int:
+    """The command; `modules` are what its scripts import besides Ghidra's and JPype's."""
     made, spelled = parser(prog)
     args = made.parse_args(spelled.words(argv))
     try:
-        return Run(args).go()
+        return Run(args, modules=modules).go()
     except (HeadlessError, OSError, PluginError) as problem:
         print(f"{prog}: {problem}", file=sys.stderr)
         return 1

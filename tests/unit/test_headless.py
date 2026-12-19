@@ -188,6 +188,21 @@ def test_a_folder_that_is_not_a_project_is_left_alone(tmp_path: Path) -> None:
     assert headless(tmp_path, "q", "-process") == 1, "there is no project to process"
 
 
+def test_delete_project_keeps_the_empty_folder_it_was_given(tmp_path: Path) -> None:
+    (tmp_path / "p").mkdir()
+    assert headless(tmp_path, "p", "-import", BASIC, "-noanalysis", "-deleteProject") == 0
+    assert (tmp_path / "p").is_dir()
+    assert not any((tmp_path / "p").iterdir())
+
+
+def test_a_class_file_says_the_compiler_it_was_read_with(tmp_path: Path) -> None:
+    choice = CORPUS / "bytecode" / "Choice.class"
+    assert headless(tmp_path, "p", "-import", choice, "-noanalysis") == 0
+    with FlatProgramAPI(tmp_path / "p" / "Choice.class.ouro") as api:
+        # As Ghidra reads one: JVM's language has one compiler, "default".
+        assert api.currentProgram.getCompiler() == "default"
+
+
 def test_folders_hidden_files_and_mirror(tmp_path: Path) -> None:
     bins = tmp_path / "bins"
     (bins / "sub").mkdir(parents=True)
@@ -412,6 +427,7 @@ def test_the_shell_has_a_scripts_names(
     typed = (
         'println(getFunction("gcd").entry)\ncurrentProgram.getName()\n'
         "from ghidra.program.model.address import AddressSet\nprintln(AddressSet())\n"
+        "import pyghidra\nprint(pyghidra.__version__)\n"
     )
     monkeypatch.setattr(sys, "stdin", io.StringIO(typed))
     assert main(["shell", str(target)]) == 0
@@ -420,6 +436,7 @@ def test_the_shell_has_a_scripts_names(
         gcd = next(one for one in program.functions() if one.name == "gcd")
     assert f"{gcd.entry}\n" in printed and "'basic.O0'" in printed
     assert "[empty]\n" in printed
+    assert "3.2.0\n" in printed
 
 
 def test_writes_bookmarks_and_removing_a_function(tmp_path: Path) -> None:

@@ -31,6 +31,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import BinaryIO, Literal, Self
 
+from ouroboros.abi.profiles import compiler_id
 from ouroboros.analysis import string_search
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import WINDOW, Analysis
@@ -2343,7 +2344,12 @@ class Program:
         return str(self.database.meta("language"))
 
     def getCompiler(self) -> str:
-        return str(self.database.meta("compiler", "default"))
+        """The compiler the program is read as: the one it was loaded with, or, when its
+        language has none of that name, the language's own (`compiler_id`)."""
+        compiler = str(self.database.meta("compiler", "default"))
+        if self.analysis.frontend != "machine":
+            return compiler
+        return compiler_id(self.analysis.language, compiler)
 
     def getImageBase(self) -> int:
         # Ghidra's loader of raw files leaves the image base at 0, wherever the file is put.
