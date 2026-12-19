@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import decimal
 import sys
 import types
 from pathlib import Path
@@ -151,6 +152,30 @@ def test_a_number_pyghidra_cannot_pass_is_the_address_java_s_long_gives(
     # PyGhidra gives every number to `toAddr(int)`, and refuses a wider one (DEVIATIONS.md).
     printed = run(tmp_path, capsys, "print(toAddr(0x80000000), toAddr(-0x80000001))\n")
     assert printed == "80000000 ffffffff7fffffff\n"
+
+
+def test_an_expression_too_wide_to_print_or_to_make_is_said_as_java_says_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Java writes every digit of a value no address can be, past the 4,300 Python's `str`
+    # writes, and shifts further than `ouro` lets a number grow (DEVIATIONS.md).
+    printed = run(
+        tmp_path,
+        capsys,
+        "from ghidra.program.model.address import AddressOutOfBoundsException\n"
+        "from java.lang import ArithmeticException\n"
+        "for text in ['1<<4000', '-(1<<4000)', '1<<100000']:\n"
+        "    try:\n"
+        "        toAddr(text)\n"
+        "    except (AddressOutOfBoundsException, ArithmeticException) as error:\n"
+        "        print(error.getMessage())\n",
+    )
+    large, negative, wider = printed.splitlines()
+    assert large.startswith("Address out of bounds. Expression evaluated to a value larger than")
+    assert negative.startswith("Address out of bounds. Expression evaluated to a negative value")
+    said = [decimal.Decimal(line.rsplit(" ", 1)[1]) for line in (large, negative)]
+    assert said == [1 << 0x4000, -(1 << 0x4000)]
+    assert wider == "BigInteger would overflow supported range"
 
 
 def test_two_spaces_are_one_where_ghidra_takes_them_as_one() -> None:
