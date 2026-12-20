@@ -69,9 +69,9 @@ uint64_t __do_global_dtors_aux(void)
     if (DAT_00103ff8 != 0) {
         __cxa_finalize(__dso_handle);
     }
-    uint64_t local_2 = deregister_tm_clones();
+    uint64_t local_1 = deregister_tm_clones();
     completed.0 = 1;
-    return local_2;
+    return local_1;
 }
 
 uint64_t frame_dummy(void)

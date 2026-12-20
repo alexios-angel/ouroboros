@@ -8,29 +8,27 @@ uint64_t entry(void)
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     if (param_2 == 0) return param_1;
-    uint32_t local_2 = (uint32_t)param_1;
-    uint32_t local_3 = param_2;
-    uint64_t local_5;
+    uint32_t local_1 = (uint32_t)param_1;
+    uint64_t local_3;
     while (1) {
-        uint32_t local_4 = local_3 == 0 ? 0 : local_2 / local_3;
-        local_5 = (uint64_t)local_3;
-        uint32_t local_6 = local_4 * local_3;
-        uint32_t local_7 = local_2 - local_6;
-        if (local_2 == local_6) break;
-        local_2 = local_3;
-        local_3 = local_7;
+        uint32_t local_2 = param_2 == 0 ? 0 : local_1 / param_2;
+        local_3 = (uint64_t)param_2;
+        uint32_t local_4 = local_2 * param_2;
+        uint32_t local_5 = local_1 - local_4;
+        if (local_1 == local_4) break;
+        local_1 = param_2;
+        param_2 = local_5;
     }
-    return local_5;
+    return local_3;
 }
 
 uint64_t fib(int32_t param_1)
 {
-    int32_t local_5;
-    uint64_t local_6;
+    uint64_t local_2;
 
     if (param_1 >= 2) {
         uint32_t local_1 = param_1;
-        uint64_t local_2 = 0;
+        local_2 = 0;
         bool local_4;
         do {
             uint64_t local_3 = fib(local_1 - 1);
@@ -38,13 +36,11 @@ uint64_t fib(int32_t param_1)
             local_1 -= 2;
             local_2 += local_3;
         } while (local_4);
-        local_5 = local_1;
-        local_6 = local_2;
+        param_1 = local_1;
     } else {
-        local_5 = param_1;
-        local_6 = 0;
+        local_2 = 0;
     }
-    return local_6 + (int64_t)local_5;
+    return local_2 + (int64_t)param_1;
 }
 
 uint32_t classify(uint32_t param_1)
@@ -60,17 +56,12 @@ uint32_t sum_to(int32_t param_1)
 uint32_t collatz(uint64_t param_1)
 {
     if (param_1 == 1) return 0;
-    uint64_t local_1 = param_1;
-    uint32_t local_2 = 0;
-    uint32_t local_3;
-    while (1) {
-        local_3 = local_2 + 1;
-        uint64_t local_4 = (local_1 & 0x1) == 0 ? local_1 >> 1 : local_1 * 3 + 1;
-        if (local_4 == 1) break;
-        local_1 = local_4;
-        local_2 = local_3;
-    }
-    return local_3;
+    uint32_t local_1 = 0;
+    do {
+        local_1++;
+        param_1 = (param_1 & 0x1) == 0 ? param_1 >> 1 : param_1 * 3 + 1;
+    } while (param_1 != 1);
+    return local_1;
 }
 
 uint64_t main(int32_t param_1, uint64_t param_2)
@@ -82,76 +73,63 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     } else {
         local_1 = (uint32_t)strtol(*(uint64_t *)(param_2 + 8), 0, 10);
     }
-    uint32_t local_3 = local_1 * 12;
-    uint32_t local_4 = 18;
-    uint64_t local_5;
+    uint32_t local_2 = local_1 * 12;
+    uint32_t local_3 = 18;
+    uint64_t local_4;
     while (1) {
-        local_5 = (uint64_t)local_4;
-        uint32_t local_7 = (local_4 == 0 ? 0 : local_3 / local_4) * local_4;
-        uint32_t local_8 = local_3 - local_7;
-        if (local_3 == local_7) break;
-        local_3 = local_4;
-        local_4 = local_8;
+        local_4 = (uint64_t)local_3;
+        uint32_t local_5 = (local_3 == 0 ? 0 : local_2 / local_3) * local_3;
+        uint32_t local_6 = local_2 - local_5;
+        if (local_2 == local_5) break;
+        local_2 = local_3;
+        local_3 = local_6;
     }
-    uint64_t local_9 = fib(local_1);
-    int32_t local_10 = 0 - local_1;
-    uint32_t local_11 = local_10 < 0 ? local_1 & 0x7 : -(local_10 & 0x7);
+    uint64_t local_7 = fib(local_1);
+    int32_t local_8 = 0 - local_1;
+    uint32_t local_9 = local_8 < 0 ? local_1 & 0x7 : -(local_8 & 0x7);
+    uint32_t local_10;
+    uint64_t local_11;
     uint32_t local_12;
     uint64_t local_13;
-    uint32_t local_14;
-    uint64_t local_15;
-    if (local_11 >> 31 != 0) {
-        local_12 = local_1 < 1;
+    if (local_9 >> 31 != 0) {
+        local_10 = local_1 < 1;
+        local_11 = 0xffffffff;
+        local_12 = local_1 - 1;
         local_13 = 0xffffffff;
-        local_14 = local_1 - 1;
-        local_15 = 0xffffffff;
     } else {
-        uint32_t local_16 = ((uint32_t *)0x100046c)[local_11];
-        local_12 = local_1 < 1;
-        local_13 = (uint64_t)local_16;
-        local_14 = local_1 - 1;
-        local_15 = (uint64_t)local_16;
+        uint32_t local_14 = ((uint32_t *)0x100046c)[local_9];
+        local_10 = local_1 < 1;
+        local_11 = (uint64_t)local_14;
+        local_12 = local_1 - 1;
+        local_13 = (uint64_t)local_14;
     }
-    uint32_t local_17;
+    uint32_t local_15;
+    uint64_t local_16;
+    uint64_t local_17;
     uint64_t local_18;
-    uint64_t local_19;
-    uint64_t local_20;
-    uint64_t local_21;
-    if (local_12) {
-        local_17 = local_1 != 0;
+    if (local_10) {
+        local_15 = local_1 != 0;
+        local_16 = 0;
+        local_17 = 0;
+        local_11 = local_13;
         local_18 = 0;
-        local_19 = 0;
-        local_20 = local_15;
-        local_21 = 0;
     } else {
-        local_20 = local_13;
-        local_21 = (uint64_t)((local_1 << 1) + (uint32_t)(((uint64_t)local_14 * (uint64_t)(local_1 - 2)) >> 1) - 1);
-        local_17 = 1;
+        local_18 = (uint64_t)((local_1 << 1) + (uint32_t)(((uint64_t)local_12 * (uint64_t)(local_1 - 2)) >> 1) - 1);
+        local_15 = 1;
     }
-    uint64_t local_27;
-    uint64_t local_28;
-    uint64_t local_29;
-    if (local_17) {
-        uint32_t local_22 = 0;
-        uint64_t local_23 = (int64_t)(int32_t)(local_1 + 1);
-        uint64_t local_25;
-        while (1) {
-            uint32_t local_24 = local_22 + 1;
-            local_25 = (uint64_t)local_24;
-            uint64_t local_26 = (local_23 & 0x1) == 0 ? local_23 >> 1 : local_23 * 3 + 1;
-            if (local_26 == 1) break;
-            local_22 = local_24;
-            local_23 = local_26;
-        }
-        local_27 = local_20;
-        local_28 = local_21;
-        local_29 = local_25;
+    if (local_15) {
+        uint32_t local_19 = 0;
+        uint64_t local_20 = (int64_t)(int32_t)(local_1 + 1);
+        do {
+            local_19++;
+            local_17 = (uint64_t)local_19;
+            local_20 = (local_20 & 0x1) == 0 ? local_20 >> 1 : local_20 * 3 + 1;
+        } while (local_20 != 1);
     } else {
-        local_27 = local_15;
-        local_28 = local_18;
-        local_29 = local_19;
+        local_11 = local_13;
+        local_18 = local_16;
     }
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_5, local_9, local_27, local_28, local_29);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_4, local_7, local_11, local_18, local_17);
     return 0;
 }
 

@@ -47,9 +47,9 @@ uint64_t __do_global_dtors_aux(void)
     if (DAT_00103ff8 != 0) {
         __cxa_finalize(__dso_handle);
     }
-    uint64_t local_2 = deregister_tm_clones();
+    uint64_t local_1 = deregister_tm_clones();
     completed.0 = 1;
-    return local_2;
+    return local_1;
 }
 
 uint64_t frame_dummy(void)
@@ -106,15 +106,15 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     } else {
         local_1 = (uint32_t)atoi(*(uint64_t *)(param_2 + 8));
     }
-    uint32_t local_3 = param_1 * 3;
-    opaque_square((uint64_t)local_3);
+    uint32_t local_2 = param_1 * 3;
+    opaque_square((uint64_t)local_2);
     opaque_even((uint64_t)local_1);
-    mba_three(local_1, local_3, 5);
-    uint64_t local_4 = mba_long((uint64_t)local_1, (uint64_t)local_3);
-    uint32_t local_5 = mba_or(local_1, local_3);
-    uint32_t local_6 = mba_xor(local_1, local_3);
-    uint32_t local_7 = mba_sub(local_1, local_3);
-    printf("%u %u %u %u %lu %u %d %d\n", (uint64_t)mba_add(local_1, local_3), (uint64_t)local_7, (uint64_t)local_6, (uint64_t)local_5, local_4);
+    mba_three(local_1, local_2, 5);
+    uint64_t local_3 = mba_long((uint64_t)local_1, (uint64_t)local_2);
+    uint32_t local_4 = mba_or(local_1, local_2);
+    uint32_t local_5 = mba_xor(local_1, local_2);
+    uint32_t local_6 = mba_sub(local_1, local_2);
+    printf("%u %u %u %u %lu %u %d %d\n", (uint64_t)mba_add(local_1, local_2), (uint64_t)local_6, (uint64_t)local_5, (uint64_t)local_4, local_3);
     return 0;
 }
 

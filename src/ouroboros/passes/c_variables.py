@@ -9,7 +9,8 @@ initializers and terminal branches), read for their ideas; none of their code is
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from typing import cast
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
@@ -73,7 +74,7 @@ def worked_out_first(statement: Operation) -> Region | None:
     return statement.cond if isinstance(statement, c.IfOp) else None
 
 
-def path(read: c.ReadOp) -> tuple[set[Operation], bool]:
+def path(read: c.ReadOp | c.AssignOp) -> tuple[set[Operation], bool]:
     """The operations from `read` up to what its region yields, and whether `read` is
     worked out on some ways through them only (a side of `&&`, `||` or `?:`)."""
     found: set[Operation] = set()
@@ -231,6 +232,264 @@ class Copies:
             fold(block)
 
 
+# Variables that never hold two wanted values at once
+
+
+class Unfollowed(Exception):
+    """A statement the walk of what is read where does not follow."""
+
+
+def followed(place: SSAValue) -> bool:
+    """Whether a variable is only read and set by plain assignments, so that a walk of
+    its statements sees all it does."""
+    owner = place.owner
+    if not variable(place) or (isinstance(owner, c.LocalOp) and owner.init.blocks):
+        return False
+    return all(
+        isinstance(use.operation, c.ReadOp)
+        or (isinstance(use.operation, c.AssignOp) and not use.operation.op.data)
+        for use in place.uses
+    )
+
+
+def copied(op: Operation | None) -> SSAValue | None:
+    """The variable a plain `x = y` copies."""
+    if isinstance(op, c.AssignOp) and isinstance(op.value.owner, c.ReadOp):
+        return op.value.owner.place
+    return None
+
+
+# What a set of variables is: those read before they are set again.
+Live = frozenset[SSAValue]
+# Where `break` and `continue` go on, as what is read from there; None outside a loop.
+Jumps = tuple[Live | None, Live | None]
+# For each operation that sets a variable: the variable, those read after it before they
+# are set again, and the variable it copies, if it is a plain copy of one.
+Sets = dict[Operation, tuple[SSAValue, Live, SSAValue | None]]
+
+
+class Lives:
+    """What each setting of a variable leaves to be read later: walks back from a
+    function's end over the variables in `places`, each loop starting from what the walk
+    before found it needs at its start, until a walk finds no such need grown."""
+
+    def __init__(self, places: Live) -> None:
+        self.places = places
+        self.sets: Sets = {}
+        # What each loop needed at its start in the walk before, and whether this walk
+        # found more.
+        self.starts: dict[Operation, Live] = {}
+        self.grown = False
+
+    def walked(self, body: Block) -> Live | None:
+        """What a function whose statements are `body` needs at its start, walked again
+        until no loop needs more at its start than the walk before found. Each walk but
+        the last finds a loop needing one more variable, so the walks are counted; None
+        where there would be more."""
+        loops = sum(isinstance(op, c.WhileOp | c.DoOp) for op in body.walk())
+        for _ in range(loops * len(self.places) + 1):
+            self.grown = False
+            start = self.block(body, frozenset(), (None, None))
+            if not self.grown:
+                return start
+        return None
+
+    def block(self, block: Block, live: Live, jumps: Jumps) -> Live:
+        for op in reversed(list(block.ops)):
+            live = self.statement(op, live, jumps)
+        return live
+
+    def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
+        if isinstance(op, c.ExprOp | c.LocalOp):
+            return self.expression(op.regions[0], live)
+        if isinstance(op, c.ReturnOp):
+            return self.expression(op.value, frozenset())
+        if isinstance(op, c.IfOp):
+            arms = self.block(op.then.block, live, jumps)
+            return self.expression(op.cond, arms | self.block(op.otherwise.block, live, jumps))
+        if isinstance(op, c.WhileOp | c.DoOp):
+            return self.loop(op, live)
+        if isinstance(op, c.SwitchOp):
+            return self.switch(op, live, jumps[1])
+        if isinstance(op, c.BreakOp | c.ContinueOp):
+            found = jumps[isinstance(op, c.ContinueOp)]
+            if found is not None:
+                return found
+        elif isinstance(op, c.CommentOp | c.ParamOp):
+            return live
+        raise Unfollowed
+
+    def expression(self, region: Region, live: Live) -> Live:
+        for op in reversed(list(region.block.ops) if region.blocks else []):
+            if not isinstance(op, c.ReadOp | c.AssignOp) or op.operands[0] not in self.places:
+                continue
+            place = op.operands[0]
+            if isinstance(op, c.ReadOp):
+                live = live | {place}
+                continue
+            if path(op)[1]:
+                raise Unfollowed  # Set on some ways through the expression only.
+            self.sets[op] = (place, live, copied(op))
+            live = live - {place}
+        return live
+
+    def loop(self, op: c.WhileOp | c.DoOp, live: Live) -> Live:
+        """What a loop needs at its start, `live` being what is read after it and the
+        next turn needing what the walk before found. A loop whose test is a number other
+        than 0 is left by `break` alone."""
+        test = c.expression_of(op.cond)
+        out = frozenset() if test is not None and number(test) not in (None, 0) else live
+        start = self.starts.get(op, frozenset())
+        if isinstance(op, c.WhileOp):
+            body = self.block(op.body.block, start, (live, start))
+            found = self.expression(op.cond, out | body)
+        else:
+            tested = self.expression(op.cond, out | start)
+            found = self.block(op.body.block, tested, (live, tested))
+        if found != start:
+            self.starts[op] = found
+            self.grown = True
+        return found
+
+    def switch(self, op: c.SwitchOp, live: Live, onward: Live | None) -> Live:
+        """A case that does not end in `break` goes on into the next, and the last into
+        the default, which C prints after them."""
+        jumps = (live, onward)
+        after = self.block(op.default.block, live, jumps) if op.default.blocks else live
+        starts = after
+        for case in reversed(tuple(op.cases)):
+            after = self.block(case.block, after, jumps)
+            starts |= after
+        return self.expression(op.value, starts)
+
+
+def lived(function: c.FuncOp) -> Sets | None:
+    """What `Lives` finds of a function, a parameter set where it starts; None where it
+    has a statement the walk does not follow."""
+    body = function.body.block
+    lives = Lives(
+        frozenset(op.results[0] for op in body.ops if op.results and followed(op.results[0]))
+    )
+    try:
+        start = lives.walked(body)
+    except Unfollowed:
+        return None
+    if start is None:
+        return None
+    for op in body.ops:
+        if isinstance(op, c.ParamOp) and op.result in lives.places:
+            lives.sets[op] = (op.result, start, None)
+    return lives.sets
+
+
+def meet(sets: Sets, a: SSAValue, b: SSAValue) -> bool:
+    """Whether one of `a` and `b` is set, but for a copy of the other, where the other is
+    read later: then they hold two wanted values at once."""
+    for place, live, source in sets.values():
+        other = b if place is a else a if place is b else None
+        if other is not None and other in live and source is not other:
+            return True
+    return False
+
+
+def pairs(function: c.FuncOp) -> Iterator[tuple[SSAValue, SSAValue]]:
+    """For each plain copy of one variable to another of its type, the one that stays
+    and the one that goes: a parameter stays, or else the variable the copy sets."""
+    for op in function.walk():
+        assign = assignment(op)
+        source = copied(assign)
+        if assign is None or source is None or source is assign.place:
+            continue
+        if not (followed(source) and followed(assign.place)):
+            continue
+        if c.held(source) != c.held(assign.place):
+            continue
+        keep, gone = assign.place, source
+        if isinstance(source.owner, c.ParamOp):
+            keep, gone = source, assign.place
+        if isinstance(gone.owner, c.LocalOp):
+            yield keep, gone
+
+
+def emptied(block: Block | None) -> None:
+    """An `if` whose arm a merge left empty: turned round where the first is, and
+    taken out where both are and its test does nothing."""
+    branch = None if block is None else block.parent_op()
+    if not isinstance(branch, c.IfOp) or branch.then.block.first_op is not None:
+        return
+    if branch.otherwise.block.first_op is not None:
+        swapped(branch)
+    elif not effects(branch.cond.block.ops):
+        outer = branch.parent_block()
+        Rewriter.erase_op(branch)
+        emptied(outer)
+
+
+def merged(keep: SSAValue, gone: SSAValue, sets: Sets) -> None:
+    """`gone` read and set as `keep`, and the copies between them taken out. In `sets`,
+    `gone` becomes `keep`: two variables that never hold two wanted values at once are,
+    as one, read later wherever either was. `sets` keeps the copies taken out, and where
+    one was what read `gone` last, or a test went with it, says more is read later than
+    is, which can keep a merge from being made but never makes a wrong one."""
+    gone.replace_all_uses_with(keep)
+    Rewriter.erase_op(cast(Operation, gone.owner))
+    for use in list(keep.uses):
+        statement = use.operation.parent_op()
+        if copied(use.operation) is keep and assignment(statement) is use.operation:
+            block = cast(Operation, statement).parent_block()
+            Rewriter.erase_op(cast(Operation, statement))
+            emptied(block)
+    for op, (place, live, source) in sets.items():
+        if gone in live:
+            live = live - {gone} | {keep}
+        sets[op] = (keep if place is gone else place, live, keep if source is gone else source)
+
+
+def renumbered(function: c.FuncOp) -> None:
+    """The variables named `local_N` numbered again from 1, in the order the function
+    first uses them, and declared in that order, so that no number is left out where
+    two became one."""
+    body = function.body.block
+    owners = (operand.owner for op in function.walk() for operand in op.operands)
+    found = dict.fromkeys(owner for owner in owners if isinstance(owner, c.LocalOp))
+    found.update(dict.fromkeys(op for op in body.ops if isinstance(op, c.LocalOp)))
+    numbered = [
+        op
+        for op in found
+        if op.parent_block() is body and op.sym_name.data.removeprefix("local_").isdigit()
+    ]
+    first = next((op for op in body.ops if not isinstance(op, c.ParamOp | c.LocalOp)), None)
+    for index, local in enumerate(numbered, 1):
+        local.properties["sym_name"] = StringAttr(f"local_{index}")
+        local.detach()
+        if first is None:
+            body.add_op(local)
+        else:
+            body.insert_op_before(local, first)
+
+
+@register_pass
+class Coalesce:
+    """Gives two variables one name where they never hold two wanted values at once, so
+    that a loop changes its variables in place and no value is copied from one variable
+    to another only to be read there; then numbers its variables again."""
+
+    name = "c_coalesce"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        function = next(op for op in module.ops if isinstance(op, c.FuncOp))
+        sets = lived(function)
+        # Each turn takes a variable away, or is the last.
+        for _ in range(len(function.body.block.ops)):
+            if sets is None:
+                break
+            found = next((pair for pair in pairs(function) if not meet(sets, *pair)), None)
+            if found is None:
+                break
+            merged(*found, sets)
+        renumbered(function)
+
+
 # Returns
 
 # A statement after which none that follows it in its block runs.
@@ -314,6 +573,15 @@ def size(block: Block) -> int:
     return sum(1 for _ in block.walk())
 
 
+def swapped(branch: c.IfOp) -> None:
+    """`if (t) a else b` as `if (!t) b else a`."""
+    turned_test(branch).move_blocks(branch.cond)
+    held = Region()
+    branch.then.move_blocks(held)
+    branch.otherwise.move_blocks(branch.then)
+    held.move_blocks(branch.otherwise)
+
+
 def hoisted(branch: c.IfOp) -> None:
     """`if (t) { a; return; } else { b; }` as `if (t) { a; return; } b;`: an arm that
     goes elsewhere needs no `else` after it. The arms are turned round where only the
@@ -323,11 +591,7 @@ def hoisted(branch: c.IfOp) -> None:
     if otherwise.first_op is None or not (first or second):
         return
     if not first or (second and size(otherwise) < size(then)):
-        turned_test(branch).move_blocks(branch.cond)
-        held = Region()
-        branch.then.move_blocks(held)
-        branch.otherwise.move_blocks(branch.then)
-        held.move_blocks(branch.otherwise)
+        swapped(branch)
     rest = list(branch.otherwise.block.ops)
     for op in rest:
         op.detach()

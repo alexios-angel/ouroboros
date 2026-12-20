@@ -59,9 +59,9 @@ uint64_t __do_global_dtors_aux(void)
     if (DAT_00103ff8 != 0) {
         __cxa_finalize(__dso_handle);
     }
-    uint64_t local_2 = deregister_tm_clones();
+    uint64_t local_1 = deregister_tm_clones();
     completed.0 = 1;
-    return local_2;
+    return local_1;
 }
 
 uint64_t frame_dummy(void)
@@ -74,15 +74,11 @@ uint64_t worker(int64_t param_1)
     if (param_1 > 0) {
         uint64_t local_1 = 0;
         uint64_t local_2 = total;
-        uint64_t local_3;
-        while (1) {
-            local_3 = local_2 + local_1;
-            uint64_t local_4 = local_1 + 1;
-            if (param_1 == local_4) break;
-            local_1 = local_4;
-            local_2 = local_3;
-        }
-        total = local_3;
+        do {
+            local_2 += local_1;
+            local_1++;
+        } while (param_1 != local_1);
+        total = local_2;
     }
     return 0;
 }

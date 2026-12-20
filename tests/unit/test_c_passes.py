@@ -638,3 +638,428 @@ def test_a_switch_on_a_flag_with_one_case_for_0_is_an_if() -> None:
         "    return;\n}\n"
     )
     assert switched([], []) == "void f(void)\n{\n    return;\n}\n"
+
+
+# Variables merged
+
+
+def param(f: Built, name: str) -> SSAValue:
+    """A parameter, which the function's other statements come after."""
+    made = c.ParamOp(properties={"sym_name": StringAttr(name)}, result_types=[c.LValueType(U32)])
+    if f.body.first_op is None:
+        f.body.add_op(made)
+    else:
+        f.body.insert_op_before(made, f.body.first_op)
+    return made.result
+
+
+def turn(f: Built, between: Callable[[SSAValue], object] = print) -> tuple[SSAValue, SSAValue]:
+    """`x = 0; while (1) { y = x + 1; between(x); if (y) break; x = y; }`."""
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(x, f.const(0)))
+    with f.loop(f.const(1)):
+        f.statement(f.assign(y, f.binary("+", f.read(x), f.const(1))))
+        between(x)
+        jumping(f, y, c.BreakOp)
+        f.statement(f.assign(x, f.read(y)))
+    return x, y
+
+
+def test_a_value_carried_round_a_loop_is_changed_in_place() -> None:
+    f = Built()
+    _, y = turn(f, lambda x: None)
+    f.statement(f.call("g", f.read(y)))
+    assert f.printed("c_coalesce") == (
+        "void f(void)\n{\n    uint32_t x;\n\n"
+        "    x = 0;\n"
+        "    while (1) {\n"
+        "        x = x + 1;\n"
+        "        if (x) break;\n"
+        "    }\n"
+        "    g(x);\n}\n"
+    )
+
+
+def wanted_at_once(f: Built) -> None:
+    """`r = a % b; a = b; b = r;`: each copy sets what the other still reads."""
+    a, b, r = f.local("a"), f.local("b"), f.local("r")
+    with f.loop(f.const(1)):
+        f.statement(f.assign(r, f.binary("%", f.read(a), f.read(b))))
+        jumping(f, r, c.BreakOp)
+        f.statement(f.assign(a, f.read(b)))
+        f.statement(f.assign(b, f.read(r)))
+    f.statement(f.call("g", f.read(a)))
+
+
+def read_after_set(f: Built) -> None:
+    """The copy's variable is read after the other is set."""
+    turn(f, lambda x: f.statement(f.call("g", f.read(x))))
+
+
+def old_value_after(f: Built) -> None:
+    """The copy's variable is read after the loop, as it was before the turn."""
+    x, _ = turn(f, lambda x: None)
+    f.statement(f.call("g", f.read(x)))
+
+
+def continued(f: Built) -> None:
+    """A `continue` goes back to where the copy's variable is read again."""
+    turn(f, lambda x: jumping(f, f.local("t"), c.ContinueOp))
+
+
+def through_a_case(f: Built) -> None:
+    """A case goes on into the default, which reads what the copy copies."""
+    x, y, t = f.local("x"), f.local("y"), f.local("t")
+    f.statement(f.assign(y, f.call("h")))
+    regions = [Region(Block()), Region(Block())]
+    with f.inside(regions[0].block):
+        f.statement(f.assign(x, f.const(2)))
+    with f.inside(regions[1].block):
+        f.statement(f.call("g", f.read(y)))
+        f.statement(f.assign(x, f.read(y)))
+    numbers = {"values": ArrayAttr([IntAttr(0)])}
+    test = f.region(f.read(t))
+    f.block.add_op(c.SwitchOp(properties=numbers, regions=[test, regions[1], regions[:1]]))
+    f.statement(f.call("g", f.read(x)))
+
+
+def set_on_one_side(f: Built) -> None:
+    """A variable set on one side of `&&` only, which keeps its value on the other."""
+    x, y, z = f.local("x"), f.local("y"), f.local("z")
+    f.statement(f.assign(x, f.call("h")))
+    f.statement(f.assign(y, f.const(3)))
+    f.statement(f.call("g", f.read(y)))
+    f.statement(f.assign(z, f.binary("&&", f.read(z), f.assign(x, f.const(5)))))
+    f.statement(f.call("g", f.read(x)))
+    f.statement(f.assign(y, f.read(x)))
+    f.statement(f.call("g", f.read(y)))
+
+
+def other_types(f: Built) -> None:
+    x, y = f.local("x"), f.local("y", c.IntType.of(32, True))
+    f.statement(f.assign(y, f.call("h")))
+    f.statement(f.assign(x, f.read(y)))
+    f.statement(f.call("g", f.read(x)))
+
+
+def address_taken(f: Built) -> None:
+    """What the copy copies may be changed through its address before the copy is read."""
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(y, f.call("h")))
+    address = f.add(c.AddrOp(operands=[y], result_types=[c.PointerType(U32)]))
+    f.statement(f.call("g", address))
+    f.statement(f.assign(x, f.read(y)))
+    f.statement(f.call("k"))
+    f.statement(f.call("g", f.read(x)))
+
+
+def labelled(f: Built) -> None:
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(y, f.call("h")))
+    f.block.add_op(c.LabelOp(properties={"label": StringAttr("L1")}))
+    f.statement(f.assign(x, f.read(y)))
+    f.statement(f.call("g", f.read(x)))
+
+
+def copied_first(f: Built) -> tuple[SSAValue, SSAValue]:
+    """`x = h(); y = x; g(y);`, giving `x` and `y`."""
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(x, f.call("h")))
+    f.statement(f.assign(y, f.read(x)))
+    f.statement(f.call("g", f.read(y)))
+    return x, y
+
+
+def read_next_turn(f: Built) -> None:
+    """`y` set where `x` is read again on the next turn only."""
+    x, y = copied_first(f)
+    with f.loop(f.const(1)):
+        f.statement(f.call("g", f.read(x)))
+        jumping(f, f.local("t"), c.BreakOp)
+        f.statement(f.assign(y, f.const(5)))
+        f.statement(f.call("g", f.read(y)))
+
+
+def after_the_turn(
+    body: Callable[[SSAValue, SSAValue], object], test: Callable[[SSAValue], SSAValue]
+):
+    """`x = h(); y = x; g(y); do { body } while (test);`."""
+
+    def shape(f: Built) -> None:
+        x, y = copied_first(f)
+        block = Block()
+        with f.inside(block):
+            body(x, y)
+        f.block.add_op(c.DoOp(regions=[Region(block), f.region(test(x))]))
+
+    return shape
+
+
+def read_next_turn_after_test(f: Built) -> None:
+    """In a loop that tests after its turn, `x` is read again on the next turn only."""
+
+    def body(x: SSAValue, y: SSAValue) -> None:
+        f.statement(f.call("g", f.read(x)))
+        f.statement(f.assign(y, f.const(5)))
+        f.statement(f.call("g", f.read(y)))
+
+    after_the_turn(body, lambda x: f.read(f.local("t")))(f)
+
+
+def continued_to_test(f: Built) -> None:
+    """A `continue` goes on to the test, which reads `x`, past where `x` is set."""
+
+    def body(x: SSAValue, y: SSAValue) -> None:
+        f.statement(f.assign(y, f.const(5)))
+        jumping(f, f.local("t"), c.ContinueOp)
+        f.statement(f.assign(x, f.const(1)))
+
+    after_the_turn(body, lambda x: f.binary("<", f.read(x), f.const(10)))(f)
+
+
+def read_in_the_default(f: Built) -> None:
+    """`y` set where `x` is read in a switch's default only."""
+    x, y = copied_first(f)
+    f.statement(f.assign(y, f.const(5)))
+    f.statement(f.call("g", f.read(y)))
+    regions = [Region(Block()), Region(Block())]
+    with f.inside(regions[0].block):
+        f.statement(f.call("g", f.read(y)))
+        f.jump(c.BreakOp)
+    with f.inside(regions[1].block):
+        f.statement(f.call("g", f.read(x)))
+    numbers = {"values": ArrayAttr([IntAttr(0)])}
+    test = f.region(f.read(f.local("t")))
+    f.block.add_op(c.SwitchOp(properties=numbers, regions=[test, regions[1], regions[:1]]))
+
+
+def added_to(f: Built) -> None:
+    """`x += y` sets `x` where `y` is still read: no plain copy."""
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(y, f.call("h")))
+    f.statement(f.assign(x, f.read(y)))
+    plus = {"op": StringAttr("+")}
+    f.statement(f.add(c.AssignOp(operands=[x, f.read(y)], properties=plus, result_types=[U32])))
+    f.statement(f.call("g", f.read(y)))
+    f.statement(f.call("g", f.read(x)))
+
+
+def stepped(f: Built) -> None:
+    """`x++` sets `x` where `y` is still read."""
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(y, f.call("h")))
+    f.statement(f.assign(x, f.read(y)))
+    step = c.StepOp(
+        operands=[x], properties={"op": StringAttr("+"), "post": IntAttr(1)}, result_types=[U32]
+    )
+    f.statement(f.add(step))
+    f.statement(f.call("g", f.read(y)))
+    f.statement(f.call("g", f.read(x)))
+
+
+def copied_to_memory(f: Built) -> None:
+    """A copy to memory, which is no variable."""
+    x, p = f.local("x"), f.local("p", c.PointerType(U32))
+    f.statement(f.assign(x, f.call("h")))
+    f.statement(f.assign(f.deref(p), f.read(x)))
+    f.statement(f.call("g", f.read(x)))
+
+
+def a_field(f: Built) -> None:
+    """A structure set through a field after it is copied."""
+    kind = c.StructType(StringAttr("s"))
+    s, t = f.local("s", kind), f.local("t", kind)
+
+    def field(place: SSAValue) -> SSAValue:
+        member = c.MemberOp(
+            operands=[place],
+            properties={"field": StringAttr("f")},
+            result_types=[c.LValueType(U32)],
+        )
+        return f.add(member)
+
+    f.statement(f.assign(field(t), f.const(1)))
+    f.statement(f.assign(s, f.read(t)))
+    f.statement(f.assign(field(t), f.const(2)))
+    f.statement(f.call("g", f.read(field(s))))
+
+
+def declared_with_a_value(f: Built) -> None:
+    """A variable declared with its first value, which the walk does not see set."""
+    x, y = f.local("x"), f.local("y")
+    x.owner.detach()
+    cast(c.LocalOp, x.owner).init.add_block(f.region(f.call("h")).detach_block(0))
+    f.block.add_op(cast(Operation, x.owner))
+    f.statement(f.assign(y, f.read(x)))
+    f.statement(f.call("g", f.read(y)))
+
+
+def two_parameters(f: Built) -> None:
+    """A copy of one parameter to another, neither of which is read as it came."""
+    p, q = param(f, "p"), param(f, "q")
+    f.statement(f.assign(p, f.const(5)))
+    f.statement(f.assign(q, f.read(p)))
+    f.statement(f.call("g", f.read(q)))
+
+
+def read_before_set(f: Built) -> None:
+    """A variable read before it is set, as a parameter is set before the function."""
+    p, x = param(f, "p"), f.local("x")
+    f.statement(f.call("g", f.read(x)))
+    f.statement(f.assign(x, f.read(p)))
+    f.statement(f.call("g", f.read(x)))
+
+
+def test_variables_that_hold_two_wanted_values_at_once_are_not_merged() -> None:
+    shapes = (
+        wanted_at_once,
+        read_after_set,
+        old_value_after,
+        continued,
+        through_a_case,
+        set_on_one_side,
+        other_types,
+        address_taken,
+        labelled,
+        read_next_turn,
+        read_next_turn_after_test,
+        continued_to_test,
+        read_in_the_default,
+        added_to,
+        stepped,
+        copied_to_memory,
+        a_field,
+        declared_with_a_value,
+        two_parameters,
+        read_before_set,
+    )
+    for shape in shapes:
+        before, after = Built(), Built()
+        shape(before)
+        shape(after)
+        assert after.printed("c_coalesce") == before.printed(), shape.__name__
+
+
+def test_a_parameter_keeps_its_name_where_a_copy_of_it_is_merged() -> None:
+    f = Built(returns=U32)
+    p = param(f, "p")
+    x = f.local("x")
+    f.statement(f.assign(x, f.read(p)))
+    with f.loop(f.const(1)):
+        f.statement(f.assign(x, f.binary("-", f.read(x), f.const(1))))
+        jumping(f, x, c.BreakOp)
+    f.returning(f.read(x))
+    assert f.printed("c_coalesce") == (
+        "uint32_t f(uint32_t p)\n{\n"
+        "    while (1) {\n"
+        "        p = p - 1;\n"
+        "        if (p) break;\n"
+        "    }\n"
+        "    return p;\n}\n"
+    )
+
+
+def emptied(both: bool) -> str:
+    """`y = h(); if (t) { x = y; } else { x = ...; } g(x);`, merged and printed: the
+    second arm sets `x` to 1, or copies `y` too where `both` is set."""
+    f = Built()
+    x, y, t = f.local("x"), f.local("y"), f.local("t")
+    f.statement(f.assign(y, f.call("h")))
+    second = partial(f.read, y) if both else partial(f.const, 1)
+    arms(f, f.read(t), x, partial(f.read, y), second)
+    f.statement(f.call("g", f.read(x)))
+    return f.printed("c_coalesce").split("\n\n")[1]
+
+
+def test_an_arm_a_merge_empties_is_turned_round_or_taken_out() -> None:
+    assert emptied(both=False) == (
+        "    x = h();\n    if (!t) {\n        x = 1;\n    }\n    g(x);\n}\n"
+    )
+    assert emptied(both=True) == "    x = h();\n    g(x);\n}\n"
+
+
+def test_a_loop_that_tests_after_its_turn_is_followed() -> None:
+    f = Built()
+    x, y, t = f.local("x"), f.local("y"), f.local("t")
+    body = Block()
+    with f.inside(body):
+        f.statement(f.assign(y, f.binary("*", f.read(x), f.const(3))))
+        f.statement(f.assign(x, f.read(y)))
+    test = f.region(f.binary("<", f.read(y), f.read(t)))
+    f.block.add_op(c.DoOp(regions=[Region(body), test]))
+    f.statement(f.call("g", f.read(x)))
+    assert f.printed("c_coalesce").split("\n\n")[1] == (
+        "    do {\n        x = x * 3;\n    } while (x < t);\n    g(x);\n}\n"
+    )
+
+
+def test_variables_are_numbered_again_in_the_order_they_are_used() -> None:
+    f = Built()
+    n, seventh, third = f.local("n"), f.local("local_7"), f.local("local_3")
+    f.local("local_9")
+    f.statement(f.assign(third, f.call("h")))
+    f.statement(f.assign(seventh, f.binary("+", f.read(third), f.read(n))))
+    f.statement(f.call("g", f.read(seventh)))
+    assert f.printed("c_coalesce") == (
+        "void f(void)\n{\n"
+        "    uint32_t n;\n    uint32_t local_1;\n    uint32_t local_2;\n    uint32_t local_3;\n\n"
+        "    local_1 = h();\n    local_2 = local_1 + n;\n    g(local_2);\n}\n"
+    )
+
+
+def test_merges_go_on_while_a_copy_is_left_to_merge() -> None:
+    f = Built(returns=U32)
+    x, y, z, t = f.local("x"), f.local("y"), f.local("z"), f.local("t")
+    f.statement(f.assign(y, f.call("h")))
+    # Nothing is read after a `return`.
+    with f.branch(f.read(t)):
+        f.statement(f.assign(x, f.read(y)))
+        f.statement(f.assign(x, f.binary("+", f.read(x), f.const(1))))
+        f.returning(f.read(x))
+    regions = [Region(Block()), Region(Block())]
+    with f.inside(regions[0].block):
+        f.statement(f.assign(z, f.read(y)))
+        f.jump(c.BreakOp)
+    with f.inside(regions[1].block):
+        f.statement(f.assign(z, f.const(1)))
+    numbers = {"values": ArrayAttr([IntAttr(0)])}
+    test = f.region(f.read(t))
+    f.block.add_op(c.SwitchOp(properties=numbers, regions=[test, regions[1], regions[:1]]))
+    f.returning(f.read(z))
+    assert f.printed("c_coalesce").split("\n\n")[1] == (
+        "    z = h();\n"
+        "    if (t) {\n        z = z + 1;\n        return z;\n    }\n"
+        "    switch (t) {\n    case 0:\n        break;\n    default:\n        z = 1;\n    }\n"
+        "    return z;\n}\n"
+    )
+
+
+def set_between(z_first: bool) -> str:
+    """`y = h(); z = k(); g(z); x = y; g(x); z = x; g(z);`, with `z` set first where
+    `z_first` is, merged and printed."""
+    f = Built()
+    x, y, z = f.local("x"), f.local("y"), f.local("z")
+    for place, callee in ((z, "k"), (y, "h")) if z_first else ((y, "h"), (z, "k")):
+        f.statement(f.assign(place, f.call(callee)))
+    f.statement(f.call("g", f.read(z)))
+    f.statement(f.assign(x, f.read(y)))
+    f.statement(f.call("g", f.read(x)))
+    f.statement(f.assign(z, f.read(x)))
+    f.statement(f.call("g", f.read(z)))
+    return f.printed("c_coalesce").split("\n\n")[1]
+
+
+def test_a_merge_is_held_to_the_merges_before_it() -> None:
+    # Once `y` is `x`, `z` meets `x` where it met `y`: set where the other is wanted.
+    tail = "    g(z);\n    g(x);\n    z = x;\n    g(z);\n}\n"
+    assert set_between(z_first=False) == "    x = h();\n    z = k();\n" + tail
+    assert set_between(z_first=True) == "    z = k();\n    x = h();\n" + tail
+    # And a copy of `y` is a copy of `x`.
+    f = Built()
+    x, y, w = f.local("x"), f.local("y"), f.local("w")
+    f.statement(f.assign(y, f.call("h")))
+    f.statement(f.assign(x, f.read(y)))
+    f.statement(f.assign(w, f.read(y)))
+    f.statement(f.call("g", f.read(x)))
+    f.statement(f.call("g", f.read(w)))
+    assert f.printed("c_coalesce").split("\n\n")[1] == "    w = h();\n    g(w);\n    g(w);\n}\n"

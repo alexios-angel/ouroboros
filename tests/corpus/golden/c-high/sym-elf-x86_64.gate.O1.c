@@ -47,9 +47,9 @@ uint64_t __do_global_dtors_aux(void)
     if (DAT_00103ff8 != 0) {
         __cxa_finalize(__dso_handle);
     }
-    uint64_t local_2 = deregister_tm_clones();
+    uint64_t local_1 = deregister_tm_clones();
     completed.0 = 1;
-    return local_2;
+    return local_1;
 }
 
 uint64_t frame_dummy(void)
@@ -77,15 +77,13 @@ uint32_t low_bits(uint32_t param_1)
 {
     uint32_t local_1 = 0;
     uint32_t local_2 = 0;
-    uint32_t local_3;
     while (1) {
-        local_3 = local_2 + 1 - (uint32_t)(((param_1 >> ((uint8_t)local_1 & 0x1f)) & 0x1) == 0);
-        uint32_t local_4 = local_1 + 1;
+        local_2 += 1 - (uint32_t)(((param_1 >> ((uint8_t)local_1 & 0x1f)) & 0x1) == 0);
+        uint32_t local_3 = local_1 + 1;
         if (local_1 == 7) break;
-        local_1 = local_4;
-        local_2 = local_3;
+        local_1 = local_3;
     }
-    return local_3;
+    return local_2;
 }
 
 uint64_t never(uint32_t param_1)
@@ -103,7 +101,7 @@ struct s_b8fa1b {
 uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
 {
     uint32_t local_2;
-    uint32_t local_4;
+    uint32_t local_3;
 
     if (param_1 > 1) {
         uint64_t local_1 = strtol(param_2->field_8, 0, 10);
@@ -112,14 +110,14 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
         } else {
             local_2 = (uint32_t)strtol(param_2->field_10, 0, 10);
         }
-        local_4 = (uint32_t)local_1;
+        local_3 = (uint32_t)local_1;
     } else {
-        local_4 = 0;
+        local_3 = 0;
         local_2 = 0;
     }
-    uint64_t local_5 = never(local_4);
-    uint32_t local_6 = low_bits(local_4);
-    __printf_chk(2, "%d %d %d\n", (uint64_t)gate(local_4, local_2), (uint64_t)local_6, (uint64_t)(uint32_t)local_5);
+    uint64_t local_4 = never(local_3);
+    uint32_t local_5 = low_bits(local_3);
+    __printf_chk(2, "%d %d %d\n", (uint64_t)gate(local_3, local_2), (uint64_t)local_5, (uint64_t)(uint32_t)local_4);
     return 0;
 }
 

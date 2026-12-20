@@ -47,9 +47,9 @@ uint64_t __do_global_dtors_aux(void)
     if (DAT_00103ff8 != 0) {
         __cxa_finalize(__dso_handle);
     }
-    uint64_t local_2 = deregister_tm_clones();
+    uint64_t local_1 = deregister_tm_clones();
     completed.0 = 1;
-    return local_2;
+    return local_1;
 }
 
 uint64_t frame_dummy(void)
@@ -86,14 +86,14 @@ uint64_t masked(uint32_t param_1)
 
 uint64_t main(int32_t param_1, uint64_t param_2)
 {
-    uint32_t local_2;
+    uint32_t local_1;
 
     if (param_1 > 1) {
-        local_2 = (uint32_t)strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_1 = (uint32_t)strtol(*(uint64_t *)(param_2 + 8), 0, 10);
     } else {
-        local_2 = 0;
+        local_1 = 0;
     }
-    masked(local_2);
+    masked(local_1);
     return 0;
 }
 

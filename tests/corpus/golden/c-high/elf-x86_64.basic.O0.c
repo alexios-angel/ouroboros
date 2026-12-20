@@ -47,9 +47,9 @@ uint64_t __do_global_dtors_aux(void)
     if (DAT_00103ff8 != 0) {
         __cxa_finalize(__dso_handle);
     }
-    uint64_t local_2 = deregister_tm_clones();
+    uint64_t local_1 = deregister_tm_clones();
     completed.0 = 1;
-    return local_2;
+    return local_1;
 }
 
 uint64_t frame_dummy(void)
@@ -59,14 +59,12 @@ uint64_t frame_dummy(void)
 
 uint32_t gcd(uint32_t param_1, uint32_t param_2)
 {
-    uint32_t local_1 = param_2;
-    uint32_t local_2 = param_1;
-    while (local_1 != 0) {
-        uint32_t local_3 = local_2 % local_1;
-        local_2 = local_1;
-        local_1 = local_3;
+    while (param_2 != 0) {
+        uint32_t local_1 = param_1 % param_2;
+        param_1 = param_2;
+        param_2 = local_1;
     }
-    return local_2;
+    return param_1;
 }
 
 uint64_t fib(int32_t param_1)
@@ -109,13 +107,12 @@ uint32_t sum_to(int32_t param_1)
 
 uint32_t collatz(uint64_t param_1)
 {
-    uint64_t local_1 = param_1;
-    uint32_t local_2 = 0;
-    while (local_1 != 1) {
-        local_1 = (uint64_t)((uint32_t)local_1 & 0x1) == 0 ? local_1 >> 1 : local_1 * 3 + 1;
-        local_2++;
+    uint32_t local_1 = 0;
+    while (param_1 != 1) {
+        param_1 = (uint64_t)((uint32_t)param_1 & 0x1) == 0 ? param_1 >> 1 : param_1 * 3 + 1;
+        local_1++;
     }
-    return local_2;
+    return local_1;
 }
 
 uint64_t main(int32_t param_1, uint64_t param_2)
@@ -127,12 +124,12 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     } else {
         local_1 = (uint32_t)atoi(*(uint64_t *)(param_2 + 8));
     }
-    uint32_t local_3 = collatz((int64_t)(int32_t)(local_1 + 1));
-    uint32_t local_4 = sum_to(local_1);
-    uint32_t local_5 = (uint32_t)(local_1 >> 31) >> 29;
-    uint64_t local_6 = classify(((local_1 + local_5) & 0x7) - local_5);
-    uint64_t local_7 = fib(local_1);
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint64_t)gcd(local_1 * 12, 18), local_7, (uint64_t)(uint32_t)local_6, (uint64_t)local_4, (uint64_t)local_3);
+    uint32_t local_2 = collatz((int64_t)(int32_t)(local_1 + 1));
+    uint32_t local_3 = sum_to(local_1);
+    uint32_t local_4 = (uint32_t)(local_1 >> 31) >> 29;
+    uint64_t local_5 = classify(((local_1 + local_4) & 0x7) - local_4);
+    uint64_t local_6 = fib(local_1);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint64_t)gcd(local_1 * 12, 18), local_6, (uint64_t)(uint32_t)local_5, (uint64_t)local_3, (uint64_t)local_2);
     return 0;
 }
 

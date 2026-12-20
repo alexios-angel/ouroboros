@@ -52,9 +52,9 @@ uint64_t __do_global_dtors_aux(void)
     if (DAT_00103ff8 != 0) {
         __cxa_finalize(__dso_handle);
     }
-    uint64_t local_2 = deregister_tm_clones();
+    uint64_t local_1 = deregister_tm_clones();
     completed.0 = 1;
-    return local_2;
+    return local_1;
 }
 
 uint64_t frame_dummy(void)
@@ -165,14 +165,12 @@ L27:
 
 uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 {
-    uint32_t local_1 = param_2;
-    uint32_t local_2 = param_1;
-    while (local_1 != 0) {
-        uint32_t local_3 = local_2 % local_1;
-        local_2 = local_1;
-        local_1 = local_3;
+    while (param_2 != 0) {
+        uint32_t local_1 = param_1 % param_2;
+        param_1 = param_2;
+        param_2 = local_1;
     }
-    return local_2;
+    return param_1;
 }
 
 uint64_t virt_gcd(uint32_t param_1, uint32_t param_2)
@@ -213,13 +211,13 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     } else {
         local_1 = (uint32_t)atoi(*(uint64_t *)(param_2 + 8));
     }
-    uint32_t local_3 = param_1 * 36;
+    uint32_t local_2 = param_1 * 36;
     virt_triple(local_1);
-    uint32_t local_4 = plain_triple(local_1);
-    uint64_t local_5 = virt_steps(local_1);
-    uint32_t local_6 = plain_steps(local_1);
-    uint64_t local_7 = virt_gcd(local_1, local_3);
-    printf("%u %u %u %u %u %u\n", (uint64_t)plain_gcd(local_1, local_3), (uint64_t)(uint32_t)local_7, (uint64_t)local_6, (uint64_t)(uint32_t)local_5, (uint64_t)local_4);
+    uint32_t local_3 = plain_triple(local_1);
+    uint64_t local_4 = virt_steps(local_1);
+    uint32_t local_5 = plain_steps(local_1);
+    uint64_t local_6 = virt_gcd(local_1, local_2);
+    printf("%u %u %u %u %u %u\n", (uint64_t)plain_gcd(local_1, local_2), (uint64_t)(uint32_t)local_6, (uint64_t)local_5, (uint64_t)(uint32_t)local_4, (uint64_t)local_3);
     return 0;
 }
 
