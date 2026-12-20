@@ -84,12 +84,12 @@ uint64_t masked(uint32_t param_1)
     }
 }
 
-uint64_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
     uint32_t local_1;
 
-    if (param_1 > 1) {
-        local_1 = strtol(param_2[1], 0, 10);
+    if (argc > 1) {
+        local_1 = strtol(argv[1], 0, 10);
     } else {
         local_1 = 0;
     }

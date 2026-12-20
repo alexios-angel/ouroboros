@@ -92,23 +92,17 @@ uint64_t never(uint32_t param_1)
     return ((param_1 * param_1) & 0x3) != 1 ? 99 : 3;
 }
 
-struct s_b8fa1b {
-    uint8_t pad_0[8];
-    uint64_t field_8;
-    uint64_t field_10;
-};
-
-uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
+int main(int argc, char **argv)
 {
     uint32_t local_2;
     uint32_t local_3;
 
-    if (param_1 > 1) {
-        uint32_t local_1 = strtol(param_2->field_8, 0, 10);
-        if (param_1 <= 2) {
+    if (argc > 1) {
+        uint32_t local_1 = strtol(argv[1], 0, 10);
+        if (argc <= 2) {
             local_2 = 0;
         } else {
-            local_2 = strtol(param_2->field_10, 0, 10);
+            local_2 = strtol(argv[2], 0, 10);
         }
         local_3 = local_1;
     } else {

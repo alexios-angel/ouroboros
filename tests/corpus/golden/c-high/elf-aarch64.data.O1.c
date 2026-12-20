@@ -124,7 +124,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
     return local_19;
 }
 
-uint64_t main(int32_t param_1)
+int main(int argc)
 {
     uint8_t frame_50[16];
     uint8_t frame_40[16];
@@ -147,11 +147,11 @@ uint64_t main(int32_t param_1)
             local_4++;
         } while (local_6);
     }
-    uint64_t local_7 = (uint64_t)(param_1 & 0x3) << 4;
+    uint64_t local_7 = (uint64_t)(argc & 0x3) << 4;
     uint32_t local_8 = *(uint32_t *)(local_7 + 0x1020a38);
     uint32_t local_9 = *(uint32_t *)(local_7 + 0x1020a3c);
     counter++;
-    uint32_t local_10 = (*(code *)((uint64_t *)0x1020a20)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])(6, 7);
+    uint32_t local_10 = (*(code *)((uint64_t *)0x1020a20)[(int64_t)(int32_t)(uint32_t)(argc % 3)])(6, 7);
     printf("%s %d %zu %d %d %d\n", frame_50, local_8 + (local_9 << 1), 10, local_10, 11, counter);
     return 0;
 }

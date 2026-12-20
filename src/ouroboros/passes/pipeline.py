@@ -64,6 +64,7 @@ HIGH_PASSES = (
     "c_operators",
     "c_loops",
     "c_declare",
+    "c_main",
 )
 # Raised whenever the passes change what they produce, so that stored output is redone.
 PASS_SET_VERSION = 6
@@ -175,7 +176,7 @@ class PassPipeline:
         is passed on the stack read off it, unless the options say otherwise."""
         if not self.emitter.endswith("-high"):
             return self.options
-        types = {"structures": True, **self.options.get("types", {})}
+        types = {"structures": True, "standard_main": True, **self.options.get("types", {})}
         heritage = {"stack_arguments": True, **self.options.get("heritage", {})}
         return {**self.options, "types": types, "heritage": heritage}
 

@@ -15,11 +15,11 @@ uint64_t FUN_00101030(void)
     return FUN_00101020();
 }
 
-uint32_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
-    uint64_t local_1 = (int64_t)param_1 + 0xffff;
+    uint64_t local_1 = (int64_t)argc + 0xffff;
     uint64_t local_2 = local_1 * 0x123456789abcdef;
-    uint8_t *local_3 = (uint8_t *)*param_2;
+    uint8_t *local_3 = (uint8_t *)*argv;
     if (*local_3 != 0) {
         bool local_4;
         do {
@@ -37,10 +37,10 @@ uint32_t main(int32_t param_1, uint64_t *param_2)
             local_2 &= local_2 - 1;
         } while (local_2 != 0);
     }
-    uint64_t local_6 = (int64_t)param_1 * 1000000007;
-    uint8_t local_7 = (uint8_t)param_1 & 0x1f;
-    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_6 - ((uint64_t)(((((unsigned __int128)local_6 << 64) | local_6) + (((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64) << 64) | ((uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64)))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)(((((unsigned __int128)local_6 << 64) | local_6) + (((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64) << 64) | ((uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64)))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + (uint64_t)(((((unsigned __int128)local_6 << 64) | local_6) + (((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64) << 64) | ((uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64)))) >> 64) / 3))) * 0xaaaaaaaaaaaaaaab, (uint64_t)((0xdeadbeef << local_7) | (0xdeadbeef >> (32 - local_7))), (uint64_t)local_5);
-    return param_1 - 1;
+    uint64_t local_6 = (int64_t)argc * 1000000007;
+    uint8_t local_7 = (uint8_t)argc & 0x1f;
+    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_6 - ((uint64_t)(((((unsigned __int128)local_6 << 64) | local_6) + (((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64) << 64) | ((uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64)))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)(((((unsigned __int128)local_6 << 64) | local_6) + (((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64) << 64) | ((uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64)))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + (uint64_t)(((((unsigned __int128)local_6 << 64) | local_6) + (((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64) << 64) | ((uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64)))) >> 64) / 3))) * 0xaaaaaaaaaaaaaaab, (uint64_t)((0xdeadbeef << local_7) | (0xdeadbeef >> (32 - local_7))), (uint64_t)local_5);
+    return argc - 1;
 }
 
 void entry(void)

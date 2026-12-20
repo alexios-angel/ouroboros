@@ -106,16 +106,16 @@ uint32_t flat_steps(uint32_t param_1)
     return (param_1 + 1) * 3 - 7;
 }
 
-uint64_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
     uint32_t local_1;
 
-    if (param_1 > 1) {
-        local_1 = strtol(param_2[1], 0, 10);
+    if (argc > 1) {
+        local_1 = strtol(argv[1], 0, 10);
     } else {
         local_1 = 48;
     }
-    uint32_t local_2 = param_1 * 36;
+    uint32_t local_2 = argc * 36;
     uint32_t local_3 = flat_steps(local_1);
     uint32_t local_4 = plain_steps(local_1);
     uint32_t local_5 = flat_gcd(local_1, (uint64_t)local_2);

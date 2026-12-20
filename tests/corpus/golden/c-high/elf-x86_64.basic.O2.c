@@ -20,14 +20,14 @@ uint64_t FUN_00101040(void)
     return FUN_00101020();
 }
 
-uint64_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
     uint32_t local_2;
     uint64_t local_3;
     int32_t local_4;
 
-    if (param_1 > 1) {
-        uint32_t local_1 = strtol(param_2[1], 0, 10);
+    if (argc > 1) {
+        uint32_t local_1 = strtol(argv[1], 0, 10);
         local_2 = local_1 == 0;
         local_3 = (int64_t)(int32_t)(local_1 + 1);
         local_4 = local_1;

@@ -110,7 +110,7 @@ uint32_t hash(uint8_t *param_1)
     return local_1;
 }
 
-uint64_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
     uint64_t frame_58;
 
@@ -118,14 +118,14 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint64_t frame_50 = 0x4004000000000000;
     uint64_t frame_48 = 0x400c000000000000;
     uint64_t frame_40 = 0x4012000000000000;
-    uint64_t local_1 = mul128(0x123456789abcdef, (int64_t)param_1 + 0xffff);
-    uint32_t local_2 = hash(*param_2);
+    uint64_t local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
+    uint32_t local_2 = hash(*argv);
     uint32_t local_3 = popcount(local_1);
-    uint32_t local_4 = rotl(0xdeadbeef, param_1);
-    scale((uint64_t)(uint32_t)param_1);
+    uint32_t local_4 = rotl(0xdeadbeef, argc);
+    scale((uint64_t)(uint32_t)argc);
     average(&frame_58, 4);
-    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, muldiv(1000000007, (int64_t)param_1, 3), (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
-    return add128((int64_t)param_1, (uint64_t)((__int128)param_1 >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
+    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, muldiv(1000000007, (int64_t)argc, 3), (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
+    return add128((int64_t)argc, (uint64_t)((__int128)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
 }
 
 uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)

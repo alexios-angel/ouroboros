@@ -58,9 +58,9 @@ uint64_t hash(uint8_t *param_1)
     return local_6;
 }
 
-uint32_t main(int32_t param_1, uint64_t *param_2, uint64_t param_3, uint64_t param_4, uint64_t param_5, uint64_t param_6, uint64_t param_7, uint64_t param_8)
+int main(int argc, char **argv, char **envp, uint64_t param_4, uint64_t param_5, uint64_t param_6, uint64_t param_7, uint64_t param_8)
 {
-    uint8_t *local_1 = (uint8_t *)*param_2;
+    uint8_t *local_1 = (uint8_t *)*argv;
     uint8_t local_2 = *local_1;
     uint64_t local_3;
     if ((uint32_t)local_2 == 0) {
@@ -78,14 +78,14 @@ uint32_t main(int32_t param_1, uint64_t *param_2, uint64_t param_3, uint64_t par
             local_6 = local_7;
         }
     }
-    uint64_t local_8 = (int64_t)param_1 + 0xffff;
-    uint64_t local_9 = (int64_t)param_1 * 1000000007;
+    uint64_t local_8 = (int64_t)argc + 0xffff;
+    uint64_t local_9 = (int64_t)argc * 1000000007;
     uint64_t local_10 = local_8 * 0x123456789abcdef;
-    uint64_t local_11 = local_9 + (uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64);
-    uint64_t local_12 = !INT_CARRY(local_9, (uint64_t)(((unsigned __int128)(int64_t)param_1 * 1000000007) >> 64)) ? local_11 : local_11 + 1;
-    uint32_t local_13 = -param_1 & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_8 * 0x123456789abcdef) >> 64), local_12 / 3 + local_12 * 0x5555555555555555 + (int64_t)param_1 * 0x55555555693398ad, (uint64_t)((0xdeadbeef >> local_13) | (0xdeadbeef << (32 - local_13))), (uint64_t)(POPCOUNT(((uint8_t)param_1 - 1) * 239) + POPCOUNT((uint8_t)(local_10 >> 8)) + POPCOUNT((uint8_t)(local_10 >> 16)) + POPCOUNT((uint8_t)(local_10 >> 24)) + POPCOUNT((uint8_t)(local_10 >> 32)) + POPCOUNT((uint8_t)(local_10 >> 40)) + POPCOUNT((uint8_t)(local_10 >> 48)) + POPCOUNT((uint8_t)(local_10 >> 56))), local_3, param_7, param_8);
-    return param_1 - 1;
+    uint64_t local_11 = local_9 + (uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64);
+    uint64_t local_12 = !INT_CARRY(local_9, (uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64)) ? local_11 : local_11 + 1;
+    uint32_t local_13 = -argc & 0x1f;
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_8 * 0x123456789abcdef) >> 64), local_12 / 3 + local_12 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, (uint64_t)((0xdeadbeef >> local_13) | (0xdeadbeef << (32 - local_13))), (uint64_t)(POPCOUNT(((uint8_t)argc - 1) * 239) + POPCOUNT((uint8_t)(local_10 >> 8)) + POPCOUNT((uint8_t)(local_10 >> 16)) + POPCOUNT((uint8_t)(local_10 >> 24)) + POPCOUNT((uint8_t)(local_10 >> 32)) + POPCOUNT((uint8_t)(local_10 >> 40)) + POPCOUNT((uint8_t)(local_10 >> 48)) + POPCOUNT((uint8_t)(local_10 >> 56))), local_3, param_7, param_8);
+    return argc - 1;
 }
 
 uint64_t __libc_csu_init(uint64_t param_1)

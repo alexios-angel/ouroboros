@@ -25,7 +25,7 @@ uint64_t FUN_00101050(void)
     return FUN_00101020();
 }
 
-uint64_t main(uint32_t param_1)
+int main(uint32_t argc)
 {
     uint8_t frame_68[16];
     uint8_t frame_58[16];
@@ -55,8 +55,8 @@ uint64_t main(uint32_t param_1)
         local_4 = local_8;
         local_5 = local_10;
     } while (frame_74 != local_8);
-    uint32_t local_11 = apply(param_1, 6, 7);
-    uint64_t local_12 = (uint64_t)(param_1 & 0x3) << 4;
+    uint32_t local_11 = apply(argc, 6, 7);
+    uint64_t local_12 = (uint64_t)(argc & 0x3) << 4;
     uint64_t local_13 = total_name_length(&points, 4);
     __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_12 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_12 + 0x104024), local_13, local_11, local_10, local_2);
     return 0;

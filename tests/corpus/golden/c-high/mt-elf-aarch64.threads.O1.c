@@ -7,7 +7,7 @@ uint64_t entry(void)
     return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint64_t frame_8;
     uint8_t frame_28[32];

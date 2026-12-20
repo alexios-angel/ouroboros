@@ -24,14 +24,14 @@ uint64_t masked(uint32_t param_1)
     return printf("zero");
 }
 
-uint64_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
     uint32_t local_1;
 
-    if (param_1 < 2) {
+    if (argc < 2) {
         local_1 = 0;
     } else {
-        local_1 = strtol(param_2[1], 0, 10);
+        local_1 = strtol(argv[1], 0, 10);
     }
     masked(local_1);
     return 0;

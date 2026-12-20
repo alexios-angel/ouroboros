@@ -99,13 +99,13 @@ uint64_t stops(uint32_t param_1)
     return param_1;
 }
 
-uint8_t main(uint32_t param_1, uint64_t *param_2)
+int main(uint32_t argc, char **argv)
 {
-    uint32_t local_1 = stops(param_1);
+    uint32_t local_1 = stops(argc);
     uint32_t local_2 = fresh();
-    uint32_t local_3 = copied(param_1);
+    uint32_t local_3 = copied(argc);
     __printf_chk(2, "%d %d %d %d\n", (uint32_t)length(), local_3, local_2, local_1);
-    return *param_2 == 0;
+    return *argv == 0;
 }
 
 void _fini(void)

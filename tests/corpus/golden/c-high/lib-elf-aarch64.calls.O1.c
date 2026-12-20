@@ -45,14 +45,14 @@ uint64_t stops(uint64_t param_1)
     return exit(1);
 }
 
-uint8_t main(uint32_t param_1, uint64_t *param_2)
+int main(uint32_t argc, char **argv)
 {
     uint32_t local_1 = length();
-    uint32_t local_2 = copied(param_1);
+    uint32_t local_2 = copied(argc);
     uint32_t local_3 = fresh();
-    stops((uint64_t)param_1);
-    printf("%d %d %d %d\n", local_1, local_2, local_3, param_1);
-    return *param_2 == 0;
+    stops((uint64_t)argc);
+    printf("%d %d %d %d\n", local_1, local_2, local_3, argc);
+    return *argv == 0;
 }
 
 uint64_t __libc_csu_init(uint64_t param_1)

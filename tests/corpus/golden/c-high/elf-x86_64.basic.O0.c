@@ -115,14 +115,14 @@ uint32_t collatz(uint64_t param_1)
     return local_1;
 }
 
-uint64_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
     int32_t local_1;
 
-    if (param_1 <= 1) {
+    if (argc <= 1) {
         local_1 = 10;
     } else {
-        local_1 = (uint32_t)atoi(param_2[1]);
+        local_1 = (uint32_t)atoi(argv[1]);
     }
     uint32_t local_2 = collatz((int64_t)(int32_t)(local_1 + 1));
     uint32_t local_3 = sum_to(local_1);

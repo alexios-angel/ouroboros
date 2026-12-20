@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 
+from xdsl.dialects import func
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Operation, Region, SSAValue
 
@@ -285,5 +286,10 @@ class Types:
             simplify(region)
         if narrow_parameters(region, context) | narrow_returns(region, context):
             simplify(region)
-        if context.options.get("types", {}).get("structures"):
+        function = next(op for op in module.ops if isinstance(op, func.FuncOp))
+        told = context.options.get("types", {})
+        # Where the output gives `main` the types C's standard gives it, its parameters
+        # are no structures.
+        standard = told.get("standard_main") and function.sym_name.data == "main"
+        if told.get("structures") and not standard:
             recover_structures(region, context)

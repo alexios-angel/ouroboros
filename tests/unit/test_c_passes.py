@@ -1518,3 +1518,96 @@ def test_a_variable_set_but_as_a_statement_or_declared_with_a_value_stays_as_wid
         "    h((uint32_t)l);\n"
         "}\n"
     )
+
+
+# The prototype of `main`
+
+WORD = SimpleNamespace(analysis=SimpleNamespace(pointer_size=8))
+CHARS = c.PointerType(c.NamedType(StringAttr("char"), c.IntType.of(8, True)))
+
+
+def main_of(returns: Attribute, *kinds: Attribute) -> tuple[Built, list[SSAValue]]:
+    """A function named `main` with parameters of `kinds`, in that order."""
+    f = Built(returns=returns)
+    f.function.properties["sym_name"] = StringAttr("main")
+    made = [param(f, f"param_{n}", kind) for n, kind in reversed(list(enumerate(kinds, 1)))]
+    return f, made[::-1]
+
+
+def subscripted(f: Built, pointer: SSAValue, index: int | None) -> SSAValue:
+    """The place `pointer[index]`, or `*pointer` with no index."""
+    kind = c.LValueType(cast(c.PointerType, c.held(pointer)).pointee)
+    if index is None:
+        return f.add(c.DerefOp(operands=[f.read(pointer)], result_types=[kind]))
+    return f.add(c.SubscriptOp(operands=[f.read(pointer), f.const(index)], result_types=[kind]))
+
+
+def test_main_has_the_parameters_and_the_type_c_gives_it() -> None:
+    kinds = (c.IntType.of(32, True), c.PointerType(U64), U64, U64)
+    f, (argc, argv, envp, extra) = main_of(U64, *kinds)
+    f.statement(f.call("strtol", f.read(subscripted(f, argv, 1)), f.const(0), f.const(10)))
+    f.statement(f.call("h", f.binary("==", f.read(subscripted(f, argv, None)), f.const(0))))
+    f.statement(f.call("h", f.binary("!=", f.const(0), f.read(subscripted(f, argv, 3)))))
+    f.statement(f.call("h", converted(f, U8_P, f.read(subscripted(f, argv, 2))), f.read(argv)))
+    f.statement(f.call("h", converted(f, U8_P, f.read(argv))))
+    f.statement(f.call("h", f.read(argc), f.read(envp), f.read(extra)))
+    f.returning(f.read(argc))
+    assert f.printed("c_main", context=WORD) == (
+        "int main(int argc, char **argv, char **envp, uint64_t param_4)\n{\n"
+        "    strtol(argv[1], 0, 10);\n"
+        "    h(*argv == 0);\n"
+        "    h(0 != argv[3]);\n"
+        "    h((uint8_t *)argv[2], argv);\n"
+        "    h((uint8_t *)argv);\n"
+        "    h(argc, envp, param_4);\n"
+        "    return argc;\n"
+        "}\n"
+    )
+    first = next(op for op in f.function.walk() if isinstance(op, c.CallOp))
+    assert [value.type for value in first.arguments] == [CHARS, U32, U32]
+
+
+def test_main_keeps_a_type_its_parameter_is_used_as() -> None:
+    f, params = main_of(VOID, U64, c.PointerType(U8_P), c.PointerType(U32))
+    f.statement(f.call("h", *(f.read(subscripted(f, place, 1)) for place in params[1:])))
+    f.statement(f.call("h", f.read(params[0])))
+    assert f.printed("c_main", context=WORD).startswith(
+        "void main(uint64_t argc, uint8_t **argv, uint32_t *envp)\n"
+    )
+
+
+def test_argv_used_as_more_than_strings_handed_on_keeps_its_type() -> None:
+    uses: list[Callable[[Built, SSAValue], SSAValue]] = [
+        lambda f, argv: f.binary("==", f.read(subscripted(f, argv, 1)), f.const(1)),
+        lambda f, argv: f.binary("<", f.read(subscripted(f, argv, 1)), f.const(0)),
+        lambda f, argv: f.add(
+            c.AddrOp(operands=[subscripted(f, argv, 1)], result_types=[c.PointerType(U64)])
+        ),
+        lambda f, argv: f.binary("+", f.read(argv), f.const(8)),
+        lambda f, argv: f.assign(f.local("x", U64), f.read(subscripted(f, argv, 1))),
+        lambda f, argv: f.assign(argv, f.const(0)),
+        lambda f, argv: f.read(
+            f.add(
+                c.SubscriptOp(
+                    operands=[f.read(f.local("t", U8_P)), f.read(argv)],
+                    result_types=[c.LValueType(U8)],
+                )
+            )
+        ),
+    ]
+    for use in uses:
+        f, (_, argv) = main_of(VOID, U32, c.PointerType(U64))
+        f.statement(f.call("h", use(f, argv)))
+        assert f.printed("c_main", context=WORD).startswith("void main(int argc, uint64_t *argv)")
+
+
+def test_main_s_unused_parameters_are_c_s_and_a_name_it_reads_is_kept() -> None:
+    f, _ = main_of(U32, U32, U32, U64)
+    envp = f.add(c.NameOp(properties={"text": StringAttr("envp")}, result_types=[U64]))
+    f.statement(f.call("h", envp))
+    assert f.printed("c_main", context=WORD) == (
+        "int main(int argc, char **argv, uint64_t param_3)\n{\n    h(envp);\n}\n"
+    )
+    g = Built(returns=U64)
+    param(g, "param_1", U64)
+    assert g.printed("c_main", context=WORD) == "uint64_t f(uint64_t param_1)\n{\n}\n"

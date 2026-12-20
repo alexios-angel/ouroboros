@@ -6,7 +6,7 @@ After rev.ng's data layout analysis, read for its ideas; none of its code is her
 from __future__ import annotations
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Operation, SSAValue
+from xdsl.ir import Attribute, Operation, SSAValue, Use
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
@@ -352,3 +352,92 @@ class Narrow:
         for op in list(module.walk()):
             if isinstance(op, c.ParamOp | c.LocalOp) and (kind := narrowed(op.result)):
                 narrow(op.result, kind)
+
+
+# What C's standard gives `main`: `int main(int argc, char **argv)`, and `envp` after
+# them where a system passes the environment too.
+INT = c.NamedType(StringAttr("int"), c.IntType.of(32, True))
+# ponytail: `char` is taken as signed, as x86 has it; `handed_on` lets no character be
+# read in `main`, so its sign is never asked.
+STRINGS = c.PointerType(c.PointerType(c.NamedType(StringAttr("char"), c.IntType.of(8, True))))
+MAIN = ("argc", "argv", "envp")
+
+
+def handed_on(value: SSAValue) -> bool:
+    """Whether a value is only passed to a call, cast, or compared with 0."""
+    for use in value.uses:
+        op = use.operation
+        compared = isinstance(op, c.BinaryOp) and op.op.data in ("==", "!=")
+        if not isinstance(op, c.CallOp | c.CastOp) and not (
+            compared and zero(op.operands[1 - use.index])
+        ):
+            return False
+    return True
+
+
+def indexed(use: Use) -> bool:
+    """Whether a read of `argv` is handed on, or indexes it only for a string handed on."""
+    op = use.operation
+    if isinstance(op, c.CallOp | c.CastOp):
+        return True
+    if not isinstance(op, c.DerefOp) and not (isinstance(op, c.SubscriptOp) and use.index == 0):
+        return False
+    reads = [element.operation for element in op.results[0].uses]
+    return all(isinstance(read, c.ReadOp) and handed_on(read.result) for read in reads)
+
+
+def strings(place: SSAValue, word: int) -> bool:
+    """Whether a parameter can be `argv` as written: unused, or a number of a pointer's
+    width or a pointer to one, only read, and each read handed on or indexed."""
+    if not place.uses:
+        return True
+    kind = c.held(place)
+    element = kind.pointee if isinstance(kind, c.PointerType) else kind
+    if not isinstance(element, c.IntType) or element.bits.data != word * 8:
+        return False
+    reads = [use.operation for use in place.uses]
+    if not all(isinstance(read, c.ReadOp) for read in reads):
+        return False
+    return all(indexed(use) for read in reads for use in read.results[0].uses)
+
+
+def reads_retyped(place: SSAValue, kind: Attribute) -> list[SSAValue]:
+    """A place that only reads read made to hold `kind`, and its reads, of that type."""
+    made = Rewriter.replace_value_with_new_type(place, c.LValueType(kind))
+    reads = [use.operation for use in list(made.uses)]
+    return [Rewriter.replace_value_with_new_type(read.results[0], kind) for read in reads]
+
+
+def retyped_strings(place: SSAValue) -> None:
+    """`argv` made a `char **`, with its reads and the strings read through them."""
+    for use in [use for read in reads_retyped(place, STRINGS) for use in read.uses]:
+        if isinstance(use.operation, c.DerefOp | c.SubscriptOp):
+            reads_retyped(use.operation.results[0], STRINGS.pointee)
+
+
+@register_pass
+class Main:
+    """Gives `main` the parameters C's standard gives it, named as C programs name them:
+    `int main(int argc, char **argv)`. `argc` is an `int` where it was a signed 32-bit
+    number or is never read, and `argv` and `envp` are `char **` where nothing tells
+    otherwise; a name the function already reads is not taken."""
+
+    name = "c_main"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        function = next(op for op in module.ops if isinstance(op, c.FuncOp))
+        if function.sym_name.data != "main":
+            return
+        if isinstance(function.returns, c.IntType):
+            function.properties["returns"] = INT
+        taken = {op.text.data for op in function.walk() if isinstance(op, c.NameOp)}
+        params = [op for op in function.body.block.ops if isinstance(op, c.ParamOp)]
+        for param, name in zip(params, MAIN, strict=False):
+            if name in taken:
+                continue
+            param.properties["sym_name"] = StringAttr(name)
+            place = param.result
+            if name == "argc" and (not place.uses or c.held(place) == INT.canonical):
+                Rewriter.replace_value_with_new_type(place, c.LValueType(INT))
+            elif name != "argc" and strings(place, context.analysis.pointer_size):
+                retyped_strings(place)

@@ -19,7 +19,7 @@ uint64_t step(uint64_t param_1)
     return local_1;
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint64_t frame_18;
     uint64_t frame_20;

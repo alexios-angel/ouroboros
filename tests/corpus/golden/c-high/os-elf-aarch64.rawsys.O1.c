@@ -25,7 +25,7 @@ uint64_t thread_block(void)
     return __builtin_thread_pointer();
 }
 
-uint32_t main(void)
+int main(void)
 {
     say("hello\n", 6);
     int64_t local_1 = my_pid();

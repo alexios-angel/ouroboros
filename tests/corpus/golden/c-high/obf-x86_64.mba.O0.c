@@ -97,16 +97,16 @@ uint64_t opaque_square(uint64_t param_1)
     return 5;
 }
 
-uint64_t main(int32_t param_1, uint64_t *param_2)
+int main(int argc, char **argv)
 {
     uint32_t local_1;
 
-    if (param_1 <= 1) {
+    if (argc <= 1) {
         local_1 = 7;
     } else {
-        local_1 = atoi(param_2[1]);
+        local_1 = atoi(argv[1]);
     }
-    uint32_t local_2 = param_1 * 3;
+    uint32_t local_2 = argc * 3;
     uint32_t local_3 = opaque_square((uint64_t)local_2);
     uint32_t local_4 = opaque_even((uint64_t)local_1);
     uint32_t local_5 = mba_three(local_1, local_2, 5);

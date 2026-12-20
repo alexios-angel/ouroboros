@@ -77,7 +77,7 @@ uint64_t frame_dummy(void)
     return register_tm_clones();
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint8_t frame_14;
 
