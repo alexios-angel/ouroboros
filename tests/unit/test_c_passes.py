@@ -24,9 +24,10 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c, high
-from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp
+from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext
+from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 U32 = c.IntType.of(32)
 VOID = c.VoidType()
@@ -841,6 +842,15 @@ def stored(address: int, value: int) -> list[Operation]:
     return [where, what, StoreOp.of(where.result, what.result)]
 
 
+def raised_text(ops: list[Operation]) -> str:
+    """A function of `ops`, then a return, raised to C and printed."""
+    body = Block([*ops, ReturnOp.build(operands=[[]])])
+    module = ModuleOp([func.FuncOp("f", ((), ()), Region(body))])
+    context = FunctionContext(cast(Any, SimpleNamespace(language=None, abi=None)), 0)
+    registry.get("passes", "c").apply(module, context)
+    return Writer(cast(c.FuncOp, module.body.block.first_op), cplusplus=False).text({})
+
+
 def switched(case: list[Operation], default: list[Operation]) -> str:
     """A function that switches on a flag it loads from 0x20, `case` its case for 0 and
     `default` the rest, raised to C and printed."""
@@ -850,11 +860,18 @@ def switched(case: list[Operation], default: list[Operation]) -> str:
     arms = [Region(Block([*arm, scf.YieldOp()])) for arm in (default, case)]
     numbers = DenseArrayBase.from_list(i64, [0])
     switch = scf.IndexSwitchOp(index.results[0], numbers, arms[0], arms[1:], [])
-    body = Block([address, flag, index, switch, ReturnOp.build(operands=[[]])])
-    module = ModuleOp([func.FuncOp("f", ((), ()), Region(body))])
-    context = FunctionContext(cast(Any, SimpleNamespace(language=None, abi=None)), 0)
-    registry.get("passes", "c").apply(module, context)
-    return Writer(cast(c.FuncOp, module.body.block.first_op), cplusplus=False).text({})
+    return raised_text([address, flag, index, switch])
+
+
+def test_a_signed_value_widened_with_zeros_is_made_unsigned_first() -> None:
+    # C widens a signed value by copying its sign bit, so `(int64_t)x` is made
+    # `uint64_t` before it is widened with zeros.
+    address, where = ConstOp.of(0x20, 8), ConstOp.of(0x40, 8)
+    x = LoadOp.of(address.result, 4)
+    signed = compute(OPCODE_NUMBERS["INT_SEXT"], [x.result], 8)
+    wide = compute(OPCODE_NUMBERS["INT_ZEXT"], [signed.result], 16)
+    text = raised_text([address, where, x, signed, wide, StoreOp.of(where.result, wide.result)])
+    assert "(unsigned __int128)(uint64_t)(int64_t)" in text, text
 
 
 def test_a_switch_on_a_flag_with_one_case_for_0_is_an_if() -> None:

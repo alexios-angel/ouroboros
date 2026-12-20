@@ -362,8 +362,9 @@ class Raiser(Statements):
             return self.value(first)
         if name == "INT_ZEXT":
             inner = self.value(first)
-            if self.is_signed(first):
-                # Widening a signed variable in C would copy its sign bit.
+            held = c.held(inner)
+            if isinstance(held, c.IntType) and held.signed.data:
+                # Widening a signed value in C would copy its sign bit.
                 inner = self.cast(c.IntType.of(bits_of(first)), inner)
             # A value widened with zeros fits in the next width C has.
             kind = c.IntType.of(whole(bits))
