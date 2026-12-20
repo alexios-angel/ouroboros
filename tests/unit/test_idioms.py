@@ -28,7 +28,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.dialects.pcode import size_of as bytes_of
 from ouroboros.passes import idioms
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.pipeline import DEFAULT_PASSES, HIGH_PASSES, PassPipeline
 from ouroboros.passes.rules import Builder, match, rules_in
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 from ouroboros.solver import expr as E
@@ -162,6 +162,14 @@ def test_the_rules_are_registered_and_the_pass_is_opt_in() -> None:
     assert rules_in(idioms.GROUP) == ["remainder", "signed_division", "unsigned_division"]
     assert registry.get("passes", "idioms").name == "idioms"
     assert "idioms" not in DEFAULT_PASSES
+    assert PassPipeline().steps() == DEFAULT_PASSES
+    # Output printed from C's syntax tree has it, right after `known_bits`, and no pass
+    # runs twice, even in a pipeline that names them already.
+    high = PassPipeline(emitter="c-high").steps()
+    assert high[high.index("known_bits") + 1] == "idioms" and high[-1] == HIGH_PASSES[-1]
+    named = (*DEFAULT_PASSES, "idioms", *HIGH_PASSES)
+    for steps in (high, PassPipeline(passes=named, emitter="c++-high").steps()):
+        assert len(set(steps)) == len(steps)
 
 
 @pytest.mark.parametrize("size", WIDTHS)

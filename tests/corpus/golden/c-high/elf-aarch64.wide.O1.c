@@ -90,7 +90,7 @@ uint32_t main(int32_t param_1, uint64_t param_2, uint64_t param_3, uint64_t para
     uint64_t local_14 = local_12 + (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64);
     uint64_t local_15 = !INT_CARRY(local_12, (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64)) ? local_14 : local_14 + 1;
     uint32_t local_16 = -param_1 & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((unsigned __int128)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (int64_t)param_1 * 0x55555555693398ad, (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(POPCOUNT(((uint8_t)param_1 - 1) * 239) + POPCOUNT((uint8_t)(local_13 >> 8)) + POPCOUNT((uint8_t)(local_13 >> 16)) + POPCOUNT((uint8_t)(local_13 >> 24)) + POPCOUNT((uint8_t)(local_13 >> 32)) + POPCOUNT((uint8_t)(local_13 >> 40)) + POPCOUNT((uint8_t)(local_13 >> 48)) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3, param_7, param_8);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), local_15 / 3 + local_15 * 0x5555555555555555 + (int64_t)param_1 * 0x55555555693398ad, (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(POPCOUNT(((uint8_t)param_1 - 1) * 239) + POPCOUNT((uint8_t)(local_13 >> 8)) + POPCOUNT((uint8_t)(local_13 >> 16)) + POPCOUNT((uint8_t)(local_13 >> 24)) + POPCOUNT((uint8_t)(local_13 >> 32)) + POPCOUNT((uint8_t)(local_13 >> 40)) + POPCOUNT((uint8_t)(local_13 >> 48)) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3, param_7, param_8);
     return param_1 - 1;
 }
 
@@ -103,7 +103,12 @@ void __libc_csu_fini(uint64_t param_1)
 {
 }
 
-uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, uint64_t param_5)
+struct s_983fff {
+    uint64_t field_0;
+    uint64_t field_8;
+};
+
+uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, struct s_983fff *param_5)
 {
     uint64_t local_1 = ~param_4;
     uint64_t local_34;
@@ -250,8 +255,8 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 local_66 = 0;
                 break;
             default:
-                *(uint64_t *)param_5 = local_36;
-                *(uint64_t *)(param_5 + 8) = 0;
+                param_5->field_0 = local_36;
+                param_5->field_8 = 0;
                 local_66 = 1;
             }
         } else {
@@ -260,8 +265,8 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 if (param_5 == 0) {
                     local_35 = 1;
                 } else {
-                    *(uint64_t *)param_5 = param_1 - param_3;
-                    *(uint64_t *)(param_5 + 8) = param_2 - (param_4 + (uint64_t)(param_1 < param_3));
+                    param_5->field_0 = param_1 - param_3;
+                    param_5->field_8 = param_2 - (param_4 + (uint64_t)(param_1 < param_3));
                     local_35 = 1;
                 }
                 local_66 = 1;
@@ -370,8 +375,8 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                     local_109 = local_103;
                 }
                 if (param_5 != 0) {
-                    *(uint64_t *)param_5 = param_1 - local_109;
-                    *(uint64_t *)(param_5 + 8) = param_2 - (local_107 + (uint64_t)(param_1 < local_109));
+                    param_5->field_0 = param_1 - local_109;
+                    param_5->field_8 = param_2 - (local_107 + (uint64_t)(param_1 < local_109));
                 }
                 local_66 = 2;
             }
@@ -380,8 +385,8 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
         if (param_5 == 0) {
             local_66 = 2;
         } else {
-            *(uint64_t *)param_5 = param_1;
-            *(uint64_t *)(param_5 + 8) = param_2;
+            param_5->field_0 = param_1;
+            param_5->field_8 = param_2;
             local_66 = 0;
         }
         local_34 = 0;

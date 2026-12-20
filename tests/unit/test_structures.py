@@ -6,6 +6,7 @@ from xdsl.dialects.builtin import IntAttr
 
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import InputOp, LoadOp, VarnodeAttr, int_type
+from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.structures import layout_of
 
 
@@ -38,6 +39,13 @@ def test_one_field_is_not_a_structure() -> None:
     p = _pointer()
     _read(p.result, 4)
     assert layout_of(p.result) is None
+
+
+def test_the_high_output_asks_for_structures_unless_told_not_to() -> None:
+    assert PassPipeline().given() == {}
+    assert PassPipeline(emitter="c-high").given() == {"types": {"structures": True}}
+    told = {"types": {"structures": False}}
+    assert PassPipeline(options=told, emitter="c++-high").given() == told
 
 
 def test_fields_that_overlap_or_change_width_are_refused() -> None:

@@ -112,9 +112,14 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
     return param_1 * param_2;
 }
 
-uint32_t dot(uint64_t param_1, uint64_t param_2)
+struct s_5a9427 {
+    uint32_t field_0;
+    uint32_t field_4;
+};
+
+uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 {
-    return *(uint32_t *)param_1 * *(uint32_t *)param_2 + *(uint32_t *)(param_1 + 4) * *(uint32_t *)(param_2 + 4);
+    return param_1->field_0 * param_2->field_0 + param_1->field_4 * param_2->field_4;
 }
 
 uint64_t total_name_length(uint64_t param_1, int32_t param_2)
@@ -159,10 +164,8 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     counter++;
     uint64_t frame_18 = mul;
     *(unsigned __int128 *)frame_28 = 0x1012d000000000001012c0;
-    uint32_t local_1 = (uint32_t)(param_1 >> 31);
-    uint32_t local_2 = (uint32_t)(((int64_t)param_1 * 0x55555556) >> 32) - local_1;
-    uint32_t local_3 = local_2 + local_2 * 2;
-    return (*(code *)((uint64_t *)frame_28)[(int64_t)(int32_t)(param_1 - local_3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)local_3, (uint64_t)local_1);
+    uint32_t local_1 = (uint32_t)(param_1 / 3);
+    return (*(code *)((uint64_t *)frame_28)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
 }
 
 uint64_t max_of(uint64_t param_1, int32_t param_2)

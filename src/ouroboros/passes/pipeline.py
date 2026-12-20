@@ -146,6 +146,27 @@ class PassPipeline:
     # The version of the emitter's language to print; empty means its default.
     version: str = ""
 
+    def steps(self) -> tuple[str, ...]:
+        """The passes that run: those named, and for output printed from C's syntax
+        tree, `idioms` after `known_bits` and the passes over the tree after them all.
+        `idioms` reads division by a constant back; the default list leaves it out
+        because it changes the C of committed goldens."""
+        if not self.emitter.endswith("-high"):
+            return self.passes
+        # A pipeline kept from before these were added here names the tree's already.
+        named = [name for name in self.passes if name not in HIGH_PASSES]
+        if "known_bits" in named and "idioms" not in named:
+            named.insert(named.index("known_bits") + 1, "idioms")
+        return (*named, *HIGH_PASSES)
+
+    def given(self) -> dict[str, dict[str, Any]]:
+        """The options the passes are given: those named and, for output printed from C's
+        syntax tree, pointers to structures recovered unless the options say otherwise."""
+        if not self.emitter.endswith("-high"):
+            return self.options
+        types = {"structures": True, **self.options.get("types", {})}
+        return {**self.options, "types": types}
+
     @classmethod
     def from_file(cls, path: Path) -> PassPipeline:
         with path.open("rb") as handle:
@@ -168,7 +189,7 @@ class PassPipeline:
             return self._made(analysis, entry)
 
     def _made(self, analysis: Analysis, entry: int) -> Made:
-        context = FunctionContext(analysis, entry, self.options, self.version)
+        context = FunctionContext(analysis, entry, self.given(), self.version)
         module = self.begin(context, hold=True)
         self.run_passes(module, context)
         text = registry.get("emitters", self.emitter).emit(module, context)
@@ -189,7 +210,8 @@ class PassPipeline:
         that whoever asks goes on to `run_passes`, which sees to it.
         """
         analysis = context.analysis
-        first = registry.get("passes", self.passes[0]) if self.passes else None
+        steps = self.steps()
+        first = registry.get("passes", steps[0]) if steps else None
         begin = getattr(first, "begin", None)
         module = begin(context) if begin is not None else None
         if module is None:
@@ -205,7 +227,7 @@ class PassPipeline:
         not say it `takes_held`, before the IR is checked, and once the passes are done
         at the latest: whoever reads the module afterwards finds xDSL objects.
         """
-        for name in self.passes:
+        for name in self.steps():
             # What a pass left at rest is news for the pass right after it, and no other.
             context.found_at_rest, context.left_at_rest = context.left_at_rest, frozenset()
             found = registry.get("passes", name)
@@ -253,7 +275,7 @@ class PassPipeline:
         """A digest of everything the output of the function at `entry` is made from."""
         program = analysis.program
         digest = hashlib.sha256()
-        settings = [PASS_SET_VERSION, self.passes, self.options, self.emitter]
+        settings = [PASS_SET_VERSION, self.steps(), self.given(), self.emitter]
         # Only a version that was asked for is counted, so older fingerprints stand.
         settings += [self.version] if self.version else []
         digest.update(json.dumps(settings, sort_keys=True).encode())

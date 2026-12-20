@@ -5,9 +5,14 @@ uint64_t entry(void)
     return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
 }
 
-uint32_t dot(uint64_t param_1, uint64_t param_2)
+struct s_5a9427 {
+    uint32_t field_0;
+    uint32_t field_4;
+};
+
+uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 {
-    return *(uint32_t *)param_2 * *(uint32_t *)param_1 + *(uint32_t *)(param_2 + 4) * *(uint32_t *)(param_1 + 4);
+    return param_2->field_0 * param_1->field_0 + param_2->field_4 * param_1->field_4;
 }
 
 uint64_t total_name_length(uint64_t param_1, int32_t param_2)
@@ -51,10 +56,9 @@ uint64_t reverse(uint64_t param_1)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint64_t param_3)
 {
-    uint64_t local_1 = (int64_t)param_1 * 0x55555556;
-    uint64_t local_2 = ((uint64_t *)0x1020a20)[(int64_t)(int32_t)(param_1 - (uint32_t)((local_1 >> 32) + (local_1 >> 63)) * 3)];
+    uint64_t local_1 = ((uint64_t *)0x1020a20)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)];
     counter++;
-    return (*(code *)local_2)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_2);
+    return (*(code *)local_1)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_1);
 }
 
 uint32_t add(uint32_t param_1, uint32_t param_2)
@@ -160,13 +164,12 @@ uint64_t main(int32_t param_1)
             local_5++;
         } while (local_7);
     }
-    uint64_t local_8 = (int64_t)param_1 * 0x55555556;
-    uint64_t local_9 = (uint64_t)(param_1 & 0x3) << 4;
-    uint32_t local_10 = *(uint32_t *)(local_9 + 0x1020a38);
-    uint32_t local_11 = *(uint32_t *)(local_9 + 0x1020a3c);
+    uint64_t local_8 = (uint64_t)(param_1 & 0x3) << 4;
+    uint32_t local_9 = *(uint32_t *)(local_8 + 0x1020a38);
+    uint32_t local_10 = *(uint32_t *)(local_8 + 0x1020a3c);
     counter++;
-    uint64_t local_12 = (*(code *)((uint64_t *)0x1020a20)[(int64_t)(int32_t)(param_1 - (uint32_t)((local_8 >> 32) + (local_8 >> 63)) * 3)])(6, 7);
-    printf("%s %d %zu %d %d %d\n", frame_50, (uint64_t)(local_10 + (local_11 << 1)), 10, (uint64_t)(uint32_t)local_12, 11, (uint64_t)counter);
+    uint64_t local_11 = (*(code *)((uint64_t *)0x1020a20)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])(6, 7);
+    printf("%s %d %zu %d %d %d\n", frame_50, (uint64_t)(local_9 + (local_10 << 1)), 10, (uint64_t)(uint32_t)local_11, 11, (uint64_t)counter);
     return 0;
 }
 

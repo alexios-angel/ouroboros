@@ -76,11 +76,11 @@ uint64_t masked(uint32_t param_1)
     case 4:
         return say("four", param_1 ^ 0x4);
     case 5:
-        return say("five", (uint32_t)(((uint64_t)param_1 * 0xcccccccd) >> 34));
+        return say("five", param_1 / 5);
     case 6:
         return say("six", param_1 << 6);
     default:
-        return say("seven", param_1 - ((((param_1 - (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 1) + (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 2) * 7);
+        return say("seven", param_1 % 7);
     }
 }
 

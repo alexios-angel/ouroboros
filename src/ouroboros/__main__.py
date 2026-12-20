@@ -36,7 +36,7 @@ from ouroboros.emulation.debug import Debugger
 from ouroboros.emulation.engine import REPEATS, Engine
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, open_project, project_path
-from ouroboros.passes.pipeline import HIGH_PASSES, PassPipeline, processes
+from ouroboros.passes.pipeline import PassPipeline, processes
 from ouroboros.ui import tui
 
 # The exit status of a command the user interrupted.
@@ -167,14 +167,12 @@ def aimed(pipeline: PassPipeline, emitter: str | None, to: str | None) -> None:
 
 
 def raised(pipeline: PassPipeline, high: bool) -> None:
-    """With `high`, print C or C++ from C's syntax tree. The passes over that tree run
-    exactly when what prints is that tree."""
+    """With `high`, print C or C++ from C's syntax tree, after the passes that output
+    has (`PassPipeline.steps`)."""
     if high:
         if pipeline.emitter not in ("c", "c++", "c-high", "c++-high"):
             raise PluginError(f"--high prints C or C++, not {pipeline.emitter}")
         pipeline.emitter = "c++-high" if pipeline.emitter.startswith("c++") else "c-high"
-    kept = tuple(name for name in pipeline.passes if name not in HIGH_PASSES)
-    pipeline.passes = (*kept, *HIGH_PASSES) if pipeline.emitter.endswith("-high") else kept
 
 
 def analyse(analysis: Analysis) -> None:
