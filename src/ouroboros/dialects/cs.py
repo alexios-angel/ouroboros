@@ -87,6 +87,20 @@ ABSTRACTIONS = {
             (("", "rotr{bits}"),),
             (("", "rotr{bits}"), ("c++20", "std::rotr")),
         ),
+        Abstraction(
+            "popcount",
+            1,
+            lambda v, bits: (v[0] % (1 << bits)).bit_count(),
+            (("", "popcount{bits}"), ("c23", "stdc_count_ones")),
+            (("", "popcount{bits}"), ("c++20", "std::popcount")),
+        ),
+        Abstraction(
+            "clz",
+            1,
+            lambda v, bits: bits - (v[0] % (1 << bits)).bit_length(),
+            (("", "clz{bits}"), ("c23", "stdc_leading_zeros")),
+            (("", "clz{bits}"), ("c++20", "std::countl_zero")),
+        ),
     )
 }
 

@@ -31,7 +31,7 @@ uint32_t rotl(uint32_t param_1, uint32_t param_2)
 
 uint8_t popcount(uint64_t param_1)
 {
-    return POPCOUNT((uint8_t)param_1) + POPCOUNT((uint8_t)(param_1 >> 8)) + POPCOUNT((uint8_t)(param_1 >> 16)) + POPCOUNT((uint8_t)(param_1 >> 24)) + POPCOUNT((uint8_t)(param_1 >> 32)) + POPCOUNT((uint8_t)(param_1 >> 40)) + POPCOUNT((uint8_t)(param_1 >> 48)) + POPCOUNT((uint8_t)(param_1 >> 56));
+    return popcount64(param_1);
 }
 
 uint64_t hash(uint8_t *param_1)
@@ -62,7 +62,7 @@ int main(int argc, char **argv, char **envp, uint64_t param_4, uint64_t param_5,
     uint64_t local_5 = local_3 * 0x123456789abcdef;
     uint64_t local_6 = local_4 + (uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64);
     uint64_t local_7 = !INT_CARRY(local_4, (uint64_t)(((unsigned __int128)(int64_t)argc * 1000000007) >> 64)) ? local_6 : local_6 + 1;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_3 * 0x123456789abcdef) >> 64), local_7 / 3 + local_7 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, (uint64_t)rotl32(0xdeadbeef, argc), (uint64_t)(POPCOUNT(((uint8_t)argc - 1) * 239) + POPCOUNT((uint8_t)(local_5 >> 8)) + POPCOUNT((uint8_t)(local_5 >> 16)) + POPCOUNT((uint8_t)(local_5 >> 24)) + POPCOUNT((uint8_t)(local_5 >> 32)) + POPCOUNT((uint8_t)(local_5 >> 40)) + POPCOUNT((uint8_t)(local_5 >> 48)) + POPCOUNT((uint8_t)(local_5 >> 56))), local_2, param_7, param_8);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_3 * 0x123456789abcdef) >> 64), local_7 / 3 + local_7 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, (uint64_t)rotl32(0xdeadbeef, argc), (uint64_t)(popcount8(((uint8_t)argc - 1) * 239) + popcount8((uint8_t)(local_5 >> 8)) + popcount8((uint8_t)(local_5 >> 16)) + popcount8((uint8_t)(local_5 >> 24)) + popcount8((uint8_t)(local_5 >> 32)) + popcount8((uint8_t)(local_5 >> 40)) + popcount8((uint8_t)(local_5 >> 48)) + popcount8((uint8_t)(local_5 >> 56))), local_2, param_7, param_8);
     return argc - 1;
 }
 
@@ -84,7 +84,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
             uint64_t local_27;
             if (param_3 <= param_2) {
                 uint64_t local_2 = param_3 == 0 ? 0 : param_2 / param_3;
-                uint64_t local_3 = LZCOUNT(param_3);
+                uint64_t local_3 = clz64(param_3);
                 uint64_t local_4 = local_3 & 0x3f;
                 uint8_t local_5 = local_3 != 0;
                 uint64_t local_6 = local_5 ? param_3 << local_4 : param_3;
@@ -134,7 +134,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 local_26 = local_24;
                 local_27 = (((uint64_t)(uint32_t)local_12 | (local_18 << 32)) - local_21 * local_6) >> local_4;
             } else {
-                uint64_t local_28 = LZCOUNT(param_3);
+                uint64_t local_28 = clz64(param_3);
                 uint64_t local_29 = local_28 & 0x3f;
                 uint8_t local_30 = local_28 != 0;
                 uint64_t local_31 = local_30 ? param_3 << local_29 : param_3;
@@ -191,7 +191,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 local_48 = 0;
             }
         } else {
-            uint64_t local_49 = LZCOUNT(param_4);
+            uint64_t local_49 = clz64(param_4);
             if (local_49 == 0) {
                 if (param_5 == 0) {
                     local_26 = 1;
@@ -207,7 +207,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint64_t local_52 = param_2 >> local_51;
                 uint64_t local_53 = (param_3 >> local_51) | (param_4 << local_50);
                 uint64_t local_54 = (param_1 >> local_51) | (param_2 << local_50);
-                uint64_t local_55 = LZCOUNT(local_53);
+                uint64_t local_55 = clz64(local_53);
                 uint64_t local_56 = local_55 & 0x3f;
                 if (local_56 != 0) {
                     local_53 <<= local_56;

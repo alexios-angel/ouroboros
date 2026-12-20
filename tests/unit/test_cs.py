@@ -8,6 +8,7 @@ import itertools
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
+from functools import reduce
 from pathlib import Path
 from typing import Any
 
@@ -327,6 +328,118 @@ def test_a_rotation_by_a_masked_or_negated_count_is_by_the_count_itself() -> Non
     assert "return rotl32(x, n);" in text and "k =" not in text and "uint32_t k" not in text
 
 
+# Counts of bits
+
+
+def intrinsic(f: Built, name: str, value: SSAValue, kind: Attribute) -> SSAValue:
+    """p-code's operation `name` of `value`, which C has no operator for."""
+    properties = {"callee": StringAttr(name)}
+    return f.add(c.IntrinsicOp(operands=[[value]], properties=properties, result_types=[kind]))
+
+
+COUNTED = [
+    ("POPCOUNT", U64, "popcount64(x)", "stdc_count_ones(x)", "std::popcount(x)"),
+    ("LZCOUNT", U64, "clz64(x)", "stdc_leading_zeros(x)", "std::countl_zero(x)"),
+    (
+        "LZCOUNT",
+        I32,
+        "clz32((uint32_t)x)",
+        "stdc_leading_zeros((uint32_t)x)",
+        "std::countl_zero((uint32_t)x)",
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "kind", "c11", "c23", "cxx20"), COUNTED)
+def test_the_counts_of_bits_pcode_has_are_named_as_each_language_and_version_names_them(
+    name: str, kind: c.IntType, c11: str, c23: str, cxx20: str, basic: Analysis
+) -> None:
+    f = Built(U32)
+    x = param(f, "x", kind)
+    f.returning(intrinsic(f, name, f.read(x), U32))
+    before, text = changed(f)
+    assert f"return {c11};" in text
+    assert f"return {c23};" in Writer(f.function, False, "c23").text({})
+    assert f"return {cxx20};" in Writer(f.function, True, "c++20").text({})
+    bits = kind.bits.data
+    values = [0, 1, 0x80, -1, 1 << (bits - 1), (1 << bits) - 1, 0x0123_4567_89AB_CDEF]
+    assert agrees(before, f.function, basic, map(given, [(v,) for v in values])) == len(values)
+
+
+def counted_bytes(f: Built, x: SSAValue, shifts: Iterable[int], piece: Attribute = U8) -> SSAValue:
+    """The sum of `POPCOUNT((uint8_t)(x >> s))` for each of `shifts`, as AArch64 counts
+    the ones of a number, with `(uint8_t)x` for a shift of 0."""
+    terms = []
+    for s in shifts:
+        value = operation(f, ">>", f.read(x), number(f, s, U32)) if s else f.read(x)
+        terms.append(intrinsic(f, "POPCOUNT", cast(f, value, piece), U8))
+    return reduce(lambda a, b: operation(f, "+", a, b), terms)
+
+
+@pytest.mark.parametrize("kind", [U64, U32])
+def test_the_counts_of_the_ones_of_each_byte_of_a_number_summed_are_its_count(
+    kind: c.IntType, basic: Analysis
+) -> None:
+    bits = kind.bits.data
+    f = Built(U8)
+    x = param(f, "x", kind)
+    f.returning(counted_bytes(f, x, [24, 0, 8, 16, *range(32, bits, 8)]))
+    before, text = changed(f)
+    assert f"return popcount{bits}(x);" in text
+    values = [0, 1, 0xFF, 1 << (bits - 1) | 1, (1 << bits) - 1, 0x0123_4567_89AB_CDEF]
+    assert agrees(before, f.function, basic, map(given, [(v,) for v in values])) == len(values)
+
+
+@pytest.mark.parametrize(
+    "case", ["a byte left out", "a byte twice", "half a byte", "two numbers", "wider"]
+)
+def test_counts_of_bytes_that_are_not_each_byte_of_one_number_once_are_left(case: str) -> None:
+    f = Built(U8)
+    x, y = param(f, "x", U64), param(f, "y", U64)
+    shifts = {"a byte left out": range(8, 64, 8), "a byte twice": [0, *range(0, 64, 8)]}
+    if case == "wider":
+        # Bytes 0 to 5 and 7 one at a time, and 6 and 7 in one piece: 7 is counted twice.
+        bytes_ = counted_bytes(f, x, [*range(0, 48, 8), 56])
+        total = operation(f, "+", bytes_, counted_bytes(f, x, [48], U16))
+    elif case in shifts:
+        total = counted_bytes(f, x, shifts[case])
+    else:
+        last = counted_bytes(f, y, [56]) if case == "two numbers" else counted_bytes(f, x, [60])
+        total = operation(f, "+", counted_bytes(f, x, range(0, 56, 8)), last)
+    f.returning(total)
+    assert "popcount64(x)" not in changed(f)[1]
+
+
+def test_a_sum_of_each_byte_counted_once_and_more_keeps_the_more() -> None:
+    f = Built(U8)
+    x = param(f, "x", U64)
+    f.returning(operation(f, "+", counted_bytes(f, x, range(0, 64, 8)), number(f, 1, U8)))
+    assert "return popcount64(x) + 1;" in changed(f)[1]
+
+
+def test_a_sum_of_counts_of_bytes_one_of_another_kind_is_left() -> None:
+    f = Built(U8)
+    x = param(f, "x", U64)
+    zeros = intrinsic(f, "LZCOUNT", cast(f, f.read(x), U8), U8)
+    f.returning(operation(f, "+", zeros, counted_bytes(f, x, range(8, 64, 8))))
+    assert "popcount64(x)" not in changed(f)[1]
+
+
+def test_a_count_of_what_is_not_a_number_is_left() -> None:
+    f = Built(U32)
+    p = param(f, "p", POINTER)
+    f.returning(intrinsic(f, "POPCOUNT", f.read(p), U32))
+    assert "return POPCOUNT(p);" in changed(f)[1]
+
+
+def test_a_count_reads_a_signed_number_as_the_bits_of_its_width() -> None:
+    # The interpreter hands a value over as its type holds it, so a signed one may be
+    # negative; C converts it to the unsigned number of its width first.
+    ones, zeros = cs.ABSTRACTIONS["popcount"].work, cs.ABSTRACTIONS["clz"].work
+    assert (ones([-1], 64), ones([-2], 32), ones([5], 8)) == (64, 31, 2)
+    assert (zeros([-1], 64), zeros([1], 32), zeros([0], 16)) == (0, 31, 16)
+
+
 # Swaps
 
 
@@ -451,15 +564,19 @@ def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() ->
 
 # What the pass finds in each program, every one of which a test of `basic.c`, `data.c`
 # or `wide.c` would name: the larger of each two of an array's elements, the swap that
-# reverses a string, and the rotation `rotl` computes.
-# Each was read: `max_of`, `reverse` and `rotl`, and where the compiler put a copy of
-# one into `main`.
+# reverses a string, the rotation `rotl` computes, and the count of ones of `popcount`,
+# whose loop the compiler made one count.
+# Each was read: `max_of`, `reverse`, `rotl` and `popcount`, and where the compiler put a
+# copy of one into `main`. For AArch64 a count of ones is a sum of the counts of each
+# byte: one count in `popcount`, and eight counts of a byte in the copy in `main`, whose
+# lowest byte the compiler worked out from `argc`. The four counts of leading zeros are
+# in the division of 128-bit numbers that zig's runtime links in.
 FOUND = {
     "elf-x86_64/data.O2": {"max": 5, "swap": 1},
     "elf-aarch64/data.O1": {"max": 1, "swap": 2},
     "elf-x86_64/wide.O0": {"rotl": 1},
     "elf-x86_64/wide.O2": {"rotl": 2},
-    "elf-aarch64/wide.O1": {"rotl": 2},
+    "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4},
 }
 
 

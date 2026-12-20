@@ -3,9 +3,11 @@
 A choice between two numbers by their order is their `min` or `max`, and one between a
 number and its negation by its sign is its `abs`; two shifts of one number, one each way,
 whose counts add up to its width, are a rotation; and a value kept in a variable while one
-place takes another's and then is given back is a `swap`. Each is put where the C that
-did its work was, and nothing it rests on is guessed: a rewrite holds for every input C
-gives a meaning to.
+place takes another's and then is given back is a `swap`. The counts of ones and of
+leading zeros that p-code has and C has not are `popcount` and `clz`, and so is a sum of
+the counts of the ones of each byte of a number. Each is put where the C that did its
+work was, and nothing it rests on is guessed: a rewrite holds for every input C gives a
+meaning to.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ from ouroboros.passes.context import FunctionContext
 SMALLER = {"<": True, "<=": True, ">": False, ">=": False}
 # The other way round.
 TURNED = {"rotl": "rotr", "rotr": "rotl"}
+# The counts of p-code that C has no operator for, and the abstraction each is.
+COUNTS = {"POPCOUNT": "popcount", "LZCOUNT": "clz"}
 # An abstraction found, and the values it is of.
 Found = tuple[str, list[SSAValue]] | None
 
@@ -217,6 +221,76 @@ def counted(op: cs.ApplyOp) -> None:
     drop(count)
 
 
+def unsigned(value: SSAValue, before: Operation) -> SSAValue:
+    """`value`, cast right before `before` to the unsigned number of its width where it is
+    signed: the counts C23 and C++20 name take only unsigned numbers."""
+    kind = value.type
+    assert isinstance(kind, c.IntType)
+    if not kind.signed.data:
+        return value
+    made = c.CastOp(operands=[value], result_types=[c.IntType.of(kind.bits.data)])
+    placed(made, before)
+    return made.result
+
+
+def count(op: c.IntrinsicOp) -> None:
+    """p-code's `POPCOUNT(x)` and `LZCOUNT(x)` as `popcount64(x)` and `clz64(x)`: the ones
+    of `x`, and the zeros above its highest one, which are all of them where `x` is 0."""
+    name = COUNTS.get(op.callee.data)
+    if name is None or not isinstance(op.arguments[0].type, c.IntType):
+        return
+    made = cs.applied(name, [unsigned(op.arguments[0], op)], op.result.type)
+    placed(made, op)
+    replaced(op, made.result, [])
+
+
+def byte_of(value: SSAValue) -> tuple[SSAValue, int] | None:
+    """`(uint8_t)(x >> 8 * k)` as `x` and `k`, and `(uint8_t)x` as `x` and 0."""
+    cut = value.owner
+    if not isinstance(cut, c.CastOp) or cut.result.type != c.IntType.of(8):
+        return None
+    shift = cut.operand.owner
+    if not isinstance(shift, c.BinaryOp) or shift.op.data != ">>":
+        return cut.operand, 0
+    by = number(shift.rhs)
+    return (shift.lhs, by // 8) if by is not None and by % 8 == 0 else None
+
+
+def summed(value: SSAValue) -> list[SSAValue]:
+    """The terms of a sum: `a + b + c` is `a`, `b` and `c`."""
+    op = value.owner
+    if not isinstance(op, c.BinaryOp) or op.op.data != "+":
+        return [value]
+    return [*summed(op.lhs), *summed(op.rhs)]
+
+
+def counted_byte(term: SSAValue) -> tuple[SSAValue, int] | None:
+    """`popcount8((uint8_t)(x >> 8 * k))` as `x` and `k`."""
+    op = term.owner
+    if not isinstance(op, cs.ApplyOp) or op.abstraction.data != "popcount":
+        return None
+    return byte_of(op.arguments[0])
+
+
+def bytes_counted(op: c.BinaryOp) -> None:
+    """A sum of the ones of each byte of a number, which is how AArch64 counts the ones of
+    a number (`cnt`, then `addv`), as the count of its ones: `popcount64(x)`. The sum is
+    64 at most, so a type of 8 bits holds it as well as a wider one."""
+    terms = summed(op.result)
+    found = [pair for term in terms if (pair := counted_byte(term)) is not None]
+    if len(found) != len(terms):
+        return
+    x = found[0][0]
+    kind = x.type
+    if not isinstance(kind, c.IntType) or not all(same(y, x) for y, _ in found):
+        return
+    if sorted(k for _, k in found) != list(range(kind.bits.data // 8)):
+        return
+    made = cs.applied("popcount", [unsigned(x, op)], op.result.type)
+    placed(made, op)
+    replaced(op, made.result, list(op.operands))
+
+
 def tree(value: SSAValue) -> list[Operation]:
     """The operations of an expression that work out `value`."""
     op = value.owner
@@ -328,10 +402,10 @@ def written_in(op: Operation) -> Block | None:
 @register_pass
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min`, `max`,
-    `abs`, rotations and `swap`. Then, in each block it wrote one in, a value read once is
-    written where it is read, as `c_copies` writes it, since the work an abstraction took
-    the place of may have read it more than once; and a rotation's count is read through
-    to what it was masked or negated from."""
+    `abs`, rotations, counts of bits and `swap`. Then, in each block it wrote one in, a
+    value read once is written where it is read, as `c_copies` writes it, since the work
+    an abstraction took the place of may have read it more than once; and a rotation's
+    count is read through to what it was masked or negated from."""
 
     name = "cs"
 
@@ -341,6 +415,10 @@ class Abstractions:
                 continue  # taken away by the rewrite of an expression it was in
             if isinstance(op, c.SelectOp):
                 chosen(op)
+            elif isinstance(op, c.IntrinsicOp):
+                count(op)
+            elif isinstance(op, c.BinaryOp) and op.op.data == "+":
+                bytes_counted(op)
             elif isinstance(op, c.BinaryOp):
                 rotation(op)
         for block in statement_blocks(module):
