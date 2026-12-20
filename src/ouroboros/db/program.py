@@ -155,6 +155,9 @@ class ProgramDB:
                 self.set_meta("binary", str(Path(binary).resolve()))
             self._buffer: BinaryBuffer | None = None
             self._segments: list[Segment] | None = None
+            # The segment, or the gap between two, that `segment_at` found last, with the
+            # list it was found in: reads come in runs, most of them in one place.
+            self._near: tuple[list[Segment] | None, int, int, Segment | None] = (None, 0, 0, None)
             # Where each patch begins, lowest first, read when first needed: almost no
             # read has a patch near it, and this says so without asking the file.
             self._patch_starts: list[int] | None = None
@@ -313,9 +316,16 @@ class ProgramDB:
 
     def segment_at(self, address: int) -> Segment | None:
         segments = self.segments()
+        near = self._near
+        if near[0] is segments and near[1] <= address < near[2]:
+            return near[3]
         at = bisect_right(segments, address, key=lambda segment: segment.start)
+        following = segments[at].start if at < len(segments) else 1 << 64
         if at and address < segments[at - 1].stop:
-            return segments[at - 1]
+            found = segments[at - 1]
+            self._near = (segments, found.start, min(found.stop, following), found)
+            return found
+        self._near = (segments, segments[at - 1].stop if at else 0, following, None)
         return None
 
     def remove_segment(self, segment: Segment) -> None:

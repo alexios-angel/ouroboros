@@ -137,6 +137,24 @@ def test_a_run_of_bytes_stands_for_every_read_inside_it(tmp_path: Path) -> None:
         assert stands(program, 0x1010, 0x1018, 4) == bytes(range(32, 40)) + bytes(4)
 
 
+def test_a_segment_is_found_at_every_edge_asked_in_any_order(tmp_path: Path) -> None:
+    """`segment_at` keeps the segment or the gap it found last. Asked at every edge, up and
+    then down, it answers as the last segment to start at or before the address does."""
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        for name, start, size in (("a", 0x1000, 32), ("b", 0x1020, 32), ("c", 0x2000, 64)):
+            program.add_segment(name, start, size, 0, 0)
+        program.add_segment("inside c", 0x2010, 16, 0, 0)
+        segments = program.segments()
+        edges = sorted({e + step for s in segments for e in (s.start, s.stop) for step in (-1, 0)})
+        for address in [*edges, *reversed(edges)]:
+            before = [segment for segment in segments if segment.start <= address]
+            wanted = before[-1].name if before and address < before[-1].stop else None
+            assert getattr(program.segment_at(address), "name", None) == wanted, hex(address)
+        assert program.segment_at(0x1040) is None
+        program.add_segment("late", 0x1040, 16, 0, 0)
+        assert getattr(program.segment_at(0x1040), "name", None) == "late", "the gap is gone"
+
+
 def test_functions_publish_events_and_take_symbol_names(tmp_path: Path) -> None:
     with ProgramDB(tmp_path / "p.ouro") as program:
         seen: list[tuple[int, str]] = []
