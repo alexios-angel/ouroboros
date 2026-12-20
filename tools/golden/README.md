@@ -63,6 +63,20 @@ writes what `Instruction.getOpObjects` gives for each operand of every
 instruction, one JSON line each, as the p-code script does; `--unique` is for a
 large binary here too.
 
+## References
+
+```bash
+JAVA_TOOL_OPTIONS=-Xmx1500m uv run --no-project --python 3.13 \
+    --find-links "$GHIDRA_INSTALL_DIR/Ghidra/Features/PyGhidra/pypkg/dist" \
+    --with pyghidra==3.2.0 python tools/golden/dump_references.py \
+    --out-dir tests/corpus/golden/references tests/corpus/golden/operands/*.jsonl.gz
+```
+
+has Ghidra disassemble each instruction of the operand goldens alone, at its
+address in a program of its language, and writes beside its bytes the flow type,
+the flows and the references Ghidra gives it (`getFlowType`, `getFlows`,
+`getReferencesFrom`), one JSON line each.
+
 ## Data and equates
 
 ```bash

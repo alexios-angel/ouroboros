@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, overload
 from lark import Token, Tree
 from lark.exceptions import LarkError
 
-from ouroboros.api import flat, java, jpype
+from ouroboros.api import flat, java, jpype, references
 from ouroboros.api.flat import (
     AddressFormatException,
     AddressOutOfBoundsException,
@@ -65,6 +65,7 @@ from ouroboros.api.java import (
     Object,
     UnsupportedOperationException,
 )
+from ouroboros.api.references import RefType
 from ouroboros.core.grammar import Grammar
 from ouroboros.db.program import Function as FunctionRecord
 from ouroboros.db.program import Segment
@@ -188,6 +189,10 @@ class AddressSpace(
         size = {8: 0, 16: 1, 32: 2, 64: 3}.get(self.getSize(), 7)
         return self.space.index << 7 | size << 4 | 1
 
+    def hashCode(self) -> int:
+        # Ghidra's: the hash of its name, with its kind, memory (1), mixed in.
+        return java.java_hash(self.getName()) ^ 1
+
     def getMinAddress(self) -> Address:
         return Address(0, self)
 
@@ -291,6 +296,11 @@ class Address(
 
     def getAddressSpace(self) -> AddressSpace:
         return self.space
+
+    def hashCode(self) -> int:
+        # Ghidra's: the space's hash shifted up, over both halves of the offset. Python's
+        # `hash` stays the number's, as an address is equal to its number.
+        return java.cast(self.space.hashCode() << 16 ^ (self >> 32) ^ self, 32)
 
     def getSize(self) -> int:
         return self.space.getSize()
@@ -1017,6 +1027,9 @@ class Program(
 
     def getSymbolTable(self) -> SymbolTable:
         return SymbolTable(self)
+
+    def getReferenceManager(self) -> ReferenceManager:
+        return ReferenceManager(self)
 
     def getGlobalNamespace(self) -> Namespace:
         return GLOBAL
@@ -2014,9 +2027,233 @@ def _offset(space: AddressSpace, value: int) -> Address:
     return Address(value, space)
 
 
+class Reference(
+    Wrapper,
+    java="ghidra.program.model.symbol.Reference",
+    interface=True,
+    impl="ghidra.program.database.references.MemReferenceDB",
+):
+    """A reference from one place of a program to another in its memory, as Ghidra's
+    `Reference` answers."""
+
+    _inner: references.Ref
+
+    def __init__(self, ref: references.Ref, program: Program) -> None:
+        super().__init__(ref)
+        self._program = program
+
+    def getFromAddress(self) -> Address:
+        return Address(self._inner.source, self._program._space)
+
+    def getToAddress(self) -> Address:
+        return Address(self._inner.target, self._program._space)
+
+    def getReferenceType(self) -> RefType:
+        return self._inner.type
+
+    def getOperandIndex(self) -> int:
+        return self._inner.operand
+
+    def isPrimary(self) -> bool:
+        return self._inner.primary
+
+    def getSource(self) -> SourceType:
+        return SourceType[self._inner.origin]
+
+    def getSymbolID(self) -> int:
+        # No symbol is tied to a reference into memory.
+        return -1
+
+    def isMemoryReference(self) -> bool:
+        return True
+
+    def isOperandReference(self) -> bool:
+        return self._inner.operand >= 0
+
+    def isMnemonicReference(self) -> bool:
+        return self._inner.operand < 0
+
+    def isStackReference(self) -> bool:
+        return False
+
+    def isRegisterReference(self) -> bool:
+        return False
+
+    def isExternalReference(self) -> bool:
+        return False
+
+    def isEntryPointReference(self) -> bool:
+        return False
+
+    def isOffsetReference(self) -> bool:
+        return False
+
+    def isShiftedReference(self) -> bool:
+        return False
+
+    def toString(self) -> str:
+        ref = self._inner
+        return (
+            f"From: {self.getFromAddress()} To: {self.getToAddress()} Type: {ref.type}"
+            f" Op: {ref.operand} {ref.origin}"
+        )
+
+    __str__ = toString
+
+    def _key(self) -> tuple[object, ...]:
+        ref = self._inner
+        return (ref.source, ref.target, ref.operand, ref.type, ref.primary, ref.origin)
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Reference)
+            and other._program._inner.database is self._program._inner.database
+            and other._key() == self._key()
+        )
+
+    def hashCode(self) -> int:
+        # Ghidra's is the hash of where the reference comes from.
+        return self.getFromAddress().hashCode()
+
+    __hash__ = hashCode
+
+    def compareTo(self, other: Reference) -> int:
+        """Ghidra's order: by where from, then the operand, then where to; for two operands
+        it gives how far apart they are, as Ghidra's does."""
+        return (
+            self.getFromAddress().compareTo(other.getFromAddress())
+            or self._inner.operand - other._inner.operand
+            or self.getToAddress().compareTo(other.getToAddress())
+        )
+
+
+class ReferenceManager(
+    Wrapper,
+    java="ghidra.program.model.symbol.ReferenceManager",
+    interface=True,
+    impl="ghidra.program.database.references.ReferenceDBManager",
+):
+    """The program's references, as Ghidra's `ReferenceManager` hands them out; how they are
+    kept is said by `api/references.py`'s `References`, which this wraps."""
+
+    _inner: references.References
+
+    def __init__(self, program: Program) -> None:
+        super().__init__(references.References(program._inner.api))
+        self._program = program
+
+    def _wrapped(self, found: Iterable[references.Ref]) -> list[Reference]:
+        return [Reference(ref, self._program) for ref in found]
+
+    def _walk(self, found: list[int], start: Any, forward: bool) -> JavaIterator:
+        """The addresses of `found` from `start` on, or in the set of addresses `start`, up
+        or down."""
+        space = self._program._space
+        if isinstance(start, int):
+            kept = [one for one in found if (one >= start if forward else one <= start)]
+        elif forward:
+            kept = [one for one in found if start.contains(Address(one, space))]
+        else:
+            # Ghidra begins the walk of a set at its lowest address in either direction, so a
+            # walk down finds that address and nothing below it.
+            kept = [one for one in found if one == start.getMinAddress()]
+        return JavaIterator(Address(one, space) for one in (kept if forward else kept[::-1]))
+
+    def getReferencesFrom(self, address: int, operand: int | None = None) -> list[Reference]:
+        """The references from `address`, or from one of its operands, -1 for its mnemonic."""
+        found = self._inner.from_(address)
+        return self._wrapped(ref for ref in found if operand in (None, ref.operand))
+
+    def getReferencesTo(self, address: int) -> JavaIterator:
+        return JavaIterator(self._wrapped(self._inner.to(address)))
+
+    def getReferenceCountFrom(self, address: int) -> int:
+        return len(self._inner.from_(address))
+
+    def getReferenceCountTo(self, address: int) -> int:
+        return len(self._inner.to(address))
+
+    def getReferenceSourceCount(self) -> int:
+        return len(self._inner.sources())
+
+    def getReferenceDestinationCount(self) -> int:
+        return len(self._inner.destinations())
+
+    def getReferenceIterator(self, start: int) -> JavaIterator:
+        """Every reference from `start` on, by where it is from."""
+        sources = (source for source in self._inner.sources() if source >= start)
+        found = (ref for source in sources for ref in self._inner.from_(source))
+        return JavaIterator(self._wrapped(found))
+
+    def hasReferencesFrom(self, address: int, operand: int | None = None) -> bool:
+        return bool(self.getReferencesFrom(address, operand))
+
+    def hasReferencesTo(self, address: int) -> bool:
+        return bool(self._inner.to(address))
+
+    def getPrimaryReferenceFrom(self, address: int, operand: int) -> Reference | None:
+        found = self.getReferencesFrom(address, operand)
+        return next((ref for ref in found if ref.isPrimary()), None)
+
+    def getReference(self, source: int, target: int, operand: int) -> Reference | None:
+        found = self.getReferencesFrom(source, operand)
+        return next((ref for ref in found if ref._inner.target == target), None)
+
+    def getFlowReferencesFrom(self, address: int) -> list[Reference]:
+        found = self.getReferencesFrom(address)
+        return [ref for ref in found if ref.getReferenceType().isFlow()]
+
+    def hasFlowReferencesFrom(self, address: int) -> bool:
+        return bool(self.getFlowReferencesFrom(address))
+
+    def getReferenceSourceIterator(self, start: Any, forward: bool) -> JavaIterator:
+        return self._walk(self._inner.sources(), start, forward)
+
+    def getReferenceDestinationIterator(self, start: Any, forward: bool) -> JavaIterator:
+        return self._walk(self._inner.destinations(), start, forward)
+
+    def addMemoryReference(
+        self, source: int, target: int, kind: RefType, origin: SourceType, operand: int
+    ) -> Reference:
+        made = self._inner.add(source, target, kind, origin.name, operand)
+        return Reference(made, self._program)
+
+    def delete(self, reference: Reference) -> None:
+        self._inner.remove(reference._inner)
+
+    def setPrimary(self, reference: Reference, primary: bool) -> None:
+        self._inner.set_primary(reference._inner, primary)
+
+    def updateRefType(self, reference: Reference, kind: RefType) -> Reference | None:
+        updated = self._inner.update_type(reference._inner, kind)
+        return None if updated is None else Reference(updated, self._program)
+
+    def removeAllReferencesFrom(self, address: int, end: int | None = None) -> None:
+        """Take away the references from `address`, or from each address from it to `end`."""
+        if end is None:
+            self._inner.remove_all_from(address)
+            return
+        for source in self._inner.sources():
+            if address <= source <= end:
+                self._inner.remove_all_from(source)
+
+    def removeAllReferencesTo(self, address: int) -> None:
+        for ref in self._inner.to(address):
+            self._inner.remove(ref)
+
+
 # The methods whose numbers are addresses, and those whose numbers are read from memory,
 # with the bits each reads, which Java reads signed.
 ADDRESSES = frozenset({"find", "findBytes"})
+# The methods of Ghidra's flat interface that `Objects` has itself, for references.
+REFERENCE_METHODS = (
+    "createMemoryReference",
+    "getReference",
+    "getReferencesFrom",
+    "getReferencesTo",
+    "removeReference",
+    "setReferencePrimary",
+)
 SIGNED = {"getByte": 8, "getShort": 16, "getInt": 32, "getLong": 64}
 
 
@@ -2103,6 +2340,40 @@ class Objects:
             value += 1 << 32
         return space.getAddress(value)
 
+    def _references(self) -> ReferenceManager:
+        # A script is given these only with a program.
+        assert self.program is not None
+        return self.program.getReferenceManager()
+
+    def getReferencesFrom(self, address: int) -> list[Reference]:
+        return self._references().getReferencesFrom(address)
+
+    def getReferencesTo(self, address: int) -> list[Reference]:
+        """The references to `address`, at most as many as Ghidra's flat interface gives."""
+        found = self._references().getReferencesTo(address)
+        return list(itertools.islice(found, FlatProgramAPI.MAX_REFERENCES_TO))
+
+    def getReference(self, unit: Any, target: int) -> Reference | None:
+        """The first reference from an instruction or data to `target`."""
+        found = self.getReferencesFrom(unit.address)
+        return next((ref for ref in found if ref._inner.target == target), None)
+
+    def createMemoryReference(self, unit: Any, *rest: Any) -> Reference:
+        """A reference made by the user from an instruction's operand
+        (`instruction, operand, to, type`) or from data (`data, to, type`, on its operand
+        0), as Ghidra's flat interface makes one."""
+        operand, target, kind = rest if len(rest) == 3 else (0, *rest)
+        manager = self._references()
+        return manager.addMemoryReference(
+            unit.address, target, kind, SourceType.USER_DEFINED, operand
+        )
+
+    def removeReference(self, reference: Reference) -> None:
+        self._references().delete(reference)
+
+    def setReferencePrimary(self, reference: Reference, primary: bool = True) -> None:
+        self._references().setPrimary(reference, primary)
+
 
 class FlatProgramAPI(Bean, java="ghidra.program.flatapi.FlatProgramAPI"):
     """Ghidra's flat interface, as a script makes one for a program
@@ -2123,6 +2394,8 @@ class FlatProgramAPI(Bean, java="ghidra.program.flatapi.FlatProgramAPI"):
         return self._made.toAddr(value)
 
     def __getattr__(self, name: str) -> Any:
+        if name in REFERENCE_METHODS:
+            return getattr(self._made, name)
         api = self.getCurrentProgram()._inner.api
         method = getattr(api, name, None) if name[:1].islower() and name != "close" else None
         if callable(method):
@@ -2213,6 +2486,9 @@ PACKAGES: dict[str, dict[str, type]] = {
         "Program": Program,
     },
     "ghidra.program.model.symbol": {
+        "RefType": RefType,
+        "Reference": Reference,
+        "ReferenceManager": ReferenceManager,
         "SourceType": SourceType,
         "Symbol": Symbol,
         "SymbolTable": SymbolTable,

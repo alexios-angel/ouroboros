@@ -1,0 +1,103 @@
+from | 00030000 | ['00030000 00030040 UNCONDITIONAL_CALL 0 primary DEFAULT']
+from | 00030005 | ['00030005 00030010 CONDITIONAL_JUMP 0 primary DEFAULT']
+from | 00030007 | ['00030007 00030020 UNCONDITIONAL_JUMP 0 primary DEFAULT']
+from | 00030010 | ['00030010 00030080 READ 1 primary DEFAULT']
+from | 00030017 | ['00030017 00030084 WRITE 0 primary DEFAULT']
+from | 0003001e | ['0003001e 00030020 UNCONDITIONAL_JUMP 0 primary DEFAULT']
+from | 00030020 | []
+from | 00030027 | ['00030027 0003008c READ_WRITE 0 primary DEFAULT']
+from | 0003002e | ['0003002e 00030090 READ 0 primary DEFAULT']
+from | 00030035 | []
+from | 0003003a | []
+from | 00030040 | []
+to | 00030010 | ['00030005 00030010 CONDITIONAL_JUMP 0 primary DEFAULT'] | 1
+to | 00030020 | ['00030007 00030020 UNCONDITIONAL_JUMP 0 primary DEFAULT', '0003001e 00030020 UNCONDITIONAL_JUMP 0 primary DEFAULT'] | 2
+to | 00030040 | ['00030000 00030040 UNCONDITIONAL_CALL 0 primary DEFAULT'] | 1
+to | 00030080 | ['00030010 00030080 READ 1 primary DEFAULT'] | 1
+to | 00030084 | ['00030017 00030084 WRITE 0 primary DEFAULT'] | 1
+to | 00030088 | [] | 0
+to | 0003008c | ['00030027 0003008c READ_WRITE 0 primary DEFAULT'] | 1
+to | 00030090 | ['0003002e 00030090 READ 0 primary DEFAULT'] | 1
+to | 00030094 | [] | 0
+counts | 1 | False
+sources | ['00030000', '00030005', '00030007', '00030010', '00030017', '0003001e', '00030027', '0003002e']
+destinations | ['00030010', '00030020', '00030040', '00030080', '00030084', '0003008c', '00030090']
+by operand | ['00030010 00030080 READ 1 primary DEFAULT']
+primary | 00030010 00030080 READ 1 primary DEFAULT
+one | None
+string | From: 00030000 To: 00030040 Type: UNCONDITIONAL_CALL Op: 0 DEFAULT
+kinds | (True, True, False) | False | False | -1
+iterated | ['00030000 00030040 UNCONDITIONAL_CALL 0 primary DEFAULT'] | True
+flows | ['00030005 00030010 CONDITIONAL_JUMP 0 primary DEFAULT']
+made | 00030035 00030094 DATA 1 primary USER_DEFINED | ['00030035 00030094 DATA 1 primary USER_DEFINED']
+second | 00030035 00030098 READ 1 not primary USER_DEFINED | ['00030035 00030094 DATA 1 primary USER_DEFINED', '00030035 00030098 READ 1 not primary USER_DEFINED']
+swapped | ['00030035 00030094 DATA 1 not primary USER_DEFINED', '00030035 00030098 READ 1 primary USER_DEFINED']
+removed | ['00030035 00030098 READ 1 primary USER_DEFINED'] | []
+cleared | [] | []
+read | READ | True | False | True
+call | True | True | True
+words | RW | COMPUTED_CALL | True
+more | 00031000 | []
+more | 00031002 | ['00031002 00030084 WRITE 0 primary DEFAULT']
+more | 0003100d | ['0003100d 00030080 READ 0 primary DEFAULT']
+more | 00031015 | []
+more | 0003101c | ['0003101c 00031021 UNCONDITIONAL_JUMP 0 primary DEFAULT']
+more | 00031021 | ['00031021 00030090 INDIRECTION 0 primary DEFAULT']
+combined | 0003100d 00030080 READ 0 primary DEFAULT | 0003100d 00030080 READ_WRITE 0 primary USER_DEFINED | ['0003100d 00030080 READ_WRITE 0 primary USER_DEFINED']
+late | 00030005 00030090 DATA 0 not primary USER_DEFINED | ['0003002e 00030090 READ 0 primary DEFAULT', '00031021 00030090 INDIRECTION 0 primary DEFAULT', '00030005 00030090 DATA 0 not primary USER_DEFINED']
+no primary | ['00030005 00030010 CONDITIONAL_JUMP 0 not primary DEFAULT', '00030005 00030090 DATA 0 not primary USER_DEFINED'] | None
+backward | ['0003001e', '00030017', '00030007', '00030005', '00030000']
+flat | ['0003101c 00031021 UNCONDITIONAL_JUMP 0 primary DEFAULT']
+found | 00030005 00030090 DATA 0 not primary USER_DEFINED | 00030005 00030090 DATA 0 not primary USER_DEFINED | ['00030005 00030010 CONDITIONAL_JUMP 0 not primary DEFAULT']
+primary again | ['00030005 00030010 CONDITIONAL_JUMP 0 primary DEFAULT', '00030005 00030090 DATA 0 not primary USER_DEFINED']
+equal | True | False | -1206124544
+order | ['00031002 00030084 WRITE 0 primary DEFAULT', '00031002 00030000 DATA 1 primary USER_DEFINED', '00031002 00030098 DATA -1 primary USER_DEFINED'] | -1 | 2
+data | 00030098 00030010 DATA 0 primary USER_DEFINED
+type | INVALID | INVALID | -2 | -2 | Unknown | ['isFlow', 'isUnConditional', 'hasFallthrough']
+type | FLOW | FLOW | -1 | -1 | Unknown | ['isFlow', 'isUnConditional', 'hasFallthrough']
+type | FALL_THROUGH | FALL_THROUGH | 0 | 0 | FallThrough | ['isFlow', 'isUnConditional', 'hasFallthrough', 'isFallthrough']
+type | UNCONDITIONAL_JUMP | UNCONDITIONAL_JUMP | 1 | 1 | Jump | ['isFlow', 'isJump', 'isUnConditional']
+type | CONDITIONAL_JUMP | CONDITIONAL_JUMP | 2 | 2 | Branch | ['isFlow', 'isJump', 'isConditional', 'hasFallthrough']
+type | UNCONDITIONAL_CALL | UNCONDITIONAL_CALL | 3 | 3 | Call | ['isFlow', 'isCall', 'isUnConditional', 'hasFallthrough']
+type | CONDITIONAL_CALL | CONDITIONAL_CALL | 4 | 4 | Call | ['isFlow', 'isCall', 'isConditional', 'hasFallthrough']
+type | TERMINATOR | TERMINATOR | 5 | 5 | Unknown | ['isFlow', 'isUnConditional', 'isTerminal']
+type | COMPUTED_JUMP | COMPUTED_JUMP | 6 | 6 | Jump | ['isFlow', 'isJump', 'isComputed', 'isUnConditional']
+type | CONDITIONAL_TERMINATOR | CONDITIONAL_TERMINATOR | 7 | 7 | Unknown | ['isFlow', 'isConditional', 'isTerminal', 'hasFallthrough']
+type | COMPUTED_CALL | COMPUTED_CALL | 8 | 8 | Call | ['isFlow', 'isCall', 'isComputed', 'isUnConditional', 'hasFallthrough']
+type | CALL_TERMINATOR | CALL_TERMINATOR | 10 | 10 | Call | ['isFlow', 'isCall', 'isUnConditional', 'isTerminal']
+type | COMPUTED_CALL_TERMINATOR | COMPUTED_CALL_TERMINATOR | 15 | 15 | Call | ['isFlow', 'isCall', 'isComputed', 'isUnConditional', 'isTerminal']
+type | CONDITIONAL_CALL_TERMINATOR | CONDITIONAL_CALL_TERMINATOR | 14 | 14 | Call | ['isFlow', 'isCall', 'isConditional', 'isTerminal']
+type | CONDITIONAL_COMPUTED_CALL | CONDITIONAL_COMPUTED_CALL | 13 | 13 | Call | ['isFlow', 'isCall', 'isComputed', 'isConditional', 'hasFallthrough']
+type | CONDITIONAL_COMPUTED_JUMP | CONDITIONAL_COMPUTED_JUMP | 12 | 12 | Branch | ['isFlow', 'isJump', 'isComputed', 'isConditional', 'hasFallthrough']
+type | JUMP_TERMINATOR | JUMP_TERMINATOR | 11 | 11 | Jump | ['isFlow', 'isJump', 'isUnConditional', 'isTerminal']
+type | INDIRECTION | INDIRECTION | 9 | 9 | Unknown | ['isFlow', 'isIndirect', 'isUnConditional']
+type | CALL_OVERRIDE_UNCONDITIONAL | CALL_OVERRIDE_UNCONDITIONAL | 16 | 16 | Call | ['isFlow', 'isCall', 'isUnConditional', 'isOverride', 'hasFallthrough']
+type | JUMP_OVERRIDE_UNCONDITIONAL | JUMP_OVERRIDE_UNCONDITIONAL | 17 | 17 | Jump | ['isFlow', 'isJump', 'isUnConditional', 'isOverride']
+type | CALLOTHER_OVERRIDE_CALL | CALLOTHER_OVERRIDE_CALL | 18 | 18 | Call | ['isFlow', 'isCall', 'isUnConditional', 'isOverride', 'hasFallthrough']
+type | CALLOTHER_OVERRIDE_JUMP | CALLOTHER_OVERRIDE_JUMP | 19 | 19 | Jump | ['isFlow', 'isJump', 'isUnConditional', 'isOverride']
+type | THUNK | THUNK | 127 | 127 | Thunk | ['isData', 'isUnConditional']
+type | DATA | DATA | 100 | 100 | Data | ['isData', 'isUnConditional']
+type | PARAM | PARAM | 107 | 107 | Data | ['isData', 'isUnConditional']
+type | DATA_IND | DATA_IND | 114 | 114 | Data | ['isData', 'isIndirect', 'isUnConditional']
+type | READ | READ | 101 | 101 | Read | ['isData', 'isRead', 'isUnConditional']
+type | WRITE | WRITE | 102 | 102 | Write | ['isData', 'isWrite', 'isUnConditional']
+type | READ_WRITE | READ_WRITE | 103 | 103 | RW | ['isData', 'isRead', 'isWrite', 'isUnConditional']
+type | READ_IND | READ_IND | 104 | 104 | Read | ['isData', 'isRead', 'isIndirect', 'isUnConditional']
+type | WRITE_IND | WRITE_IND | 105 | 105 | Write | ['isData', 'isWrite', 'isIndirect', 'isUnConditional']
+type | READ_WRITE_IND | READ_WRITE_IND | 106 | 106 | RW | ['isData', 'isRead', 'isWrite', 'isIndirect', 'isUnConditional']
+type | EXTERNAL_REF | EXTERNAL | 113 | 113 | Data | ['isData', 'isUnConditional']
+type equal | True | False
+in memory | ['00030000', '00030005', '00030007', '00030017', '0003001e', '00030027', '0003002e', '00030035', '00030098', '00031002', '0003100d', '0003101c', '00031021'] | [] | 13 | 10
+every | ['00031002 00030084 WRITE 0 primary DEFAULT', '00031002 00030000 DATA 1 primary USER_DEFINED', '00031002 00030098 DATA -1 primary USER_DEFINED', '0003100d 00030080 READ_WRITE 0 primary USER_DEFINED', '0003101c 00031021 UNCONDITIONAL_JUMP 0 primary DEFAULT', '00031021 00030090 INDIRECTION 0 primary DEFAULT']
+has flow | True | False
+retyped | 00030017 00030084 DATA 0 primary DEFAULT | ['00030017 00030084 DATA 0 primary DEFAULT', '00031002 00030084 WRITE 0 primary DEFAULT']
+none to | [] | []
+none from | ['00031021']
+in part | ['00030017', '00030027', '0003002e', '00030035'] | ['00030010', '00030040', '00030084', '0003008c', '00030090'] | ['00030010'] | ['00030005']
+every from | ['00030005 00030010 CONDITIONAL_JUMP 0 primary DEFAULT', '00030005 00030090 DATA 0 not primary USER_DEFINED', '00030017 00030084 DATA 0 primary DEFAULT']
+retype gone | 00030005 00030010 CONDITIONAL_JUMP 0 primary DEFAULT | None
+hashes | 112671 | 1205927935 | -1206120415
+cut from | ['00030000', '00030027', '0003002e', '00030035', '00030098', '00031021']
+by target | 1 | -1
+in place | ['00030035 00030098 WRITE 1 primary USER_DEFINED', '00030035 00030080 DATA 1 not primary USER_DEFINED']
+same type gone | 00030005 00030010 CONDITIONAL_JUMP 0 primary DEFAULT

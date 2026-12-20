@@ -210,6 +210,27 @@ MIGRATIONS: list[str] = [
     CREATE TABLE function_symbols (last INTEGER NOT NULL);
     INSERT INTO function_symbols SELECT count(*) FROM functions;
     """,
+    # The references of an address whose list a script changed, as Ghidra's reference
+    # manager keeps them; any other instruction's are worked out from it when asked for.
+    """
+    CREATE TABLE reference_sources (source INTEGER PRIMARY KEY);
+    -- Each reference from such an address, in its place in the list: where it goes, on
+    -- which operand (-1 for the mnemonic), its type and whether it is its operand's primary
+    -- one, the name of what made it (Ghidra's `SourceType`), and when it was made among
+    -- those kept (0 for one Ghidra makes when it disassembles).
+    CREATE TABLE refs (
+        source INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        target INTEGER NOT NULL,
+        operand INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        is_primary INTEGER NOT NULL,
+        origin TEXT NOT NULL,
+        made INTEGER NOT NULL,
+        PRIMARY KEY (source, position)
+    ) WITHOUT ROWID;
+    CREATE INDEX refs_by_target ON refs (target);
+    """,
 ]
 
 VERSION = len(MIGRATIONS)

@@ -41,7 +41,7 @@ from typing import Any, NamedTuple, TextIO, TypeVar
 from lark import Token, Transformer, v_args
 
 from ouroboros.api.flat import FlatProgramAPI, IllegalArgumentException, Monitor, Program
-from ouroboros.api.objects import GhidraState, Objects, bean, importable
+from ouroboros.api.objects import REFERENCE_METHODS, GhidraState, Objects, bean, importable
 from ouroboros.api.project import DomainFile, DomainFolder, Project, ProjectData
 from ouroboros.core.grammar import Grammar
 from ouroboros.sleigh.specs import all_languages
@@ -342,6 +342,8 @@ class Script:
             for name, method in _methods(self.current.api, frozenset({"close"})).items():
                 names[name] = made.method(name, method)
             names["toAddr"] = made.toAddr
+            for name in REFERENCE_METHODS:
+                names[name] = getattr(made, name)
         else:
             # Ghidra's script with no program has the method all the same, giving null.
             names["getCurrentProgram"] = lambda: None

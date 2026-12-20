@@ -1551,7 +1551,12 @@ class FlatProgramAPI:
                 (first, last),
             )
             names = [name for (name,) in shown]
-            tables = (("xrefs", "source"), ("equate_references", "address"))
+            tables = (
+                ("xrefs", "source"),
+                ("refs", "source"),
+                ("reference_sources", "source"),
+                ("equate_references", "address"),
+            )
             for table, column in (*tables, *((table, "address") for table in UNITS)):
                 self.program.execute(
                     f"DELETE FROM {table} WHERE {column} BETWEEN ? AND ?", (first, last)

@@ -35,6 +35,7 @@ CALL = 7
 CALLIND = 8
 CALLOTHER = 9
 RETURN = 10
+INT_ZEXT = 17
 INT_ADD = 19
 
 # Inside a constructor template these four opcodes stand for directives.
