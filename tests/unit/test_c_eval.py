@@ -178,7 +178,11 @@ def test_a_do_loop_runs_once_before_its_test_and_goes_on_from_a_continue(
     test = f.region(operation(f, "&&", below, operation(f, ">", f.read(s), number(f, 0))))
     f.block.add_op(c.DoOp(regions=[Region(body), test]))
     f.returning(f.read(s))
-    assert ran(f, basic).value == 1 + 3 + 4 + 5
+    found = ran(f, basic)
+    assert found.value == 1 + 3 + 4 + 5
+    statements = list(body.ops)
+    counted = (found.counts[statements[0]], found.counts[statements[2]])
+    assert counted == (5, 4), "each statement is counted"
 
 
 def test_assignments_and_steps_keep_to_their_variables_type(basic: Analysis) -> None:
@@ -290,6 +294,12 @@ def test_a_call_that_changes_memory_forgets_what_it_is_handed(basic: Analysis) -
     assert (kept.value, lost.value) == (7, None)
     assert lost.finished and lost.events[0][:2] == ("call", "g")
     assert lost.events[0][2][0][0] >= OWN_START and lost.events[0][3] == 5
+
+
+def test_a_call_is_asked_for_with_the_values_it_is_handed(basic: Analysis) -> None:
+    asked: list[tuple[Any, ...]] = []
+    ran(stored_then_called(pure=True), basic, lambda key, kind: asked.append(key))
+    assert asked[0][:3] == ("call", "g", 0) and asked[0][3][0] >= OWN_START
 
 
 def test_memory_is_the_runs_the_files_or_made_up(basic: Analysis) -> None:

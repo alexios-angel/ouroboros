@@ -41,6 +41,8 @@ INT: Kind = (32, True, 0)
 OWN_START = 0x7E00_0000_0000
 OWN_END = 0x8000_0000_0000
 # What a run asks for an input: a key and the type it wants, and gets a number or None.
+# A key is `("param", index)`, `("name", text)` or `("call", callee, calls before,
+# arguments)`.
 Answer = Callable[[tuple[Any, ...], Kind], int | None]
 _CODES = {name: code for code, name in OPCODES.items()}
 _WORD = (1 << 64) - 1
@@ -203,13 +205,14 @@ class Memory(dict[int, int | None]):
 @dataclass(slots=True)
 class Ran:
     """What one run did: whether it reached its end, or why it stopped; what it gave
-    back; the calls it made and what it stored outside its own memory, in order; each
-    read of memory, by the operation that made it; and what each watched operation
-    worked out, with the variables and the memory at that moment."""
+    back; how many times each statement ran; the calls it made and what it stored outside
+    its own memory, in order; each read of memory, by the operation that made it; and
+    what each watched operation worked out, with the variables and the memory then."""
 
     finished: bool = False
     why: str = ""
     value: int | None = None
+    counts: dict[Operation, int] = field(default_factory=dict)
     events: list[tuple[Any, ...]] = field(default_factory=list)
     reads: list[tuple[Operation, int, int]] = field(default_factory=list)
     seen: dict[Operation, tuple[int | None, dict[Any, int | None], Memory]] = field(
@@ -389,6 +392,8 @@ class Machine:
         self.left -= 1
         if self.left < 0:
             raise Stuck("its step budget is spent")
+        counts = self.ran.counts
+        counts[op] = counts.get(op, 0) + 1
         match op:
             case c.ExprOp():
                 self.worked(op.regions[0])
@@ -637,7 +642,8 @@ class Machine:
         kind = op.result.type
         given = None
         if not isinstance(kind, c.VoidType):
-            given = self.answer(("call", op.callee.data, self.calls), self.kind(kind))
+            values = tuple(value for value, _, _ in arguments)
+            given = self.answer(("call", op.callee.data, self.calls, values), self.kind(kind))
             given = None if given is None else fit(given, self.kind(kind))
         self.ran.events.append(("call", op.callee.data, arguments, given))
         self.calls += 1
