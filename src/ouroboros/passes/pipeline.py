@@ -177,7 +177,11 @@ class PassPipeline:
         if not self.emitter.endswith("-high"):
             return self.options
         types = {"structures": True, "standard_main": True, **self.options.get("types", {})}
-        heritage = {"stack_arguments": True, **self.options.get("heritage", {})}
+        heritage = {
+            "stack_arguments": True,
+            "whole_objects": True,
+            **self.options.get("heritage", {}),
+        }
         return {**self.options, "types": types, "heritage": heritage}
 
     @classmethod

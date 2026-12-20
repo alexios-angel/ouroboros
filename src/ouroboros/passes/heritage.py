@@ -364,6 +364,13 @@ def stacked(context: FunctionContext) -> bool:
     return bool(context.options.get("heritage", {}).get("stack_arguments"))
 
 
+def by_python(context: FunctionContext) -> bool:
+    """Whether the options ask for what only the Python does: arguments read off the
+    stack, or objects of the frame as wide as what reaches into them."""
+    told = context.options.get("heritage", {})
+    return bool(told.get("stack_arguments") or told.get("whole_objects"))
+
+
 @register_pass
 class Heritage:
     name = "heritage"
@@ -380,9 +387,10 @@ class Heritage:
         body is empty until somebody lays it out.
         """
         analysis = context.analysis
-        # ponytail: the twin reads no argument off the stack, so the Python lifts a
-        # function that may need it; teaching the twin would make the high output faster.
-        made = None if stacked(context) else lift_by_twin(analysis, context.entry, hold=True)
+        # ponytail: the twin reads no argument off the stack and joins no objects of the
+        # frame, so the Python lifts a function that may need either; teaching the twin
+        # would make the high output faster.
+        made = None if by_python(context) else lift_by_twin(analysis, context.entry, hold=True)
         if made is None:
             return None
         context.held = made[1]
@@ -398,7 +406,7 @@ class Heritage:
             return
         region = laid_out(module, context)
         stack = stacked(context)
-        if not stack and _by_twin(region, context):
+        if not by_python(context) and _by_twin(region, context):
             return
         analysis = context.analysis
         into_ssa(region, analysis.language, analysis.conventions, stack)

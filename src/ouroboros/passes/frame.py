@@ -11,23 +11,28 @@ may reach that far. What stays in memory is named by a `high.var`.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from xdsl.dialects.builtin import IntAttr
 from xdsl.ir import Operation, Region, SSAValue
 
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
+    ConstOp,
     InputOp,
     LoadOp,
     ReadOp,
     StoreOp,
     VarnodeAttr,
     WriteOp,
+    compute,
     constant,
     size_of,
 )
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.rules import match
 from ouroboros.passes.ssa import REGISTER, STACK, Key, cover, promote, register_key
+from ouroboros.sleigh.types import INT_ADD
 
 # An object above the return address has no known end.
 FAR = 1 << 31
@@ -66,6 +71,68 @@ def _is_kept(value: SSAValue, pointer: Key) -> bool:
         sides = match(owner.address, "INT_ADD")
         return sides is not None and isinstance(sides[0].owner, InputOp)
     return False
+
+
+def apart(
+    starts: list[int], escaped: set[int], direct: dict[int, int], reach: Callable[[int], int]
+) -> list[tuple[int, int]]:
+    """Each object, as (start, extent), from where it starts to where the next one does:
+    an object whose address is used as far as that, and a slot only as wide as what is
+    done with it."""
+    frame = []
+    for index, start in enumerate(starts):
+        stop = starts[index + 1] if index + 1 < len(starts) else reach(start)
+        extent = max(1, stop - start) if start in escaped else direct[start]
+        if start not in escaped:
+            extent = min(extent, max(1, stop - start))
+        frame.append((start, extent))
+    return frame
+
+
+def joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Spans of the frame, as (start, extent), made one object where they overlap: an
+    object is then as wide as what reaches into it, as an array set by wide stores or
+    walked by a pointer is."""
+    frame: list[tuple[int, int]] = []
+    for start, extent in sorted(spans):
+        if frame and start < frame[-1][0] + frame[-1][1]:
+            first, size = frame[-1]
+            frame[-1] = (first, max(size, start + extent - first))
+        else:
+            frame.append((start, extent))
+    return frame
+
+
+def added(base: high.VarOp, delta: int, value: SSAValue) -> SSAValue:
+    """The address `delta` bytes into an object, worked out where `value`, which it
+    takes the place of, was."""
+    size = size_of(value)
+    offset = ConstOp.of(delta, size)
+    total = compute(INT_ADD, [base.result, offset.result], size)
+    owner = value.owner
+    assert isinstance(owner, Operation) and owner.parent is not None
+    owner.parent.insert_ops_before([offset, total], owner)
+    return total.result
+
+
+def name_frame(
+    region: Region, addresses: dict[SSAValue, int], frame: list[tuple[int, int]]
+) -> None:
+    """A `high.var` for each object of the frame, the last first, which every address
+    into it is then made from."""
+    entry = region.first_block
+    assert entry is not None and entry.first_op is not None
+    for start, extent in frame:
+        properties = {"offset": IntAttr(start), "size": IntAttr(extent)}
+        made = high.VarOp.build(properties=properties, result_types=[next(iter(addresses)).type])
+        entry.insert_op_before(made, entry.first_op)
+        inside = [
+            (value, offset - start)
+            for value, offset in addresses.items()
+            if offset == start or (start < offset < start + extent and value.uses)
+        ]
+        for value, delta in inside:
+            value.replace_all_uses_with(added(made, delta, value) if delta else made.result)
 
 
 def recover_frame(region: Region, context: FunctionContext) -> None:
@@ -136,24 +203,10 @@ def recover_frame(region: Region, context: FunctionContext) -> None:
     promote(region, places)
 
     # What is left in memory gets a name.
-    starts = sorted(
-        escaped | {offset for offset, size in direct.items() if in_memory(offset, size)}
-    )
-    entry = region.first_block
-    assert entry is not None and entry.first_op is not None
-    frame: list[tuple[int, int]] = []
-    for index, start in enumerate(starts):
-        stop = starts[index + 1] if index + 1 < len(starts) else reach(start)
-        extent = max(1, stop - start) if start in escaped else direct[start]
-        if start not in escaped:
-            extent = min(extent, max(1, stop - start))
-        frame.append((start, extent))
-        made_var = high.VarOp.build(
-            properties={"offset": IntAttr(start), "size": IntAttr(extent)},
-            result_types=[next(iter(addresses)).type],
-        )
-        entry.insert_op_before(made_var, entry.first_op)
-        for value, offset in addresses.items():
-            if offset == start:
-                value.replace_all_uses_with(made_var.result)
+    held = {offset: size for offset, size in direct.items() if in_memory(offset, size)}
+    if context.options.get("heritage", {}).get("whole_objects"):
+        frame = joined([(start, reach(start) - start) for start in escaped] + [*held.items()])
+    else:
+        frame = apart(sorted(escaped | held.keys()), escaped, direct, reach)
+    name_frame(region, addresses, frame)
     context.notes["frame"] = frame

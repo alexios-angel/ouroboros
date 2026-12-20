@@ -119,13 +119,13 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint64_t frame_28;
+    uint8_t frame_28[24];
 
-    frame_28 = add;
-    uint64_t frame_20 = sub;
-    uint64_t frame_18 = mul;
+    *(uint64_t *)frame_28 = add;
+    *(uint64_t *)(frame_28 + 8) = sub;
+    *(uint64_t *)(frame_28 + 16) = mul;
     counter++;
-    uint64_t local_1 = ((uint64_t *)&frame_28)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)];
+    uint64_t local_1 = ((uint64_t *)frame_28)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)];
     return (*(code *)local_1)((uint64_t)param_2, (uint64_t)param_3, (uint64_t)param_3, local_1);
 }
 
@@ -142,25 +142,25 @@ uint32_t max_of(uint32_t *param_1, int32_t param_2)
 
 int main(uint32_t argc, char **argv)
 {
-    uint64_t frame_58;
-    uint32_t frame_78;
+    uint8_t frame_58[40];
+    uint8_t frame_78[32];
 
-    frame_58 = 0x6f726f626f72756f;
-    uint64_t frame_50 = 115;
-    uint64_t frame_48 = 0;
-    uint64_t frame_40 = 0;
-    frame_78 = 3;
-    uint32_t frame_74 = 9;
-    uint32_t frame_70 = 2;
-    uint32_t frame_6c = 7;
-    uint32_t frame_68 = 11;
-    uint32_t frame_64 = 4;
-    reverse(&frame_58);
+    *(uint64_t *)frame_58 = 0x6f726f626f72756f;
+    *(uint64_t *)(frame_58 + 8) = 115;
+    *(uint64_t *)(frame_58 + 16) = 0;
+    *(uint64_t *)(frame_58 + 24) = 0;
+    *(uint32_t *)frame_78 = 3;
+    *(uint32_t *)(frame_78 + 4) = 9;
+    *(uint32_t *)(frame_78 + 8) = 2;
+    *(uint32_t *)(frame_78 + 12) = 7;
+    *(uint32_t *)(frame_78 + 16) = 11;
+    *(uint32_t *)(frame_78 + 20) = 4;
+    reverse(frame_58);
     uint32_t local_1 = counter;
-    uint32_t local_2 = max_of(&frame_78, 6);
+    uint32_t local_2 = max_of(frame_78, 6);
     uint32_t local_3 = apply(argc, 6, 7);
     uint64_t local_4 = total_name_length(&points, 4);
-    printf("%s %d %zu %d %d %d\n", &frame_58, dot(&points, ((int64_t)(int32_t)(argc & 0x3) << 4) + 0x104020), local_4, local_3, local_2, local_1);
+    printf("%s %d %zu %d %d %d\n", frame_58, dot(&points, ((int64_t)(int32_t)(argc & 0x3) << 4) + 0x104020), local_4, local_3, local_2, local_1);
     return 0;
 }
 

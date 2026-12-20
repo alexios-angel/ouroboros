@@ -311,6 +311,15 @@ def test_a_value_read_once_by_the_next_statement_is_written_there() -> None:
     )
 
 
+def test_a_call_moves_past_the_name_of_an_array() -> None:
+    f = Built()
+    t = f.local("t")
+    frame = f.local("frame", c.ArrayType(U8, IntAttr(8)))
+    f.statement(f.assign(t, f.call("f")))
+    f.statement(f.call("g", f.read(frame), f.read(t)))
+    assert f.printed("c_copies").split("\n\n")[1] == "    g(frame, f());\n}\n"
+
+
 def arms(f: Built, test: SSAValue, x: SSAValue, *values: Callable[[], SSAValue]) -> None:
     """`if (test) { x = values[0](); } else { x = values[1](); }`."""
     branch = c.IfOp(regions=[f.region(test), Region(Block()), Region(Block())])

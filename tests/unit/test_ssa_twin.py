@@ -51,12 +51,13 @@ from ouroboros.dialects.pcode import (
     WriteOp,
     branch,
     compute,
+    constant,
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes import flat, heritage, prototype, rules
 from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.frame import FAR
+from ouroboros.passes.frame import FAR, recover_frame
 from ouroboros.passes.prototype import Called, Calls, integer_registers
 from ouroboros.passes.ssa import STACK, register_key
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -879,6 +880,61 @@ def test_the_frames_built_by_hand_are_of_variables_and_objects() -> None:
     # none may reach is a byte.
     module, frame = by_python(the_pointer_handed_on, machine(), FRAME)
     assert frame == POINTER_FRAME and named(module) == POINTER_FRAME[::-1]
+
+
+def spanned() -> ModuleOp:
+    """Two objects whose addresses are handed to a call, and a store of sixteen bytes
+    that reaches from the one into the other."""
+    pointer, wide = ReadOp.of(REG, 32, 8), ConstOp.of(5, 16)
+    ops: list[Operation] = [pointer, wide]
+    slots = []
+    for offset in (-32, -24, -16):
+        step = ConstOp.of(offset % (1 << 64), 8)
+        address = compute(ADD, (pointer.result, step.result), 8)
+        ops += [step, address]
+        slots.append(address.result)
+    ops.append(StoreOp.of(slots[1], wide.result))
+    ops += [WriteOp.of(REG, 0, 8, slots[0]), WriteOp.of(REG, 8, 8, slots[2]), call_of(0x2000)]
+    return function(Block(noted(0x1000, *ops, leave())))
+
+
+WHOLE = {"heritage": {"whole_objects": True}}
+
+
+def joined_frame(build: Any) -> tuple[ModuleOp, Any]:
+    """A function built by hand with its frame found, objects an access reaches across
+    made one, and the frame found."""
+    analysis = machine_for(build)
+    module, _ = by_python(build, analysis, FRAME - 1)
+    context = FunctionContext(analysis, 0, options=WHOLE)
+    recover_frame(body_of(module), context)
+    module.verify()
+    return module, context.notes["frame"]
+
+
+def test_objects_an_access_reaches_across_are_one_where_asked() -> None:
+    cases = [
+        (framed, FRAME_BUILT, [(-80, 8), (-48, 24), (16, FAR - 16)]),
+        (spanned, [(-32, 8), (-24, 8), (-16, 16)], [(-32, 32)]),
+    ]
+    for build, apart, joined in cases:
+        assert by_python(build, machine_for(build), FRAME)[1] == apart
+        assert joined_frame(build)[1] == joined
+    # An address within the one object is worked out from where it starts.
+    ops = list(body_of(joined_frame(spanned)[0]).walk())
+    var = next(op for op in ops if isinstance(op, high.VarOp))
+    call = next(op for op in ops if isinstance(op, CallOp))
+    store = next(op for op in ops if isinstance(op, StoreOp))
+    assert call.operands[0].owner is var
+    added = [value.owner for value in (call.operands[1], store.address)]
+    assert [(op.operands[0].owner, constant(op.operands[1])) for op in added] == [
+        (var, 16),
+        (var, 8),
+    ]
+    # Asked for alone, they are the Python's to find: the twin keeps them apart.
+    context = FunctionContext(machine_for(spanned), 0, options=WHOLE)
+    registry.get("passes", "heritage").apply(spanned(), context)
+    assert context.notes["frame"] == [(-32, 32)]
 
 
 def after_apply(module: ModuleOp, analysis: Any, entry: int = 0) -> FunctionContext:

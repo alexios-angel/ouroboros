@@ -63,8 +63,14 @@ def effects(ops: Iterable[Operation]) -> bool:
 
 
 def memory(ops: Iterable[Operation]) -> bool:
-    """Whether any of `ops` reads what a call could change."""
-    return any(isinstance(op, c.ReadOp) and not variable(op.place) for op in ops)
+    """Whether any of `ops` reads what a call could change. The name of an array gives
+    where it is, which none changes."""
+    return any(
+        isinstance(op, c.ReadOp)
+        and not variable(op.place)
+        and not isinstance(c.held(op.place), c.ArrayType)
+        for op in ops
+    )
 
 
 def worked_out_first(statement: Operation) -> Region | None:

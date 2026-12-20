@@ -149,16 +149,20 @@ class Raiser(Statements):
         offset, size = op.offset.data, op.size.data
         name = f"frame_{-offset:x}" if offset < 0 else f"stack_{offset:x}"
         if name not in self.frame:
-            if size in (1, 2, 4, 8):
-                kind: Attribute = c.IntType.of(8 * size)
+            if self.is_array(op):
+                kind: Attribute = c.ArrayType(c.IntType.of(8), IntAttr(size))
             else:
-                kind = c.ArrayType(c.IntType.of(8), IntAttr(size))
+                kind = c.IntType.of(8 * size)
             self.frame[name] = self.declare(name, kind)
         return self.frame[name]
 
     @staticmethod
     def is_array(op: high.VarOp) -> bool:
-        return op.size.data not in (1, 2, 4, 8)
+        """Whether an object of the frame is written as an array of bytes: one that no
+        number is as wide as, or one an address is worked out into, which C would
+        otherwise count in steps of the number's width."""
+        added = any(OPCODES[opcode_of(use.operation) or 0] == "INT_ADD" for use in op.result.uses)
+        return op.size.data not in (1, 2, 4, 8) or added
 
     def parameter_of(self, op: InputOp) -> int | None:
         """Which parameter a value from outside the function is part of, if any."""

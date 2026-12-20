@@ -796,6 +796,25 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         assert not context.begun and operations(module, ReadOp)
 
 
+def test_the_twin_begins_no_function_whose_frame_objects_are_joined(tmp_path: Path) -> None:
+    whole = {"heritage": {"whole_objects": True}}
+    with by_hand(tmp_path / "p", PLAIN) as analysis:
+        context = FunctionContext(analysis, BASE, options=whole)
+        assert registry.get("passes", "heritage").begin(context) is None
+        assert not context.begun
+
+
+# `push rbp; mov rbp, rsp; mov [rbp - 8], rdi; lea rax, [rbp - 8]; and rax, 7; pop rbp`
+# and `ret`: the address of a slot is used, but no address into it is worked out.
+MASKED = "554889e548897df8488d45f84883e0075d" + RET
+
+
+def test_an_object_whose_address_is_only_masked_is_a_number(tmp_path: Path) -> None:
+    with by_hand(tmp_path / "p", MASKED) as analysis:
+        text = PassPipeline(emitter="c-high").compute(analysis, BASE).text
+    assert "    uint64_t frame_10;\n" in text and "return &frame_10 & 0x7;" in text
+
+
 # What lifting makes of a copy from one register to another.
 COPIED = ["pcode.read", "pcode.copy", "pcode.write"]
 

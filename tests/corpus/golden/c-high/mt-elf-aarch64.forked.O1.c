@@ -7,9 +7,9 @@ uint64_t entry(void)
 
 int main(void)
 {
-    uint8_t frame_14;
+    uint8_t frame_14[4];
 
-    *(uint32_t *)&frame_14 = 0;
+    *(uint32_t *)frame_14 = 0;
     uint64_t local_1 = fork();
     if ((uint32_t)local_1 == 0) {
         /* in the child process */
@@ -17,9 +17,8 @@ int main(void)
         return _exit(127);
     }
     /* in the parent process */
-    waitpid(local_1, &frame_14, 0);
-    uint8_t frame_13;
-    printf("child %d\n", frame_13);
+    waitpid(local_1, frame_14, 0);
+    printf("child %d\n", *(uint8_t *)(frame_14 + 1));
     return 0;
 }
 
