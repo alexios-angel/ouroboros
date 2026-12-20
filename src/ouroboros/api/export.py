@@ -175,8 +175,8 @@ def listing(
     """Every function's text in address order, under suggested names when some are given.
     High C leaves out the start-up code the C library and the linker add, and says so."""
     texts = function_texts(analysis, emitter, thunks)
-    language = emitter.removesuffix("-high")
-    high = emitter.endswith("-high") and not only and language in ("c", "c++")
+    language = emitter.removesuffix("-high").removesuffix("-abstract")
+    high = language != emitter and not only and language in ("c", "c++")
     parts = left_out(analysis.program, texts) if high else []
     if not only and language in ("c", "c++"):
         # What several threads share, and what each has its own copy of, is declared first.

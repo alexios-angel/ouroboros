@@ -684,9 +684,9 @@ def golden_c(binary: Path) -> Path:
     return CORPUS / "golden" / "c" / f"{binary.parent.name}.{binary.name}.c"
 
 
-def golden_high(binary: Path) -> Path:
-    """The C of a corpus binary as `ouro decompile --high` prints it."""
-    return CORPUS / "golden" / "c-high" / f"{binary.parent.name}.{binary.name}.c"
+def golden_high(binary: Path, level: str = "high") -> Path:
+    """The C of a corpus binary as `ouro decompile --high`, or `--abstract`, prints it."""
+    return CORPUS / "golden" / f"c-{level}" / f"{binary.parent.name}.{binary.name}.c"
 
 
 def golden_names(binary: Path) -> Path:

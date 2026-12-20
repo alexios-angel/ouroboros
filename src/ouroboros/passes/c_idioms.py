@@ -15,7 +15,7 @@ from xdsl.rewriter import Rewriter
 import ouroboros.abi.printf as printf
 from ouroboros.abi import prototypes
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.statements import OPPOSITE
 
@@ -33,7 +33,7 @@ STEPS = frozenset({"+", "-", "*", "/", "<<", ">>"})
 # no effect before its last operation.
 _PURE = (
     c.ReadOp, c.DerefOp, c.MemberOp, c.SubscriptOp, c.AddrOp, c.BinaryOp, c.UnaryOp,
-    c.CastOp, c.ConstOp, c.NameOp, c.StringOp, c.SelectOp, c.IntrinsicOp,
+    c.CastOp, c.ConstOp, c.NameOp, c.StringOp, c.SelectOp, c.IntrinsicOp, cs.ApplyOp,
 )  # fmt: skip
 LOOPS = (c.WhileOp, c.DoOp, c.ForOp)
 

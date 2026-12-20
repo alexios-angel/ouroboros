@@ -17,7 +17,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.passes.c_idioms import (
     LOOPS,
     drop,
@@ -30,7 +30,7 @@ from ouroboros.passes.c_idioms import (
 from ouroboros.passes.context import FunctionContext
 
 # What does something when an expression is worked out.
-_EFFECTS = (c.CallOp, c.AssignOp, c.StepOp)
+_EFFECTS = (c.CallOp, c.AssignOp, c.StepOp, cs.SwapOp)
 
 
 def variable(place: SSAValue) -> bool:

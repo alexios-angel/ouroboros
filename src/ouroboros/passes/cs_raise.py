@@ -1,0 +1,354 @@
+"""The pass `cs`: the abstractions of the `cs` dialect, found in a function raised to C.
+
+A choice between two numbers by their order is their `min` or `max`, and one between a
+number and its negation by its sign is its `abs`; two shifts of one number, one each way,
+whose counts add up to its width, are a rotation; and a value kept in a variable while one
+place takes another's and then is given back is a `swap`. Each is put where the C that
+did its work was, and nothing it rests on is guessed: a rewrite holds for every input C
+gives a meaning to.
+"""
+
+from __future__ import annotations
+
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
+from xdsl.ir import Block, Operation, SSAValue
+from xdsl.rewriter import Rewriter
+
+from ouroboros.core.registry import register_pass
+from ouroboros.dialects import c, cs
+from ouroboros.passes.c_idioms import drop, number, same
+from ouroboros.passes.c_variables import (
+    assignment,
+    effects,
+    fold,
+    holds_statements,
+    statement_blocks,
+    variable,
+    work_of,
+)
+from ouroboros.passes.context import FunctionContext
+
+# The comparisons a choice of the smaller or the larger is made by, and whether each,
+# true, says its left side is the smaller.
+SMALLER = {"<": True, "<=": True, ">": False, ">=": False}
+# The other way round.
+TURNED = {"rotl": "rotr", "rotr": "rotl"}
+# An abstraction found, and the values it is of.
+Found = tuple[str, list[SSAValue]] | None
+
+
+def placed(made: Operation, before: Operation) -> None:
+    """`made` put right before `before`, in its block."""
+    block = before.parent_block()
+    assert block is not None
+    block.insert_op_before(made, before)
+
+
+def replaced(op: Operation, made: SSAValue, old: list[SSAValue]) -> None:
+    """`made` read where what `op` gives was, and `op` and what only it read taken away."""
+    op.results[0].replace_all_uses_with(made)
+    Rewriter.erase_op(op)
+    for value in old:
+        drop(value)
+
+
+def peeled(then: SSAValue, otherwise: SSAValue) -> tuple[SSAValue, SSAValue, list[c.CastOp]]:
+    """The arms of a choice with the casts they share taken off, the outermost first:
+    `t ? (T)a : (T)b` is `(T)(t ? a : b)` where `a` and `b` are of one type."""
+    casts: list[c.CastOp] = []
+    x, y = then.owner, otherwise.owner
+    while isinstance(x, c.CastOp) and isinstance(y, c.CastOp):
+        if x.result.type != y.result.type or x.operand.type != y.operand.type:
+            break
+        if x.properties != y.properties:
+            break
+        casts.append(x)
+        then, otherwise = x.operand, y.operand
+        x, y = then.owner, otherwise.owner
+    return then, otherwise, casts
+
+
+def recast(value: SSAValue, casts: list[c.CastOp], before: c.SelectOp) -> SSAValue:
+    """`value` cast again as `casts` cast it, each cast made right before the choice
+    `before`, and to its type by a cast C makes anyway where that is another."""
+    for cast in reversed(casts):
+        made = c.CastOp(
+            operands=[value], properties=dict(cast.properties), result_types=[cast.result.type]
+        )
+        placed(made, before)
+        value = made.result
+    if value.type != before.result.type:
+        implicit = {"implicit": IntAttr(1)}
+        made = c.CastOp(operands=[value], properties=implicit, result_types=[before.result.type])
+        placed(made, before)
+        value = made.result
+    return value
+
+
+def converted(select: c.SelectOp) -> bool:
+    """Whether a choice is only set to a place, which C converts to the place's type."""
+    use = select.result.get_unique_use()
+    return use is not None and isinstance(use.operation, c.AssignOp) and use.index == 1
+
+
+def extreme(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
+    """`a < b ? a : b` as `min(a, b)` and `a <= b ? b : a` as `max(a, b)`, and so on for
+    each comparison: where the two are equal, either is the value."""
+    a, b = test.lhs, test.rhs
+    kind = a.type
+    if not isinstance(kind, c.IntType) or kind.bits.data == 1 or b.type != kind:
+        return None
+    smaller = SMALLER[test.op.data]
+    if same(then, a) and same(otherwise, b):
+        return "min" if smaller else "max", [then, otherwise]
+    if same(then, b) and same(otherwise, a):
+        return "max" if smaller else "min", [otherwise, then]
+    return None
+
+
+def absolute(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
+    """`x < 0 ? -x : x` and `x > 0 ? x : -x` as `abs(x)`, where `x` is a signed number of
+    an `int` or wider, so that `-x` is of its type."""
+    x = test.lhs
+    kind = x.type
+    if number(test.rhs) != 0 or not isinstance(kind, c.IntType):
+        return None
+    if not kind.signed.data or kind.bits.data < 32:
+        return None
+    minus, plain = (then, otherwise) if SMALLER[test.op.data] else (otherwise, then)
+    negation = minus.owner
+    if not isinstance(negation, c.UnaryOp) or negation.op.data != "-" or minus.type != kind:
+        return None
+    return ("abs", [plain]) if same(negation.operand, x) and same(plain, x) else None
+
+
+def chosen(select: c.SelectOp) -> None:
+    """A choice that is a `min`, a `max` or an `abs`, as that, under the casts both its
+    arms had."""
+    test = select.cond.owner
+    if not isinstance(test, c.BinaryOp) or test.op.data not in SMALLER:
+        return
+    then, otherwise, casts = peeled(select.then, select.otherwise)
+    outer = casts[0].result.type if casts else then.type
+    if outer != select.result.type and not converted(select):
+        return
+    found = extreme(test, then, otherwise) or absolute(test, then, otherwise)
+    if found is None:
+        return
+    name, arguments = found
+    made = cs.applied(name, arguments, arguments[0].type)
+    placed(made, select)
+    replaced(select, recast(made.result, casts, select), list(select.operands))
+
+
+def keeps(cast: c.CastOp, bits: int) -> bool:
+    """Whether a cast of a whole number keeps what it is modulo `bits`, a power of two:
+    it is to a whole number of as many bits as `bits` needs, or more."""
+    kind = cast.result.type
+    whole = isinstance(kind, c.IntType) and isinstance(cast.operand.type, c.IntType)
+    return whole and (1 << kind.bits.data) % bits == 0
+
+
+def residue(value: SSAValue, bits: int) -> tuple[SSAValue, int]:
+    """`value` modulo `bits`, a power of two, as plus or minus what is left of it with the
+    masks, casts, negations and subtractions from a multiple of `bits` taken off that
+    keep it so: `-n & 31` and `32 - n` are both minus `n` modulo 32."""
+    sign = 1
+    while True:
+        op = value.owner
+        if isinstance(op, c.UnaryOp) and op.op.data == "-":
+            value, sign = op.operand, -sign
+        elif isinstance(op, c.CastOp) and keeps(op, bits):
+            value = op.operand
+        elif not isinstance(op, c.BinaryOp):
+            return value, sign
+        elif op.op.data == "&" and (mask := number(op.rhs)) is not None and keeps_mask(mask, bits):
+            value = op.lhs
+        elif op.op.data == "-" and (whole := number(op.lhs)) is not None and whole % bits == 0:
+            value, sign = op.rhs, -sign
+        else:
+            return value, sign
+
+
+def keeps_mask(mask: int, bits: int) -> bool:
+    """Whether `x & mask` is `x` modulo `bits`, a power of two: the mask's lowest bits,
+    as many as `bits` needs, are all ones."""
+    return (mask + 1) % bits == 0
+
+
+def rotation(op: c.BinaryOp) -> None:
+    """`(x << n) | (x >> (32 - n))` as `rotl32(x, n)`, and the other ways compilers and
+    people write it: each count plus or minus one number modulo the width. Where a count
+    is the width or more, or less than 0, C gives the shifts no meaning, so a rotation is
+    a meaning they may take; a count masked into range makes them one."""
+    left, right = op.lhs.owner, op.rhs.owner
+    if op.op.data != "|" or not isinstance(left, c.BinaryOp) or not isinstance(right, c.BinaryOp):
+        return
+    if left.op.data == ">>":
+        left, right = right, left
+    if (left.op.data, right.op.data) != ("<<", ">>"):
+        return
+    x, kind = left.lhs, left.lhs.type
+    if not isinstance(kind, c.IntType) or kind.signed.data or kind.bits.data not in (32, 64):
+        return
+    if not same(x, right.lhs) or {left.result.type, right.result.type, op.result.type} != {kind}:
+        return
+    n, sign = residue(left.rhs, kind.bits.data)
+    m, other = residue(right.rhs, kind.bits.data)
+    if sign != -other or not same(n, m):
+        return
+    made = cs.applied("rotl" if sign == 1 else "rotr", [x, n], kind)
+    placed(made, op)
+    replaced(op, made.result, list(op.operands))
+
+
+def counted(op: cs.ApplyOp) -> None:
+    """A rotation by its count with what `residue` takes off taken off, and turned the
+    other way where that was a negation: `rotr32(x, -n & 31)` is `rotl32(x, n)`."""
+    x, count = op.arguments
+    kind = x.type
+    assert isinstance(kind, c.IntType)
+    n, sign = residue(count, kind.bits.data)
+    if n is count:
+        return
+    op.operands[1] = n
+    if sign == -1:
+        op.properties["abstraction"] = StringAttr(TURNED[op.abstraction.data])
+    drop(count)
+
+
+def tree(value: SSAValue) -> list[Operation]:
+    """The operations of an expression that work out `value`."""
+    op = value.owner
+    if not isinstance(op, Operation) or isinstance(op, c.LocalOp | c.ParamOp):
+        return []
+    return [op, *(found for operand in op.operands for found in tree(operand))]
+
+
+def passed(statement: Operation | None, kept: SSAValue, place: list[Operation]) -> bool:
+    """Whether `statement` may come before a swap in place of after where `kept` is set
+    to what the place holds that `place` works out: it only sets another variable, which
+    `place` does not read, from what has no effect."""
+    assign = assignment(statement)
+    if assign is None or not variable(assign.place) or assign.place is kept:
+        return False
+    if effects(work_of(assign)):
+        return False
+    return not any(isinstance(op, c.ReadOp) and op.place is assign.place for op in place)
+
+
+def fixed(place: SSAValue) -> bool:
+    """Whether a place's address reads no memory, so no store can move it."""
+    return not any(isinstance(op, c.ReadOp) and not variable(op.place) for op in tree(place))
+
+
+def kept_of(first: Operation) -> tuple[SSAValue, c.ReadOp] | None:
+    """For `t = a;`, `t` and the read of `a`: `t` a variable of the function read once
+    more, and `a` a place whose address reads no memory."""
+    keep = assignment(first)
+    if keep is None or not variable(keep.place) or not isinstance(keep.place.owner, c.LocalOp):
+        return None
+    read = keep.value.owner
+    if not isinstance(read, c.ReadOp) or keep.place.uses.get_length() != 2:
+        return None
+    return (keep.place, read) if fixed(read.place) else None
+
+
+def past(first: Operation, kept: SSAValue, place: list[Operation]) -> Operation | None:
+    """The first statement after `first` that may not come before the swap."""
+    statement = first.next_op
+    while passed(statement, kept, place):
+        assert statement is not None
+        statement = statement.next_op
+    return statement
+
+
+def swap_of(first: Operation) -> tuple[c.AssignOp, c.ExprOp] | None:
+    """For `t = a; a = b; b = t;`, the second's assignment and the third, past statements
+    between the first two that may come before the swap; `t` read nowhere else, and `a`
+    and `b` places whose addresses read no memory."""
+    found = kept_of(first)
+    if found is None:
+        return None
+    kept, read = found
+    statement = past(first, kept, tree(read.place))
+    second = assignment(statement)
+    third = None if statement is None else statement.next_op
+    back = assignment(third)
+    if second is None or back is None or not isinstance(third, c.ExprOp):
+        return None
+    taken, given = second.value.owner, back.value.owner
+    if not isinstance(taken, c.ReadOp) or not isinstance(given, c.ReadOp):
+        return None
+    if given.place is not kept or not fixed(taken.place):
+        return None
+    if not same(second.place, read.place) or not same(back.place, taken.place):
+        return None
+    if c.held(read.place) == c.held(kept) == c.held(taken.place):
+        return second, third
+    return None
+
+
+def swapped(first: Operation) -> None:
+    """`t = a; a = b; b = t;` as `swap(a, b);`, `t` taken away."""
+    found = swap_of(first)
+    if found is None:
+        return
+    second, third = found
+    taken = second.value.owner
+    assert isinstance(taken, c.ReadOp)
+    made = cs.SwapOp(operands=[second.place, taken.place], result_types=[c.VoidType()])
+    placed(made, second)
+    replaced(second, made.result, [second.value])
+    keep = assignment(first)
+    assert keep is not None
+    local = keep.place.owner
+    assert isinstance(local, c.LocalOp)
+    Rewriter.erase_op(first)
+    Rewriter.erase_op(third)
+    Rewriter.erase_op(local)
+
+
+def swaps(block: Block) -> None:
+    """Every swap among a block's statements."""
+    for statement in list(block.ops):
+        if statement.parent_block() is block:
+            swapped(statement)
+
+
+def written_in(op: Operation) -> Block | None:
+    """The block of statements an operation is written in."""
+    block = op.parent_block()
+    while block is not None and not holds_statements(block):
+        holder = block.parent_op()
+        block = None if holder is None else holder.parent_block()
+    return block
+
+
+@register_pass
+class Abstractions:
+    """Writes the abstractions of the `cs` dialect where C did their work: `min`, `max`,
+    `abs`, rotations and `swap`. Then, in each block it wrote one in, a value read once is
+    written where it is read, as `c_copies` writes it, since the work an abstraction took
+    the place of may have read it more than once; and a rotation's count is read through
+    to what it was masked or negated from."""
+
+    name = "cs"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for op in list(module.walk()):
+            if op.parent_block() is None:
+                continue  # taken away by the rewrite of an expression it was in
+            if isinstance(op, c.SelectOp):
+                chosen(op)
+            elif isinstance(op, c.BinaryOp):
+                rotation(op)
+        for block in statement_blocks(module):
+            swaps(block)
+        made = {written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)}
+        for block in statement_blocks(module):
+            if block in made:
+                fold(block)
+        for op in list(module.walk()):
+            if isinstance(op, cs.ApplyOp) and op.abstraction.data in TURNED:
+                counted(op)

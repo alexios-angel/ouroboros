@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run
 """Write the decompiled C of the corpus binaries as goldens, as `ouro decompile` prints
-it, or with `--high` as `ouro decompile --high` does.
+it, or with `--high` or `--abstract` as `ouro decompile` does with that option.
 
 A golden that exists is never written over: this only adds the ones that are
 missing, for a new binary or a new target. To replace one on purpose, delete
@@ -24,10 +24,11 @@ from ouroboros.__main__ import main as ouro  # noqa: E402
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--high", action="store_true", help="print from C's syntax tree")
-    high = parser.parse_args().high
+    for name in ("high", "abstract"):
+        parser.add_argument(f"--{name}", action="store_const", const=name, dest="level")
+    level = parser.parse_args().level
     for binary in decompile_binaries():
-        golden = golden_high(binary) if high else golden_c(binary)
+        golden = golden_high(binary, level) if level else golden_c(binary)
         if golden.exists():
             print(f"kept   {golden.relative_to(ROOT)}")
             continue
@@ -35,7 +36,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as scratch:
             project = str(Path(scratch) / "p.ouro")
             status = ouro(["analyze", str(binary), "--project", project])
-            options = ["--high"] if high else []
+            options = [f"--{level}"] if level else []
             status = status or ouro(
                 ["decompile", str(binary), "--project", project, "-o", str(golden), *options]
             )

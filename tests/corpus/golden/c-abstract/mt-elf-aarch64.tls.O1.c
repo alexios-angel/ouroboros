@@ -1,0 +1,33 @@
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010770, FUN_01010774. */
+
+_Thread_local uint64_t mine;
+
+uint64_t FUN_0101065c(void)
+{
+    return abort();
+}
+
+uint64_t step(uint64_t param_1)
+{
+    uint64_t local_1 = mine + param_1;
+    mine = local_1;
+    return local_1;
+}
+
+int main(void)
+{
+    uint64_t frame_18;
+    uint64_t frame_20;
+
+    pthread_create(&frame_18, 0, worker, 10);
+    pthread_join(frame_18, &frame_20);
+    uint64_t local_1 = step(1);
+    printf("%ld %ld\n", local_1, frame_20);
+    return 0;
+}
+
+uint64_t worker(uint64_t param_1)
+{
+    return step(param_1);
+}

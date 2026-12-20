@@ -38,15 +38,17 @@ def test_decompiled_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     assert "not decompiled" not in out.read_text()
 
 
+@pytest.mark.parametrize("level", ["high", "abstract"])
 @pytest.mark.parametrize("binary", decompile_binaries(), ids=lambda p: f"{p.parent.name}/{p.name}")
-def test_high_c_matches_golden(binary: Path, tmp_path: Path) -> None:
-    """C printed from C's syntax tree, after the passes over it, gives the committed text."""
-    golden = golden_high(binary)
+def test_high_c_matches_golden(binary: Path, level: str, tmp_path: Path) -> None:
+    """C printed from C's syntax tree, after the passes over it, gives the committed text;
+    with `--abstract`, after the abstractions programmers name are found as well."""
+    golden = golden_high(binary, level)
     assert golden.exists(), f"no golden for {binary.name}; see tools/golden/dump_decompile.py"
     project = str(tmp_path / "p.ouro")
     out = tmp_path / "out.c"
     assert ouro("analyze", str(binary), "--project", project) == 0
-    assert ouro("decompile", str(binary), "--project", project, "--high", "-o", str(out)) == 0
+    assert ouro("decompile", str(binary), "--project", project, f"--{level}", "-o", str(out)) == 0
     assert out.read_text() == golden.read_text()
     assert "not decompiled" not in out.read_text()
 

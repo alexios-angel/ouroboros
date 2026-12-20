@@ -26,7 +26,7 @@ from typing import Any, ClassVar
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.c_variables import variable
 from ouroboros.sleigh.types import OPCODES
@@ -681,12 +681,26 @@ class Machine:
     def compound(self, op: Operation) -> None:
         raise Stuck("a compound literal")
 
+    def apply(self, op: cs.ApplyOp) -> int | None:
+        values = [self.at[value] for value in op.arguments]
+        if None in values:
+            return None
+        bits = self.kind_of(op.arguments[0])[0]
+        return fit(op.row.work(values, bits), self.kind(op.result.type))
+
+    def swap(self, op: cs.SwapOp) -> None:
+        held = c.held(op.first)
+        first, second = self.at[op.first], self.at[op.second]
+        a, b = self.load(first, held, op), self.load(second, held, op)
+        self.put(first, held, b)
+        self.put(second, held, a)
+
     OPS: ClassVar[dict[type[Operation], Callable[[Any, Any], Any]]] = {
         c.ConstOp: const, c.StringOp: unknown, c.UndefinedOp: unknown, c.NameOp: name,
         c.ReadOp: read, c.AddrOp: addr, c.DerefOp: deref, c.MemberOp: member,
         c.SubscriptOp: subscript, c.AssignOp: assign, c.StepOp: step, c.BinaryOp: binary,
         c.UnaryOp: unary, c.CastOp: cast, c.SelectOp: select, c.CallOp: call,
-        c.IntrinsicOp: intrinsic, c.CompoundOp: compound,
+        c.IntrinsicOp: intrinsic, c.CompoundOp: compound, cs.ApplyOp: apply, cs.SwapOp: swap,
     }  # fmt: skip
 
 

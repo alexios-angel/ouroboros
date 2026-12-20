@@ -1,0 +1,26 @@
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020,
+   FUN_00101030, FUN_00101040, FUN_00101050, FUN_00101060, FUN_00101070, FUN_00101080, entry,
+   deregister_tm_clones, register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
+
+uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
+
+uint64_t deposit(uint64_t param_1)
+{
+    pthread_mutex_lock(&balance_lock);
+    balance += param_1;
+    pthread_mutex_unlock(&balance_lock);
+    return 0;
+}
+
+int main(void)
+{
+    uint64_t frame_20;
+    uint64_t frame_18;
+
+    pthread_create(&frame_20, 0, deposit, 5);
+    pthread_create(&frame_18, 0, deposit, 7);
+    pthread_join(frame_20, 0);
+    pthread_join(frame_18, 0);
+    __printf_chk(2, "%ld\n", balance);
+    return 0;
+}

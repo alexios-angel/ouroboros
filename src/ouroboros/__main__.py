@@ -116,13 +116,13 @@ def pipeline_of(
     settings: Path | None,
     emitter: str | None = None,
     to: str | None = None,
-    high: bool = False,
+    level: str = "",
 ) -> PassPipeline:
     """The pipeline a file names, or the one this project was last decompiled with,
     pointed at what is to be printed, and kept in the project for the next run."""
     pipeline = chosen_pipeline(analysis, settings)
     aimed(pipeline, emitter, to)
-    raised(pipeline, high)
+    raised(pipeline, level)
     printable(registry.get("frontends", analysis.frontend), pipeline.emitter)
     analysis.program.set_meta("pipeline", json.dumps(dataclasses.asdict(pipeline)))
     analysis.program.commit()
@@ -166,13 +166,16 @@ def aimed(pipeline: PassPipeline, emitter: str | None, to: str | None) -> None:
         pipeline.emitter = emitter
 
 
-def raised(pipeline: PassPipeline, high: bool) -> None:
-    """With `high`, print C or C++ from C's syntax tree, after the passes that output
-    has (`PassPipeline.steps`)."""
-    if high:
-        if pipeline.emitter not in ("c", "c++", "c-high", "c++-high"):
-            raise PluginError(f"--high prints C or C++, not {pipeline.emitter}")
-        pipeline.emitter = "c++-high" if pipeline.emitter.startswith("c++") else "c-high"
+def raised(pipeline: PassPipeline, level: str) -> None:
+    """With `level` (`high`, or `abstract` for the abstractions of the dialect `cs` as
+    well), print C or C++ from C's syntax tree, after the passes that output has
+    (`PassPipeline.steps`)."""
+    if not level:
+        return
+    language = pipeline.emitter.partition("-")[0]
+    if language not in ("c", "c++"):
+        raise PluginError(f"--{level} prints C or C++, not {pipeline.emitter}")
+    pipeline.emitter = f"{language}-{level}"
 
 
 def analyse(analysis: Analysis) -> None:
@@ -476,7 +479,7 @@ def _diff(args: argparse.Namespace) -> int:
 def _decompile(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
-        pipeline = pipeline_of(analysis, args.passes, args.emitter, args.to, args.high)
+        pipeline = pipeline_of(analysis, args.passes, args.emitter, args.to, args.level)
         say(f"decompile: {pipeline.enqueue(analysis)} functions queued")
         decompile(analysis, pipeline, jobs_of(args))
         naming = None
@@ -658,9 +661,20 @@ def decompile_options(made: argparse.ArgumentParser) -> None:
     )
     made.add_argument(
         "--high",
-        action="store_true",
+        action="store_const",
+        const="high",
+        dest="level",
+        default="",
         help="raise the C to its syntax tree and make it read better before printing "
         "(after VAST and rev.ng); with --to c++, as C++",
+    )
+    made.add_argument(
+        "--abstract",
+        action="store_const",
+        const="abstract",
+        dest="level",
+        help="as --high, and write what the C works out by hand as the abstraction it "
+        "is: min, max, abs, a rotation, a swap",
     )
     made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
     made.add_argument(

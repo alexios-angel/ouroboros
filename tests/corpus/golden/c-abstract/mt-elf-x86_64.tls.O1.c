@@ -1,0 +1,29 @@
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020,
+   FUN_00101030, FUN_00101040, FUN_00101050, FUN_00101060, entry, deregister_tm_clones,
+   register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
+
+_Thread_local uint64_t mine;
+
+uint64_t step(uint64_t param_1)
+{
+    uint64_t local_1 = param_1 + mine;
+    mine = local_1;
+    return local_1;
+}
+
+uint64_t worker(uint64_t param_1)
+{
+    return step(param_1);
+}
+
+int main(void)
+{
+    uint64_t frame_20;
+    uint64_t frame_18;
+
+    pthread_create(&frame_20, 0, worker, 10);
+    pthread_join(frame_20, &frame_18);
+    uint64_t local_1 = frame_18;
+    __printf_chk(2, "%ld %ld\n", step(1), local_1);
+    return 0;
+}

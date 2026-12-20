@@ -1,0 +1,162 @@
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020,
+   FUN_00101030, FUN_00101040, FUN_00101050, entry, deregister_tm_clones, register_tm_clones,
+   __do_global_dtors_aux, frame_dummy, _fini. */
+
+uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint64_t param_3)
+{
+    uint32_t frame_28;
+    uint64_t local_1;
+    uint8_t local_2;
+    uint64_t local_3;
+    int8_t local_4;
+    uint64_t local_5;
+    uint64_t local_6;
+    uint64_t local_7;
+
+    /* not structured: a computed jump is not resolved */
+    goto L1;
+L1:
+    frame_28 = param_2;
+    local_1 = param_1;
+    goto L2;
+L2:
+    local_2 = *(uint8_t *)local_1;
+    if ((uint32_t)local_2 > 8) {
+        goto L3;
+    } else {
+        goto L4;
+    }
+L4:
+    goto *((int64_t)(int32_t)((uint32_t *)0x102010)[local_2] + 0x102010);
+L5:
+    goto L6;
+L7:
+    goto L8;
+L9:
+    goto L10;
+L11:
+    goto L12;
+L13:
+    goto L14;
+L15:
+    goto L16;
+L17:
+    goto L18;
+L19:
+    goto L20;
+L21:
+    goto L22;
+L22:
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = *(uint8_t *)(local_1 + 2);
+    local_3 = local_1 + 3;
+    goto L23;
+L20:
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    local_3 = local_1 + 3;
+    goto L23;
+L18:
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] += ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    local_3 = local_1 + 3;
+    goto L23;
+L16:
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] -= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    local_3 = local_1 + 3;
+    goto L23;
+L14:
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] *= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    local_3 = local_1 + 3;
+    goto L23;
+L12:
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] %= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    local_3 = local_1 + 3;
+    goto L23;
+L10:
+    local_4 = *(uint8_t *)(local_1 + 2);
+    local_5 = local_1 + 3;
+    if (((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] != 0) {
+        local_6 = local_5;
+        goto L24;
+    } else {
+        goto L25;
+    }
+L25:
+    local_6 = local_5 + (int64_t)local_4;
+    goto L24;
+L8:
+    local_3 = local_1 + 1 + (int64_t)(int32_t)((int32_t)(int8_t)*(uint8_t *)(local_1 + 1) + 1);
+    goto L23;
+L6:
+    local_7 = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
+    goto L26;
+L3:
+    local_7 = 0;
+    goto L26;
+L24:
+    local_3 = local_6;
+    goto L23;
+L23:
+    local_1 = local_3;
+    goto L2;
+L26:
+    goto L27;
+L27:
+    return local_7;
+}
+
+uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
+{
+    while (param_2 != 0) {
+        uint32_t local_1 = param_1 % param_2;
+        param_1 = param_2;
+        param_2 = local_1;
+    }
+    return param_1;
+}
+
+uint64_t virt_gcd(uint32_t param_1, uint32_t param_2)
+{
+    return vm_run(&code_gcd, param_1, (uint64_t)param_2);
+}
+
+uint32_t plain_steps(uint32_t param_1)
+{
+    return param_1 * 3 - 4;
+}
+
+uint64_t virt_steps(uint32_t param_1)
+{
+    return vm_run(&code_steps, param_1, 0);
+}
+
+uint32_t plain_triple(uint32_t param_1)
+{
+    uint32_t local_1 = 0;
+    for (uint32_t local_2 = 3; local_2 != 0; local_2--) {
+        local_1 += param_1;
+    }
+    return local_1;
+}
+
+uint64_t virt_triple(uint32_t param_1)
+{
+    return vm_run(&code_triple, param_1, 0);
+}
+
+int main(int argc, char **argv)
+{
+    uint32_t local_1;
+
+    if (argc <= 1) {
+        local_1 = 48;
+    } else {
+        local_1 = atoi(argv[1]);
+    }
+    uint32_t local_2 = argc * 36;
+    uint32_t local_3 = virt_triple(local_1);
+    uint32_t local_4 = plain_triple(local_1);
+    uint32_t local_5 = virt_steps(local_1);
+    uint32_t local_6 = plain_steps(local_1);
+    uint32_t local_7 = virt_gcd(local_1, local_2);
+    printf("%u %u %u %u %u %u\n", plain_gcd(local_1, local_2), local_7, local_6, local_5, local_4, local_3);
+    return 0;
+}

@@ -1,0 +1,45 @@
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010754. */
+
+uint8_t gate(uint32_t param_1, uint32_t param_2)
+{
+    return param_1 * 3 + param_2 == 1000 && (param_2 ^ param_1) == 328 && param_1 > param_2;
+}
+
+uint32_t low_bits(uint32_t param_1)
+{
+    unsigned __int128 local_1 = ((unsigned __int128)param_1 << 96) | (((unsigned __int128)param_1 << 64) | (((uint64_t)param_1 << 32) | param_1));
+    unsigned __int128 local_2 = NEON_ushl(local_1, 0xfffffffdfffffffe00000000ffffffff, 4);
+    unsigned __int128 local_3 = NEON_ushl(local_1, 0xfffffff9fffffffafffffffbfffffffc, 4);
+    return (uint32_t)((uint8_t)local_2 & 0x1) + (uint32_t)((uint8_t)local_3 & 0x1) + ((uint32_t)((((uint64_t)((uint8_t)(local_2 >> 32) & 0x1) << 32) | ((uint32_t)((uint8_t)local_2 & 0x1))) >> 32) + (uint32_t)((((uint64_t)((uint8_t)(local_3 >> 32) & 0x1) << 32) | ((uint32_t)((uint8_t)local_3 & 0x1))) >> 32)) + ((uint32_t)((((unsigned __int128)((uint8_t)(local_2 >> 64) & 0x1) << 64) | (((uint64_t)((uint8_t)(local_2 >> 32) & 0x1) << 32) | ((uint32_t)((uint8_t)local_2 & 0x1)))) >> 64) + (uint32_t)((((unsigned __int128)((uint8_t)(local_3 >> 64) & 0x1) << 64) | (((uint64_t)((uint8_t)(local_3 >> 32) & 0x1) << 32) | ((uint32_t)((uint8_t)local_3 & 0x1)))) >> 64) + ((uint32_t)((((unsigned __int128)((uint8_t)(local_2 >> 96) & 0x1) << 96) | (((unsigned __int128)((uint8_t)(local_2 >> 64) & 0x1) << 64) | (((uint64_t)((uint8_t)(local_2 >> 32) & 0x1) << 32) | ((uint32_t)((uint8_t)local_2 & 0x1))))) >> 96) + (uint32_t)((((unsigned __int128)((uint8_t)(local_3 >> 96) & 0x1) << 96) | (((unsigned __int128)((uint8_t)(local_3 >> 64) & 0x1) << 64) | (((uint64_t)((uint8_t)(local_3 >> 32) & 0x1) << 32) | ((uint32_t)((uint8_t)local_3 & 0x1))))) >> 96)));
+}
+
+uint32_t never(uint32_t param_1)
+{
+    return (param_1 & 0x1) | 0x2;
+}
+
+int main(int argc, char **argv)
+{
+    uint32_t local_1;
+    uint32_t local_2;
+
+    if (argc < 2) {
+        local_1 = 0;
+        local_2 = 0;
+    } else {
+        uint32_t local_3 = strtol(argv[1], 0, 10);
+        if (argc != 2) {
+            uint32_t local_4 = strtol(argv[2], 0, 10);
+            local_1 = local_3;
+            local_2 = local_4;
+        } else {
+            local_1 = local_3;
+            local_2 = 0;
+        }
+    }
+    uint8_t local_5 = gate(local_1, local_2);
+    uint32_t local_6 = low_bits(local_1);
+    printf("%d %d %d\n", local_5, local_6, never(local_1));
+    return 0;
+}

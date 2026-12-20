@@ -1,8 +1,9 @@
-"""Prints the `c` dialect as C or C++: the output of `ouro decompile --high`.
+"""Prints the `c` dialect as C or C++: the output of `ouro decompile --high`; and with
+the abstractions of the `cs` dialect in it, of `ouro decompile --abstract`.
 
 The function was raised to C's syntax tree by the pass `c` and made to read better by
 the passes over it, so what is left here is spelling: types, brackets where precedence
-needs them, and indentation.
+needs them, indentation, and an abstraction's name in the language and version asked for.
 """
 
 from __future__ import annotations
@@ -28,8 +29,9 @@ from ouroboros.codegen.printer import (
     number,
     quote,
 )
+from ouroboros.core.languages import Target
 from ouroboros.core.registry import PluginError, register_emitter
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.passes.context import FunctionContext
 
 SELECT = LOGIC_OR + 1
@@ -81,9 +83,10 @@ def rounder(text: str) -> str:
 class Writer:
     """Writes one raised function as text."""
 
-    def __init__(self, function: c.FuncOp, cplusplus: bool) -> None:
+    def __init__(self, function: c.FuncOp, cplusplus: bool, version: str = "") -> None:
         self.function = function
         self.cplusplus = cplusplus
+        self.target = Target.of("c++" if cplusplus else "c", version)
         self.lines: list[str] = []
         self.depth = 1
 
@@ -144,6 +147,14 @@ class Writer:
             return quote(op.text.data), PRIMARY
         if isinstance(op, c.UndefinedOp):
             return UNDEFINED, PRIMARY
+        if isinstance(op, cs.ApplyOp):
+            first = op.arguments[0].type
+            bits = first.bits.data if isinstance(first, c.IntType) else 0
+            arguments = ", ".join(self.wrap(value, LOOSEST) for value in op.arguments)
+            return f"{op.row.spelled(self.target, bits)}({arguments})", PRIMARY
+        if isinstance(op, cs.SwapOp):
+            places = ", ".join(self.place(value)[0] for value in (op.first, op.second))
+            return f"{'std::swap' if self.cplusplus else 'swap'}({places})", PRIMARY
         raise PluginError(f"the high-level printer cannot write {getattr(op, 'name', op)}")
 
     @staticmethod
@@ -357,7 +368,7 @@ def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
             "the high-level printer prints what the pass `c` raises; "
             "`ouro decompile --high` runs it"
         )
-    return Writer(function, cplusplus).text(context.notes.get("structures", {}))
+    return Writer(function, cplusplus, context.version).text(context.notes.get("structures", {}))
 
 
 @register_emitter
@@ -376,6 +387,31 @@ class CxxHighPrinter:
     """C++ from the `c` dialect: memory is reached through named casts."""
 
     name = "c++-high"
+    reads = ("high",)
+
+    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
+        return written(module, context, cplusplus=True)
+
+
+@register_emitter
+class CAbstractPrinter:
+    """C from the `c` dialect with the abstractions of `cs` found in it: `max(a, b)`,
+    `rotl32(x, n)`, `swap(a, b)`."""
+
+    name = "c-abstract"
+    reads = ("high",)
+
+    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
+        return written(module, context, cplusplus=False)
+
+
+@register_emitter
+class CxxAbstractPrinter:
+    """C++ from the `c` dialect with the abstractions of `cs` found in it, by the
+    standard library's name where the version asked for has one: `std::max(a, b)`,
+    `std::rotl(x, n)` from C++20, `std::swap(a, b)`."""
+
+    name = "c++-abstract"
     reads = ("high",)
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:

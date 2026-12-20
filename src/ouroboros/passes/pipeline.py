@@ -67,6 +67,11 @@ HIGH_PASSES = (
     "c_declare",
     "c_main",
 )
+# With the abstractions programmers name found as well (`ouro decompile --abstract`):
+# before the declarations are placed, so that a variable a `swap` or a rotation takes
+# the place of is gone by then.
+_DECLARE = HIGH_PASSES.index("c_declare")
+ABSTRACT_PASSES = (*HIGH_PASSES[:_DECLARE], "cs", *HIGH_PASSES[_DECLARE:])
 # Raised whenever the passes change what they produce, so that stored output is redone.
 PASS_SET_VERSION = 6
 # How many times one run does a function over when signatures it reads keep moving.
@@ -163,19 +168,19 @@ class PassPipeline:
         tree, `idioms` after `known_bits` and the passes over the tree after them all.
         `idioms` reads division by a constant back; the default list leaves it out
         because it changes the C of committed goldens."""
-        if not self.emitter.endswith("-high"):
+        if not self.emitter.endswith(("-high", "-abstract")):
             return self.passes
         # A pipeline kept from before these were added here names the tree's already.
-        named = [name for name in self.passes if name not in HIGH_PASSES]
+        named = [name for name in self.passes if name not in ABSTRACT_PASSES]
         if "known_bits" in named and "idioms" not in named:
             named.insert(named.index("known_bits") + 1, "idioms")
-        return (*named, *HIGH_PASSES)
+        return (*named, *(HIGH_PASSES if self.emitter.endswith("-high") else ABSTRACT_PASSES))
 
     def given(self) -> dict[str, dict[str, Any]]:
         """The options the passes are given: those named and, for output printed from C's
         syntax tree, pointers to structures recovered and what a call of the printf family
         is passed on the stack read off it, unless the options say otherwise."""
-        if not self.emitter.endswith("-high"):
+        if not self.emitter.endswith(("-high", "-abstract")):
             return self.options
         types = {"structures": True, "standard_main": True, **self.options.get("types", {})}
         heritage = {

@@ -1,0 +1,30 @@
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020, entry,
+   deregister_tm_clones, register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
+
+uint64_t say(uint64_t param_1, uint64_t param_2)
+{
+    return write(1, param_1, param_2);
+}
+
+uint64_t my_pid(void)
+{
+    return getpid();
+}
+
+uint64_t no_such_service(void)
+{
+    return syscall_0x1f3();
+}
+
+uint64_t thread_block(void)
+{
+    return __builtin_thread_pointer();
+}
+
+int main(void)
+{
+    say("hello\n", 6);
+    int64_t local_1 = my_pid();
+    uint64_t local_2 = no_such_service();
+    return (uint32_t)(local_1 > 0) + (uint32_t)(local_2 >> 63) + 1 - (uint32_t)(thread_block() == 0);
+}

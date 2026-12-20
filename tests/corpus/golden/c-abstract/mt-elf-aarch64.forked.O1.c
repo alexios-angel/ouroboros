@@ -1,0 +1,19 @@
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_010106e4. */
+
+int main(void)
+{
+    uint8_t frame_14[4];
+
+    *(uint32_t *)frame_14 = 0;
+    uint64_t local_1 = fork();
+    if ((uint32_t)local_1 == 0) {
+        /* in the child process */
+        execl("/bin/true", "true", 0);
+        return _exit(127);
+    }
+    /* in the parent process */
+    waitpid(local_1, frame_14, 0);
+    printf("child %d\n", *(uint8_t *)(frame_14 + 1));
+    return 0;
+}

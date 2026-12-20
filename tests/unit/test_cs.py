@@ -1,0 +1,524 @@
+"""The `cs` dialect's abstractions: found by the pass `cs` where C did their work, run by
+the interpreter of `c` with the same answers as that C, and named as each language and
+version names them."""
+
+from __future__ import annotations
+
+import itertools
+import zlib
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.support import CORPUS, analysed
+from tests.unit.test_c_passes import U32, Built
+from xdsl.dialects.builtin import IntAttr, StringAttr
+from xdsl.ir import Attribute, SSAValue
+
+from ouroboros.analysis.session import Analysis
+from ouroboros.codegen.c_high import Writer
+from ouroboros.core.languages import Target
+from ouroboros.core.registry import registry
+from ouroboros.dialects import c, cs
+from ouroboros.passes.c_eval import Machine, Memory
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.pipeline import PassPipeline
+
+I64 = c.IntType.of(64, signed=True)
+I32 = c.IntType.of(32, signed=True)
+I16 = c.IntType.of(16, signed=True)
+U16 = c.IntType.of(16)
+U64 = c.IntType.of(64)
+U8 = c.IntType.of(8)
+POINTER = c.PointerType(U32)
+Answer = Callable[[tuple[Any, ...], Any], int | None]
+
+
+@pytest.fixture(scope="module")
+def basic(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
+    with analysed(tmp_path_factory.mktemp("cs"), CORPUS / "elf-x86_64" / "basic.O2") as found:
+        yield found
+
+
+def param(f: Built, name: str, kind: Attribute) -> SSAValue:
+    properties = {"sym_name": StringAttr(name)}
+    made = c.ParamOp(properties=properties, result_types=[c.LValueType(kind)])
+    f.body.add_op(made)
+    return made.result
+
+
+def number(f: Built, value: int, kind: Attribute) -> SSAValue:
+    return f.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
+
+
+def operation(f: Built, symbol: str, a: SSAValue, b: SSAValue) -> SSAValue:
+    kind = c.BOOL if symbol in ("<", "<=", ">", ">=", "==") else a.type
+    properties = {"op": StringAttr(symbol)}
+    return f.add(c.BinaryOp(operands=[a, b], properties=properties, result_types=[kind]))
+
+
+def negative(f: Built, a: SSAValue) -> SSAValue:
+    properties = {"op": StringAttr("-")}
+    return f.add(c.UnaryOp(operands=[a], properties=properties, result_types=[a.type]))
+
+
+def cast(f: Built, value: SSAValue, kind: Attribute, implicit: bool = False) -> SSAValue:
+    properties = {"implicit": IntAttr(1)} if implicit else {}
+    return f.add(c.CastOp(operands=[value], properties=properties, result_types=[kind]))
+
+
+def choice(f: Built, test: SSAValue, arms: tuple[SSAValue, SSAValue], kind: Attribute) -> SSAValue:
+    return f.add(c.SelectOp(operands=[test, *arms], result_types=[kind]))
+
+
+def given(values: tuple[int, ...]) -> Answer:
+    """The parameters `values`, and 0 for whatever else a run asks."""
+    return lambda key, kind: values[key[1]] if key[0] == "param" else 0
+
+
+def unknown(event: tuple[Any, ...]) -> bool:
+    """Whether a run's store or call holds a value C gives no meaning to."""
+    values = [value for value, _, _ in event[2]] if event[0] == "call" else event[1:]
+    return None in values
+
+
+def agrees(before: c.FuncOp, after: c.FuncOp, analysis: Analysis, answers: Iterable[Answer]) -> int:
+    """How many of the runs `answers` give inputs for end with an answer before the
+    change, the same answer and the same stores after it. Where C gives the function
+    before no meaning, it may have any after."""
+    machines = [Machine(f, analysis.program, analysis.pointer_size, {}) for f in (before, after)]
+    told = 0
+    for answer in answers:
+        old, new = (m.run(answer, Memory(analysis.program, False, 3)) for m in machines)
+        if not old.finished or old.value is None or any(map(unknown, old.events)):
+            continue
+        assert (new.value, new.events) == (old.value, old.events)
+        told += 1
+    return told
+
+
+def changed(f: Built) -> tuple[c.FuncOp, str]:
+    """The function as it was, and the C of it after the pass `cs`."""
+    before = f.function.clone()
+    return before, f.printed("cs")
+
+
+# Choices by order
+
+CHOICES = [
+    ("<", True, "min"), ("<", False, "max"), ("<=", True, "min"), ("<=", False, "max"),
+    (">", True, "max"), (">", False, "min"), (">=", True, "max"), (">=", False, "min"),
+]  # fmt: skip
+EDGES = [-(2**31), -7, -1, 0, 1, 7, 2**31 - 1]
+PAIRS = list(itertools.product(EDGES, EDGES))
+
+
+@pytest.mark.parametrize(("symbol", "left", "name"), CHOICES)
+def test_a_choice_by_order_is_a_min_or_a_max(
+    symbol: str, left: bool, name: str, basic: Analysis
+) -> None:
+    f = Built(I32)
+    a, b = param(f, "a", I32), param(f, "b", I32)
+    test = operation(f, symbol, f.read(a), f.read(b))
+    arms = (f.read(a), f.read(b)) if left else (f.read(b), f.read(a))
+    f.returning(choice(f, test, arms, I32))
+    before, text = changed(f)
+    assert f"return {name}(a, b);" in text
+    assert agrees(before, f.function, basic, map(given, PAIRS)) == len(PAIRS)
+
+
+def test_casts_both_arms_have_stay_outside_and_a_place_converts(basic: Analysis) -> None:
+    f = Built(U64)
+    a, b, x = param(f, "a", I32), param(f, "b", I32), f.local("x")
+    smaller = operation(f, "<", f.read(a), f.read(b))
+    f.statement(f.assign(x, choice(f, smaller, (f.read(a), f.read(b)), U32)))
+    test = operation(f, "<=", f.read(a), f.read(b))
+    arms = tuple(cast(f, cast(f, f.read(side), U32), U64) for side in (b, a))
+    f.returning(choice(f, test, (arms[0], arms[1]), U64))
+    before, text = changed(f)
+    assert "x = min(a, b);" in text
+    assert "return (uint64_t)(uint32_t)max(a, b);" in text
+    assert agrees(before, f.function, basic, map(given, PAIRS)) == len(PAIRS)
+
+
+def test_casts_c_makes_anyway_on_both_arms_stay_unwritten() -> None:
+    f = Built(U64)
+    a, b = param(f, "a", I32), param(f, "b", I32)
+    test = operation(f, "<", f.read(a), f.read(b))
+    arms = (cast(f, f.read(a), U64, implicit=True), cast(f, f.read(b), U64, implicit=True))
+    f.returning(choice(f, test, arms, U64))
+    assert "return min(a, b);" in changed(f)[1]
+
+
+def test_a_choice_whose_arms_are_cast_to_two_types_is_left() -> None:
+    """`x = a < b ? (uint32_t)a : (int32_t)b;`, whose arms widen to 64 bits two ways."""
+    f = Built(I64)
+    a, b, x = param(f, "a", I16), param(f, "b", I16), f.local("x", I64)
+    test = operation(f, "<", f.read(a), f.read(b))
+    arms = (cast(f, f.read(a), U32), cast(f, f.read(b), I32))
+    f.statement(f.assign(x, choice(f, test, arms, I64)))
+    f.returning(f.read(x))
+    assert "min(" not in changed(f)[1]
+
+
+def test_a_choice_not_of_its_arms_type_is_left_where_no_place_converts_it() -> None:
+    f = Built(U32)
+    a, b = param(f, "a", I32), param(f, "b", I32)
+    test = operation(f, "<", f.read(a), f.read(b))
+    chosen = choice(f, test, (f.read(a), f.read(b)), U32)
+    f.returning(operation(f, "+", chosen, number(f, 1, U32)))
+    assert "a < b ? a : b" in changed(f)[1]
+
+
+@pytest.mark.parametrize("case", ["one twice", "another", "truths", "mixed", "equal"])
+def test_a_choice_of_other_values_than_its_test_compares_is_left(case: str) -> None:
+    kinds = {"truths": (c.BOOL, c.BOOL), "mixed": (I32, U32)}.get(case, (I32, I32))
+    f = Built(kinds[0])
+    a, b, other = param(f, "a", kinds[0]), param(f, "b", kinds[1]), param(f, "c", kinds[0])
+    test = operation(f, "==" if case == "equal" else "<", f.read(a), f.read(b))
+    arms = {"one twice": (a, a), "another": (a, other)}.get(case, (a, b))
+    f.returning(choice(f, test, (f.read(arms[0]), f.read(arms[1])), kinds[0]))
+    text = changed(f)[1]
+    assert "min(" not in text and "max(" not in text
+
+
+# Absolute values
+
+
+@pytest.mark.parametrize(("symbol", "minus_first"), [("<", 1), ("<=", 1), (">", 0), (">=", 0)])
+def test_a_choice_by_sign_between_a_number_and_its_negation_is_its_abs(
+    symbol: str, minus_first: int, basic: Analysis
+) -> None:
+    f = Built(I32)
+    a = param(f, "a", I32)
+    test = operation(f, symbol, f.read(a), number(f, 0, I32))
+    arms = (negative(f, f.read(a)), f.read(a))
+    f.returning(choice(f, test, arms if minus_first else (arms[1], arms[0]), I32))
+    before, text = changed(f)
+    assert "return abs(a);" in text
+    inputs = [(value,) for value in EDGES]
+    assert agrees(before, f.function, basic, map(given, inputs)) == len(EDGES)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["unsigned", "short", "turned", "against one", "not", "wide", "other negated", "other"],
+)
+def test_a_choice_that_is_not_an_abs_is_left(case: str) -> None:
+    """`a < 0 ? -a : a`, but for what `case` changes: `~a`, `-a` worked out in 64 bits,
+    `-b` or `b`, and others."""
+    kind = {"unsigned": U32, "short": I16}.get(case, I32)
+    wide = I64 if case == "wide" else kind
+    f = Built(wide)
+    a, b = param(f, "a", kind), param(f, "b", kind)
+    test = operation(f, "<", f.read(a), number(f, int(case == "against one"), kind))
+    negated = f.read(b if case == "other negated" else a)
+    properties = {"op": StringAttr("~" if case == "not" else "-")}
+    minus = f.add(c.UnaryOp(operands=[negated], properties=properties, result_types=[wide]))
+    arms = (minus, f.read(b if case == "other" else a))
+    f.returning(choice(f, test, (arms[1], arms[0]) if case == "turned" else arms, wide))
+    assert "abs(" not in changed(f)[1]
+
+
+# Rotations
+
+
+def rotated(f: Built, x: SSAValue, counts: tuple[SSAValue, SSAValue], right: bool = False) -> None:
+    """`return (x << counts[0]) | (x >> counts[1]);`, each shift the other way if `right`."""
+    first, second = (">>", "<<") if right else ("<<", ">>")
+    shifts = (operation(f, first, f.read(x), counts[0]), operation(f, second, f.read(x), counts[1]))
+    f.returning(operation(f, "|", *shifts))
+
+
+def masked(f: Built, value: SSAValue, mask: int) -> SSAValue:
+    return operation(f, "&", value, number(f, mask, value.type))
+
+
+def counts_of(f: Built, n: SSAValue, form: str, width: int) -> tuple[SSAValue, SSAValue]:
+    """A count of `n` and one of minus `n` modulo `width`, as `form` writes them."""
+    if form == "masked":
+        return masked(f, f.read(n), width - 1), masked(f, negative(f, f.read(n)), width - 1)
+    if form == "masked narrow":
+        narrow = (cast(f, f.read(n), U8), cast(f, negative(f, f.read(n)), U8))
+        return masked(f, narrow[0], width - 1), masked(f, narrow[1], width - 1)
+    return f.read(n), operation(f, "-", number(f, width, U32), f.read(n))
+
+
+@pytest.mark.parametrize("form", ["width less", "masked", "masked narrow", "right first", "64"])
+def test_two_shifts_of_one_number_each_way_by_counts_that_add_to_its_width_are_a_rotation(
+    form: str, basic: Analysis
+) -> None:
+    kind = U64 if form == "64" else U32
+    bits = kind.bits.data
+    f = Built(kind)
+    x, n = param(f, "x", kind), param(f, "n", U32)
+    rotated(f, x, counts_of(f, n, form, bits), right=form == "right first")
+    before, text = changed(f)
+    assert f"return {'rotr' if form == 'right first' else 'rotl'}{bits}(x, n);" in text
+    inputs = itertools.product([0, 1, 0x80000001, 0xDEADBEEF, 2**bits - 1], range(-70, 70))
+    assert agrees(before, f.function, basic, map(given, inputs)) >= 5 * 31
+
+
+@pytest.mark.parametrize(
+    "case", ["signed", "short", "off by one", "added", "two numbers", "small mask"]
+)
+def test_shifts_that_are_not_a_rotation_are_left(case: str) -> None:
+    kind = {"signed": I32, "short": U16}.get(case, U32)
+    f = Built(kind)
+    x, y, n = param(f, "x", kind), param(f, "y", kind), param(f, "n", U32)
+    width = 31 if case == "off by one" else 32
+    counts = counts_of(f, n, "masked" if case == "small mask" else "width less", width)
+    if case == "small mask":
+        counts = (masked(f, f.read(n), 15), masked(f, negative(f, f.read(n)), 15))
+    left = operation(f, "<<", f.read(x), counts[0])
+    right = operation(f, ">>", f.read(y if case == "two numbers" else x), counts[1])
+    f.returning(operation(f, "+" if case == "added" else "|", left, right))
+    assert "rot" not in changed(f)[1]
+
+
+def shift(f: Built, symbol: str, x: SSAValue, count: SSAValue, kind: Attribute) -> SSAValue:
+    properties = {"op": StringAttr(symbol)}
+    return f.add(
+        c.BinaryOp(operands=[f.read(x), count], properties=properties, result_types=[kind])
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["anded", "one way", "wide", "same counts", "other count", "truth count"]
+)
+def test_shifts_joined_otherwise_or_by_other_counts_are_no_rotation(case: str) -> None:
+    """`(x << n) | (x >> (32 - n))`, but for what `case` changes: `&` for `|`, `<<` for
+    `>>`, shifts worked out in 64 bits, `n` or `32 - m` for `32 - n`, `(bool)n` for `n`."""
+    kind = U64 if case == "wide" else U32
+    f = Built(kind)
+    x, n, m = param(f, "x", U32), param(f, "n", U32), param(f, "m", U32)
+    count = cast(f, f.read(n), c.BOOL) if case == "truth count" else f.read(n)
+    left = shift(f, "<<", x, count, kind)
+    if case == "same counts":
+        back = f.read(n)
+    else:
+        back = operation(f, "-", number(f, 32, U32), f.read(m if case == "other count" else n))
+    right = shift(f, "<<" if case == "one way" else ">>", x, back, kind)
+    f.returning(operation(f, "&" if case == "anded" else "|", left, right))
+    assert "rot" not in changed(f)[1]
+
+
+def test_a_rotation_of_a_min_is_written_of_the_min() -> None:
+    """`((a < b ? a : b) << n) | ((a < b ? a : b) >> (32 - n))`: the two `min` it holds
+    are one value."""
+    f = Built(U32)
+    a, b, n = param(f, "a", U32), param(f, "b", U32), param(f, "n", U32)
+    tests = [operation(f, "<", f.read(a), f.read(b)) for _ in range(2)]
+    smaller = [choice(f, test, (f.read(a), f.read(b)), U32) for test in tests]
+    left = operation(f, "<<", smaller[0], f.read(n))
+    right = operation(f, ">>", smaller[1], operation(f, "-", number(f, 32, U32), f.read(n)))
+    f.returning(operation(f, "|", left, right))
+    assert "return rotl32(min(a, b), n);" in changed(f)[1]
+
+
+def test_a_rotation_by_a_masked_or_negated_count_is_by_the_count_itself() -> None:
+    f = Built(U32)
+    x, n, k = param(f, "x", U32), param(f, "n", U32), f.local("k")
+    f.statement(f.assign(k, masked(f, negative(f, f.read(n)), 0x1F)))
+    rotated(f, x, (f.read(k), operation(f, "-", number(f, 32, U32), f.read(k))), right=True)
+    text = changed(f)[1]
+    assert "return rotl32(x, n);" in text and "k =" not in text and "uint32_t k" not in text
+
+
+# Swaps
+
+
+def traded(f: Built, case: str = "") -> tuple[SSAValue, SSAValue]:
+    """`t = *p; v = n + 1; *p = *q; *q = t; return v;`, and `return t;` for the case
+    `kept read again`; another case changes the middle or where `*p` is."""
+    p, q, n = param(f, "p", POINTER), param(f, "q", POINTER), param(f, "n", U32)
+    t, v = f.local("t"), f.local("v")
+    first = (lambda: f.deref(f.deref(p))) if case == "address in memory" else (lambda: f.deref(p))
+    f.statement(f.assign(t, f.read(first())))
+    middle = {"address changed": (p, lambda: f.read(q)), "call between": (v, lambda: f.call("g"))}
+    place, value = middle.get(case, (v, lambda: operation(f, "+", f.read(n), f.const(1))))
+    f.statement(f.assign(place, value()))
+    f.statement(f.assign(first(), f.read(f.deref(q))))
+    f.statement(f.assign(f.deref(q), f.read(t)))
+    f.returning(f.read(t if case == "kept read again" else v))
+    return p, q
+
+
+def test_a_value_kept_while_one_place_takes_anothers_is_a_swap(basic: Analysis) -> None:
+    f = Built(U32)
+    traded(f)
+    before, text = changed(f)
+    assert "    v = n + 1;\n    swap(*p, *q);\n    return v;\n" in text
+    assert "uint32_t t" not in text
+    places = [(0x5000_0000, 0x5000_0100, 5), (0x5000_0000, 0x5000_0000, 5)]
+    assert agrees(before, f.function, basic, map(given, places)) == 2
+
+
+@pytest.mark.parametrize(
+    "case", ["kept read again", "address changed", "call between", "address in memory"]
+)
+def test_a_trade_that_is_not_a_swap_is_left(case: str) -> None:
+    f = Built(U32)
+    traded(f, case)
+    assert "swap(" not in changed(f)[1]
+
+
+def exchanged(f: Built, case: str) -> None:
+    """`t = *p; *p = *q; *q = t; return 0;`, but for what `case` changes: `t` narrower or
+    a parameter, `**q` for `*q`, `*r` set in place of `*p` or given `t` in place of `*q`,
+    or `*q` given `*r` with `return t;`."""
+    p, q, r = (param(f, name, POINTER) for name in "pqr")
+    if case == "kept in a parameter":
+        t = param(f, "t", U32)
+    else:
+        t = f.local("t", U16 if case == "kept narrower" else U32)
+    deep = case == "taken through memory"
+    f.statement(f.assign(t, f.read(f.deref(p))))
+    taken = f.read(f.deref(f.deref(q)) if deep else f.deref(q))
+    f.statement(f.assign(f.deref(r if case == "set another" else p), taken))
+    back = f.deref(r) if case == "given back elsewhere" else f.deref(f.deref(q) if deep else q)
+    given_back = f.read(f.deref(r)) if case == "given back another" else f.read(t)
+    f.statement(f.assign(back, given_back))
+    f.returning(f.read(t) if case == "given back another" else f.const(0))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "",
+        "kept narrower",
+        "kept in a parameter",
+        "taken through memory",
+        "set another",
+        "given back elsewhere",
+        "given back another",
+    ],
+)
+def test_an_exchange_of_other_places_values_or_types_is_no_swap(case: str) -> None:
+    f = Built(U32)
+    exchanged(f, case)
+    text = changed(f)[1]
+    assert ("swap(*p, *q);" in text) == (case == "") and ("swap(" in text) == (case == "")
+
+
+def test_an_abstraction_of_a_value_nothing_gave_is_unknown(basic: Analysis) -> None:
+    f = Built(I32)
+    a, x = param(f, "a", I32), f.local("x", I32)
+    f.returning(f.add(cs.applied("min", [f.read(x), f.read(a)], I32)))
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    assert machine.run(given((1,)), Memory(basic.program, False, 3)).value is None
+
+
+def test_a_block_with_no_abstraction_is_left_as_it_was() -> None:
+    """`y = x; return y;`, which `c_copies` would write as `return x;`."""
+    f = Built(U32)
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(y, f.read(x)))
+    f.returning(f.read(y))
+    assert "    y = x;\n    return y;\n" in changed(f)[1]
+
+
+# Names, by language and version
+
+
+def test_abstractions_are_named_as_each_language_and_version_names_them() -> None:
+    rotl, largest = cs.ABSTRACTIONS["rotl"], cs.ABSTRACTIONS["max"]
+    assert rotl.spelled(Target.of("c"), 32) == "rotl32"
+    assert rotl.spelled(Target.of("c++", "c++17"), 64) == "rotl64"
+    assert rotl.spelled(Target.of("c++", "c++20"), 32) == "std::rotl"
+    assert (largest.spelled(Target.of("c"), 8), largest.spelled(Target.of("c++"), 8)) == (
+        "max",
+        "std::max",
+    )
+
+
+def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() -> None:
+    f = Built(U32)
+    traded(f)
+    f.printed("cs")
+    assert "std::swap(*p, *q);" in Writer(f.function, True, "c++17").text({})
+    g = Built(U32)
+    x, n = param(g, "x", U32), param(g, "n", U32)
+    rotated(g, x, counts_of(g, n, "masked", 32))
+    g.printed("cs")
+    assert "return rotl32(x, n);" in Writer(g.function, True, "c++17").text({})
+    assert "return std::rotl(x, n);" in Writer(g.function, True, "c++20").text({})
+
+
+# The corpus
+
+# What the pass finds in each program, every one of which a test of `basic.c`, `data.c`
+# or `wide.c` would name: the larger of each two of an array's elements, the swap that
+# reverses a string, and the rotation `rotl` computes.
+# Each was read: `max_of`, `reverse` and `rotl`, and where the compiler put a copy of
+# one into `main`.
+FOUND = {
+    "elf-x86_64/data.O2": {"max": 5, "swap": 1},
+    "elf-aarch64/data.O1": {"max": 1, "swap": 2},
+    "elf-x86_64/wide.O0": {"rotl": 1},
+    "elf-x86_64/wide.O2": {"rotl": 2},
+    "elf-aarch64/wide.O1": {"rotl": 2},
+}
+
+
+def answers(seed: int) -> Answer:
+    """Inputs made up from the test and what is asked: a pointer near one place, and
+    on every other test small numbers, as counts and sizes are."""
+
+    def answer(key: tuple[Any, ...], kind: Any) -> int:
+        text = repr((seed, key)).encode()
+        made = zlib.crc32(text) << 32 | zlib.crc32(text[::-1])
+        if kind[2]:
+            return 0x5000_0000 + (made & 0xFFF0)
+        return made % 40 if seed % 2 else made
+
+    return answer
+
+
+def raised(analysis: Analysis, entry: int) -> tuple[c.FuncOp, c.FuncOp]:
+    """A function raised to C as far as the pass `cs`, and a copy of it after `cs`."""
+    pipeline = PassPipeline(emitter="c-abstract")
+    steps = pipeline.steps()
+    context = FunctionContext(analysis, entry, pipeline.given())
+    module = pipeline.begin(context)
+    for step in steps[: steps.index("cs")]:
+        registry.get("passes", step).apply(module, context)
+    after = module.clone()
+    registry.get("passes", "cs").apply(after, context)
+    after.verify()
+    functions = (next(op for op in m.ops if isinstance(op, c.FuncOp)) for m in (module, after))
+    return next(functions), next(functions)
+
+
+def found_in(function: c.FuncOp) -> Counter[str]:
+    return Counter(
+        op.abstraction.data if isinstance(op, cs.ApplyOp) else "swap"
+        for op in function.walk()
+        if isinstance(op, cs.ApplyOp | cs.SwapOp)
+    )
+
+
+def checked(analysis: Analysis) -> tuple[Counter[str], int]:
+    """What the pass `cs` finds in a program's functions, and how many runs of them end
+    the same before it and after."""
+    found: Counter[str] = Counter()
+    told = 0
+    for function in analysis.program.functions():
+        if function.thunk is not None:
+            continue
+        before, after = raised(analysis, function.entry)
+        found += found_in(after)
+        told += agrees(before, after, analysis, map(answers, range(12)))
+    return found, told
+
+
+@pytest.mark.parametrize(("program", "wanted"), FOUND.items(), ids=list(FOUND))
+def test_the_abstractions_a_corpus_program_has_change_no_answer_it_gives(
+    program: str, wanted: dict[str, int], tmp_path: Path
+) -> None:
+    with analysed(tmp_path, CORPUS / program) as analysis:
+        found, told = checked(analysis)
+    assert dict(found) == wanted
+    assert told > 0
