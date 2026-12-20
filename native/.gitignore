@@ -1,1 +1,12 @@
+# What cargo builds, for every crate of the workspace.
 /target/
+
+# What cargo-mutants writes when it is run here.
+/mutants.out*/
+
+# Backups rustfmt makes when it is run with --backup.
+*.rs.bk
+
+# Coverage profiles from builds with -C instrument-coverage.
+*.profraw
+*.profdata
