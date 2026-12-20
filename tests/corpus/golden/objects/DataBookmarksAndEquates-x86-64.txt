@@ -1,0 +1,20 @@
+00030000 | db FFh | 1 | 00030000 | 00030000 | True | 0xff | byte | 1 | byte | /byte | True | False | FFh | db | [-1] | False | False | False | 0 | True
+00030002 | dw 1234h | 2 | 00030002 | 00030003 | True | 0x1234 | word | 2 | word | /word | True | False | 1234h | dw | [52, 18] | False | False | False | 0 | True
+00030004 | ddw 12345678h | 4 | 00030004 | 00030007 | True | 0x12345678 | dword | 4 | dword | /dword | True | False | 12345678h | ddw | [120, 86, 52, 18] | False | False | False | 0 | True
+00030008 | dq 123456789ABCDEFh | 8 | 00030008 | 0003000f | True | 0x123456789abcdef | qword | 8 | qword | /qword | True | False | 123456789ABCDEFh | dq | [-17, -51, -85, -119, 103, 69, 35, 1] | False | False | False | 0 | True
+00030010 | float 1.5 | 4 | 00030010 | 00030013 | False | 1.5 | float | 4 | float | /float | True | False | 1.5 | float | [0, 0, -64, 63] | False | False | False | 0 | True
+00030014 | double 1.5 | 8 | 00030014 | 0003001b | False | 1.5 | double | 8 | double | /double | True | False | 1.5 | double | [0, 0, 0, 0, 0, 0, -8, 63] | False | False | False | 0 | True
+0003001c | char 'A' | 1 | 0003001c | 0003001c | False | A | char | 1 | char | /char | True | False | 'A' | char | [65] | False | False | False | 0 | True
+00030020 | ds "Hello" | 6 | 00030020 | 00030025 | False | Hello | TerminatedCString | -1 | TerminatedCString | /TerminatedCString | True | True | "Hello" | ds | [72, 101, 108, 108, 111, 0] | False | False | False | 0 | True
+00030028 | unicode u"Hi" | 6 | 00030028 | 0003002d | False | Hi | TerminatedUnicode | -1 | TerminatedUnicode | /TerminatedUnicode | True | True | u"Hi" | unicode | [72, 0, 105, 0, 0, 0] | False | False | False | 0 | True
+00030038 | float 1.1 | 4 | 00030038 | 0003003b | False | 1.100000 | float | 4 | float | /float | True | False | 1.1 | float | [-51, -52, -116, 63] | False | False | False | 0 | True
+0003003c | double 1.0E+16 | 8 | 0003003c | 00030043 | False | 1.00000000000000E+16 | double | 8 | double | /double | True | False | 1.0E+16 | double | [0, -128, -32, 55, 121, -61, 65, 67] | False | False | False | 0 | True
+00030001 | ?? 80h | 1 | 00030001 | 00030001 | True | -0x80 | undefined | 1 | undefined | /undefined | False | False | 80h | ?? | [-128] | False | False | False | 0 | True
+listing | True | None | ddw 12345678h | ddw 12345678h | dq 123456789ABCDEFh | dw 1234h | ['00030000', '00030002', '00030004', '00030008', '00030010', '00030014', '0003001c', '00030020', '00030028', '00030038', '0003003c'] | ['00030000', '00030002', '00030004'] | Hello
+bookmark | 00030000 | Note | a category | a note | True | ['a note']
+removed | 0
+equate | FIVE | FIVE | FIVE | 5 | 0x5 | 1 | [('00030030', 1)] | True
+equate | WORD | WORD | WORD | 4660 | 0x1234 | 1 | [('00030002', 0)] | True
+found | True | WORD | ['FIVE']
+gone | None | []
+data gone | None | ?? FFh | False

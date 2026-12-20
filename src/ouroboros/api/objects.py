@@ -30,6 +30,8 @@ import functools
 import itertools
 import json
 import keyword
+import math
+import struct
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -2765,6 +2767,316 @@ class Instruction(
     __hash__ = hashCode
 
 
+# The mnemonic Ghidra's listing writes for data of each type.
+MNEMONICS = {
+    "byte": "db",
+    "word": "dw",
+    "dword": "ddw",
+    "qword": "dq",
+    "float": "float",
+    "double": "double",
+    "char": "char",
+    "string": "ds",
+    "TerminatedCString": "ds",
+    "unicode": "unicode",
+    "TerminatedUnicode": "unicode",
+    "undefined": "??",
+}
+# The characters Ghidra writes escaped in a string.
+ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+# By a float's bytes: how `struct` packs it, the digits Ghidra writes its value in (log10(2)
+# times its 24 or 53 bits of fraction), and the digits the listing rounds it to first.
+FLOATS = {4: ("<f", 7, 8), 8: ("<d", 15, 16)}
+
+
+def _decimal(value: float, digits: int) -> str:
+    """`value` rounded to `digits` digits, half to even, as Java's `BigDecimal` writes it, or
+    as Ghidra's `BigFloat` writes no number, an infinity and a zero."""
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "-Infinity" if value < 0 else "+Infinity"
+    if value == 0:
+        return "-0.0" if math.copysign(1, value) < 0 else "0.0"
+    context = decimal.Context(prec=digits, rounding=decimal.ROUND_HALF_EVEN)
+    return str(context.plus(decimal.Decimal(value)))
+
+
+def _cut(text: str, zero: bool = False) -> str | None:
+    """Decimal text with the last digit after its point taken off, where two or more are
+    there (and, with `zero`, where that digit is 0); its exponent stays."""
+    number, mark, exponent = text.partition("E")
+    point = number.find(".")
+    if point < 0 or len(number) - point - 1 <= 1 or (zero and number[-1] != "0"):
+        return None
+    return number[:-1] + mark + exponent
+
+
+def _float_text(value: float, size: int) -> str:
+    """A float as Ghidra's listing writes it: rounded to the digits the listing shows, cut
+    short while it still reads as the same float, without the zeros at its end, and with a
+    point.
+
+    ponytail: a single float's text is read through a double, which rounds it twice; Java
+    rounds once, and the two differ only for text that is within a hair of halfway between
+    two floats.
+    """
+    form, _, digits = FLOATS[size]
+    text = _decimal(value, digits)
+    if not math.isfinite(value) or value == 0:
+        return text
+    encoding = struct.pack(form, value)
+    if len(decimal.Decimal(text).as_tuple().digits) > 2:
+        while (shorter := _cut(text)) is not None and _encodes(shorter, form, encoding):
+            text = shorter
+    while (shorter := _cut(text, zero=True)) is not None:
+        text = shorter
+    return text if "." in text else text + ".0"
+
+
+def _encodes(text: str, form: str, encoding: bytes) -> bool:
+    """Whether decimal text reads as the float with this encoding."""
+    return struct.pack(form, float(decimal.Decimal(text))) == encoding
+
+
+class BigFloat(Bean, java="ghidra.pcode.floatformat.BigFloat"):
+    """A float's exact value, as Ghidra's `BigFloat` gives a float data's: written in the
+    digits its bits of fraction are worth."""
+
+    def __init__(self, value: float, size: int) -> None:
+        self._value = value
+        self._size = size
+
+    def toString(self) -> str:
+        return _decimal(self._value, FLOATS[self._size][1])
+
+    __str__ = toString
+
+
+class DataType(
+    Bean,
+    java="ghidra.program.model.data.DataType",
+    interface=True,
+    impl="ghidra.program.model.data.BuiltInDataType",
+):
+    """A type of data that Ghidra has built in, as its `DataType` answers: a string's has
+    no length of its own."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def getName(self) -> str:
+        return self._name
+
+    getDisplayName = getName
+
+    def getPathName(self) -> str:
+        return "/" + self._name
+
+    def getLength(self) -> int:
+        return -1 if self._name in flat.STRING_TYPES else flat.TYPES.get(self._name, 1)
+
+    __str__ = getName
+
+
+class Data(
+    Wrapper,
+    java="ghidra.program.model.listing.Data",
+    interface=True,
+    impl="ghidra.program.database.code.DataDB",
+):
+    """Data of the listing, or a byte nothing defines, as Ghidra's `Data` answers: where it
+    is, its type, its value and how the listing writes it. `ouro` makes no pointers,
+    structures or arrays, so no data has parts."""
+
+    _inner: flat.Data
+
+    def __init__(self, data: flat.Data, program: Program) -> None:
+        super().__init__(data)
+        self._program = program
+
+    def _at(self, offset: int) -> Address:
+        return Address(offset, self._program._space)
+
+    def getAddress(self) -> Address:
+        return self._at(self._inner.address)
+
+    getMinAddress = getAddress
+
+    def getMaxAddress(self) -> Address:
+        return self._at(self._inner.address + self._inner.length - 1)
+
+    def getLength(self) -> int:
+        return self._inner.length
+
+    def getDataType(self) -> DataType:
+        return DataType(self._inner.datatype)
+
+    def isDefined(self) -> bool:
+        return self._inner.defined
+
+    def hasStringValue(self) -> bool:
+        return self._inner.datatype in flat.STRING_TYPES
+
+    def getMnemonicString(self) -> str:
+        return MNEMONICS[self._inner.datatype]
+
+    def getBytes(self) -> ByteArray:
+        api = self._program._inner.api
+        return ByteArray(api.getBytes(self._inner.address, self._inner.length))
+
+    def isPointer(self) -> bool:
+        return False
+
+    isStructure = isPointer
+    isArray = isPointer
+
+    def getNumComponents(self) -> int:
+        return 0
+
+    def getValue(self) -> Scalar | BigFloat | str | None:
+        """A number as a `Scalar` of the data's bits (signed for a byte nothing defines), a
+        float as a `BigFloat`, a character or a string's text; None with no bytes from the
+        file."""
+        value = self._inner.value
+        if isinstance(value, float):
+            return BigFloat(value, self._inner.length)
+        if isinstance(value, int):
+            undefined = self._inner.datatype == "undefined"
+            return Scalar(8 * self._inner.length, value, signed=undefined)
+        return value
+
+    def getDefaultValueRepresentation(self) -> str:
+        """The value as the listing writes it: a number in hexadecimal with an `h` after it
+        (two digits for a byte nothing defines), a float in decimal, a character and a
+        string quoted (a string of two-byte characters after a `u`).
+
+        ponytail: a character that cannot be printed is written as its byte, and one in a
+        string by the escapes of `ESCAPES` or as it is, where Ghidra writes some as bytes
+        after the quotes.
+        """
+        value, datatype = self._inner.value, self._inner.datatype
+        if value is None:
+            return "??"
+        if isinstance(value, float):
+            return _float_text(value, self._inner.length)
+        if isinstance(value, int):
+            return f"{value & 0xFF:02X}h" if datatype == "undefined" else f"{value:X}h"
+        if datatype == "char":
+            return f"'{value}'" if value.isprintable() else f"{ord(value):02X}h"
+        prefix = "u" if flat.STRING_TYPES[datatype] == 2 else ""
+        return prefix + '"' + "".join(ESCAPES.get(one, one) for one in value) + '"'
+
+    def __str__(self) -> str:
+        return f"{self.getMnemonicString()} {self.getDefaultValueRepresentation()}"
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Data)
+            and other._program._inner.database is self._program._inner.database
+            and other._inner == self._inner
+        )
+
+    def hashCode(self) -> int:
+        return self.getAddress().hashCode()
+
+    __hash__ = hashCode
+
+
+class Bookmark(
+    Wrapper,
+    java="ghidra.program.model.listing.Bookmark",
+    interface=True,
+    impl="ghidra.program.database.bookmark.BookmarkDB",
+):
+    """A bookmark, as Ghidra's `Bookmark` answers: where it is, its kind by name, its
+    category and its note."""
+
+    def __init__(self, bookmark: flat.Bookmark, program: Program) -> None:
+        super().__init__(bookmark)
+        self._program = program
+
+    def getId(self) -> int:
+        return self._inner.id
+
+    def getAddress(self) -> Address:
+        return Address(self._inner.address, self._program._space)
+
+    def getTypeString(self) -> str:
+        return self._inner.type
+
+    def getCategory(self) -> str:
+        return self._inner.category
+
+    def getComment(self) -> str:
+        return self._inner.comment
+
+
+class EquateReference(Bean, java="ghidra.program.model.symbol.EquateReference", interface=True):
+    """Where an equate is shown: an address and an operand."""
+
+    def __init__(self, address: Address, operand: int) -> None:
+        self._address = address
+        self._operand = operand
+
+    def getAddress(self) -> Address:
+        return self._address
+
+    def getOpIndex(self) -> int:
+        return self._operand
+
+
+class Equate(
+    Wrapper,
+    java="ghidra.program.model.symbol.Equate",
+    interface=True,
+    impl="ghidra.program.database.symbol.EquateDB",
+):
+    """A name for a number, as Ghidra's `Equate` answers: the number as a Java `long`, and
+    where it is shown. Two are equal with one name and one number."""
+
+    _inner: flat.Equate
+
+    def __init__(self, equate: flat.Equate, program: Program) -> None:
+        super().__init__(equate)
+        self._program = program
+
+    def getName(self) -> str:
+        return self._inner.name
+
+    getDisplayName = getName
+    __str__ = getName
+
+    def getValue(self) -> int:
+        return java.cast(self._inner.value, 64)
+
+    def getDisplayValue(self) -> str:
+        value = self.getValue()
+        return f"-0x{-value:x}" if value < 0 else f"0x{value:x}"
+
+    def getReferenceCount(self) -> int:
+        return len(self._inner.references)
+
+    def getReferences(self) -> list[EquateReference]:
+        space = self._program._space
+        return [
+            EquateReference(Address(address, space), operand)
+            for address, operand in self._inner.references
+        ]
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Equate)
+            and other.getName() == self.getName()
+            and other.getValue() == self.getValue()
+        )
+
+    def hashCode(self) -> int:
+        return java.java_hash(self.getName())
+
+    __hash__ = hashCode
+
+
 class Listing(
     Bean,
     java="ghidra.program.model.listing.Listing",
@@ -2813,6 +3125,53 @@ class Listing(
         walked = spans if forward else spans[::-1]
         rows = (row for low, end in walked for row in program.instructions(low, end, forward))
         return JavaIterator(Instruction(row, self._program) for row in rows)
+
+    def _data(self, found: flat.Data | None) -> Data | None:
+        return None if found is None else Data(found, self._program)
+
+    def getDataAt(self, address: int) -> Data | None:
+        """The data that begins at `address`, or the byte there where nothing covers it."""
+        found = self._api.getDataAt(address) or self._api.getUndefinedDataAt(address)
+        return self._data(found)
+
+    def getDefinedDataAt(self, address: int) -> Data | None:
+        return self._data(self._api.getDataAt(address))
+
+    def getDataContaining(self, address: int) -> Data | None:
+        found = self._api.getDataContaining(address) or self._api.getUndefinedDataAt(address)
+        return self._data(found)
+
+    def getDataAfter(self, address: int) -> Data | None:
+        """The first data, or byte nothing covers, that begins after `address`."""
+        found = self._api._walk(address + 1, True, True)
+        if found is not None and found.address <= address:
+            found = self._api._walk(found.address + found.length, True, True)
+        return self._data(found)
+
+    def getDataBefore(self, address: int) -> Data | None:
+        """The last data, or byte nothing covers, that begins before `address`."""
+        return self._data(self._api._walk(address - 1, False, True))
+
+    def getDefinedData(self, where: Any, forward: bool = True) -> JavaIterator:
+        """Every defined data (`getDefinedData(forward)`), that from an address on, or that
+        which begins in a set of addresses, lowest first or highest first."""
+        if isinstance(where, bool):
+            forward, spans = where, [(flat.LOWEST, flat.HIGHEST)]
+        elif isinstance(where, int):
+            spans = [(where, flat.HIGHEST) if forward else (flat.LOWEST, where)]
+        else:
+            spans = [(low, stop - 1) for low, stop in _unwrapped(where)]
+        walked = spans if forward else spans[::-1]
+        found = (one for low, high in walked for one in self._defined(low, high, forward))
+        return JavaIterator(Data(one, self._program) for one in found)
+
+    def _defined(self, low: int, high: int, forward: bool) -> Iterator[flat.Data]:
+        api = self._api
+        at = low if forward else high
+        found = api.getDataAt(at) or (api.getDataAfter(at) if forward else api.getDataBefore(at))
+        while found is not None and low <= found.address <= high:
+            yield found
+            found = api.getDataAfter(found) if forward else api.getDataBefore(found)
 
 
 # The methods whose numbers are addresses, and those whose numbers are read from memory,
@@ -2868,6 +3227,12 @@ class Objects:
             return MemoryBlock(value, self.program._space, self.program._inner.api)
         if isinstance(value, InstructionRow) and self.program is not None:
             return Instruction(value, self.program)
+        if isinstance(value, flat.Data) and self.program is not None:
+            return Data(value, self.program)
+        if isinstance(value, flat.Equate) and self.program is not None:
+            return Equate(value, self.program)
+        if isinstance(value, flat.Bookmark) and self.program is not None:
+            return Bookmark(value, self.program)
         if isinstance(value, bytes):
             return ByteArray(value)
         return value
@@ -3065,7 +3430,11 @@ PACKAGES: dict[str, dict[str, type]] = {
         "SequenceNumber": SequenceNumber,
         "Varnode": Varnode,
     },
+    "ghidra.pcode.floatformat": {"BigFloat": BigFloat},
+    "ghidra.program.model.data": {"DataType": DataType},
     "ghidra.program.model.listing": {
+        "Bookmark": Bookmark,
+        "Data": Data,
         "Function": Function,
         "FunctionManager": FunctionManager,
         "Instruction": Instruction,
@@ -3074,6 +3443,8 @@ PACKAGES: dict[str, dict[str, type]] = {
     },
     "ghidra.program.model.scalar": {"Scalar": Scalar},
     "ghidra.program.model.symbol": {
+        "Equate": Equate,
+        "EquateReference": EquateReference,
         "RefType": RefType,
         "Reference": Reference,
         "ReferenceManager": ReferenceManager,
