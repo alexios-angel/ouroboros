@@ -3,56 +3,36 @@ _Atomic uint64_t owner; /* shared by main, worker */
 
 uint64_t entry(void)
 {
-    uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-    return local_1;
+    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
 }
 
 uint64_t bump(uint64_t param_1)
 {
-    uint64_t local_1;
-
-    local_1 = atomic_fetch_add(&hits, param_1);
-    return local_1;
+    return atomic_fetch_add(&hits, param_1);
 }
 
 uint64_t claim(uint64_t param_1)
 {
-    uint8_t local_1;
-    uint64_t local_2;
-
-    local_1 = atomic_compare_exchange_strong(&owner, &(uint64_t){0}, param_1);
-    if (!local_1) {
-        local_2 = 0;
-    } else {
-        local_2 = 1;
-    }
-    return local_2;
+    return (uint64_t)!!atomic_compare_exchange_strong(&owner, &(uint64_t){0}, param_1);
 }
 
 uint64_t swap_owner(uint64_t param_1)
 {
-    uint64_t local_1;
-
-    local_1 = atomic_exchange(&owner, param_1);
-    return local_1;
+    return atomic_exchange(&owner, param_1);
 }
 
 uint64_t main(void)
 {
     uint64_t frame_8;
-    uint64_t local_1;
-    uint64_t local_2;
 
     pthread_create(&frame_8, 0, worker, 2);
     bump(1);
     claim(1);
     pthread_join(frame_8, 0);
-    local_1 = hits;
-    local_2 = swap_owner(0);
-    printf("%ld %ld\n", local_1, local_2);
+    uint64_t local_1 = hits;
+    printf("%ld %ld\n", local_1, swap_owner(0));
     return 0;
 }
 
@@ -80,8 +60,5 @@ void FUN_01010800(uint64_t param_1)
 
 uint64_t FUN_01010804(void)
 {
-    uint64_t local_1;
-
-    local_1 = (*(code *)DAT_010209d8)();
-    return local_1;
+    return (*(code *)DAT_010209d8)();
 }

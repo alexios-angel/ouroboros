@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from functools import partial
 from typing import Any, cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -54,6 +55,10 @@ class Built:
         kind = c.BOOL if symbol in COMPARES else U32
         return self.add(c.BinaryOp(operands=[lhs, rhs], properties=properties, result_types=[kind]))
 
+    def call(self, callee: str, *arguments: SSAValue) -> SSAValue:
+        properties = {"callee": StringAttr(callee)}
+        return self.add(c.CallOp(operands=[arguments], properties=properties, result_types=[U32]))
+
     def unary(self, symbol: str, operand: SSAValue) -> SSAValue:
         properties = {"op": StringAttr(symbol)}
         kind = c.BOOL if symbol == "!" else U32
@@ -81,6 +86,9 @@ class Built:
 
     def jump(self, kind: type[c.BreakOp | c.ContinueOp]) -> None:
         self.block.add_op(kind())
+
+    def returning(self, value: SSAValue) -> None:
+        self.block.add_op(c.ReturnOp(regions=[self.region(value)]))
 
     @contextmanager
     def inside(self, block: Block) -> Generator[None]:
@@ -253,3 +261,120 @@ def test_a_loop_that_begins_or_ends_by_leaving_tests_there() -> None:
     # the loop as it was.
     for f in (leaving(True, c.BreakOp), leaving(False, c.BreakOp), leaving(False, c.ContinueOp)):
         assert "while (1)" in f.printed("c_loops")
+
+
+def test_a_value_read_once_by_the_next_statement_is_written_there() -> None:
+    f = Built()
+    a, b, v, w, r, x = (f.local(name) for name in ("a", "b", "v", "w", "r", "x"))
+    p = f.local("p", c.PointerType(U32))
+    signed = f.local("s", c.IntType.of(32, True))
+    f.statement(f.assign(a, f.call("f")))
+    f.statement(f.assign(x, f.read(a)))
+    f.statement(f.assign(b, f.binary("+", f.read(x), f.const(1))))
+    f.statement(f.assign(x, f.read(b)))
+    f.statement(f.assign(signed, f.call("f")))
+    f.statement(f.assign(x, f.read(signed)))
+    # A call may change memory, so it does not move past a read of it, nor past
+    # another call, nor into a side of `&&` that is not always worked out.
+    f.statement(f.assign(v, f.call("f")))
+    f.statement(f.assign(x, f.binary("+", f.read(f.deref(p)), f.read(v))))
+    f.statement(f.assign(w, f.read(f.deref(p))))
+    f.statement(f.call("g", f.call("h"), f.read(w)))
+    f.statement(f.assign(r, f.call("f")))
+    f.returning(f.binary("&&", f.read(x), f.read(r)))
+    assert f.printed("c_copies").split("\n\n")[1] == (
+        "    x = f();\n"
+        "    x = x + 1;\n"
+        "    x = (int32_t)f();\n"
+        "    v = f();\n"
+        "    x = *p + v;\n"
+        "    w = *p;\n"
+        "    g(h(), w);\n"
+        "    r = f();\n"
+        "    return x && r;\n"
+        "}\n"
+    )
+
+
+def arms(f: Built, test: SSAValue, x: SSAValue, *values: Callable[[], SSAValue]) -> None:
+    """`if (test) { x = values[0](); } else { x = values[1](); }`."""
+    branch = c.IfOp(regions=[f.region(test), Region(Block()), Region(Block())])
+    for block, value in zip((branch.then.block, branch.otherwise.block), values, strict=True):
+        with f.inside(block):
+            f.statement(f.assign(x, value()))
+    f.block.add_op(branch)
+
+
+def test_two_arms_that_set_one_variable_are_one_choice() -> None:
+    f = Built()
+    x, y, z = f.local("x"), f.local("y"), f.local("z")
+    zero, one = partial(f.const, 0), partial(f.const, 1)
+    arms(f, f.binary("<", f.read(y), f.read(z)), x, zero, one)
+    arms(f, f.binary("<", f.read(y), f.read(z)), x, one, zero)
+    arms(f, f.read(y), x, one, zero)
+    # `!y` turned over is `y` only where a truth is wanted, and `y` is more than 0 or 1.
+    arms(f, f.unary("!", f.read(y)), x, zero, one)
+    arms(f, f.unary("!", f.binary("<", f.read(y), f.read(z))), x, zero, one)
+    # An arm that calls is left as a statement.
+    arms(f, f.read(y), x, partial(f.read, z), partial(f.call, "f"))
+    assert f.printed("c_copies").split("\n\n")[1] == (
+        "    x = y >= z;\n"
+        "    x = y < z;\n"
+        "    x = y ? 1 : 0;\n"
+        "    x = !!y;\n"
+        "    x = y < z;\n"
+        "    if (y) {\n"
+        "        x = z;\n"
+        "    } else {\n"
+        "        x = f();\n"
+        "    }\n"
+        "}\n"
+    )
+
+
+def test_a_variable_is_declared_where_it_is_first_set() -> None:
+    f = Built()
+    x, y, z, i, unused = (f.local(name) for name in ("x", "y", "z", "i", "unused"))
+    f.statement(f.assign(x, f.call("f")))
+    with f.branch(f.read(x)):
+        f.statement(f.assign(y, f.const(3)))
+        f.statement(f.call("g", f.read(y)))
+    with f.loop(f.read(x)):
+        # Set on some turns only, `z` keeps its value from one turn to the next.
+        with f.branch(f.call("f")):
+            f.statement(f.assign(z, f.const(1)))
+        f.statement(f.call("g", f.read(z)))
+    f.statement(f.assign(i, f.const(0)))
+    with f.loop(f.binary("<", f.read(i), f.const(10))):
+        f.statement(f.call("g", f.read(i)))
+        f.statement(f.assign(i, f.binary("+", f.read(i), f.const(1))))
+    del unused
+    assert f.printed("c_operators", "c_loops", "c_declare") == (
+        "void f(void)\n"
+        "{\n"
+        "    uint32_t x = f();\n"
+        "    if (x) {\n"
+        "        uint32_t y = 3;\n"
+        "        g(y);\n"
+        "    }\n"
+        "    uint32_t z;\n"
+        "    while (x) {\n"
+        "        if (f()) {\n"
+        "            z = 1;\n"
+        "        }\n"
+        "        g(z);\n"
+        "    }\n"
+        "    for (uint32_t i = 0; i < 10; i++) {\n"
+        "        g(i);\n"
+        "    }\n"
+        "}\n"
+    )
+
+
+def test_no_declaration_moves_where_a_jump_could_pass_it() -> None:
+    f = Built()
+    x = f.local("x")
+    f.statement(f.assign(x, f.call("f")))
+    f.block.add_op(c.LabelOp(properties={"label": StringAttr("L1")}))
+    f.statement(f.call("g", f.read(x)))
+    assert f.printed("c_declare").startswith("void f(void)\n{\n    uint32_t x;\n\n    x = f();\n")

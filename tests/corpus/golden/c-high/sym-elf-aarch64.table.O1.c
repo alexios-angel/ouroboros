@@ -1,56 +1,36 @@
 uint64_t entry(void)
 {
-    uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-    return local_1;
+    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
 }
 
 uint64_t masked(uint32_t param_1)
 {
-    int32_t local_1;
-    uint64_t local_2;
+    int32_t local_1 = param_1 & 0x7;
     uint64_t local_3;
-    uint64_t local_4;
-    uint64_t local_5;
-    uint64_t local_6;
-    uint64_t local_7;
-    uint64_t local_8;
-    uint64_t local_9;
-    uint64_t local_10;
-
-    local_1 = param_1 & 0x7;
     if (3 < local_1) {
         if (5 < local_1) {
             if (local_1 != 6) {
-                local_2 = printf("seven");
-                local_3 = local_2;
+                local_3 = printf("seven");
             } else {
-                local_4 = printf("six");
-                local_3 = local_4;
+                local_3 = printf("six");
             }
         } else if (local_1 != 4) {
-            local_5 = printf("five");
-            local_3 = local_5;
+            local_3 = printf("five");
         } else {
-            local_6 = printf("four");
-            local_3 = local_6;
+            local_3 = printf("four");
         }
     } else if (1 < local_1) {
         if (local_1 != 2) {
-            local_7 = printf("three");
-            local_3 = local_7;
+            local_3 = printf("three");
         } else {
-            local_8 = printf("two");
-            local_3 = local_8;
+            local_3 = printf("two");
         }
     } else if (local_1 != 0) {
-        local_9 = printf("one");
-        local_3 = local_9;
+        local_3 = printf("one");
     } else {
-        local_10 = printf("zero");
-        local_3 = local_10;
+        local_3 = printf("zero");
     }
     return local_3;
 }
@@ -58,13 +38,11 @@ uint64_t masked(uint32_t param_1)
 uint64_t main(int32_t param_1, uint64_t param_2)
 {
     uint32_t local_1;
-    uint64_t local_2;
 
     if (param_1 < 2) {
         local_1 = 0;
     } else {
-        local_2 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
-        local_1 = (uint32_t)local_2;
+        local_1 = (uint32_t)strtol(*(uint64_t *)(param_2 + 8), 0, 10);
     }
     masked(local_1);
     return 0;
@@ -87,8 +65,5 @@ void FUN_01010740(uint64_t param_1)
 
 uint64_t FUN_01010744(void)
 {
-    uint64_t local_1;
-
-    local_1 = (*(code *)DAT_010208e8)();
-    return local_1;
+    return (*(code *)DAT_010208e8)();
 }

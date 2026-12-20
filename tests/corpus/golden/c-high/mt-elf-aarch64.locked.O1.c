@@ -2,11 +2,9 @@ uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read with
 
 uint64_t entry(void)
 {
-    uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-    return local_1;
+    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
 }
 
 uint64_t main(void)
@@ -42,8 +40,5 @@ void __libc_csu_fini(uint64_t param_1)
 
 uint64_t FUN_01010814(void)
 {
-    uint64_t local_1;
-
-    local_1 = (*(code *)DAT_01020a08)();
-    return local_1;
+    return (*(code *)DAT_01020a08)();
 }

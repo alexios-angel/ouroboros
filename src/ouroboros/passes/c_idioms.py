@@ -227,12 +227,13 @@ def counted(loop: c.WhileOp) -> None:
     Rewriter.replace_op(loop, c.ForOp(regions=regions))
 
 
-def negated(value: SSAValue) -> SSAValue:
-    """The opposite truth of `value`, made by changing its expression where it can, for
-    a reader of its truth only: `!x` turns over to `x`, which may be more than 0 or 1."""
+def negated(value: SSAValue, truth: bool = True) -> SSAValue:
+    """The opposite truth of `value`, made by changing its expression where it can. Where
+    what is read is a number and not only a truth (`truth` false), `!x` turns over to
+    `x` only where `x` is 0 or 1."""
     op = value.owner
     assert isinstance(op, Operation)
-    if isinstance(op, c.UnaryOp) and op.op.data == "!":
+    if isinstance(op, c.UnaryOp) and op.op.data == "!" and (truth or op.operand.type == c.BOOL):
         return op.operand
     if isinstance(op, c.BinaryOp) and op.floating is None and op.op.data in OPPOSITE:
         op.properties["op"] = StringAttr(OPPOSITE[op.op.data])
