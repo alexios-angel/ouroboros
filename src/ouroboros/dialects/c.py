@@ -515,12 +515,14 @@ class SelectOp(IRDLOperation):
 @irdl_op_definition
 class CallOp(IRDLOperation):
     """A call of the function `callee` names, or, with no `callee`, of the address its
-    first argument works out."""
+    first argument works out. A `pure` call changes nothing its caller could see but
+    what it gives back; it may read memory."""
 
     name = "c.call"
 
     callee = opt_prop_def(StringAttr)
     arguments = var_operand_def()
+    pure = opt_prop_def(IntAttr)
     result = result_def()
 
 

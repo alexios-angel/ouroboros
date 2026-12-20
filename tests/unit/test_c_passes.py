@@ -16,13 +16,14 @@ from xdsl.dialects.builtin import (
     IntAttr,
     ModuleOp,
     StringAttr,
+    i32,
     i64,
 )
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
-from ouroboros.dialects import c
+from ouroboros.dialects import c, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext
@@ -320,6 +321,136 @@ def test_a_call_moves_past_the_name_of_an_array() -> None:
     assert f.printed("c_copies").split("\n\n")[1] == "    g(frame, f());\n}\n"
 
 
+def pure(value: SSAValue) -> SSAValue:
+    """A call's value, the call marked as changing nothing."""
+    cast(c.CallOp, value.owner).properties["pure"] = IntAttr(1)
+    return value
+
+
+def test_a_pure_call_moves_past_another_but_not_past_what_changes_memory() -> None:
+    f = Built()
+    a, t, u, v = f.local("a"), f.local("t"), f.local("u"), f.local("v")
+    f.statement(f.assign(t, pure(f.call("sub", f.read(a)))))
+    f.statement(f.call("g", pure(f.call("add", f.read(a))), f.read(t)))
+    # A pure call may read what another call changes, and the other way round.
+    f.statement(f.assign(u, pure(f.call("sub", f.read(a)))))
+    f.statement(f.call("g", f.call("h"), f.read(u)))
+    f.statement(f.assign(v, f.call("h")))
+    f.statement(f.call("g", pure(f.call("sub", f.read(a))), f.read(v)))
+    assert f.printed("c_copies").split("\n\n")[1] == (
+        "    g(add(a), sub(a));\n"
+        "    u = sub(a);\n"
+        "    g(h(), u);\n"
+        "    v = h();\n"
+        "    g(sub(a), v);\n"
+        "}\n"
+    )
+
+
+def changes(f: Built) -> object:
+    """What the copies pass notes of whether `f` changes what its caller could see."""
+    context = SimpleNamespace(notes={"signature": {"params": 0}})
+    f.printed("c_copies", context=context)
+    return context.notes["signature"]["changes"]
+
+
+def global_place(f: Built, kind: Attribute = U32) -> SSAValue:
+    """The global `g`, holding a `kind`."""
+    return f.add(c.NameOp(properties={"text": StringAttr("g")}, result_types=[c.LValueType(kind)]))
+
+
+def element(f: Built, base: SSAValue) -> SSAValue:
+    """`base[1]`."""
+    return f.add(c.SubscriptOp(operands=[base, f.const(1)], result_types=[c.LValueType(U32)]))
+
+
+def member(f: Built, base: SSAValue) -> SSAValue:
+    """`base.x`."""
+    properties = {"field": StringAttr("x")}
+    return f.add(
+        c.MemberOp(operands=[base], properties=properties, result_types=[c.LValueType(U32)])
+    )
+
+
+def test_a_function_that_sets_only_its_own_places_changes_nothing() -> None:
+    f = Built()
+    x, frame = f.local("x"), f.local("frame", c.ArrayType(U32, IntAttr(4)))
+    s, n = f.local("s", c.StructType(StringAttr("pair"))), param(f, "n")
+    f.statement(f.assign(element(f, f.read(frame)), f.const(2)))
+    f.statement(f.assign(member(f, s), f.const(3)))
+    f.statement(f.assign(n, f.const(4)))
+    f.block.add_op(c.GotoOp(properties={"label": StringAttr("next")}, regions=[Region()]))
+    f.block.add_op(c.LabelOp(properties={"label": StringAttr("next")}))
+    f.statement(f.add(c.StepOp(operands=[n], properties=STEP, result_types=[U32])))
+    f.statement(f.assign(x, f.call("f")))
+    f.returning(f.read(x))
+    assert changes(f) is False
+    calls = [op for op in f.function.walk() if isinstance(op, c.CallOp)]
+    assert [op.pure for op in calls] == [IntAttr(1)]
+
+
+# `x++`.
+STEP = {"op": StringAttr("+"), "post": IntAttr(1)}
+
+# Places a function sets that its caller could see, each made from the function and a
+# pointer it holds.
+SEEN: dict[str, Callable[[Built, SSAValue], SSAValue]] = {
+    "a global": lambda f, p: global_place(f),
+    "what a pointer points at": lambda f, p: f.deref(p),
+    "a field reached through a pointer": lambda f, p: member(f, f.deref(p)),
+    "an element reached through a pointer": lambda f, p: element(f, f.read(p)),
+    "an element of a global array": lambda f, p: element(
+        f, f.read(global_place(f, c.ArrayType(U32, IntAttr(4))))
+    ),
+}
+
+
+def test_a_function_that_sets_memory_or_calls_another_changes_what_its_caller_sees() -> None:
+    def jump(f: Built) -> None:
+        f.block.add_op(
+            c.GotoOp(properties={"label": StringAttr("")}, regions=[f.region(f.const(64))])
+        )
+
+    ways: dict[str, Callable[[Built, SSAValue], object]] = {
+        **{
+            name: lambda f, p, at=at: f.statement(f.assign(at(f, p), f.const(1)))
+            for name, at in SEEN.items()
+        },
+        "a step of a global": lambda f, p: f.statement(
+            f.add(c.StepOp(operands=[global_place(f)], properties=STEP, result_types=[U32]))
+        ),
+        "a call of another": lambda f, p: f.statement(f.call("g")),
+        "a jump to an address worked out": lambda f, p: jump(f),
+    }
+    for name, way in ways.items():
+        f = Built()
+        way(f, f.local("p", c.PointerType(U32)))
+        f.statement(f.call("f"))
+        assert changes(f) is True, name
+        assert all(op.pure is None for op in f.function.walk() if isinstance(op, c.CallOp))
+
+
+def raised_call(signature: str | None, entry: int = 64) -> c.CallOp:
+    """The call in `return g();` raised to C, where the program keeps `signature` for the
+    function `g` at `entry`; the function raised is at 0."""
+    kept = SimpleNamespace(entry=entry, signature=signature)
+    program = SimpleNamespace(function_named=lambda name: kept if name == "g" else None)
+    call = high.CallOp(properties={"callee": StringAttr("g")}, operands=[[]], result_types=[[i32]])
+    body = Block([call, ReturnOp.build(operands=[[call.res[0]]])])
+    module = ModuleOp([func.FuncOp("f", ((), (i32,)), Region(body))])
+    analysis = SimpleNamespace(language=None, abi=None, program=program)
+    registry.get("passes", "c").apply(module, FunctionContext(cast(Any, analysis), 0))
+    return next(op for op in module.walk() if isinstance(op, c.CallOp))
+
+
+def test_a_call_of_another_function_kept_as_changing_nothing_is_raised_pure() -> None:
+    assert raised_call('{"changes": false}').pure == IntAttr(1)
+    for signature in ('{"changes": true}', '{"params": 0}', None):
+        assert raised_call(signature).pure is None, signature
+    # What the function's own calls of itself are, the copies pass says.
+    assert raised_call('{"changes": false}', entry=0).pure is None
+
+
 def arms(f: Built, test: SSAValue, x: SSAValue, *values: Callable[[], SSAValue]) -> None:
     """`if (test) { x = values[0](); } else { x = values[1](); }`."""
     branch = c.IfOp(regions=[f.region(test), Region(Block()), Region(Block())])
@@ -339,8 +470,8 @@ def test_two_arms_that_set_one_variable_are_one_choice() -> None:
     # `!y` turned over is `y` only where a truth is wanted, and `y` is more than 0 or 1.
     arms(f, f.unary("!", f.read(y)), x, zero, one)
     arms(f, f.unary("!", f.binary("<", f.read(y), f.read(z))), x, zero, one)
-    # An arm that calls is left as a statement.
-    arms(f, f.read(y), x, partial(f.read, z), partial(f.call, "f"))
+    # An arm that calls another function is left as a statement.
+    arms(f, f.read(y), x, partial(f.read, z), partial(f.call, "g"))
     assert f.printed("c_copies").split("\n\n")[1] == (
         "    x = y >= z;\n"
         "    x = y < z;\n"
@@ -350,7 +481,7 @@ def test_two_arms_that_set_one_variable_are_one_choice() -> None:
         "    if (y) {\n"
         "        x = z;\n"
         "    } else {\n"
-        "        x = f();\n"
+        "        x = g();\n"
         "    }\n"
         "}\n"
     )

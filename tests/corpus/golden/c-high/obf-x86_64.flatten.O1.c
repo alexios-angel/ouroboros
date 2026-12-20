@@ -61,9 +61,6 @@ int main(int argc, char **argv)
         local_1 = 48;
     }
     uint32_t local_2 = argc * 36;
-    uint32_t local_3 = flat_steps(local_1);
-    uint32_t local_4 = plain_steps(local_1);
-    uint32_t local_5 = flat_gcd(local_1, (uint64_t)local_2);
-    __printf_chk(2, "%u %u %d %d\n", plain_gcd(local_1, local_2), local_5, local_4, local_3);
+    __printf_chk(2, "%u %u %d %d\n", plain_gcd(local_1, local_2), (uint32_t)flat_gcd(local_1, (uint64_t)local_2), plain_steps(local_1), flat_steps(local_1));
     return 0;
 }

@@ -10,6 +10,7 @@ raised and printed as it is reads as the C printer prints it.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import cast
@@ -547,8 +548,22 @@ class Raiser(Statements):
             callee, arguments = op.userop.data, list(op.inputs)
         written = [*target, *self.arguments(op, callee, arguments)]
         kind = c.IntType.of(bits_of(op.results[0])) if op.results else c.VoidType()
-        properties = {} if callee is None else {"callee": StringAttr(callee)}
+        properties: dict[str, Attribute] = {} if callee is None else {"callee": StringAttr(callee)}
+        if self.unchanging(op):
+            properties["pure"] = IntAttr(1)
         return self.add(c.CallOp(operands=[written], properties=properties, result_types=[kind]))
+
+    def unchanging(self, op: Operation) -> bool:
+        """Whether a call is of another of the program's functions that, by its own C,
+        changes nothing its caller could see but what it gives back."""
+        program = self.context.analysis.program
+        if isinstance(op, high.CallOp):
+            function = program.function_named(op.callee.data)
+        else:
+            function = program.function_at(op.target.data) if isinstance(op, CallOp) else None
+        if function is None or function.entry == self.context.entry or not function.signature:
+            return False
+        return json.loads(function.signature).get("changes") is False
 
     def arguments(
         self, op: Operation, callee: str | None, arguments: Sequence[SSAValue]

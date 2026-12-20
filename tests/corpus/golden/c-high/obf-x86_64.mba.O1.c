@@ -52,13 +52,6 @@ int main(int argc, char **argv)
         local_1 = 7;
     }
     uint32_t local_2 = argc * 3;
-    uint32_t local_3 = opaque_square();
-    uint32_t local_4 = opaque_even((uint64_t)local_1);
-    uint32_t local_5 = mba_three(local_1, local_2, 5);
-    uint64_t local_6 = mba_long((uint64_t)local_1, (uint64_t)local_2);
-    uint32_t local_7 = mba_or(local_1, local_2);
-    uint32_t local_8 = mba_xor(local_1, local_2);
-    uint32_t local_9 = mba_sub(local_1, local_2);
-    __printf_chk(2, "%u %u %u %u %lu %u %d %d\n", mba_add(local_1, local_2), local_9, local_8, local_7, local_6, local_5, local_4, local_3);
+    __printf_chk(2, "%u %u %u %u %lu %u %d %d\n", mba_add(local_1, local_2), mba_sub(local_1, local_2), mba_xor(local_1, local_2), mba_or(local_1, local_2), mba_long((uint64_t)local_1, (uint64_t)local_2), mba_three(local_1, local_2, 5), (uint32_t)opaque_even((uint64_t)local_1), (uint32_t)opaque_square());
     return 0;
 }

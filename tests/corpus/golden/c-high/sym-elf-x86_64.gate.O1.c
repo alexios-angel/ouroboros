@@ -54,8 +54,6 @@ int main(int argc, char **argv)
         local_3 = 0;
         local_2 = 0;
     }
-    uint32_t local_4 = never(local_3);
-    uint32_t local_5 = low_bits(local_3);
-    __printf_chk(2, "%d %d %d\n", gate(local_3, local_2), local_5, local_4);
+    __printf_chk(2, "%d %d %d\n", gate(local_3, local_2), low_bits(local_3), (uint32_t)never(local_3));
     return 0;
 }

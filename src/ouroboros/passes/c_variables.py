@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from typing import cast
 
-from xdsl.dialects.builtin import ModuleOp, StringAttr
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
@@ -59,18 +59,66 @@ def work_of(assign: c.AssignOp) -> list[Operation]:
 
 
 def effects(ops: Iterable[Operation]) -> bool:
-    return any(isinstance(op, _EFFECTS) for op in ops)
+    return any(isinstance(op, _EFFECTS) and not pure(op) for op in ops)
+
+
+def pure(op: Operation) -> bool:
+    """Whether an operation is a call that changes nothing its caller could see."""
+    return isinstance(op, c.CallOp) and op.pure is not None
 
 
 def memory(ops: Iterable[Operation]) -> bool:
-    """Whether any of `ops` reads what a call could change. The name of an array gives
-    where it is, which none changes."""
+    """Whether any of `ops` reads what a call could change, a pure call among them. The
+    name of an array gives where it is, which none changes."""
     return any(
-        isinstance(op, c.ReadOp)
-        and not variable(op.place)
-        and not isinstance(c.held(op.place), c.ArrayType)
+        pure(op)
+        or (
+            isinstance(op, c.ReadOp)
+            and not variable(op.place)
+            and not isinstance(c.held(op.place), c.ArrayType)
+        )
         for op in ops
     )
+
+
+def own(place: SSAValue) -> bool:
+    """Whether a place is the function's own: a variable, a part of one, or an element of
+    one of its arrays, so that writing it changes nothing a caller could see."""
+    owner = place.owner
+    if isinstance(owner, c.MemberOp):
+        return own(owner.base)
+    if isinstance(owner, c.SubscriptOp):
+        base = owner.base.owner
+        return (
+            isinstance(base, c.ReadOp)
+            and isinstance(c.held(base.place), c.ArrayType)
+            and own(base.place)
+        )
+    return isinstance(owner, c.LocalOp | c.ParamOp)
+
+
+def settled(function: c.FuncOp, context: FunctionContext | None) -> None:
+    """Note in the signature whether the function's own C changes what a caller could see:
+    a place not its own written, or a call of another function not known to change nothing.
+    Where nothing does, its calls of itself are pure too."""
+    name = function.sym_name.data
+    selves = [
+        op
+        for op in function.walk()
+        if isinstance(op, c.CallOp) and op.callee is not None and op.callee.data == name
+    ]
+    changes = any(
+        (isinstance(op, c.CallOp) and op not in selves and not pure(op))
+        or (isinstance(op, c.AssignOp | c.StepOp) and not own(op.place))
+        or (isinstance(op, c.GotoOp) and op.value.blocks)
+        for op in function.walk()
+    )
+    signature = None if context is None else context.notes.get("signature")
+    if isinstance(signature, dict):
+        signature["changes"] = changes
+    if not changes:
+        for op in selves:
+            op.properties["pure"] = IntAttr(1)
 
 
 def worked_out_first(statement: Operation) -> Region | None:
@@ -230,6 +278,9 @@ class Copies:
     name = "c_copies"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for function in module.ops:
+            if isinstance(function, c.FuncOp):
+                settled(function, context)
         # The innermost first, so that an arm made one assignment can be chosen in turn.
         for op in reversed(list(module.walk())):
             if isinstance(op, c.IfOp):
