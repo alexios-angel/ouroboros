@@ -1,0 +1,690 @@
+"""Runs a function of the `c` dialect on numbers, as C would run it.
+
+The outliner asks what a function works out for inputs it makes up, so as to compare a
+part of it with what another function's machine code works out in the emulator for the
+same. A run keeps to C's rules: a whole number narrower than an `int` is promoted to one,
+the two sides of an operator are converted to one type as C's usual arithmetic
+conversions say, and a pointer moves in steps of what it points at. A value nothing gave
+is unknown; a test, a store or an index that needs it ends the run. So does what a run
+does not follow: a `goto`, a structure read as a value, a call through a pointer, a step
+budget spent. Every call is answered, not followed: what it gives back is the test's.
+
+Memory is a dictionary of bytes that the emulator reads and writes too: a byte nobody
+wrote is the file's where its segment is read-only, is made up from its address, the
+test and the calls made so far where it is not the run's own, and is unknown where it is
+the run's own, as a variable nobody set is.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import operator
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
+
+from ouroboros.db.program import ProgramDB
+from ouroboros.dialects import c
+from ouroboros.emulation.vm import evaluate
+from ouroboros.passes.c_variables import variable
+from ouroboros.sleigh.types import OPCODES
+
+# A C type as a run needs it: its width in bits, whether it is signed, and for a pointer
+# the size of what it points at (0 for a whole number).
+Kind = tuple[int, bool, int]
+INT: Kind = (32, True, 0)
+# Where a run keeps its variables that live in memory, and below the top of it the
+# emulator's stack: a run's own memory, which a call changes only where it is handed a
+# pointer into it.
+OWN_START = 0x7E00_0000_0000
+OWN_END = 0x8000_0000_0000
+# What a run asks for an input: a key and the type it wants, and gets a number or None.
+Answer = Callable[[tuple[Any, ...], Kind], int | None]
+_CODES = {name: code for code, name in OPCODES.items()}
+_WORD = (1 << 64) - 1
+_ARITHMETIC = {
+    "+": operator.add, "-": operator.sub, "*": operator.mul,
+    "&": operator.and_, "|": operator.or_, "^": operator.xor,
+}  # fmt: skip
+COMPARE = {
+    "==": operator.eq, "!=": operator.ne, "<": operator.lt,
+    "<=": operator.le, ">": operator.gt, ">=": operator.ge,
+}  # fmt: skip
+
+
+class Stuck(Exception):
+    """A run went where it does not follow."""
+
+
+class _Break(Exception):
+    pass
+
+
+class _Continue(Exception):
+    pass
+
+
+class _Return(Exception):
+    def __init__(self, value: int | None) -> None:
+        super().__init__()
+        self.value = value
+
+
+def fit(value: int, kind: Kind) -> int:
+    """`value` converted to `kind`, as C converts a whole number."""
+    bits, signed, _ = kind
+    if bits == 1:
+        return int(value != 0)
+    value &= (1 << bits) - 1
+    if signed and value >> (bits - 1):
+        return value - (1 << bits)
+    return value
+
+
+def promoted(kind: Kind) -> Kind:
+    return INT if not kind[2] and kind[0] < 32 else kind
+
+
+def common(a: Kind, b: Kind) -> Kind:
+    """The type C works an operator out in, for sides of types `a` and `b`. Addresses are
+    compared as unsigned numbers."""
+    a, b = promoted(a), promoted(b)
+    if a[2] or b[2]:
+        return (max(a[0], b[0]), False, 0)
+    if a[1] == b[1]:
+        return a if a[0] >= b[0] else b
+    unsigned, signed = (b, a) if a[1] else (a, b)
+    return unsigned if unsigned[0] >= signed[0] else signed
+
+
+def divided(a: int, b: int, symbol: str) -> int | None:
+    """`a / b` or `a % b` as C works them out, rounding towards zero."""
+    if not b:
+        return None
+    quotient = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        quotient = -quotient
+    return quotient if symbol == "/" else a - b * quotient
+
+
+def joined(symbol: str, a: int | None, b: int | None) -> int | None:
+    """`a && b` or `a || b`, known where the side that is known decides it."""
+    if symbol == "&&":
+        if a == 0 or b == 0:
+            return 0
+        return None if a is None or b is None else 1
+    if (a is not None and a != 0) or (b is not None and b != 0):
+        return 1
+    return None if a is None or b is None else 0
+
+
+def made(address: int, seed: int, epoch: int) -> int:
+    """A byte nobody wrote, made up from where it is, the test, and the calls before."""
+    x = (address * 0x9E3779B97F4A7C15 + seed * 0xD1B54A32D192ED03) & _WORD
+    x = (x + epoch * 0xBF58476D1CE4E5B9) & _WORD
+    x ^= x >> 31
+    x = (x * 0x94D049BB133111EB) & _WORD
+    return (x ^ (x >> 29)) & 0xFF
+
+
+def own(address: int) -> bool:
+    return OWN_START <= address < OWN_END
+
+
+class Memory(dict[int, int | None]):
+    """The bytes a run or the emulator wrote, over those nobody wrote. The emulator takes
+    it as its memory: a byte it finds here is never the file's."""
+
+    __slots__ = ("bigendian", "epoch", "program", "seed")
+
+    def __init__(self, program: ProgramDB, bigendian: bool, seed: int) -> None:
+        super().__init__()
+        self.program = program
+        self.bigendian = bigendian
+        self.seed = seed
+        self.epoch = 0
+
+    def fixed(self, address: int) -> bool:
+        """Whether a byte is the file's, in a segment nothing may write."""
+        segment = self.program.segment_at(address)
+        return segment is not None and not segment.writable
+
+    def __contains__(self, address: object) -> bool:
+        if dict.__contains__(self, address):
+            return True
+        return isinstance(address, int) and not own(address) and not self.fixed(address)
+
+    def __missing__(self, address: int) -> int:
+        return made(address, self.seed, self.epoch)
+
+    def byte(self, address: int) -> int | None:
+        if dict.__contains__(self, address):
+            return dict.__getitem__(self, address)
+        if own(address):
+            return None
+        if self.fixed(address):
+            found = self.program.read(address, 1)
+            return found[0] if found else None
+        return made(address, self.seed, self.epoch)
+
+    def load(self, address: int, size: int) -> int | None:
+        data = bytearray(size)
+        for index in range(size):
+            byte = self.byte(address + index)
+            if byte is None:
+                return None
+            data[index] = byte
+        return int.from_bytes(data, "big" if self.bigendian else "little")
+
+    def store(self, address: int, size: int, value: int | None) -> None:
+        if value is None:
+            self.update(dict.fromkeys(range(address, address + size)))
+            return
+        order = "big" if self.bigendian else "little"
+        data = (value & ((1 << (8 * size)) - 1)).to_bytes(size, order)
+        self.update(zip(range(address, address + size), data, strict=True))
+
+    def forget(self) -> None:
+        """What a call may have changed: every byte written that is not the run's own is
+        made up again, and differently."""
+        for address in [address for address in self if not own(address)]:
+            del self[address]
+        self.epoch += 1
+
+    def copied(self) -> Memory:
+        found = Memory(self.program, self.bigendian, self.seed)
+        found.epoch = self.epoch
+        found.update(self)
+        return found
+
+
+@dataclass(slots=True)
+class Ran:
+    """What one run did: whether it reached its end, or why it stopped; what it gave
+    back; the calls it made and what it stored outside its own memory, in order; each
+    read of memory, by the operation that made it; and what each watched operation
+    worked out, with the variables and the memory at that moment."""
+
+    finished: bool = False
+    why: str = ""
+    value: int | None = None
+    events: list[tuple[Any, ...]] = field(default_factory=list)
+    reads: list[tuple[Operation, int, int]] = field(default_factory=list)
+    seen: dict[Operation, tuple[int | None, dict[Any, int | None], Memory]] = field(
+        default_factory=dict
+    )
+
+
+class Machine:
+    """Runs one function of the `c` dialect, as many times as it is asked."""
+
+    def __init__(
+        self,
+        function: c.FuncOp,
+        program: ProgramDB,
+        pointer_size: int,
+        layouts: dict[str, list[tuple[int, int]]],
+    ) -> None:
+        self.function = function
+        self.program = program
+        self.word = 8 * pointer_size
+        self.layouts = layouts
+        self.kinds: dict[Attribute, Kind] = {}
+        self.typed: dict[SSAValue, Kind] = {}
+        self.addresses: dict[str, int | None] = {}
+        # Where each variable that lives in memory starts, and how big it is.
+        self.homes: dict[SSAValue, tuple[int, int]] = {}
+        start = OWN_START + 0x1000
+        for op in function.walk():
+            if isinstance(op, c.LocalOp | c.ParamOp) and self.in_memory(op.results[0]):
+                size = self.size(c.held(op.results[0]))
+                self.homes[op.results[0]] = (start, size)
+                start += (size + 15) & ~15
+        self.start_run(lambda key, kind: None, Memory(program, False, 0), 0, frozenset())
+
+    @staticmethod
+    def in_memory(place: SSAValue) -> bool:
+        return not variable(place) or isinstance(c.held(place), c.StructType)
+
+    def start_run(
+        self, answer: Answer, memory: Memory, budget: int, watched: frozenset[Operation]
+    ) -> None:
+        self.answer = answer
+        self.memory = memory
+        self.left = budget
+        self.watched = watched
+        self.ran = Ran()
+        self.at: dict[SSAValue, Any] = {}
+        self.env: dict[Any, int | None] = {}
+        self.calls = 0
+
+    def run(
+        self,
+        answer: Answer,
+        memory: Memory,
+        budget: int = 20_000,
+        watched: frozenset[Operation] = frozenset(),
+    ) -> Ran:
+        """Run the function once: its inputs and what each call gives back are
+        `answer`'s, and its memory is `memory`, which the run changes."""
+        self.start_run(answer, memory, budget, watched)
+        try:
+            self.enter()
+            self.block(self.function.body.block)
+            self.ran.finished = True
+        except _Return as returned:
+            self.ran.finished = True
+            self.ran.value = returned.value
+        except Stuck as stuck:
+            self.ran.why = str(stuck)
+        except (_Break, _Continue):
+            self.ran.why = "a jump out of no loop"
+        return self.ran
+
+    # Types
+
+    def kind(self, kind: Attribute) -> Kind:
+        found = self.kinds.get(kind)
+        if found is None:
+            found = self.kind_of_type(kind)
+            self.kinds[kind] = found
+        return found
+
+    def kind_of_type(self, kind: Attribute) -> Kind:
+        if isinstance(kind, c.LValueType):
+            return self.kind(kind.of)
+        if isinstance(kind, c.NamedType):
+            return self.kind(kind.canonical)
+        if isinstance(kind, c.IntType):
+            return (kind.bits.data, bool(kind.signed.data), 0)
+        if isinstance(kind, c.PointerType):
+            return (self.word, False, max(1, self.size(kind.pointee)))
+        if isinstance(kind, c.ArrayType):
+            return (self.word, False, max(1, self.size(kind.element)))
+        raise Stuck(f"a value of type {kind.name}")
+
+    def size(self, kind: Attribute) -> int:
+        """How many bytes a value of a type takes, as `sizeof` says."""
+        if isinstance(kind, c.NamedType):
+            return self.size(kind.canonical)
+        if isinstance(kind, c.IntType):
+            return max(1, (kind.bits.data + 7) // 8)
+        if isinstance(kind, c.PointerType):
+            return self.word // 8
+        if isinstance(kind, c.ArrayType):
+            return kind.count.data * self.size(kind.element)
+        if isinstance(kind, c.StructType):
+            fields = self.layouts.get(kind.tag.data, [])
+            return max((offset + size for offset, size in fields), default=1)
+        return 1
+
+    def kind_of(self, value: SSAValue) -> Kind:
+        """The type C gives an expression's value."""
+        found = self.typed.get(value)
+        if found is None:
+            found = self.worked_kind(value)
+            self.typed[value] = found
+        return found
+
+    def worked_kind(self, value: SSAValue) -> Kind:
+        op = value.owner
+        if isinstance(op, c.BinaryOp):
+            return self.binary_kind(op.op.data, self.kind_of(op.lhs), self.kind_of(op.rhs))
+        if isinstance(op, c.UnaryOp):
+            return INT if op.op.data == "!" else promoted(self.kind_of(op.operand))
+        if isinstance(op, c.SelectOp):
+            then, otherwise = self.kind_of(op.then), self.kind_of(op.otherwise)
+            return then if then[2] else common(then, otherwise)
+        if isinstance(op, c.AssignOp | c.StepOp):
+            return self.kind(c.held(op.place))
+        if isinstance(op, c.StringOp):
+            return (self.word, False, 1)
+        return self.kind(value.type)
+
+    def binary_kind(self, symbol: str, a: Kind, b: Kind) -> Kind:
+        if symbol in COMPARE or symbol in ("&&", "||"):
+            return INT
+        if symbol in ("<<", ">>"):
+            return promoted(a)
+        if symbol in ("+", "-") and a[2] and not b[2]:
+            return a
+        if symbol == "+" and b[2] and not a[2]:
+            return b
+        if symbol == "-" and a[2] and b[2]:
+            return (self.word, True, 0)
+        return common(a, b)
+
+    def operated(self, symbol: str, a: int | None, ka: Kind, b: int | None, kb: Kind) -> int | None:
+        """`a symbol b` for sides of types `ka` and `kb`, as C works it out."""
+        if a is None or b is None:
+            return None
+        kind = self.binary_kind(symbol, ka, kb)
+        if symbol in COMPARE:
+            shared = common(ka, kb)
+            return int(COMPARE[symbol](fit(a, shared), fit(b, shared)))
+        if symbol in ("<<", ">>"):
+            if not 0 <= b < kind[0]:
+                return None
+            return fit(a << b if symbol == "<<" else a >> b, kind)
+        if kind[2] and (ka[2] != kb[2]):
+            # A pointer and a number: the number counts what the pointer points at.
+            moved = b * ka[2] if ka[2] else a * kb[2]
+            return fit((a if ka[2] else b) + (moved if symbol == "+" else -moved), kind)
+        if ka[2] and kb[2] and symbol == "-":
+            return fit((a - b) // ka[2], kind)
+        if symbol in ("/", "%"):
+            found = divided(fit(a, kind), fit(b, kind), symbol)
+            return None if found is None else fit(found, kind)
+        return fit(_ARITHMETIC[symbol](fit(a, kind), fit(b, kind)), kind)
+
+    # Statements
+
+    def block(self, block: Block) -> None:
+        for op in block.ops:
+            self.statement(op)
+
+    def statement(self, op: Operation) -> None:
+        self.left -= 1
+        if self.left < 0:
+            raise Stuck("its step budget is spent")
+        match op:
+            case c.ExprOp():
+                self.worked(op.regions[0])
+            case c.IfOp():
+                self.branch(op)
+            case c.WhileOp() | c.DoOp():
+                self.loop(op)
+            case c.SwitchOp():
+                self.switch(op)
+            case c.ReturnOp():
+                region = op.regions[0]
+                raise _Return(None if c.expression_of(region) is None else self.worked(region))
+            case c.BreakOp():
+                raise _Break
+            case c.ContinueOp():
+                raise _Continue
+            case c.LocalOp() | c.ParamOp() | c.CommentOp():
+                pass
+            case _:
+                raise Stuck(f"a {op.name} statement")
+
+    def branch(self, op: c.IfOp) -> None:
+        if self.truth(op.cond):
+            self.block(op.then.block)
+        elif op.otherwise.blocks:
+            self.block(op.otherwise.block)
+
+    def loop(self, op: c.WhileOp | c.DoOp) -> None:
+        first = isinstance(op, c.DoOp)
+        with contextlib.suppress(_Break):
+            while first or self.truth(op.cond):
+                first = False
+                self.iteration(op.body.block)
+
+    def iteration(self, body: Block) -> None:
+        with contextlib.suppress(_Continue):
+            self.block(body)
+
+    def switch(self, op: c.SwitchOp) -> None:
+        """The case whose number the value is, and those after it, then the default, as
+        far as the first `break`; the default alone where no case is the value's."""
+        value = self.worked(op.value)
+        if value is None:
+            raise Stuck("a switch on an unknown value")
+        tested = c.expression_of(op.value)
+        assert tested is not None
+        kind = promoted(self.kind_of(tested))
+        numbers = [fit(number.data, kind) for number in op.values.data]
+        start = numbers.index(fit(value, kind)) if fit(value, kind) in numbers else len(numbers)
+        arms = [*op.cases, *([op.default] if op.default.blocks else [])]
+        try:
+            for region in arms[start:]:
+                self.block(region.block)
+        except _Break:
+            pass
+
+    def truth(self, region: Region) -> bool:
+        value = self.worked(region)
+        if value is None:
+            raise Stuck("a test of an unknown value")
+        return value != 0
+
+    def worked(self, region: Region) -> int | None:
+        """What an expression region works out, its operations worked out in order."""
+        at = self.at
+        for op in region.block.ops:
+            if type(op) is c.YieldOp:
+                return at[op.operands[0]]
+            self.left -= 1
+            handler = self.OPS.get(type(op))
+            if handler is None:
+                raise Stuck(f"the operation {op.name}")
+            value = handler(self, op)
+            at[op.results[0]] = value
+            if op in self.watched and op not in self.ran.seen:
+                self.ran.seen[op] = (value, dict(self.env), self.memory.copied())
+        raise Stuck("an expression that ends in no value")
+
+    # Places
+
+    def enter(self) -> None:
+        """Each variable made a place, and each parameter given its input."""
+        index = 0
+        for op in self.function.walk():
+            if not isinstance(op, c.LocalOp | c.ParamOp):
+                continue
+            place = op.results[0]
+            home = self.homes.get(place)
+            self.at[place] = place if home is None else (home[0], c.held(place))
+            if isinstance(op, c.ParamOp):
+                kind = self.kind(c.held(place))
+                given = self.answer(("param", index), kind)
+                self.put(self.at[place], c.held(place), None if given is None else fit(given, kind))
+                index += 1
+
+    def address(self, text: str) -> int | None:
+        """Where the global or function a name names is."""
+        if text not in self.addresses:
+            symbol = self.program.symbol_named(text)
+            function = None if symbol is not None else self.program.function_named(text)
+            found = symbol.address if symbol is not None else None
+            if function is not None:
+                found = function.entry
+            elif found is None and text.startswith(("DAT_", "FUN_")):
+                found = int(text[4:], 16)
+            self.addresses[text] = found
+        return self.addresses[text]
+
+    def load(self, place: Any, held: Attribute, op: Operation) -> int | None:
+        if type(place) is not tuple:
+            if place not in self.env and isinstance(place, str):
+                self.env[place] = self.answer(("name", place), self.kind(held))
+            return self.env.get(place)
+        address = place[0]
+        if isinstance(held, c.ArrayType):
+            # An array, read, is where it starts.
+            return address
+        kind = self.kind(held)
+        if address is None:
+            return None
+        size = self.size(held)
+        self.ran.reads.append((op, address, size))
+        raw = self.memory.load(address, size)
+        return None if raw is None else fit(raw, kind)
+
+    def put(self, place: Any, held: Attribute, value: int | None) -> None:
+        if type(place) is not tuple:
+            self.env[place] = value
+            return
+        address = place[0]
+        if address is None:
+            raise Stuck("a store to an unknown address")
+        size = self.size(held)
+        self.memory.store(address, size, value)
+        if not own(address):
+            self.ran.events.append(("store", address, size, value))
+
+    # Operations
+
+    def const(self, op: c.ConstOp) -> int:
+        return fit(op.value.data, self.kind(op.result.type))
+
+    def unknown(self, op: Operation) -> None:
+        return None
+
+    def name(self, op: c.NameOp) -> Any:
+        text = op.text.data
+        kind = op.result.type
+        if isinstance(kind, c.LValueType):
+            if text.startswith(("stack_", "uninit_")):
+                # The caller's stack, or one the function reads before it writes: an input.
+                return text
+            return (self.address(text), kind.of)
+        if text.startswith("in_"):
+            given = self.answer(("name", text), self.kind(kind))
+            return None if given is None else fit(given, self.kind(kind))
+        return self.address(text) if isinstance(kind, c.PointerType) else None
+
+    def read(self, op: c.ReadOp) -> int | None:
+        return self.load(self.at[op.place], c.held(op.place), op)
+
+    def addr(self, op: c.AddrOp) -> int | None:
+        place = self.at[op.place]
+        if type(place) is not tuple:
+            raise Stuck("the address of a variable kept in no memory")
+        return place[0]
+
+    def deref(self, op: c.DerefOp) -> tuple[int | None, Attribute]:
+        return (self.at[op.pointer], c.held(op.result))
+
+    def member(self, op: c.MemberOp) -> tuple[int | None, Attribute]:
+        place = self.at[op.base]
+        name = op.field.data.removeprefix("field_")
+        if type(place) is not tuple or not name.isalnum():
+            raise Stuck(f"the field {op.field.data}")
+        # A field is named by its offset in hexadecimal.
+        address = place[0]
+        return (None if address is None else address + int(name, 16), c.held(op.result))
+
+    def subscript(self, op: c.SubscriptOp) -> tuple[int | None, Attribute]:
+        base, index = self.at[op.base], self.at[op.index]
+        held = c.held(op.result)
+        if base is None or index is None:
+            return (None, held)
+        return (fit(base + index * self.size(held), (self.word, False, 0)), held)
+
+    def assign(self, op: c.AssignOp) -> int | None:
+        place, held = self.at[op.place], c.held(op.place)
+        kind = self.kind(held)
+        value = self.at[op.value]
+        if op.op.data:
+            old = self.load(place, held, op)
+            value = self.operated(op.op.data, old, kind, value, self.kind_of(op.value))
+        value = None if value is None else fit(value, kind)
+        self.put(place, held, value)
+        return value
+
+    def step(self, op: c.StepOp) -> int | None:
+        place, held = self.at[op.place], c.held(op.place)
+        kind = self.kind(held)
+        old = self.load(place, held, op)
+        new = self.operated(op.op.data, old, kind, 1, INT)
+        new = None if new is None else fit(new, kind)
+        self.put(place, held, new)
+        return old if op.post.data else new
+
+    def binary(self, op: c.BinaryOp) -> int | None:
+        if op.floating is not None:
+            raise Stuck("a comparison of floating-point numbers")
+        a, b = self.at[op.lhs], self.at[op.rhs]
+        symbol = op.op.data
+        if symbol in ("&&", "||"):
+            return joined(symbol, a, b)
+        return self.operated(symbol, a, self.kind_of(op.lhs), b, self.kind_of(op.rhs))
+
+    def unary(self, op: c.UnaryOp) -> int | None:
+        a = self.at[op.operand]
+        if a is None:
+            return None
+        if op.op.data == "!":
+            return int(a == 0)
+        kind = promoted(self.kind_of(op.operand))
+        return fit(-a if op.op.data == "-" else ~a, kind)
+
+    def cast(self, op: c.CastOp) -> int | None:
+        a = self.at[op.operand]
+        return None if a is None else fit(a, self.kind(op.result.type))
+
+    def select(self, op: c.SelectOp) -> int | None:
+        test = self.at[op.cond]
+        kind = self.kind_of(op.result)
+        then, otherwise = self.at[op.then], self.at[op.otherwise]
+        if test is None:
+            if then is None or otherwise is None:
+                return None
+            return fit(then, kind) if fit(then, kind) == fit(otherwise, kind) else None
+        chosen = then if test else otherwise
+        return None if chosen is None else fit(chosen, kind)
+
+    def call(self, op: c.CallOp) -> int | None:
+        if op.callee is None:
+            raise Stuck("a call through a pointer")
+        arguments = [
+            (self.at[value], self.kind_of(value), text_of(value)) for value in op.arguments
+        ]
+        kind = op.result.type
+        given = None
+        if not isinstance(kind, c.VoidType):
+            given = self.answer(("call", op.callee.data, self.calls), self.kind(kind))
+            given = None if given is None else fit(given, self.kind(kind))
+        self.ran.events.append(("call", op.callee.data, arguments, given))
+        self.calls += 1
+        if op.pure is None:
+            self.clobbered([value for value, _, _ in arguments])
+            self.memory.forget()
+        return given
+
+    def clobbered(self, values: list[int | None]) -> None:
+        """What a call is handed a pointer into of the run's own memory, made unknown."""
+        hit = [
+            home
+            for value in values
+            if value is not None and own(value)
+            for home in self.homes.values()
+            if home[0] <= value < home[0] + home[1]
+        ]
+        for start, size in hit:
+            self.memory.update(dict.fromkeys(range(start, start + size)))
+
+    def intrinsic(self, op: c.IntrinsicOp) -> int | None:
+        """An operation of p-code C has no operator for, worked out as the emulator does."""
+        code = _CODES.get(op.callee.data)
+        if code is None:
+            raise Stuck(f"the operation {op.callee.data}")
+        values = [self.at[value] for value in op.arguments]
+        sizes = [max(1, self.kind_of(value)[0] // 8) for value in op.arguments]
+        kind = self.kind(op.result.type)
+        if any(value is None for value in values):
+            return None
+        raw = [value % (1 << (8 * size)) for value, size in zip(values, sizes, strict=True)]
+        found = evaluate(code, raw, sizes, max(1, kind[0] // 8))
+        return None if found is None else fit(found, kind)
+
+    def compound(self, op: Operation) -> None:
+        raise Stuck("a compound literal")
+
+    OPS: ClassVar[dict[type[Operation], Callable[[Any, Any], Any]]] = {
+        c.ConstOp: const, c.StringOp: unknown, c.UndefinedOp: unknown, c.NameOp: name,
+        c.ReadOp: read, c.AddrOp: addr, c.DerefOp: deref, c.MemberOp: member,
+        c.SubscriptOp: subscript, c.AssignOp: assign, c.StepOp: step, c.BinaryOp: binary,
+        c.UnaryOp: unary, c.CastOp: cast, c.SelectOp: select, c.CallOp: call,
+        c.IntrinsicOp: intrinsic, c.CompoundOp: compound,
+    }  # fmt: skip
+
+
+def text_of(value: SSAValue) -> str | None:
+    """The text of a string literal an argument is."""
+    owner = value.owner
+    return owner.text.data if isinstance(owner, c.StringOp) else None

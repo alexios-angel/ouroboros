@@ -1,0 +1,374 @@
+"""Running a function of the `c` dialect on numbers, as C would run it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import pytest
+from tests.support import CORPUS, analysed
+from tests.unit.test_c_passes import U32, Built
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
+from xdsl.ir import Attribute, Block, Region, SSAValue
+
+from ouroboros.analysis.session import Analysis
+from ouroboros.core.registry import registry
+from ouroboros.dialects import c
+from ouroboros.passes.c_eval import OWN_START, Machine, Memory, Ran
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.pipeline import PassPipeline
+
+I32 = c.IntType.of(32, True)
+I64 = c.IntType.of(64, True)
+U8 = c.IntType.of(8)
+U64 = c.IntType.of(64)
+STRUCT = c.StructType(StringAttr("s"))
+
+
+@pytest.fixture(scope="module")
+def basic(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
+    with analysed(tmp_path_factory.mktemp("eval"), CORPUS / "elf-x86_64" / "basic.O2") as found:
+        yield found
+
+
+def ran(f: Built, analysis: Analysis, answer: Callable[..., Any] = lambda key, kind: None) -> Ran:
+    machine = Machine(f.function, analysis.program, analysis.pointer_size, {})
+    return machine.run(answer, Memory(analysis.program, False, 1), budget=200)
+
+
+def number(f: Built, value: int, kind: Attribute = I32) -> SSAValue:
+    return f.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
+
+
+def operation(f: Built, symbol: str, a: SSAValue, b: SSAValue) -> SSAValue:
+    properties = {"op": StringAttr(symbol)}
+    return f.add(c.BinaryOp(operands=[a, b], properties=properties, result_types=[U32]))
+
+
+def negated(f: Built, a: SSAValue) -> SSAValue:
+    properties = {"op": StringAttr("!")}
+    return f.add(c.UnaryOp(operands=[a], properties=properties, result_types=[c.BOOL]))
+
+
+def unknown(f: Built) -> SSAValue:
+    return f.add(c.UndefinedOp(result_types=[I32]))
+
+
+def name(f: Built, text: str, kind: Attribute) -> SSAValue:
+    return f.add(c.NameOp(properties={"text": StringAttr(text)}, result_types=[kind]))
+
+
+def field(f: Built, address: int, offset: int) -> SSAValue:
+    """`&((struct s *)address)->field_<offset>`."""
+    pointer = number(f, address, c.PointerType(STRUCT))
+    place = f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(STRUCT)]))
+    properties = {"field": StringAttr(f"field_{offset:x}")}
+    member = c.MemberOp(operands=[place], properties=properties, result_types=[c.LValueType(U32)])
+    return f.add(c.AddrOp(operands=[f.add(member)], result_types=[POINTER]))
+
+
+def carried(f: Built, a: SSAValue, b: SSAValue) -> SSAValue:
+    properties = {"callee": StringAttr("INT_CARRY")}
+    return f.add(c.IntrinsicOp(operands=[[a, b]], properties=properties, result_types=[c.BOOL]))
+
+
+POINTER = c.PointerType(U32)
+WORKED = [
+    # Narrow numbers are promoted to `int` before they are added.
+    (lambda f: operation(f, "+", number(f, 200, U8), number(f, 100, U8)), 300),
+    # A signed side meets an unsigned one of its width as unsigned.
+    (lambda f: operation(f, "<", number(f, -1), number(f, 1, U32)), 0),
+    (lambda f: operation(f, "<", number(f, -1), number(f, 1)), 1),
+    (lambda f: operation(f, "+", number(f, 1 << 40, I64), number(f, 1)), (1 << 40) + 1),
+    (lambda f: operation(f, "-", negated(f, number(f, 5, U64)), number(f, 1)), -1),
+    (lambda f: f.select(number(f, 1), number(f, -1, U32), number(f, 0)), 0xFFFF_FFFF),
+    (lambda f: f.select(unknown(f), number(f, 4), number(f, 4)), 4),
+    (lambda f: f.unary("-", number(f, 5)), -5),
+    # A side nobody knows does not matter where the other decides.
+    (lambda f: operation(f, "&&", number(f, 0), unknown(f)), 0),
+    (lambda f: operation(f, "||", unknown(f), number(f, 1)), 1),
+    # Division rounds towards zero, and the remainder takes the sign of what is divided.
+    (lambda f: operation(f, "/", number(f, -7), number(f, 2)), -3),
+    (lambda f: operation(f, "%", number(f, -7), number(f, 2)), -1),
+    (lambda f: operation(f, "/", number(f, -7, U32), number(f, 2, U32)), 0x7FFF_FFFC),
+    (lambda f: operation(f, "/", number(f, 7), number(f, 0)), None),
+    # A signed number shifts in its sign, and a shift by its width or more is not known.
+    (lambda f: operation(f, ">>", number(f, -8), number(f, 1)), -4),
+    (lambda f: operation(f, ">>", number(f, -8, U32), number(f, 1)), 0x7FFF_FFFC),
+    (lambda f: operation(f, "<<", number(f, 1), number(f, 32)), None),
+    (lambda f: operation(f, "<<", number(f, 1), number(f, 40, I64)), None),
+    # A pointer moves in steps of what it points at.
+    (lambda f: operation(f, "+", number(f, 0x1000, POINTER), number(f, 3)), 0x100C),
+    (lambda f: operation(f, "-", number(f, 0x100C, POINTER), number(f, 0x1000, POINTER)), 3),
+    (lambda f: operation(f, "-", number(f, 0x1000, POINTER), number(f, 0x100C, POINTER)), -3),
+    (lambda f: operation(f, ">", number(f, -0x10000, POINTER), number(f, 0x1000, POINTER)), 1),
+    (lambda f: field(f, 0x2000, 8), 0x2008),
+    # Names: a function or a datum by its address, and inputs as the test gives them.
+    (lambda f: name(f, "FUN_00001234", POINTER), 0x1234),
+    (lambda f: name(f, "in_RDI", I32), 9),
+    (lambda f: f.read(name(f, "stack_8", c.LValueType(I32))), 9),
+    # An operation of p-code C has no operator for works on numbers of its width.
+    (lambda f: carried(f, number(f, -1, U32), number(f, 1, U32)), 1),
+    # A truth of a number is whether it is other than zero.
+    (lambda f: f.add(c.CastOp(operands=[number(f, 2)], result_types=[c.BOOL])), 1),
+    (lambda f: negated(f, number(f, 2)), 0),
+]
+
+
+@pytest.mark.parametrize(("build", "value"), WORKED)
+def test_numbers_are_worked_out_as_c_works_them_out(
+    basic: Analysis, build: Callable[[Built], SSAValue], value: int | None
+) -> None:
+    f = Built(I32)
+    f.returning(build(f))
+    found = ran(f, basic, lambda key, kind: 9)
+    assert found.finished and found.value == value
+
+
+def switched(value: int | None) -> Built:
+    """`switch (value) { case 1: x = 10; case 2: x += 5; break; default: x = 99; }`, then
+    `return x`, with `x` set to 1 first."""
+    f = Built(U32)
+    x = f.local("x")
+    f.statement(f.assign(x, number(f, 1, U32)))
+    test = f.region(unknown(f) if value is None else number(f, value, U32))
+    one, two, default = Block(), Block(), Block()
+    with f.inside(one):
+        f.statement(f.assign(x, number(f, 10, U32)))
+    with f.inside(two):
+        f.statement(f.assign(x, operation(f, "+", f.read(x), number(f, 5, U32))))
+        f.jump(c.BreakOp)
+    with f.inside(default):
+        f.statement(f.assign(x, number(f, 99, U32)))
+    values = {"values": ArrayAttr([IntAttr(1), IntAttr(2)])}
+    arms = [test, Region(default), [Region(one), Region(two)]]
+    f.block.add_op(c.SwitchOp(properties=values, regions=arms))
+    f.returning(f.read(x))
+    return f
+
+
+def test_a_switch_runs_from_its_case_on_to_a_break(basic: Analysis) -> None:
+    assert [ran(switched(value), basic).value for value in (1, 2, 3)] == [15, 6, 99]
+
+
+def test_a_test_of_an_unknown_value_ends_the_run(basic: Analysis) -> None:
+    f = Built(U32)
+    with f.branch(unknown(f)):
+        f.returning(number(f, 1))
+    f.returning(number(f, 2))
+    assert ran(f, basic).why == "a test of an unknown value"
+    assert ran(switched(None), basic).why == "a switch on an unknown value"
+
+
+def test_a_do_loop_runs_once_before_its_test_and_goes_on_from_a_continue(
+    basic: Analysis,
+) -> None:
+    """`do { i += 1; if (i == 2) continue; s += i; } while (i < 5 && s > 0); return s;`"""
+    f = Built(U32)
+    i, s = f.local("i"), f.local("s")
+    for place in (i, s):
+        f.statement(f.assign(place, number(f, 0)))
+    body = Block()
+    with f.inside(body):
+        f.statement(f.assign(i, operation(f, "+", f.read(i), number(f, 1))))
+        with f.branch(operation(f, "==", f.read(i), number(f, 2))):
+            f.jump(c.ContinueOp)
+        f.statement(f.assign(s, operation(f, "+", f.read(s), f.read(i))))
+    below = operation(f, "<", f.read(i), number(f, 5))
+    test = f.region(operation(f, "&&", below, operation(f, ">", f.read(s), number(f, 0))))
+    f.block.add_op(c.DoOp(regions=[Region(body), test]))
+    f.returning(f.read(s))
+    assert ran(f, basic).value == 1 + 3 + 4 + 5
+
+
+def test_assignments_and_steps_keep_to_their_variables_type(basic: Analysis) -> None:
+    """`x = 300; x += 3; return x++ * 1000 + x;` for an 8-bit `x`."""
+    f = Built(I32)
+    x = f.local("x", U8)
+    f.statement(f.assign(x, number(f, 300)))
+    plus = {"op": StringAttr("+")}
+    added = c.AssignOp(operands=[x, number(f, 3)], properties=plus, result_types=[U8])
+    f.statement(f.add(added))
+    post = {"op": StringAttr("+"), "post": IntAttr(1)}
+    stepped = f.add(c.StepOp(operands=[x], properties=post, result_types=[U8]))
+    f.returning(operation(f, "+", operation(f, "*", stepped, number(f, 1000)), f.read(x)))
+    assert ran(f, basic).value == 47 * 1000 + 48
+
+
+def test_parameters_are_given_in_order_and_converted(basic: Analysis) -> None:
+    f = Built(I32)
+    places = []
+    for text, kind in (("a", c.IntType.of(8, True)), ("b", I32)):
+        made = c.ParamOp(
+            properties={"sym_name": StringAttr(text)}, result_types=[c.LValueType(kind)]
+        )
+        f.body.add_op(made)
+        places.append(made.result)
+    f.returning(operation(f, "+", f.read(places[0]), f.read(places[1])))
+    given = {("param", 0): 300, ("param", 1): 7}
+    assert ran(f, basic, lambda key, kind: given[key]).value == 44 + 7
+
+
+def test_a_function_named_is_where_it_starts(basic: Analysis) -> None:
+    main = basic.program.function_named("main")
+    assert main is not None
+    f = Built(U64)
+    f.returning(name(f, "main", POINTER))
+    assert ran(f, basic).value == main.entry
+
+
+def test_a_run_spends_a_step_on_each_statement_and_operation(basic: Analysis) -> None:
+    """Five steps come before the last statement: two statements, two operations and the
+    `return` itself."""
+    f = Built(U32)
+    x = f.local("x")
+    f.statement(f.assign(x, number(f, 5, U32)))
+    f.returning(number(f, 1, U32))
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    runs = [
+        machine.run(lambda key, kind: None, Memory(basic.program, False, 1), budget)
+        for budget in (4, 5)
+    ]
+    assert [found.finished for found in runs] == [False, True]
+
+
+def test_a_store_outside_the_run_is_an_event_and_a_call_makes_it_up_again(
+    basic: Analysis,
+) -> None:
+    f = Built(U32)
+    f.statement(f.assign(name(f, "DAT_00002000", c.LValueType(U32)), number(f, 7, U32)))
+    f.statement(f.call("g"))
+    f.returning(f.read(name(f, "DAT_00002000", c.LValueType(U32))))
+    found = ran(f, basic)
+    assert found.events[0] == ("store", 0x2000, 4, 7) and found.value not in (7, None)
+    f = Built(U32)
+    place = f.add(c.DerefOp(operands=[unknown(f)], result_types=[c.LValueType(U32)]))
+    f.statement(f.assign(place, number(f, 1, U32)))
+    assert ran(f, basic).why == "a store to an unknown address"
+
+
+def test_a_watched_operation_is_seen_with_the_variables_and_memory_it_met(
+    basic: Analysis,
+) -> None:
+    f = Built(U32)
+    x = f.local("x")
+    f.statement(f.assign(x, number(f, 5, U32)))
+    loaded = f.read(name(f, "DAT_00002000", c.LValueType(U32)))
+    total = operation(f, "+", f.read(x), loaded)
+    f.returning(total)
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    memory = Memory(basic.program, False, 1)
+    found = machine.run(lambda key, kind: None, memory, watched=frozenset([total.owner]))
+    value, variables, seen = found.seen[total.owner]
+    assert value == found.value and variables == {x: 5}
+    assert seen.load(0x2000, 4) == value - 5 and found.reads == [(loaded.owner, 0x2000, 4)]
+
+
+def stored_then_called(pure: bool) -> Built:
+    """`frame[0] = 7; g(&frame[2]); return frame[0];` for an array kept in memory."""
+    f = Built(U32)
+    frame = f.local("frame", c.ArrayType(U32, IntAttr(4)))
+    first = f.add(c.SubscriptOp(operands=[f.read(frame), number(f, 0)],
+                                result_types=[c.LValueType(U32)]))  # fmt: skip
+    f.statement(f.assign(first, number(f, 7, U32)))
+    properties: dict[str, Attribute] = {"callee": StringAttr("g")}
+    if pure:
+        properties["pure"] = IntAttr(1)
+    third = f.add(c.SubscriptOp(operands=[f.read(frame), number(f, 2)],
+                                result_types=[c.LValueType(U32)]))  # fmt: skip
+    arguments = [f.add(c.AddrOp(operands=[third], result_types=[POINTER]))]
+    f.statement(f.add(c.CallOp(operands=[arguments], properties=properties, result_types=[U32])))
+    first = f.add(c.SubscriptOp(operands=[f.read(frame), number(f, 0)],
+                                result_types=[c.LValueType(U32)]))  # fmt: skip
+    f.returning(f.read(first))
+    return f
+
+
+def test_a_call_that_changes_memory_forgets_what_it_is_handed(basic: Analysis) -> None:
+    kept = ran(stored_then_called(pure=True), basic, lambda key, kind: 5)
+    lost = ran(stored_then_called(pure=False), basic, lambda key, kind: 5)
+    assert (kept.value, lost.value) == (7, None)
+    assert lost.finished and lost.events[0][:2] == ("call", "g")
+    assert lost.events[0][2][0][0] >= OWN_START and lost.events[0][3] == 5
+
+
+def test_memory_is_the_runs_the_files_or_made_up(basic: Analysis) -> None:
+    program = basic.program
+    memory = Memory(program, False, 3)
+    assert memory.load(OWN_START, 4) is None and OWN_START not in memory
+    memory.store(OWN_START, 4, 0x0102_0304)
+    assert memory.load(OWN_START + 1, 2) == 0x0203
+    memory.store(OWN_START + 8, 4, 1)
+    memory.store(OWN_START + 8, 2, None)
+    assert memory.load(OWN_START + 8, 4) is None
+    fixed = next(s for s in program.segments() if not s.writable and s.file_size >= 8)
+    assert memory.load(fixed.start, 8) == int.from_bytes(program.read(fixed.start, 8), "little")
+    assert fixed.start not in memory
+    elsewhere = 0x10_0000_0000
+    before = memory.load(elsewhere, 8)
+    assert elsewhere in memory and before == Memory(program, False, 3).load(elsewhere, 8)
+    memory.forget()
+    assert memory.load(elsewhere, 8) != before and memory.load(OWN_START, 4) == 0x0102_0304
+    assert memory.copied().load(elsewhere, 8) == memory.load(elsewhere, 8)
+
+
+def gcd(a: int, b: int) -> int:
+    while b:
+        a, b = b, a % b
+    return a
+
+
+def collatz(n: int) -> int:
+    steps = 0
+    while n != 1:
+        n = n // 2 if n % 2 == 0 else 3 * n + 1
+        steps += 1
+    return steps
+
+
+def printed(n: int) -> list[int]:
+    """What `basic.c`'s `main` prints for `n`, but `fib`'s value, which a call gives."""
+    table = {0: 10, 1: 21, 2: 32, 3: 43, 4: 54, 5: 65, 7: 87}
+    fold = n % 8 if n >= 0 else -(-n % 8)
+    return [gcd(n * 12 % 2**32, 18), table.get(fold, -1) % 2**32, n * (n + 1) // 2 if n > 0 else 0,
+            collatz((n + 1) % 2**64)]  # fmt: skip
+
+
+def raised(analysis: Analysis, name: str, last: str) -> c.FuncOp:
+    """The function `name` of a program, raised to C as far as the pass `last`."""
+    pipeline = PassPipeline(emitter="c-high")
+    steps = pipeline.steps()
+    function = analysis.program.function_named(name)
+    assert function is not None
+    context = FunctionContext(analysis, function.entry, pipeline.given())
+    module = pipeline.begin(context)
+    for step in steps[: steps.index(last) + 1]:
+        registry.get("passes", step).apply(module, context)
+    return next(op for op in module.ops if isinstance(op, c.FuncOp))
+
+
+def main_given(argc: int, n: int) -> Callable[[tuple[Any, ...], Any], int]:
+    """Answers for `main`: `argc`, a made-up `argv`, `n` from `strtol`, and for every
+    other call 1000 and the number of calls before it."""
+
+    def answer(key: tuple[Any, ...], kind: Any) -> int:
+        if key[0] != "call":
+            return argc if key == ("param", 0) else 0x5000_0000
+        return n if key[1] == "strtol" else 1000 + key[2]
+
+    return answer
+
+
+def test_a_corpus_main_prints_what_its_source_works_out(basic: Analysis) -> None:
+    function = raised(basic, "main", "c_copies")
+    machine = Machine(function, basic.program, basic.pointer_size, {})
+    for argc, n in [(1, 10), (2, 0), (2, 1), (2, 5), (2, 7), (2, 12), (2, 100), (2, -1)]:
+        found = machine.run(main_given(argc, n), Memory(basic.program, False, 7))
+        if n == -1:
+            # `collatz(0)` never ends.
+            assert found.why == "its step budget is spent"
+            continue
+        calls = [event for event in found.events if event[0] == "call"]
+        values = [value for value, _, _ in calls[-1][2][2:]]
+        fib = 1000 + (argc > 1)
+        assert found.finished and values == [*printed(n)[:1], fib, *printed(n)[1:]], (argc, n)
