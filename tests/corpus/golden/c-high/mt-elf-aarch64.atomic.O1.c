@@ -15,7 +15,7 @@ uint64_t bump(uint64_t param_1)
 
 uint64_t claim(uint64_t param_1)
 {
-    return (uint64_t)!!atomic_compare_exchange_strong(&owner, &(uint64_t){0}, param_1);
+    return !!atomic_compare_exchange_strong(&owner, &(uint64_t){0}, param_1);
 }
 
 uint64_t swap_owner(uint64_t param_1)

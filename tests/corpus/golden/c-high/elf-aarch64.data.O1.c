@@ -19,7 +19,7 @@ uint64_t total_name_length(uint64_t param_1, int32_t param_2)
 {
     if (param_2 < 1) return 0;
     uint64_t local_1 = 0;
-    uint64_t local_2 = (uint64_t)(uint32_t)param_2;
+    uint64_t local_2 = (uint32_t)param_2;
     uint64_t local_3 = param_1 + 8;
     bool local_5;
     do {

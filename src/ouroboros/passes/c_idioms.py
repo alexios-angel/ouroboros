@@ -1,14 +1,15 @@
 """Passes over the `c` dialect that write a raised function in C's own idioms: an
 assignment that reads the place it writes as `x += y` or `x++`, a choice between a
 truth and 0 or 1 as `&&` or `||`, a number compared with something else on the right,
-and loops as `for`, `while (t)` and `do ... while (t)` where their shape allows. After
-rev.ng's Clift transforms, read for their ideas; none of their code is here.
+a cast C makes anyway left unwritten, and loops as `for`, `while (t)` and
+`do ... while (t)` where their shape allows. After rev.ng's Clift transforms, read for
+their ideas; none of their code is here.
 """
 
 from __future__ import annotations
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Operation, Region, SSAValue
+from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
@@ -186,16 +187,36 @@ def mirrored(op: c.BinaryOp) -> None:
         op.properties["op"] = StringAttr(MIRRORED[symbol])
 
 
+def implied(op: c.CastOp, returns: Attribute) -> None:
+    """A cast from one whole number to another marked as one C makes anyway, so that it
+    is not written: of all of what is assigned to a place of its type, or given back by
+    a function that returns its type, which C converts as the cast does."""
+    kind = op.result.type
+    if not isinstance(op.operand.type, c.IntType) or not isinstance(kind, c.IntType):
+        return
+    user = next((use.operation for use in op.result.uses), None)
+    if isinstance(user, c.AssignOp) and not user.op.data:
+        wanted = c.held(user.place)
+    elif isinstance(user, c.YieldOp) and isinstance(user.parent_op(), c.ReturnOp):
+        wanted = returns
+    else:
+        return
+    # A cast to one bit is left as it is: what C makes of one is any bit set.
+    if wanted == kind and kind != c.BOOL:
+        op.properties["implicit"] = IntAttr(1)
+
+
 @register_pass
 class Operators:
     """Writes C's operators where they say more: `x op= y`, `x++` or `x--` for an
     assignment that reads the place it writes, `&&` or `||` for a choice between a truth
-    and 0 or 1, `!` taken into the comparisons it turns over, and a number compared
-    with something else on the right."""
+    and 0 or 1, `!` taken into the comparisons it turns over, a number compared with
+    something else on the right, and no cast where C makes it anyway."""
 
     name = "c_operators"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        returns = next(op for op in module.ops if isinstance(op, c.FuncOp)).returns
         for op in list(module.walk()):
             if op.parent_block() is None:
                 continue  # taken away by the rewrite of an expression it was in
@@ -208,6 +229,8 @@ class Operators:
                 pushed(op)
             elif isinstance(op, c.BinaryOp):
                 mirrored(op)
+            elif isinstance(op, c.CastOp):
+                implied(op, returns)
 
 
 # Loops

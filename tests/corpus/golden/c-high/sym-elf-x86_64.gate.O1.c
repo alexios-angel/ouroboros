@@ -108,9 +108,9 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
         if (param_1 <= 2) {
             local_2 = 0;
         } else {
-            local_2 = (uint32_t)strtol(param_2->field_10, 0, 10);
+            local_2 = strtol(param_2->field_10, 0, 10);
         }
-        local_3 = (uint32_t)local_1;
+        local_3 = local_1;
     } else {
         local_3 = 0;
         local_2 = 0;

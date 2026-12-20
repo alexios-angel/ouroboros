@@ -107,7 +107,7 @@ L19:
 L21:
     goto L22;
 L22:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = (uint32_t)*(uint8_t *)(local_1 + 2);
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = *(uint8_t *)(local_1 + 2);
     local_3 = local_1 + 3;
     goto L23;
 L20:
@@ -146,7 +146,7 @@ L8:
     local_3 = local_1 + 1 + (int64_t)(int32_t)((int32_t)(int8_t)*(uint8_t *)(local_1 + 1) + 1);
     goto L23;
 L6:
-    local_7 = (uint64_t)((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
+    local_7 = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
     goto L26;
 L3:
     local_7 = 0;
@@ -209,7 +209,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     if (param_1 <= 1) {
         local_1 = 48;
     } else {
-        local_1 = (uint32_t)atoi(*(uint64_t *)(param_2 + 8));
+        local_1 = atoi(*(uint64_t *)(param_2 + 8));
     }
     uint32_t local_2 = param_1 * 36;
     virt_triple(local_1);

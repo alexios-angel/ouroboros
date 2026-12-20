@@ -104,7 +104,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     if (param_1 <= 1) {
         local_1 = 7;
     } else {
-        local_1 = (uint32_t)atoi(*(uint64_t *)(param_2 + 8));
+        local_1 = atoi(*(uint64_t *)(param_2 + 8));
     }
     uint32_t local_2 = param_1 * 3;
     opaque_square((uint64_t)local_2);

@@ -96,7 +96,7 @@ uint64_t fresh(void)
 uint64_t stops(uint32_t param_1)
 {
     if (param_1 == 7) return exit(1);
-    return (uint64_t)param_1;
+    return param_1;
 }
 
 uint8_t main(uint32_t param_1, uint64_t param_2)

@@ -71,7 +71,7 @@ uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 
 uint64_t flat_gcd(uint32_t param_1, uint64_t param_2)
 {
-    uint64_t local_1 = (uint64_t)param_1;
+    uint64_t local_1 = param_1;
     uint32_t local_2 = 0;
     uint8_t local_3;
     uint64_t local_4;
@@ -81,9 +81,9 @@ uint64_t flat_gcd(uint32_t param_1, uint64_t param_2)
         local_3 = local_2 == 0xffffffff;
         if (!local_3) {
             if (local_2 == 1) {
-                local_4 = (uint64_t)(uint32_t)param_2;
+                local_4 = (uint32_t)param_2;
                 local_5 = 0;
-                param_2 = (uint64_t)((uint32_t)local_1 % (uint32_t)param_2);
+                param_2 = (uint32_t)local_1 % (uint32_t)param_2;
             } else {
                 local_5 = local_2 == 2 ? 0xffffffff : (uint32_t)((uint32_t)param_2 == 0) + 1;
                 local_4 = local_1;
@@ -111,7 +111,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_1;
 
     if (param_1 > 1) {
-        local_1 = (uint32_t)strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
     } else {
         local_1 = 48;
     }

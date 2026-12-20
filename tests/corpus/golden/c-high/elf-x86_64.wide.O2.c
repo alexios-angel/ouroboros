@@ -136,12 +136,12 @@ uint32_t hash(uint64_t param_1)
     uint8_t local_1 = *(uint8_t *)param_1;
     if (local_1 == 0) return 0x811c9dc5;
     uint32_t local_2 = 0x811c9dc5;
-    uint32_t local_3 = (uint32_t)local_1;
+    uint32_t local_3 = local_1;
     uint8_t local_4;
     do {
         local_4 = *(uint8_t *)(param_1 + 1);
         local_2 = (local_2 ^ local_3) * 0x1000193;
-        local_3 = (uint32_t)local_4;
+        local_3 = local_4;
         param_1++;
     } while (local_4 != 0);
     return local_2;
@@ -167,7 +167,7 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
                     if (!local_3) {
                         local_4 = local_2 - 1;
                     }
-                    local_1 = (uint32_t)local_2;
+                    local_1 = local_2;
                     local_2 = local_4;
                 } while (!local_3);
             }
@@ -198,10 +198,10 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
         local_13 = 0;
     } else if (param_3 <= param_2) {
         uint64_t local_14 = param_3 != 0 ? param_3 : (uint64_t)(1 / (unsigned __int128)param_3);
-        local_11 = (uint64_t)((((unsigned __int128)(param_2 % local_14) << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)local_14);
+        local_11 = (((unsigned __int128)(param_2 % local_14) << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)local_14;
         local_12 = 0;
     } else {
-        local_13 = (uint64_t)((((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3);
+        local_13 = (((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3;
         local_12 = 1;
     }
     return local_12 ? local_13 : local_11;

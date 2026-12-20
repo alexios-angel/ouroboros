@@ -8,11 +8,11 @@ uint64_t entry(void)
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     if (param_2 == 0) return param_1;
-    uint32_t local_1 = (uint32_t)param_1;
+    uint32_t local_1 = param_1;
     uint64_t local_3;
     while (1) {
         uint32_t local_2 = param_2 == 0 ? 0 : local_1 / param_2;
-        local_3 = (uint64_t)param_2;
+        local_3 = param_2;
         uint32_t local_4 = local_2 * param_2;
         uint32_t local_5 = local_1 - local_4;
         if (local_1 == local_4) break;
@@ -77,7 +77,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_3 = 18;
     uint64_t local_4;
     while (1) {
-        local_4 = (uint64_t)local_3;
+        local_4 = local_3;
         uint32_t local_5 = (local_3 == 0 ? 0 : local_2 / local_3) * local_3;
         uint32_t local_6 = local_2 - local_5;
         if (local_2 == local_5) break;
@@ -99,9 +99,9 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     } else {
         uint32_t local_14 = ((uint32_t *)0x100046c)[local_9];
         local_10 = local_1 < 1;
-        local_11 = (uint64_t)local_14;
+        local_11 = local_14;
         local_12 = local_1 - 1;
-        local_13 = (uint64_t)local_14;
+        local_13 = local_14;
     }
     uint32_t local_15;
     uint64_t local_16;
@@ -114,7 +114,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
         local_11 = local_13;
         local_18 = 0;
     } else {
-        local_18 = (uint64_t)((local_1 << 1) + (uint32_t)(((uint64_t)local_12 * (uint64_t)(local_1 - 2)) >> 1) - 1);
+        local_18 = (local_1 << 1) + (uint32_t)(((uint64_t)local_12 * (uint64_t)(local_1 - 2)) >> 1) - 1;
         local_15 = 1;
     }
     if (local_15) {
@@ -122,7 +122,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
         uint64_t local_20 = (int64_t)(int32_t)(local_1 + 1);
         do {
             local_19++;
-            local_17 = (uint64_t)local_19;
+            local_17 = local_19;
             local_20 = (local_20 & 0x1) == 0 ? local_20 >> 1 : local_20 * 3 + 1;
         } while (local_20 != 1);
     } else {

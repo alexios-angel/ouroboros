@@ -41,10 +41,10 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
         uint64_t local_3 = strtol(param_2->field_8, 0, 10);
         if (param_1 != 2) {
             uint64_t local_4 = strtol(param_2->field_10, 0, 10);
-            local_1 = (uint32_t)local_3;
-            local_2 = (uint32_t)local_4;
+            local_1 = local_3;
+            local_2 = local_4;
         } else {
-            local_1 = (uint32_t)local_3;
+            local_1 = local_3;
             local_2 = 0;
         }
     }

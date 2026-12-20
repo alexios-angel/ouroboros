@@ -76,7 +76,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
     do {
         switch (*(uint8_t *)param_1) {
         case 0:
-            ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = (uint32_t)*(uint8_t *)(param_1 + 2);
+            ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = *(uint8_t *)(param_1 + 2);
             local_3 = param_1 + 3;
             local_1 = 0;
             local_2 = 1;
@@ -151,7 +151,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
     case 1:
         return 0;
     default:
-        return (uint64_t)((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_9 + 1) & 0x3];
+        return ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_9 + 1) & 0x3];
     }
 }
 
@@ -197,7 +197,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_1;
 
     if (param_1 > 1) {
-        local_1 = (uint32_t)strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
     } else {
         local_1 = 48;
     }

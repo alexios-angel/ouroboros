@@ -77,13 +77,13 @@ uint64_t main(int32_t param_1, uint64_t param_2)
             } else {
                 uint32_t local_13;
                 do {
-                    local_6 = (uint32_t)(local_11 + 1 + local_3 * 2);
-                    local_11 = (uint64_t)local_6;
+                    local_6 = local_11 + 1 + local_3 * 2;
+                    local_11 = local_6;
                     local_13 = (uint32_t)local_3 + 2;
-                    local_3 = (uint64_t)local_13;
+                    local_3 = local_13;
                 } while (local_13 != local_4 + 1);
             }
-            local_5 = (uint64_t)(local_4 & 0x7);
+            local_5 = local_4 & 0x7;
             local_8 = 0;
         }
         local_7 = local_4;
@@ -101,7 +101,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_17 = 18;
     uint64_t local_18;
     while (1) {
-        local_18 = (uint64_t)local_17;
+        local_18 = local_17;
         uint32_t local_19 = local_16 % local_17;
         if (local_19 == 0) break;
         local_16 = local_17;
@@ -219,12 +219,12 @@ uint64_t fib(int32_t param_1)
             *(uint32_t *)(local_5 + 64) = local_2;
             *(uint32_t *)(local_5 + 84) = local_1 - (local_6 & 0xfffffffe);
             uint64_t local_7 = 0;
-            uint64_t local_8 = (uint64_t)local_6;
+            uint64_t local_8 = local_6;
             do {
                 uint32_t local_9 = local_1 - 1;
                 if (*(uint32_t *)(local_5 + 84) == local_1) {
                     local_10 = local_5;
-                    local_4 = (uint32_t)local_8;
+                    local_4 = local_8;
                     local_11 = 0;
                 } else {
                     local_12 = local_1 - 2;
@@ -243,7 +243,7 @@ uint64_t fib(int32_t param_1)
                             *(uint32_t *)(local_5 + 68) = local_18;
                             *(uint32_t *)(local_5 + 92) = local_14 - (local_18 & 0xfffffffe);
                             uint64_t local_19 = 0;
-                            uint32_t local_20 = (uint32_t)local_8;
+                            uint32_t local_20 = local_8;
                             do {
                                 uint32_t local_21 = local_14 - 1;
                                 if (*(uint32_t *)(local_5 + 92) == local_14) {
@@ -253,28 +253,28 @@ uint64_t fib(int32_t param_1)
                                     uint32_t local_24 = local_14 - 2;
                                     *(uint64_t *)(local_5 + 72) = local_19;
                                     *(uint32_t *)(local_5 + 80) = local_24;
-                                    uint64_t local_25 = (uint64_t)local_20;
-                                    uint64_t local_26 = (uint64_t)(local_21 - (local_24 & 0xfffffffe));
+                                    uint64_t local_25 = local_20;
+                                    uint64_t local_26 = local_21 - (local_24 & 0xfffffffe);
                                     uint64_t local_27 = 0;
                                     do {
                                         uint32_t local_28 = local_21 - 1;
                                         if (local_21 == (uint32_t)local_26) {
-                                            local_20 = (uint32_t)local_25;
+                                            local_20 = local_25;
                                             local_29 = local_5;
                                             local_30 = 0;
                                         } else {
                                             uint32_t local_31 = local_21 - 2;
-                                            uint64_t local_32 = (uint64_t)(local_28 - (local_31 & 0xfffffffe));
+                                            uint64_t local_32 = local_28 - (local_31 & 0xfffffffe);
                                             uint64_t local_33 = 0;
-                                            uint64_t local_34 = (uint64_t)local_12;
-                                            uint64_t local_35 = (uint64_t)local_31;
+                                            uint64_t local_34 = local_12;
+                                            uint64_t local_35 = local_31;
                                             do {
                                                 uint32_t local_36 = local_28 - 1;
                                                 if (local_28 == (uint32_t)local_32) {
                                                     local_29 = local_5;
                                                     local_37 = local_26;
-                                                    local_12 = (uint32_t)local_34;
-                                                    local_38 = (uint32_t)local_35;
+                                                    local_12 = local_34;
+                                                    local_38 = local_35;
                                                     local_39 = 0;
                                                 } else {
                                                     uint32_t local_40 = local_28 - 2;
@@ -283,32 +283,32 @@ uint64_t fib(int32_t param_1)
                                                     uint32_t local_41 = local_28 - 3;
                                                     uint64_t local_42 = 0;
                                                     uint32_t local_43 = local_28 - 5;
-                                                    uint64_t local_44 = (uint64_t)local_40;
+                                                    uint64_t local_44 = local_40;
                                                     do {
                                                         if (local_36 == *(uint32_t *)(local_5 + 40)) {
                                                             local_29 = local_5;
                                                             local_37 = local_26;
-                                                            local_45 = (uint32_t)local_44;
+                                                            local_45 = local_44;
                                                             local_46 = 0;
                                                         } else {
                                                             *(uint32_t *)(local_5 + 32) = local_36;
                                                             *(uint64_t *)(local_5 + 24) = local_3;
                                                             uint32_t local_47 = *(uint32_t *)(local_5 + 16);
-                                                            *(uint32_t *)(local_5 + 36) = (uint32_t)local_34;
+                                                            *(uint32_t *)(local_5 + 36) = local_34;
                                                             *(uint32_t *)(local_5 + 20) = local_36 - 4 - (local_41 & 0xfffffffe);
                                                             *(uint64_t *)(local_5 + 8) = 0;
                                                             *(uint32_t *)(local_5 + 44) = local_36 - 6 - (local_47 & 0xfffffffe);
                                                             if (*(uint32_t *)(local_5 + 20) == local_43) {
-                                                                local_48 = (uint32_t)local_25;
-                                                                local_49 = (uint32_t)local_35;
+                                                                local_48 = local_25;
+                                                                local_49 = local_35;
                                                                 local_50 = 0;
                                                             } else {
-                                                                local_48 = (uint32_t)local_25;
+                                                                local_48 = local_25;
                                                                 uint32_t local_51 = local_43 + 2;
-                                                                local_49 = (uint32_t)local_35;
-                                                                uint32_t local_52 = (uint32_t)local_32;
+                                                                local_49 = local_35;
+                                                                uint32_t local_52 = local_32;
                                                                 local_53 = local_43;
-                                                                uint32_t local_54 = (uint32_t)local_44;
+                                                                uint32_t local_54 = local_44;
                                                                 while (1) {
                                                                     uint64_t local_55 = 0;
                                                                     while (1) {
@@ -323,16 +323,16 @@ uint64_t fib(int32_t param_1)
                                                                         uint64_t local_57 = fib(local_51 - 1);
                                                                         local_42 = *(uint64_t *)(local_5 + 96);
                                                                         local_52 = *(uint32_t *)(local_5 + 104);
-                                                                        local_32 = (uint64_t)local_52;
+                                                                        local_32 = local_52;
                                                                         local_55 += local_57;
                                                                         local_53 = *(uint32_t *)(local_5 + 108);
                                                                         local_58 = *(uint32_t *)(local_5 + 112);
                                                                         local_49 = *(uint32_t *)(local_5 + 116);
-                                                                        local_59 = (uint64_t)local_49;
+                                                                        local_59 = local_49;
                                                                         local_48 = *(uint32_t *)(local_5 + 120);
-                                                                        local_60 = (uint64_t)local_48;
+                                                                        local_60 = local_48;
                                                                         local_54 = *(uint32_t *)(local_5 + 124);
-                                                                        local_44 = (uint64_t)local_54;
+                                                                        local_44 = local_54;
                                                                         if (local_51 == 3 || INT_SBORROW(local_56, 1) != ((int32_t)(local_51 - 3) < 0)) break;
                                                                         local_43 = local_58;
                                                                         local_51 = local_56;
@@ -360,7 +360,7 @@ uint64_t fib(int32_t param_1)
                                                                     local_63 = (int64_t)(int32_t)(local_58 + 1) + *(uint64_t *)(local_5 + 8);
                                                                     local_64 = *(uint32_t *)(local_5 + 32);
                                                                     local_65 = *(uint64_t *)(local_5 + 24);
-                                                                    local_66 = (uint64_t)*(uint32_t *)(local_5 + 36);
+                                                                    local_66 = *(uint32_t *)(local_5 + 36);
                                                                     local_50 = 1;
                                                                 }
                                                                 local_43 = local_53;
@@ -384,10 +384,10 @@ uint64_t fib(int32_t param_1)
                                                             } else {
                                                                 local_71 = *(uint64_t *)(local_5 + 8) + 1;
                                                                 local_72 = *(uint32_t *)(local_5 + 32);
-                                                                local_25 = (uint64_t)local_48;
+                                                                local_25 = local_48;
                                                                 local_3 = *(uint64_t *)(local_5 + 24);
-                                                                local_34 = (uint64_t)*(uint32_t *)(local_5 + 36);
-                                                                local_35 = (uint64_t)local_49;
+                                                                local_34 = *(uint32_t *)(local_5 + 36);
+                                                                local_35 = local_49;
                                                             }
                                                             *(uint32_t *)(local_5 + 16) -= 2;
                                                             local_42 += local_71;
@@ -397,9 +397,9 @@ uint64_t fib(int32_t param_1)
                                                             local_74 = local_5;
                                                             local_43 -= 2;
                                                             local_29 = local_5;
-                                                            local_37 = (uint64_t)(uint32_t)local_26;
-                                                            local_26 = (uint64_t)(uint32_t)local_26;
-                                                            local_45 = (uint32_t)local_44;
+                                                            local_37 = (uint32_t)local_26;
+                                                            local_26 = (uint32_t)local_26;
+                                                            local_45 = local_44;
                                                         }
                                                         local_36 = local_73;
                                                         local_5 = local_74;
@@ -409,8 +409,8 @@ uint64_t fib(int32_t param_1)
                                                     local_5 = local_29;
                                                     local_26 = local_37;
                                                     local_75 = local_32;
-                                                    local_12 = (uint32_t)local_34;
-                                                    local_38 = (uint32_t)local_35;
+                                                    local_12 = local_34;
+                                                    local_38 = local_35;
                                                 }
                                                 local_28 = local_45;
                                                 local_32 = local_75;
@@ -418,7 +418,7 @@ uint64_t fib(int32_t param_1)
                                             local_27 += local_33 + 1;
                                             local_30 = local_38 != 1;
                                             local_5 = local_29;
-                                            local_20 = (uint32_t)local_25;
+                                            local_20 = local_25;
                                         }
                                         local_26 = local_37;
                                         local_21 = local_38;
@@ -434,9 +434,9 @@ uint64_t fib(int32_t param_1)
                             local_77 = *(uint32_t *)(local_22 + 68);
                             local_13 = *(uint64_t *)(local_22 + 56) + (local_19 + 1);
                             local_17 = local_77 != 1;
-                            local_8 = (uint64_t)local_20;
+                            local_8 = local_20;
                             local_15 = local_22;
-                            local_16 = (uint64_t)local_20;
+                            local_16 = local_20;
                         }
                         local_9 = local_77;
                         local_5 = local_22;
@@ -445,7 +445,7 @@ uint64_t fib(int32_t param_1)
                     local_11 = local_12 != 1;
                     local_8 = local_16;
                     local_10 = local_15;
-                    local_4 = (uint32_t)local_16;
+                    local_4 = local_16;
                 }
                 local_1 = local_12;
                 local_5 = local_15;
@@ -484,10 +484,10 @@ uint32_t sum_to(int32_t param_1)
     uint32_t local_4;
     uint32_t local_5;
     do {
-        local_4 = (uint32_t)(local_2 + 1 + local_1 * 2);
-        local_2 = (uint64_t)local_4;
+        local_4 = local_2 + 1 + local_1 * 2;
+        local_2 = local_4;
         local_5 = (uint32_t)local_1 + 2;
-        local_1 = (uint64_t)local_5;
+        local_1 = local_5;
     } while (local_5 != param_1 + 1);
     return local_4;
 }
@@ -504,12 +504,12 @@ uint64_t collatz(uint64_t param_1)
             local_1++;
             local_3 = local_2 != 0;
             param_1 = local_2 + 1;
-            local_4 = (uint64_t)local_1;
+            local_4 = local_1;
         } else {
             param_1 >>= 1;
             local_1++;
             local_3 = param_1 != 1;
-            local_4 = (uint64_t)local_1;
+            local_4 = local_1;
         }
     } while (local_3);
     return local_4;

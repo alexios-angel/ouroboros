@@ -31,7 +31,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     if (param_1 < 2) {
         local_1 = 0;
     } else {
-        local_1 = (uint32_t)strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
     }
     masked(local_1);
     return 0;

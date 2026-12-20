@@ -597,6 +597,50 @@ def test_a_number_compared_goes_on_the_right() -> None:
     )
 
 
+def converted(f: Built, kind: Attribute, value: SSAValue) -> SSAValue:
+    return f.add(c.CastOp(operands=[value], result_types=[kind]))
+
+
+def test_a_cast_c_makes_anyway_is_not_written() -> None:
+    wide, signed, pointer = c.IntType.of(64), c.IntType.of(32, True), c.PointerType(U32)
+    f = Built(returns=U32)
+    x, y, s = f.local("x"), f.local("y", wide), f.local("s", signed)
+    b, p = f.local("b", c.BOOL), f.local("p", pointer)
+    f.statement(f.assign(x, converted(f, U32, f.read(y))))
+    f.statement(f.assign(y, converted(f, wide, f.read(x))))
+    f.statement(f.assign(s, converted(f, signed, f.read(x))))
+    # A cast that changes what is assigned, is a part of it, or is to or from no whole
+    # number, stays.
+    f.statement(f.assign(y, converted(f, U32, f.read(y))))
+    f.statement(f.assign(x, f.binary("+", converted(f, U32, f.read(y)), f.const(1))))
+    divided = c.AssignOp(
+        operands=[x, converted(f, U32, f.read(y))],
+        properties={"op": StringAttr("/")},
+        result_types=[U32],
+    )
+    f.statement(f.add(divided))
+    f.statement(f.assign(b, converted(f, c.BOOL, f.read(x))))
+    f.statement(f.assign(x, converted(f, U32, f.read(p))))
+    f.statement(f.assign(p, converted(f, pointer, f.read(x))))
+    with f.branch(converted(f, U32, f.read(y))):
+        f.returning(converted(f, wide, f.read(x)))
+    f.returning(converted(f, U32, f.read(y)))
+    assert f.printed("c_operators").split("\n\n")[1] == (
+        "    x = y;\n"
+        "    y = x;\n"
+        "    s = x;\n"
+        "    y = (uint32_t)y;\n"
+        "    x = (uint32_t)y + 1;\n"
+        "    x /= (uint32_t)y;\n"
+        "    b = (bool)x;\n"
+        "    x = (uint32_t)p;\n"
+        "    p = (uint32_t *)x;\n"
+        "    if ((uint32_t)y) return (uint64_t)x;\n"
+        "    return y;\n"
+        "}\n"
+    )
+
+
 # The raise
 
 

@@ -99,7 +99,7 @@ uint64_t frame_dummy(void)
 
 uint32_t add(uint64_t param_1, uint64_t param_2)
 {
-    return (uint32_t)(param_1 + param_2);
+    return param_1 + param_2;
 }
 
 uint32_t sub(uint32_t param_1, uint32_t param_2)
@@ -162,7 +162,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     counter++;
     uint64_t frame_18 = mul;
     *(unsigned __int128 *)frame_28 = 0x1012d000000000001012c0;
-    uint32_t local_1 = (uint32_t)(param_1 / 3);
+    uint32_t local_1 = param_1 / 3;
     return (*(code *)((uint64_t *)frame_28)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
 }
 
@@ -173,7 +173,7 @@ uint64_t max_of(uint64_t param_1, int32_t param_2)
     uint32_t local_3;
     uint64_t local_9;
     if (param_2 <= 1) {
-        local_2 = (uint64_t)(uint32_t)local_1;
+        local_2 = (uint32_t)local_1;
         local_3 = 0;
     } else {
         uint64_t local_4 = param_1 + 8;
@@ -190,7 +190,7 @@ uint64_t max_of(uint64_t param_1, int32_t param_2)
             if (local_4 == local_5) {
                 local_7 = 1;
             } else {
-                local_6 = (uint32_t)local_9;
+                local_6 = local_9;
                 local_7 = 0;
             }
         }
@@ -204,7 +204,7 @@ uint64_t max_of(uint64_t param_1, int32_t param_2)
                 int32_t local_13 = *(uint32_t *)(local_4 + 4);
                 local_2 = local_13 <= local_12 ? (uint64_t)(uint32_t)local_12 : (uint64_t)(uint32_t)local_13;
                 local_4 += 8;
-                uint32_t local_14 = (uint32_t)local_2;
+                uint32_t local_14 = local_2;
                 if (local_4 == local_5) break;
                 local_10 = local_14;
             }

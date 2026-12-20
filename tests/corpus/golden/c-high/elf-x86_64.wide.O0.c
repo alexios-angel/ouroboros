@@ -148,7 +148,7 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
                     if (!local_3) {
                         local_4 = local_2 - 1;
                     }
-                    local_1 = (uint32_t)local_2;
+                    local_1 = local_2;
                     local_2 = local_4;
                 } while (!local_3);
             }
@@ -179,10 +179,10 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
         local_13 = 0;
     } else if (param_3 <= param_2) {
         uint64_t local_14 = param_3 != 0 ? param_3 : (uint64_t)(1 / (unsigned __int128)param_3);
-        local_11 = (uint64_t)((((unsigned __int128)(param_2 % local_14) << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)local_14);
+        local_11 = (((unsigned __int128)(param_2 % local_14) << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)local_14;
         local_12 = 0;
     } else {
-        local_13 = (uint64_t)((((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3);
+        local_13 = (((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3;
         local_12 = 1;
     }
     return local_12 ? local_13 : local_11;
