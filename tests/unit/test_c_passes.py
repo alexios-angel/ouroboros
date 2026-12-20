@@ -1189,6 +1189,56 @@ def test_a_variable_reached_through_at_one_type_is_a_pointer() -> None:
     )
 
 
+def test_an_array_of_bytes_reached_through_at_one_type_is_an_array_of_it() -> None:
+    f = Built()
+    i = f.local("i")
+    frame = f.local("frame", c.ArrayType(U8, IntAttr(24)))
+    put(f, U64, f.read(frame), f.const(1))
+    put(f, U64, f.binary("+", f.read(frame), f.const(16)), f.const(2))
+    words = converted(f, c.PointerType(U64), f.read(frame))
+    element = f.add(c.SubscriptOp(operands=[words, f.read(i)], result_types=[c.LValueType(U64)]))
+    f.statement(
+        f.call("g", f.read(element), f.read(frame), f.binary("+", f.read(frame), f.const(8)))
+    )
+    declared, body = f.printed("c_pointers").split("\n\n")
+    assert declared.endswith("    uint32_t i;\n    uint64_t frame[3];")
+    assert body == "    frame[0] = 1;\n    frame[2] = 2;\n    g(frame[i], frame, frame + 1);\n}\n"
+
+
+def test_an_array_reached_through_otherwise_stays_an_array_of_bytes() -> None:
+    f = Built()
+    i = f.local("i")
+    two, odd, walked, one = (
+        f.local(name, c.ArrayType(U8, IntAttr(8))) for name in ("two", "odd", "walked", "one")
+    )
+    ragged = f.local("ragged", c.ArrayType(U8, IntAttr(12)))
+    # One reached at two widths, from a step its type does not divide, by bytes worked
+    # out, or at a type its size is no whole number of stays an array of bytes; one of
+    # bytes loses its casts all the same.
+    put(f, U32, f.read(two), f.const(3))
+    put(f, U64, f.read(two), f.const(4))
+    put(f, U32, f.binary("+", f.read(odd), f.const(2)), f.const(5))
+    put(f, U32, f.read(walked), f.const(6))
+    f.statement(f.call("g", f.binary("+", f.read(walked), f.read(i))))
+    put(f, U64, f.read(ragged), f.const(8))
+    put(f, U8, f.binary("+", f.read(one), f.const(3)), f.const(7))
+    declared, body = f.printed("c_pointers").split("\n\n")
+    assert declared.endswith(
+        "    uint32_t i;\n    uint8_t two[8];\n    uint8_t odd[8];\n"
+        "    uint8_t walked[8];\n    uint8_t one[8];\n    uint8_t ragged[12];"
+    )
+    assert body == (
+        "    *(uint32_t *)two = 3;\n"
+        "    *(uint64_t *)two = 4;\n"
+        "    *(uint32_t *)(odd + 2) = 5;\n"
+        "    *(uint32_t *)walked = 6;\n"
+        "    g(walked + i);\n"
+        "    *(uint64_t *)ragged = 8;\n"
+        "    one[3] = 7;\n"
+        "}\n"
+    )
+
+
 def test_an_index_into_what_a_pointer_reaches_counts_elements() -> None:
     f = Built()
     p, i = param(f, "p"), param(f, "i")

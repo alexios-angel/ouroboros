@@ -176,7 +176,8 @@ class Evidence:
         return found
 
     def kind_of(self, places: list[SSAValue]) -> Attribute | None:
-        """The one type a class of variables is reached through, if they hold addresses."""
+        """The one type a class of variables is reached through, if they hold addresses
+        or are arrays of bytes; an array's size must be a whole number of that type."""
         if any(place in self.refused for place in places):
             return None
         widths = {c.held(place) for place in places}
@@ -184,11 +185,13 @@ class Evidence:
         if len(kinds) != 1 or len(widths) != 1:
             return None
         width = widths.pop()
-        if not isinstance(width, c.IntType) or width.signed.data:
+        strides = {step for place in places for step in self.strides.get(place, ())}
+        if isinstance(width, c.ArrayType) and width.element == c.IntType.of(8):
+            strides.add(width.count.data)
+        elif not isinstance(width, c.IntType) or width.signed.data:
             return None
         kind = kinds.pop()
         size = size_of(kind) or 0
-        strides = {step for place in places for step in self.strides.get(place, ())}
         return kind if all(step % size == 0 for step in strides) else None
 
 
@@ -276,13 +279,40 @@ def written(assign: c.AssignOp, kind: Attribute) -> None:
     assign.set_operands([assign.place, cast.result])
 
 
+def holding(place: SSAValue, kind: Attribute) -> Attribute:
+    """What a variable reached through at `kind` is made to hold: an array of `kind` in
+    place of an array of bytes, and otherwise a pointer to `kind`."""
+    held = c.held(place)
+    if isinstance(held, c.ArrayType):
+        return c.ArrayType(kind, IntAttr(held.count.data // (size_of(kind) or 1)))
+    return c.PointerType(kind)
+
+
+def at_start(read: c.ReadOp) -> None:
+    """`*a` as `a[0]`, for a read of an array `a`."""
+    deref = user(read.result)
+    if not isinstance(deref, c.DerefOp) or not isinstance(c.held(read.place), c.ArrayType):
+        return
+    zero = c.ConstOp(properties={"value": IntAttr(0)}, result_types=[c.IntType.of(32)])
+    block = deref.parent_block()
+    assert block is not None
+    block.insert_op_before(zero, deref)
+    made = c.SubscriptOp(operands=[read.result, zero.result], result_types=[deref.result.type])
+    Rewriter.replace_op(deref, made)
+
+
 def retyped(places: list[SSAValue], kind: Attribute) -> None:
-    """The variables of a class made pointers to `kind`, with what reads and writes them."""
+    """The variables of a class made pointers to `kind`, or arrays of it where they were
+    arrays of bytes, with what reads and writes them."""
     pointer = c.PointerType(kind)
-    made = [Rewriter.replace_value_with_new_type(place, c.LValueType(pointer)) for place in places]
+    made = [
+        Rewriter.replace_value_with_new_type(place, c.LValueType(holding(place, kind)))
+        for place in places
+    ]
     for op in [use.operation for place in made for use in list(place.uses)]:
         if isinstance(op, c.ReadOp):
             reached(Rewriter.replace_value_with_new_type(op.result, pointer), pointer)
+            at_start(op)
         elif isinstance(op, c.AssignOp):
             written(op, pointer)
 
@@ -291,7 +321,8 @@ def retyped(places: list[SSAValue], kind: Attribute) -> None:
 class Pointers:
     """Makes a variable that only ever holds an address, read or written through at one
     type, a pointer to that type, so that `*(uint8_t *)(p + 1)` reads `p[1]`; what is
-    copied into one, compared with one or stepped with one goes with it."""
+    copied into one, compared with one or stepped with one goes with it. An array of
+    bytes reached through at one type becomes an array of that type in the same way."""
 
     name = "c_pointers"
 

@@ -62,12 +62,12 @@ uint64_t frame_dummy(void)
 
 uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint8_t frame_28[24];
+    uint32_t frame_28[6];
 
-    *(uint32_t *)frame_28 = param_2;
-    *(uint32_t *)(frame_28 + 4) = param_3;
-    *(uint32_t *)(frame_28 + 8) = 0;
-    *(uint32_t *)(frame_28 + 12) = 0;
+    frame_28[0] = param_2;
+    frame_28[1] = param_3;
+    frame_28[2] = 0;
+    frame_28[3] = 0;
     uint32_t local_1;
     uint32_t local_2;
     uint64_t local_3;
@@ -75,13 +75,13 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
     do {
         switch (*(uint8_t *)param_1) {
         case 0:
-            ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = *(uint8_t *)(param_1 + 2);
+            frame_28[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = *(uint8_t *)(param_1 + 2);
             local_3 = param_1 + 3;
             local_1 = 0;
             local_2 = 1;
             break;
         case 1:
-            ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
+            frame_28[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
             local_3 = param_1 + 3;
             local_1 = 0;
             local_2 = 1;
@@ -89,7 +89,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
         case 2:
             {
                 uint8_t local_4 = *(uint8_t *)(param_1 + 1);
-                ((uint32_t *)frame_28)[(uint32_t)local_4 & 0x3] += ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
+                frame_28[(uint32_t)local_4 & 0x3] += frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
                 local_2 = 1;
@@ -98,7 +98,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
         case 3:
             {
                 uint8_t local_5 = *(uint8_t *)(param_1 + 1);
-                ((uint32_t *)frame_28)[(uint32_t)local_5 & 0x3] -= ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
+                frame_28[(uint32_t)local_5 & 0x3] -= frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
                 local_2 = 1;
@@ -107,7 +107,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
         case 4:
             {
                 uint8_t local_6 = *(uint8_t *)(param_1 + 1);
-                ((uint32_t *)frame_28)[(uint32_t)local_6 & 0x3] *= ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
+                frame_28[(uint32_t)local_6 & 0x3] *= frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
                 local_2 = 1;
@@ -116,7 +116,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
         case 5:
             {
                 uint8_t local_7 = *(uint8_t *)(param_1 + 1);
-                ((uint32_t *)frame_28)[(uint32_t)local_7 & 0x3] %= ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
+                frame_28[(uint32_t)local_7 & 0x3] %= frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
                 local_2 = 1;
@@ -125,7 +125,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
         case 6:
             {
                 uint64_t local_8 = param_1 + 3;
-                local_3 = ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] != 0 ? local_8 : (int64_t)(int8_t)*(uint8_t *)(param_1 + 2) + local_8;
+                local_3 = frame_28[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] != 0 ? local_8 : (int64_t)(int8_t)*(uint8_t *)(param_1 + 2) + local_8;
                 local_1 = 0;
                 local_2 = 1;
                 break;
@@ -150,7 +150,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
     case 1:
         return 0;
     default:
-        return ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_9 + 1) & 0x3];
+        return frame_28[(uint32_t)*(uint8_t *)(local_9 + 1) & 0x3];
     }
 }
 

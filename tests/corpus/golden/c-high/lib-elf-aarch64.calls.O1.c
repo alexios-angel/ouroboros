@@ -21,7 +21,7 @@ uint32_t copied(uint32_t param_1)
     frame_14 = param_1;
     memset(frame_1c, 0, 8);
     memcpy(frame_1c, &frame_14, 4);
-    return (uint32_t)*(uint8_t *)(frame_1c + 3) + (uint32_t)*(uint8_t *)frame_1c + (uint32_t)*(uint8_t *)(frame_1c + 7);
+    return (uint32_t)frame_1c[3] + (uint32_t)frame_1c[0] + (uint32_t)frame_1c[7];
 }
 
 uint64_t fresh(void)

@@ -110,12 +110,12 @@ uint32_t hash(uint8_t *param_1)
 
 int main(int argc, char **argv)
 {
-    uint8_t frame_58[40];
+    uint64_t frame_58[5];
 
-    *(uint64_t *)frame_58 = 0x3ff8000000000000;
-    *(uint64_t *)(frame_58 + 8) = 0x4004000000000000;
-    *(uint64_t *)(frame_58 + 16) = 0x400c000000000000;
-    *(uint64_t *)(frame_58 + 24) = 0x4012000000000000;
+    frame_58[0] = 0x3ff8000000000000;
+    frame_58[1] = 0x4004000000000000;
+    frame_58[2] = 0x400c000000000000;
+    frame_58[3] = 0x4012000000000000;
     uint64_t local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
     uint32_t local_2 = hash(*argv);
     uint32_t local_3 = popcount(local_1);
