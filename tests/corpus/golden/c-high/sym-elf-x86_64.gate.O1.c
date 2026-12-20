@@ -1,13 +1,8 @@
 uint64_t _init(void)
 {
     uint64_t local_1 = DAT_00103fe8;
-    uint64_t local_2;
-    if (local_1 == 0) {
-        local_2 = local_1;
-    } else {
-        local_2 = __gmon_start__();
-    }
-    return local_2;
+    if (local_1 == 0) return local_1;
+    return __gmon_start__();
 }
 
 uint64_t FUN_00101020(void)
@@ -48,19 +43,13 @@ uint64_t register_tm_clones(void)
 
 uint64_t __do_global_dtors_aux(void)
 {
-    uint64_t local_1;
-
-    if (completed.0 != 0) {
-        local_1 = in_RAX;
-    } else {
-        if (DAT_00103ff8 != 0) {
-            __cxa_finalize(__dso_handle);
-        }
-        uint64_t local_2 = deregister_tm_clones();
-        completed.0 = 1;
-        local_1 = local_2;
+    if (completed.0 != 0) return in_RAX;
+    if (DAT_00103ff8 != 0) {
+        __cxa_finalize(__dso_handle);
     }
-    return local_1;
+    uint64_t local_2 = deregister_tm_clones();
+    completed.0 = 1;
+    return local_2;
 }
 
 uint64_t frame_dummy(void)
@@ -81,15 +70,12 @@ uint8_t gate(uint32_t param_1, uint32_t param_2)
     } else {
         local_1 = 0;
     }
-    uint8_t local_3;
     switch (local_1) {
     case 0:
-        local_3 = 0;
-        break;
+        return 0;
     default:
-        local_3 = local_2;
+        return local_2;
     }
-    return local_3;
 }
 
 uint32_t low_bits(uint32_t param_1)
@@ -109,14 +95,8 @@ uint32_t low_bits(uint32_t param_1)
 
 uint64_t never(uint32_t param_1)
 {
-    uint64_t local_1;
-
-    if (((uint8_t)param_1 & 0x1) == 0) {
-        local_1 = 2;
-    } else {
-        local_1 = ((param_1 * param_1) & 0x3) != 1 ? 99 : 3;
-    }
-    return local_1;
+    if (((uint8_t)param_1 & 0x1) == 0) return 2;
+    return ((param_1 * param_1) & 0x3) != 1 ? 99 : 3;
 }
 
 uint64_t main(int32_t param_1, uint64_t param_2)
@@ -144,5 +124,4 @@ uint64_t main(int32_t param_1, uint64_t param_2)
 
 void _fini(void)
 {
-    return;
 }

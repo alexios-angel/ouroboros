@@ -211,20 +211,28 @@ class Writer:
         start = c.expression_of(op.init)
         return f"{text};" if start is None else f"{text} = {self.wrap(start, ASSIGN)};"
 
-    def statement(self, op: Operation) -> None:
-        if isinstance(op, c.ExprOp):
-            self.line(f"{self.loose(op.value)};")
-        elif isinstance(op, c.ReturnOp):
+    def jump(self, op: Operation | None) -> str | None:
+        """The text of a statement that goes elsewhere: `break;`, `continue;` or a
+        `return`."""
+        if isinstance(op, c.BreakOp | c.ContinueOp):
+            return "break;" if isinstance(op, c.BreakOp) else "continue;"
+        if isinstance(op, c.ReturnOp):
             value = self.loose(op.value)
-            self.line(f"return {value};" if value else "return;")
+            return f"return {value};" if value else "return;"
+        return None
+
+    def statement(self, op: Operation) -> None:
+        jump = self.jump(op)
+        if jump is not None:
+            self.line(jump)
+        elif isinstance(op, c.ExprOp):
+            self.line(f"{self.loose(op.value)};")
         elif isinstance(op, c.IfOp):
             self.branch(op)
         elif isinstance(op, c.LocalOp):
             self.line(self.declaration(op))
         elif isinstance(op, c.WhileOp | c.DoOp | c.ForOp | c.SwitchOp):
             self.loop(op)
-        elif isinstance(op, c.BreakOp | c.ContinueOp):
-            self.line("break;" if isinstance(op, c.BreakOp) else "continue;")
         elif isinstance(op, c.GotoOp):
             label = op.label.data
             self.line(f"goto {label};" if label else f"goto *{self.wrap_region(op.value)};")
@@ -243,10 +251,9 @@ class Writer:
     def branch(self, op: c.IfOp) -> None:
         then = op.then.block
         otherwise = op.otherwise.block
-        only = c.lone(then)
-        if otherwise.first_op is None and isinstance(only, c.BreakOp | c.ContinueOp):
-            word = "break" if isinstance(only, c.BreakOp) else "continue"
-            self.line(f"if ({self.loose(op.cond)}) {word};")
+        jump = self.jump(c.lone(then))
+        if otherwise.first_op is None and jump is not None:
+            self.line(f"if ({self.loose(op.cond)}) {jump}")
             return
         self.line(f"if ({self.loose(op.cond)}) {{")
         self.block(then)

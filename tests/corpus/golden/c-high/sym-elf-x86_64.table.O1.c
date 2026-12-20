@@ -1,13 +1,8 @@
 uint64_t _init(void)
 {
     uint64_t local_1 = DAT_00103fe8;
-    uint64_t local_2;
-    if (local_1 == 0) {
-        local_2 = local_1;
-    } else {
-        local_2 = __gmon_start__();
-    }
-    return local_2;
+    if (local_1 == 0) return local_1;
+    return __gmon_start__();
 }
 
 uint64_t FUN_00101020(void)
@@ -48,19 +43,13 @@ uint64_t register_tm_clones(void)
 
 uint64_t __do_global_dtors_aux(void)
 {
-    uint64_t local_1;
-
-    if (completed.0 != 0) {
-        local_1 = in_RAX;
-    } else {
-        if (DAT_00103ff8 != 0) {
-            __cxa_finalize(__dso_handle);
-        }
-        uint64_t local_2 = deregister_tm_clones();
-        completed.0 = 1;
-        local_1 = local_2;
+    if (completed.0 != 0) return in_RAX;
+    if (DAT_00103ff8 != 0) {
+        __cxa_finalize(__dso_handle);
     }
-    return local_1;
+    uint64_t local_2 = deregister_tm_clones();
+    completed.0 = 1;
+    return local_2;
 }
 
 uint64_t frame_dummy(void)
@@ -75,34 +64,24 @@ uint64_t say(uint64_t param_1, uint32_t param_2)
 
 uint64_t masked(uint32_t param_1)
 {
-    uint64_t local_2;
-
     switch (param_1 & 0x7) {
     case 0:
-        local_2 = say("zero", param_1);
-        break;
+        return say("zero", param_1);
     case 1:
-        local_2 = say("one", param_1 + 1);
-        break;
+        return say("one", param_1 + 1);
     case 2:
-        local_2 = say("two", param_1 + param_1);
-        break;
+        return say("two", param_1 + param_1);
     case 3:
-        local_2 = say("three", param_1 - 3);
-        break;
+        return say("three", param_1 - 3);
     case 4:
-        local_2 = say("four", param_1 ^ 0x4);
-        break;
+        return say("four", param_1 ^ 0x4);
     case 5:
-        local_2 = say("five", (uint32_t)(((uint64_t)param_1 * 0xcccccccd) >> 34));
-        break;
+        return say("five", (uint32_t)(((uint64_t)param_1 * 0xcccccccd) >> 34));
     case 6:
-        local_2 = say("six", param_1 << 6);
-        break;
+        return say("six", param_1 << 6);
     default:
-        local_2 = say("seven", param_1 - ((((param_1 - (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 1) + (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 2) * 7);
+        return say("seven", param_1 - ((((param_1 - (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 1) + (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 2) * 7);
     }
-    return local_2;
 }
 
 uint64_t main(int32_t param_1, uint64_t param_2)
@@ -120,5 +99,4 @@ uint64_t main(int32_t param_1, uint64_t param_2)
 
 void _fini(void)
 {
-    return;
 }

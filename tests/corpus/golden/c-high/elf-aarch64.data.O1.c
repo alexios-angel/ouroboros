@@ -12,25 +12,19 @@ uint32_t dot(uint64_t param_1, uint64_t param_2)
 
 uint64_t total_name_length(uint64_t param_1, int32_t param_2)
 {
-    uint64_t local_1;
-
-    if (param_2 < 1) {
-        local_1 = 0;
-    } else {
-        uint64_t local_2 = 0;
-        uint64_t local_3 = (uint64_t)(uint32_t)param_2;
-        uint64_t local_4 = param_1 + 8;
-        bool local_6;
-        do {
-            uint64_t local_5 = strlen(*(uint64_t *)local_4);
-            local_6 = local_3 != 1;
-            local_2 += local_5;
-            local_3--;
-            local_4 += 16;
-        } while (local_6);
-        local_1 = local_2;
-    }
-    return local_1;
+    if (param_2 < 1) return 0;
+    uint64_t local_2 = 0;
+    uint64_t local_3 = (uint64_t)(uint32_t)param_2;
+    uint64_t local_4 = param_1 + 8;
+    bool local_6;
+    do {
+        uint64_t local_5 = strlen(*(uint64_t *)local_4);
+        local_6 = local_3 != 1;
+        local_2 += local_5;
+        local_3--;
+        local_4 += 16;
+    } while (local_6);
+    return local_2;
 }
 
 uint64_t reverse(uint64_t param_1)
@@ -81,71 +75,65 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
 uint32_t max_of(uint64_t param_1, uint32_t param_2)
 {
     uint32_t local_1 = *(uint32_t *)param_1;
-    uint32_t local_2;
-    if ((int32_t)param_2 < 2) {
-        local_2 = local_1;
-    } else {
-        uint32_t local_17;
-        uint32_t local_18;
-        uint32_t local_19;
-        uint64_t local_20;
-        if (9 <= param_2) {
-            unsigned __int128 local_3 = ((unsigned __int128)local_1 << 96) | (((uint96_t)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
-            uint64_t local_4 = (uint64_t)param_2 - 1;
-            uint64_t local_5 = local_4 & 0xfffffffffffffff8;
-            uint64_t local_6 = param_1 + 20;
-            uint64_t local_7 = local_5;
-            unsigned __int128 local_8 = local_3;
-            unsigned __int128 local_9 = local_3;
-            unsigned __int128 local_13;
-            unsigned __int128 local_14;
-            while (1) {
-                unsigned __int128 local_10 = *(unsigned __int128 *)local_6;
-                uint64_t local_11 = local_7 - 8;
-                uint64_t local_12 = local_6 + 32;
-                local_13 = NEON_smax(*(unsigned __int128 *)(local_6 - 16), local_8, 4);
-                local_14 = NEON_smax(local_10, local_9, 4);
-                if (local_7 == 8) break;
-                local_6 = local_12;
-                local_7 = local_11;
-                local_8 = local_13;
-                local_9 = local_14;
-            }
-            uint32_t local_16 = NEON_smaxv(NEON_smax(local_13, local_14, 4), 4);
-            local_17 = local_4 != local_5;
-            local_18 = local_16;
-            local_19 = local_16;
-            local_20 = local_5 | 0x1;
-        } else {
-            local_19 = local_1;
-            local_20 = 1;
-            local_17 = 1;
+    if ((int32_t)param_2 < 2) return local_1;
+    uint32_t local_17;
+    uint32_t local_18;
+    uint32_t local_19;
+    uint64_t local_20;
+    if (9 <= param_2) {
+        unsigned __int128 local_3 = ((unsigned __int128)local_1 << 96) | (((uint96_t)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
+        uint64_t local_4 = (uint64_t)param_2 - 1;
+        uint64_t local_5 = local_4 & 0xfffffffffffffff8;
+        uint64_t local_6 = param_1 + 20;
+        uint64_t local_7 = local_5;
+        unsigned __int128 local_8 = local_3;
+        unsigned __int128 local_9 = local_3;
+        unsigned __int128 local_13;
+        unsigned __int128 local_14;
+        while (1) {
+            unsigned __int128 local_10 = *(unsigned __int128 *)local_6;
+            uint64_t local_11 = local_7 - 8;
+            uint64_t local_12 = local_6 + 32;
+            local_13 = NEON_smax(*(unsigned __int128 *)(local_6 - 16), local_8, 4);
+            local_14 = NEON_smax(local_10, local_9, 4);
+            if (local_7 == 8) break;
+            local_6 = local_12;
+            local_7 = local_11;
+            local_8 = local_13;
+            local_9 = local_14;
         }
-        switch (local_17) {
-        case 0:
-            local_2 = local_18;
-            break;
-        default:
-            {
-                int32_t local_21 = local_19;
-                uint64_t local_22 = (uint64_t)param_2 - local_20;
-                uint64_t local_23 = param_1 + (local_20 << 2);
-                uint32_t local_26;
-                while (1) {
-                    uint64_t local_24 = local_23 + 4;
-                    int32_t local_25 = *(uint32_t *)local_23;
-                    local_26 = local_21 < local_25 ? local_25 : local_21;
-                    uint64_t local_27 = local_22 - 1;
-                    if (local_22 == 1) break;
-                    local_21 = local_26;
-                    local_22 = local_27;
-                    local_23 = local_24;
-                }
-                local_2 = local_26;
+        uint32_t local_16 = NEON_smaxv(NEON_smax(local_13, local_14, 4), 4);
+        local_17 = local_4 != local_5;
+        local_18 = local_16;
+        local_19 = local_16;
+        local_20 = local_5 | 0x1;
+    } else {
+        local_19 = local_1;
+        local_20 = 1;
+        local_17 = 1;
+    }
+    switch (local_17) {
+    case 0:
+        return local_18;
+    default:
+        {
+            int32_t local_21 = local_19;
+            uint64_t local_22 = (uint64_t)param_2 - local_20;
+            uint64_t local_23 = param_1 + (local_20 << 2);
+            uint32_t local_26;
+            while (1) {
+                uint64_t local_24 = local_23 + 4;
+                int32_t local_25 = *(uint32_t *)local_23;
+                local_26 = local_21 < local_25 ? local_25 : local_21;
+                uint64_t local_27 = local_22 - 1;
+                if (local_22 == 1) break;
+                local_21 = local_26;
+                local_22 = local_27;
+                local_23 = local_24;
             }
+            return local_26;
         }
     }
-    return local_2;
 }
 
 uint64_t main(int32_t param_1)
@@ -189,12 +177,10 @@ uint64_t __libc_csu_init(uint64_t param_1)
 
 void __libc_csu_fini(uint64_t param_1)
 {
-    return;
 }
 
 void FUN_010109c0(uint64_t param_1)
 {
-    return;
 }
 
 uint64_t FUN_010109c4(void)

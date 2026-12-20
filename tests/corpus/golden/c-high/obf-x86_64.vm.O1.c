@@ -1,13 +1,8 @@
 uint64_t _init(void)
 {
     uint64_t local_1 = DAT_00103fe8;
-    uint64_t local_2;
-    if (local_1 == 0) {
-        local_2 = local_1;
-    } else {
-        local_2 = __gmon_start__();
-    }
-    return local_2;
+    if (local_1 == 0) return local_1;
+    return __gmon_start__();
 }
 
 uint64_t FUN_00101020(void)
@@ -53,19 +48,13 @@ uint64_t register_tm_clones(void)
 
 uint64_t __do_global_dtors_aux(void)
 {
-    uint64_t local_1;
-
-    if (completed.0 != 0) {
-        local_1 = in_RAX;
-    } else {
-        if (DAT_00103ff8 != 0) {
-            __cxa_finalize(__dso_handle);
-        }
-        uint64_t local_2 = deregister_tm_clones();
-        completed.0 = 1;
-        local_1 = local_2;
+    if (completed.0 != 0) return in_RAX;
+    if (DAT_00103ff8 != 0) {
+        __cxa_finalize(__dso_handle);
     }
-    return local_1;
+    uint64_t local_2 = deregister_tm_clones();
+    completed.0 = 1;
+    return local_2;
 }
 
 uint64_t frame_dummy(void)
@@ -160,35 +149,26 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
         local_2 = local_1;
         local_1 = local_4;
     } while (local_5);
-    uint64_t local_11;
     switch (local_3) {
     case 1:
-        local_11 = 0;
-        break;
+        return 0;
     default:
-        local_11 = (uint64_t)((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_2 + 1) & 0x3];
+        return (uint64_t)((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_2 + 1) & 0x3];
     }
-    return local_11;
 }
 
 uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 {
-    uint32_t local_1;
-
-    if (param_2 == 0) {
-        local_1 = param_1;
-    } else {
-        uint32_t local_2 = param_1;
-        uint32_t local_3 = param_2;
-        uint32_t local_4;
-        do {
-            local_4 = local_2 % local_3;
-            local_2 = local_3;
-            local_3 = local_4;
-        } while (local_4 != 0);
-        local_1 = local_2;
-    }
-    return local_1;
+    if (param_2 == 0) return param_1;
+    uint32_t local_2 = param_1;
+    uint32_t local_3 = param_2;
+    uint32_t local_4;
+    do {
+        local_4 = local_2 % local_3;
+        local_2 = local_3;
+        local_3 = local_4;
+    } while (local_4 != 0);
+    return local_2;
 }
 
 uint64_t virt_gcd(uint32_t param_1, uint32_t param_2)
@@ -237,5 +217,4 @@ uint64_t main(int32_t param_1, uint64_t param_2)
 
 void _fini(void)
 {
-    return;
 }

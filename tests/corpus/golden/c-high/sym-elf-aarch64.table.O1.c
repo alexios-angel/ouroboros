@@ -8,31 +8,20 @@ uint64_t entry(void)
 uint64_t masked(uint32_t param_1)
 {
     int32_t local_1 = param_1 & 0x7;
-    uint64_t local_3;
     if (3 < local_1) {
         if (5 < local_1) {
-            if (local_1 != 6) {
-                local_3 = printf("seven");
-            } else {
-                local_3 = printf("six");
-            }
-        } else if (local_1 != 4) {
-            local_3 = printf("five");
-        } else {
-            local_3 = printf("four");
+            if (local_1 != 6) return printf("seven");
+            return printf("six");
         }
-    } else if (1 < local_1) {
-        if (local_1 != 2) {
-            local_3 = printf("three");
-        } else {
-            local_3 = printf("two");
-        }
-    } else if (local_1 != 0) {
-        local_3 = printf("one");
-    } else {
-        local_3 = printf("zero");
+        if (local_1 != 4) return printf("five");
+        return printf("four");
     }
-    return local_3;
+    if (1 < local_1) {
+        if (local_1 != 2) return printf("three");
+        return printf("two");
+    }
+    if (local_1 != 0) return printf("one");
+    return printf("zero");
 }
 
 uint64_t main(int32_t param_1, uint64_t param_2)
@@ -55,12 +44,10 @@ uint64_t __libc_csu_init(uint64_t param_1)
 
 void __libc_csu_fini(uint64_t param_1)
 {
-    return;
 }
 
 void FUN_01010740(uint64_t param_1)
 {
-    return;
 }
 
 uint64_t FUN_01010744(void)

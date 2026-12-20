@@ -1,13 +1,8 @@
 uint64_t _init(void)
 {
     uint64_t local_1 = DAT_00103fe8;
-    uint64_t local_2;
-    if (local_1 == 0) {
-        local_2 = local_1;
-    } else {
-        local_2 = __gmon_start__();
-    }
-    return local_2;
+    if (local_1 == 0) return local_1;
+    return __gmon_start__();
 }
 
 uint64_t FUN_00101020(void)
@@ -38,19 +33,13 @@ uint64_t register_tm_clones(void)
 
 uint64_t __do_global_dtors_aux(void)
 {
-    uint64_t local_1;
-
-    if (completed.0 != 0) {
-        local_1 = in_RAX;
-    } else {
-        if (DAT_00103ff8 != 0) {
-            __cxa_finalize(__dso_handle);
-        }
-        uint64_t local_2 = deregister_tm_clones();
-        completed.0 = 1;
-        local_1 = local_2;
+    if (completed.0 != 0) return in_RAX;
+    if (DAT_00103ff8 != 0) {
+        __cxa_finalize(__dso_handle);
     }
-    return local_1;
+    uint64_t local_2 = deregister_tm_clones();
+    completed.0 = 1;
+    return local_2;
 }
 
 uint64_t frame_dummy(void)
@@ -88,5 +77,4 @@ uint32_t main(void)
 
 void _fini(void)
 {
-    return;
 }

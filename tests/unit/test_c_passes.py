@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Any, cast
 
-from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.c_high import Writer
@@ -15,15 +15,16 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import c
 
 U32 = c.IntType.of(32)
+VOID = c.VoidType()
 COMPARES = ("<", "<=", ">", ">=", "==", "!=", "&&", "||")
 
 
 class Built:
     """A `c.func` made a statement at a time."""
 
-    def __init__(self) -> None:
+    def __init__(self, returns: Attribute = VOID) -> None:
         self.body = Block()
-        properties = {"sym_name": StringAttr("f"), "returns": c.VoidType()}
+        properties = {"sym_name": StringAttr("f"), "returns": returns}
         self.function = c.FuncOp(properties=properties, regions=[Region(self.body)])
         self.block = self.body
         self.expression = Block()
@@ -87,8 +88,9 @@ class Built:
     def jump(self, kind: type[c.BreakOp | c.ContinueOp]) -> None:
         self.block.add_op(kind())
 
-    def returning(self, value: SSAValue) -> None:
-        self.block.add_op(c.ReturnOp(regions=[self.region(value)]))
+    def returning(self, value: SSAValue | None = None) -> None:
+        made = Region() if value is None else self.region(value)
+        self.block.add_op(c.ReturnOp(regions=[made]))
 
     @contextmanager
     def inside(self, block: Block) -> Generator[None]:
@@ -330,6 +332,186 @@ def test_two_arms_that_set_one_variable_are_one_choice() -> None:
         "    }\n"
         "}\n"
     )
+
+
+def cases(
+    f: Built,
+    test: SSAValue,
+    x: SSAValue,
+    *values: Callable[[], SSAValue],
+    through: bool = False,
+) -> None:
+    """`switch (test)` with a case that sets `x` to each value but the last, which the
+    default sets; each case ends in a `break` unless it goes on `through` to the next."""
+    cond = f.region(test)
+    regions = []
+    for value in values:
+        block = Block()
+        with f.inside(block):
+            f.statement(f.assign(x, value()))
+        if value is not values[-1] and not through:
+            block.add_op(c.BreakOp())
+        regions.append(Region(block))
+    numbers = ArrayAttr([IntAttr(number) for number in range(len(values) - 1)])
+    switch = c.SwitchOp(properties={"values": numbers}, regions=[cond, regions[-1], regions[:-1]])
+    f.block.add_op(switch)
+
+
+def either(f: Built, test: SSAValue, then: Callable[[], object], otherwise: Callable[[], object]):
+    """`if (test) { then } else { otherwise }`, each arm made by what it is given."""
+    made = c.IfOp(regions=[f.region(test), Region(Block()), Region(Block())])
+    for block, build in ((made.then.block, then), (made.otherwise.block, otherwise)):
+        with f.inside(block):
+            build()
+    f.block.add_op(made)
+
+
+def test_a_value_carried_to_a_return_is_returned_where_it_is_set() -> None:
+    f = Built(returns=U32)
+    x, y = f.local("x"), f.local("y")
+    arms(f, f.binary("<", f.read(y), f.const(2)), x, partial(f.read, y), partial(f.call, "f"))
+    f.returning(f.read(x))
+    # The variable goes with the last of its uses.
+    assert f.printed("c_returns") == (
+        "uint32_t f(void)\n{\n    uint32_t y;\n\n    if (y < 2) return y;\n    return f();\n}\n"
+    )
+    f = Built(returns=U32)
+    x, y = f.local("x"), f.local("y")
+    either(
+        f,
+        f.read(y),
+        lambda: f.statement(f.assign(x, f.binary("+", f.read(x), f.const(1)))),
+        lambda: f.returning(f.const(5)),
+    )
+    f.returning(f.read(x))
+    # A way that goes elsewhere does not reach the `return`, and a read of the
+    # variable before it is set stays.
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        "    if (!y) return 5;\n    return x + 1;\n}\n"
+    )
+    f = Built(returns=U32)
+    x, y = f.local("x"), f.local("y")
+    cases(f, f.read(y), x, partial(f.const, 10), partial(f.const, 20), partial(f.const, 0))
+    f.returning(f.read(x))
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        "    switch (y) {\n"
+        "    case 0:\n"
+        "        return 10;\n"
+        "    case 1:\n"
+        "        return 20;\n"
+        "    default:\n"
+        "        return 0;\n"
+        "    }\n"
+        "}\n"
+    )
+
+
+def read_between(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A statement between the arms that set `x` and the `return`."""
+    arms(f, f.read(y), x, partial(f.const, 1), partial(f.const, 2))
+    f.statement(f.call("g", f.read(x)))
+
+
+def set_on_one_way(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A way to the `return` that does not set `x`."""
+    with f.branch(f.read(y)):
+        f.statement(f.assign(x, f.const(1)))
+
+
+def left_before_set(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A case that leaves before it sets `x`."""
+    regions = [Region(Block()), Region(Block())]
+    with f.inside(regions[0].block):
+        jumping(f, y, c.BreakOp)
+        f.statement(f.assign(x, f.const(1)))
+        f.jump(c.BreakOp)
+    with f.inside(regions[1].block):
+        f.statement(f.assign(x, f.const(2)))
+    numbers = {"values": ArrayAttr([IntAttr(0)])}
+    test = f.region(f.read(y))
+    f.block.add_op(c.SwitchOp(properties=numbers, regions=[test, regions[1], regions[:1]]))
+
+
+def set_through(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A case that goes on into the next, which sets `x` again."""
+    cases(f, f.read(y), x, partial(f.const, 1), partial(f.const, 2), through=True)
+
+
+def set_both_ways(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """Both ways set `x`."""
+    arms(f, f.read(y), x, partial(f.const, 1), partial(f.const, 2))
+
+
+def test_a_value_read_or_set_elsewhere_is_still_returned_from_its_variable() -> None:
+    for shape in (read_between, set_on_one_way, left_before_set, set_through, set_both_ways):
+        # Where both ways set it, `x` has another type than the function.
+        f = Built(returns=c.IntType.of(32, True) if shape is set_both_ways else U32)
+        x, y = f.local("x"), f.local("y")
+        shape(f, x, y)
+        f.returning(f.read(x))
+        assert f.printed("c_returns").endswith("    return x;\n}\n"), shape.__name__
+
+
+def test_no_else_follows_an_arm_that_goes_elsewhere() -> None:
+    f = Built()
+    y, z = f.local("y"), f.local("z")
+
+    def leaving() -> None:
+        f.statement(f.call("h"))
+        f.returning()
+
+    either(f, f.binary("<", f.read(y), f.read(z)), lambda: f.statement(f.call("g")), leaving)
+    f.statement(f.call("k"))
+    f.returning()
+    # Only the second arm goes elsewhere, so it comes first; the `return;` that ends
+    # the function goes.
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        "    if (y >= z) {\n        h();\n        return;\n    }\n    g();\n    k();\n}\n"
+    )
+
+
+def test_the_shorter_of_two_arms_that_go_elsewhere_comes_first() -> None:
+    f = Built(returns=U32)
+    y, z = f.local("y"), f.local("z")
+
+    def longer() -> None:
+        f.statement(f.call("g"))
+        f.returning(f.const(1))
+
+    either(f, f.binary("<", f.read(y), f.read(z)), longer, lambda: f.returning(f.const(2)))
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        "    if (y >= z) return 2;\n    g();\n    return 1;\n}\n"
+    )
+
+
+def test_an_arm_whose_last_if_goes_elsewhere_both_ways_goes_elsewhere() -> None:
+    f = Built(returns=U32)
+    y, z = f.local("y"), f.local("z")
+
+    def inner() -> None:
+        either(f, f.read(y), lambda: f.returning(f.const(1)), lambda: f.returning(f.const(2)))
+
+    either(f, f.binary("<", f.read(y), f.read(z)), inner, lambda: f.statement(f.call("g")))
+    f.returning(f.const(3))
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        "    if (y < z) {\n"
+        "        if (y) return 1;\n"
+        "        return 2;\n"
+        "    }\n"
+        "    g();\n"
+        "    return 3;\n"
+        "}\n"
+    )
+
+
+def test_a_function_with_a_label_keeps_its_statements() -> None:
+    f = Built()
+    f.statement(f.call("g"))
+    f.block.add_op(c.LabelOp(properties={"label": StringAttr("L1")}))
+    f.returning()
+    # A jump could reach what would move, and before C23 a label needs a statement
+    # after it.
+    assert f.printed("c_returns").endswith("L1:\n    return;\n}\n")
 
 
 def test_a_variable_is_declared_where_it_is_first_set() -> None:

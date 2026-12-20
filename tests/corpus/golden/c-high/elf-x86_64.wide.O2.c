@@ -1,13 +1,8 @@
 uint64_t _init(void)
 {
     uint64_t local_1 = DAT_00103fe8;
-    uint64_t local_2;
-    if (local_1 == 0) {
-        local_2 = local_1;
-    } else {
-        local_2 = __gmon_start__();
-    }
-    return local_2;
+    if (local_1 == 0) return local_1;
+    return __gmon_start__();
 }
 
 uint64_t FUN_00101020(void)
@@ -78,19 +73,13 @@ uint64_t register_tm_clones(void)
 
 uint64_t __do_global_dtors_aux(void)
 {
-    uint64_t local_1;
-
-    if (completed.0 != 0) {
-        local_1 = in_RAX;
-    } else {
-        if (DAT_00103ff8 != 0) {
-            __cxa_finalize(__dso_handle);
-        }
-        uint64_t local_2 = deregister_tm_clones();
-        completed.0 = 1;
-        local_1 = local_2;
+    if (completed.0 != 0) return in_RAX;
+    if (DAT_00103ff8 != 0) {
+        __cxa_finalize(__dso_handle);
     }
-    return local_1;
+    uint64_t local_2 = deregister_tm_clones();
+    completed.0 = 1;
+    return local_2;
 }
 
 uint64_t frame_dummy(void)
@@ -125,20 +114,16 @@ uint64_t average(uint64_t param_1, int32_t param_2)
         local_2 = param_1 + (int64_t)param_2 * 8;
         local_1 = 0;
     }
-    uint64_t local_3;
     switch (local_1) {
     case 0:
-        local_3 = local_2;
-        break;
+        return local_2;
     default:
-        local_3 = in_RAX;
+        return in_RAX;
     }
-    return local_3;
 }
 
 void scale(uint64_t param_1)
 {
-    return;
 }
 
 uint32_t rotl(uint32_t param_1, uint32_t param_2)
@@ -149,44 +134,33 @@ uint32_t rotl(uint32_t param_1, uint32_t param_2)
 
 uint32_t popcount(uint64_t param_1)
 {
-    uint32_t local_1;
-
-    if (param_1 == 0) {
-        local_1 = 0;
-    } else {
-        uint32_t local_2 = 0;
-        uint64_t local_3 = param_1;
-        uint64_t local_4;
-        do {
-            local_4 = local_3 & (local_3 - 1);
-            local_2++;
-            local_3 = local_4;
-        } while (local_4 != 0);
-        local_1 = local_2;
-    }
-    return local_1;
+    if (param_1 == 0) return 0;
+    uint32_t local_2 = 0;
+    uint64_t local_3 = param_1;
+    uint64_t local_4;
+    do {
+        local_4 = local_3 & (local_3 - 1);
+        local_2++;
+        local_3 = local_4;
+    } while (local_4 != 0);
+    return local_2;
 }
 
 uint32_t hash(uint64_t param_1)
 {
     uint8_t local_1 = *(uint8_t *)param_1;
-    uint32_t local_2;
-    if (local_1 == 0) {
-        local_2 = 0x811c9dc5;
-    } else {
-        uint32_t local_3 = 0x811c9dc5;
-        uint32_t local_4 = (uint32_t)local_1;
-        uint64_t local_5 = param_1;
-        uint8_t local_6;
-        do {
-            local_6 = *(uint8_t *)(local_5 + 1);
-            local_3 = (local_3 ^ local_4) * 0x1000193;
-            local_4 = (uint32_t)local_6;
-            local_5++;
-        } while (local_6 != 0);
-        local_2 = local_3;
-    }
-    return local_2;
+    if (local_1 == 0) return 0x811c9dc5;
+    uint32_t local_3 = 0x811c9dc5;
+    uint32_t local_4 = (uint32_t)local_1;
+    uint64_t local_5 = param_1;
+    uint8_t local_6;
+    do {
+        local_6 = *(uint8_t *)(local_5 + 1);
+        local_3 = (local_3 ^ local_4) * 0x1000193;
+        local_4 = (uint32_t)local_6;
+        local_5++;
+    } while (local_6 != 0);
+    return local_3;
 }
 
 uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
@@ -264,18 +238,14 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
         local_16 = (uint64_t)((((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3);
         local_14 = 1;
     }
-    uint64_t local_18;
     switch (local_14) {
     case 0:
-        local_18 = local_13;
-        break;
+        return local_13;
     default:
-        local_18 = local_16;
+        return local_16;
     }
-    return local_18;
 }
 
 void _fini(void)
 {
-    return;
 }

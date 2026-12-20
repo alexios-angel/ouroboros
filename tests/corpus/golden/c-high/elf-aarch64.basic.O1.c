@@ -7,26 +7,20 @@ uint64_t entry(void)
 
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
-    uint64_t local_1;
-
-    if (param_2 == 0) {
-        local_1 = param_1;
-    } else {
-        uint32_t local_2 = (uint32_t)param_1;
-        uint32_t local_3 = param_2;
-        uint64_t local_5;
-        while (1) {
-            uint32_t local_4 = local_3 == 0 ? 0 : local_2 / local_3;
-            local_5 = (uint64_t)local_3;
-            uint32_t local_6 = local_4 * local_3;
-            uint32_t local_7 = local_2 - local_6;
-            if (local_2 == local_6) break;
-            local_2 = local_3;
-            local_3 = local_7;
-        }
-        local_1 = local_5;
+    if (param_2 == 0) return param_1;
+    uint32_t local_2 = (uint32_t)param_1;
+    uint32_t local_3 = param_2;
+    uint64_t local_5;
+    while (1) {
+        uint32_t local_4 = local_3 == 0 ? 0 : local_2 / local_3;
+        local_5 = (uint64_t)local_3;
+        uint32_t local_6 = local_4 * local_3;
+        uint32_t local_7 = local_2 - local_6;
+        if (local_2 == local_6) break;
+        local_2 = local_3;
+        local_3 = local_7;
     }
-    return local_1;
+    return local_5;
 }
 
 uint64_t fib(int32_t param_1)
@@ -65,24 +59,18 @@ uint32_t sum_to(int32_t param_1)
 
 uint32_t collatz(uint64_t param_1)
 {
-    uint32_t local_5;
-
-    if (param_1 != 1) {
-        uint64_t local_1 = param_1;
-        uint32_t local_2 = 0;
-        uint32_t local_3;
-        while (1) {
-            local_3 = local_2 + 1;
-            uint64_t local_4 = (local_1 & 0x1) == 0 ? local_1 >> 1 : local_1 * 3 + 1;
-            if (local_4 == 1) break;
-            local_1 = local_4;
-            local_2 = local_3;
-        }
-        local_5 = local_3;
-    } else {
-        local_5 = 0;
+    if (param_1 == 1) return 0;
+    uint64_t local_1 = param_1;
+    uint32_t local_2 = 0;
+    uint32_t local_3;
+    while (1) {
+        local_3 = local_2 + 1;
+        uint64_t local_4 = (local_1 & 0x1) == 0 ? local_1 >> 1 : local_1 * 3 + 1;
+        if (local_4 == 1) break;
+        local_1 = local_4;
+        local_2 = local_3;
     }
-    return local_5;
+    return local_3;
 }
 
 uint64_t main(int32_t param_1, uint64_t param_2)
@@ -180,7 +168,6 @@ uint64_t __libc_csu_init(uint64_t param_1)
 
 void __libc_csu_fini(uint64_t param_1)
 {
-    return;
 }
 
 uint64_t FUN_01010894(void)

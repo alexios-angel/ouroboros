@@ -37,7 +37,6 @@ uint64_t __libc_csu_init(uint64_t param_1)
 
 void __libc_csu_fini(uint64_t param_1)
 {
-    return;
 }
 
 uint64_t FUN_01010754(void)

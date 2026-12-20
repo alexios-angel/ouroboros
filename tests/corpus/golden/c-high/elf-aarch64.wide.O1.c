@@ -22,12 +22,10 @@ uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 
 void average(uint64_t param_1, uint64_t param_2)
 {
-    return;
 }
 
 void scale(uint64_t param_1)
 {
-    return;
 }
 
 uint32_t rotl(uint32_t param_1, uint32_t param_2)
@@ -44,27 +42,22 @@ uint8_t popcount(uint64_t param_1)
 uint64_t hash(uint64_t param_1)
 {
     uint8_t local_1 = *(uint8_t *)param_1;
-    uint64_t local_2;
-    if ((uint32_t)local_1 == 0) {
-        local_2 = 0x811c9dc5;
-    } else {
-        uint32_t local_3 = 0x811c9dc5;
-        uint64_t local_4 = param_1 + 1;
-        uint32_t local_5 = (uint32_t)local_1;
-        uint64_t local_8;
-        while (1) {
-            uint64_t local_6 = local_4 + 1;
-            uint32_t local_7 = (local_3 ^ local_5) * 0x1000193;
-            local_8 = (uint64_t)local_7;
-            uint32_t local_9 = (uint32_t)*(uint8_t *)local_4;
-            if (local_9 == 0) break;
-            local_3 = local_7;
-            local_4 = local_6;
-            local_5 = local_9;
-        }
-        local_2 = local_8;
+    if ((uint32_t)local_1 == 0) return 0x811c9dc5;
+    uint32_t local_3 = 0x811c9dc5;
+    uint64_t local_4 = param_1 + 1;
+    uint32_t local_5 = (uint32_t)local_1;
+    uint64_t local_8;
+    while (1) {
+        uint64_t local_6 = local_4 + 1;
+        uint32_t local_7 = (local_3 ^ local_5) * 0x1000193;
+        local_8 = (uint64_t)local_7;
+        uint32_t local_9 = (uint32_t)*(uint8_t *)local_4;
+        if (local_9 == 0) break;
+        local_3 = local_7;
+        local_4 = local_6;
+        local_5 = local_9;
     }
-    return local_2;
+    return local_8;
 }
 
 uint32_t main(int32_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, uint64_t param_5, uint64_t param_6, uint64_t param_7, uint64_t param_8)
@@ -108,7 +101,6 @@ uint64_t __libc_csu_init(uint64_t param_1)
 
 void __libc_csu_fini(uint64_t param_1)
 {
-    return;
 }
 
 uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, uint64_t param_5)
@@ -395,18 +387,14 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
         local_34 = 0;
         local_108 = 0;
     }
-    uint64_t local_110;
     switch (local_66) {
     case 0:
-        local_110 = local_34;
-        break;
+        return local_34;
     case 1:
-        local_110 = local_35;
-        break;
+        return local_35;
     default:
-        local_110 = local_108;
+        return local_108;
     }
-    return local_110;
 }
 
 uint64_t compiler_rt.udivmod.__udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
@@ -416,7 +404,6 @@ uint64_t compiler_rt.udivmod.__udivti3(uint64_t param_1, uint64_t param_2, uint6
 
 void FUN_01010ca0(uint64_t param_1)
 {
-    return;
 }
 
 uint64_t FUN_01010ca4(void)

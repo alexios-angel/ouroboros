@@ -1,9 +1,10 @@
 """Passes over the `c` dialect that leave a function the variables a person would write:
 a variable set, then read once by the next statement, is written where it is read; two
-arms that each only set one variable become one `?:`; and each variable is declared in
-the innermost block that uses it, where it is first set. After rev.ng's Clift
-transforms (its variable scopes and hoisted initializers), read for their ideas; none
-of their code is here.
+arms that each only set one variable become one `?:`; a variable that only carries a
+value to a `return` is returned where it is set, and no `else` follows an arm that
+goes elsewhere; and each variable is declared in the innermost block that uses it,
+where it is first set. After rev.ng's Clift transforms (its variable scopes, hoisted
+initializers and terminal branches), read for their ideas; none of their code is here.
 """
 
 from __future__ import annotations
@@ -11,12 +12,20 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
-from ouroboros.passes.c_idioms import LOOPS, drop, expression, negated, number
+from ouroboros.passes.c_idioms import (
+    LOOPS,
+    drop,
+    expression,
+    jumps,
+    negated,
+    number,
+    turned_test,
+)
 from ouroboros.passes.context import FunctionContext
 
 # What does something when an expression is worked out.
@@ -220,6 +229,136 @@ class Copies:
                 chosen(op)
         for block in statement_blocks(module):
             fold(block)
+
+
+# Returns
+
+# A statement after which none that follows it in its block runs.
+_AWAY = (c.ReturnOp, c.BreakOp, c.ContinueOp)
+
+
+def closing(block: Block) -> Operation | None:
+    """The last statement of a block, before the `break` that ends a case."""
+    last = block.last_op
+    if isinstance(last, c.BreakOp) and isinstance(block.parent_op(), c.SwitchOp):
+        return last.prev_op
+    return last
+
+
+def closed(switch: c.SwitchOp) -> bool:
+    """Whether every case of `switch` ends by going elsewhere, so that none goes on into
+    the next, and every `break` that leaves it ends a case."""
+    if not all(isinstance(case.block.last_op, _AWAY) for case in switch.cases):
+        return False
+    return all(
+        jump.parent_op() is switch and jump.next_op is None for jump in jumps(switch, c.BreakOp)
+    )
+
+
+def settings(statement: Operation | None, place: SSAValue) -> list[Operation] | None:
+    """The assignments of `place` that each way through `statement` to its end does
+    last, or None where a way gets there without one."""
+    found = assignment(statement)
+    if found is not None and found.place is place:
+        assert statement is not None
+        return [statement]
+    if isinstance(statement, _AWAY):
+        return []  # a way that goes elsewhere
+    if isinstance(statement, c.IfOp):
+        arms = [statement.then.block, statement.otherwise.block]
+    elif isinstance(statement, c.SwitchOp) and closed(statement):
+        arms = [*(case.block for case in statement.cases), statement.default.block]
+    else:
+        return None
+    each = [settings(closing(arm), place) for arm in arms]
+    if any(arm is None for arm in each):
+        return None
+    return [setting for arm in each for setting in arm or ()]
+
+
+def to_return(statement: Operation) -> None:
+    """`x = e;` as `return e;`, and without the `break` after it in a case."""
+    assert isinstance(statement, c.ExprOp)
+    assign = expression(statement.value)
+    yielded = statement.value.block.last_op
+    assert isinstance(assign, c.AssignOp) and yielded is not None
+    yielded.set_operands([assign.value])
+    Rewriter.erase_op(assign)
+    made = c.ReturnOp(regions=[Region()])
+    statement.value.move_blocks(made.value)
+    if isinstance(statement.next_op, c.BreakOp):
+        Rewriter.erase_op(statement.next_op)
+    Rewriter.replace_op(statement, made)
+
+
+def returned(ret: c.ReturnOp, returns: Attribute) -> None:
+    """`if (t) { x = a; } else { x = b; } return x;` as `if (t) { return a; } else {
+    return b; }`, where `x` has the function's type. Nothing runs between where each
+    way sets `x` last and the `return`, so no other read of `x` can tell."""
+    value = c.expression_of(ret.value) if ret.value.blocks else None
+    read = None if value is None else value.owner
+    if not isinstance(read, c.ReadOp) or not isinstance(ret.prev_op, c.IfOp | c.SwitchOp):
+        return
+    place = read.place
+    found = settings(ret.prev_op, place)
+    if not found or c.held(place) != returns:
+        return
+    for statement in found:
+        to_return(statement)
+    Rewriter.erase_op(ret)
+    if isinstance(place.owner, c.LocalOp) and not place.uses:
+        Rewriter.erase_op(place.owner)
+
+
+def size(block: Block) -> int:
+    return sum(1 for _ in block.walk())
+
+
+def hoisted(branch: c.IfOp) -> None:
+    """`if (t) { a; return; } else { b; }` as `if (t) { a; return; } b;`: an arm that
+    goes elsewhere needs no `else` after it. The arms are turned round where only the
+    second goes elsewhere, or both do and the second is the shorter."""
+    then, otherwise = branch.then.block, branch.otherwise.block
+    first, second = (isinstance(block.last_op, _AWAY) for block in (then, otherwise))
+    if otherwise.first_op is None or not (first or second):
+        return
+    if not first or (second and size(otherwise) < size(then)):
+        turned_test(branch).move_blocks(branch.cond)
+        held = Region()
+        branch.then.move_blocks(held)
+        branch.otherwise.move_blocks(branch.then)
+        held.move_blocks(branch.otherwise)
+    rest = list(branch.otherwise.block.ops)
+    for op in rest:
+        op.detach()
+    block = branch.parent_block()
+    assert block is not None
+    block.insert_ops_after(rest, branch)
+
+
+@register_pass
+class Returns:
+    """Returns a value from each arm that sets it where a variable only carries it to a
+    `return`, takes away the `else` after an arm that goes elsewhere, and the `return;`
+    that ends a function."""
+
+    name = "c_returns"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        if any(isinstance(op, c.LabelOp | c.GotoOp) for op in module.walk()):
+            return  # a jump could reach a statement these move
+        function = next(op for op in module.ops if isinstance(op, c.FuncOp))
+        for op in list(module.walk()):
+            if isinstance(op, c.ReturnOp):
+                returned(op, function.returns)
+        # Inner first, so that an arm ending in an `if` whose arms both go elsewhere
+        # ends in a statement that does by the time its own `if` is seen.
+        for op in list(module.walk(region_first=True)):
+            if isinstance(op, c.IfOp):
+                hoisted(op)
+        last = function.body.block.last_op
+        if isinstance(last, c.ReturnOp) and not last.value.blocks:
+            Rewriter.erase_op(last)
 
 
 # Declarations
