@@ -69,7 +69,7 @@ uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
     return param_1;
 }
 
-uint64_t flat_gcd(uint32_t param_1, uint64_t param_2)
+uint64_t flat_gcd(uint32_t param_1, uint32_t param_2)
 {
     uint64_t local_1 = param_1;
     uint32_t local_2 = 0;
@@ -81,11 +81,11 @@ uint64_t flat_gcd(uint32_t param_1, uint64_t param_2)
         local_3 = local_2 == 0xffffffff;
         if (!local_3) {
             if (local_2 == 1) {
-                local_4 = (uint32_t)param_2;
+                local_4 = param_2;
                 local_5 = 0;
-                param_2 = (uint32_t)local_1 % (uint32_t)param_2;
+                param_2 = (uint32_t)local_1 % param_2;
             } else {
-                local_5 = local_2 == 2 ? 0xffffffff : (uint32_t)((uint32_t)param_2 == 0) + 1;
+                local_5 = local_2 == 2 ? 0xffffffff : (uint32_t)(param_2 == 0) + 1;
                 local_4 = local_1;
             }
         }
@@ -118,8 +118,8 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint32_t local_2 = param_1 * 36;
     uint32_t local_3 = flat_steps(local_1);
     uint32_t local_4 = plain_steps(local_1);
-    uint64_t local_5 = flat_gcd(local_1, (uint64_t)local_2);
-    __printf_chk(2, "%u %u %d %d\n", plain_gcd(local_1, local_2), (uint32_t)local_5, local_4, local_3);
+    uint32_t local_5 = flat_gcd(local_1, (uint64_t)local_2);
+    __printf_chk(2, "%u %u %d %d\n", plain_gcd(local_1, local_2), local_5, local_4, local_3);
     return 0;
 }
 

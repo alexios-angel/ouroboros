@@ -82,14 +82,14 @@ uint64_t main(void)
     uint8_t frame_14;
 
     *(uint32_t *)&frame_14 = 0;
-    uint64_t local_1 = fork();
-    if ((uint32_t)local_1 == 0) {
+    uint32_t local_1 = fork();
+    if (local_1 == 0) {
         /* in the child process */
         execl("/bin/true", "true", 0);
         return _exit(127);
     }
     /* in the parent process */
-    waitpid((uint64_t)(uint32_t)local_1, &frame_14, 0);
+    waitpid((uint64_t)local_1, &frame_14, 0);
     uint8_t frame_13;
     __printf_chk(2, "child %d\n", frame_13);
     return 0;

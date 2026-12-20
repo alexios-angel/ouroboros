@@ -151,8 +151,8 @@ uint64_t main(int32_t param_1)
     uint32_t local_8 = *(uint32_t *)(local_7 + 0x1020a38);
     uint32_t local_9 = *(uint32_t *)(local_7 + 0x1020a3c);
     counter++;
-    uint64_t local_10 = (*(code *)((uint64_t *)0x1020a20)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])(6, 7);
-    printf("%s %d %zu %d %d %d\n", frame_50, local_8 + (local_9 << 1), 10, (uint32_t)local_10, 11, counter);
+    uint32_t local_10 = (*(code *)((uint64_t *)0x1020a20)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])(6, 7);
+    printf("%s %d %zu %d %d %d\n", frame_50, local_8 + (local_9 << 1), 10, local_10, 11, counter);
     return 0;
 }
 

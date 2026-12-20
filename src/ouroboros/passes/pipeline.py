@@ -60,6 +60,7 @@ HIGH_PASSES = (
     "c_returns",
     "c_coalesce",
     "c_pointers",
+    "c_narrow",
     "c_operators",
     "c_loops",
     "c_declare",

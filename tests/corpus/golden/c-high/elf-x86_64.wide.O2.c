@@ -114,9 +114,9 @@ void scale(uint64_t param_1)
 {
 }
 
-uint32_t rotl(uint32_t param_1, uint32_t param_2)
+uint32_t rotl(uint32_t param_1, uint8_t param_2)
 {
-    uint8_t local_1 = (uint8_t)param_2 & 0x1f;
+    uint8_t local_1 = param_2 & 0x1f;
     return (param_1 << local_1) | (param_1 >> (32 - local_1));
 }
 

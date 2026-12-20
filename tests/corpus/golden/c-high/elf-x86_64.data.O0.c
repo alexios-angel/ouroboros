@@ -157,9 +157,9 @@ uint64_t main(uint32_t param_1, uint64_t param_2)
     uint32_t frame_64 = 4;
     reverse(&frame_58);
     uint32_t local_1 = max_of(&frame_78, 6);
-    uint64_t local_2 = apply(param_1, 6, 7);
+    uint32_t local_2 = apply(param_1, 6, 7);
     uint64_t local_3 = total_name_length(&points, 4);
-    printf("%s %d %zu %d %d %d\n", &frame_58, dot(&points, ((int64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020), local_3, (uint32_t)local_2, local_1);
+    printf("%s %d %zu %d %d %d\n", &frame_58, dot(&points, ((int64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020), local_3, local_2, local_1);
     return 0;
 }
 

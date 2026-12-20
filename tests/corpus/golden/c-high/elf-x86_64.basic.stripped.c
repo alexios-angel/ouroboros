@@ -27,10 +27,10 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     int32_t local_4;
 
     if (param_1 > 1) {
-        uint64_t local_1 = strtol(param_2[1], 0, 10);
-        local_2 = (uint32_t)local_1 == 0;
-        local_3 = (int64_t)(int32_t)((uint32_t)local_1 + 1);
-        local_4 = (uint32_t)local_1;
+        uint32_t local_1 = strtol(param_2[1], 0, 10);
+        local_2 = local_1 == 0;
+        local_3 = (int64_t)(int32_t)(local_1 + 1);
+        local_4 = local_1;
     } else {
         local_3 = 11;
         local_4 = 10;
@@ -177,14 +177,14 @@ uint64_t FUN_001012e0(int32_t param_1)
         uint32_t local_50;
         uint32_t local_53;
         uint32_t local_58;
-        uint64_t local_59;
-        uint64_t local_60;
+        uint32_t local_59;
+        uint32_t local_60;
         uint32_t local_61;
         uint32_t local_62;
         uint64_t local_63;
         uint32_t local_64;
         uint64_t local_65;
-        uint64_t local_66;
+        uint32_t local_66;
         uint64_t local_67;
         uint64_t local_68;
         uint64_t local_69;
@@ -236,7 +236,7 @@ uint64_t FUN_001012e0(int32_t param_1)
                                     uint32_t local_24 = local_14 - 2;
                                     *(uint64_t *)(local_5 + 72) = local_19;
                                     *(uint32_t *)(local_5 + 80) = local_24;
-                                    uint64_t local_25 = local_20;
+                                    uint32_t local_25 = local_20;
                                     uint64_t local_26 = local_21 - (local_24 & 0xfffffffe);
                                     uint64_t local_27 = 0;
                                     do {
@@ -249,8 +249,8 @@ uint64_t FUN_001012e0(int32_t param_1)
                                             uint32_t local_31 = local_21 - 2;
                                             uint64_t local_32 = local_28 - (local_31 & 0xfffffffe);
                                             uint64_t local_33 = 0;
-                                            uint64_t local_34 = local_12;
-                                            uint64_t local_35 = local_31;
+                                            uint32_t local_34 = local_12;
+                                            uint32_t local_35 = local_31;
                                             do {
                                                 uint32_t local_36 = local_28 - 1;
                                                 if (local_28 == (uint32_t)local_32) {

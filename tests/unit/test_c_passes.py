@@ -687,9 +687,9 @@ def test_a_switch_on_a_flag_with_one_case_for_0_is_an_if() -> None:
 # Variables merged
 
 
-def param(f: Built, name: str) -> SSAValue:
+def param(f: Built, name: str, kind: Attribute = U32) -> SSAValue:
     """A parameter, which the function's other statements come after."""
-    made = c.ParamOp(properties={"sym_name": StringAttr(name)}, result_types=[c.LValueType(U32)])
+    made = c.ParamOp(properties={"sym_name": StringAttr(name)}, result_types=[c.LValueType(kind)])
     if f.body.first_op is None:
         f.body.add_op(made)
     else:
@@ -1413,4 +1413,94 @@ def test_an_argument_of_the_printf_family_is_not_cast_where_it_is_read_the_same(
     assert printing("windows") == (
         '    printf("%d %u %c %ld %d %s %d %d %zu %d", x, s, ch, x, (uint32_t)y, (uint64_t)x, '
         "(uint64_t)h, s, (uint64_t)x, (uint8_t)x);\n" + kept
+    )
+
+
+# Variables narrowed
+
+
+U64 = c.IntType.of(64)
+
+
+def test_a_variable_only_read_cut_narrower_is_the_narrower_number() -> None:
+    f = Built()
+    p = param(f, "p", U64)
+    x, y, s = f.local("x", U64), f.local("y", U64), f.local("s", U64)
+    u = f.local("u")
+    f.statement(f.assign(x, converted(f, U64, f.call("g"))))
+    f.statement(f.assign(x, f.read(y)))
+    f.statement(f.assign(x, converted(f, c.IntType.of(16), f.read(y))))
+    f.statement(f.call("h", converted(f, U32, f.read(x)), converted(f, U32, f.read(p))))
+    f.statement(f.assign(p, f.read(y)))
+    f.statement(f.assign(s, f.const(0)))
+    f.statement(f.call("h", converted(f, c.IntType.of(32, True), f.read(s))))
+    f.statement(f.call("h", converted(f, U32, f.read(y)), f.read(y)))
+    # A variable read with the other sign only has that sign.
+    f.statement(f.call("h", converted(f, c.IntType.of(32, True), f.read(u))))
+    assert f.printed("c_narrow") == (
+        "void f(uint32_t p)\n{\n    uint32_t x;\n    uint64_t y;\n    int32_t s;\n"
+        "    int32_t u;\n\n"
+        "    x = g();\n"
+        "    x = (uint32_t)y;\n"
+        "    x = (uint32_t)(uint16_t)y;\n"
+        "    h(x, p);\n"
+        "    p = (uint32_t)y;\n"
+        "    s = 0;\n"
+        "    h(s);\n"
+        "    h((uint32_t)y, y);\n"
+        "    h(u);\n"
+        "}\n"
+    )
+
+
+def test_a_variable_uncut_or_cut_two_ways_or_to_a_truth_or_wider_stays_as_wide() -> None:
+    f = Built()
+    a, b, d, e = (f.local(name, U64) for name in "abde")
+    q, w, z = f.local("q", U8_P), f.local("w", U64), f.local("z", U64)
+    f.statement(f.call("h", f.binary("<", f.read(w), f.const(1))))
+    f.statement(f.call("h", converted(f, U32, f.read(z)), f.read(z)))
+    f.statement(f.call("h", converted(f, U32, f.read(a)), converted(f, U8, f.read(a))))
+    f.statement(f.call("h", converted(f, c.BOOL, f.read(b))))
+    f.statement(f.call("h", converted(f, c.IntType.of(128), f.read(d))))
+    f.statement(f.call("h", converted(f, U8_P, f.read(e))))
+    f.statement(f.call("h", converted(f, U32, f.read(q))))
+    assert f.printed("c_narrow").split("\n\n")[1] == (
+        "    h(w < 1);\n"
+        "    h((uint32_t)z, z);\n"
+        "    h((uint32_t)a, (uint8_t)a);\n"
+        "    h((bool)b);\n"
+        "    h((unsigned __int128)d);\n"
+        "    h((uint8_t *)e);\n"
+        "    h((uint32_t)q);\n"
+        "}\n"
+    )
+
+
+def test_a_variable_set_but_as_a_statement_or_declared_with_a_value_stays_as_wide() -> None:
+    f = Built()
+    a, b, d = f.local("a", U64), f.local("b", U64), f.local("d", U64)
+    start = c.LocalOp(
+        properties={"sym_name": StringAttr("l")},
+        regions=[f.region(f.const(5))],
+        result_types=[c.LValueType(U64)],
+    )
+    f.body.add_op(start)
+    f.statement(f.call("h", f.add(c.AddrOp(operands=[a], result_types=[c.PointerType(U64)]))))
+    compound = c.AssignOp(
+        operands=[b, f.const(1)], properties={"op": StringAttr("+")}, result_types=[U64]
+    )
+    f.statement(f.add(compound))
+    f.statement(f.call("h", f.assign(d, f.const(1))))
+    for place in (a, b, d, start.result):
+        f.statement(f.call("h", converted(f, U32, f.read(place))))
+    assert f.printed("c_narrow").split("\n\n")[1] == (
+        "    uint64_t l = 5;\n"
+        "    h(&a);\n"
+        "    b += 1;\n"
+        "    h(d = 1);\n"
+        "    h((uint32_t)a);\n"
+        "    h((uint32_t)b);\n"
+        "    h((uint32_t)d);\n"
+        "    h((uint32_t)l);\n"
+        "}\n"
     )

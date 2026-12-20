@@ -47,11 +47,11 @@ uint64_t stops(uint64_t param_1)
 
 uint8_t main(uint32_t param_1, uint64_t *param_2)
 {
-    uint64_t local_1 = length();
+    uint32_t local_1 = length();
     uint32_t local_2 = copied(param_1);
-    uint64_t local_3 = fresh();
+    uint32_t local_3 = fresh();
     stops((uint64_t)param_1);
-    printf("%d %d %d %d\n", (uint32_t)local_1, local_2, (uint32_t)local_3, param_1);
+    printf("%d %d %d %d\n", local_1, local_2, local_3, param_1);
     return *param_2 == 0;
 }
 

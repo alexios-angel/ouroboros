@@ -104,7 +104,7 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
     uint32_t local_3;
 
     if (param_1 > 1) {
-        uint64_t local_1 = strtol(param_2->field_8, 0, 10);
+        uint32_t local_1 = strtol(param_2->field_8, 0, 10);
         if (param_1 <= 2) {
             local_2 = 0;
         } else {
@@ -115,9 +115,9 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
         local_3 = 0;
         local_2 = 0;
     }
-    uint64_t local_4 = never(local_3);
+    uint32_t local_4 = never(local_3);
     uint32_t local_5 = low_bits(local_3);
-    __printf_chk(2, "%d %d %d\n", gate(local_3, local_2), local_5, (uint32_t)local_4);
+    __printf_chk(2, "%d %d %d\n", gate(local_3, local_2), local_5, local_4);
     return 0;
 }
 

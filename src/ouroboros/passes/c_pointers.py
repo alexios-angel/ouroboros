@@ -256,14 +256,20 @@ def subscript(sum_: c.BinaryOp, deref: c.DerefOp) -> None:
     Rewriter.erase_op(sum_)
 
 
-def written(assign: c.AssignOp, pointer: c.PointerType) -> None:
-    """An assignment to a variable made a pointer: of an address worked out from one
-    like it as it is, and of anything else as an address, by a cast."""
-    Rewriter.replace_value_with_new_type(assign.result, pointer)
+def written(assign: c.AssignOp, kind: Attribute) -> None:
+    """An assignment to a variable given the type `kind`: of a value of that type, or
+    of 0, as it is; of one cast from that type, as it was before the cast; and of
+    anything else, by a cast to it."""
+    Rewriter.replace_value_with_new_type(assign.result, kind)
     value = assign.value
-    if value.type == pointer or zero(value):
+    if value.type == kind or zero(value):
         return
-    cast = c.CastOp(operands=[value], result_types=[pointer])
+    widened = value.owner
+    if isinstance(widened, c.CastOp) and widened.operand.type == kind:
+        assign.set_operands([assign.place, widened.operand])
+        Rewriter.erase_op(widened)
+        return
+    cast = c.CastOp(operands=[value], result_types=[kind])
     block = assign.parent_block()
     assert block is not None
     block.insert_op_before(cast, assign)
@@ -296,3 +302,53 @@ class Pointers:
             kind = evidence.kind_of(places)
             if kind is not None:
                 retyped(places, kind)
+
+
+def narrowed(place: SSAValue) -> Attribute | None:
+    """The one whole number, no wider than a variable, that every read of it is cast to
+    at once, where the variable is otherwise only set, by statements of their own."""
+    held = c.held(place)
+    owner = place.owner
+    if isinstance(owner, c.LocalOp) and owner.init.blocks:
+        return None
+    kinds: set[Attribute] = set()
+    for use in place.uses:
+        op = use.operation
+        if isinstance(op, c.ReadOp):
+            cut = user(op.result)
+            kinds.add(cut.result.type if isinstance(cut, c.CastOp) else held)
+        elif not isinstance(op, c.AssignOp) or op.op.data or not statement(op):
+            return None
+    kind = kinds.pop() if len(kinds) == 1 else None
+    if not isinstance(kind, c.IntType) or not isinstance(held, c.IntType) or kind in (c.BOOL, held):
+        return None
+    return kind if kind.bits.data <= held.bits.data else None
+
+
+def narrow(place: SSAValue, kind: Attribute) -> None:
+    """A variable made the whole number its reads cast it to: each read is that number
+    as it is, and what is set to it is cast to it, as C casts it anyway."""
+    made = Rewriter.replace_value_with_new_type(place, c.LValueType(kind))
+    for op in [use.operation for use in list(made.uses)]:
+        if isinstance(op, c.AssignOp):
+            written(op, kind)
+            continue
+        read = Rewriter.replace_value_with_new_type(op.results[0], kind)
+        cut = user(read)
+        assert cut is not None
+        cut.results[0].replace_all_uses_with(read)
+        Rewriter.erase_op(cut)
+
+
+@register_pass
+class Narrow:
+    """Makes a variable whose every read is cast at once to one whole number, no wider
+    than it, that number, so that `x = f(); g((uint32_t)x);` reads `x = f(); g(x);` with
+    `x` of 32 bits: C casts what is set to it as each read did."""
+
+    name = "c_narrow"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for op in list(module.walk()):
+            if isinstance(op, c.ParamOp | c.LocalOp) and (kind := narrowed(op.result)):
+                narrow(op.result, kind)

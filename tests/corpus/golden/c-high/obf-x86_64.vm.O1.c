@@ -204,10 +204,10 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint32_t local_2 = param_1 * 36;
     virt_triple(local_1);
     plain_triple(local_1);
-    uint64_t local_3 = virt_steps(local_1);
+    uint32_t local_3 = virt_steps(local_1);
     uint32_t local_4 = plain_steps(local_1);
-    uint64_t local_5 = virt_gcd(local_1, local_2);
-    __printf_chk(2, "%u %u %u %u %u %u\n", plain_gcd(local_1, local_2), (uint32_t)local_5, local_4, (uint32_t)local_3);
+    uint32_t local_5 = virt_gcd(local_1, local_2);
+    __printf_chk(2, "%u %u %u %u %u %u\n", plain_gcd(local_1, local_2), local_5, local_4, local_3);
     return 0;
 }
 
