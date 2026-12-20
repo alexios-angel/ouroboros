@@ -32,8 +32,9 @@ MASK = (1 << 64) - 1
 
 # The languages random instructions are made for, with how many bytes each is given and how
 # many bits an address has; and instructions chosen for what no corpus program has: a branch
-# whose target wraps past either end of memory, and a constant that one constructor exports
-# as it is and the one above it would show as an address.
+# whose target wraps past either end of memory, a constant that one constructor exports as it
+# is and the one above it would show as an address, and text after the mnemonic of an
+# instruction with no operand.
 OPERAND_LANGUAGES = (
     ("x86:LE:64:default", 15, 64),
     ("x86:LE:32:default", 15, 32),
@@ -45,6 +46,7 @@ OPERAND_WITNESSES = (
     ("x86:LE:32:default", 0xFFFFFFF0, "67321ea343"),
     ("AARCH64:LE:64:v8A", 0x400000, "7a8b4871"),
     ("AARCH64:LE:64:v8A", 0xFFFFFFFFFFFFFFF0, "23c8fe54"),
+    ("AARCH64:LE:64:v8A", 0x400000, "1f7508d5"),
 )
 
 

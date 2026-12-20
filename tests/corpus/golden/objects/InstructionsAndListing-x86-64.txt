@@ -1,0 +1,154 @@
+count | 19
+00030000 | CALL 0x00030040 | CALL | 1 | e8 3b 00 00 00
+  extent | 5 | 00030000 | 00030004
+  operand | 0 | 0x00030040 | 0x2040 | ['address', 'code'] | ['address 00030040'] | None | None | 00030040
+  flow | UNCONDITIONAL_CALL | ['00030040'] | 00030005
+  around | 00030005 | None
+  references | ['00030040']
+00030005 | JZ 0x00030010 | JZ | 1 | 74 09
+  extent | 2 | 00030005 | 00030006
+  operand | 0 | 0x00030010 | 0x2040 | ['address', 'code'] | ['address 00030010'] | None | None | 00030010
+  flow | CONDITIONAL_JUMP | ['00030010'] | 00030007
+  around | 00030007 | 00030000
+  references | ['00030010']
+00030007 | JMP 0x00030020 | JMP | 1 | eb 17
+  extent | 2 | 00030007 | 00030008
+  operand | 0 | 0x00030020 | 0x2040 | ['address', 'code'] | ['address 00030020'] | None | None | 00030020
+  flow | UNCONDITIONAL_JUMP | ['00030020'] | None
+  around | 00030010 | 00030005
+  references | ['00030020']
+00030010 | MOV EAX,dword ptr [0x00030080] | MOV | 2 | 8b 04 25 80 00 03 00
+  extent | 7 | 00030010 | 00030016
+  operand | 0 | EAX | 0x200 | ['register'] | ['register EAX'] | EAX | None | None
+  operand | 1 | dword ptr [0x00030080] | 0x2080 | ['address', 'data'] | ['address 00030080'] | None | None | 00030080
+  flow | FALL_THROUGH | [] | 00030017
+  around | 00030017 | 00030007
+  references | ['00030080']
+00030017 | MOV dword ptr [0x00030084],EAX | MOV | 2 | 89 04 25 84 00 03 00
+  extent | 7 | 00030017 | 0003001d
+  operand | 0 | dword ptr [0x00030084] | 0x2080 | ['address', 'data'] | ['address 00030084'] | None | None | 00030084
+  operand | 1 | EAX | 0x200 | ['register'] | ['register EAX'] | EAX | None | None
+  flow | FALL_THROUGH | [] | 0003001e
+  around | 0003001e | 00030010
+  references | ['00030084']
+0003001e | JMP 0x00030020 | JMP | 1 | eb 00
+  extent | 2 | 0003001e | 0003001f
+  operand | 0 | 0x00030020 | 0x2040 | ['address', 'code'] | ['address 00030020'] | None | None | 00030020
+  flow | UNCONDITIONAL_JUMP | ['00030020'] | None
+  around | 00030020 | 00030017
+  references | ['00030020']
+00030020 | LEA EAX,[0x30088] | LEA | 2 | 8d 04 25 88 00 03 00
+  extent | 7 | 00030020 | 00030026
+  operand | 0 | EAX | 0x200 | ['register'] | ['register EAX'] | EAX | None | None
+  operand | 1 | [0x30088] | 0x4000 | ['scalar'] | ['scalar 0x30088'] | None | 0x30088 | None
+  flow | FALL_THROUGH | [] | 00030027
+  around | 00030027 | 0003001e
+  references | []
+00030027 | IMUL EAX,ECX,0x5 | IMUL | 3 | 6b c1 05
+  extent | 3 | 00030027 | 00030029
+  operand | 0 | EAX | 0x200 | ['register'] | ['register EAX'] | EAX | None | None
+  operand | 1 | ECX | 0x200 | ['register'] | ['register ECX'] | ECX | None | None
+  operand | 2 | 0x5 | 0x4000 | ['scalar'] | ['scalar 0x5'] | None | 0x5 | None
+  flow | FALL_THROUGH | [] | 0003002a
+  around | 0003002a | 00030020
+  references | []
+0003002a | MOV EAX,dword ptr [RCX + 0x10] | MOV | 2 | 8b 41 10
+  extent | 3 | 0003002a | 0003002c
+  operand | 0 | EAX | 0x200 | ['register'] | ['register EAX'] | EAX | None | None
+  operand | 1 | dword ptr [RCX + 0x10] | 0x400000 | ['dynamic'] | ['register RCX', 'scalar 0x10'] | None | None | None
+  flow | FALL_THROUGH | [] | 0003002d
+  around | 0003002d | 00030027
+  references | []
+0003002d | MOVSB.REP RDI,RSI | MOVSB.REP | 2 | f3 a4
+  extent | 2 | 0003002d | 0003002e
+  operand | 0 | RDI | 0x400000 | ['dynamic'] | ['register RDI'] | None | None | None
+  operand | 1 | RSI | 0x400000 | ['dynamic'] | ['register RSI'] | None | None | None
+  flow | FALL_THROUGH | [] | 0003002f
+  around | 0003002f | 0003002a
+  references | []
+0003002f | PUSH RAX | PUSH | 1 | 50
+  extent | 1 | 0003002f | 0003002f
+  operand | 0 | RAX | 0x200 | ['register'] | ['register RAX'] | RAX | None | None
+  flow | FALL_THROUGH | [] | 00030030
+  around | 00030030 | 0003002d
+  references | []
+00030030 | POP RAX | POP | 1 | 58
+  extent | 1 | 00030030 | 00030030
+  operand | 0 | RAX | 0x200 | ['register'] | ['register RAX'] | RAX | None | None
+  flow | FALL_THROUGH | [] | 00030031
+  around | 00030031 | 0003002f
+  references | []
+00030031 | CALL qword ptr [0x00030090] | CALL | 1 | ff 14 25 90 00 03 00
+  extent | 7 | 00030031 | 00030037
+  operand | 0 | qword ptr [0x00030090] | 0x2080 | ['address', 'data'] | ['address 00030090'] | None | None | 00030090
+  flow | COMPUTED_CALL | [] | 00030038
+  around | 00030038 | 00030030
+  references | ['00030090']
+00030038 | PUSH 0x12345678 | PUSH | 1 | 68 78 56 34 12
+  extent | 5 | 00030038 | 0003003c
+  operand | 0 | 0x12345678 | 0x4000 | ['scalar'] | ['scalar 0x12345678'] | None | 0x12345678 | None
+  flow | FALL_THROUGH | [] | 0003003d
+  around | 0003003d | 00030031
+  references | []
+0003003d | JMP RAX | JMP | 1 | ff e0
+  extent | 2 | 0003003d | 0003003e
+  operand | 0 | RAX | 0x204 | ['register', 'indirect'] | ['register RAX'] | RAX | None | None
+  flow | COMPUTED_JUMP | [] | None
+  around | 00030040 | 00030038
+  references | []
+00030040 | MOV EAX,0x1 | MOV | 2 | b8 01 00 00 00
+  extent | 5 | 00030040 | 00030044
+  operand | 0 | EAX | 0x200 | ['register'] | ['register EAX'] | RAX | None | None
+  operand | 1 | 0x1 | 0x4000 | ['scalar'] | ['scalar 0x1'] | None | 0x1 | None
+  flow | FALL_THROUGH | [] | 00030045
+  around | 00030045 | 0003003d
+  references | []
+00030045 | ADD EAX,-0x1 | ADD | 2 | 83 c0 ff
+  extent | 3 | 00030045 | 00030047
+  operand | 0 | EAX | 0x200 | ['register'] | ['register EAX'] | EAX | None | None
+  operand | 1 | -0x1 | 0x4000 | ['scalar'] | ['scalar -0x1'] | None | -0x1 | None
+  flow | FALL_THROUGH | [] | 00030048
+  around | 00030048 | 00030040
+  references | []
+00030048 | LEA EAX,[RCX + 0x10] | LEA | 2 | 8d 41 10
+  extent | 3 | 00030048 | 0003004a
+  operand | 0 | EAX | 0x200 | ['register'] | ['register EAX'] | EAX | None | None
+  operand | 1 | [RCX + 0x10] | 0x400000 | ['dynamic'] | ['register RCX', 'scalar 0x10'] | None | None | None
+  flow | FALL_THROUGH | [] | 0003004b
+  around | 0003004b | 00030045
+  references | []
+0003004b | RET 0x8 | RET | 1 | c2 08 00
+  extent | 3 | 0003004b | 0003004d
+  operand | 0 | 0x8 | 0x4000 | ['scalar'] | ['scalar 0x8'] | None | 0x8 | None
+  flow | TERMINATOR | [] | None
+  around | None | 00030048
+  references | []
+out of range | 00030000
+  beyond | -1 | 0 | <UNSUPPORTED> | 0x400000 | None | None | None
+  beyond | 1 | 0 | <UNSUPPORTED> | 0x400000 | None | None | None
+out of range | 00030017
+  beyond | -1 | 0 | <UNSUPPORTED> | 0x400000 | None | None | None
+  beyond | 2 | 0 | <UNSUPPORTED> | 0x400000 | None | None | None
+out of range | 00030038
+  beyond | -1 | 0 | <UNSUPPORTED> | 0x400000 | None | None | None
+  beyond | 1 | 0 | <UNSUPPORTED> | 0x400000 | None | None | None
+inside | None | 00030000
+gap | 00030010 | 00030007
+down | ['00030020', '0003001e', '00030017', '00030010', '00030007', '00030005', '00030000']
+up | ['00030040', '00030045', '00030048', '0003004b']
+in part | ['00030010', '00030017', '0003001e', '00030020', '00030027', '0003002a', '0003002d', '0003002f'] | ['0003002f', '0003002d', '0003002a', '00030027', '00030020', '0003001e', '00030017', '00030010']
+in parts | ['00030010', '00030017', '00030040', '00030045', '00030048', '0003004b'] | ['0003004b', '00030048', '00030045', '00030040', '00030017', '00030010']
+every | ['00030000', '00030005', '00030007', '00030010', '00030017', '0003001e', '00030020', '00030027', '0003002a', '0003002d', '0003002f', '00030030', '00030031', '00030038', '0003003d', '00030040', '00030045', '00030048', '0003004b'] | ['0003004b', '00030048', '00030045']
+same | True | False | -1206124544
+flat | 00030000 | 0003004b | 00030005 | 0003003d | 00030045 | 00030045
+scalar | -0x1 | -1 | 4294967295 | -1 | 32 | True | -1
+scalar | 0x12345678 | 305419896 | 305419896 | 305419896 | 64 | False | 305419896
+scalar | -0x1 | -1 | -1 | -1 | 64 | True | 0
+scalar | 0xffffffffffffffff | -1 | -1 | -1 | 64 | False | 0
+scalar | 0x80 | 128 | 128 | -128 | 8 | False | 128
+equal | True | False | False | True | False | True | False | False | 1 | True | False | False
+no scalar | Bit length must be >= 1 and <= 64
+referred | 0x6000 | 00030088 | True
+unreferred | 0x2080 | 00030080 | []
+unflowed | [] | 00030040 | 0x2040
+computed | ['COMPUTED_JUMP', 'INDIRECTION'] | ['00030040']

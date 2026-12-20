@@ -10,6 +10,7 @@ tree with those handles.
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -722,23 +723,90 @@ class _Shown:
         self.fixable = True
 
 
-def operand_objects(decoded: Decoded) -> list[list[Scalar | int | str]]:
-    """What each operand of `decoded` shows, in the order the operands print, as
-    Ghidra's `Instruction.getOpObjects` gives them: a register by its name, an address,
-    a scalar, or text for a register the language has no name for.
-
-    `decoded` is one this module's `decode` made: the compiled decoder keeps no tree.
-    """
+def _operand_lists(decoded: Decoded) -> list[list[str | _Shown]]:
+    """What each operand of `decoded` prints, in the order the operands print: its
+    characters, and a handle for each value. `decoded` is one this module's `decode` made:
+    the compiled decoder keeps no tree."""
     walker = decoded._walker
     state, pieces = _printed(decoded)
-    operands = []
+    found = []
     for piece in pieces:
         listed: list[str | _Shown] = []
         _listed(walker, state, piece, listed)
-        shown = (_object(walker.language, thing) for thing in listed if isinstance(thing, _Shown))
+        found.append(listed)
+    return found
+
+
+def operand_objects(decoded: Decoded) -> list[list[Scalar | int | str]]:
+    """What each operand of `decoded` shows, in the order the operands print, as
+    Ghidra's `Instruction.getOpObjects` gives them: a register by its name, an address,
+    a scalar, or text for a register the language has no name for."""
+    language = decoded._walker.language
+    operands = []
+    for listed in _operand_lists(decoded):
+        shown = (_object(language, thing) for thing in listed if isinstance(thing, _Shown))
         operands.append([thing for thing in shown if thing is not None])
-    walker.point = decoded.root
     return operands
+
+
+def operand_texts(decoded: Decoded, address: Callable[[int], str]) -> list[str]:
+    """What each operand of `decoded` prints, in the order the operands print, as Ghidra's
+    `getDefaultOperandRepresentation` writes it, with each address written by `address`."""
+    language = decoded._walker.language
+    return [
+        "".join(_text(language, thing, address) for thing in listed)
+        for listed in _operand_lists(decoded)
+    ]
+
+
+def _text(language: Language, thing: str | _Shown, address: Callable[[int], str]) -> str:
+    if isinstance(thing, str):
+        return thing
+    shown = _object(language, thing)
+    if isinstance(shown, Scalar):
+        return _number(shown.value)
+    if isinstance(shown, int):
+        return address(shown)
+    return shown or ""
+
+
+def instruction_text(decoded: Decoded, address: Callable[[int], str]) -> str:
+    """`decoded` as Ghidra's `Instruction.toString` writes it: the mnemonic, then each
+    operand as `operand_texts` writes it with the text its constructor puts before and after
+    it, a space between the two where there is either."""
+    texts = operand_texts(decoded, address)
+    marks = _separators(decoded)
+    body = marks[0] + "".join(text + after for text, after in zip(texts, marks[1:], strict=True))
+    mnemonic = decoded.mnemonic()
+    return f"{mnemonic} {body}" if marks[0] or texts else mnemonic
+
+
+def _separators(decoded: Decoded) -> list[str]:
+    """The text before each operand of `decoded` and after the last, as Ghidra's
+    `getSeparator` gives it: a comma and the blanks after it as a comma."""
+    state, _ = _printed(decoded)
+    ct = state.ct
+    assert ct is not None
+    found = [""]
+    for piece in [] if ct.first < 0 else ct.pieces[ct.first + 1 :]:
+        if isinstance(piece, int):
+            found.append("")
+        else:
+            found[-1] += piece
+    return [re.sub(r",\s+", ",", one) for one in found]
+
+
+def operand_marks(decoded: Decoded) -> list[tuple[bool, bool]]:
+    """For each operand of `decoded`, in the order the operands print: whether its
+    constructor names it an address in code, and whether a computed branch or call of that
+    constructor goes where it points, which Ghidra's prototype calls indirect."""
+    state, pieces = _printed(decoded)
+    ct = state.ct
+    assert ct is not None
+    ops = [] if ct.template is None else ct.template[3]
+    computed = (op for op in ops if op[0] in (BRANCHIND, CALLIND))
+    targets = {op[2][0][0][1] for op in computed if op[2][0][0][0] == _HANDLE}
+    return [(bool(ct.operands[piece].code), piece in targets) for piece in pieces]
 
 
 def operand_handles(decoded: Decoded) -> list[State]:
@@ -929,15 +997,21 @@ def _object(language: Language, shown: _Shown) -> Scalar | int | str | None:
         name = language.register_name(shown.space, shown.value, shown.size)
         return name or f"<BAD_register_{shown.value}:{shown.size}>"
     if shown.space == CONST_SPACE:
-        size = shown.size or shown.offset_size or language.default_space.size
-        # Ghidra holds the value in 64 bits, and calls it signed when that reads negative.
-        value = (shown.value + (1 << 63)) % (1 << 64) - (1 << 63)
-        return _scalar(8 * size, value, value < 0)
+        return constant(language, shown)
     if space.kind != "ram":
         return None
     # ponytail: a register mapped into memory is shown as its address; no language `ouro`
     # reads maps one.
     return shown.value & space.mask
+
+
+def constant(language: Language, hand: State | _Shown) -> Scalar:
+    """The number a handle in the constant space stands for, as Ghidra makes a `Scalar` of
+    it."""
+    size = hand.size or hand.offset_size or language.default_space.size
+    # Ghidra holds the value in 64 bits, and calls it signed when that reads negative.
+    value = (hand.value + (1 << 63)) % (1 << 64) - (1 << 63)
+    return _scalar(8 * size, value, value < 0)
 
 
 __all__ = [
@@ -949,6 +1023,10 @@ __all__ = [
     "Noted",
     "Scalar",
     "Subtable",
+    "constant",
+    "instruction_text",
     "operand_handles",
+    "operand_marks",
     "operand_objects",
+    "operand_texts",
 ]

@@ -56,6 +56,33 @@ def run(
     return capsys.readouterr().out
 
 
+def test_the_listing_walks_the_functions_as_ghidra_s_objects(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (
+        "from ghidra.program.model.listing import Function\n"
+        "start = toAddr(0x10000)\n"
+        "disassemble(start)\n"
+        "createFunction(start, 'one')\n"
+        "walked = list(currentProgram.getListing().getFunctions(True))\n"
+        "print([one.getName() for one in walked], isinstance(walked[0], Function))\n"
+    )
+    assert run(tmp_path, capsys, text) == "['one'] True\n"
+
+
+def test_an_instruction_at_the_end_of_the_space_falls_through_to_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (
+        "last = toAddr(0xFFFFFFFF)\n"
+        "createMemoryBlock('end', toAddr(0xFFFFFFF0), b'\\x90' * 16, False)\n"
+        "disassemble(last)\n"
+        "print(getInstructionAt(last), getInstructionAt(last).getFallThrough())\n"
+    )
+    # The project file keeps addresses as signed 64-bit numbers, so the end of a 32-bit space.
+    assert run(tmp_path, capsys, text, ("-processor", "x86:LE:32:default")) == "NOP None\n"
+
+
 def test_a_script_has_its_arguments_and_its_folder_and_leaves_python_s_as_they_were(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

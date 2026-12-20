@@ -14,7 +14,14 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ouroboros.analysis.session import WINDOW
-from ouroboros.sleigh.decoder import Noted, decode, operand_handles, operand_objects
+from ouroboros.sleigh.decoder import (
+    Noted,
+    constant,
+    decode,
+    operand_handles,
+    operand_marks,
+    operand_objects,
+)
 from ouroboros.sleigh.types import (
     BRANCH,
     BRANCHIND,
@@ -33,7 +40,7 @@ from ouroboros.sleigh.types import (
 
 if TYPE_CHECKING:
     from ouroboros.api.flat import FlatProgramAPI
-    from ouroboros.sleigh.decoder import Decoded, FlowFlag
+    from ouroboros.sleigh.decoder import Decoded, FlowFlag, Scalar
     from ouroboros.sleigh.language import Language
 
 
@@ -165,6 +172,47 @@ class RefType(enum.Enum):
 _SHOWN = {RefType.THUNK: "Thunk", RefType.FALL_THROUGH: "FallThrough"}
 
 
+class OperandType:
+    """The kinds of operand Ghidra's `OperandType` names, as bits of one number, and its
+    tests of them: those `ouro` gives an operand."""
+
+    INDIRECT = 0x4
+    CODE = 0x40
+    DATA = 0x80
+    REGISTER = 0x200
+    ADDRESS = 0x2000
+    SCALAR = 0x4000
+    DYNAMIC = 0x400000
+
+    @staticmethod
+    def isIndirect(kind: int) -> bool:
+        return bool(kind & OperandType.INDIRECT)
+
+    @staticmethod
+    def isCodeReference(kind: int) -> bool:
+        return bool(kind & OperandType.CODE)
+
+    @staticmethod
+    def isDataReference(kind: int) -> bool:
+        return bool(kind & OperandType.DATA)
+
+    @staticmethod
+    def isRegister(kind: int) -> bool:
+        return bool(kind & OperandType.REGISTER)
+
+    @staticmethod
+    def isAddress(kind: int) -> bool:
+        return bool(kind & OperandType.ADDRESS)
+
+    @staticmethod
+    def isScalar(kind: int) -> bool:
+        return bool(kind & OperandType.SCALAR)
+
+    @staticmethod
+    def isDynamic(kind: int) -> bool:
+        return bool(kind & OperandType.DYNAMIC)
+
+
 @dataclass(frozen=True, slots=True)
 class Ref:
     """One reference: from where to where, on which operand of what is at `source` (-1 for
@@ -267,6 +315,8 @@ class _Instruction:
         self.spaces = language.spaces
         self.ram = language.default_space
         self.read, self.written = _touched(self.ops, self.ram.index)
+        self.language = language
+        self.decoded = decoded
 
     def references(self) -> list[Ref]:
         """The references Ghidra makes from the instruction when it disassembles it, in the
@@ -280,7 +330,7 @@ class _Instruction:
         for operand, objects in enumerate(self.objects):
             targets = [thing for thing in objects if isinstance(thing, int)]
             if not targets and left > 0:
-                targets = self._address_of(operand)
+                targets = self.address_of(operand)
             for target in targets:
                 _added(refs, self._operand_reference(operand, target, flows))
                 left -= 1
@@ -292,7 +342,7 @@ class _Instruction:
                 _added(refs, Ref(self.address, target, -1, kind))
         return refs
 
-    def _address_of(self, operand: int) -> list[int]:
+    def address_of(self, operand: int) -> list[int]:
         """The address an operand stands for, where it is a place in memory named outright, as
         Ghidra's prototype gives it (`getAddress`)."""
         hand = self.handles[operand]
@@ -302,6 +352,46 @@ class _Instruction:
         if hand.offset_space is None and space.kind == "ram" and space.name != "register":
             return [hand.value & space.mask]
         return []
+
+    def operand_type(self, index: int) -> int:
+        """The type Ghidra's prototype gives operand `index` (`getOpType`): what its handle
+        is, and whether a computed branch or call goes where it points."""
+        if not 0 <= index < len(self.handles):
+            return OperandType.DYNAMIC
+        code, indirect = operand_marks(self.decoded)[index]
+        hand = self.handles[index]
+        flag = OperandType.INDIRECT if indirect else 0
+        if hand.offset_space is not None:
+            kind = OperandType.DYNAMIC
+        elif hand.space == self.language.register_space.index:
+            kind = OperandType.REGISTER
+        elif hand.space == CONST_SPACE:
+            kind = OperandType.SCALAR
+        elif code:
+            kind = OperandType.ADDRESS | OperandType.CODE
+        elif self.spaces[hand.space].kind == "ram":
+            kind = OperandType.ADDRESS | OperandType.DATA
+        else:
+            kind = OperandType.DYNAMIC
+        return kind | flag
+
+    def register(self, index: int) -> str | None:
+        """The name of the register operand `index` stands for, as Ghidra's prototype gives
+        it (`getRegister`): its handle's, which may be wider than what it prints."""
+        if not 0 <= index < len(self.handles):
+            return None
+        hand = self.handles[index]
+        if hand.space != self.language.register_space.index:
+            return None
+        return self.language.register_name(hand.space, hand.value, hand.size)
+
+    def scalar(self, index: int) -> Scalar | None:
+        """The number operand `index` stands for where its handle is a constant, as Ghidra's
+        prototype gives it (`getScalar`)."""
+        if not 0 <= index < len(self.handles):
+            return None
+        hand = self.handles[index]
+        return constant(self.language, hand) if hand.space == CONST_SPACE else None
 
     def _falls_to(self, kind: RefType, target: int) -> bool:
         return kind.isJump() and target == self.end and self.flow.hasFallthrough()
@@ -539,10 +629,14 @@ class References:
     def _defaults(self, source: int) -> list[Ref]:
         if self.api.getInstructionAt(source) is None:
             return []
+        return self.instruction(source).references()
+
+    def instruction(self, address: int) -> _Instruction:
+        """The instruction at `address`, as its decoding answers for it."""
         analysis = self.api.analysis
-        data = self.database.read(source, WINDOW)
-        decoded = decode(analysis.language, data, source, analysis.contexts.get(source))
-        return _Instruction(analysis.language, decoded).references()
+        data = self.database.read(address, WINDOW)
+        decoded = decode(analysis.language, data, address, analysis.contexts.get(address))
+        return _Instruction(analysis.language, decoded)
 
     def to(self, target: int) -> list[Ref]:
         """The references to `target`: Ghidra's own first, by where they come from, then
@@ -634,4 +728,4 @@ def _primary(one: Ref, chosen: Ref, primary: bool) -> Ref:
     return one
 
 
-__all__ = ["Ref", "RefType", "References", "flow_type"]
+__all__ = ["OperandType", "Ref", "RefType", "References", "flow_type"]

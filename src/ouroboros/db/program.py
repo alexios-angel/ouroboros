@@ -642,12 +642,16 @@ class ProgramDB:
             return None
         return InstructionRow(*row[:4], bool(row[4]))
 
-    def instructions(self, start: int = 0, stop: int | None = None) -> Iterator[InstructionRow]:
+    def instructions(
+        self, start: int = 0, stop: int | None = None, forward: bool = True
+    ) -> Iterator[InstructionRow]:
+        """The instructions from `start` on, or up to `stop`, lowest first or highest first."""
         sql = "SELECT * FROM instructions WHERE address >= ?"
+        order = "address" if forward else "address DESC"
         if stop is None:
-            rows = self._rows(f"{sql} ORDER BY address", (start,))
+            rows = self._rows(f"{sql} ORDER BY {order}", (start,))
         else:
-            rows = self._rows(f"{sql} AND address < ? ORDER BY address", (start, stop))
+            rows = self._rows(f"{sql} AND address < ? ORDER BY {order}", (start, stop))
         for row in rows:
             yield InstructionRow(*row[:4], bool(row[4]))
 

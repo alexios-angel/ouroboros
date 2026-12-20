@@ -65,10 +65,11 @@ from ouroboros.api.java import (
     Object,
     UnsupportedOperationException,
 )
-from ouroboros.api.references import RefType
+from ouroboros.api.references import OperandType, RefType
 from ouroboros.core.grammar import Grammar
 from ouroboros.db.program import Function as FunctionRecord
-from ouroboros.db.program import Segment
+from ouroboros.db.program import InstructionRow, Segment
+from ouroboros.sleigh import decoder
 
 if TYPE_CHECKING:
     from ouroboros.sleigh.language import Space
@@ -1030,6 +1031,9 @@ class Program(
 
     def getReferenceManager(self) -> ReferenceManager:
         return ReferenceManager(self)
+
+    def getListing(self) -> Listing:
+        return Listing(self)
 
     def getGlobalNamespace(self) -> Namespace:
         return GLOBAL
@@ -2242,6 +2246,264 @@ class ReferenceManager(
             self._inner.remove(ref)
 
 
+class Register(Bean, java="ghidra.program.model.lang.Register"):
+    """A register of the language, as Ghidra's `Register` answers: by its name."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def getName(self) -> str:
+        return self._name
+
+    toString = getName
+    __str__ = getName
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Register) and other._name == self._name
+
+    def hashCode(self) -> int:
+        # ponytail: Ghidra's is the register's offset; `ouro` keeps only its name, which
+        # gives a hash that agrees with equality all the same.
+        return java.java_hash(self._name)
+
+    __hash__ = hashCode
+
+
+class Scalar(Bean, java="ghidra.program.model.scalar.Scalar"):
+    """A number `bitLength` bits wide, read signed or not, as Ghidra's `Scalar` holds one:
+    an operand's, or one a script makes."""
+
+    def __init__(self, bits: int, value: int, signed: bool = True) -> None:
+        if not 1 <= bits <= 64:
+            raise IllegalArgumentException("Bit length must be >= 1 and <= 64")
+        self._bits = bits
+        self._value = value & ((1 << bits) - 1)
+        self._signed = signed
+
+    def bitLength(self) -> int:
+        return self._bits
+
+    def isSigned(self) -> bool:
+        return self._signed
+
+    def getSignedValue(self) -> int:
+        return java.cast(self._value, self._bits)
+
+    def getUnsignedValue(self) -> int:
+        return java.cast(self._value, 64)
+
+    def getValue(self) -> int:
+        return self.getSignedValue() if self._signed else self.getUnsignedValue()
+
+    def toString(self) -> str:
+        value = self.getSignedValue() if self._signed else self._value
+        return f"-0x{-value:x}" if value < 0 else f"0x{value:x}"
+
+    __str__ = toString
+
+    def __eq__(self, other: object) -> bool:
+        """Ghidra's rule: the same value, and for a negative one the same signedness. Only a
+        value 64 bits wide reads negative unsigned, which is where Ghidra asks it."""
+        if not isinstance(other, Scalar) or other.getValue() != self.getValue():
+            return False
+        return self.getValue() >= 0 or other.isSigned() == self.isSigned()
+
+    def hashCode(self) -> int:
+        return java.java_hash(self.getUnsignedValue())
+
+    __hash__ = hashCode
+
+
+class Instruction(
+    Wrapper,
+    java="ghidra.program.model.listing.Instruction",
+    interface=True,
+    impl="ghidra.program.database.code.InstructionDB",
+):
+    """An instruction of the listing, as Ghidra's `Instruction` answers: what the listing
+    keeps of it, and what its decoding says of its operands."""
+
+    _inner: InstructionRow
+
+    def __init__(self, row: InstructionRow, program: Program) -> None:
+        super().__init__(row)
+        self._program = program
+
+    @functools.cached_property
+    def _decoding(self) -> references._Instruction:
+        found = references.References(self._program._inner.api)
+        return found.instruction(self._inner.address)
+
+    def _at(self, offset: int) -> Address:
+        return Address(offset, self._program._space)
+
+    def getAddress(self, index: int | None = None) -> Address | None:
+        """The instruction's address, or the address operand `index` stands for: where its
+        primary reference goes, else the place in memory its handle names."""
+        if index is None:
+            return self._at(self._inner.address)
+        if not 0 <= index < self.getNumOperands():
+            return None
+        manager = self._program.getReferenceManager()
+        ref = manager.getPrimaryReferenceFrom(self._inner.address, index)
+        if ref is not None:
+            return ref.getToAddress()
+        found = self._decoding.address_of(index)
+        return self._at(found[0]) if found else None
+
+    def getMinAddress(self) -> Address:
+        return self._at(self._inner.address)
+
+    def getMaxAddress(self) -> Address:
+        return self._at(self._inner.address + self._inner.length - 1)
+
+    def getLength(self) -> int:
+        return self._inner.length
+
+    def getBytes(self) -> ByteArray:
+        api = self._program._inner.api
+        return ByteArray(api.getBytes(self._inner.address, self._inner.length))
+
+    def getMnemonicString(self) -> str:
+        return self._decoding.decoded.mnemonic()
+
+    def getNumOperands(self) -> int:
+        return len(self._decoding.handles)
+
+    def getOpObjects(self, index: int) -> list[Any]:
+        found = self._decoding.objects
+        return [self._object(one) for one in found[index]] if 0 <= index < len(found) else []
+
+    def _object(self, thing: decoder.Scalar | int | str) -> Any:
+        if isinstance(thing, str):
+            return Register(thing)
+        if isinstance(thing, int):
+            return self._at(thing)
+        return Scalar(thing.bits, thing.value, thing.signed)
+
+    def _address_text(self, offset: int) -> str:
+        """An address in an operand, as Ghidra writes it there."""
+        return "0x" + self._at(offset).toString(False)
+
+    def getDefaultOperandRepresentation(self, index: int) -> str:
+        texts = decoder.operand_texts(self._decoding.decoded, self._address_text)
+        return texts[index] if 0 <= index < len(texts) else "<UNSUPPORTED>"
+
+    def toString(self) -> str:
+        return decoder.instruction_text(self._decoding.decoded, self._address_text)
+
+    __str__ = toString
+
+    def getOperandType(self, index: int) -> int:
+        """The prototype's type of operand `index`, an address too where a reference is its
+        primary one."""
+        kind = self._decoding.operand_type(index)
+        manager = self._program.getReferenceManager()
+        ref = manager.getPrimaryReferenceFrom(self._inner.address, index)
+        return kind if ref is None else kind | OperandType.ADDRESS
+
+    def getRegister(self, index: int) -> Register | None:
+        name = self._decoding.register(index)
+        return None if name is None else Register(name)
+
+    def getScalar(self, index: int) -> Scalar | None:
+        found = self._decoding.scalar(index)
+        return None if found is None else Scalar(found.bits, found.value, found.signed)
+
+    def getFlowType(self) -> RefType:
+        return self._decoding.flow
+
+    def getFlows(self) -> list[Address]:
+        """Where the instruction's flow references go, but the indirect ones, in the order
+        Java's `HashSet` walks them, as Ghidra gives them."""
+        manager = self._program.getReferenceManager()
+        found = java.HashSet()
+        for ref in manager.getFlowReferencesFrom(self._inner.address):
+            if not ref.getReferenceType().isIndirect():
+                found.add(ref.getToAddress())
+        return list(found)
+
+    def getFallThrough(self) -> Address | None:
+        """The address after the instruction, where its flow goes on to it."""
+        if not self._decoding.flow.hasFallthrough():
+            return None
+        try:
+            return self.getMinAddress().add(self._inner.length)
+        except AddressOutOfBoundsException:
+            return None
+
+    def getNext(self) -> Instruction | None:
+        return self._program.getListing().getInstructionAfter(self._inner.address)
+
+    def getPrevious(self) -> Instruction | None:
+        return self._program.getListing().getInstructionBefore(self._inner.address)
+
+    def getReferencesFrom(self) -> list[Reference]:
+        return self._program.getReferenceManager().getReferencesFrom(self._inner.address)
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Instruction)
+            and other._program._inner.database is self._program._inner.database
+            and other._inner.address == self._inner.address
+        )
+
+    def hashCode(self) -> int:
+        return self.getMinAddress().hashCode()
+
+    __hash__ = hashCode
+
+
+class Listing(
+    Bean,
+    java="ghidra.program.model.listing.Listing",
+    interface=True,
+    impl="ghidra.program.database.ListingDB",
+):
+    """The program's listing, as Ghidra's `Listing` hands out its instructions and
+    functions."""
+
+    def __init__(self, program: Program) -> None:
+        self._program = program
+        self._api = program._inner.api
+
+    def _one(self, row: InstructionRow | None) -> Instruction | None:
+        return None if row is None else Instruction(row, self._program)
+
+    def getInstructionAt(self, address: int) -> Instruction | None:
+        return self._one(self._api.getInstructionAt(address))
+
+    def getInstructionContaining(self, address: int) -> Instruction | None:
+        return self._one(self._api.getInstructionContaining(address))
+
+    def getInstructionAfter(self, address: int) -> Instruction | None:
+        return self._one(self._api.getInstructionAfter(address))
+
+    def getInstructionBefore(self, address: int) -> Instruction | None:
+        return self._one(self._api.getInstructionBefore(address))
+
+    def getNumInstructions(self) -> int:
+        (count,) = self._api.program.execute("SELECT count(*) FROM instructions").fetchone()
+        return count
+
+    def getFunctions(self, *where: Any) -> JavaIterator:
+        return self._program.getFunctionManager().getFunctions(*where)
+
+    def getInstructions(self, where: Any, forward: bool = True) -> JavaIterator:
+        """Every instruction (`getInstructions(forward)`), those from an address on, or those
+        that start in a set of addresses, lowest first or highest first."""
+        if isinstance(where, bool):
+            forward, spans = where, [(0, None)]
+        elif isinstance(where, int):
+            spans = [(where, None) if forward else (0, where + 1)]
+        else:
+            spans = _unwrapped(where)
+        program = self._api.program
+        walked = spans if forward else spans[::-1]
+        rows = (row for low, end in walked for row in program.instructions(low, end, forward))
+        return JavaIterator(Instruction(row, self._program) for row in rows)
+
+
 # The methods whose numbers are addresses, and those whose numbers are read from memory,
 # with the bits each reads, which Java reads signed.
 ADDRESSES = frozenset({"find", "findBytes"})
@@ -2293,6 +2555,8 @@ class Objects:
             return Symbol(value, self.program)
         if isinstance(value, Segment) and self.program is not None:
             return MemoryBlock(value, self.program._space, self.program._inner.api)
+        if isinstance(value, InstructionRow) and self.program is not None:
+            return Instruction(value, self.program)
         if isinstance(value, bytes):
             return ByteArray(value)
         return value
@@ -2480,11 +2744,15 @@ PACKAGES: dict[str, dict[str, type]] = {
         "MemoryBlock": MemoryBlock,
         "MemoryConflictException": MemoryConflictException,
     },
+    "ghidra.program.model.lang": {"OperandType": OperandType, "Register": Register},
     "ghidra.program.model.listing": {
         "Function": Function,
         "FunctionManager": FunctionManager,
+        "Instruction": Instruction,
+        "Listing": Listing,
         "Program": Program,
     },
+    "ghidra.program.model.scalar": {"Scalar": Scalar},
     "ghidra.program.model.symbol": {
         "RefType": RefType,
         "Reference": Reference,

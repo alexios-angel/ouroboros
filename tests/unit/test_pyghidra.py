@@ -183,6 +183,20 @@ def test_open_program_analyses_unless_it_is_told_not_to(tmp_path: Path) -> None:
         assert flat_api.getFunctionAt(flat_api.toAddr(0)) is not None
 
 
+def test_an_instruction_of_one_program_is_not_one_of_another(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(equate_sample())
+    with (
+        pyghidra.open_program(sample, tmp_path, "one", analyze=False, **RAW) as one,
+        pyghidra.open_program(sample, tmp_path, "two", analyze=False, **RAW) as two,
+    ):
+        for flat_api in (one, two):
+            flat_api.disassemble(flat_api.toAddr(0))
+        mine = one.getInstructionAt(one.toAddr(0))
+        assert mine == one.getInstructionAt(one.toAddr(0))
+        assert mine != two.getInstructionAt(two.toAddr(0))
+
+
 def test_open_program_reads_a_file_with_the_loader_it_is_given(tmp_path: Path) -> None:
     elf = CORPUS / "sym-elf-x86_64" / "gate.O1"
     with pyghidra.open_program(elf, tmp_path, "raw", False, **RAW) as flat_api:

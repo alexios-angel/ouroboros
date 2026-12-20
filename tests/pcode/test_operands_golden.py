@@ -1,5 +1,6 @@
 """Every operand of every corpus instruction, and of instructions of random bytes and chosen
-ones, shows what Ghidra's `getOpObjects` gives."""
+ones, shows what Ghidra's `getOpObjects` gives, and the instruction prints as Ghidra's
+`Instruction.toString` writes it."""
 
 from __future__ import annotations
 
@@ -11,7 +12,15 @@ from typing import Any
 
 import pytest
 
-from ouroboros.sleigh.decoder import DecodeError, Language, Scalar, decode, operand_objects
+from ouroboros.api.objects import Address, AddressSpace
+from ouroboros.sleigh.decoder import (
+    DecodeError,
+    Language,
+    Scalar,
+    decode,
+    instruction_text,
+    operand_objects,
+)
 from ouroboros.sleigh.specs import psla_path
 
 GOLDEN = Path(__file__).resolve().parents[1] / "corpus" / "golden" / "operands"
@@ -35,6 +44,19 @@ def described(thing: Scalar | int | str) -> list[Any]:
     return ["x" if thing.startswith("<") else "r", thing]
 
 
+def shown(lang: Language, context: int, want: dict[str, Any]) -> Any:
+    """What `ouro` shows of the instruction a golden's line is of: each operand's objects
+    and the instruction's text, or why it decodes nothing."""
+    try:
+        decoded = decode(lang, bytes.fromhex(want["b"]) + bytes(16), want["a"], context)
+    except DecodeError as error:
+        return str(error)
+    space = AddressSpace(lang.default_space)
+    objects = [[described(thing) for thing in found] for found in operand_objects(decoded)]
+    text = instruction_text(decoded, lambda at: "0x" + Address(at, space).toString(False))
+    return [objects, text]
+
+
 # Each language is read twice: from the `.sla` file Ghidra's compiler wrote, and from
 # the SLEIGH source compiled here.
 @pytest.mark.parametrize("from_source", [False, True], ids=["sla", "source"])
@@ -53,15 +75,8 @@ def test_operands_match_ghidra(path: Path, from_source: bool) -> None:
             if want["o"] is None:
                 # Ghidra decodes nothing there; what `ouro` makes of it is the p-code tests'.
                 continue
-            try:
-                data = bytes.fromhex(want["b"]) + bytes(16)
-                decoded = decode(lang, data, want["a"], context)
-                got: Any = [
-                    [described(thing) for thing in objects] for objects in operand_objects(decoded)
-                ]
-            except DecodeError as error:
-                got = str(error)
-            if got != want["o"]:
+            got = shown(lang, context, want)
+            if got != [want["o"], want["t"]]:
                 wrong.append(
                     f"{want['a']:#x} {want['b']} {want['t']}\n  want {want['o']}\n  got  {got}"
                 )

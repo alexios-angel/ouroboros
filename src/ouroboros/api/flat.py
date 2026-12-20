@@ -1738,32 +1738,6 @@ class FunctionManager:
         return self.api.program.execute("SELECT count(*) FROM functions").fetchone()[0]
 
 
-class Listing:
-    """Instructions and functions as Ghidra's `Listing` hands them out."""
-
-    def __init__(self, api: FlatProgramAPI) -> None:
-        self.api = api
-
-    def getInstructions(self, forward: bool = True) -> Iterator[InstructionRow]:
-        program = self.api.program
-        if forward:
-            yield from program.instructions()
-            return
-        for (address,) in program.execute("SELECT address FROM instructions ORDER BY address DESC"):
-            found = program.instruction_at(address)
-            if found is not None:
-                yield found
-
-    def getInstructionAt(self, address: int) -> InstructionRow | None:
-        return self.api.getInstructionAt(address)
-
-    def getInstructionContaining(self, address: int) -> InstructionRow | None:
-        return self.api.getInstructionContaining(address)
-
-    def getFunctions(self, forward: bool = True) -> Iterator[Function]:
-        return FunctionManager(self.api).getFunctions(forward)
-
-
 class EquateTable:
     """Equates as Ghidra's `EquateTable` hands them out, in the order they were made."""
 
@@ -2429,9 +2403,6 @@ class Program:
 
     def getFunctionManager(self) -> FunctionManager:
         return FunctionManager(self.api)
-
-    def getListing(self) -> Listing:
-        return Listing(self.api)
 
     def getEquateTable(self) -> EquateTable:
         return EquateTable(self.api)
