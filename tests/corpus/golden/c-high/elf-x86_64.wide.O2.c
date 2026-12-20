@@ -15,15 +15,15 @@ uint64_t FUN_00101030(void)
     return FUN_00101020();
 }
 
-uint32_t main(int32_t param_1, uint64_t param_2)
+uint32_t main(int32_t param_1, uint64_t *param_2)
 {
     uint64_t local_1 = (int64_t)param_1 + 0xffff;
     uint64_t local_2 = local_1 * 0x123456789abcdef;
-    uint64_t local_3 = *(uint64_t *)param_2;
-    if (*(uint8_t *)local_3 != 0) {
+    uint8_t *local_3 = (uint8_t *)*param_2;
+    if (*local_3 != 0) {
         bool local_4;
         do {
-            local_4 = *(uint8_t *)(local_3 + 1) != 0;
+            local_4 = local_3[1] != 0;
             local_3++;
         } while (local_4);
     }
@@ -131,15 +131,15 @@ uint32_t popcount(uint64_t param_1)
     return local_1;
 }
 
-uint32_t hash(uint64_t param_1)
+uint32_t hash(uint8_t *param_1)
 {
-    uint8_t local_1 = *(uint8_t *)param_1;
+    uint8_t local_1 = *param_1;
     if (local_1 == 0) return 0x811c9dc5;
     uint32_t local_2 = 0x811c9dc5;
     uint32_t local_3 = local_1;
     uint8_t local_4;
     do {
-        local_4 = *(uint8_t *)(param_1 + 1);
+        local_4 = param_1[1];
         local_2 = (local_2 ^ local_3) * 0x1000193;
         local_3 = local_4;
         param_1++;

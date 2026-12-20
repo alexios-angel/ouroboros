@@ -39,41 +39,41 @@ uint8_t popcount(uint64_t param_1)
     return POPCOUNT((uint8_t)param_1) + POPCOUNT((uint8_t)(param_1 >> 8)) + POPCOUNT((uint8_t)(param_1 >> 16)) + POPCOUNT((uint8_t)(param_1 >> 24)) + POPCOUNT((uint8_t)(param_1 >> 32)) + POPCOUNT((uint8_t)(param_1 >> 40)) + POPCOUNT((uint8_t)(param_1 >> 48)) + POPCOUNT((uint8_t)(param_1 >> 56));
 }
 
-uint64_t hash(uint64_t param_1)
+uint64_t hash(uint8_t *param_1)
 {
-    uint8_t local_1 = *(uint8_t *)param_1;
+    uint8_t local_1 = *param_1;
     if ((uint32_t)local_1 == 0) return 0x811c9dc5;
     uint32_t local_2 = 0x811c9dc5;
-    uint64_t local_3 = param_1 + 1;
+    uint8_t *local_3 = param_1 + 1;
     uint32_t local_4 = local_1;
     uint64_t local_6;
     while (1) {
-        uint64_t local_5 = local_3 + 1;
+        uint8_t *local_5 = local_3 + 1;
         local_2 = (local_2 ^ local_4) * 0x1000193;
         local_6 = local_2;
-        local_4 = *(uint8_t *)local_3;
+        local_4 = *local_3;
         if (local_4 == 0) break;
         local_3 = local_5;
     }
     return local_6;
 }
 
-uint32_t main(int32_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, uint64_t param_5, uint64_t param_6, uint64_t param_7, uint64_t param_8)
+uint32_t main(int32_t param_1, uint64_t *param_2, uint64_t param_3, uint64_t param_4, uint64_t param_5, uint64_t param_6, uint64_t param_7, uint64_t param_8)
 {
-    uint64_t local_1 = *(uint64_t *)param_2;
-    uint8_t local_2 = *(uint8_t *)local_1;
+    uint8_t *local_1 = (uint8_t *)*param_2;
+    uint8_t local_2 = *local_1;
     uint64_t local_3;
     if ((uint32_t)local_2 == 0) {
         local_3 = 0x811c9dc5;
     } else {
         uint32_t local_4 = 0x811c9dc5;
         uint32_t local_5 = local_2;
-        uint64_t local_6 = local_1 + 1;
+        uint8_t *local_6 = local_1 + 1;
         while (1) {
-            uint64_t local_7 = local_6 + 1;
+            uint8_t *local_7 = local_6 + 1;
             local_4 = (local_4 ^ local_5) * 0x1000193;
             local_3 = local_4;
-            local_5 = *(uint8_t *)local_6;
+            local_5 = *local_6;
             if (local_5 == 0) break;
             local_6 = local_7;
         }

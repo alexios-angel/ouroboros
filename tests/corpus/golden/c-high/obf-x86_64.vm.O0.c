@@ -202,14 +202,14 @@ uint64_t virt_triple(uint32_t param_1)
     return vm_run(&code_triple, param_1, 0);
 }
 
-uint64_t main(int32_t param_1, uint64_t param_2)
+uint64_t main(int32_t param_1, uint64_t *param_2)
 {
     uint32_t local_1;
 
     if (param_1 <= 1) {
         local_1 = 48;
     } else {
-        local_1 = atoi(*(uint64_t *)(param_2 + 8));
+        local_1 = atoi(param_2[1]);
     }
     uint32_t local_2 = param_1 * 36;
     virt_triple(local_1);

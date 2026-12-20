@@ -1107,3 +1107,236 @@ def test_a_merge_is_held_to_the_merges_before_it() -> None:
     f.statement(f.call("g", f.read(x)))
     f.statement(f.call("g", f.read(w)))
     assert f.printed("c_coalesce").split("\n\n")[1] == "    w = h();\n    g(w);\n    g(w);\n}\n"
+
+
+# Pointers
+
+
+U8 = c.IntType.of(8)
+
+
+def through(f: Built, kind: Attribute, address: SSAValue) -> SSAValue:
+    """`*(kind *)address`, a place."""
+    pointer = converted(f, c.PointerType(kind), address)
+    return f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(kind)]))
+
+
+def loaded(f: Built, place: SSAValue, kind: Attribute, address: SSAValue) -> None:
+    """`place = *(kind *)address;`."""
+    f.statement(f.assign(place, f.read(through(f, kind, address))))
+
+
+def put(f: Built, kind: Attribute, address: SSAValue, value: SSAValue) -> None:
+    """`*(kind *)address = value;`."""
+    f.statement(f.assign(through(f, kind, address), value))
+
+
+def test_a_variable_reached_through_at_one_type_is_a_pointer() -> None:
+    f = Built()
+    p = param(f, "p")
+    q, r, x = f.local("q"), f.local("r"), f.local("x", U8)
+    loaded(f, x, U8, f.read(p))
+    loaded(f, x, U8, f.binary("+", f.read(p), f.const(1)))
+    f.statement(f.assign(p, f.binary("+", f.read(p), f.const(1))))
+    f.statement(f.assign(q, f.read(p)))
+    put(f, U8, f.binary("-", f.read(q), f.const(2)), f.read(x))
+    with f.branch(f.binary("!=", f.read(q), f.const(0))):
+        f.statement(f.call("g", f.read(q)))
+    with f.branch(f.binary("<", f.read(q), f.binary("+", f.read(p), f.const(0xFFFFFFFD)))):
+        f.statement(f.assign(q, f.const(0)))
+    # A copy goes with what it is copied from, though nothing reads through it.
+    f.statement(f.assign(r, f.read(q)))
+    f.statement(f.call("g", f.read(r)))
+    assert f.printed("c_pointers") == (
+        "void f(uint8_t *p)\n{\n    uint8_t *q;\n    uint8_t *r;\n    uint8_t x;\n\n"
+        "    x = *p;\n"
+        "    x = p[1];\n"
+        "    p = p + 1;\n"
+        "    q = p;\n"
+        "    q[-2] = x;\n"
+        "    if (q != 0) {\n"
+        "        g(q);\n"
+        "    }\n"
+        "    if (q < p - 3) {\n"
+        "        q = 0;\n"
+        "    }\n"
+        "    r = q;\n"
+        "    g(r);\n"
+        "}\n"
+    )
+
+
+def test_an_index_into_what_a_pointer_reaches_counts_elements() -> None:
+    f = Built()
+    p, i = param(f, "p"), param(f, "i")
+    w = f.local("w")
+    loaded(f, w, U32, f.binary("+", f.read(p), f.const(8)))
+    loaded(f, w, U32, f.binary("+", f.read(p), f.binary("*", f.read(i), f.const(4))))
+    loaded(f, w, U32, f.binary("+", f.read(p), f.binary("<<", f.read(i), f.const(3))))
+    loaded(f, w, U32, f.binary("+", f.read(p), f.binary("*", f.read(i), f.const(12))))
+    loaded(f, w, U32, f.binary("+", f.read(p), f.binary("<<", f.read(i), f.const(2))))
+    f.statement(f.call("g", f.binary("+", f.read(p), f.binary("*", f.read(i), f.const(8)))))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    w = p[2];\n"
+        "    w = p[i];\n"
+        "    w = p[i << 1];\n"
+        "    w = p[i * 3];\n"
+        "    w = p[i];\n"
+        "    g(p + i * 2);\n"
+        "}\n"
+    )
+
+
+def test_a_variable_worked_on_as_a_number_stays_one() -> None:
+    f = Built()
+    a, h, i = (f.local(name) for name in "ahi")
+    s, x, y = f.local("s", c.IntType.of(32, True)), f.local("x", U8), f.local("y")
+    loaded(f, x, U8, f.read(a))
+    f.statement(f.assign(y, f.binary("*", f.read(a), f.const(2))))
+    loaded(f, x, U8, f.read(h))
+    f.statement(f.assign(x, converted(f, U8, f.read(h))))
+    loaded(f, x, U8, f.read(i))
+    f.statement(f.call("g", f.add(c.AddrOp(operands=[i], result_types=[c.PointerType(U32)]))))
+    loaded(f, x, U8, f.read(s))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    x = *(uint8_t *)a;\n"
+        "    y = a * 2;\n"
+        "    x = *(uint8_t *)h;\n"
+        "    x = (uint8_t)h;\n"
+        "    x = *(uint8_t *)i;\n"
+        "    g(&i);\n"
+        "    x = *(uint8_t *)s;\n"
+        "}\n"
+    )
+
+
+def test_a_variable_reached_at_two_types_or_between_elements_stays_one() -> None:
+    f = Built()
+    b, n, t, m, d, e, j = (f.local(name) for name in "bntmdej")
+    x, y = f.local("x", U8), f.local("y")
+    loaded(f, x, U8, f.read(b))
+    loaded(f, y, U32, f.read(b))
+    loaded(f, y, U32, f.read(n))
+    loaded(f, y, U32, f.binary("+", f.read(n), f.const(2)))
+    loaded(f, y, U32, f.binary("+", f.read(t), f.const(4096)))
+    loaded(f, y, U32, f.binary("+", f.read(m), f.const(0xFFFFF000)))
+    loaded(f, y, U32, f.binary("-", f.read(d), f.binary("*", f.read(y), f.const(4))))
+    loaded(f, y, U32, f.binary("+", f.read(e), f.binary("<<", f.read(y), f.const(8))))
+    loaded(f, y, U32, f.binary("+", f.read(j), f.binary("*", f.read(y), f.read(y))))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    x = *(uint8_t *)b;\n"
+        "    y = *(uint32_t *)b;\n"
+        "    y = *(uint32_t *)n;\n"
+        "    y = *(uint32_t *)(n + 2);\n"
+        "    y = *(uint32_t *)(t + 0x1000);\n"
+        "    y = *(uint32_t *)(m + 0xfffff000);\n"
+        "    y = *(uint32_t *)(d - y * 4);\n"
+        "    y = *(uint32_t *)(e + (y << 8));\n"
+        "    y = *(uint32_t *)(j + y * y);\n"
+        "}\n"
+    )
+
+
+def test_a_variable_compared_or_stepped_as_a_number_stays_one() -> None:
+    f = Built()
+    k, v, o, u, z = (f.local(name) for name in "kvouz")
+    x = f.local("x", U8)
+    loaded(f, x, U8, f.read(k))
+    with f.branch(f.binary("<", f.read(k), f.const(5))):
+        loaded(f, x, U8, f.read(v))
+    with f.branch(f.binary("==", f.read(v), f.const(5))):
+        put(f, U32, f.read(o), f.const(1))
+    loaded(f, x, U8, f.read(u))
+    with f.branch(f.binary("<", f.read(u), f.const(0))):
+        loaded(f, x, U8, f.read(z))
+    compound = c.AssignOp(
+        operands=[o, f.const(4)], properties={"op": StringAttr("+")}, result_types=[U32]
+    )
+    f.statement(f.add(compound))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    x = *(uint8_t *)k;\n"
+        "    if (k < 5) {\n"
+        "        x = *(uint8_t *)v;\n"
+        "    }\n"
+        "    if (v == 5) {\n"
+        "        *(uint32_t *)o = 1;\n"
+        "    }\n"
+        "    x = *(uint8_t *)u;\n"
+        "    if (u < 0) {\n"
+        "        x = *z;\n"
+        "    }\n"
+        "    o += 4;\n"
+        "}\n"
+    )
+
+
+def test_a_pointer_set_to_a_number_takes_a_cast_and_one_stored_stays_a_number() -> None:
+    f = Built()
+    m, u, z, v, y = (f.local(name) for name in "muzvy")
+    put(f, U32, f.read(u), f.read(m))
+    loaded(f, y, U32, f.read(m))
+    f.statement(f.assign(z, f.call("g")))
+    f.statement(f.assign(v, f.const(0)))
+    put(f, U32, f.read(z), f.read(through(f, U32, f.read(v))))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    *u = m;\n"
+        "    y = *(uint32_t *)m;\n"
+        "    z = (uint32_t *)g();\n"
+        "    v = 0;\n"
+        "    *z = *v;\n"
+        "}\n"
+    )
+
+
+def test_a_variable_compared_with_or_copied_to_a_number_stays_one() -> None:
+    f = Built()
+    h, u, r, y = (f.local(name) for name in "hury")
+    wide = f.local("wide", c.IntType.of(64))
+    loaded(f, y, U32, f.read(h))
+    with f.branch(f.binary("==", f.read(h), f.read(through(f, U32, f.read(u))))):
+        loaded(f, y, U32, f.read(r))
+    f.statement(f.assign(y, f.assign(r, f.call("g"))))
+    put(f, U8, f.read(wide), f.const(1))
+    f.statement(f.assign(wide, f.read(y)))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    y = *(uint32_t *)h;\n"
+        "    if (h == *u) {\n"
+        "        y = *(uint32_t *)r;\n"
+        "    }\n"
+        "    y = r = g();\n"
+        "    *(uint8_t *)wide = 1;\n"
+        "    wide = y;\n"
+        "}\n"
+    )
+
+
+def called(f: Built, target: SSAValue, argument: SSAValue) -> None:
+    """`(*(code *)target)(argument);`."""
+    code = c.PointerType(c.NamedType(StringAttr("code"), c.VoidType()))
+    arguments = [converted(f, code, f.read(target)), f.read(argument)]
+    f.statement(f.add(c.CallOp(operands=[arguments], result_types=[U32])))
+
+
+def test_a_variable_called_or_set_where_it_is_declared_stays_one() -> None:
+    f = Built()
+    w, a, c_ = (f.local(name) for name in "wac")
+    start = c.LocalOp(
+        properties={"sym_name": StringAttr("l")},
+        regions=[f.region(f.const(5))],
+        result_types=[c.LValueType(U32)],
+    )
+    f.body.add_op(start)
+    put(f, U32, f.read(w), f.const(1))
+    called(f, w, w)
+    put(f, U8, f.read(a), f.const(1))
+    called(f, c_, a)
+    put(f, U8, f.read(start.result), f.const(1))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    uint32_t l = 5;\n"
+        "    *(uint32_t *)w = 1;\n"
+        "    (*(code *)w)(w);\n"
+        "    *(uint8_t *)a = 1;\n"
+        "    (*(code *)c)(a);\n"
+        "    *(uint8_t *)l = 1;\n"
+        "}\n"
+    )

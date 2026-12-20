@@ -30,10 +30,10 @@ uint32_t copied(uint32_t param_1)
 
 uint64_t fresh(void)
 {
-    uint64_t local_1 = malloc(4);
-    uint64_t local_2 = malloc(4);
-    *(uint32_t *)local_2 = 2;
-    *(uint32_t *)local_1 = 1;
+    uint32_t *local_1 = (uint32_t *)malloc(4);
+    uint32_t *local_2 = (uint32_t *)malloc(4);
+    *local_2 = 2;
+    *local_1 = 1;
     free(local_1);
     free(local_2);
     return 3;
@@ -45,14 +45,14 @@ uint64_t stops(uint64_t param_1)
     return exit(1);
 }
 
-uint8_t main(uint32_t param_1, uint64_t param_2)
+uint8_t main(uint32_t param_1, uint64_t *param_2)
 {
     uint64_t local_1 = length();
     uint32_t local_2 = copied(param_1);
     uint64_t local_3 = fresh();
     stops((uint64_t)param_1);
     printf("%d %d %d %d\n", (uint64_t)(uint32_t)local_1, (uint64_t)local_2, (uint64_t)(uint32_t)local_3, (uint64_t)param_1);
-    return *(uint64_t *)param_2 == 0;
+    return *param_2 == 0;
 }
 
 uint64_t __libc_csu_init(uint64_t param_1)

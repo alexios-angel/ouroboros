@@ -106,12 +106,12 @@ uint32_t flat_steps(uint32_t param_1)
     return (param_1 + 1) * 3 - 7;
 }
 
-uint64_t main(int32_t param_1, uint64_t param_2)
+uint64_t main(int32_t param_1, uint64_t *param_2)
 {
     uint32_t local_1;
 
     if (param_1 > 1) {
-        local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_1 = strtol(param_2[1], 0, 10);
     } else {
         local_1 = 48;
     }

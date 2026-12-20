@@ -15,19 +15,19 @@ uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
     return param_2->field_0 * param_1->field_0 + param_2->field_4 * param_1->field_4;
 }
 
-uint64_t total_name_length(uint64_t param_1, int32_t param_2)
+uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
 {
     if (param_2 < 1) return 0;
     uint64_t local_1 = 0;
     uint64_t local_2 = (uint32_t)param_2;
-    uint64_t local_3 = param_1 + 8;
+    uint64_t *local_3 = param_1 + 1;
     bool local_5;
     do {
-        uint64_t local_4 = strlen(*(uint64_t *)local_3);
+        uint64_t local_4 = strlen(*local_3);
         local_5 = local_2 != 1;
         local_1 += local_4;
         local_2--;
-        local_3 += 16;
+        local_3 += 2;
     } while (local_5);
     return local_1;
 }
@@ -37,12 +37,12 @@ uint64_t reverse(uint64_t param_1)
     uint64_t local_1 = strlen(param_1);
     uint64_t local_2 = local_1 >> 1;
     if (local_2 != 0) {
-        uint64_t local_3 = local_1 + param_1 - 1;
+        uint8_t *local_3 = (uint8_t *)(local_1 + param_1 - 1);
         bool local_5;
         do {
             uint8_t local_4 = *(uint8_t *)param_1;
-            *(uint8_t *)param_1 = *(uint8_t *)local_3;
-            *(uint8_t *)local_3 = local_4;
+            *(uint8_t *)param_1 = *local_3;
+            *local_3 = local_4;
             local_5 = local_2 != 1;
             local_2--;
             local_3--;
@@ -134,13 +134,13 @@ uint64_t main(int32_t param_1)
     uint64_t local_1 = strlen(frame_50);
     uint64_t local_2 = local_1 >> 1;
     if (local_2 != 0) {
-        uint64_t local_3 = local_1 + frame_50 - 1;
+        uint8_t *local_3 = (uint8_t *)(local_1 + frame_50 - 1);
         uint64_t local_4 = frame_50;
         bool local_6;
         do {
             uint8_t local_5 = *(uint8_t *)local_4;
-            *(uint8_t *)local_4 = *(uint8_t *)local_3;
-            *(uint8_t *)local_3 = local_5;
+            *(uint8_t *)local_4 = *local_3;
+            *local_3 = local_5;
             local_6 = local_2 != 1;
             local_2--;
             local_3--;

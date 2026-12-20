@@ -95,14 +95,14 @@ uint32_t flat_steps(uint32_t param_1)
     return (param_1 + 1) * 3 - 7;
 }
 
-uint64_t main(int32_t param_1, uint64_t param_2)
+uint64_t main(int32_t param_1, uint64_t *param_2)
 {
     uint32_t local_1;
 
     if (param_1 <= 1) {
         local_1 = 48;
     } else {
-        local_1 = atoi(*(uint64_t *)(param_2 + 8));
+        local_1 = atoi(param_2[1]);
     }
     uint32_t local_2 = param_1 * 36;
     uint32_t local_3 = flat_steps(local_1);

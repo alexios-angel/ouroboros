@@ -122,15 +122,15 @@ uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
     return param_1->field_0 * param_2->field_0 + param_1->field_4 * param_2->field_4;
 }
 
-uint64_t total_name_length(uint64_t param_1, int32_t param_2)
+uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
 {
     if (param_2 <= 0) return 0;
-    uint64_t local_1 = param_1;
+    uint64_t *local_1 = param_1;
     uint64_t local_2 = 0;
     while (1) {
-        uint64_t local_3 = local_1 + 16;
-        local_2 += strlen(*(uint64_t *)(local_1 + 8));
-        if (local_3 == param_1 + ((int64_t)param_2 << 4)) break;
+        uint64_t *local_3 = local_1 + 2;
+        local_2 += strlen(local_1[1]);
+        if (local_3 == param_1 + ((int64_t)param_2 << 1)) break;
         local_1 = local_3;
     }
     return local_2;
@@ -166,9 +166,9 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     return (*(code *)((uint64_t *)frame_28)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
 }
 
-uint64_t max_of(uint64_t param_1, int32_t param_2)
+uint64_t max_of(uint32_t *param_1, int32_t param_2)
 {
-    int32_t local_1 = *(uint32_t *)param_1;
+    int32_t local_1 = *param_1;
     uint64_t local_2;
     uint32_t local_3;
     uint64_t local_9;
@@ -176,16 +176,16 @@ uint64_t max_of(uint64_t param_1, int32_t param_2)
         local_2 = (uint32_t)local_1;
         local_3 = 0;
     } else {
-        uint64_t local_4 = param_1 + 8;
-        uint64_t local_5 = local_4 + (uint64_t)(param_2 - 2) * 4;
+        uint32_t *local_4 = param_1 + 2;
+        uint32_t *local_5 = local_4 + (uint64_t)(param_2 - 2);
         uint32_t local_6;
         uint32_t local_7;
         if (((param_2 * 4 - 4) & 0x4) == 0) {
             local_6 = local_1;
-            local_4 = param_1 + 4;
+            local_4 = param_1 + 1;
             local_7 = 0;
         } else {
-            int32_t local_8 = *(uint32_t *)(param_1 + 4);
+            int32_t local_8 = param_1[1];
             local_9 = local_8 <= local_1 ? (uint64_t)(uint32_t)local_1 : (uint64_t)(uint32_t)local_8;
             if (local_4 == local_5) {
                 local_7 = 1;
@@ -199,11 +199,11 @@ uint64_t max_of(uint64_t param_1, int32_t param_2)
         } else {
             int32_t local_10 = local_6;
             while (1) {
-                int32_t local_11 = *(uint32_t *)local_4;
+                int32_t local_11 = *local_4;
                 int32_t local_12 = local_11 <= local_10 ? local_10 : local_11;
-                int32_t local_13 = *(uint32_t *)(local_4 + 4);
+                int32_t local_13 = local_4[1];
                 local_2 = local_13 <= local_12 ? (uint64_t)(uint32_t)local_12 : (uint64_t)(uint32_t)local_13;
-                local_4 += 8;
+                local_4 += 2;
                 uint32_t local_14 = local_2;
                 if (local_4 == local_5) break;
                 local_10 = local_14;

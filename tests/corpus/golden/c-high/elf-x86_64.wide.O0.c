@@ -100,17 +100,17 @@ uint32_t popcount(uint64_t param_1)
     return local_1;
 }
 
-uint32_t hash(uint64_t param_1)
+uint32_t hash(uint8_t *param_1)
 {
     uint32_t local_1 = 0x811c9dc5;
-    while (*(uint8_t *)param_1 != 0) {
-        local_1 = (local_1 ^ ((uint32_t)*(uint8_t *)param_1)) * 0x1000193;
+    while (*param_1 != 0) {
+        local_1 = (local_1 ^ ((uint32_t)*param_1)) * 0x1000193;
         param_1++;
     }
     return local_1;
 }
 
-uint64_t main(int32_t param_1, uint64_t param_2)
+uint64_t main(int32_t param_1, uint64_t *param_2)
 {
     uint64_t frame_58;
 
@@ -119,7 +119,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint64_t frame_48 = 0x400c000000000000;
     uint64_t frame_40 = 0x4012000000000000;
     uint64_t local_1 = mul128(0x123456789abcdef, (int64_t)param_1 + 0xffff);
-    uint32_t local_2 = hash(*(uint64_t *)param_2);
+    uint32_t local_2 = hash(*param_2);
     uint32_t local_3 = popcount(local_1);
     uint32_t local_4 = rotl(0xdeadbeef, param_1);
     scale((uint64_t)(uint32_t)param_1);
