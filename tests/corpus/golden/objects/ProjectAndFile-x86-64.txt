@@ -1,0 +1,7 @@
+project objects objects
+top objects:/ / / None
+top holds 0 0
+file /sample.bin sample.bin /sample.bin
+exists False read-only True
+parent None content Program
+metadata 0

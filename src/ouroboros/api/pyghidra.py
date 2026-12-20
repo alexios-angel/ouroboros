@@ -49,6 +49,7 @@ from ouroboros.api.project import (
     MARK,
     SUFFIX,
     DomainFile,
+    DomainFileProxy,
     Opened,
     Project,
     descendant_files,
@@ -255,7 +256,7 @@ def _opened(
     loader: Any,
     program_name: str | None,
     nested: bool,
-) -> Generator[tuple[Path | None, Flat | None]]:
+) -> Generator[tuple[Project | None, Flat | None]]:
     """The project and program PyGhidra's `open_program` and `run_script` open: the project
     made when it is not there, the program imported into its top folder when it is not in
     it, and analysed unless `analyze` is false. What is done to the program is kept when
@@ -274,11 +275,15 @@ def _opened(
         _import(location, name, binary, program_name or binary.name, chosen, language, compiler)
     elif not (root / headless.MARK).is_file():
         headless.make_project(root)
-    api = Flat(saved) if saved is not None and saved.is_file() else None
+    project = Project(root)
+    api = None
+    if saved is not None and saved.is_file():
+        api = Flat(saved)
+        api.currentProgram.file = DomainFile(project, (saved.stem,))
     try:
         if api is not None and analyze:
             Scheduler(api.analysis).run()
-        yield root, api
+        yield project, api
     finally:
         if api is not None:
             api.close()
@@ -333,12 +338,12 @@ def _run_script(
     with _opened(
         binary_path, project_location, project_name, analyze, lang, compiler, loader,
         program_name, nested,
-    ) as (root, api):  # fmt: skip
+    ) as (project, api):  # fmt: skip
         state = Headless(
             script_paths=[Path.home() / "ouro_scripts", SHIPPED],
-            root=root,
             analysis_enabled=analyze,
             modules=modules(),
+            project=project,
         )
         current = None if api is None else Current(api)
         run(state, current, str(Path(script_path).absolute()), list(script_args or ()))
@@ -512,7 +517,6 @@ def ghidra_script(
         raise TypeError(f'"{path}" is not a supported GhidraScript')
     state = Headless(
         script_paths=[Path.home() / "ouro_scripts", SHIPPED],
-        root=project._root,
         modules=modules(),
         project=project,
     )
@@ -821,6 +825,7 @@ class Builder(objects.Bean, java="ghidra.app.util.importer.ProgramLoader$Builder
         api.program.set_meta("name", name)
         api.program.commit()
         api.currentProgram.opened = Opened(api, work, self._project)
+        api.currentProgram.file = DomainFileProxy(name)
         api.currentProgram.changed = True
         folder = saved.parent.relative_to(top).as_posix()
         where = "/" if folder == "." else f"/{folder}/"
@@ -989,8 +994,8 @@ def parser(prog: str) -> argparse.ArgumentParser:
     return made
 
 
-def _console(api: Flat | None, root: Path | None) -> None:
-    state = Headless(script_paths=[Path.home() / "ouro_scripts", SHIPPED], root=root)
+def _console(api: Flat | None, project: Project | None) -> None:
+    state = Headless(script_paths=[Path.home() / "ouro_scripts", SHIPPED], project=project)
     shell = Script(state, None if api is None else Current(api), Path("pyghidra"), ())
     banner = "Python Interpreter for ouro, with Ghidra's script names\n"
     banner += f"Python {sys.version} on {sys.platform}"
@@ -1016,8 +1021,8 @@ def _go(args: _Words) -> None:
         _console(None, None)
         return
     opened = _opened(args.binary_path, location, name, analyze, None, None, None, None, True)
-    with opened as (root, api):
-        _console(api, root)
+    with opened as (project, api):
+        _console(api, project)
 
 
 def main(argv: Sequence[str], prog: str = "ouro pyghidra") -> int:

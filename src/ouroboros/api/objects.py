@@ -1029,13 +1029,16 @@ class Program(
     # What PyGhidra's functions for projects opened it with (`api/project.py`)
 
     def getDomainFile(self) -> Any:
-        """The program of the project it is saved as; None until it is saved."""
+        """The program of the project it is saved as, else the file Ghidra gives a program
+        not saved yet."""
         opened = self._inner.opened
-        if opened is None:
+        if opened is not None and opened.file is not None:
+            return opened.file
+        if self._inner.file is None:
             raise UnsupportedOperationException(
-                "ouro knows the project of a program only when PyGhidra's functions opened it"
+                "ouro knows the file of a program only where a project or a load opened it"
             )
-        return opened.file
+        return self._inner.file
 
     def isUsedBy(self, consumer: object) -> bool:
         opened = self._inner.opened

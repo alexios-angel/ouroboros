@@ -56,6 +56,9 @@ from ouroboros.api.project import (
     MARK,
     SUFFIX,
     WORK,
+    DomainFile,
+    DomainFileProxy,
+    Project,
     copy_program,
     make_project,
     name_bytes,
@@ -506,6 +509,7 @@ class Run:
         if parts is None:
             raise HeadlessError(f"{args.project} is not a project's name with folders after it")
         self.root: Path = args.location / parts[0]
+        self.project = Project(self.root)
         self.folder = parts[1:]
         self.loader = self._loader()
         self.options = self._loader_options()
@@ -634,18 +638,17 @@ class Run:
     # The project
 
     def _open(self) -> bool:
-        """Open the project, or make it when this run imports. Whether this run made it."""
-        if (self.root / MARK).is_file():
-            self.headless.root = self.root
-            return False
-        if self.args.process is not None:
-            raise HeadlessError(f"there is no project {self.root}")
-        if not self.args.imports:
-            return False
-        self.made_folder = make_project(self.root)
-        self.headless.root = self.root
-        self.log(f"project: made {self.root}")
-        return True
+        """Open the project, or make it unless this run processes one, as Ghidra does.
+        Whether this run made it."""
+        made = False
+        if not (self.root / MARK).is_file():
+            if self.args.process is not None:
+                raise HeadlessError(f"there is no project {self.root}")
+            self.made_folder = make_project(self.root)
+            self.log(f"project: made {self.root}")
+            made = True
+        self.headless.project = self.project
+        return made
 
     def _delete(self) -> None:
         if self.made_folder:
@@ -683,7 +686,7 @@ class Run:
                 work.rmdir()
             if made and (self.args.delete_project or self.args.read_only):
                 self._delete()
-            elif self.args.delete_project and self.headless.root is not None:
+            elif self.args.delete_project and self.headless.project is not None:
                 self.log(f"project: {self.root} stays, as this run did not make it")
             self.log.close()
             if self.headless.script_log is not None:
@@ -764,12 +767,14 @@ class Run:
                 program.commit()
             self.log(f"decompile: {label}: {done} of {queued} functions done, {failed} failed")
 
-    def _session(self, program: ProgramDB, label: str) -> Current:
-        """The program's scripts and analysis, after which it is closed."""
+    def _session(self, program: ProgramDB, label: str, file: object) -> Current:
+        """The program's scripts and analysis, after which it is closed; `file` is what
+        Ghidra gives scripts as the program's file."""
         with program:
             analysis = Analysis(program)
             try:
                 current = Current(FlatProgramAPI(analysis))
+                current.api.currentProgram.file = file
                 self._stages(current, label)
             finally:
                 analysis.close()
@@ -878,7 +883,8 @@ class Run:
                 f"import: {label} as {where} ({program.meta('loader')}, {program.meta('language')})"
             )
             libraries = self._libraries(Loaded(program, parts, name, work), origin)
-            current = self._session(program, label)
+            # Ghidra saves an import after its scripts, so they see a file not saved yet.
+            current = self._session(program, label, DomainFileProxy(name))
             if (
                 self.args.read_only
                 or current.option.deletes
@@ -1026,7 +1032,8 @@ class Run:
             with self._guard(f"process: {where}"):
                 kept = copy_program(path, copy)
                 self.log(f"process: {where}")
-                current = self._session(ProgramDB(copy), where)
+                file = DomainFile(self.project, tuple(where.split("/")))
+                current = self._session(ProgramDB(copy), where, file)
                 name_bytes(copy, kept)
                 if current.option.deletes:
                     if self.args.ok_to_delete and not self.args.read_only:

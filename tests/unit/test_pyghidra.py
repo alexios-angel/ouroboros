@@ -5,6 +5,7 @@ and PyGhidra's command line is read as PyGhidra reads it."""
 from __future__ import annotations
 
 import importlib
+import io
 import json
 import logging
 import shutil
@@ -186,9 +187,9 @@ def test_open_program_reads_a_file_with_the_loader_it_is_given(tmp_path: Path) -
     elf = CORPUS / "sym-elf-x86_64" / "gate.O1"
     with pyghidra.open_program(elf, tmp_path, "raw", False, **RAW) as flat_api:
         assert flat_api.getCurrentProgram().getExecutableFormat() == "Raw Binary"
-        # A program opened so is in no project that PyGhidra's functions opened.
-        with pytest.raises(UnsupportedOperationException, match="only when PyGhidra's"):
-            flat_api.getCurrentProgram().getDomainFile()
+        # The program is the project's, in its top folder.
+        file = flat_api.getCurrentProgram().getDomainFile()
+        assert str(file) == "raw:/gate.O1" and file.exists()
 
 
 def test_open_program_says_why_an_import_failed(tmp_path: Path) -> None:
@@ -206,17 +207,23 @@ def test_open_program_says_why_an_import_failed(tmp_path: Path) -> None:
 def test_run_script_runs_a_script_where_pyghidra_does(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "Says.py").write_text("print(currentProgram, isHeadlessAnalysisEnabled())\n")
+    (tmp_path / "Says.py").write_text(
+        "print(currentProgram, isHeadlessAnalysisEnabled(), getState().getProject())\n"
+    )
     monkeypatch.chdir(tmp_path)
     # A script's path is read from the current folder, and with a location and no binary
     # the project is opened, with no program.
     with pytest.warns(DeprecationWarning, match="run_script"):
         pyghidra.run_script(None, "Says.py", "place", "p", analyze=False)
-    assert capsys.readouterr().out == "None False\n"
+    assert capsys.readouterr().out == "None False p\n"
     assert (tmp_path / "place" / "p" / "p" / headless.MARK).is_file()
     pyghidra.run_script(None, "Says.py", "flat", "q", nested_project_location=False)
-    assert capsys.readouterr().out == "None True\n"
+    assert capsys.readouterr().out == "None True q\n"
     assert (tmp_path / "flat" / "q" / headless.MARK).is_file()
+    # With neither, there is no project to name a program of.
+    (tmp_path / "Asks.py").write_text('askDomainFile("File")\n')
+    with pytest.raises(script.ScriptError, match="this run has no project"):
+        pyghidra.run_script(None, "Asks.py", script_args=["x"])
 
 
 def test_the_current_interpreter_is_the_first_script_of_the_process(
@@ -297,6 +304,17 @@ def test_a_script_of_ouro_headless_imports_pyghidra(
     script.FIRST_SCRIPT.clear()
     assert main(["ghidra", "pyghidraRun", "--headless", "--console", "--dev", *words]) == 0
     assert capsys.readouterr().out == "True 3.2.0 HeadlessPyGhidraLauncher\nsample.bin\n"
+
+
+def test_pyghidra_s_console_has_the_project_and_the_program_s_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    typed = "print(getState().getProject(), currentProgram.getDomainFile())\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(typed))
+    binary = CORPUS / "elf-x86_64" / "basic.O0"
+    words = ["--skip-analysis", "--project-path", str(tmp_path), "--project-name", "c"]
+    assert main(["pyghidra", *words, str(binary)]) == 0
+    assert "c c:/basic.O0\n" in capsys.readouterr().out
 
 
 def test_what_has_no_place_in_ouro_is_said(capsys: pytest.CaptureFixture[str]) -> None:
@@ -391,8 +409,10 @@ def test_a_load_is_saved_once_into_its_project(tmp_path: Path) -> None:
     with builder.load() as results:
         loaded = results.getPrimary()
         program = loaded.getDomainObject()
-        # A load in no project has no file of one, and cannot be saved.
-        assert loaded.getProject() is None and program.getDomainFile() is None
+        # A load in no project has the file of a program not saved yet, and cannot be saved.
+        file = program.getDomainFile()
+        assert loaded.getProject() is None and str(file) == "/blob" and not file.exists()
+        assert file.getParent() is None and file.isReadOnly() and file.getMetadata() == {}
         with pytest.raises(IOException, match="Cannot save to null project"):
             loaded.save()
         with pytest.raises(objects.ReadOnlyException, match="File is read-only"):

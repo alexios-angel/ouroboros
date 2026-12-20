@@ -42,6 +42,7 @@ from lark import Token, Transformer, v_args
 
 from ouroboros.api.flat import FlatProgramAPI, IllegalArgumentException, Monitor, Program
 from ouroboros.api.objects import GhidraState, Objects, bean, importable
+from ouroboros.api.project import DomainFile, DomainFolder, Project, ProjectData
 from ouroboros.core.grammar import Grammar
 from ouroboros.sleigh.specs import all_languages
 
@@ -101,8 +102,6 @@ class Headless:
 
     script_paths: list[Traversable]
     properties_paths: list[Path] = field(default_factory=list)
-    # The project folder, when the run has one.
-    root: Path | None = None
     importing: bool = False
     analysis_enabled: bool = True
     # Where imports are saved instead of the folder the command line named.
@@ -113,7 +112,7 @@ class Headless:
     # which the commands above this module give.
     modules: dict[str, ModuleType] = field(default_factory=dict)
     # The project as Ghidra's `Project` (`api/project.py`), when the run gives scripts one.
-    project: object = None
+    project: Project | None = None
 
     def write(self, text: str, logged: str, error: bool = False) -> None:
         (sys.stderr if error else sys.stdout).write(text)
@@ -400,8 +399,9 @@ class Script:
     def isRunningHeadless(self) -> bool:
         return True
 
-    def getProjectRootFolder(self) -> Path | None:
-        return self.headless.root
+    def getProjectRootFolder(self) -> DomainFolder | None:
+        project = self.headless.project
+        return None if project is None else project.getProjectData().getRootFolder()
 
     def runScript(self, scriptName: str, scriptArguments: Sequence[str] = ()) -> None:
         """Run another script on the same program. What it says becomes of the program
@@ -505,35 +505,40 @@ class Script:
 
         return self._ask(_key(title, approveButtonText), language)
 
-    def _in_project(self, text: str) -> Path:
-        root = self.headless.root
-        if root is None:
+    def _project_data(self) -> ProjectData:
+        if self.headless.project is None:
             raise ValueError("this run has no project")
-        return root.joinpath(*Path(text).parts[Path(text).is_absolute() :])
+        return self.headless.project.getProjectData()
 
-    def askProjectFolder(self, title: str) -> Path:
-        def folder(text: str) -> Path:
-            found = self._in_project(text)
-            if not found.is_dir():
-                raise ValueError("the project has no such folder")
+    def askProjectFolder(self, title: str) -> DomainFolder:
+        """A folder of the project, named from its top as Ghidra reads it."""
+
+        def folder(text: str) -> DomainFolder:
+            path = text if text.startswith("/") else "/" + text
+            found = self._project_data().getFolder(path)
+            if found is None:
+                raise ValueError(f"Invalid DomainFolder: {path}")
             return found
 
         return self._ask(_key(title), folder)
 
-    def askDomainFile(self, title: str) -> Path:
-        """A program of the project, as the path of its `.ouro` file."""
+    def askDomainFile(self, title: str) -> DomainFile:
+        """A program of the project, named from its top as Ghidra reads it."""
 
-        def program(text: str) -> Path:
-            found = self._in_project(f"{text}.ouro")
-            if not found.is_file():
-                raise ValueError("the project has no such program")
+        def program(text: str) -> DomainFile:
+            path = text if text.startswith("/") else "/" + text
+            found = self._project_data().getFile(path)
+            if found is None:
+                raise ValueError(f"Invalid DomainFile: {path}")
             return found
 
         return self._ask(_key(title), program)
 
     def askProgram(self, title: str) -> Program:
         """Another program of the project, opened until the script ends."""
-        opened = FlatProgramAPI(self.askDomainFile(title))
+        file = self.askDomainFile(title)
+        opened = FlatProgramAPI(file.file())
+        opened.currentProgram.file = file
         self._opened.append(opened)
         return opened.currentProgram
 

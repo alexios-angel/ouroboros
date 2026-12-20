@@ -180,6 +180,37 @@ def test_overwrite_read_only_and_delete_project(
     assert not (tmp_path / "r").exists()
 
 
+def test_a_script_has_its_project_and_the_file_of_its_program(
+    tmp_path: Path, scripts: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (scripts / "File.py").write_text(
+        "file = currentProgram.getDomainFile()\n"
+        "println('%s %s %s %s' % (file, file.exists(), file.getParent(), file.isReadOnly()))\n"
+        "println('%s %s' % (getState().getProject(), getProjectRootFolder()))\n"
+    )
+    run = ("-scriptPath", scripts, "-postScript", "File.py", "-noanalysis")
+    # An import is saved after its scripts, so they see the file of a program not saved yet.
+    assert headless(tmp_path, "proj/bin", "-import", BASIC, *run) == 0
+    assert capsys.readouterr().out == "/basic.O0 False None True\nproj proj:/\n"
+    assert headless(tmp_path, "proj/bin", "-process", *run) == 0
+    assert capsys.readouterr().out == "proj:/bin/basic.O0 True proj:/bin False\nproj proj:/\n"
+    (scripts / "Ask.py").write_text(
+        'println(askProjectFolder("Folder"))\n'
+        'println(askDomainFile("File"))\n'
+        'println(askProgram("Program").getDomainFile())\n'
+    )
+    asks = ("-scriptPath", scripts, "-postScript", "Ask.py")
+    assert headless(tmp_path, "proj", *asks, "bin", "/bin/basic.O0", "bin/basic.O0") == 0
+    assert capsys.readouterr().out == "proj:/bin\nproj:/bin/basic.O0\nproj:/bin/basic.O0\n"
+    assert headless(tmp_path, "proj", *asks, "../bin", "x", "x") == 1
+    assert "Invalid DomainFolder: /../bin" in capsys.readouterr().err
+    assert headless(tmp_path, "proj", *asks, "bin", "nothing", "x") == 1
+    assert "Invalid DomainFile: /nothing" in capsys.readouterr().err
+    # A run with no program makes its project all the same, as Ghidra does.
+    assert headless(tmp_path, "other", "-scriptPath", scripts, "-postScript", "File.py") == 1
+    assert (tmp_path / "other" / ".ouro-project").is_file()
+
+
 def test_a_folder_that_is_not_a_project_is_left_alone(tmp_path: Path) -> None:
     (tmp_path / "p").mkdir()
     (tmp_path / "p" / "notes.txt").write_text("mine")
@@ -427,11 +458,13 @@ def test_the_shell_has_a_scripts_names(
     typed = (
         'println(getFunction("gcd").entry)\ncurrentProgram.getName()\n'
         "from ghidra.program.model.address import AddressSet\nprintln(AddressSet())\n"
-        "import pyghidra\nprint(pyghidra.__version__)\n"
+        "import pyghidra\nprint(pyghidra.__version__)\ncurrentProgram.getDomainFile()\n"
     )
     monkeypatch.setattr(sys, "stdin", io.StringIO(typed))
     assert main(["shell", str(target)]) == 0
-    printed = capsys.readouterr().out
+    printed, said = capsys.readouterr()
+    # The program the shell opens is in no project.
+    assert "file of a program only where a project or a load opened it" in said
     with ProgramDB(f"{target}.ouro") as program:
         gcd = next(one for one in program.functions() if one.name == "gcd")
     assert f"{gcd.entry}\n" in printed and "'basic.O0'" in printed

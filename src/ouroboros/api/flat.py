@@ -2327,6 +2327,9 @@ class Program:
         self.temporary = False
         # How PyGhidra's functions for projects opened it (`api/project.py`), if they did.
         self.opened: Opened | None = None
+        # The file of its project Ghidra would give it, as what opened it says: the program
+        # of the project it was opened from, or the file of one not saved yet.
+        self.file: object = None
         # The transactions of Ghidra's open on it, by number; how many were begun; whether
         # one of those open was ended without being kept; and how many rows were written
         # when the first of them began.

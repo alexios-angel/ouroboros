@@ -321,6 +321,47 @@ class DomainFile(
         return program
 
 
+class DomainFileProxy(
+    objects.Bean,
+    java="ghidra.framework.model.DomainFile",
+    interface=True,
+    impl="ghidra.framework.data.DomainFileProxy",
+):
+    """The file of a program that is not saved in a project yet, as Ghidra's
+    `DomainFileProxy` answers for a program a loader made: named as the program, in no
+    folder, and read-only."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def getName(self) -> str:
+        return self._name
+
+    def getPathname(self) -> str:
+        return "/" + self._name
+
+    def toString(self) -> str:
+        return self.getPathname()
+
+    __str__ = toString
+
+    def getParent(self) -> None:
+        return None
+
+    def exists(self) -> bool:
+        return False
+
+    def getContentType(self) -> str:
+        return "Program"
+
+    def isReadOnly(self) -> bool:
+        return True
+
+    def getMetadata(self) -> dict[str, str]:
+        # Ghidra asks the program for it, then gives an empty map all the same.
+        return {}
+
+
 def metadata(program: objects.Program) -> dict[str, str]:
     """What Ghidra's `DomainFile.getMetadata` gives of a program that `ouro` knows."""
     inner = program._inner
