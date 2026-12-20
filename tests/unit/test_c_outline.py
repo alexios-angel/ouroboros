@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from tests.support import CORPUS, analysed
@@ -19,9 +21,11 @@ from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import c
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.passes import c_outline
-from ouroboros.passes.c_eval import Answer, Machine, Memory, Ran
+from ouroboros.passes.c_eval import OWN_START, Answer, Machine, Memory, Ran
 from ouroboros.passes.c_outline import (
     ARITY,
+    ENOUGH,
+    GAIN,
     LARGEST,
     TESTS,
     Atom,
@@ -31,19 +35,36 @@ from ouroboros.passes.c_outline import (
     Needs,
     Outliner,
     Probe,
+    Replay,
+    Replayed,
     Seen,
+    Span,
     Work,
     _Impure,
+    acting,
+    acts,
+    alike,
+    answered,
     built,
     c_words,
+    call_in,
+    call_statement,
+    calls_in,
+    calls_of,
     candidates,
     copied,
     first_reads,
     index_of,
     int_type,
+    leaves,
+    own_bytes,
     pairs,
+    span_seen,
+    spans,
+    spares,
     stored,
     subtree,
+    swept,
     takeable,
     words_of,
     work_of,
@@ -71,6 +92,12 @@ def basic(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
 @pytest.fixture(scope="module")
 def data(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
     with analysed(tmp_path_factory.mktemp("outline"), CORPUS / "elf-x86_64" / "data.O2") as found:
+        yield found
+
+
+@pytest.fixture(scope="module")
+def arm(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
+    with analysed(tmp_path_factory.mktemp("outline"), CORPUS / "elf-aarch64" / "data.O1") as found:
         yield found
 
 
@@ -560,3 +587,334 @@ def test_a_function_with_a_goto_is_left_as_it_is(
     g.block.add_op(c.LabelOp(properties={"label": StringAttr("out")}))
     g.returning()
     c_outline.Outline().apply(ModuleOp([g.function]), context)
+
+
+# Statements that act
+
+
+def test_a_function_stands_for_statements_when_small_on_whole_numbers_and_acting() -> None:
+    calls, stores = Counter(call=1), Counter(store=1)
+    assert acting(function(), 64, calls) and acting(function(), LARGEST, stores)
+    assert not acting(function(), 64, WORK), "it only works out a value"
+    assert not acting(function(thunk="h"), 64, calls)
+    assert not acting(function(noreturn=True), 64, calls)
+    assert not acting(function(), 0, calls) and not acting(function(), LARGEST + 1, calls)
+    assert not acting(function(), 64, calls + Counter(float=1)), "it works on floating point"
+
+
+def test_a_call_acts_unless_it_changes_nothing_and_a_store_unless_to_a_variable() -> None:
+    f = Built()
+    x, p = f.local("x"), f.local("p", c.PointerType(U32))
+    properties = {"callee": StringAttr("g"), "pure": IntAttr(1)}
+    pure = f.add(c.CallOp(operands=[[]], properties=properties, result_types=[U32]))
+    assert not acts(made(f, f.assign(x, pure)))
+    assert acts(made(f, f.assign(x, f.call("g"))))
+    assert acts(made(f, f.assign(f.deref(p), f.const(1))))
+
+
+def test_the_calls_of_machine_code_are_named_as_c_names_them(
+    basic: Analysis, arm: Analysis
+) -> None:
+    assert calls_of(arm, named_in(arm, "reverse").entry) == {"strlen"}, "a stub by its import"
+    assert calls_of(arm, named_in(arm, "apply").entry) == {"*"}, "a call through a pointer"
+    assert calls_of(arm, named_in(arm, "dot").entry) == frozenset()
+    assert calls_of(basic, named_in(basic, "fib").entry) == {"fib"}
+
+
+def test_a_jump_is_a_call_where_it_leaves_the_function(arm: Analysis) -> None:
+    """A call through a pointer is one of `*`, and so is a computed jump to none of the
+    function's own code; a jump out of it is a call of where it goes, and a jump within
+    the p-code of one instruction is none."""
+    program = arm.program
+    switch = SimpleNamespace(xrefs_from=lambda _: [SimpleNamespace(target=8, kind="jump")])
+    jumps = cast(ProgramDB, switch)
+    out, within = (lambda _: False), (lambda _: True)
+    assert call_in(program, 0, op("CALLIND", None, RAX), out) == "*"
+    assert call_in(jumps, 0, op("BRANCHIND", None, RAX), out) == "*"
+    assert call_in(jumps, 0, op("BRANCHIND", None, RAX), within) is None, "a switch"
+    reverse = Varnode(arm.language.default_space, named_in(arm, "reverse").entry, 8)
+    assert call_in(program, 0, op("BRANCH", None, reverse), out) == "reverse"
+    assert call_in(program, 0, op("CBRANCH", None, reverse, RAX), within) is None
+    assert call_in(program, 0, op("BRANCH", None, Varnode(0, 2, 8)), out) is None, "relative"
+
+
+def test_the_calls_of_c_are_named_by_their_callee_or_as_through_a_pointer() -> None:
+    f = Built()
+    x = f.local("x")
+    through = f.add(c.CallOp(operands=[[f.read(x)]], result_types=[U32]))
+    assert calls_in(made(f, f.call("g", through))) == {"g", "*"}
+
+
+def test_only_functions_that_make_the_same_calls_stand_for_statements() -> None:
+    functions = [
+        Function(0x1000 * n, name, False, None, None, None) for n, name in enumerate("abc")
+    ]
+    calls = [frozenset({"strlen"}), frozenset({"strlen", "printf"}), frozenset({"*"})]
+    index = Index(functions, [64] * 3, [Counter(call=1)] * 3, calls)
+    assert [found.name for found in index.nearest(Counter(call=1), 3, 100, calls[0])] == ["a"]
+    assert len(index.nearest(Counter(call=1), 3, 100)) == 3, "any, where no calls are given"
+    assert index.callsets == set(calls)
+
+
+def test_a_run_of_statements_that_acts_and_sets_one_variable_read_after_it_is_a_span() -> None:
+    """`x = g(1); y = x + 1; *p = y; return y;`. A run with the `return` leaves early;
+    the first three are all the function does; the addition alone acts on nothing."""
+    f = Built(U32)
+    x, y, p = f.local("x"), f.local("y"), f.local("p", c.PointerType(U32))
+    f.statement(f.assign(x, f.call("g", f.const(1))))
+    f.statement(f.assign(y, f.binary("+", f.read(x), f.const(1))))
+    f.statement(f.assign(f.deref(p), f.read(y)))
+    f.returning(f.read(y))
+    statements = list(f.body.ops)[3:]
+    found = {
+        (tuple(statements.index(op) for op in span.statements), span.live, span.calls)
+        for span in spans(f.function)
+    }
+    assert found == {
+        ((0,), x, frozenset({"g"})),
+        ((0, 1), y, frozenset({"g"})),
+        ((1, 2), y, frozenset()),
+        ((2,), None, frozenset()),
+    }
+
+
+def test_a_run_that_sets_two_variables_read_after_it_or_is_in_a_loop_is_no_span() -> None:
+    """`x = g(); y = h(); while (x) { k(); break; } return x + y;`. The loop's own body
+    is no span, and its `break` leaves it, but not the loop."""
+    f = Built(U32)
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(x, f.call("g")))
+    f.statement(f.assign(y, f.call("h")))
+    with f.loop(f.read(x)):
+        f.statement(f.call("k"))
+        f.jump(c.BreakOp)
+    f.returning(f.binary("+", f.read(x), f.read(y)))
+    statements = list(f.body.ops)[2:]
+    found = {
+        (tuple(statements.index(op) for op in span.statements), span.live)
+        for span in spans(f.function)
+    }
+    assert found == {((0,), x), ((1,), y), ((2,), None), ((1, 2), y)}
+    loop = statements[2]
+    body = [inner for op in loop.regions[1].block.ops for inner in op.walk()]
+    assert leaves(body, set(body)) and not leaves(list(loop.walk()), set(loop.walk()))
+
+
+def test_a_call_must_save_more_than_it_costs_over_the_statements() -> None:
+    f = Built()
+    x = f.local("x")
+    one = constants(1)
+    assert spares(Span([], Block(), None, frozenset(), 3 + GAIN), one)
+    assert not spares(Span([], Block(), None, frozenset(), 2 + GAIN), one)
+    assert not spares(Span([], Block(), x, frozenset(), 3 + GAIN), one), "an assignment too"
+
+
+def replayed(arm: Analysis, chosen: Callable[[Span], bool]) -> tuple[Replayed, Span, Seen, Machine]:
+    """What the largest run of statements of AArch64 `main` that `chosen` takes did."""
+    function = raised(arm, "main", "c_copies")
+    outliner = Outliner(function, FunctionContext(arm, named_in(arm, "main").entry, {}))
+    span = max((span for span in spans(function) if chosen(span)), key=lambda s: s.size)
+    machine = Machine(function, arm.program, arm.pointer_size, {})
+    runs = outliner.tested(machine, frozenset([span.statements[0], span.end]))
+    seen = span_seen(span, runs, arm.program)
+    assert seen is not None
+    return Replayed(outliner, span, seen, machine), span, seen, machine
+
+
+Event = tuple[Any, ...]
+
+
+def of_kind(kind: str, change: Callable[[Event], list[Event]]) -> Callable[[Event], list[Event]]:
+    """`change` made of each event of `kind`, and the others kept."""
+    return lambda event: change(event) if event[0] == kind else [event]
+
+
+# What statements did, made otherwise in a way a function that does what they did does not.
+OTHERWISE: dict[str, Callable[[Event], list[Event]]] = {
+    "no store": of_kind("store", lambda e: []),
+    "nothing at all": lambda e: [],
+    "a call given back another value": of_kind("call", lambda e: [(*e[:3], 1, *e[4:])]),
+    "a call of another function": of_kind("call", lambda e: [(e[0], "puts", *e[2:])]),
+    "a store in place of the call": of_kind("call", lambda e: [("store", *e[1:])]),
+    "more arguments than registers": of_kind("call", lambda e: [(*e[:2], e[2] * 5, *e[3:])]),
+    "a store elsewhere": of_kind("store", lambda e: [("store", e[1] + 4, *e[2:])]),
+    "a store of another value": of_kind("store", lambda e: [(*e[:3], 1 + (e[3] or 0))]),
+    "a call more": of_kind("call", lambda e: [e, e]),
+}
+
+
+def test_a_function_stands_for_statements_that_make_its_calls_and_stores(arm: Analysis) -> None:
+    """`counter++; local_10 = (*table[argc % 3])(6, 7);`, a copy of `apply` in `main`."""
+    found, span, seen, machine = replayed(arm, lambda span: span.calls == {"*"})
+    given = argc_and(seen, machine, 6, 7)
+    apply = named_in(arm, "apply")
+    assert span.live is not None and found.agrees(apply, given)
+    assert all(seen.reads), "it reads `counter` and the table, which the file does not fix"
+    assert not found.agrees(apply, (given[0], given[2], given[1])), "handed other values"
+    assert not found.agrees(apply, raised_after_the_first_test(given)), (
+        "handed the same in the first test only"
+    )
+    for why, change in OTHERWISE.items():
+        other = replace(
+            seen, events=[[new for event in each for new in change(event)] for each in seen.events]
+        )
+        assert not Replayed(found.outliner, span, other, machine).agrees(apply, given), why
+    other = replace(seen, reads=[reads | {0x10} for reads in seen.reads])
+    assert not Replayed(found.outliner, span, other, machine).agrees(apply, given), "a read more"
+    runs = found.outliner.tested(machine, frozenset([span.statements[0], span.end]))
+    assert span_seen(span, runs[: ENOUGH - 1], arm.program) is None, "too few tests"
+
+
+def raised_after_the_first_test(given: tuple[Atom, ...]) -> tuple[Atom, ...]:
+    """`given`, with its first argument one more in every test but the first."""
+    first, *rest = given[0].values
+    return (replace(given[0], values=(first, *(cast(int, v) + 1 for v in rest))), *given[1:])
+
+
+def argc_and(seen: Seen, machine: Machine, *numbers: int) -> tuple[Atom, ...]:
+    """`argc`, then `numbers`, as arguments in each test seen."""
+    argc = next(op.results[0] for op in machine.function.walk() if isinstance(op, c.ParamOp))
+    read = Atom(("read", argc), tuple(variables[argc] for variables in seen.variables), 0)
+    count = len(seen.tests)
+    return (read, *(replace(atom, values=atom.values * count) for atom in constants(*numbers)))
+
+
+def called_first(span: Span) -> bool:
+    """Whether a run of statements calls `strlen` first, and sets no variable read after."""
+    first = span.statements[0].walk()
+    return (
+        span.calls == {"strlen"}
+        and span.live is None
+        and any(isinstance(op, c.CallOp) for op in first)
+    )
+
+
+def test_a_function_stands_for_statements_only_where_it_leaves_memory_as_they_did(
+    arm: Analysis,
+) -> None:
+    """The copy of `reverse` in `main`, which swaps the bytes of `main`'s own array."""
+    found, span, seen, machine = replayed(arm, called_first)
+    frame = next(place for place in machine.homes if isinstance(c.held(place), c.ArrayType))
+    given = (Atom(("read", frame), (machine.homes[frame][0],) * len(seen.tests), 0),)
+    reverse = named_in(arm, "reverse")
+    assert span.live is None and found.agrees(reverse, given)
+    shifted = (replace(given[0], values=tuple(v + 1 for v in given[0].values)),)
+    assert not found.agrees(reverse, shifted), "a byte further on"
+    other = replace(seen, after=[after | {machine.homes[frame][0]: 0x100} for after in seen.after])
+    assert not Replayed(found.outliner, span, other, machine).agrees(reverse, given)
+
+
+def test_two_values_are_alike_to_their_width_and_an_unknown_only_to_an_unknown() -> None:
+    assert alike(-1, 0xFFFF_FFFF, 32) and alike(1, 1 + (1 << 32), 32)
+    assert not alike(1 << 31, 0, 32) and not alike(1, 2, 8)
+    assert alike(None, None, 32) and not alike(None, 0, 32) and not alike(0, None, 32)
+
+
+def test_a_call_in_a_replay_is_answered_as_the_statements_call_was(basic: Analysis) -> None:
+    """On x86-64: it gives back what theirs gave, leaves the argument registers unknown,
+    takes the return address off the stack, and forgets what it was handed a pointer
+    into where theirs changed memory; and what it gives back is read as their type."""
+    conventions = basic.conventions
+    first, second = conventions.default.integer_arguments[:2]
+    result = conventions.default.integer_result
+    assert result is not None
+    home = (OWN_START + 0x1000, 16)
+    word = (64, False, 0)
+    vm = Replay(basic)
+    vm.memory = Memory(basic.program, False, 1)
+    vm.memory.store(home[0], 4, 7)
+    vm.events = [("call", "gcd", [(home[0] + 4, word, None), (18, word, None)], 6, True)]
+    vm.at, vm.homes = 0, [home]
+    for name, value in ((first, home[0] + 4), (second, 18), (conventions.stack_pointer, 0x7000)):
+        vm.set_register(name, value)
+    assert answered(vm, named_in(basic, "gcd").entry)
+    assert vm.get_register(result) == 6 and vm.get_register(second) is None
+    assert vm.get_register(conventions.stack_pointer) == 0x7008
+    assert vm.memory.load(home[0], 4) is None
+    vm.set_register(result, (1 << 32) + 5)
+    assert vm.result((32, True, 0)) == 5
+
+
+def test_a_call_with_more_arguments_than_registers_is_not_answered(basic: Analysis) -> None:
+    # Those past the registers are on the stack, where a replay does not hold them to
+    # the statements' call: it refuses the call rather than compare some of them.
+    registers = basic.conventions.default.integer_arguments
+    vm = Replay(basic)
+    for name in registers:
+        vm.set_register(name, 0)
+    vm.events = [("call", "gcd", [(0, (64, False, 0), None)] * (len(registers) + 1), 0, False)]
+    vm.at = 0
+    with pytest.raises(_Impure):
+        answered(vm, named_in(basic, "gcd").entry)
+
+
+def test_a_runs_own_memory_is_compared_but_for_the_emulators_stack(basic: Analysis) -> None:
+    memory = Memory(basic.program, False, 0)
+    memory.update({OWN_START + 0x1000: 1, STACK_TOP - 8: 2, 0x2000: 3})
+    assert own_bytes(memory) == {OWN_START + 0x1000: 1}
+
+
+def test_the_call_put_in_is_handed_its_arguments_in_order_and_sets_the_variable() -> None:
+    f = Built()
+    x = f.local("x")
+    ops = list(call_statement(function(), constants(6, 7), x).value.block.ops)
+    call = next(op for op in ops if isinstance(op, c.CallOp))
+    assert call.callee is not None and call.callee.data == "g"
+    assert [cast(c.ConstOp, value.owner).value.data for value in call.arguments] == [6, 7]
+    assignment = next(op for op in ops if isinstance(op, c.AssignOp))
+    assert assignment.operands[0] is x and assignment.operands[1] is call.results[0]
+
+
+def test_a_sweep_takes_away_only_what_was_needed_before_and_is_not_now() -> None:
+    """`x = 1; y = 2; return 2;` where only `y = 2` was needed before: it goes, and `y`
+    with it, and `x = 1` stays."""
+    f = Built(U32)
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(x, f.const(1)))
+    f.statement(f.assign(y, f.const(2)))
+    f.returning(f.const(2))
+    set_x, set_y, returned = [op for op in f.body.ops if not isinstance(op, c.LocalOp)]
+    swept(f.function, {set_y})
+    assert list(f.body.ops) == [x.owner, set_x, returned]
+
+
+def test_runs_of_statements_are_tried_largest_first(
+    arm: Analysis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tried: list[int] = []
+    monkeypatch.setattr(Outliner, "outlined", lambda *_: False)
+    monkeypatch.setattr(Outliner, "stood_for", lambda _, span, *__: tried.append(span.size))
+    function = raised(arm, "main", "c_copies")
+    Outliner(function, FunctionContext(arm, named_in(arm, "main").entry, {})).once()
+    assert len(set(tried)) > 1 and tried == sorted(tried, reverse=True)
+
+
+def test_a_function_stands_for_statements_of_a_larger_caller_where_it_saves_enough(
+    arm: Analysis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy of `apply` in `main` is written as the call, but not were `main` no larger
+    than `apply`, nor were a call to save more than the copy holds."""
+    function = raised(arm, "main", "c_copies")
+    span = max((span for span in spans(function) if span.calls == {"*"}), key=lambda s: s.size)
+    machine = Machine(function, arm.program, arm.pointer_size, {})
+    needs = Needs(function)
+    before = needs.needed(set())
+
+    def stands(caller: str) -> bool:
+        outliner = Outliner(function, FunctionContext(arm, named_in(arm, caller).entry, {}))
+        runs = outliner.tested(machine, frozenset([span.statements[0], span.end]))
+        return outliner.stood_for(span, runs, machine, needs, before)
+
+    assert not stands("apply")
+    with monkeypatch.context() as patched:
+        patched.setattr(c_outline, "GAIN", span.size)
+        assert not stands("main")
+    assert stands("main")
+
+
+def test_statements_a_compiler_wrote_out_in_place_are_written_as_the_calls(arm: Analysis) -> None:
+    """`main` of the AArch64 build holds the work of `reverse` and of `apply`."""
+    function = raised(arm, "main", "c_outline")
+    calls = [op.callee.data for op in function.walk() if isinstance(op, c.CallOp) and op.callee]
+    assert calls == ["reverse", "apply", "printf"]
+    assert not any(isinstance(op, c.StepOp) for op in function.walk()), "counter++ went too"

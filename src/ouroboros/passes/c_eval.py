@@ -6,8 +6,11 @@ same. A run keeps to C's rules: a whole number narrower than an `int` is promote
 the two sides of an operator are converted to one type as C's usual arithmetic
 conversions say, and a pointer moves in steps of what it points at. A value nothing gave
 is unknown; a test, a store or an index that needs it ends the run. So does what a run
-does not follow: a `goto`, a structure read as a value, a call through a pointer, a step
-budget spent. Every call is answered, not followed: what it gives back is the test's.
+does not follow: a `goto`, a structure read as a value, a call through a pointer nothing
+gave, a step budget spent. Every call is answered, not followed: what it gives back is
+the test's, and a call through a pointer is of the function of the program it points at,
+or else of the address. A call may change any memory but the run's own, and what it is
+handed a pointer into, unless it is known to change nothing.
 
 Memory is a dictionary of bytes that the emulator reads and writes too: a byte nobody
 wrote is the file's where its segment is read-only, is made up from its address, the
@@ -19,7 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import operator
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -54,6 +57,13 @@ COMPARE = {
     "==": operator.eq, "!=": operator.ne, "<": operator.lt,
     "<=": operator.le, ">": operator.gt, ">=": operator.ge,
 }  # fmt: skip
+# Functions of the C library that change nothing: the C standard says what each reads,
+# and none of them writes.
+# ponytail: the string and memory searches and comparisons only; the prototypes of a
+# header if more are needed.
+UNCHANGING = frozenset(
+    {"strlen", "strnlen", "strcmp", "strncmp", "memcmp", "strchr", "strrchr", "strstr", "memchr"}
+)
 
 
 class Stuck(Exception):
@@ -135,6 +145,30 @@ def own(address: int) -> bool:
     return OWN_START <= address < OWN_END
 
 
+def callee_named(program: ProgramDB, target: int) -> str | int:
+    """What a call to `target` is of: the function of the program it reaches past any
+    trampolines, by the name its C is written under (a stub's is not what it stands for
+    where that is a mangled name), or else the address."""
+    function = program.function_at(target)
+    if function is None or function.entry != target:
+        return target
+    final = program.function_at(program.call_target(target))
+    return (final or function).name
+
+
+def clobber(memory: Memory, homes: Iterable[tuple[int, int]], values: Iterable[int | None]) -> None:
+    """What a call is handed a pointer into of a run's own memory, made unknown."""
+    hit = [
+        home
+        for value in values
+        if value is not None and own(value)
+        for home in homes
+        if home[0] <= value < home[0] + home[1]
+    ]
+    for start, size in hit:
+        memory.update(dict.fromkeys(range(start, start + size)))
+
+
 class Memory(dict[int, int | None]):
     """The bytes a run or the emulator wrote, over those nobody wrote. The emulator takes
     it as its memory: a byte it finds here is never the file's."""
@@ -207,7 +241,12 @@ class Ran:
     """What one run did: whether it reached its end, or why it stopped; what it gave
     back; how many times each statement ran; the calls it made and what it stored outside
     its own memory, in order; each read of memory, by the operation that made it; and
-    what each watched operation worked out, with the variables and the memory then."""
+    what each watched operation worked out, with the variables and the memory then.
+
+    An event is `("store", address, size, value)` or `("call", callee, arguments, given,
+    changes)`: an argument is its value, its type and the text of a string literal it
+    is, `given` what the call gave back, and `changes` whether the run took the call to
+    change memory."""
 
     finished: bool = False
     why: str = ""
@@ -218,6 +257,18 @@ class Ran:
     seen: dict[Operation, tuple[int | None, dict[Any, int | None], Memory]] = field(
         default_factory=dict
     )
+    marks: dict[Operation | Block, Mark] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Mark:
+    """Where a run was when it came to a watched statement, or to the end of a watched
+    block: how many events and calls it had made, and its variables and memory."""
+
+    events: int
+    calls: int
+    variables: dict[Any, int | None]
+    memory: Memory
 
 
 class Machine:
@@ -252,7 +303,7 @@ class Machine:
         return not variable(place) or isinstance(c.held(place), c.StructType)
 
     def start_run(
-        self, answer: Answer, memory: Memory, budget: int, watched: frozenset[Operation]
+        self, answer: Answer, memory: Memory, budget: int, watched: frozenset[Operation | Block]
     ) -> None:
         self.answer = answer
         self.memory = memory
@@ -268,10 +319,11 @@ class Machine:
         answer: Answer,
         memory: Memory,
         budget: int = 20_000,
-        watched: frozenset[Operation] = frozenset(),
+        watched: frozenset[Operation | Block] = frozenset(),
     ) -> Ran:
         """Run the function once: its inputs and what each call gives back are
-        `answer`'s, and its memory is `memory`, which the run changes."""
+        `answer`'s, and its memory is `memory`, which the run changes. Where each of
+        `watched` is first come to, what it works out or where the run is is noted."""
         self.start_run(answer, memory, budget, watched)
         try:
             self.enter()
@@ -387,8 +439,15 @@ class Machine:
     def block(self, block: Block) -> None:
         for op in block.ops:
             self.statement(op)
+        if block in self.watched and block not in self.ran.marks:
+            self.ran.marks[block] = self.marked()
+
+    def marked(self) -> Mark:
+        return Mark(len(self.ran.events), self.calls, dict(self.env), self.memory.copied())
 
     def statement(self, op: Operation) -> None:
+        if op in self.watched and op not in self.ran.marks:
+            self.ran.marks[op] = self.marked()
         self.left -= 1
         if self.left < 0:
             raise Stuck("its step budget is spent")
@@ -634,35 +693,30 @@ class Machine:
         return None if chosen is None else fit(chosen, kind)
 
     def call(self, op: c.CallOp) -> int | None:
-        if op.callee is None:
-            raise Stuck("a call through a pointer")
-        arguments = [
-            (self.at[value], self.kind_of(value), text_of(value)) for value in op.arguments
-        ]
+        callee, values = self.callee(op)
+        arguments = [(self.at[value], self.kind_of(value), text_of(value)) for value in values]
         kind = op.result.type
         given = None
         if not isinstance(kind, c.VoidType):
-            values = tuple(value for value, _, _ in arguments)
-            given = self.answer(("call", op.callee.data, self.calls, values), self.kind(kind))
+            numbers = tuple(value for value, _, _ in arguments)
+            given = self.answer(("call", callee, self.calls, numbers), self.kind(kind))
             given = None if given is None else fit(given, self.kind(kind))
-        self.ran.events.append(("call", op.callee.data, arguments, given))
+        changes = op.pure is None and callee not in UNCHANGING
+        self.ran.events.append(("call", callee, arguments, given, changes))
         self.calls += 1
-        if op.pure is None:
-            self.clobbered([value for value, _, _ in arguments])
+        if changes:
+            clobber(self.memory, self.homes.values(), [value for value, _, _ in arguments])
             self.memory.forget()
         return given
 
-    def clobbered(self, values: list[int | None]) -> None:
-        """What a call is handed a pointer into of the run's own memory, made unknown."""
-        hit = [
-            home
-            for value in values
-            if value is not None and own(value)
-            for home in self.homes.values()
-            if home[0] <= value < home[0] + home[1]
-        ]
-        for start, size in hit:
-            self.memory.update(dict.fromkeys(range(start, start + size)))
+    def callee(self, op: c.CallOp) -> tuple[str | int, Sequence[SSAValue]]:
+        """What a call is of, and the values it is given."""
+        if op.callee is not None:
+            return op.callee.data, op.arguments
+        target = self.at[op.arguments[0]]
+        if target is None:
+            raise Stuck("a call through a pointer nothing gave")
+        return callee_named(self.program, target), op.arguments[1:]
 
     def intrinsic(self, op: c.IntrinsicOp) -> int | None:
         """An operation of p-code C has no operator for, worked out as the emulator does."""

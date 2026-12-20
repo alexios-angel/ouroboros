@@ -570,10 +570,11 @@ def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() ->
 # copy of one into `main`. For AArch64 a count of ones is a sum of the counts of each
 # byte: one count in `popcount`, and eight counts of a byte in the copy in `main`, whose
 # lowest byte the compiler worked out from `argc`. The four counts of leading zeros are
-# in the division of 128-bit numbers that zig's runtime links in.
+# in the division of 128-bit numbers that zig's runtime links in. For AArch64, `main`'s
+# copy of `reverse` is put back as a call of it, and its swap goes with it.
 FOUND = {
     "elf-x86_64/data.O2": {"max": 5, "swap": 1},
-    "elf-aarch64/data.O1": {"max": 1, "swap": 2},
+    "elf-aarch64/data.O1": {"max": 1, "swap": 1},
     "elf-x86_64/wide.O0": {"rotl": 1},
     "elf-x86_64/wide.O2": {"rotl": 2},
     "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4},

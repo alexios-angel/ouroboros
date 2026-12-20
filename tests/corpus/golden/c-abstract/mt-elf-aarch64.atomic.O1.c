@@ -24,8 +24,7 @@ int main(void)
     uint64_t frame_8;
 
     pthread_create(&frame_8, 0, worker, 2);
-    bump(1);
-    claim(1);
+    worker(1);
     pthread_join(frame_8, 0);
     uint64_t local_1 = hits;
     printf("%ld %ld\n", local_1, swap_owner(0));

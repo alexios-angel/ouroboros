@@ -698,6 +698,8 @@ class ProgramDB:
         return row is not None
 
     def function_at(self, entry: int) -> Function | None:
+        if entry >= 1 << 63:
+            return None  # no row holds an address past what SQLite's integers hold
         row = self._db.execute("SELECT * FROM functions WHERE entry = ?", (entry,)).fetchone()
         return None if row is None else Function(row[0], row[1], bool(row[2]), *row[3:])
 

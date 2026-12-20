@@ -19,6 +19,14 @@ cannot stand in for one that reads all of it.
 Only a function that calls nothing and stores nothing outside its own stack is taken, so
 that the call can stand where the value was worked out. Work inside a loop is left
 alone, and so is a function with a `goto`.
+
+A function that acts, calling others or storing, may stand for a run of statements that
+act, where the run leaves only at its end and sets at most one variable read after it.
+The function is run in the emulator from where the run of statements started, and each
+call it makes is answered as theirs was: it must make the same calls, handed the same
+values, and the same stores outside the caller's own memory, in the same order; leave
+the caller's own memory as they did; and give back what they set the variable to. The
+run of statements then becomes one call, or one assignment of what the call gives back.
 """
 
 from __future__ import annotations
@@ -27,13 +35,14 @@ import math
 import random
 import zlib
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from itertools import product
-from typing import Any
+from functools import partial
+from itertools import combinations, product
+from typing import Any, cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Operation, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.analysis.session import Analysis
@@ -41,9 +50,19 @@ from ouroboros.core.registry import register_pass
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import c
 from ouroboros.emulation.threads import STACK_TOP
-from ouroboros.emulation.vm import RETURNED, VM
-from ouroboros.passes.c_eval import Answer, Kind, Machine, Memory, Ran, fit
-from ouroboros.passes.c_idioms import LOOPS, drop, jumps
+from ouroboros.emulation.vm import INDIRECT, RETURNED, VM
+from ouroboros.passes.c_eval import (
+    Answer,
+    Kind,
+    Machine,
+    Memory,
+    Ran,
+    callee_named,
+    clobber,
+    fit,
+    own,
+)
+from ouroboros.passes.c_idioms import LOOPS, drop, jumps, target
 from ouroboros.passes.c_variables import Copies, effects, emptied, variable
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.lift import spans_of
@@ -55,6 +74,8 @@ TESTS = 32
 ENOUGH = 12
 # How many operations a call must save, at the least.
 GAIN = 4
+# The most statements a run of statements that acts holds.
+SPAN = 8
 # How many functions are run for one piece of work, how many arguments are tried for
 # each, and how many of their combinations; and the most arguments a call is given.
 NEAREST = 4
@@ -95,6 +116,7 @@ _C_WORDS = {
     "<=": "test", ">": "test", ">=": "test",
 }  # fmt: skip
 _BRANCHES = {code for code, name in OPCODES.items() if name in ("BRANCH", "CBRANCH")}
+
 _STATEMENTS = (
     c.ExprOp, c.ReturnOp, c.IfOp, c.WhileOp, c.DoOp, c.SwitchOp, c.BreakOp, c.ContinueOp,
     c.CommentOp,
@@ -194,15 +216,71 @@ def takeable(function: Function, size: int, words: Counter[str]) -> bool:
     return not words["call"] and not words["float"] and bool(words["branch"] or words["load"])
 
 
+def acting(function: Function, size: int, words: Counter[str]) -> bool:
+    """Whether a function could stand for statements that act: one that comes back, is
+    small, works on whole numbers only, and calls another or stores."""
+    if function.thunk or function.noreturn or not 0 < size <= LARGEST:
+        return False
+    return not words["float"] and bool(words["call"] or words["store"])
+
+
+def calls_of(analysis: Analysis, entry: int) -> frozenset[str | int]:
+    """What the calls of a function's code are of, as lifting makes them: a function by
+    the name a call of it in C has, and `*` for each call through a pointer. A jump out of
+    the function is a call, and so is a computed jump to none of its own code."""
+    program = analysis.program
+    inside = partial(within, spans_of(program, entry))
+    return frozenset(
+        called
+        for address, ops in instructions(analysis, entry)
+        for op in ops
+        if (called := call_in(program, address, op, inside)) is not None
+    )
+
+
+def within(spans: Sequence[tuple[int, int]], address: int) -> bool:
+    return any(start <= address < stop for start, stop in spans)
+
+
+def call_in(
+    program: ProgramDB, address: int, op: Any, inside: Callable[[int], bool]
+) -> str | int | None:
+    """What the p-code `op` of the instruction at `address` calls, or None."""
+    # ponytail: a call of a stub that jumps through a register is named for the stub,
+    # where its C calls through a pointer; the two then never match.
+    name = OPCODES[op.opcode]
+    if name == "CALLIND":
+        return "*"
+    if name == "BRANCHIND":
+        jumps = [found.target for found in program.xrefs_from(address) if found.kind == "jump"]
+        return None if any(inside(target) for target in jumps) else "*"
+    target = op.inputs[0]
+    leaves = name in ("BRANCH", "CBRANCH") and target.space and not inside(target.offset)
+    return callee_named(program, target.offset) if name == "CALL" or leaves else None
+
+
+def calls_in(ops: Iterable[Operation]) -> frozenset[str | int]:
+    """What the calls among operations of C are of, as `calls_of` names them."""
+    return frozenset(
+        "*" if op.callee is None else op.callee.data for op in ops if isinstance(op, c.CallOp)
+    )
+
+
 class Index:
-    """Functions that could have been written out in place, each with its size and its
-    kinds of work weighted by how rare each is among them (TF-IDF)."""
+    """Functions that could have been written out in place, each with its size, its
+    kinds of work weighted by how rare each is among them (TF-IDF), and what it calls."""
 
     def __init__(
-        self, functions: list[Function], sizes: list[int], counts: list[Counter[str]]
+        self,
+        functions: list[Function],
+        sizes: list[int],
+        counts: list[Counter[str]],
+        calls: list[frozenset[str | int]] | None = None,
     ) -> None:
         self.functions = functions
         self.sizes = sizes
+        self.calls = calls or [frozenset()] * len(functions)
+        self.callsets = frozenset(self.calls)
         self.named = {function.name: function for function in self.functions}
         seen = Counter(word for words in counts for word in words)
         total = len(counts)
@@ -218,46 +296,70 @@ class Index:
         length = math.sqrt(sum(value * value for value in made.values())) or 1.0
         return {word: value / length for word, value in made.items()}
 
-    def nearest(self, words: Counter[str], count: int, below: int) -> list[Function]:
+    def nearest(
+        self,
+        words: Counter[str],
+        count: int,
+        below: int,
+        calls: frozenset[str | int] | None = None,
+    ) -> list[Function]:
         """The `count` functions likest to work of these kinds, of those smaller than
-        `below` bytes. A function written out in place makes its caller bigger than it:
-        one as big as the caller or bigger is a copy of it, written another way."""
+        `below` bytes that make the calls `calls`, where it is given. A function written
+        out in place makes its caller bigger than it: one as big as the caller or bigger
+        is a copy of it, written another way."""
         query = self.vector(words)
         scored = sorted(
             (-sum(query.get(word, 0.0) * value for word, value in vector.items()), index)
             for index, vector in enumerate(self.vectors)
-            if self.sizes[index] < below
+            if self.sizes[index] < below and (calls is None or self.calls[index] == calls)
         )
         return [self.functions[index] for _, index in scored[:count]]
 
 
-def indexed(analysis: Analysis) -> Index:
-    """The index of a program's functions."""
-    functions: list[Function] = []
-    sizes: list[int] = []
-    counts: list[Counter[str]] = []
+Row = tuple[Function, int, Counter[str]]
+
+
+def indexed(analysis: Analysis) -> tuple[Index, Index]:
+    """The indexes of a program's functions: of those that could stand for work that only
+    works out a value, and of those that could stand for statements that act."""
+    rows: list[Row] = []
     for function in analysis.program.functions():
         size = size_of(analysis, function.entry)
         words = pcode_words(analysis, function.entry) if 0 < size <= LARGEST else Counter()
-        if takeable(function, size, words):
-            functions.append(function)
-            sizes.append(size)
-            counts.append(words)
-    return Index(functions, sizes, counts)
+        rows.append((function, size, words))
+    return index_from(rows, takeable), index_from(rows, acting, partial(calls_of, analysis))
 
 
-# ponytail: one program's index is kept, the last one asked for; a cache per program if
-# one process ever outlines in two programs by turns.
-_KEPT: list[tuple[Analysis, tuple[bytes, int], Index]] = []
+def index_from(
+    rows: list[Row], chosen: Callable[..., bool], calls: Callable[[int], frozenset] | None = None
+) -> Index:
+    taken = [row for row in rows if chosen(*row)]
+    return Index(
+        [function for function, _, _ in taken],
+        [size for _, size, _ in taken],
+        [words for _, _, words in taken],
+        None if calls is None else [calls(function.entry) for function, _, _ in taken],
+    )
 
 
-def index_of(analysis: Analysis) -> Index:
-    """The program's index, made again where a function or a byte has changed since."""
+# ponytail: one program's indexes are kept, the last ones asked for; a cache per program
+# if one process ever outlines in two programs by turns.
+_KEPT: list[tuple[Analysis, tuple[bytes, int], tuple[Index, Index]]] = []
+
+
+def indexes_of(analysis: Analysis) -> tuple[Index, Index]:
+    """The program's indexes, made again where a function or a byte has changed since."""
     program = analysis.program
     state = (program.functions_digest(), program.memory_changes)
     if not _KEPT or _KEPT[0][0] is not analysis or _KEPT[0][1] != state:
         _KEPT[:] = [(analysis, state, indexed(analysis))]
     return _KEPT[0][2]
+
+
+def index_of(analysis: Analysis) -> Index:
+    """The program's index of functions that could stand for work that only works out a
+    value."""
+    return indexes_of(analysis)[0]
 
 
 # Which statements are needed
@@ -322,13 +424,7 @@ class Needs:
 
     @staticmethod
     def root(op: Operation) -> bool:
-        if isinstance(op, c.ReturnOp | c.CommentOp):
-            return True
-        return any(
-            (isinstance(inner, c.CallOp) and inner.pure is None)
-            or (isinstance(inner, c.AssignOp | c.StepOp) and not variable(inner.place))
-            for inner in own_ops(op)
-        )
+        return isinstance(op, c.ReturnOp | c.CommentOp) or acts(own_ops(op))
 
     def reasons(self, op: Operation, gone: set[Operation]) -> list[Operation]:
         """The statements a needed statement makes needed."""
@@ -356,6 +452,16 @@ class Needs:
         for op in list(self.function.body.block.ops):
             if isinstance(op, c.LocalOp) and not op.result.uses:
                 Rewriter.erase_op(op)
+
+
+def acts(ops: Iterable[Operation]) -> bool:
+    """Whether any of `ops` changes what a caller could see: a call that is not pure, or
+    a store to a place that is not a variable."""
+    return any(
+        (isinstance(op, c.CallOp) and op.pure is None)
+        or (isinstance(op, c.AssignOp | c.StepOp) and not variable(op.place))
+        for op in ops
+    )
 
 
 # A piece of work and what would go with it
@@ -470,7 +576,8 @@ class Atom:
 class Seen:
     """The tests in which a piece of work was known: its value, the variables and memory
     as they were, the bytes it read, and how many times its statements ran, in each; and
-    what a function gave back in one of them, by its arguments."""
+    what a function gave back in one of them, by its arguments. For statements that act,
+    their events and the run's own memory after them, in each."""
 
     tests: list[int]
     values: list[int]
@@ -481,6 +588,8 @@ class Seen:
     memo: dict[tuple[int, int, tuple[int, ...]], tuple[int | None, set[int]]] = field(
         default_factory=dict
     )
+    events: list[list[tuple[Any, ...]]] = field(default_factory=list)
+    after: list[dict[int, int | None]] = field(default_factory=list)
 
 
 class Inputs:
@@ -535,7 +644,7 @@ class Outliner:
         self.function = function
         self.context = context
         self.analysis = analysis
-        self.index = index_of(analysis)
+        self.index, self.acting = indexes_of(analysis)
         self.size = size_of(analysis, context.entry)
         self.arguments = analysis.conventions.default.integer_arguments
         self.layouts = context.notes.get("structures", {})
@@ -544,19 +653,25 @@ class Outliner:
         self.kept: dict[tuple[int, tuple[int, ...]], int | None] = {}
 
     def once(self) -> bool:
-        """Outline one piece of work, the largest that has a match; whether one had."""
+        """Outline one piece of work, the largest that has a match, or else the largest
+        run of statements that acts that has one; whether one had."""
         needs = Needs(self.function)
         before = needs.needed(set())
         works = [work for op in candidates(self.function) if (work := work_of(op, needs, before))]
-        if not works:
-            return False
         works.sort(key=lambda work: -work.size)
+        acted = [span for span in spans(self.function) if span.calls in self.acting.callsets]
+        acted.sort(key=lambda span: -span.size)
+        if not works and not acted:
+            return False
         program = self.analysis.program
         machine = Machine(self.function, program, self.analysis.pointer_size, self.layouts)
-        runs = self.tested(machine, frozenset(work.top for work in works))
-        return any(self.outlined(work, runs, machine, needs) for work in works)
+        watched = {work.top for work in works} | {span.statements[0] for span in acted}
+        runs = self.tested(machine, frozenset(watched | {span.end for span in acted}))
+        return any(self.outlined(work, runs, machine, needs) for work in works) or any(
+            self.stood_for(span, runs, machine, needs, before) for span in acted
+        )
 
-    def tested(self, machine: Machine, watched: frozenset[Operation]) -> list[Ran]:
+    def tested(self, machine: Machine, watched: frozenset[Operation | Block]) -> list[Ran]:
         inputs = Inputs(self.function)
         program = self.analysis.program
         bigendian = self.analysis.language.bigendian
@@ -614,18 +729,9 @@ class Outliner:
             found.values.append(value)
             found.variables.append(variables)
             found.memories.append(memory)
-            found.reads.append(self.read_by(run, ops))
+            found.reads.append(read_in(run, ops, self.analysis.program))
             found.spent.append(1 + sum(run.counts.get(op, 0) for op in statements))
         return found if len(found.tests) >= ENOUGH else None
-
-    def read_by(self, run: Ran, ops: set[Operation]) -> set[int]:
-        """The bytes the operations `ops` read in a run, but those the file fixes."""
-        program = self.analysis.program
-        found: set[int] = set()
-        for op, address, size in run.reads:
-            if op in ops and unfixed(program, address):
-                found.update(range(address, address + size))
-        return found
 
     def outlined(self, work: Work, runs: Sequence[Ran], machine: Machine, needs: Needs) -> bool:
         seen = self.seen(work, runs)
@@ -647,6 +753,16 @@ class Outliner:
     ) -> tuple[Atom, ...] | None:
         """The likeliest arguments for which `function` gives the value seen in every
         test, if it is given any."""
+        return self.tried(function, atoms, lambda given: self.agrees(function, given, seen, kind))
+
+    def tried(
+        self,
+        function: Function,
+        atoms: list[Atom],
+        agrees: Callable[[tuple[Atom, ...]], bool],
+    ) -> tuple[Atom, ...] | None:
+        """The likeliest arguments `function` could be given that `agrees` takes, if it
+        takes any."""
         arity = self.arity(function)
         if arity > min(ARITY, len(self.arguments)):
             return None
@@ -661,7 +777,7 @@ class Outliner:
         )
         for chosen in tuples[:TRIES]:
             given = tuple(atoms[index] for index in chosen)
-            if self.agrees(function, given, seen, kind):
+            if agrees(given):
                 return given
         return None
 
@@ -685,21 +801,52 @@ class Outliner:
         """What `function` gives back for `arguments` over `memory`, None if it calls,
         stores outside its stack or does not return within `budget` steps; and the bytes
         it read outside its stack that the file does not fix."""
-        conventions = self.analysis.conventions
         vm = Probe(self.analysis)
-        vm.read = set()
-        vm._memory = memory.copied()
-        vm.budget = budget
+        self.started(vm, arguments, memory, budget)
         vm.on_store = stored
-        vm.set_register(conventions.stack_pointer, STACK_TOP - self.analysis.pointer_size)
-        for name, value in zip(self.arguments, arguments, strict=False):
-            vm.set_register(name, value)
         try:
             why = vm.run(function.entry)
         except _Impure:
             why = None
-        result = conventions.default.integer_result
+        result = self.analysis.conventions.default.integer_result
         return (vm.get_register(result) if why == RETURNED and result else None), vm.read
+
+    def started(self, vm: Probe, arguments: Sequence[int], memory: Memory, budget: int) -> Memory:
+        """`vm` made ready to run a function on `arguments` over a copy of `memory`, which
+        it gives."""
+        copy = memory.copied()
+        vm.read = set()
+        vm._memory = copy
+        vm.budget = budget
+        top = STACK_TOP - self.analysis.pointer_size
+        vm.set_register(self.analysis.conventions.stack_pointer, top)
+        for name, value in zip(self.arguments, arguments, strict=False):
+            vm.set_register(name, value)
+        return copy
+
+    def stood_for(
+        self,
+        span: Span,
+        runs: Sequence[Ran],
+        machine: Machine,
+        needs: Needs,
+        before: set[Operation],
+    ) -> bool:
+        """Write a run of statements that acts as a call, where a function given arguments
+        does what it did in every test."""
+        seen = span_seen(span, runs, self.analysis.program)
+        if seen is None:
+            return False
+        work = Work(span.statements[0], [], span.statements, span.size)
+        atoms = Atoms(self, work, seen, machine, needs).made()
+        replayed = Replayed(self, span, seen, machine)
+        for function in self.acting.nearest(c_words(span.ops()), NEAREST, self.size, span.calls):
+            chosen = self.tried(function, atoms, partial(replayed.agrees, function))
+            if chosen is not None and spares(span, chosen):
+                stand_in(span, call_statement(function, chosen, span.live))
+                swept(self.function, before)
+                return True
+        return False
 
     def arity(self, function: Function) -> int:
         """How many argument registers a function reads before it writes them, taken in
@@ -910,6 +1057,299 @@ def pairs(ops: Iterable[Operation]) -> set[tuple[str, int]]:
 
 def int_type(number: int) -> Attribute:
     return c.IntType.of(32, True) if -(1 << 31) <= number < 1 << 31 else c.IntType.of(64, True)
+
+
+# Statements that act
+
+
+@dataclass(slots=True)
+class Span:
+    """A run of statements of one block that acts: the statements, what a run of the
+    function comes to when they are done (the statement after them, or the end of their
+    block), the variable they set that is read after them, what they call, and how many
+    operations they hold."""
+
+    statements: list[Operation]
+    end: Operation | Block
+    live: SSAValue | None
+    calls: frozenset[str | int]
+    size: int
+
+    def ops(self) -> list[Operation]:
+        return [inner for op in self.statements for inner in op.walk()]
+
+
+def spans(function: c.FuncOp) -> list[Span]:
+    """Each run of statements of a block outside a loop that a call could stand for."""
+    whole = [op for op in function.body.block.ops if statement(op)]
+    return [
+        span
+        for block in outside_loops(function)
+        for run in runs_of(block)
+        if (span := span_of(run, block)) is not None and not alone(run, whole)
+    ]
+
+
+def outside_loops(function: c.FuncOp) -> list[Block]:
+    """The blocks no loop holds. The block of an expression is among them, and holds no
+    statement."""
+    return [
+        region.block
+        for op in function.walk()
+        if not isinstance(op, LOOPS) and not in_a_loop(op)
+        for region in op.regions
+        if region.blocks
+    ]
+
+
+def runs_of(block: Block) -> Iterable[list[Operation]]:
+    """Each run of at most `SPAN` statements of a block."""
+    statements = [op for op in block.ops if statement(op)]
+    for start, stop in combinations(range(len(statements) + 1), 2):
+        if stop - start <= SPAN:
+            yield statements[start:stop]
+
+
+def span_of(run: list[Operation], block: Block) -> Span | None:
+    """A run of statements as a span, where it acts, leaves only at its end, and sets at
+    most one variable read after it."""
+    ops = [inner for op in run for inner in op.walk()]
+    inside = set(ops)
+    if leaves(ops, inside) or not acts(ops):
+        return None
+    set_here = dict.fromkeys(place for op in ops if statement(op) for place in set_places(op))
+    live = [place for place in set_here if read_outside(place, inside)]
+    if len(live) > 1:
+        return None
+    end = run[-1].next_op
+    return Span(
+        run, block if end is None else end, live[0] if live else None, calls_in(ops), len(ops)
+    )
+
+
+def leaves(ops: Iterable[Operation], inside: set[Operation]) -> bool:
+    """Whether control can leave operations other than at their end: by a `return`, or by
+    a `break` or `continue` of a loop or `switch` outside them."""
+    return any(
+        isinstance(op, c.ReturnOp)
+        or (isinstance(op, c.BreakOp | c.ContinueOp) and target(op) not in inside)
+        for op in ops
+    )
+
+
+def read_outside(place: SSAValue, inside: set[Operation]) -> bool:
+    return any(
+        use.operation not in inside and place in read_places(use.operation) for use in place.uses
+    )
+
+
+def alone(run: list[Operation], whole: list[Operation]) -> bool:
+    """Whether a run of statements is all a function does but its `return`: the function
+    is then a copy of the one that would stand for them, not a caller."""
+    return all(op in run or isinstance(op, c.ReturnOp) for op in whole)
+
+
+def span_seen(span: Span, runs: Sequence[Ran], program: ProgramDB) -> Seen | None:
+    """What the tests saw of a run of statements, if enough of them came to its end: the
+    variables and memory where it started, the value of the variable read after it, what
+    it did, the bytes it read, and how many times its statements ran."""
+    ops = span.ops()
+    inside = set(ops)
+    statements = [op for op in ops if statement(op)]
+    found = Seen([], [], [], [], [], [])
+    for test, run in enumerate(runs):
+        start, end = run.marks.get(span.statements[0]), run.marks.get(span.end)
+        value = None if end is None else 0 if span.live is None else end.variables.get(span.live)
+        if start is None or end is None or value is None:
+            continue
+        found.tests.append(test)
+        found.values.append(value)
+        found.variables.append(start.variables)
+        found.memories.append(start.memory)
+        found.reads.append(read_in(run, inside, program))
+        found.spent.append(1 + sum(run.counts.get(op, 0) for op in statements))
+        found.events.append(run.events[start.events : end.events])
+        found.after.append(own_bytes(end.memory))
+    return found if len(found.tests) >= ENOUGH else None
+
+
+def read_in(run: Ran, ops: set[Operation], program: ProgramDB) -> set[int]:
+    """The bytes the operations `ops` read in a run, but those the file fixes."""
+    return {
+        byte
+        for op, address, size in run.reads
+        if op in ops and unfixed(program, address)
+        for byte in range(address, address + size)
+    }
+
+
+def own_bytes(memory: Memory) -> dict[int, int | None]:
+    """The written bytes of a run's own memory, but the emulator's stack."""
+    return {
+        address: value
+        for address, value in memory.items()
+        if own(address) and not STACK_FLOOR <= address < STACK_CEILING
+    }
+
+
+def spares(span: Span, given: tuple[Atom, ...]) -> bool:
+    """Whether a call saves enough operations over the statements it stands for."""
+    made = 2 + (span.live is not None)
+    made += sum(1 if atom.recipe[0] in ("read", "const") else 3 for atom in given)
+    return span.size - made >= GAIN
+
+
+class Replay(Probe):
+    """The emulator, running a function in place of statements that act: each call or
+    store it makes outside the run's own memory must be their next event, and a call is
+    answered as theirs was."""
+
+    __slots__ = ("at", "events", "homes", "memory")
+
+    def next_event(self) -> tuple[Any, ...]:
+        if self.at >= len(self.events):
+            raise _Impure
+        self.at += 1
+        return self.events[self.at - 1]
+
+    def result(self, kind: Kind) -> int | None:
+        name = self.analysis.conventions.default.integer_result
+        value = self.get_register(name) if name else None
+        return None if value is None else fit(value, kind)
+
+
+def answered(vm: VM, callee: int | None) -> bool:
+    """A call a function makes in place of statements: it must be their next event, a
+    call of the same function handed the same values. It is answered as theirs was, and
+    leaves unknown what a call may change."""
+    replay = cast(Replay, vm)
+    event = replay.next_event()
+    conventions = vm.analysis.conventions
+    registers = conventions.default.integer_arguments
+    if event[0] != "call" or callee is None or len(event[2]) > len(registers):
+        raise _Impure
+    handed = [vm.get_register(name) for name in registers[: len(event[2])]]
+    if callee_named(vm.analysis.program, callee) != event[1] or not all(
+        got is not None and value is not None and fit(got, kind) == fit(value, kind)
+        for got, (value, kind, _) in zip(handed, event[2], strict=True)
+    ):
+        raise _Impure
+    for name in registers:
+        vm.set_register(name, None)
+    if conventions.default.integer_result:
+        vm.set_register(conventions.default.integer_result, event[3])
+    pointer = vm.get_register(conventions.stack_pointer)
+    if conventions.default.extra_pop and pointer is not None:
+        vm.set_register(conventions.stack_pointer, pointer + conventions.default.extra_pop)
+    if event[4]:
+        clobber(replay.memory, replay.homes, [value for value, _, _ in event[2]])
+        replay.memory.forget()
+    return True
+
+
+def matched(vm: VM, address: int, size: int) -> None:
+    """A store a function makes in place of statements: one to the run's own memory, the
+    stack among it, is looked at when it returns, and any other must be their next
+    event, to the same place, of the same value."""
+    if own(address):
+        return
+    replay = cast(Replay, vm)
+    event = replay.next_event()
+    value = replay.memory.load(address, size)
+    if event[:3] != ("store", address, size) or not alike(event[3], value, 8 * size):
+        raise _Impure
+
+
+def alike(a: int | None, b: int | None, bits: int) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return (a - b) % (1 << bits) == 0
+
+
+class Replayed:
+    """What a run of statements that acts did in the tests, held against a function."""
+
+    def __init__(self, outliner: Outliner, span: Span, seen: Seen, machine: Machine) -> None:
+        self.outliner = outliner
+        self.seen = seen
+        self.kind = None if span.live is None else machine.kind(c.held(span.live))
+        self.homes = list(machine.homes.values())
+
+    def agrees(self, function: Function, given: tuple[Atom, ...]) -> bool:
+        """Whether `function` given `given` does what the statements did in every test."""
+        return all(
+            self.does(function, [atom.values[index] for atom in given], index)
+            for index in range(len(self.seen.tests))
+        )
+
+    def does(self, function: Function, arguments: list[int], index: int) -> bool:
+        """Whether `function` does what the statements did in one test: the same calls and
+        stores outside the run's own memory, in order; the run's own memory as they left
+        it; what they set the variable read after them to; and a read of every byte they
+        read."""
+        seen = self.seen
+        vm = Replay(self.outliner.analysis)
+        vm.events, vm.at, vm.homes = seen.events[index], 0, self.homes
+        budget = FLOOR + PER_STATEMENT * seen.spent[index]
+        vm.memory = self.outliner.started(vm, arguments, seen.memories[index], budget)
+        vm.on_call, vm.on_store = answered, matched
+        try:
+            why = vm.run(function.entry)
+            if why == INDIRECT and not within(
+                spans_of(vm.analysis.program, function.entry), vm.target or 0
+            ):
+                # A jump through a pointer out of the function is a call that comes back
+                # where the function would, as lifting makes it.
+                # ponytail: a plain jump out of it runs on into the code it reaches, so a
+                # function that ends by jumping to a stub is never matched; stop the run
+                # there and answer the jump as a call, should a function need it.
+                why = RETURNED if answered(vm, vm.target) else why
+        except _Impure:
+            return False
+        if why != RETURNED or vm.at < len(vm.events) or not seen.reads[index] <= vm.read:
+            return False
+        if own_bytes(vm.memory) != seen.after[index]:
+            return False
+        return self.kind is None or vm.result(self.kind) == seen.values[index]
+
+
+def call_statement(function: Function, given: tuple[Atom, ...], live: SSAValue | None) -> c.ExprOp:
+    """A statement that calls `function` with the arguments `given`, and puts what it
+    gives back in the variable `live` where one is given."""
+    block = Block()
+    values = []
+    for atom in given:
+        made = built(atom.recipe)
+        block.add_ops(made)
+        values.append(made[-1].results[0])
+    kind = c.VoidType() if live is None else c.held(live)
+    properties = {"callee": StringAttr(function.name)}
+    call = c.CallOp(operands=[values], properties=properties, result_types=[kind])
+    block.add_op(call)
+    value = call.results[0]
+    if live is not None:
+        properties = {"op": StringAttr("")}
+        assign = c.AssignOp(operands=[live, value], properties=properties, result_types=[kind])
+        block.add_op(assign)
+        value = assign.results[0]
+    block.add_op(c.YieldOp(operands=[value]))
+    return c.ExprOp(regions=[Region(block)])
+
+
+def stand_in(span: Span, statement: c.ExprOp) -> None:
+    """`statement` in place of the statements of `span`."""
+    Rewriter.insert_op(statement, InsertPoint.before(span.statements[0]))
+    for op in span.statements:
+        Rewriter.erase_op(op)
+
+
+def swept(function: c.FuncOp, before: set[Operation]) -> None:
+    """Take away the statements that were needed before and are not now, and every
+    variable left unread."""
+    needs = Needs(function)
+    after = needs.needed(set())
+    dead = {op for op in needs.statements if op in before and op not in after}
+    needs.sweep([op for op in dead if op.parent_op() not in dead])
 
 
 @register_pass

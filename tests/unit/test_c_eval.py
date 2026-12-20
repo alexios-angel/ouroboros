@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ from xdsl.ir import Attribute, Block, Region, SSAValue
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c
-from ouroboros.passes.c_eval import OWN_START, Machine, Memory, Ran
+from ouroboros.passes.c_eval import OWN_START, Machine, Memory, Ran, callee_named
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline
 
@@ -268,23 +269,44 @@ def test_a_watched_operation_is_seen_with_the_variables_and_memory_it_met(
     assert seen.load(0x2000, 4) == value - 5 and found.reads == [(loaded.owner, 0x2000, 4)]
 
 
+def test_a_watched_statement_or_block_is_marked_where_it_is_first_come_to(
+    basic: Analysis,
+) -> None:
+    """`x = 0; while (x < 3) x = x + 1; return x;`, the step and the end of the loop's
+    body watched: each is marked with the variables it met the first time."""
+    f = Built(U32)
+    x = f.local("x")
+    f.statement(f.assign(x, number(f, 0, U32)))
+    with f.loop(operation(f, "<", f.read(x), number(f, 3, U32))):
+        f.statement(f.assign(x, operation(f, "+", f.read(x), number(f, 1, U32))))
+    f.returning(f.read(x))
+    body = next(op for op in f.body.ops if isinstance(op, c.WhileOp)).body.block
+    step = body.first_op
+    assert step is not None
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    memory = Memory(basic.program, False, 1)
+    found = machine.run(lambda key, kind: None, memory, watched=frozenset([step, body]))
+    assert found.value == 3
+    assert (found.marks[step].variables, found.marks[body].variables) == ({x: 0}, {x: 1})
+
+
+def element(f: Built, array: SSAValue, index: int) -> SSAValue:
+    """`array[index]`, as a place."""
+    operands = [f.read(array), number(f, index)]
+    return f.add(c.SubscriptOp(operands=operands, result_types=[c.LValueType(U32)]))
+
+
 def stored_then_called(pure: bool) -> Built:
     """`frame[0] = 7; g(&frame[2]); return frame[0];` for an array kept in memory."""
     f = Built(U32)
     frame = f.local("frame", c.ArrayType(U32, IntAttr(4)))
-    first = f.add(c.SubscriptOp(operands=[f.read(frame), number(f, 0)],
-                                result_types=[c.LValueType(U32)]))  # fmt: skip
-    f.statement(f.assign(first, number(f, 7, U32)))
+    f.statement(f.assign(element(f, frame, 0), number(f, 7, U32)))
     properties: dict[str, Attribute] = {"callee": StringAttr("g")}
     if pure:
         properties["pure"] = IntAttr(1)
-    third = f.add(c.SubscriptOp(operands=[f.read(frame), number(f, 2)],
-                                result_types=[c.LValueType(U32)]))  # fmt: skip
-    arguments = [f.add(c.AddrOp(operands=[third], result_types=[POINTER]))]
+    arguments = [f.add(c.AddrOp(operands=[element(f, frame, 2)], result_types=[POINTER]))]
     f.statement(f.add(c.CallOp(operands=[arguments], properties=properties, result_types=[U32])))
-    first = f.add(c.SubscriptOp(operands=[f.read(frame), number(f, 0)],
-                                result_types=[c.LValueType(U32)]))  # fmt: skip
-    f.returning(f.read(first))
+    f.returning(f.read(element(f, frame, 0)))
     return f
 
 
@@ -294,6 +316,24 @@ def test_a_call_that_changes_memory_forgets_what_it_is_handed(basic: Analysis) -
     assert (kept.value, lost.value) == (7, None)
     assert lost.finished and lost.events[0][:2] == ("call", "g")
     assert lost.events[0][2][0][0] >= OWN_START and lost.events[0][3] == 5
+
+
+def handed(read: str) -> Built:
+    """`frame[3] = 7; other[0] = 9; g(&frame[2]); return frame[3];`, or `other[0]`, for
+    two arrays kept in memory."""
+    f = Built(U32)
+    frame, other = (f.local(name, c.ArrayType(U32, IntAttr(4))) for name in ("frame", "other"))
+    f.statement(f.assign(element(f, frame, 3), number(f, 7, U32)))
+    f.statement(f.assign(element(f, other, 0), number(f, 9, U32)))
+    pointer = f.add(c.AddrOp(operands=[element(f, frame, 2)], result_types=[POINTER]))
+    f.statement(f.call("g", pointer))
+    f.returning(f.read(element(f, frame, 3) if read == "frame" else element(f, other, 0)))
+    return f
+
+
+def test_a_call_forgets_all_it_is_handed_a_pointer_into_and_nothing_more(basic: Analysis) -> None:
+    found = [ran(handed(read), basic, lambda key, kind: 5).value for read in ("frame", "other")]
+    assert found == [None, 9], "all of `frame` may have changed, and none of `other`"
 
 
 def test_a_call_is_asked_for_with_the_values_it_is_handed(basic: Analysis) -> None:
@@ -320,6 +360,57 @@ def test_memory_is_the_runs_the_files_or_made_up(basic: Analysis) -> None:
     memory.forget()
     assert memory.load(elsewhere, 8) != before and memory.load(OWN_START, 4) == 0x0102_0304
     assert memory.copied().load(elsewhere, 8) == memory.load(elsewhere, 8)
+
+
+def called_through(f: Built, target: SSAValue) -> None:
+    """`(*(code *)target)(1);`"""
+    arguments = [target, number(f, 1)]
+    f.statement(f.add(c.CallOp(operands=[arguments], result_types=[U32])))
+
+
+def test_a_call_through_a_pointer_is_of_the_function_there_or_of_the_address(
+    basic: Analysis,
+) -> None:
+    found = []
+    for target in (basic.program.function_named("gcd"), None):
+        f = Built(U32)
+        called_through(f, number(f, target.entry if target else 0x1234, POINTER))
+        f.returning(number(f, 0))
+        found.append(ran(f, basic, lambda key, kind: 5).events[0])
+    assert [event[:2] for event in found] == [("call", "gcd"), ("call", 0x1234)]
+    assert [value for value, _, _ in found[0][2]] == [1], "the pointer is not handed to it"
+    f = Built(U32)
+    called_through(f, unknown(f))
+    assert ran(f, basic).why == "a call through a pointer nothing gave"
+
+
+def test_a_call_is_of_a_function_by_the_name_its_c_is_written_under(
+    basic: Analysis, tmp_path: Path
+) -> None:
+    program = basic.program
+    gcd = program.function_named("gcd")
+    assert gcd is not None and callee_named(program, gcd.entry) == "gcd"
+    assert callee_named(program, gcd.entry + 1) == gcd.entry + 1, "no function starts there"
+    with analysed(tmp_path, CORPUS / "lang-elf-x86_64" / "shapes.cpp.O1") as shapes:
+        stub = next(f for f in shapes.program.functions() if f.thunk not in (None, f.name))
+        assert callee_named(shapes.program, stub.entry) == stub.name, "a mangled import's stub"
+    with analysed(tmp_path, CORPUS / "tramp-elf-x86_64" / "stubs.O1") as stubs:
+        named = {f.name: callee_named(stubs.program, f.entry) for f in stubs.program.functions()}
+        assert named["mov_stub"] == "triple", "a stub that passes control on, by where it goes"
+        assert named["slot_triple"] == "slot_triple", "a jump with a symbol of its own is itself"
+
+
+def test_a_call_says_whether_the_run_took_it_to_change_memory(basic: Analysis) -> None:
+    found = []
+    for callee, pure in (("g", False), ("g", True), ("strlen", False)):
+        f = Built(U32)
+        properties: dict[str, Attribute] = {"callee": StringAttr(callee)}
+        if pure:
+            properties["pure"] = IntAttr(1)
+        f.statement(f.add(c.CallOp(operands=[[]], properties=properties, result_types=[U32])))
+        f.returning(number(f, 0))
+        found.append(ran(f, basic).events[0][4])
+    assert found == [True, False, False], "a pure call and one of the C library's searches"
 
 
 def gcd(a: int, b: int) -> int:
