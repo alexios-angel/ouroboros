@@ -1,7 +1,5 @@
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010894. */
 
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
@@ -129,18 +127,4 @@ int main(int argc, char **argv)
     }
     printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_4, local_7, local_11, local_18, local_17);
     return 0;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010894(void)
-{
-    return (*(code *)DAT_01020a38)();
 }

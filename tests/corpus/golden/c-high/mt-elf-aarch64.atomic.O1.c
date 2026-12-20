@@ -1,10 +1,8 @@
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010800, FUN_01010804. */
+
 _Atomic uint64_t hits; /* shared by main, worker */
 _Atomic uint64_t owner; /* shared by main, worker */
-
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
 
 uint64_t bump(uint64_t param_1)
 {
@@ -39,22 +37,4 @@ uint64_t worker(uint64_t param_1)
     bump(1);
     claim(param_1);
     return 0;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-}
-
-void FUN_01010800(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010804(void)
-{
-    return (*(code *)DAT_010209d8)();
 }

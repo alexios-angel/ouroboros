@@ -1,7 +1,5 @@
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010924. */
 
 uint64_t FUN_01010744(void)
 {
@@ -49,18 +47,4 @@ int main(uint32_t argc, char **argv)
     stops((uint64_t)argc);
     printf("%d %d %d %d\n", local_1, local_2, local_3, argc);
     return *argv == 0;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010924(void)
-{
-    return (*(code *)DAT_01020b18)();
 }

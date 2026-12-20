@@ -1,9 +1,7 @@
-volatile uint64_t total; /* shared by main, worker; written without a lock */
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010754. */
 
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
+volatile uint64_t total; /* shared by main, worker; written without a lock */
 
 int main(void)
 {
@@ -26,18 +24,4 @@ uint64_t worker(int64_t param_1)
         total += param_1 + (((local_1 * local_2) >> 1) | ((uint64_t)(((unsigned __int128)local_1 * (unsigned __int128)local_2) >> 64) << 63)) - 1;
     }
     return 0;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010754(void)
-{
-    return (*(code *)DAT_01020920)();
 }

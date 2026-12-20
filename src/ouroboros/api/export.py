@@ -22,6 +22,7 @@ from __future__ import annotations
 import heapq
 import html
 import json
+import textwrap
 from collections.abc import Callable, Iterator
 from itertools import groupby
 from pathlib import Path
@@ -29,6 +30,7 @@ from typing import Any, TextIO
 
 from ouroboros.abi import mangled
 from ouroboros.analysis.session import Analysis
+from ouroboros.analysis.signatures import KNOWN_FUNCTIONS
 from ouroboros.codegen import names
 from ouroboros.codegen.c_printer import thread_local
 from ouroboros.core.languages import Target
@@ -40,6 +42,13 @@ FORMATS = ("c", "ascii", "html", "json", "sarif", "ihex")
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 # Bytes shown beside an instruction or a string; a longer one shows these and `..`.
 SHOWN_BYTES = 8
+
+# The names the compiler's runtime gives the functions it adds to a program, found by
+# their bytes where the file names none.
+# ponytail: ELF only; the start-up code of PE and Mach-O files is printed.
+RUNTIME = {name for known in KNOWN_FUNCTIONS.values() for name, _ in known}
+RUNTIME |= {"__libc_csu_init", "__libc_csu_fini"}
+
 # What the JSON holds, table by table, each in an order that does not change.
 TABLES = {
     "segments": "SELECT * FROM segments ORDER BY start, id",
@@ -104,6 +113,46 @@ def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> di
     return texts
 
 
+def startup(program: ProgramDB, function: Function) -> bool:
+    """Whether a function is code the C library or the linker adds to a program: one in
+    a section they make, one the compiler's runtime names, or the entry point of a
+    program whose `main` is another function."""
+    segment = program.segment_at(function.entry)
+    section = "" if segment is None else segment.name
+    if section in (".init", ".fini") or section.startswith(".plt"):
+        return True
+    if function.entry != program.meta("entry"):
+        return function.name in RUNTIME
+    main = program.function_named("main")
+    return main is not None and main.entry != function.entry
+
+
+def left_out(program: ProgramDB, texts: dict[int, str]) -> list[str]:
+    """Takes the start-up code the C library and the linker add out of `texts`, and gives
+    the comment that names what was taken out, if anything was."""
+    names = []
+    for entry in list(texts):
+        function = program.function_at(entry)
+        if function is not None and startup(program, function):
+            names.append(function.name)
+            del texts[entry]
+    if not names:
+        return []
+    said = f"Left out as start-up code the C library and the linker add: {', '.join(names)}."
+    return [textwrap.fill(said, 96, initial_indent="/* ", subsequent_indent="   ") + " */\n"]
+
+
+def demangled(analysis: Analysis, function: Function, text: str, language: str) -> str:
+    """A function's text with the name its own language writes it under right above the
+    C spelling of it, where its name was mangled."""
+    written = analysis.program.meta(f"mangled.{function.name}")
+    readable = mangled.read(written) if written and language in ("c", "c++", "rust") else None
+    if readable is None:
+        return text
+    cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
+    return f"{text[:cut]}/* {readable.demangled} */\n{text[cut:]}"
+
+
 def once(text: str, declared: set[str]) -> str:
     """A function's text without the structure declarations an earlier function printed."""
     kept = []
@@ -123,9 +172,12 @@ def listing(
     version: str = "",
     thunks: bool = False,
 ) -> str:
-    """Every function's text in address order, under suggested names when some are given."""
-    parts = []
+    """Every function's text in address order, under suggested names when some are given.
+    High C leaves out the start-up code the C library and the linker add, and says so."""
+    texts = function_texts(analysis, emitter, thunks)
     language = emitter.removesuffix("-high")
+    high = emitter.endswith("-high") and not only and language in ("c", "c++")
+    parts = left_out(analysis.program, texts) if high else []
     if not only and language in ("c", "c++"):
         # What several threads share, and what each has its own copy of, is declared first.
         word = thread_local(Target.of(language, version))
@@ -133,21 +185,14 @@ def listing(
         if declared:
             parts.append("\n".join(declared) + "\n")
     declared: set[str] = set()
-    for entry, text in function_texts(analysis, emitter, thunks).items():
+    for entry, text in texts.items():
         function = analysis.program.function_at(entry)
         assert function is not None
         if naming is not None:
             text = naming.apply(entry, text)
         if only and only not in (function.name, f"{entry:#x}", names.defined_name(text)):
             continue
-        text = once(text, declared)
-        written = analysis.program.meta(f"mangled.{function.name}")
-        readable = mangled.read(written) if written and language in ("c", "c++", "rust") else None
-        if readable is not None:
-            # The name as its own language writes it, right above the C spelling of it.
-            cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
-            text = f"{text[:cut]}/* {readable.demangled} */\n{text[cut:]}"
-        parts.append(text)
+        parts.append(demangled(analysis, function, once(text, declared), language))
     return "\n".join(parts)
 
 

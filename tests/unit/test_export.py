@@ -8,14 +8,15 @@ import json
 import shutil
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from tests.support import CORPUS, EXPORT_GOLDENS, export_sample, golden_c, golden_export
 
 from ouroboros.__main__ import main
 from ouroboros.analysis.session import Analysis
-from ouroboros.api.export import TABLES, write
+from ouroboros.api.export import TABLES, left_out, listing, startup, write
 from ouroboros.db.program import ProgramDB
 
 BASIC = CORPUS / "elf-x86_64" / "basic.O0"
@@ -202,3 +203,41 @@ def test_a_script_exports(tmp_path: Path) -> None:
     words = ["-import", str(BASIC), "-postScript", "ExportProgram.py", "sarif", str(out)]
     assert main(["headless", str(tmp_path), "p", *words]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["runs"][0]["results"]
+
+
+def test_start_up_code_is_known_by_its_section_its_name_and_the_entry(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        for name, start in ((".init", 0x1000), (".plt.sec", 0x1100), (".text", 0x1200)):
+            program.add_segment(name, start, 0x100, 0, 0, executable=True)
+        program.add_segment(".fini", 0x1300, 0x100, 0, 0, executable=True)
+        program.set_meta("entry", 0x1200)
+        named = {0x1000: "_init", 0x1200: "entry", 0x1210: "frame_dummy", 0x1220: "work"}
+        for entry in (0x1000, 0x1100, 0x1200, 0x1210, 0x1220, 0x1230, 0x1300):
+            program.add_function(entry, named.get(entry, "main" if entry == 0x1230 else None))
+        texts = {function.entry: "" for function in program.functions()}
+        said = left_out(program, texts)
+        assert said == [
+            "/* Left out as start-up code the C library and the linker add: _init, FUN_00001100,"
+            " entry,\n   frame_dummy, FUN_00001300. */\n"
+        ]
+        assert list(texts) == [0x1220, 0x1230]
+        assert left_out(program, texts) == []
+        # Where `main` is no function of its own, the entry point is the program's code.
+        program.rename_function(0x1230, "go")
+        entry = program.function_at(0x1200)
+        assert entry is not None and not startup(program, entry)
+
+
+def test_start_up_code_is_left_out_of_both_high_languages_unless_asked_for(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.add_segment(".init", 0x1000, 0x100, 0, 0, executable=True)
+        program.add_segment(".text", 0x1200, 0x100, 0, 0, executable=True)
+        program.set_meta("entry", 0x1200)
+        for entry, name in ((0x1000, "_init"), (0x1200, "main")):
+            program.add_function(entry, name)
+            program.store_output(entry, "c-high", f"int {name}(void) {{ }}\n")
+            program.store_output(entry, "c++-high", f"int {name}(void) {{ }}\n")
+        analysis = cast(Analysis, SimpleNamespace(program=program))
+        said = "/* Left out as start-up code the C library and the linker add: _init. */\n"
+        assert listing(analysis, "c++-high") == said + "\nint main(void) { }\n"
+        assert listing(analysis, "c-high", only="_init") == "int _init(void) { }\n"

@@ -1,59 +1,6 @@
-uint64_t _init(void)
-{
-    uint64_t local_1 = DAT_00103fe8;
-    if (local_1 == 0) return local_1;
-    return __gmon_start__();
-}
-
-uint64_t FUN_00101020(void)
-{
-    return (*(code *)DAT_00103fc0)();
-}
-
-uint64_t FUN_00101030(void)
-{
-    return FUN_00101020();
-}
-
-uint64_t FUN_00101040(void)
-{
-    return FUN_00101020();
-}
-
-void entry(void)
-{
-    uint64_t local_1 = stack_8 & 0xfffffffffffffff0;
-    uint64_t local_2 = local_1 - 8;
-    *(uint64_t *)local_2 = in_RAX;
-    *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
-}
-
-uint64_t deregister_tm_clones(void)
-{
-    return 0x104010;
-}
-
-uint64_t register_tm_clones(void)
-{
-    return 0;
-}
-
-uint64_t __do_global_dtors_aux(void)
-{
-    if (completed.0 != 0) return in_RAX;
-    if (DAT_00103ff8 != 0) {
-        __cxa_finalize(__dso_handle);
-    }
-    uint64_t local_1 = deregister_tm_clones();
-    completed.0 = 1;
-    return local_1;
-}
-
-uint64_t frame_dummy(void)
-{
-    return register_tm_clones();
-}
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020,
+   FUN_00101030, FUN_00101040, entry, deregister_tm_clones, register_tm_clones,
+   __do_global_dtors_aux, frame_dummy, _fini. */
 
 uint32_t mba_add(uint32_t param_1, uint32_t param_2)
 {
@@ -114,8 +61,4 @@ int main(int argc, char **argv)
     uint32_t local_9 = mba_sub(local_1, local_2);
     __printf_chk(2, "%u %u %u %u %lu %u %d %d\n", mba_add(local_1, local_2), local_9, local_8, local_7, local_6, local_5, local_4, local_3);
     return 0;
-}
-
-void _fini(void)
-{
 }

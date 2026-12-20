@@ -1,7 +1,5 @@
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010ca0, FUN_01010ca4. */
 
 uint64_t mul128(uint64_t param_1, uint64_t param_2)
 {
@@ -84,15 +82,6 @@ int main(int argc, char **argv, char **envp, uint64_t param_4, uint64_t param_5,
     uint32_t local_13 = -argc & 0x1f;
     printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_8 * 0x123456789abcdef) >> 64), local_12 / 3 + local_12 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, (uint64_t)((0xdeadbeef >> local_13) | (0xdeadbeef << (32 - local_13))), (uint64_t)(POPCOUNT(((uint8_t)argc - 1) * 239) + POPCOUNT((uint8_t)(local_10 >> 8)) + POPCOUNT((uint8_t)(local_10 >> 16)) + POPCOUNT((uint8_t)(local_10 >> 24)) + POPCOUNT((uint8_t)(local_10 >> 32)) + POPCOUNT((uint8_t)(local_10 >> 40)) + POPCOUNT((uint8_t)(local_10 >> 48)) + POPCOUNT((uint8_t)(local_10 >> 56))), local_3, param_7, param_8);
     return argc - 1;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
 }
 
 struct s_983fff {
@@ -336,13 +325,4 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
 uint64_t compiler_rt.udivmod.__udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
     return compiler_rt.udivmod.udivmod__func_187(param_1, param_2, param_3, param_4, 0);
-}
-
-void FUN_01010ca0(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010ca4(void)
-{
-    return (*(code *)DAT_01020e38)();
 }

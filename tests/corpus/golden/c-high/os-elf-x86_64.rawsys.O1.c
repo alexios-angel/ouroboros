@@ -1,49 +1,5 @@
-uint64_t _init(void)
-{
-    uint64_t local_1 = DAT_00103fe8;
-    if (local_1 == 0) return local_1;
-    return __gmon_start__();
-}
-
-uint64_t FUN_00101020(void)
-{
-    return (*(code *)DAT_00103fd0)();
-}
-
-void entry(void)
-{
-    uint64_t local_1 = stack_8 & 0xfffffffffffffff0;
-    uint64_t local_2 = local_1 - 8;
-    *(uint64_t *)local_2 = in_RAX;
-    *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
-}
-
-uint64_t deregister_tm_clones(void)
-{
-    return 0x104010;
-}
-
-uint64_t register_tm_clones(void)
-{
-    return 0;
-}
-
-uint64_t __do_global_dtors_aux(void)
-{
-    if (completed.0 != 0) return in_RAX;
-    if (DAT_00103ff8 != 0) {
-        __cxa_finalize(__dso_handle);
-    }
-    uint64_t local_1 = deregister_tm_clones();
-    completed.0 = 1;
-    return local_1;
-}
-
-uint64_t frame_dummy(void)
-{
-    return register_tm_clones();
-}
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020, entry,
+   deregister_tm_clones, register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
 
 uint64_t say(uint64_t param_1, uint64_t param_2)
 {
@@ -71,8 +27,4 @@ int main(void)
     int64_t local_1 = my_pid();
     uint64_t local_2 = no_such_service();
     return (uint32_t)(local_1 > 0) + (uint32_t)(local_2 >> 63) + 1 - (uint32_t)(thread_block() == 0);
-}
-
-void _fini(void)
-{
 }

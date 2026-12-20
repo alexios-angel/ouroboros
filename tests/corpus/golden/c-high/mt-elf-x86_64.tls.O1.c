@@ -1,71 +1,8 @@
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020,
+   FUN_00101030, FUN_00101040, FUN_00101050, FUN_00101060, entry, deregister_tm_clones,
+   register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
+
 _Thread_local uint64_t mine;
-
-uint64_t _init(void)
-{
-    uint64_t local_1 = DAT_00103fe8;
-    if (local_1 == 0) return local_1;
-    return __gmon_start__();
-}
-
-uint64_t FUN_00101020(void)
-{
-    return (*(code *)DAT_00103fb0)();
-}
-
-uint64_t FUN_00101030(void)
-{
-    return FUN_00101020();
-}
-
-uint64_t FUN_00101040(void)
-{
-    return FUN_00101020();
-}
-
-uint64_t FUN_00101050(void)
-{
-    return FUN_00101020();
-}
-
-uint64_t FUN_00101060(void)
-{
-    return FUN_00101020();
-}
-
-void entry(void)
-{
-    uint64_t local_1 = stack_8 & 0xfffffffffffffff0;
-    uint64_t local_2 = local_1 - 8;
-    *(uint64_t *)local_2 = in_RAX;
-    *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
-}
-
-uint64_t deregister_tm_clones(void)
-{
-    return 0x104010;
-}
-
-uint64_t register_tm_clones(void)
-{
-    return 0;
-}
-
-uint64_t __do_global_dtors_aux(void)
-{
-    if (completed.0 != 0) return in_RAX;
-    if (DAT_00103ff8 != 0) {
-        __cxa_finalize(__dso_handle);
-    }
-    uint64_t local_1 = deregister_tm_clones();
-    completed.0 = 1;
-    return local_1;
-}
-
-uint64_t frame_dummy(void)
-{
-    return register_tm_clones();
-}
 
 uint64_t step(uint64_t param_1)
 {
@@ -89,8 +26,4 @@ int main(void)
     uint64_t local_1 = frame_18;
     __printf_chk(2, "%ld %ld\n", step(1), local_1);
     return 0;
-}
-
-void _fini(void)
-{
 }

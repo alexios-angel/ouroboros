@@ -1,9 +1,7 @@
-uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010814. */
 
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
+uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
 
 int main(void)
 {
@@ -24,18 +22,4 @@ uint64_t deposit(uint64_t param_1)
     balance += param_1;
     pthread_mutex_unlock(&balance_lock);
     return 0;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010814(void)
-{
-    return (*(code *)DAT_01020a08)();
 }

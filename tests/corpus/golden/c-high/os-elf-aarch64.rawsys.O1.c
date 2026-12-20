@@ -1,7 +1,5 @@
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010644. */
 
 uint64_t say(uint64_t param_1, uint64_t param_2)
 {
@@ -30,18 +28,4 @@ int main(void)
     uint64_t local_2 = no_such_service();
     uint32_t local_3 = local_1 <= 0 ? (uint32_t)(local_2 >> 63) : (uint32_t)(local_2 >> 63) + 1;
     return thread_block() == 0 ? local_3 : local_3 + 1;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010644(void)
-{
-    return (*(code *)DAT_010207c8)();
 }

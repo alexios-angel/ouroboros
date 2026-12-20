@@ -1,7 +1,5 @@
-uint64_t entry(void)
-{
-    return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
-}
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010754. */
 
 uint8_t gate(uint32_t param_1, uint32_t param_2)
 {
@@ -44,18 +42,4 @@ int main(int argc, char **argv)
     uint32_t local_6 = low_bits(local_1);
     printf("%d %d %d\n", local_5, local_6, never(local_1));
     return 0;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-}
-
-uint64_t FUN_01010754(void)
-{
-    return (*(code *)DAT_010208f8)();
 }
