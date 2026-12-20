@@ -55,8 +55,8 @@ uint64_t fib(int32_t param_1)
         do {
             local_3 = fib(local_1 - 1);
             local_4 = 4 <= local_1;
-            local_1 = local_1 - 2;
-            local_2 = local_3 + local_2;
+            local_1 -= 2;
+            local_2 += local_3;
         } while (local_4);
         local_5 = local_1;
         local_6 = local_2;

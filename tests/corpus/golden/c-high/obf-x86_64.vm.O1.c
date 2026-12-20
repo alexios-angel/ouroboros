@@ -134,28 +134,28 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
             break;
         case 2:
             local_6 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)&frame_28)[(uint32_t)local_6 & 0x3] = ((uint32_t *)&frame_28)[(uint32_t)local_6 & 0x3] + ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+            ((uint32_t *)&frame_28)[(uint32_t)local_6 & 0x3] += ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 3:
             local_7 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)&frame_28)[(uint32_t)local_7 & 0x3] = ((uint32_t *)&frame_28)[(uint32_t)local_7 & 0x3] - ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+            ((uint32_t *)&frame_28)[(uint32_t)local_7 & 0x3] -= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 4:
             local_8 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)&frame_28)[(uint32_t)local_8 & 0x3] = ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3] * ((uint32_t *)&frame_28)[(uint32_t)local_8 & 0x3];
+            ((uint32_t *)&frame_28)[(uint32_t)local_8 & 0x3] *= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 5:
             local_9 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)&frame_28)[(uint32_t)local_9 & 0x3] = ((uint32_t *)&frame_28)[(uint32_t)local_9 & 0x3] % ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+            ((uint32_t *)&frame_28)[(uint32_t)local_9 & 0x3] %= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;

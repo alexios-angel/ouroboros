@@ -670,7 +670,7 @@ uint64_t fib(int32_t param_1)
                                                                             local_133 = local_141;
                                                                             local_134 = local_147;
                                                                         }
-                                                                        *(uint64_t *)(local_120 + 8) = *(uint64_t *)(local_120 + 8) + ((uint64_t)(local_142 & 0x1) + local_140);
+                                                                        *(uint64_t *)(local_120 + 8) += (uint64_t)(local_142 & 0x1) + local_140;
                                                                         local_149 = local_142 - 2;
                                                                         if (*(uint32_t *)(local_120 + 44) == local_149) {
                                                                             local_150 = 2;
@@ -745,14 +745,14 @@ uint64_t fib(int32_t param_1)
                                                                     local_172 = local_155;
                                                                     local_173 = local_162;
                                                                 }
-                                                                *(uint32_t *)(local_166 + 16) = *(uint32_t *)(local_166 + 16) - 2;
+                                                                *(uint32_t *)(local_166 + 16) -= 2;
                                                                 local_174 = local_168 + local_163;
                                                                 if (local_164 != 3) {
                                                                     local_107 = 1;
                                                                 } else {
                                                                     local_107 = 0;
                                                                 }
-                                                                local_86 = local_86 - 2;
+                                                                local_86 -= 2;
                                                                 local_175 = local_164 - 2;
                                                                 local_88 = local_165;
                                                                 local_176 = local_166;

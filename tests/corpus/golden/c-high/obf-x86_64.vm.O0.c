@@ -148,19 +148,19 @@ L20:
     local_3 = local_1 + 3;
     goto L23;
 L18:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)] + ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] += ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
     local_3 = local_1 + 3;
     goto L23;
 L16:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] - ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] -= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
     local_3 = local_1 + 3;
     goto L23;
 L14:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] * ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] *= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
     local_3 = local_1 + 3;
     goto L23;
 L12:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] % ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] %= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
     local_3 = local_1 + 3;
     goto L23;
 L10:
@@ -239,10 +239,8 @@ uint32_t plain_triple(uint32_t param_1)
     uint32_t local_2;
 
     local_1 = 0;
-    local_2 = 3;
-    while (local_2 != 0) {
-        local_1 = local_1 + param_1;
-        local_2 = local_2 - 1;
+    for (local_2 = 3; local_2 != 0; local_2--) {
+        local_1 += param_1;
     }
     return local_1;
 }

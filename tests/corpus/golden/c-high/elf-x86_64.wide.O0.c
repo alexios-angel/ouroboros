@@ -109,9 +109,7 @@ uint32_t average(uint64_t param_1, int32_t param_2)
 {
     int32_t local_1;
 
-    local_1 = 0;
-    while (local_1 < param_2) {
-        local_1 = local_1 + 1;
+    for (local_1 = 0; local_1 < param_2; local_1++) {
     }
     return local_1;
 }
@@ -134,8 +132,8 @@ uint32_t popcount(uint64_t param_1)
     local_1 = param_1;
     local_2 = 0;
     while (local_1 != 0) {
-        local_1 = local_1 & (local_1 - 1);
-        local_2 = local_2 + 1;
+        local_1 &= local_1 - 1;
+        local_2++;
     }
     return local_2;
 }
@@ -149,7 +147,7 @@ uint32_t hash(uint64_t param_1)
     local_2 = 0x811c9dc5;
     while (*(uint8_t *)local_1 != 0) {
         local_2 = (local_2 ^ ((uint32_t)*(uint8_t *)local_1)) * 0x1000193;
-        local_1 = local_1 + 1;
+        local_1++;
     }
     return local_2;
 }

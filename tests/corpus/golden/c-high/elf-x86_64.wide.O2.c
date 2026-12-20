@@ -52,7 +52,7 @@ uint32_t main(int32_t param_1, uint64_t param_2)
         local_4 = local_3;
         do {
             local_5 = *(uint8_t *)(local_4 + 1) != 0;
-            local_4 = local_4 + 1;
+            local_4++;
         } while (local_5);
     }
     if (local_2 == 0) {
@@ -196,7 +196,7 @@ uint32_t popcount(uint64_t param_1)
         local_3 = param_1;
         do {
             local_4 = local_3 & (local_3 - 1);
-            local_2 = local_2 + 1;
+            local_2++;
             local_3 = local_4;
         } while (local_4 != 0);
         local_1 = local_2;
@@ -224,7 +224,7 @@ uint32_t hash(uint64_t param_1)
             local_6 = *(uint8_t *)(local_5 + 1);
             local_3 = (local_3 ^ local_4) * 0x1000193;
             local_4 = (uint32_t)local_6;
-            local_5 = local_5 + 1;
+            local_5++;
         } while (local_6 != 0);
         local_2 = local_3;
     }

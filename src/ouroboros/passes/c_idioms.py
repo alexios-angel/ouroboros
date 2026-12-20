@@ -1,0 +1,322 @@
+"""Passes over the `c` dialect that write a raised function in C's own idioms: an
+assignment that reads the place it writes as `x += y` or `x++`, a choice between a
+truth and 0 or 1 as `&&` or `||`, and loops as `for`, `while (t)` and
+`do ... while (t)` where their shape allows. After rev.ng's Clift transforms, read
+for their ideas; none of their code is here.
+"""
+
+from __future__ import annotations
+
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
+from xdsl.ir import Operation, Region, SSAValue
+from xdsl.rewriter import Rewriter
+
+from ouroboros.core.registry import register_pass
+from ouroboros.dialects import c
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.statements import OPPOSITE
+
+# Operators C has a compound assignment for, and those whose sides can change places.
+COMPOUND = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
+COMMUTES = frozenset({"+", "*", "&", "|", "^"})
+# What a `for` steps its counter by.
+STEPS = frozenset({"+", "-", "*", "/", "<<", ">>"})
+# Operations that work out one value wherever they stand in an expression, which has
+# no effect before its last operation.
+_PURE = (
+    c.ReadOp, c.DerefOp, c.MemberOp, c.SubscriptOp, c.AddrOp, c.BinaryOp, c.UnaryOp,
+    c.CastOp, c.ConstOp, c.NameOp, c.StringOp, c.SelectOp, c.IntrinsicOp,
+)  # fmt: skip
+LOOPS = (c.WhileOp, c.DoOp, c.ForOp)
+
+
+def same(a: SSAValue, b: SSAValue) -> bool:
+    """Whether two values of one expression are one value: the same, or worked out alike."""
+    if a is b:
+        return True
+    x, y = a.owner, b.owner
+    if not isinstance(x, _PURE) or type(x) is not type(y) or a.type != b.type:
+        return False
+    assert isinstance(y, Operation)
+    return (
+        x.properties == y.properties
+        and len(x.operands) == len(y.operands)
+        and all(same(p, q) for p, q in zip(x.operands, y.operands, strict=True))
+    )
+
+
+def reads(value: SSAValue, place: SSAValue) -> bool:
+    owner = value.owner
+    return isinstance(owner, c.ReadOp) and same(owner.place, place)
+
+
+def number(value: SSAValue) -> int | None:
+    owner = value.owner
+    return owner.value.data if isinstance(owner, c.ConstOp) else None
+
+
+def drop(value: SSAValue) -> None:
+    """Take away what works out `value` once nothing reads it, and so on down."""
+    owner = value.owner
+    if value.uses or not isinstance(owner, _PURE):
+        return
+    operands = list(owner.operands)
+    Rewriter.erase_op(owner)
+    for operand in operands:
+        drop(operand)
+
+
+def expression(region: Region) -> Operation | None:
+    """The operation an expression region ends in."""
+    value = c.expression_of(region)
+    owner = None if value is None else value.owner
+    return owner if isinstance(owner, Operation) else None
+
+
+def target(jump: Operation) -> Operation | None:
+    """The loop or `switch` a `break` leaves, or the loop a `continue` goes on with."""
+    catches = LOOPS if isinstance(jump, c.ContinueOp) else (*LOOPS, c.SwitchOp)
+    holder = jump.parent_op()
+    while holder is not None and not isinstance(holder, catches):
+        holder = holder.parent_op()
+    return holder
+
+
+def jumps(loop: Operation, kind: type[Operation]) -> list[Operation]:
+    """The `break`s or `continue`s (`kind`) that leave or go on with `loop`."""
+    return [op for op in loop.walk() if isinstance(op, kind) and target(op) is loop]
+
+
+# Operators
+
+
+def compound(assign: c.AssignOp) -> None:
+    """`x = x op y` as `x op= y`, and `x = x + y - z` as `x += y - z`, which is the same
+    in the arithmetic of whole numbers that wrap."""
+    top = assign.value.owner
+    if assign.op.data or not isinstance(top, c.BinaryOp) or top.op.data not in COMPOUND:
+        return
+    place = assign.place
+    symbol = top.op.data
+    if reads(top.lhs, place) or (symbol in COMMUTES and reads(top.rhs, place)):
+        rest = top.rhs if reads(top.lhs, place) else top.lhs
+        assign.set_operands([place, rest])
+        drop(top.result)
+    else:
+        bottom = top
+        while bottom.op.data in ("+", "-") and isinstance(bottom.lhs.owner, c.BinaryOp):
+            bottom = bottom.lhs.owner
+        if bottom is top or bottom.op.data != "+" or not reads(bottom.lhs, place):
+            return
+        # (x + a) - b is x + (a - b): the place comes out from the foot of the chain.
+        bottom.result.replace_all_uses_with(bottom.rhs)
+        drop(bottom.result)
+        symbol = "+"
+    assign.properties["op"] = StringAttr(symbol)
+
+
+def stepped(assign: c.AssignOp) -> None:
+    """`x += 1` as `x++`, or as `++x` where the value it gives is read."""
+    one = assign.value.owner
+    if assign.op.data not in ("+", "-") or not isinstance(one, c.ConstOp) or one.value.data != 1:
+        return
+    users = [use.operation for use in assign.result.uses]
+    alone = len(users) == 1 and isinstance(users[0], c.YieldOp)
+    alone = alone and isinstance(users[0].parent_op(), c.ExprOp)
+    properties = {"op": assign.op, "post": IntAttr(int(alone))}
+    step = c.StepOp(
+        operands=[assign.place], properties=properties, result_types=[assign.result.type]
+    )
+    Rewriter.replace_op(assign, step)
+    drop(one.result)
+
+
+def logical(select: c.SelectOp) -> None:
+    """`t ? 1 : u` as `t || u` and `t ? u : 0` as `t && u`, and `t ? 0 : u` and
+    `t ? u : 1` as the same with `t` turned over, where `u` is a truth: each works out
+    `u` exactly when the choice would."""
+    test, then, otherwise = select.operands
+    if number(then) in (0, 1) and otherwise.type == c.BOOL:
+        constant, other = then, otherwise
+    elif number(otherwise) in (0, 1) and then.type == c.BOOL:
+        constant, other = otherwise, then
+    else:
+        return
+    symbol = "||" if number(constant) else "&&"
+    # `t ? 0 : u` and `t ? u : 1` work out `u` where `t` is false.
+    left = negated(test) if (constant is then) == (symbol == "&&") else test
+    made = c.BinaryOp(
+        operands=[left, other], properties={"op": StringAttr(symbol)}, result_types=[c.BOOL]
+    )
+    Rewriter.replace_op(select, made)
+    drop(constant)
+
+
+def turns_freely(value: SSAValue) -> bool:
+    """Whether `negated` turns a truth over without making a `!`."""
+    op = value.owner
+    if isinstance(op, c.UnaryOp):
+        return op.op.data == "!"
+    if not isinstance(op, c.BinaryOp):
+        return False
+    if op.op.data in ("&&", "||"):
+        return all(turns_freely(side) for side in op.operands)
+    return op.floating is None and op.op.data in OPPOSITE
+
+
+def pushed(op: c.UnaryOp) -> None:
+    """`!(a < b)` as `a >= b`, and `!(a < b || !c)` as `a >= b && c`: a `!` taken into
+    what it turns over, where that makes no other."""
+    inner = op.operand
+    if op.op.data != "!" or not isinstance(inner.owner, c.BinaryOp) or not turns_freely(inner):
+        return
+    op.result.replace_all_uses_with(negated(inner))
+    Rewriter.erase_op(op)
+
+
+@register_pass
+class Operators:
+    """Writes C's operators where they say more: `x op= y`, `x++` or `x--` for an
+    assignment that reads the place it writes, `&&` or `||` for a choice between a truth
+    and 0 or 1, and `!` taken into the comparisons it turns over."""
+
+    name = "c_operators"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for op in list(module.walk()):
+            if op.parent_block() is None:
+                continue  # taken away by the rewrite of an expression it was in
+            if isinstance(op, c.AssignOp):
+                compound(op)
+                stepped(op)
+            elif isinstance(op, c.SelectOp):
+                logical(op)
+            elif isinstance(op, c.UnaryOp):
+                pushed(op)
+
+
+# Loops
+
+
+def counted(loop: c.WhileOp) -> None:
+    """`x = a; while (t) { ...; x++; }` as `for (x = a; t; x++) { ... }`, where the test
+    reads `x` and no `continue` would leave out the step."""
+    start = loop.prev_op
+    step = loop.body.block.last_op
+    if not isinstance(start, c.ExprOp) or not isinstance(step, c.ExprOp):
+        return
+    first = expression(start.value)
+    last = expression(step.value)
+    if not isinstance(first, c.AssignOp) or first.op.data:
+        return
+    counter = first.place
+    if not isinstance(last, c.StepOp | c.AssignOp) or last.place is not counter:
+        return
+    if isinstance(last, c.AssignOp) and last.op.data not in STEPS:
+        return
+    tested = any(isinstance(op, c.ReadOp) and op.place is counter for op in loop.cond.walk())
+    if not tested or jumps(loop, c.ContinueOp):
+        return
+    regions = [Region(), Region(), Region(), Region()]
+    start.value.move_blocks(regions[0])
+    loop.cond.move_blocks(regions[1])
+    step.value.move_blocks(regions[2])
+    Rewriter.erase_op(step)
+    loop.body.move_blocks(regions[3])
+    Rewriter.erase_op(start)
+    Rewriter.replace_op(loop, c.ForOp(regions=regions))
+
+
+def negated(value: SSAValue) -> SSAValue:
+    """The opposite truth of `value`, made by changing its expression where it can, for
+    a reader of its truth only: `!x` turns over to `x`, which may be more than 0 or 1."""
+    op = value.owner
+    assert isinstance(op, Operation)
+    if isinstance(op, c.UnaryOp) and op.op.data == "!":
+        return op.operand
+    if isinstance(op, c.BinaryOp) and op.floating is None and op.op.data in OPPOSITE:
+        op.properties["op"] = StringAttr(OPPOSITE[op.op.data])
+        return value
+    if isinstance(op, c.BinaryOp) and op.op.data in ("&&", "||"):
+        # De Morgan: the negation goes to both sides and the operator turns over.
+        old = list(op.operands)
+        op.set_operands([negated(side) for side in old])
+        for side in old:
+            drop(side)
+        op.properties["op"] = StringAttr("||" if op.op.data == "&&" else "&&")
+        return value
+    made = c.UnaryOp(operands=[value], properties={"op": StringAttr("!")}, result_types=[c.BOOL])
+    block = op.parent_block()
+    assert block is not None
+    block.insert_op_after(made, op)
+    return made.result
+
+
+def guard_of(loop: c.WhileOp, last: bool) -> c.IfOp | None:
+    """The `if (!t) { ...; break; }` a `while (1)` begins, or with `last` ends, with."""
+    test = expression(loop.cond)
+    if not isinstance(test, c.ConstOp) or not test.value.data:
+        return None
+    block = loop.body.block
+    guard = block.last_op if last else block.first_op
+    if not isinstance(guard, c.IfOp) or guard.otherwise.block.first_op is not None:
+        return None
+    leaving = guard.then.block.last_op
+    if not isinstance(leaving, c.BreakOp) or jumps(loop, c.BreakOp) != [leaving]:
+        return None
+    if last and (guard is block.first_op or jumps(loop, c.ContinueOp)):
+        # A `continue` in a `do` goes to the test, which in the `while (1)` it skips.
+        return None
+    return guard
+
+
+def turned_test(guard: c.IfOp) -> Region:
+    """The test of `guard`, the other way round, in a region of its own."""
+    cond = Region()
+    guard.cond.move_blocks(cond)
+    old = c.expression_of(cond)
+    yielded = cond.block.last_op
+    assert old is not None and yielded is not None
+    yielded.set_operands([negated(old)])
+    drop(old)
+    return cond
+
+
+def promoted(loop: c.WhileOp) -> None:
+    """`while (1) { if (!t) { a; break; } ... }` as `while (t) { ... } a;`, and
+    `while (1) { ...; if (!t) { a; break; } }` as `do { ... } while (t); a;`, where
+    nothing else leaves the loop."""
+    guard = guard_of(loop, False)
+    last = guard is None
+    if last:
+        guard = guard_of(loop, True)
+    if guard is None:
+        return
+    cond = turned_test(guard)
+    *leaving, out = list(guard.then.block.ops)
+    Rewriter.erase_op(out)
+    for op in leaving:
+        op.detach()
+    Rewriter.erase_op(guard)
+    body = Region()
+    loop.body.move_blocks(body)
+    made = c.DoOp(regions=[body, cond]) if last else c.WhileOp(regions=[cond, body])
+    block = loop.parent_block()
+    assert block is not None
+    block.insert_ops_after(leaving, loop)
+    Rewriter.replace_op(loop, made)
+
+
+@register_pass
+class Loops:
+    """Writes loops as `for`, `while (t)` and `do ... while (t)` where their shape allows."""
+
+    name = "c_loops"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for op in list(module.walk()):
+            if isinstance(op, c.WhileOp):
+                promoted(op)
+        for op in list(module.walk()):
+            if isinstance(op, c.WhileOp):
+                counted(op)

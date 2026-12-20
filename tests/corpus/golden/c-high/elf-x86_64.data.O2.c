@@ -223,7 +223,7 @@ uint64_t reverse(uint64_t param_1)
             local_7 = local_5 + 1;
             *(uint8_t *)local_5 = *(uint8_t *)local_4;
             *(uint8_t *)local_4 = local_6;
-            local_4 = local_4 - 1;
+            local_4--;
             local_5 = local_7;
         } while (local_7 != local_2 + param_1);
         local_3 = local_4;
@@ -240,7 +240,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     uint32_t local_3;
     uint64_t local_4;
 
-    counter = counter + 1;
+    counter++;
     frame_18 = mul;
     *(unsigned __int128 *)frame_28 = 0x1012d000000000001012c0;
     local_1 = (uint32_t)(param_1 >> 31);

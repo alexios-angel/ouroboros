@@ -157,10 +157,8 @@ uint32_t sum_to(int32_t param_1)
     int32_t local_2;
 
     local_1 = 0;
-    local_2 = 1;
-    while (local_2 <= param_1) {
-        local_1 = local_1 + local_2;
-        local_2 = local_2 + 1;
+    for (local_2 = 1; local_2 <= param_1; local_2++) {
+        local_1 += local_2;
     }
     return local_1;
 }
@@ -174,11 +172,11 @@ uint32_t collatz(uint64_t param_1)
     local_2 = 0;
     while (local_1 != 1) {
         if ((uint64_t)((uint32_t)local_1 & 0x1) == 0) {
-            local_1 = local_1 >> 1;
+            local_1 >>= 1;
         } else {
             local_1 = local_1 * 3 + 1;
         }
-        local_2 = local_2 + 1;
+        local_2++;
     }
     return local_2;
 }

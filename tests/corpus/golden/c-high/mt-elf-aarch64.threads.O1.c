@@ -30,7 +30,7 @@ uint64_t worker(int64_t param_1)
     local_1 = param_1 - 1;
     if (param_1 >= 1) {
         local_2 = param_1 - 2;
-        total = total + param_1 + (((local_1 * local_2) >> 1) | ((uint64_t)(((unsigned __int128)local_1 * (unsigned __int128)local_2) >> 64) << 63)) - 1;
+        total += param_1 + (((local_1 * local_2) >> 1) | ((uint64_t)(((unsigned __int128)local_1 * (unsigned __int128)local_2) >> 64) << 63)) - 1;
     }
     return 0;
 }

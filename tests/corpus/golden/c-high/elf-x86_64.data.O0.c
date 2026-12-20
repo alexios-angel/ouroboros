@@ -110,8 +110,8 @@ uint64_t total_name_length(uint64_t param_1, int32_t param_2)
     local_2 = 0;
     while (local_1 < param_2) {
         local_3 = strlen(*(uint64_t *)(param_1 + ((int64_t)local_1 << 4) + 8));
-        local_1 = local_1 + 1;
-        local_2 = local_2 + local_3;
+        local_1++;
+        local_2 += local_3;
     }
     return local_2;
 }
@@ -135,7 +135,7 @@ uint64_t reverse(uint64_t param_1)
         local_6 = param_1 + (local_1 - local_2 - 1);
         *(uint8_t *)local_4 = *(uint8_t *)local_6;
         *(uint8_t *)local_6 = local_5;
-        local_2 = local_2 + 1;
+        local_2++;
     }
     return local_3;
 }
@@ -167,7 +167,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     frame_28 = add;
     frame_20 = sub;
     frame_18 = mul;
-    counter = counter + 1;
+    counter++;
     local_1 = (uint32_t)(((int64_t)param_1 * 0x55555556) >> 32) - (uint32_t)(param_1 >> 31);
     local_2 = ((uint64_t *)&frame_28)[(int64_t)(int32_t)(param_1 - (local_1 + local_1 + local_1))];
     local_3 = (*(code *)local_2)((uint64_t)param_2, (uint64_t)param_3, (uint64_t)param_3, local_2);
@@ -180,12 +180,10 @@ uint32_t max_of(uint64_t param_1, int32_t param_2)
     int32_t local_2;
 
     local_1 = *(uint32_t *)param_1;
-    local_2 = 1;
-    while (local_2 < param_2) {
+    for (local_2 = 1; local_2 < param_2; local_2++) {
         if ((int32_t)((uint32_t *)param_1)[local_2] > local_1) {
             local_1 = ((uint32_t *)param_1)[local_2];
         }
-        local_2 = local_2 + 1;
     }
     return local_1;
 }
