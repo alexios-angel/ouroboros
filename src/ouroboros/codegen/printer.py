@@ -21,8 +21,8 @@ from collections.abc import Sequence
 from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
-from xdsl.dialects.builtin import IntegerType, ModuleOp
-from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
+from xdsl.dialects.builtin import ModuleOp
+from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import interfaces
 from ouroboros.core.languages import Target
@@ -48,6 +48,14 @@ from ouroboros.dialects.pcode import (
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.merge import identity_loop
+from ouroboros.passes.statements import (
+    CALLS,
+    OPERATORS,
+    OPPOSITE,
+    Statements,
+    bits_of,
+    fork_sides,
+)
 from ouroboros.sleigh.types import OPCODES
 
 INDENT = "    "
@@ -59,55 +67,19 @@ PRIMARY, UNARY, MULTIPLY, ADD, SHIFT, RELATION, EQUALITY, AND, XOR, OR, LOGIC_AN
 )
 LOOSEST = 20
 
+# How tightly each binary operator binds.
+LEVEL_OF = {
+    "*": MULTIPLY, "/": MULTIPLY, "%": MULTIPLY, "+": ADD, "-": ADD, "<<": SHIFT, ">>": SHIFT,
+    "<": RELATION, "<=": RELATION, ">": RELATION, ">=": RELATION, "==": EQUALITY,
+    "!=": EQUALITY, "&": AND, "^": XOR, "|": OR, "&&": LOGIC_AND, "||": LOGIC_OR,
+}  # fmt: skip
 # Per two-input operation: its spelling, its level, and whether its inputs
 # are read as signed numbers.
 BINARY: dict[str, tuple[str, int, bool]] = {
-    "INT_ADD": ("+", ADD, False), "INT_SUB": ("-", ADD, False),
-    "INT_MULT": ("*", MULTIPLY, False), "INT_DIV": ("/", MULTIPLY, False),
-    "INT_REM": ("%", MULTIPLY, False), "INT_SDIV": ("/", MULTIPLY, True),
-    "INT_SREM": ("%", MULTIPLY, True), "INT_AND": ("&", AND, False),
-    "INT_OR": ("|", OR, False), "INT_XOR": ("^", XOR, False),
-    "INT_LEFT": ("<<", SHIFT, False), "INT_RIGHT": (">>", SHIFT, False),
-    "INT_SRIGHT": (">>", SHIFT, True), "INT_EQUAL": ("==", EQUALITY, False),
-    "INT_NOTEQUAL": ("!=", EQUALITY, False), "INT_LESS": ("<", RELATION, False),
-    "INT_LESSEQUAL": ("<=", RELATION, False), "INT_SLESS": ("<", RELATION, True),
-    "INT_SLESSEQUAL": ("<=", RELATION, True), "BOOL_AND": ("&&", LOGIC_AND, False),
-    "BOOL_OR": ("||", LOGIC_OR, False), "BOOL_XOR": ("!=", EQUALITY, False),
-    "FLOAT_ADD": ("+", ADD, False), "FLOAT_SUB": ("-", ADD, False),
-    "FLOAT_MULT": ("*", MULTIPLY, False), "FLOAT_DIV": ("/", MULTIPLY, False),
-    "FLOAT_EQUAL": ("==", EQUALITY, False), "FLOAT_NOTEQUAL": ("!=", EQUALITY, False),
-    "FLOAT_LESS": ("<", RELATION, False), "FLOAT_LESSEQUAL": ("<=", RELATION, False),
-}  # fmt: skip
-# Operations that read their inputs as signed numbers, and their unsigned twins.
-SIGNED_READS = frozenset(
-    {"INT_SLESS", "INT_SLESSEQUAL", "INT_SDIV", "INT_SREM", "INT_SRIGHT", "INT_SEXT"}
-)
-UNSIGNED_READS = frozenset({"INT_LESS", "INT_LESSEQUAL", "INT_DIV", "INT_REM", "INT_RIGHT"})
-OPPOSITE = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
-CASTS = frozenset({"INT_ZEXT", "INT_SEXT", "SUBPIECE", "COPY"})
-CALLS = (CallOp, CallIndOp, CallOtherOp, high.CallOp)
-STATEMENTS = (
-    StoreOp, ReturnOp, BranchIndOp, scf.IfOp, scf.WhileOp, scf.IndexSwitchOp, scf.YieldOp,
-    scf.ConditionOp, cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp, func.ReturnOp,
-)  # fmt: skip
-# Operations that only say how a truth value is to be read.
-TRANSPARENT = (BoolOp, arith.TruncIOp, arith.XOrIOp, IndexCastUIOp)
-LEAVES = (
-    ConstOp, arith.ConstantOp, ub.PoisonOp, UndefOp, InputOp,
-    high.VarOp, high.SymbolOp, high.NamedOp,
-)  # fmt: skip
+    name: (symbol, LEVEL_OF[symbol], signed) for name, (symbol, signed) in OPERATORS.items()
+}
 FLOATS = frozenset(name for name in OPCODES.values() if name.startswith("FLOAT_"))
-# What is asked of every operation, answered by its class (see `fits`).
-_IS_STATEMENT = fits(*STATEMENTS, *CALLS)
-_IS_TRANSPARENT = fits(*TRANSPARENT)
-_IS_WRITTEN_IN_PLACE = fits(*LEAVES, *TRANSPARENT)
-_COMPUTES = fits(Compute)
 _ENDS_A_BODY = fits(scf.YieldOp, scf.ConditionOp, func.ReturnOp)
-
-
-def bits_of(value: SSAValue) -> int:
-    kind = value.type
-    return kind.width.data if isinstance(kind, IntegerType) else 64
 
 
 def number(value: int, bits: int, signed: bool = False) -> str:
@@ -137,8 +109,9 @@ def is_poison(value: SSAValue) -> bool:
     return isinstance(value.owner, ub.PoisonOp | UndefOp)
 
 
-class Printer(ABC):
-    """Walks one function's IR and writes it out. A subclass says how its language spells things."""
+class Printer(Statements, ABC):
+    """Walks one function's IR and writes it out. A subclass says how its language spells things.
+    What is written in place and which variables are signed it decides as `Statements` does."""
 
     # The language this prints, as `core/languages.py` names it.
     speaks: str
@@ -249,6 +222,7 @@ class Printer(ABC):
         """The declarations of the structures this function's parameters point at."""
 
     def __init__(self, module: ModuleOp, context: FunctionContext) -> None:
+        super().__init__()
         self.context = context
         self.target = Target.of(self.speaks, context.version)
         self.function = next(op for op in module.ops if isinstance(op, func.FuncOp))
@@ -258,13 +232,10 @@ class Printer(ABC):
         self.shared: dict[str, str] = {}
         self.declared: dict[str, str] = {}
         self.parameters: dict[int, tuple[str, int]] = {}
-        self.inline: set[SSAValue] = set()
         self.labels: dict[Block, str] = {}
         self.lines: list[str] = []
         self.depth = 1
         self.counter = 0
-        # Variables and parameters read as signed numbers and never as unsigned ones.
-        self.signed_keys: set[object] = set()
 
     # Names
 
@@ -273,34 +244,6 @@ class Printer(ABC):
         name = f"local_{self.counter}"
         self.declared[name] = self.kind(bits, signed)
         return name
-
-    def sign_key(self, value: SSAValue) -> object:
-        """What stands for the variable a value lives in, when signs are counted."""
-        owner = value.owner
-        if isinstance(owner, InputOp):
-            return ("input", *owner.varnode.key[:2])
-        hint = value.name_hint
-        return hint if hint and hint[:1] == "m" and hint[1:].isdigit() else value
-
-    def find_signs(self, ops: Sequence[Operation]) -> None:
-        """Decide which variables are signed from how they are compared, divided and widened."""
-        signed: set[object] = set()
-        unsigned: set[object] = set()
-        for op in ops:
-            if not _COMPUTES(type(op)):
-                continue
-            name = OPCODES[opcode_of(op) or 0]
-            if name in SIGNED_READS or name in UNSIGNED_READS:
-                inputs = cast(Compute, op).inputs
-                read = inputs[:1] if name in ("INT_SRIGHT", "INT_RIGHT") else inputs
-                into = signed if name in SIGNED_READS else unsigned
-                into.update(self.sign_key(value) for value in read)
-        self.signed_keys = signed - unsigned
-
-    def is_signed(self, value: SSAValue) -> bool:
-        """Whether a value is printed as a variable of a signed type."""
-        named = value not in self.inline or isinstance(value.owner, InputOp)
-        return named and self.sign_key(value) in self.signed_keys
 
     def variable(self, value: SSAValue) -> str:
         """The variable a value lives in, made on first asking."""
@@ -326,73 +269,6 @@ class Printer(ABC):
             return f"stack_{offset:x}" if offset >= 0 else f"uninit_{-offset:x}", PRIMARY
         index = next(s.index for s in self.language.spaces if s.name == space)
         return f"in_{self.language.register_name(index, offset, size) or hex(offset)}", PRIMARY
-
-    # Deciding what is written in place
-
-    def is_statement(self, op: Operation) -> bool:
-        return _IS_STATEMENT(type(op))
-
-    def cheap(self, value: SSAValue) -> bool:
-        """Whether writing a value out again wherever it is read costs nothing."""
-        owner = value.owner
-        if isinstance(owner, LEAVES) or isinstance(value, BlockArgument):
-            return True
-        if isinstance(owner, BoolOp | arith.TruncIOp | IndexCastUIOp):
-            return self.cheap(owner.operands[0])
-        if isinstance(owner, Compute) and OPCODES[opcode_of(owner) or 0] in CASTS:
-            inner = owner.inputs[0]
-            return isinstance(inner.owner, LEAVES) or isinstance(inner, BlockArgument) or (
-                inner not in self.inline
-            )  # fmt: skip
-        return False
-
-    def readings(self, value: SSAValue) -> int:
-        """How many times a value would be written out if it were written in place."""
-        count = 0
-        for use in value.uses:
-            user = use.operation
-            if _IS_TRANSPARENT(type(user)):
-                count += self.readings(user.results[0])
-            else:
-                count += 1
-        return count
-
-    def classify(self, ops: Sequence[Operation]) -> None:
-        """Choose, last operation first, which values are written where they are read."""
-        for op in reversed(ops):
-            if _IS_STATEMENT(type(op)) or not op.results:
-                continue
-            value = op.results[0]
-            if _IS_WRITTEN_IN_PLACE(type(op)):
-                self.inline.add(value)
-            elif value.name_hint and value.name_hint[:1] == "m":
-                continue
-            elif isinstance(op, LoadOp):
-                if self.readings(value) == 1 and self.movable(op):
-                    self.inline.add(value)
-            elif self.readings(value) == 1 or self.cheap(value):
-                self.inline.add(value)
-
-    def movable(self, load: LoadOp) -> bool:
-        """Whether a load can be read where its value is used: nothing that might
-        change memory may lie between."""
-        value: SSAValue = load.result
-        while True:
-            uses = list(value.uses)
-            if len(uses) != 1:
-                return False
-            user = uses[0].operation
-            if self.is_statement(user) or user.results[0] not in self.inline:
-                break
-            value = user.results[0]
-        if user.parent is not load.parent:
-            return False
-        between = load.next_op
-        while between is not None and between is not user:
-            if isinstance(between, (StoreOp | scf.IfOp | scf.WhileOp | scf.IndexSwitchOp, CALLS)):
-                return False
-            between = between.next_op
-        return True
 
     # Expressions
 
@@ -715,7 +591,7 @@ class Printer(ABC):
             self.assign(self.variable(op.results[0]), text)
 
     def statement(self, op: Operation) -> None:
-        if not _IS_STATEMENT(type(op)):
+        if not self.is_statement(op):
             self.kept(op)  # most operations, and none of the classes asked about below
         elif isinstance(op, StoreOp):
             target, _ = self.place(op.address, bits_of(op.value))
@@ -790,31 +666,7 @@ class Printer(ABC):
         self.line("}")
 
     def fork_sides(self, cond: SSAValue) -> tuple[str, str] | None:
-        """Which process each side of a test on the result of `fork` runs in."""
-        abi = self.context.analysis.abi
-        forks = getattr(abi, "forks", ())
-        flipped = False
-        value = cond
-        while isinstance(value.owner, TRANSPARENT):
-            flipped ^= isinstance(value.owner, arith.XOrIOp)
-            value = value.owner.operands[0]
-        owner = value.owner
-        name = OPCODES.get(opcode_of(owner) or 0) if isinstance(owner, Compute) else None
-        if not isinstance(owner, Compute) or name not in ("INT_EQUAL", "INT_NOTEQUAL"):
-            return None
-        tested, other = owner.inputs
-        if constant(tested) == 0:
-            tested, other = other, tested
-        if constant(other) != 0:
-            return None
-        while isinstance(tested.owner, Compute) and OPCODES[opcode_of(tested.owner) or 0] in (
-            "SUBPIECE", "INT_ZEXT", "INT_SEXT",
-        ):  # fmt: skip
-            tested = tested.owner.inputs[0]
-        if not isinstance(tested.owner, high.CallOp) or tested.owner.callee.data not in forks:
-            return None
-        zero_is_true = (name == "INT_EQUAL") != flipped
-        return ("child", "parent") if zero_is_true else ("parent", "child")
+        return fork_sides(cond, getattr(self.context.analysis.abi, "forks", ()))
 
     def loop(self, op: scf.WhileOp) -> None:
         found = identity_loop(op)
