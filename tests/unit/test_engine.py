@@ -664,7 +664,7 @@ def test_c_string_searches_and_copies_answer_as_c_does(tmp_path: Path) -> None:
 
 
 def test_a_printf_template_is_written_by_its_grammar() -> None:
-    from ouroboros.emulation.os.printf import render
+    from ouroboros.abi.printf import render
 
     memory = {0x100: b"ab", 0x200: "wide".encode("utf-16-le")}
 
@@ -683,6 +683,18 @@ def test_a_printf_template_is_written_by_its_grammar() -> None:
     assert made("plain") == "plain" and made("") == ""
     # What the grammar does not know, or a value nobody knows, gives nothing: never a guess.
     assert made("%f", 1) is None and made("50%") is None and made("%d", None) is None
+
+
+def test_a_printf_template_says_how_wide_each_argument_is_read() -> None:
+    from ouroboros.abi.printf import widths
+
+    # A star is an int, text and a pointer a word, and a long 32 bits on Windows.
+    template = "%*.*s|%c|%%|%p|%ld|%zu|%-*d"
+    assert widths(template, word=8, windows=False) == [32, 32, 64, 32, 64, 64, 64, 32, 32]
+    assert widths(template, word=8, windows=True) == [32, 32, 64, 32, 64, 32, 64, 32, 32]
+    # A 64-bit number is two arguments on a 32-bit machine, and a long one.
+    assert widths("%lld|%lu|%hhd", word=4, windows=False) == [32, 32, 32, 32]
+    assert widths("%f", word=8, windows=False) is None
 
 
 def test_quoted_text_and_addresses_are_read_out_of_an_event_line() -> None:

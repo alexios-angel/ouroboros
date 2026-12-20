@@ -17,8 +17,8 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+import ouroboros.abi.printf as printf
 import ouroboros.emulation.os.machine as machine
-import ouroboros.emulation.os.printf as printf
 from ouroboros.abi.syscalls import ARITY
 from ouroboros.emulation.engine import OWN, READS, USEROP, WRITES, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE

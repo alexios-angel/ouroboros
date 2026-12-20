@@ -5,7 +5,8 @@ conversion is a rule, and the method of that name takes the value and writes
 it, so there is no second pass over what the grammar found. A template the
 grammar does not know (a floating-point conversion, a stray `%`) and a value
 nobody knows both give nothing, so a model answers "nobody knows" and never a
-wrong string.
+wrong string. `widths` gives how wide each argument a template takes is read,
+which the decompiler asks of a call.
 ponytail: floating-point conversions are not rules; their values are not among
 the whole-number arguments. Add a rule and read the vector registers when a
 program needs one.
@@ -15,11 +16,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import lru_cache
+from typing import Any
 
 from lark import Token, Transformer, Tree
 from lark.exceptions import LarkError
 
-from ouroboros.core.grammar import compiled
+from ouroboros.core.grammar import Grammar
 
 GRAMMAR = r"""
     start: (PLAIN | percent | number | string | char | pointer)*
@@ -47,8 +49,15 @@ GRAMMAR = r"""
     %import common.DIGIT
 """
 
-_PARSER = compiled(GRAMMAR)
-_parse: Callable[[str], Tree[Token]] = lru_cache(maxsize=512)(_PARSER.parse)
+_parse: Callable[[str], Tree[Token]] = lru_cache(maxsize=512)(Grammar(GRAMMAR).parse)
+
+
+def number_bits(size: str, word: int, windows: bool) -> int:
+    """How many bits a whole number of this size is read at, on a machine whose word
+    is `word` bytes: an `int` unless the size says a `long`, which Windows keeps at 32
+    bits, or a 64-bit type."""
+    long = size in ("z", "t", "j") or (size == "l" and not windows)
+    return 64 if size in ("ll", "I64") or (long and word == 8) else 32
 
 
 class _Unknown(Exception):
@@ -92,8 +101,7 @@ class _Writer(Transformer[Token, str]):
 
     def number(self, parts: list[str]) -> str:
         layout, *size, kind = parts
-        long = size in (["z"], ["t"], ["j"]) or (size == ["l"] and not self.windows)
-        bits = 64 if size in (["ll"], ["I64"]) or (long and self.word == 8) else 32
+        bits = number_bits("".join(size), self.word, self.windows)
         value = self.take(bits)
         if kind in "di" and value >> (bits - 1):
             value -= 1 << bits
@@ -118,6 +126,48 @@ class _Writer(Transformer[Token, str]):
 
     def start(self, parts: list[str]) -> str:
         return "".join(parts)
+
+
+class _Widths(Transformer[Token, list[int]]):
+    """How wide each argument a template takes is read, in the order they are taken."""
+
+    def __init__(self, word: int, windows: bool) -> None:
+        super().__init__()
+        self.word, self.windows = word, windows
+
+    def taken(self, bits: int) -> list[int]:
+        """A number wider than a word is two arguments, as `take` takes it."""
+        word = 8 * self.word
+        return [bits] if bits <= word else [word, word]
+
+    def layout(self, parts: list[Any]) -> list[int]:
+        return [bits for part in parts if isinstance(part, list) for bits in part]
+
+    start = layout
+
+    def star(self, _: list[Token]) -> list[int]:
+        return [32]
+
+    def number(self, parts: list[Any]) -> list[int]:
+        layout, *size, _ = parts
+        return layout + self.taken(number_bits("".join(size), self.word, self.windows))
+
+    def char(self, parts: list[Any]) -> list[int]:
+        return parts[0] + [32]
+
+    def string(self, parts: list[Any]) -> list[int]:
+        return parts[0] + [8 * self.word]
+
+    pointer = string
+
+
+def widths(template: str, *, word: int, windows: bool) -> list[int] | None:
+    """How many bits each argument `template` takes is read at, in order; nothing for a
+    template the grammar does not know, such as one with a floating-point conversion."""
+    try:
+        return _Widths(word, windows).transform(_parse(template))
+    except LarkError:
+        return None
 
 
 def render(

@@ -19,7 +19,7 @@ from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-import ouroboros.emulation.os.printf as printf
+import ouroboros.abi.printf as printf
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.windows.kernel32 import both, encoded, fail, number, windows
 from ouroboros.emulation.os.windows.model import Windows
