@@ -105,7 +105,7 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
     uint32_t local_2;
     uint32_t local_4;
 
-    if (1 < param_1) {
+    if (param_1 > 1) {
         uint64_t local_1 = strtol(param_2->field_8, 0, 10);
         if (param_1 <= 2) {
             local_2 = 0;

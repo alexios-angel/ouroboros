@@ -84,7 +84,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
     uint32_t local_18;
     uint32_t local_19;
     uint64_t local_20;
-    if (9 <= param_2) {
+    if (param_2 >= 9) {
         unsigned __int128 local_3 = ((unsigned __int128)local_1 << 96) | (((uint96_t)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
         uint64_t local_4 = (uint64_t)param_2 - 1;
         uint64_t local_5 = local_4 & 0xfffffffffffffff8;

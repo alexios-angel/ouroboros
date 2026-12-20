@@ -575,6 +575,28 @@ def test_no_declaration_moves_where_a_jump_could_pass_it() -> None:
     assert f.printed("c_declare").startswith("void f(void)\n{\n    uint32_t x;\n\n    x = f();\n")
 
 
+def test_a_number_compared_goes_on_the_right() -> None:
+    f = Built()
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(x, f.binary("<", f.const(1), f.read(y))))
+    f.statement(f.assign(x, f.binary(">=", f.const(1), f.read(y))))
+    f.statement(f.assign(x, f.binary("==", f.const(0), f.read(y))))
+    # The `!` goes in after the sides change places.
+    f.statement(f.assign(x, f.unary("!", f.binary("<=", f.const(1), f.read(y)))))
+    # Two numbers, and an operator that is no comparison, stay as they are.
+    f.statement(f.assign(x, f.binary("<", f.const(1), f.const(2))))
+    f.statement(f.assign(x, f.binary("-", f.const(1), f.read(y))))
+    assert f.printed("c_operators").split("\n\n")[1] == (
+        "    x = y > 1;\n"
+        "    x = y <= 1;\n"
+        "    x = y == 0;\n"
+        "    x = y < 1;\n"
+        "    x = 1 < 2;\n"
+        "    x = 1 - y;\n"
+        "}\n"
+    )
+
+
 # The raise
 
 

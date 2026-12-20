@@ -8,15 +8,15 @@ uint64_t entry(void)
 uint64_t masked(uint32_t param_1)
 {
     int32_t local_1 = param_1 & 0x7;
-    if (3 < local_1) {
-        if (5 < local_1) {
+    if (local_1 > 3) {
+        if (local_1 > 5) {
             if (local_1 != 6) return printf("seven");
             return printf("six");
         }
         if (local_1 != 4) return printf("five");
         return printf("four");
     }
-    if (1 < local_1) {
+    if (local_1 > 1) {
         if (local_1 != 2) return printf("three");
         return printf("two");
     }

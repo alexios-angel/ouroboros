@@ -72,7 +72,7 @@ uint32_t main(void)
     say("hello\n", 6);
     int64_t local_1 = my_pid();
     uint64_t local_2 = no_such_service();
-    return (uint32_t)(0 < local_1) + (uint32_t)(local_2 >> 63) + 1 - (uint32_t)(thread_block() == 0);
+    return (uint32_t)(local_1 > 0) + (uint32_t)(local_2 >> 63) + 1 - (uint32_t)(thread_block() == 0);
 }
 
 void _fini(void)

@@ -28,13 +28,13 @@ uint64_t fib(int32_t param_1)
     int32_t local_5;
     uint64_t local_6;
 
-    if (2 <= param_1) {
+    if (param_1 >= 2) {
         uint32_t local_1 = param_1;
         uint64_t local_2 = 0;
         bool local_4;
         do {
             uint64_t local_3 = fib(local_1 - 1);
-            local_4 = 4 <= local_1;
+            local_4 = local_1 >= 4;
             local_1 -= 2;
             local_2 += local_3;
         } while (local_4);
@@ -49,7 +49,7 @@ uint64_t fib(int32_t param_1)
 
 uint32_t classify(uint32_t param_1)
 {
-    return 7 < param_1 ? 0xffffffff : ((uint32_t *)0x100046c)[param_1];
+    return param_1 > 7 ? 0xffffffff : ((uint32_t *)0x100046c)[param_1];
 }
 
 uint32_t sum_to(int32_t param_1)
@@ -101,7 +101,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_14;
     uint64_t local_15;
     if (local_11 >> 31 != 0) {
-        local_12 = 1 > local_1;
+        local_12 = local_1 < 1;
         local_13 = 0xffffffff;
         local_14 = local_1 - 1;
         local_15 = 0xffffffff;

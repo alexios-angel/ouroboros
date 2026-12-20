@@ -71,7 +71,7 @@ uint32_t gcd(uint32_t param_1, uint32_t param_2)
 
 uint64_t fib(int32_t param_1)
 {
-    if (1 >= param_1) return (int64_t)param_1;
+    if (param_1 <= 1) return (int64_t)param_1;
     uint64_t local_1 = fib(param_1 - 1);
     return fib(param_1 - 2) + local_1;
 }

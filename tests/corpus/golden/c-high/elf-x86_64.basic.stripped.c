@@ -26,7 +26,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint64_t local_3;
     int32_t local_4;
 
-    if (1 < param_1) {
+    if (param_1 > 1) {
         uint64_t local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
         local_2 = (uint32_t)local_1 == 0;
         local_3 = (int64_t)(int32_t)((uint32_t)local_1 + 1);

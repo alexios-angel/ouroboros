@@ -1,8 +1,8 @@
 """Passes over the `c` dialect that write a raised function in C's own idioms: an
 assignment that reads the place it writes as `x += y` or `x++`, a choice between a
-truth and 0 or 1 as `&&` or `||`, and loops as `for`, `while (t)` and
-`do ... while (t)` where their shape allows. After rev.ng's Clift transforms, read
-for their ideas; none of their code is here.
+truth and 0 or 1 as `&&` or `||`, a number compared with something else on the right,
+and loops as `for`, `while (t)` and `do ... while (t)` where their shape allows. After
+rev.ng's Clift transforms, read for their ideas; none of their code is here.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ from ouroboros.passes.statements import OPPOSITE
 # Operators C has a compound assignment for, and those whose sides can change places.
 COMPOUND = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
 COMMUTES = frozenset({"+", "*", "&", "|", "^"})
+# A comparison, and the one that asks the same with its sides the other way round.
+MIRRORED = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 # What a `for` steps its counter by.
 STEPS = frozenset({"+", "-", "*", "/", "<<", ">>"})
 # Operations that work out one value wherever they stand in an expression, which has
@@ -174,11 +176,22 @@ def pushed(op: c.UnaryOp) -> None:
     Rewriter.erase_op(op)
 
 
+def mirrored(op: c.BinaryOp) -> None:
+    """`1 < x` as `x > 1`: a number compared with something else goes on the right,
+    where a reader looks for it. A number reads nothing and changes nothing, so which
+    side is worked out first tells nothing."""
+    symbol = op.op.data
+    if symbol in MIRRORED and number(op.lhs) is not None and number(op.rhs) is None:
+        op.set_operands([op.rhs, op.lhs])
+        op.properties["op"] = StringAttr(MIRRORED[symbol])
+
+
 @register_pass
 class Operators:
     """Writes C's operators where they say more: `x op= y`, `x++` or `x--` for an
     assignment that reads the place it writes, `&&` or `||` for a choice between a truth
-    and 0 or 1, and `!` taken into the comparisons it turns over."""
+    and 0 or 1, `!` taken into the comparisons it turns over, and a number compared
+    with something else on the right."""
 
     name = "c_operators"
 
@@ -193,6 +206,8 @@ class Operators:
                 logical(op)
             elif isinstance(op, c.UnaryOp):
                 pushed(op)
+            elif isinstance(op, c.BinaryOp):
+                mirrored(op)
 
 
 # Loops

@@ -81,7 +81,7 @@ L1:
     goto L2;
 L2:
     local_2 = *(uint8_t *)local_1;
-    if (8 < (uint32_t)local_2) {
+    if ((uint32_t)local_2 > 8) {
         goto L3;
     } else {
         goto L4;
