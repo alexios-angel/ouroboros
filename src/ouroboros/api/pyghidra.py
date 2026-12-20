@@ -19,19 +19,42 @@ from __future__ import annotations
 
 import argparse
 import code
+import io
+import itertools
 import logging
+import os
+import shutil
 import sys
+import tempfile
+import time
 import warnings
-from collections.abc import Callable, Generator, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, redirect_stderr, redirect_stdout
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
 from ouroboros.analysis.scheduler import Scheduler
-from ouroboros.api import headless, objects
+from ouroboros.api import headless, java, objects
 from ouroboros.api.flat import FlatProgramAPI as Flat
+from ouroboros.api.flat import InvalidInputException, Monitor
+from ouroboros.api.java import (
+    FileNotFoundException,
+    IOException,
+    JavaException,
+    UnsupportedOperationException,
+)
+from ouroboros.api.project import (
+    MARK,
+    SUFFIX,
+    DomainFile,
+    Opened,
+    Project,
+    descendant_files,
+    make_project,
+    parts_of,
+)
 from ouroboros.api.script import FIRST_SCRIPT, SHIPPED, Current, Headless, Script, run
 from ouroboros.sleigh.specs import all_languages
 
@@ -42,19 +65,6 @@ INTERRUPTED = 130
 NO_JAVA = "ouro has no Java machine"
 # What PyGhidra has that is not here, and why.
 NOT_HERE = {
-    "open_project": "PyGhidra 3's project functions are not in ouro yet; open_program and "
-    "run_script are",
-    "consume_program": "PyGhidra 3's project functions are not in ouro yet",
-    "program_context": "PyGhidra 3's project functions are not in ouro yet",
-    "analyze": "PyGhidra 3's project functions are not in ouro yet",
-    "ghidra_script": "PyGhidra 3's project functions are not in ouro yet; run_script is",
-    "transaction": "PyGhidra 3's project functions are not in ouro yet",
-    "analysis_properties": "PyGhidra 3's project functions are not in ouro yet",
-    "program_info": "PyGhidra 3's project functions are not in ouro yet",
-    "program_loader": "PyGhidra 3's project functions are not in ouro yet",
-    "task_monitor": "PyGhidra 3's project functions are not in ouro yet",
-    "walk_project": "PyGhidra 3's project functions are not in ouro yet",
-    "walk_programs": "PyGhidra 3's project functions are not in ouro yet",
     "open_filesystem": "ouro has no file systems for scripts; it reads zip and tar archives "
     "only to import from them (ouro headless -recursive)",
     "ApplicationInfo": "it describes a Ghidra install, and ouro has none",
@@ -363,6 +373,473 @@ def run_script(
     )  # fmt: skip
 
 
+# PyGhidra 3's functions for projects
+
+
+class LoadException(IOException, java="ghidra.app.util.opinion.LoadException"):
+    """A program that could not be loaded, as Ghidra says it."""
+
+
+class ClosedException(IOException, java="ghidra.util.exception.ClosedException"):
+    """A program that is closed already, as Ghidra says it."""
+
+
+class CancelledException(JavaException, java="ghidra.util.exception.CancelledException"):
+    """Work that was cancelled, as Ghidra says it."""
+
+    unsaid = "Operation cancelled"
+
+
+class _Timed(Monitor):
+    """PyGhidra's monitor that is cancelled when it is told to be, or `timeout` seconds after
+    it was made."""
+
+    def __init__(self, timeout: int) -> None:
+        super().__init__()
+        self.deadline = time.monotonic() + timeout
+        self.cancelled = False
+
+    def isCancelled(self) -> bool:
+        return self.cancelled or time.monotonic() >= self.deadline
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    def checkCancelled(self) -> None:
+        if self.isCancelled():
+            raise CancelledException()
+
+
+# Ghidra's monitor that is never cancelled, one for every caller.
+DUMMY = Monitor()
+
+
+def task_monitor(timeout: int | None = None) -> Monitor:
+    """A monitor of work, as PyGhidra 3's `task_monitor` gives one: never cancelled, or else
+    cancelled after `timeout` seconds."""
+    return DUMMY if timeout is None else _Timed(timeout)
+
+
+def open_project(path: str | Path, name: str, create: bool = False) -> Project:
+    """The project `name` at `path`, made there when it is not and `create` says to, as
+    PyGhidra 3's `open_project` gives it."""
+    root = Path(path).resolve() / name
+    if not (root / MARK).is_file():
+        if not create:
+            raise FileNotFoundError(f'Project "{name}" not found at "{path}"!')
+        make_project(root)
+    return Project(root)
+
+
+def consume_program(
+    project: Project, path: str | Path, consumer: object = None
+) -> tuple[objects.Program, object]:
+    """The program at `path` in the project, opened for `consumer` (a new object when none is
+    given), who releases it when done, as PyGhidra 3's `consume_program` gives it. Every
+    file of a project of `ouro`'s is a program."""
+    if consumer is None:
+        consumer = java.Object()
+    file = project.getProjectData().getFile(str(path))
+    if file is None:
+        raise FileNotFoundError(f'"{path}" does not exist in the Project')
+    return file.getDomainObject(consumer, True, False, task_monitor()), consumer
+
+
+@contextmanager
+def program_context(project: Project, path: str | Path) -> Generator[objects.Program]:
+    """The program at `path` in the project, released when the `with` block ends, as PyGhidra
+    3's `program_context` gives it."""
+    program, consumer = consume_program(project, path)
+    try:
+        yield program
+    finally:
+        program.release(consumer)
+
+
+@contextmanager
+def transaction(
+    program: objects.Program, description: str = "Unnamed Transaction"
+) -> Generator[int]:
+    """A transaction on the program for the `with` block, by its number: what is done in it
+    is kept when the block ends, and taken back when the block raises, as PyGhidra 3 has it."""
+    number = program.startTransaction(description)
+    kept = False
+    try:
+        yield number
+        kept = True
+    finally:
+        program.endTransaction(number, kept)
+
+
+def analyze(program: objects.Program, monitor: Monitor | None = None) -> str:
+    """Analyse the program, in a transaction, until the analysis is done or the monitor is
+    cancelled, as PyGhidra 3's `analyze` does; the analysis's log, which `ouro` keeps in the
+    program instead (`ouro status`)."""
+    if monitor is None:
+        monitor = task_monitor()
+    with transaction(program, "Analyze"):
+        Scheduler(program._inner.analysis).run(stop=monitor.isCancelled)
+        if not monitor.isCancelled():
+            monitor.cancel()
+    return ""
+
+
+def analysis_properties(program: objects.Program) -> objects.Options:
+    """The program's options for Ghidra's analyzers, as PyGhidra 3 gives them."""
+    return program.getOptions(objects.Program.ANALYSIS_PROPERTIES)
+
+
+def program_info(program: objects.Program) -> objects.Options:
+    """The program's options of its information, as PyGhidra 3 gives them."""
+    return program.getOptions(objects.Program.PROGRAM_INFO)
+
+
+def ghidra_script(
+    path: str | Path,
+    project: Project,
+    program: objects.Program | None = None,
+    script_args: Sequence[str] = (),
+    echo_stdout: bool = True,
+    echo_stderr: bool = True,
+) -> tuple[str, str]:
+    """Run a script on the program, or on none, in the project, as PyGhidra 3's
+    `ghidra_script` does; what it wrote to each stream, and written there too unless told
+    not to be. A script in Java is refused, with the reason."""
+    source = Path(path).absolute()
+    if not source.exists():
+        raise TypeError(f'"{source}" was not found')
+    if source.suffix not in (".py", ".java"):
+        raise TypeError(f'"{path}" is not a supported GhidraScript')
+    state = Headless(
+        script_paths=[Path.home() / "ouro_scripts", SHIPPED],
+        root=project._root,
+        modules=modules(),
+        project=project,
+    )
+    current = None if program is None else Current(program._inner.api)
+    out = io.StringIO()
+    err = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        run(state, current, str(source), list(script_args))
+    if echo_stdout:
+        sys.stdout.write(out.getvalue())
+    if echo_stderr:
+        sys.stderr.write(err.getvalue())
+    return out.getvalue(), err.getvalue()
+
+
+def walk_project(
+    project: Project,
+    callback: Callable[[DomainFile], object],
+    start: str | Path = "/",
+    file_filter: Callable[[DomainFile], bool] = lambda _file: True,
+) -> None:
+    """Call `callback` with each program under the folder `start` that `file_filter` takes,
+    in the order Ghidra walks them, as PyGhidra 3's `walk_project` does."""
+    folder = project.getProjectData().getFolder(str(start))
+    if folder is None:
+        raise FileNotFoundError(f'Starting folder "{start}" does not exist in the Project')
+    for file in descendant_files(folder):
+        if file_filter(file):
+            callback(file)
+
+
+def walk_programs(
+    project: Project,
+    callback: Callable[[DomainFile, objects.Program], object],
+    start: str | Path = "/",
+    program_filter: Callable[[DomainFile, objects.Program], bool] = lambda _file, _program: True,
+) -> None:
+    """Call `callback` with each program under the folder `start`, opened, that
+    `program_filter` takes, as PyGhidra 3's `walk_programs` does. Every file of a project of
+    `ouro`'s is a program, so none is passed over."""
+
+    def each(file: DomainFile) -> None:
+        with program_context(project, file.getPathname()) as program:
+            if program_filter(file, program):
+                callback(file, program)
+
+    walk_project(project, each, start=start)
+
+
+class Loaded(objects.Bean, java="ghidra.app.util.opinion.Loaded"):
+    """One program a load made, as Ghidra's `Loaded` answers: by the name it was loaded under
+    and the folder of the project it is to be saved in (`save`), and open until it is closed
+    and every other user of it has released it."""
+
+    def __init__(
+        self, program: objects.Program, name: str, folder: str, project: Project | None
+    ) -> None:
+        self._program = program
+        self._name = name
+        self._folder = folder
+        self._project = project
+        self._saved: DomainFile | None = None
+        self._consumer = java.Object()
+        self._opened().consumers.append(self._consumer)
+
+    def _opened(self) -> Opened:
+        opened = self._program._inner.opened
+        assert opened is not None, "a program a load made is opened by the load"
+        return opened
+
+    def getName(self) -> str:
+        return self._name
+
+    def getProjectFolderPath(self) -> str:
+        return self._folder
+
+    def getProject(self) -> Project | None:
+        return self._project
+
+    def getDomainObject(self, consumer: object = None) -> objects.Program:
+        """The program, for `consumer` to release when done; with none, for as long as this
+        is not closed."""
+        if consumer is not None:
+            self._opened().consumers.append(consumer)
+        return self._program
+
+    def getSavedDomainFile(self) -> DomainFile | None:
+        if self._saved is not None and not self._saved.exists():
+            raise FileNotFoundException(f"Saved DomainFile no longer exists: {self._saved}")
+        return self._saved
+
+    def save(self, monitor: object = None) -> DomainFile:
+        """Save the program in its folder of the project, under its name, or the name with
+        `.0`, `.1` and on after it where the project has that, as Ghidra's `Loaded.save`
+        does; the program of the project it was saved as."""
+        if self._project is None:
+            raise IOException("Cannot save to null project")
+        # The name it was loaded under is its program's, which a closed program cannot read.
+        if self._program.isClosed():
+            raise ClosedException(f"Cannot saved closed DomainObject: {self._name}")
+        if self._saved is not None and self._saved.exists():
+            raise IOException(f"Already saved to {self._saved}")
+        file = self._free(self._project)
+        self._opened().save_as(file, self._program)
+        self._saved = file
+        return file
+
+    def _free(self, project: Project) -> DomainFile:
+        folder = parts_of(self._folder)
+        if folder is None:
+            raise IOException(f"{self._folder} is not a folder of a project")
+        name = self._name
+        # Each name tried is one the project has, so the names it has bound the search.
+        for index in itertools.count():
+            file = DomainFile(project, (*folder, name))
+            if not file.file().exists() and not file.file().with_suffix("").exists():
+                return file
+            name = f"{self._name}.{index}"
+        raise AssertionError("unreachable")
+
+    def close(self) -> None:
+        if self._program.isUsedBy(self._consumer):
+            self._program.release(self._consumer)
+
+    def toString(self) -> str:
+        return self._folder + self._name
+
+    __str__ = toString
+
+
+class LoadResults(objects.Bean, java="ghidra.app.util.opinion.LoadResults"):
+    """What a load made, as Ghidra's `LoadResults` answers: the program loaded, then the
+    libraries loaded with it; closed at the end of a `with` block."""
+
+    def __init__(self, loaded: list[Loaded]) -> None:
+        self._loaded = loaded
+
+    def __enter__(self) -> LoadResults:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def __iter__(self) -> Iterator[Loaded]:
+        return iter(self._loaded)
+
+    def getPrimary(self) -> Loaded:
+        return self._loaded[0]
+
+    def getNonPrimary(self) -> list[Loaded]:
+        return self._loaded[1:]
+
+    def getPrimaryDomainObject(self, consumer: object = None) -> objects.Program:
+        return self._loaded[0].getDomainObject(consumer)
+
+    def size(self) -> int:
+        return len(self._loaded)
+
+    def save(self, monitor: object = None) -> None:
+        for loaded in self._loaded:
+            loaded.save(monitor)
+
+    def close(self) -> None:
+        for loaded in self._loaded:
+            loaded.close()
+
+
+class Builder(objects.Bean, java="ghidra.app.util.importer.ProgramLoader$Builder"):
+    """What a load is to be, as Ghidra's `ProgramLoader.Builder` is told it, one thing a
+    method, each giving the builder back; `load` loads it, with `ouro headless`'s import."""
+
+    def __init__(self) -> None:
+        self._path: Path | None = None
+        self._bytes: bytes | None = None
+        self._project: Project | None = None
+        self._folder = "/"
+        self._mirror = False
+        self._name: str | None = None
+        self._loader: str | None = None
+        self._arguments: list[tuple[str, str]] = []
+        self._language: str | None = None
+        self._compiler: str | None = None
+
+    def source(self, source: Any) -> Builder:
+        """A file to load, by its path, or the bytes to load. A source of Ghidra's file
+        systems is refused."""
+        if isinstance(source, bytes | bytearray):
+            self._bytes = bytes(source)
+            self._path = None
+        elif isinstance(source, str | os.PathLike):
+            self._path = Path(source)
+            self._bytes = None
+        else:
+            raise UnsupportedOperationException(
+                f"{type(source).__name__}: ouro loads a file, or bytes, and has no file systems"
+            )
+        return self
+
+    def project(self, project: Project | None) -> Builder:
+        self._project = project
+        return self
+
+    def projectFolderPath(self, path: str | None) -> Builder:
+        self._folder = path or "/"
+        return self
+
+    def mirror(self, mirror: bool) -> Builder:
+        self._mirror = mirror
+        return self
+
+    def name(self, name: str | None) -> Builder:
+        self._name = name
+        return self
+
+    def loaders(self, name: str | None) -> Builder:
+        """The loader, by its class's simple name, as Ghidra names it; None for any."""
+        if name is not None and not isinstance(name, str):
+            raise UnsupportedOperationException("ouro takes a loader by its class's simple name")
+        if name is not None and name not in headless.LOADERS:
+            raise InvalidInputException(f"Loader '{name}' does not exist!")
+        self._loader = name
+        return self
+
+    def loaderArgs(self, pairs: Iterable[Sequence[str]] | None) -> Builder:
+        self._arguments = [(str(one[0]), str(one[1])) for one in pairs or ()]
+        return self
+
+    def addLoaderArg(self, name: str, value: str) -> Builder:
+        self._arguments.append((name, value))
+        return self
+
+    def language(self, language: str | None) -> Builder:
+        self._language = None if language is None else str(language)
+        return self
+
+    def compiler(self, compiler: str | None) -> Builder:
+        self._compiler = None if compiler is None else str(compiler)
+        return self
+
+    def log(self, log: object) -> Builder:
+        """Taken: `ouro`'s import writes what it did to the error stream."""
+        return self
+
+    def monitor(self, monitor: object) -> Builder:
+        """Taken: an import is not cancelled but by Ctrl+C."""
+        return self
+
+    def _check(self) -> None:
+        if self._bytes is not None and self._name is None:
+            raise LoadException("Byte source does not have a name (was name() called?)")
+        if self._bytes is None and self._path is None:
+            raise LoadException("No source to import!")
+        # Bytes need a name, so a mirror of bytes is refused here as named, as in Ghidra.
+        if self._mirror and self._name is not None:
+            raise LoadException("Cannot override import name if mirroring")
+
+    def _words(self, scratch: Path, source: Path) -> list[str]:
+        """`ouro headless`'s words for the load, into the project `scratch`: into the folder
+        given, and into the folders in the name given, as Ghidra saves it."""
+        place = self._folder
+        if self._name is not None:
+            place = str(PurePosixPath(place, self._name.lstrip("/")).parent)
+        folder = parts_of(place)
+        if folder is None:
+            raise LoadException(f"{place} is not a folder of a project")
+        top = "/".join(("load", *folder))
+        words = [str(scratch), top, "-import", str(source.absolute()), "-noanalysis"]
+        if self._loader is not None:
+            words += ["-loader", self._loader]
+        if self._mirror:
+            words.append("-mirror")
+        words += _language(self._language, self._compiler)
+        for name, value in self._arguments:
+            words += [f"-loader-{name}", value]
+        return words
+
+    def load(self) -> LoadResults:
+        """Load the program, and the libraries the loader's options ask for, as Ghidra's
+        `ProgramLoader` does: open, and in no project until they are saved."""
+        self._check()
+        scratch = Path(tempfile.mkdtemp(prefix="ouro-load-"))
+        try:
+            source = self._path
+            if source is None:
+                assert self._bytes is not None and self._name is not None
+                source = scratch / Path(self._name).name
+                source.write_bytes(self._bytes)
+            made, spelled = headless.parser("pyghidra")
+            words = spelled.words(self._words(scratch, source))
+            named = None if self._name is None else PurePosixPath(self._name).name
+            loading = headless.Run(made.parse_args(words), named=named)
+            if loading.go() != 0 or not loading.saved:
+                problem = loading.problems[-1] if loading.problems else "nothing was loaded"
+                raise LoadException(f"{source}: {problem}")
+            return LoadResults([self._loaded(scratch / "load", one) for one in loading.saved])
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def _loaded(self, top: Path, saved: Path) -> Loaded:
+        """The program the load saved as `saved`, moved to a folder of its own and opened."""
+        work = Path(tempfile.mkdtemp(prefix="ouro-"))
+        name = saved.name.removesuffix(SUFFIX)
+        os.replace(saved.with_suffix(""), work / name)
+        os.replace(saved, work / saved.name)
+        api = Flat(work / saved.name)
+        api.program.set_meta("name", name)
+        api.program.commit()
+        api.currentProgram.opened = Opened(api, work, self._project)
+        api.currentProgram.changed = True
+        folder = saved.parent.relative_to(top).as_posix()
+        where = "/" if folder == "." else f"/{folder}/"
+        return Loaded(objects.Program(api.currentProgram), name, where, self._project)
+
+
+class ProgramLoader(java.Object, java="ghidra.app.util.importer.ProgramLoader"):
+    """Ghidra's loader of programs, which a builder is asked for."""
+
+    @staticmethod
+    def builder() -> Builder:
+        return Builder()
+
+
+def program_loader() -> Builder:
+    """A builder of a load, as PyGhidra 3's `program_loader` gives one."""
+    return ProgramLoader.builder()
+
+
 # What a script imports as `pyghidra`
 
 PUBLIC = [
@@ -370,12 +847,24 @@ PUBLIC = [
     "GuiPyGhidraLauncher",
     "HeadlessPyGhidraLauncher",
     "ProgramTypeError",
+    "analysis_properties",
+    "analyze",
+    "consume_program",
     "debug_callback",
     "get_current_interpreter",
+    "ghidra_script",
     "open_program",
+    "open_project",
+    "program_context",
+    "program_info",
+    "program_loader",
     "run_script",
     "start",
     "started",
+    "task_monitor",
+    "transaction",
+    "walk_programs",
+    "walk_project",
 ]
 LAUNCHERS = [
     "PyGhidraLauncher",

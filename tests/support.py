@@ -597,17 +597,20 @@ def pyghidra_runs(scratch: Path) -> list[tuple[str, Path, list[str]]]:
     golden's name, the file the run writes it to, and the words after PyGhidra's own options
     for Java and its install. Each run has a folder of its own in `scratch`."""
     runs = []
-    for name in ("Legacy", "Cli"):
+    for name in ("Legacy", "Cli", "Projects"):
         place = scratch / name
         place.mkdir()
         (place / "sample.bin").write_bytes(equate_sample())
         out = place / "out.txt"
+        # A copy, so that nothing a run makes beside its binary lands in the corpus.
+        binary = place / "gate.O1"
+        shutil.copyfile(CORPUS / "sym-elf-x86_64" / "gate.O1", binary)
         if name == "Legacy":
             words = [str(PYGHIDRA / "Legacy.py"), str(out), str(place / "sample.bin"), str(place)]
+        elif name == "Projects":
+            sample = str(place / "sample.bin")
+            words = [str(PYGHIDRA / "Projects.py"), str(out), str(place), str(binary), sample]
         else:
-            # A copy, so that nothing a run makes beside its binary lands in the corpus.
-            binary = place / "gate.O1"
-            shutil.copyfile(CORPUS / "sym-elf-x86_64" / "gate.O1", binary)
             words = [
                 "--skip-analysis",
                 "--project-path",

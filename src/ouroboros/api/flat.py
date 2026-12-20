@@ -29,7 +29,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import BinaryIO, Literal, Self
+from typing import TYPE_CHECKING, BinaryIO, Literal, Self
 
 from ouroboros.abi.profiles import compiler_id
 from ouroboros.analysis import string_search
@@ -55,6 +55,9 @@ from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.sleigh.decoder import Scalar, decode, operand_objects
 from ouroboros.sleigh.language import Space
 from ouroboros.symbolic.call import call
+
+if TYPE_CHECKING:
+    from ouroboros.api.project import Opened
 
 # How much memory a search reads at a time, and how far each piece reaches into the
 # next so that a match across the seam is found.
@@ -402,6 +405,9 @@ class Monitor:
 
     def checkCancelled(self) -> None:
         """Raises when the work was cancelled, which it never is here."""
+
+    def cancel(self) -> None:
+        """Nothing, as for Ghidra's monitor that cannot be cancelled."""
 
     def setMessage(self, message: str) -> None:
         self.message = message
@@ -2319,9 +2325,50 @@ class Program:
         self.database = api.program
         self.analysis = api.analysis
         self.temporary = False
+        # How PyGhidra's functions for projects opened it (`api/project.py`), if they did.
+        self.opened: Opened | None = None
+        # The transactions of Ghidra's open on it, by number; how many were begun; whether
+        # one of those open was ended without being kept; and how many rows were written
+        # when the first of them began.
+        self.transactions: list[int] = []
+        self.begun = 0
+        self.aborted = False
+        self.before = 0
+        # Whether it was changed since it was last saved, as Ghidra's `isChanged` says.
+        self.changed = False
 
     def getName(self) -> str:
-        return self.database.path.with_suffix("").name
+        """The name the program was loaded under, which it keeps whatever its file is
+        named; else its file's."""
+        return str(self.database.meta("name") or self.database.path.with_suffix("").name)
+
+    def isChanged(self) -> bool:
+        return self.changed and not self.temporary
+
+    def startTransaction(self, description: str) -> int:
+        """Begin a transaction, within those open; its number. What is written until the
+        last of them ends is kept or taken back as one (`endTransaction`)."""
+        if not self.transactions:
+            self.database.hold()
+            self.aborted = False
+            self.before = self.database.changes()
+        self.begun += 1
+        self.transactions.append(self.begun)
+        return self.begun
+
+    def endTransaction(self, transaction_id: int, commit: bool) -> bool:
+        """End a transaction. When it is the last one open, what was written in them is kept,
+        unless one was ended without `commit`; whether this kept it."""
+        if transaction_id not in self.transactions:
+            raise IllegalStateException("Transaction not found")
+        self.transactions.remove(transaction_id)
+        self.aborted |= not commit
+        if self.transactions:
+            return False
+        kept = not self.aborted
+        self.database.let_go(kept)
+        self.changed |= kept and self.database.changes() > self.before
+        return kept
 
     def getExecutablePath(self) -> str:
         """Where the program was read from: the file it was imported from, if it was."""

@@ -10,6 +10,7 @@ import sqlite3
 import zlib
 from bisect import bisect_right
 from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -128,6 +129,8 @@ class ProgramDB:
         self.events = EventBus()
         self._db = sqlite3.connect(self.path)
         self.closed = False
+        # Whether a transaction of Ghidra's is open (`hold`).
+        self.held = False
         try:
             if self._db.execute("PRAGMA user_version").fetchone()[0] == 0:
                 self._db.execute("PRAGMA page_size = 1024")
@@ -178,21 +181,65 @@ class ProgramDB:
         if self._buffer is not None:
             self._buffer.close()
             self._buffer = None
+        # A transaction of Ghidra's still open when the program closes is taken back.
+        if self.held:
+            self.let_go(keep=False)
         self._db.commit()
         self._db.close()
         self.closed = True
 
     def commit(self) -> None:
-        self._db.commit()
+        """Keep what was written since the last commit; within a transaction of Ghidra's
+        (`hold`), mark it, to be kept or taken back with the rest of the transaction."""
+        if self.held:
+            self._db.execute("RELEASE unit")
+            self._db.execute("SAVEPOINT unit")
+        else:
+            self._db.commit()
 
     def rollback(self) -> None:
         """Undo everything since the last commit."""
-        self._db.rollback()
-        # What was read of the tables may be gone with it.
+        if self.held:
+            self._db.execute("ROLLBACK TO unit")
+        else:
+            self._db.rollback()
+        self._forget()
+
+    def _forget(self) -> None:
+        # What was read of the tables may be gone with what was taken back.
         self._segments = None
         self._patch_starts = None
         self._has_recovered = None
         self.memory_changes += 1
+
+    def hold(self) -> None:
+        """Begin a transaction of Ghidra's: what is written until `let_go` is kept or taken
+        back as one, while `commit` and `rollback` still mark and take back the work in it."""
+        self._db.commit()
+        self._db.execute("SAVEPOINT held")
+        self._db.execute("SAVEPOINT unit")
+        self.held = True
+
+    def let_go(self, keep: bool) -> None:
+        """End the transaction `hold` began, keeping what was written in it or taking all
+        of it back."""
+        if not keep:
+            self._db.execute("ROLLBACK TO held")
+            self._forget()
+        # Ending the outer mark ends the inner one with it, and keeps what is left.
+        self._db.execute("RELEASE held")
+        self.held = False
+
+    def changes(self) -> int:
+        """How many rows were written since the file was opened, kept or not."""
+        return self._db.total_changes
+
+    def backup(self, path: Path) -> None:
+        """Keep what was written, then copy the file as it now stands to `path`."""
+        assert not self.held, "a transaction of Ghidra's is open"
+        self._db.commit()
+        with closing(sqlite3.connect(path)) as target:
+            self._db.backup(target)
 
     def execute(self, sql: str, parameters: tuple[Any, ...] = ()) -> sqlite3.Cursor:
         """Run any statement. Analyzers use this for queries of their own."""

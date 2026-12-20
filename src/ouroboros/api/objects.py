@@ -28,6 +28,7 @@ import decimal
 import enum
 import functools
 import itertools
+import json
 import keyword
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
@@ -58,6 +59,7 @@ from ouroboros.api.java import (
     IllegalArgumentException,
     IllegalStateException,
     IndexOutOfBoundsException,
+    IOException,
     JavaIterator,
     JInt,
     Object,
@@ -977,6 +979,9 @@ class Program(
     read through to `api/flat.py`'s `Program` (`getName`, `analysis`)."""
 
     _inner: flat.Program
+    # The names of two of its lists of options.
+    PROGRAM_INFO: ClassVar[str] = "Program Information"
+    ANALYSIS_PROPERTIES: ClassVar[str] = "Analyzers"
 
     def __init__(self, program: flat.Program) -> None:
         super().__init__(program)
@@ -1020,6 +1025,129 @@ class Program(
         return f"{self._inner.getName()} - .ProgramDB"
 
     __str__ = toString
+
+    # What PyGhidra's functions for projects opened it with (`api/project.py`)
+
+    def getDomainFile(self) -> Any:
+        """The program of the project it is saved as; None until it is saved."""
+        opened = self._inner.opened
+        if opened is None:
+            raise UnsupportedOperationException(
+                "ouro knows the project of a program only when PyGhidra's functions opened it"
+            )
+        return opened.file
+
+    def isUsedBy(self, consumer: object) -> bool:
+        opened = self._inner.opened
+        return opened is not None and consumer in opened.consumers
+
+    def release(self, consumer: object) -> None:
+        """`consumer` is done with the program, which is closed when the last of them is."""
+        opened = self._inner.opened
+        if opened is None or consumer not in opened.consumers:
+            raise IllegalArgumentException(
+                f"Attempted to release domain object with unknown consumer: {consumer}"
+            )
+        opened.release(consumer)
+
+    def canSave(self) -> bool:
+        opened = self._inner.opened
+        return opened is not None and opened.file is not None and not opened.file.isReadOnly()
+
+    def save(self, comment: str, monitor: object = None) -> None:
+        """Write what was done to the program over the project's file it is saved as."""
+        opened = self._inner.opened
+        if opened is None or not self.canSave():
+            raise ReadOnlyException("File is read-only")
+        if self._inner.transactions:
+            raise IOException("Unable to lock due to active transaction")
+        opened.save()
+
+    def getOptions(self, name: str) -> Options:
+        return Options(self, name)
+
+
+class ReadOnlyException(IOException, java="ghidra.util.ReadOnlyException"):
+    """A program that cannot be saved, as Ghidra says it."""
+
+
+def _analysed(program: Program) -> bool:
+    """Whether the analysis has worked on the program."""
+    found = program._inner.database.execute(
+        "SELECT 1 FROM meta WHERE key LIKE 'seeded.%' LIMIT 1"
+    ).fetchone()
+    return found is not None
+
+
+# What Ghidra's options of a program's information hold that `ouro` knows, by their names.
+INFORMATION: dict[str, Callable[[Program], object]] = {
+    "Executable Format": lambda program: program.getExecutableFormat(),
+    "Executable Location": lambda program: program._inner.getExecutablePath(),
+    "Executable MD5": lambda program: program._inner.getExecutableMD5(),
+    "Executable SHA256": lambda program: program._inner.getExecutableSHA256(),
+    "Analyzed": _analysed,
+}
+
+
+class Options(
+    Bean,
+    java="ghidra.framework.options.Options",
+    interface=True,
+    impl="ghidra.framework.options.SubOptions",
+):
+    """One list of a program's options, by its name, as Ghidra's `Options` answers. What is
+    set is kept in the program; the list of the program's information holds what `ouro`
+    knows of it as well (`INFORMATION`). An option set for an analyzer of Ghidra's is kept,
+    and changes nothing `ouro` does."""
+
+    def __init__(self, program: Program, name: str) -> None:
+        self._program = program
+        self._name = name
+
+    def _set(self) -> dict[str, Any]:
+        text = self._program._inner.database.meta(f"options.{self._name}")
+        return {} if text is None else json.loads(text)
+
+    def _known(self) -> dict[str, Callable[[Program], object]]:
+        return INFORMATION if self._name == Program.PROGRAM_INFO else {}
+
+    def _get(self, name: str, default: Any) -> Any:
+        values = self._set()
+        if name in values:
+            return values[name]
+        known = self._known().get(name)
+        return default if known is None else known(self._program)
+
+    def _put(self, name: str, value: Any) -> None:
+        values = self._set()
+        values[name] = value
+        database = self._program._inner.database
+        database.set_meta(f"options.{self._name}", json.dumps(values))
+        database.commit()
+
+    def getName(self) -> str:
+        return self._name
+
+    def contains(self, name: str) -> bool:
+        return name in self._set() or name in self._known()
+
+    def getOptionNames(self) -> list[str]:
+        return sorted({*self._set(), *self._known()})
+
+    getString = _get
+    getBoolean = _get
+    getInt = _get
+    getLong = _get
+    getDouble = _get
+    getFloat = _get
+    getObject = _get
+    setString = _put
+    setBoolean = _put
+    setInt = _put
+    setLong = _put
+    setDouble = _put
+    setFloat = _put
+    setObject = _put
 
 
 class SourceType(enum.Enum):
@@ -2023,13 +2151,18 @@ class ProgramLocation(Bean, java="ghidra.program.util.ProgramLocation"):
 
 
 class GhidraState(Bean, java="ghidra.app.script.GhidraState"):
-    """What a script runs on, as Ghidra's `GhidraState` gives it (`getState()`): the program
-    and the place in it, its first address. A headless run selects and highlights nothing."""
+    """What a script runs on, as Ghidra's `GhidraState` gives it (`getState()`): the project
+    and the program, and the place in the program, its first address. A headless run selects
+    and highlights nothing."""
 
-    __slots__ = ("_program",)
+    __slots__ = ("_program", "_project")
 
-    def __init__(self, program: Program | None) -> None:
+    def __init__(self, program: Program | None, project: object = None) -> None:
         self._program = program
+        self._project = project
+
+    def getProject(self) -> object:
+        return self._project
 
     def getCurrentProgram(self) -> Program | None:
         return self._program

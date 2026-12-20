@@ -112,6 +112,8 @@ class Headless:
     # Modules a script imports besides Ghidra's and JPype's, by name: PyGhidra's `pyghidra`,
     # which the commands above this module give.
     modules: dict[str, ModuleType] = field(default_factory=dict)
+    # The project as Ghidra's `Project` (`api/project.py`), when the run gives scripts one.
+    project: object = None
 
     def write(self, text: str, logged: str, error: bool = False) -> None:
         (sys.stderr if error else sys.stdout).write(text)
@@ -346,7 +348,7 @@ class Script:
             names["getCurrentProgram"] = lambda: None
         for name, method in _methods(self, frozenset({"namespace", "release"})).items():
             names[name] = made.method(name, method, unwrap=False)
-        state = GhidraState(made.program)
+        state = GhidraState(made.program, self.headless.project)
         names.update(
             currentProgram=made.program,
             currentAddress=state.getCurrentAddress(),

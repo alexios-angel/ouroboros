@@ -38,9 +38,9 @@ import time
 import traceback
 import zipfile
 from collections.abc import Callable, Generator, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from importlib.resources import files
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from string import Template
 from types import ModuleType
 from typing import IO, Any, TextIO
@@ -52,6 +52,16 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.libraries import READERS, Libraries, Loaded
 from ouroboros.api.libraries import Settings as LibrarySettings
+from ouroboros.api.project import (
+    MARK,
+    SUFFIX,
+    WORK,
+    copy_program,
+    make_project,
+    name_bytes,
+    remove,
+    safe,
+)
 from ouroboros.api.script import SHIPPED, Current, Headless, ScriptError, run
 from ouroboros.core.grammar import Grammar
 from ouroboros.core.io import BinaryBuffer
@@ -62,9 +72,6 @@ from ouroboros.passes.pipeline import PassPipeline, processes
 from ouroboros.passes.shared import report_unguarded
 from ouroboros.sleigh.specs import all_languages
 
-MARK = ".ouro-project"
-WORK = ".work"
-SUFFIX = ".ouro"
 INTERRUPTED = 130
 
 # Ghidra's names for loaders, as `ouro`'s.
@@ -339,17 +346,6 @@ def _paths(text: str | None) -> list[Path]:
     return [Path(Template(one).safe_substitute(homes)) for one in (text or "").split(";") if one]
 
 
-def _safe(name: str) -> tuple[str, ...] | None:
-    """The folders and name in a path that stays where it is put, or None if it would
-    reach out (from the top, by `..`, by a drive or a backslash)."""
-    parts = PurePosixPath(name).parts
-    if not parts or parts[0] == "/":
-        return None
-    if any(part in (".", "..") or {"\\", ":", "\0"} & set(part) for part in parts):
-        return None
-    return parts
-
-
 # A whole number as Ghidra reads a loader's number option, with Java's `Integer.decode`:
 # a sign, then hexadecimal after `0x` or `#`, octal after a `0`, decimal otherwise.
 _DECODED = Grammar(
@@ -421,7 +417,7 @@ def members(path: Path, kind: str) -> Members:
         with zipfile.ZipFile(path) as zipped:
             for info in zipped.infolist():
                 mode = info.external_attr >> 16
-                parts = _safe(info.filename)
+                parts = safe(info.filename)
                 # A member's mode may say only who can read it, and not what it is.
                 kind_of = stat.S_IFMT(mode)
                 if info.is_dir() or kind_of not in (0, stat.S_IFREG) or parts is None:
@@ -430,7 +426,7 @@ def members(path: Path, kind: str) -> Members:
     else:
         with tarfile.open(path) as tarred:
             for member in tarred:
-                parts = _safe(member.name)
+                parts = safe(member.name)
                 if member.isfile() and parts is not None:
                     yield (
                         parts,
@@ -469,7 +465,7 @@ def _ar_members(path: Path) -> Members:
             else:
                 name = name.removesuffix(b"/")
             handle.seek(start + length + (size & 1))
-            parts = _safe(name.decode("utf-8", "replace"))
+            parts = safe(name.decode("utf-8", "replace"))
             if name in (b"", b"//", b"__.SYMDEF", b"__.SYMDEF SORTED") or parts is None:
                 continue
             yield (
@@ -484,24 +480,6 @@ def _copy_run(path: Path, start: int, length: int, target: Path) -> None:
         while length > 0 and (data := source.read(min(length, 1 << 20))):
             out.write(data)
             length -= len(data)
-
-
-def make_project(root: Path) -> bool:
-    """Make the project `root`, in a folder that is not there or holds nothing; whether the
-    folder was made for it."""
-    if root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise HeadlessError(f"{root} is not an ouro project, nor an empty folder")
-    made = not root.exists()
-    root.mkdir(parents=True, exist_ok=True)
-    (root / MARK).write_text("")
-    return made
-
-
-def _remove(project: Path) -> None:
-    """A program of a project: its `.ouro` file and the bytes beside it."""
-    for suffix in ("", "-wal", "-shm"):
-        Path(f"{project}{suffix}").unlink(missing_ok=True)
-    project.with_suffix("").unlink(missing_ok=True)
 
 
 class Run:
@@ -524,7 +502,7 @@ class Run:
                 raise HeadlessError(f"{name}: {why}")
         if str(args.location).lower().startswith("ghidra:"):
             raise HeadlessError(f"{args.location}: {NO_SERVER}")
-        parts = _safe(args.project)
+        parts = safe(args.project)
         if parts is None:
             raise HeadlessError(f"{args.project} is not a project's name with folders after it")
         self.root: Path = args.location / parts[0]
@@ -535,6 +513,8 @@ class Run:
         self.language, self.compiler = self._language()
         self.failed = False
         self.problems: list[str] = []
+        # The project files this run saved, each program before its libraries.
+        self.saved: list[Path] = []
         self.made_folder = False
         self.log = Log(args.log)
         script_log = (
@@ -600,7 +580,7 @@ class Run:
                 settings.depth = depth
             else:
                 inside = value.strip("/")
-                if (value and not value.startswith("/")) or (inside and _safe(inside) is None):
+                if (value and not value.startswith("/")) or (inside and safe(inside) is None):
                     raise HeadlessError(
                         f"-loader-{name} takes a folder of the project from its top, such as"
                         f" /libraries, not {value}"
@@ -990,7 +970,7 @@ class Run:
         named, or under the one a script chose."""
         chosen = self.headless.import_directory
         if chosen is not None:
-            top = _safe(chosen.strip("/")) if chosen.strip("/") else ()
+            top = safe(chosen.strip("/")) if chosen.strip("/") else ()
             if top is None:
                 raise HeadlessError(f"{chosen} is not a folder of the project")
             parts = (*top, *parts[len(self.folder) :])
@@ -1005,10 +985,11 @@ class Run:
                     f"import: {where} is not saved: the project has it; -overwrite replaces it"
                 )
                 return
-            _remove(target)
+            remove(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(work / name, target.with_suffix(""))
         os.replace(work / (name + SUFFIX), target)
+        self.saved.append(target)
         self.log(f"import: saved {where}")
 
     # Process
@@ -1043,26 +1024,13 @@ class Run:
         copy = work / path.name
         try:
             with self._guard(f"process: {where}"):
-                with (
-                    closing(sqlite3.connect(path)) as source,
-                    closing(sqlite3.connect(copy)) as target,
-                ):
-                    source.backup(target)
-                    (kept,) = target.execute(
-                        "SELECT value FROM meta WHERE key = 'binary'"
-                    ).fetchone()
-                    # The copy reads the program's own bytes, where they are.
-                    beside = str((path.parent / kept).absolute())
-                    target.execute("UPDATE meta SET value = ? WHERE key = 'binary'", (beside,))
-                    target.commit()
+                kept = copy_program(path, copy)
                 self.log(f"process: {where}")
                 current = self._session(ProgramDB(copy), where)
-                with closing(sqlite3.connect(copy)) as again:
-                    again.execute("UPDATE meta SET value = ? WHERE key = 'binary'", (kept,))
-                    again.commit()
+                name_bytes(copy, kept)
                 if current.option.deletes:
                     if self.args.ok_to_delete and not self.args.read_only:
-                        _remove(path)
+                        remove(path)
                         self.log(f"process: deleted {where}")
                     else:
                         self.log(

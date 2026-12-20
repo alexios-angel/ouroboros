@@ -216,6 +216,14 @@ class NoSuchElementException(RuntimeException, java="java.util.NoSuchElementExce
     """An item asked for past the last, as Java says it."""
 
 
+class IOException(JavaException, java="java.io.IOException"):
+    """A file that could not be read or written, as Java says it."""
+
+
+class FileNotFoundException(IOException, java="java.io.FileNotFoundException"):
+    """A file that is not there, as Java says it."""
+
+
 # Primitive types, as JPype makes them
 
 

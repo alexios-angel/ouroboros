@@ -1,0 +1,41 @@
+open missing | FileNotFoundError | Project "missing" not found at "<place>"!
+monitor | False | False
+project | proj | proj | False | 0
+root | / | / | None | True
+loaded | 1 | gate.O1 | /bin/
+saved | /bin/gate.O1
+saved again | /bin/gate.O1.0
+bytes | blob | x86:LE:64:default | True
+bytes saved | /blob | False
+bytes released | True
+no name | ghidra.app.util.opinion.LoadException | ghidra.app.util.opinion.LoadException: Byte source does not have a name (was name() called?)
+no source | ghidra.app.util.opinion.LoadException | ghidra.app.util.opinion.LoadException: No source to import!
+no loader | ghidra.util.exception.InvalidInputException | ghidra.util.exception.InvalidInputException: Loader 'NoSuchLoader' does not exist!
+folder | proj:/bin | bin | /bin | proj:/ | gate.O1.0 | gate.O1
+folders | bin | 3
+file | proj:/bin/gate.O1 | gate.O1 | /bin/gate.O1 | Program
+file parent | proj:/bin | True | False | False
+metadata | Executable and Linking Format (ELF) | gcc | df23aacdd237fa4846c9508b4a8cfbd1 | x86:LE:64:default (4.9)
+absent | None | None | None
+opened | blob | proj:/blob | False
+labels | True | kept_label
+saved program | False
+consumed | True | True | True
+released once | False | True
+released | True
+reopened | None | kept_label
+info | Program Information | Executable and Linking Format (ELF) | None | False
+analysis options | Analyzers | False | False
+analyzed | str | ['main'] | True
+kept | Set by PyGhidra! | 1
+walk project | /blob | /bin/gate.O1.0 | /bin/gate.O1
+walk programs | gate.O1.0=gate.O1 | gate.O1=gate.O1
+walk programs not named | gate.O1 | blob=blob | gate.O1.0=gate.O1
+walk missing | FileNotFoundError | Starting folder "/none" does not exist in the Project
+consume missing | FileNotFoundError | "/none" does not exist in the Project
+script out | args one two | program blob | project proj | printed
+script err | to the error stream
+script with no program | args  | program None | project proj | printed
+script missing | TypeError | "<place>/none.py" was not found
+project closed | True
+reopened project | 3
