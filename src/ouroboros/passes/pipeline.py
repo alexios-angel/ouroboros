@@ -57,6 +57,7 @@ DEFAULT_PASSES = (
 HIGH_PASSES = (
     "c",
     "c_copies",
+    "c_outline",
     "c_returns",
     "c_coalesce",
     "c_pointers",
@@ -296,6 +297,11 @@ class PassPipeline:
         # Only a version that was asked for is counted, so older fingerprints stand.
         settings += [self.version] if self.version else []
         digest.update(json.dumps(settings, sort_keys=True).encode())
+        if "c_outline" in self.steps():
+            # Outlining may write a function's work as a call of any other.
+            # ponytail: not the other functions' code, which no command changes once a
+            # program is analysed; digest their blocks as well if one ever does.
+            digest.update(program.functions_digest())
         blocks = program.execute(
             "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
         ).fetchall()

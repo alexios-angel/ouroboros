@@ -12,26 +12,11 @@ int main(uint32_t argc)
     *(uint64_t *)(frame_88 + 16) = 0x40000000b;
     *(unsigned __int128 *)frame_88 = 0x7000000020000000900000003;
     reverse(frame_68);
-    uint64_t local_1 = frame_88 + 4;
-    int32_t local_2 = *(uint32_t *)local_1;
-    uint32_t local_3 = counter;
-    uint32_t local_4 = local_2 <= 3 ? 3 : local_2;
-    int32_t local_5 = local_4;
-    uint64_t local_8;
-    uint32_t local_10;
-    do {
-        int32_t local_6 = *(uint32_t *)(local_1 + 4);
-        int32_t local_7 = local_6 <= local_5 ? local_5 : local_6;
-        local_8 = local_1 + 8;
-        int32_t local_9 = *(uint32_t *)(local_1 + 8);
-        local_10 = local_9 <= local_7 ? local_7 : local_9;
-        local_1 = local_8;
-        local_5 = local_10;
-    } while (frame_88 + 20 != local_8);
-    uint32_t local_11 = apply(argc, 6, 7);
-    uint64_t local_12 = (uint64_t)(argc & 0x3) << 4;
-    uint64_t local_13 = total_name_length(&points, 4);
-    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_12 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_12 + 0x104024), local_13, local_11, local_10, local_3);
+    uint32_t local_1 = counter;
+    uint32_t local_2 = apply(argc, 6, 7);
+    uint64_t local_3 = (uint64_t)(argc & 0x3) << 4;
+    uint64_t local_4 = total_name_length(&points, 4);
+    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_3 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_3 + 0x104024), local_4, local_2, max_of(frame_88, 6), local_1);
     return 0;
 }
 

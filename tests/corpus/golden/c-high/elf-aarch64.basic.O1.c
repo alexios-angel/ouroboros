@@ -69,62 +69,8 @@ int main(int argc, char **argv)
     } else {
         local_1 = (uint32_t)strtol(argv[1], 0, 10);
     }
-    uint32_t local_2 = local_1 * 12;
-    uint32_t local_3 = 18;
-    uint64_t local_4;
-    while (1) {
-        local_4 = local_3;
-        uint32_t local_5 = (local_3 == 0 ? 0 : local_2 / local_3) * local_3;
-        uint32_t local_6 = local_2 - local_5;
-        if (local_2 == local_5) break;
-        local_2 = local_3;
-        local_3 = local_6;
-    }
-    uint64_t local_7 = fib(local_1);
-    int32_t local_8 = 0 - local_1;
-    uint32_t local_9 = local_8 < 0 ? local_1 & 0x7 : -(local_8 & 0x7);
-    uint32_t local_10;
-    uint64_t local_11;
-    uint32_t local_12;
-    uint64_t local_13;
-    if (local_9 >> 31 != 0) {
-        local_10 = local_1 < 1;
-        local_11 = 0xffffffff;
-        local_12 = local_1 - 1;
-        local_13 = 0xffffffff;
-    } else {
-        uint32_t local_14 = ((uint32_t *)0x100046c)[local_9];
-        local_10 = local_1 < 1;
-        local_11 = local_14;
-        local_12 = local_1 - 1;
-        local_13 = local_14;
-    }
-    uint32_t local_15;
-    uint64_t local_16;
-    uint64_t local_17;
-    uint64_t local_18;
-    if (local_10) {
-        local_15 = local_1 != 0;
-        local_16 = 0;
-        local_17 = 0;
-        local_11 = local_13;
-        local_18 = 0;
-    } else {
-        local_18 = (local_1 << 1) + (uint32_t)(((uint64_t)local_12 * (uint64_t)(local_1 - 2)) >> 1) - 1;
-        local_15 = 1;
-    }
-    if (local_15) {
-        uint32_t local_19 = 0;
-        uint64_t local_20 = (int64_t)(int32_t)(local_1 + 1);
-        do {
-            local_19++;
-            local_17 = local_19;
-            local_20 = (local_20 & 0x1) == 0 ? local_20 >> 1 : local_20 * 3 + 1;
-        } while (local_20 != 1);
-    } else {
-        local_11 = local_13;
-        local_18 = local_16;
-    }
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_4, local_7, local_11, local_18, local_17);
+    uint64_t local_2 = fib(local_1);
+    int32_t local_3 = 0 - local_1;
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), local_2, classify(local_3 < 0 ? local_1 & 0x7 : -(local_3 & 0x7)), sum_to(local_1), collatz(local_1 + 1));
     return 0;
 }

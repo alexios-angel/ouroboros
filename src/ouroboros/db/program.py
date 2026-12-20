@@ -6,6 +6,7 @@ return many rows are generators that fetch a hundred at a time.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import zlib
 from bisect import bisect_right
@@ -719,6 +720,17 @@ class ProgramDB:
     def functions(self) -> Iterator[Function]:
         for row in self._rows("SELECT * FROM functions ORDER BY entry"):
             yield Function(row[0], row[1], bool(row[2]), *row[3:])
+
+    def functions_digest(self) -> bytes:
+        """A digest of every function's entry, name, and whether it is a thunk or does not
+        come back: what a function made, taken away or renamed changes."""
+        # ponytail: the whole table is read for each digest, 2.4 ms at 10,000 functions; a
+        # count of changes kept by the writers of the table if that ever shows.
+        text = self._db.execute(
+            "SELECT group_concat(entry || ' ' || name || ' ' || ifnull(thunk, '') || ' '"
+            " || noreturn, char(10) ORDER BY entry) FROM functions"
+        ).fetchone()[0]
+        return hashlib.sha256((text or "").encode()).digest()
 
     def remove_function(self, entry: int) -> bool:
         """Forget the function at `entry` and what was kept of it; its instructions stay.
