@@ -24,6 +24,9 @@ COMPOUND = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
 COMMUTES = frozenset({"+", "*", "&", "|", "^"})
 # A comparison, and the one that asks the same with its sides the other way round.
 MIRRORED = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+# Operators that convert both sides to one type before they are worked out; a shift
+# does not.
+CONVERTED = COMPOUND - {"<<", ">>"} | frozenset(MIRRORED)
 # What a `for` steps its counter by.
 STEPS = frozenset({"+", "-", "*", "/", "<<", ">>"})
 # Operations that work out one value wherever they stand in an expression, which has
@@ -192,20 +195,33 @@ def mirrored(op: c.BinaryOp) -> None:
 def implied(op: c.CastOp, returns: Attribute) -> None:
     """A cast from one whole number to another marked as one C makes anyway, so that it
     is not written: of all of what is assigned to a place of its type, or given back by
-    a function that returns its type, which C converts as the cast does."""
-    kind = op.result.type
-    if not isinstance(op.operand.type, c.IntType) or not isinstance(kind, c.IntType):
+    a function that returns its type, which C converts as the cast does; and of one side
+    of an operator, widened to at least an `int` of the type of a variable on the other
+    side, which C widens in the same way before it works the operator out."""
+    inner, kind = op.operand.type, op.result.type
+    if not isinstance(inner, c.IntType) or not isinstance(kind, c.IntType):
         return
     user = next((use.operation for use in op.result.uses), None)
     if isinstance(user, c.AssignOp) and not user.op.data:
         wanted = c.held(user.place)
     elif isinstance(user, c.YieldOp) and isinstance(user.parent_op(), c.ReturnOp):
         wanted = returns
+    elif isinstance(user, c.BinaryOp) and inner.bits.data < kind.bits.data >= 32:
+        wanted = beside(user, op.result)
     else:
         return
     # A cast to one bit is left as it is: what C makes of one is any bit set.
     if wanted == kind and kind != c.BOOL:
         op.properties["implicit"] = IntAttr(1)
+
+
+def beside(user: c.BinaryOp, side: SSAValue) -> Attribute | None:
+    """What a variable on the other side of `user` from `side` holds, where `user` is an
+    operator C works out with both sides converted to one type."""
+    if user.op.data not in CONVERTED or user.floating is not None:
+        return None
+    other = (user.rhs if user.lhs is side else user.lhs).owner
+    return c.held(other.place) if isinstance(other, c.ReadOp) else None
 
 
 def formatted(op: c.CallOp, context: FunctionContext) -> None:

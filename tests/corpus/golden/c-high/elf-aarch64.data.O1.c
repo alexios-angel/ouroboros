@@ -104,7 +104,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
     }
     if (!local_12) return local_11;
     int32_t local_14 = local_1;
-    uint64_t local_15 = (uint64_t)param_2 - local_13;
+    uint64_t local_15 = param_2 - local_13;
     uint64_t local_16 = param_1 + (local_13 << 2);
     uint32_t local_19;
     while (1) {

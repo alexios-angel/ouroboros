@@ -118,7 +118,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint32_t local_16;
                 uint64_t local_17;
                 do {
-                    if (local_11 >> 32 == 0 && (local_13 | (local_14 << 32)) >= local_11 * (uint64_t)(uint32_t)local_6) {
+                    if (local_11 >> 32 == 0 && (local_13 | (local_14 << 32)) >= local_11 * (uint32_t)local_6) {
                         local_15 = local_11;
                         local_16 = 0;
                     } else {
@@ -136,7 +136,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint32_t local_22;
                 uint64_t local_23;
                 do {
-                    if (local_19 >> 32 == 0 && ((uint64_t)(uint32_t)local_12 | (local_20 << 32)) >= local_19 * (uint64_t)(uint32_t)local_6) {
+                    if (local_19 >> 32 == 0 && ((uint64_t)(uint32_t)local_12 | (local_20 << 32)) >= local_19 * (uint32_t)local_6) {
                         local_21 = local_19;
                         local_22 = 0;
                     } else {
@@ -167,7 +167,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint32_t local_40;
                 uint64_t local_41;
                 do {
-                    if (local_37 >> 32 == 0 && (local_35 | (local_38 << 32)) >= local_37 * (uint64_t)(uint32_t)local_31) {
+                    if (local_37 >> 32 == 0 && (local_35 | (local_38 << 32)) >= local_37 * (uint32_t)local_31) {
                         local_39 = local_37;
                         local_40 = 0;
                     } else {
@@ -185,7 +185,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint32_t local_46;
                 uint64_t local_47;
                 do {
-                    if (local_43 >> 32 == 0 && ((uint64_t)(uint32_t)local_33 | (local_44 << 32)) >= local_43 * (uint64_t)(uint32_t)local_31) {
+                    if (local_43 >> 32 == 0 && ((uint64_t)(uint32_t)local_33 | (local_44 << 32)) >= local_43 * (uint32_t)local_31) {
                         local_45 = local_43;
                         local_46 = 0;
                     } else {
@@ -215,7 +215,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                     local_26 = 1;
                 } else {
                     param_5->field_0 = param_1 - param_3;
-                    param_5->field_8 = param_2 - (param_4 + (uint64_t)(param_1 < param_3));
+                    param_5->field_8 = param_2 - (param_4 + (param_1 < param_3));
                     local_26 = 1;
                 }
                 local_48 = 1;
@@ -241,7 +241,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint32_t local_63;
                 uint64_t local_64;
                 do {
-                    if (local_60 >> 32 == 0 && (local_58 | (local_61 << 32)) >= local_60 * (uint64_t)(uint32_t)local_53) {
+                    if (local_60 >> 32 == 0 && (local_58 | (local_61 << 32)) >= local_60 * (uint32_t)local_53) {
                         local_62 = local_60;
                         local_63 = 0;
                     } else {
@@ -259,7 +259,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint32_t local_69;
                 uint64_t local_70;
                 do {
-                    if (local_66 >> 32 == 0 && ((uint64_t)(uint32_t)local_54 | (local_67 << 32)) >= local_66 * (uint64_t)(uint32_t)local_53) {
+                    if (local_66 >> 32 == 0 && ((uint64_t)(uint32_t)local_54 | (local_67 << 32)) >= local_66 * (uint32_t)local_53) {
                         local_68 = local_66;
                         local_69 = 0;
                     } else {
@@ -296,7 +296,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 }
                 if (param_5 != 0) {
                     param_5->field_0 = param_1 - local_74;
-                    param_5->field_8 = param_2 - (local_73 + (uint64_t)(param_1 < local_74));
+                    param_5->field_8 = param_2 - (local_73 + (param_1 < local_74));
                 }
                 local_48 = 2;
             }

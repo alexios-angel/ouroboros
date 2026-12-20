@@ -49,7 +49,7 @@ uint32_t hash(uint8_t *param_1)
 {
     uint32_t local_1 = 0x811c9dc5;
     while (*param_1 != 0) {
-        local_1 = (local_1 ^ ((uint32_t)*param_1)) * 0x1000193;
+        local_1 = (local_1 ^ (*param_1)) * 0x1000193;
         param_1++;
     }
     return local_1;
@@ -104,12 +104,12 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
                 uint64_t local_8 = param_3 << local_6;
                 unsigned __int128 local_9 = ((unsigned __int128)(param_2 >> local_7) << 64) | ((unsigned __int128)((param_1 >> local_7) | (param_2 << local_6)));
                 uint32_t local_10;
-                if ((uint64_t)(local_9 % (unsigned __int128)((param_3 >> local_7) | (param_4 << local_6))) < (uint64_t)(((unsigned __int128)(uint64_t)(local_9 / (unsigned __int128)((param_3 >> local_7) | (param_4 << local_6))) * (unsigned __int128)local_8) >> 64)) {
+                if ((uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) < (uint64_t)(((unsigned __int128)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (unsigned __int128)local_8) >> 64)) {
                     local_10 = 0;
                 } else {
-                    local_10 = (uint64_t)(local_9 / (unsigned __int128)((param_3 >> local_7) | (param_4 << local_6))) * local_8 > param_1 << local_6 && (uint64_t)(local_9 % (unsigned __int128)((param_3 >> local_7) | (param_4 << local_6))) == (uint64_t)(((unsigned __int128)(uint64_t)(local_9 / (unsigned __int128)((param_3 >> local_7) | (param_4 << local_6))) * (unsigned __int128)local_8) >> 64) ? 0 : 1;
+                    local_10 = (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * local_8 > param_1 << local_6 && (uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) == (uint64_t)(((unsigned __int128)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (unsigned __int128)local_8) >> 64) ? 0 : 1;
                 }
-                local_11 = local_10 ? (uint64_t)(local_9 / (unsigned __int128)((param_3 >> local_7) | (param_4 << local_6))) : (uint64_t)(local_9 / (unsigned __int128)((param_3 >> local_7) | (param_4 << local_6))) - 1;
+                local_11 = local_10 ? (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) : (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) - 1;
                 local_12 = 0;
             } else if (param_4 >= param_2 && param_1 < param_3) {
                 local_12 = 1;

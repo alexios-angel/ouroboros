@@ -290,7 +290,7 @@ uint64_t fib(int32_t param_1)
                                                                         local_43 = local_58;
                                                                         local_51 = local_56;
                                                                     }
-                                                                    *(uint64_t *)(local_5 + 8) += (uint64_t)(local_58 & 0x1) + local_55;
+                                                                    *(uint64_t *)(local_5 + 8) += (local_58 & 0x1) + local_55;
                                                                     local_43 = local_58 - 2;
                                                                     if (*(uint32_t *)(local_5 + 44) == local_43) {
                                                                         local_61 = 2;

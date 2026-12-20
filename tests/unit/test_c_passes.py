@@ -664,6 +664,43 @@ def test_a_cast_c_makes_anyway_is_not_written() -> None:
     )
 
 
+def test_a_side_widened_as_c_widens_it_is_not_cast() -> None:
+    wide = c.IntType.of(64)
+    f = Built()
+    x, y, z = f.local("x"), f.local("y", wide), f.local("z", wide)
+    f.statement(f.assign(z, f.binary("*", f.read(y), converted(f, wide, f.read(x)))))
+    f.statement(f.assign(z, f.binary("<", converted(f, wide, f.read(x)), f.read(y))))
+    assert f.printed("c_operators").split("\n\n")[1] == "    z = y * x;\n    z = x < y;\n}\n"
+
+
+def test_a_side_cast_otherwise_than_c_widens_it_keeps_its_cast() -> None:
+    wide, signed = c.IntType.of(64), c.IntType.of(32, True)
+    f = Built()
+    x, y, z, s = f.local("x"), f.local("y", wide), f.local("z", wide), f.local("s", signed)
+    b, h = f.local("b", c.IntType.of(8)), f.local("h", c.IntType.of(16))
+    f.statement(f.assign(z, f.binary("<<", converted(f, wide, f.read(x)), f.read(y))))
+    f.statement(f.assign(z, f.binary("*", converted(f, wide, f.read(x)), f.const(3))))
+    f.statement(
+        f.assign(z, f.binary("*", converted(f, wide, f.read(x)), converted(f, wide, f.read(x))))
+    )
+    f.statement(f.assign(z, f.binary("+", converted(f, U32, f.read(y)), f.read(x))))
+    f.statement(f.assign(z, f.binary("+", converted(f, c.IntType.of(16), f.read(b)), f.read(h))))
+    f.statement(f.assign(z, f.binary("<", converted(f, signed, f.read(x)), f.read(s))))
+    floated = f.binary("<", converted(f, wide, f.read(x)), f.read(y))
+    cast(c.BinaryOp, floated.owner).properties["floating"] = IntAttr(1)
+    f.statement(f.assign(z, floated))
+    assert f.printed("c_operators").split("\n\n")[1] == (
+        "    z = (uint64_t)x << y;\n"
+        "    z = (uint64_t)x * 3;\n"
+        "    z = (uint64_t)x * (uint64_t)x;\n"
+        "    z = (uint32_t)y + x;\n"
+        "    z = (uint16_t)b + h;\n"
+        "    z = (int32_t)x < s;\n"
+        "    z = (uint64_t)x < y;\n"
+        "}\n"
+    )
+
+
 # The raise
 
 
