@@ -5,14 +5,27 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import partial
+from types import SimpleNamespace
 from typing import Any, cast
 
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
+from xdsl.dialects import func, scf
+from xdsl.dialects.builtin import (
+    ArrayAttr,
+    DenseArrayBase,
+    IndexType,
+    IntAttr,
+    ModuleOp,
+    StringAttr,
+    i64,
+)
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c
+from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp
+from ouroboros.dialects.upstream import IndexCastUIOp
+from ouroboros.passes.context import FunctionContext
 
 U32 = c.IntType.of(32)
 VOID = c.VoidType()
@@ -560,3 +573,46 @@ def test_no_declaration_moves_where_a_jump_could_pass_it() -> None:
     f.block.add_op(c.LabelOp(properties={"label": StringAttr("L1")}))
     f.statement(f.call("g", f.read(x)))
     assert f.printed("c_declare").startswith("void f(void)\n{\n    uint32_t x;\n\n    x = f();\n")
+
+
+# The raise
+
+
+def stored(address: int, value: int) -> list[Operation]:
+    """`*(uint32_t *)address = value;`, as p-code."""
+    where, what = ConstOp.of(address, 8), ConstOp.of(value, 4)
+    return [where, what, StoreOp.of(where.result, what.result)]
+
+
+def switched(case: list[Operation], default: list[Operation]) -> str:
+    """A function that switches on a flag it loads from 0x20, `case` its case for 0 and
+    `default` the rest, raised to C and printed."""
+    address = ConstOp.of(0x20, 8)
+    flag = LoadOp.of(address.result, 4)
+    index = IndexCastUIOp.build(operands=[flag.result], result_types=[IndexType()])
+    arms = [Region(Block([*arm, scf.YieldOp()])) for arm in (default, case)]
+    numbers = DenseArrayBase.from_list(i64, [0])
+    switch = scf.IndexSwitchOp(index.results[0], numbers, arms[0], arms[1:], [])
+    body = Block([address, flag, index, switch, ReturnOp.build(operands=[[]])])
+    module = ModuleOp([func.FuncOp("f", ((), ()), Region(body))])
+    context = FunctionContext(cast(Any, SimpleNamespace(language=None, abi=None)), 0)
+    registry.get("passes", "c").apply(module, context)
+    return Writer(cast(c.FuncOp, module.body.block.first_op), cplusplus=False).text({})
+
+
+def test_a_switch_on_a_flag_with_one_case_for_0_is_an_if() -> None:
+    assert switched(stored(0x10, 1), stored(0x18, 2)) == (
+        "void f(void)\n{\n"
+        "    if (*(uint32_t *)32) {\n"
+        "        *(uint32_t *)24 = 2;\n"
+        "    } else {\n"
+        "        *(uint32_t *)16 = 1;\n"
+        "    }\n"
+        "    return;\n}\n"
+    )
+    # With nothing to do but for 0, the test is turned over.
+    assert switched(stored(0x10, 1), []) == (
+        "void f(void)\n{\n    if (!*(uint32_t *)32) {\n        *(uint32_t *)16 = 1;\n    }\n"
+        "    return;\n}\n"
+    )
+    assert switched([], []) == "void f(void)\n{\n    return;\n}\n"

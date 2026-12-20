@@ -116,28 +116,22 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
         local_20 = 1;
         local_17 = 1;
     }
-    switch (local_17) {
-    case 0:
-        return local_18;
-    default:
-        {
-            int32_t local_21 = local_19;
-            uint64_t local_22 = (uint64_t)param_2 - local_20;
-            uint64_t local_23 = param_1 + (local_20 << 2);
-            uint32_t local_26;
-            while (1) {
-                uint64_t local_24 = local_23 + 4;
-                int32_t local_25 = *(uint32_t *)local_23;
-                local_26 = local_21 < local_25 ? local_25 : local_21;
-                uint64_t local_27 = local_22 - 1;
-                if (local_22 == 1) break;
-                local_21 = local_26;
-                local_22 = local_27;
-                local_23 = local_24;
-            }
-            return local_26;
-        }
+    if (!local_17) return local_18;
+    int32_t local_21 = local_19;
+    uint64_t local_22 = (uint64_t)param_2 - local_20;
+    uint64_t local_23 = param_1 + (local_20 << 2);
+    uint32_t local_26;
+    while (1) {
+        uint64_t local_24 = local_23 + 4;
+        int32_t local_25 = *(uint32_t *)local_23;
+        local_26 = local_21 < local_25 ? local_25 : local_21;
+        uint64_t local_27 = local_22 - 1;
+        if (local_22 == 1) break;
+        local_21 = local_26;
+        local_22 = local_27;
+        local_23 = local_24;
     }
+    return local_26;
 }
 
 uint64_t main(int32_t param_1)

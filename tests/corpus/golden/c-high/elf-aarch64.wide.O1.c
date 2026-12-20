@@ -135,51 +135,43 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint64_t local_14 = local_11;
                 uint64_t local_15 = local_9 - local_11 * local_8;
                 uint64_t local_16;
-                uint32_t local_20;
+                uint32_t local_18;
                 uint64_t local_21;
                 do {
-                    switch (local_14 >> 32 == 0 && (local_13 | (local_15 << 32)) >= local_14 * (uint64_t)(uint32_t)local_6) {
-                    case 0:
-                        {
-                            uint64_t local_18 = local_15 + local_8;
-                            uint64_t local_19 = local_14 - 1;
-                            local_20 = local_18 >> 32 == 0;
-                            local_21 = local_19;
-                            local_15 = local_18;
-                            local_16 = local_19;
-                            break;
-                        }
-                    default:
+                    if (local_14 >> 32 == 0 && (local_13 | (local_15 << 32)) >= local_14 * (uint64_t)(uint32_t)local_6) {
                         local_16 = local_14;
-                        local_20 = 0;
+                        local_18 = 0;
+                    } else {
+                        uint64_t local_19 = local_15 + local_8;
+                        uint64_t local_20 = local_14 - 1;
+                        local_18 = local_19 >> 32 == 0;
+                        local_21 = local_20;
+                        local_15 = local_19;
+                        local_16 = local_20;
                     }
                     local_14 = local_21;
-                } while (local_20);
+                } while (local_18);
                 uint64_t local_22 = (local_13 | (local_9 << 32)) - local_16 * local_6;
                 uint64_t local_23 = local_10 ? 0 : local_22 / local_8;
                 uint64_t local_24 = local_23;
                 uint64_t local_25 = local_22 - local_23 * local_8;
                 uint64_t local_26;
-                uint32_t local_30;
+                uint32_t local_28;
                 uint64_t local_31;
                 do {
-                    switch (local_24 >> 32 == 0 && ((uint64_t)(uint32_t)local_12 | (local_25 << 32)) >= local_24 * (uint64_t)(uint32_t)local_6) {
-                    case 0:
-                        {
-                            uint64_t local_28 = local_25 + local_8;
-                            uint64_t local_29 = local_24 - 1;
-                            local_30 = local_28 >> 32 == 0;
-                            local_31 = local_29;
-                            local_25 = local_28;
-                            local_26 = local_29;
-                            break;
-                        }
-                    default:
+                    if (local_24 >> 32 == 0 && ((uint64_t)(uint32_t)local_12 | (local_25 << 32)) >= local_24 * (uint64_t)(uint32_t)local_6) {
                         local_26 = local_24;
-                        local_30 = 0;
+                        local_28 = 0;
+                    } else {
+                        uint64_t local_29 = local_25 + local_8;
+                        uint64_t local_30 = local_24 - 1;
+                        local_28 = local_29 >> 32 == 0;
+                        local_31 = local_30;
+                        local_25 = local_29;
+                        local_26 = local_30;
                     }
                     local_24 = local_31;
-                } while (local_30);
+                } while (local_28);
                 uint64_t local_32 = local_26 + (local_16 << 32);
                 local_33 = param_5 != 0;
                 local_34 = local_32;
@@ -199,65 +191,55 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint64_t local_47 = local_46;
                 uint64_t local_48 = local_43 - local_46 * local_41;
                 uint64_t local_49;
-                uint32_t local_53;
+                uint32_t local_51;
                 uint64_t local_54;
                 do {
-                    switch (local_47 >> 32 == 0 && (local_44 | (local_48 << 32)) >= local_47 * (uint64_t)(uint32_t)local_40) {
-                    case 0:
-                        {
-                            uint64_t local_51 = local_48 + local_41;
-                            uint64_t local_52 = local_47 - 1;
-                            local_53 = local_51 >> 32 == 0;
-                            local_54 = local_52;
-                            local_48 = local_51;
-                            local_49 = local_52;
-                            break;
-                        }
-                    default:
+                    if (local_47 >> 32 == 0 && (local_44 | (local_48 << 32)) >= local_47 * (uint64_t)(uint32_t)local_40) {
                         local_49 = local_47;
-                        local_53 = 0;
+                        local_51 = 0;
+                    } else {
+                        uint64_t local_52 = local_48 + local_41;
+                        uint64_t local_53 = local_47 - 1;
+                        local_51 = local_52 >> 32 == 0;
+                        local_54 = local_53;
+                        local_48 = local_52;
+                        local_49 = local_53;
                     }
                     local_47 = local_54;
-                } while (local_53);
+                } while (local_51);
                 uint64_t local_55 = (local_44 | (local_43 << 32)) - local_49 * local_40;
                 uint64_t local_56 = local_45 ? 0 : local_55 / local_41;
                 uint64_t local_57 = local_56;
                 uint64_t local_58 = local_55 - local_56 * local_41;
                 uint64_t local_59;
-                uint32_t local_63;
+                uint32_t local_61;
                 uint64_t local_64;
                 do {
-                    switch (local_57 >> 32 == 0 && ((uint64_t)(uint32_t)local_42 | (local_58 << 32)) >= local_57 * (uint64_t)(uint32_t)local_40) {
-                    case 0:
-                        {
-                            uint64_t local_61 = local_58 + local_41;
-                            uint64_t local_62 = local_57 - 1;
-                            local_63 = local_61 >> 32 == 0;
-                            local_64 = local_62;
-                            local_58 = local_61;
-                            local_59 = local_62;
-                            break;
-                        }
-                    default:
+                    if (local_57 >> 32 == 0 && ((uint64_t)(uint32_t)local_42 | (local_58 << 32)) >= local_57 * (uint64_t)(uint32_t)local_40) {
                         local_59 = local_57;
-                        local_63 = 0;
+                        local_61 = 0;
+                    } else {
+                        uint64_t local_62 = local_58 + local_41;
+                        uint64_t local_63 = local_57 - 1;
+                        local_61 = local_62 >> 32 == 0;
+                        local_64 = local_63;
+                        local_58 = local_62;
+                        local_59 = local_63;
                     }
                     local_57 = local_64;
-                } while (local_63);
+                } while (local_61);
                 uint64_t local_65 = local_59 + (local_49 << 32);
                 local_33 = param_5 != 0;
                 local_34 = local_65;
                 local_35 = local_65;
                 local_36 = (((uint64_t)(uint32_t)local_42 | (local_55 << 32)) - local_59 * local_40) >> local_38;
             }
-            switch (local_33) {
-            case 0:
-                local_66 = 0;
-                break;
-            default:
+            if (local_33) {
                 param_5->field_0 = local_36;
                 param_5->field_8 = 0;
                 local_66 = 1;
+            } else {
+                local_66 = 0;
             }
         } else {
             uint64_t local_67 = LZCOUNT(param_4);
@@ -297,51 +279,43 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 uint64_t local_82 = local_81;
                 uint64_t local_83 = local_76 - local_81 * local_78;
                 uint64_t local_84;
-                uint32_t local_88;
+                uint32_t local_86;
                 uint64_t local_89;
                 do {
-                    switch (local_82 >> 32 == 0 && (local_79 | (local_83 << 32)) >= local_82 * (uint64_t)(uint32_t)local_75) {
-                    case 0:
-                        {
-                            uint64_t local_86 = local_83 + local_78;
-                            uint64_t local_87 = local_82 - 1;
-                            local_88 = local_86 >> 32 == 0;
-                            local_89 = local_87;
-                            local_83 = local_86;
-                            local_84 = local_87;
-                            break;
-                        }
-                    default:
+                    if (local_82 >> 32 == 0 && (local_79 | (local_83 << 32)) >= local_82 * (uint64_t)(uint32_t)local_75) {
                         local_84 = local_82;
-                        local_88 = 0;
+                        local_86 = 0;
+                    } else {
+                        uint64_t local_87 = local_83 + local_78;
+                        uint64_t local_88 = local_82 - 1;
+                        local_86 = local_87 >> 32 == 0;
+                        local_89 = local_88;
+                        local_83 = local_87;
+                        local_84 = local_88;
                     }
                     local_82 = local_89;
-                } while (local_88);
+                } while (local_86);
                 uint64_t local_90 = (local_79 | (local_76 << 32)) - local_84 * local_75;
                 uint64_t local_91 = local_80 ? 0 : local_90 / local_78;
                 uint64_t local_92 = local_91;
                 uint64_t local_93 = local_90 - local_91 * local_78;
                 uint64_t local_94;
-                uint32_t local_98;
+                uint32_t local_96;
                 uint64_t local_99;
                 do {
-                    switch (local_92 >> 32 == 0 && ((uint64_t)(uint32_t)local_77 | (local_93 << 32)) >= local_92 * (uint64_t)(uint32_t)local_75) {
-                    case 0:
-                        {
-                            uint64_t local_96 = local_93 + local_78;
-                            uint64_t local_97 = local_92 - 1;
-                            local_98 = local_96 >> 32 == 0;
-                            local_99 = local_97;
-                            local_93 = local_96;
-                            local_94 = local_97;
-                            break;
-                        }
-                    default:
+                    if (local_92 >> 32 == 0 && ((uint64_t)(uint32_t)local_77 | (local_93 << 32)) >= local_92 * (uint64_t)(uint32_t)local_75) {
                         local_94 = local_92;
-                        local_98 = 0;
+                        local_96 = 0;
+                    } else {
+                        uint64_t local_97 = local_93 + local_78;
+                        uint64_t local_98 = local_92 - 1;
+                        local_96 = local_97 >> 32 == 0;
+                        local_99 = local_98;
+                        local_93 = local_97;
+                        local_94 = local_98;
                     }
                     local_92 = local_99;
-                } while (local_98);
+                } while (local_96);
                 uint64_t local_100 = local_94 + (local_84 << 32);
                 uint64_t local_101 = param_4 * local_100;
                 uint64_t local_102 = local_101 + (uint64_t)(((unsigned __int128)param_3 * (unsigned __int128)local_100) >> 64);
@@ -363,16 +337,14 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 }
                 uint64_t local_107;
                 uint64_t local_109;
-                switch (local_106) {
-                case 0:
-                    local_107 = (uint64_t)(local_103 < param_3) * 0xffffffffffffffff - param_4 + local_102;
-                    local_108 = local_100 - 1;
-                    local_109 = local_103 - param_3;
-                    break;
-                default:
+                if (local_106) {
                     local_107 = local_102;
                     local_108 = local_100;
                     local_109 = local_103;
+                } else {
+                    local_107 = (uint64_t)(local_103 < param_3) * 0xffffffffffffffff - param_4 + local_102;
+                    local_108 = local_100 - 1;
+                    local_109 = local_103 - param_3;
                 }
                 if (param_5 != 0) {
                     param_5->field_0 = param_1 - local_109;

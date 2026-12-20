@@ -199,37 +199,28 @@ uint64_t max_of(uint64_t param_1, int32_t param_2)
             local_7 = local_4;
             local_11 = local_10;
         }
-        switch (local_8) {
-        case 0:
-            {
-                int32_t local_12 = local_6;
-                uint64_t local_13 = local_7;
-                uint64_t local_17;
-                while (1) {
-                    int32_t local_14 = *(uint32_t *)local_13;
-                    int32_t local_15 = local_14 <= local_12 ? local_12 : local_14;
-                    int32_t local_16 = *(uint32_t *)(local_13 + 4);
-                    local_17 = local_16 <= local_15 ? (uint64_t)(uint32_t)local_15 : (uint64_t)(uint32_t)local_16;
-                    uint64_t local_18 = local_13 + 8;
-                    uint32_t local_19 = (uint32_t)local_17;
-                    if (local_18 == local_5) break;
-                    local_12 = local_19;
-                    local_13 = local_18;
-                }
-                local_2 = local_17;
-                local_3 = 0;
-                break;
-            }
-        default:
+        if (local_8) {
             local_3 = 1;
+        } else {
+            int32_t local_12 = local_6;
+            uint64_t local_13 = local_7;
+            uint64_t local_17;
+            while (1) {
+                int32_t local_14 = *(uint32_t *)local_13;
+                int32_t local_15 = local_14 <= local_12 ? local_12 : local_14;
+                int32_t local_16 = *(uint32_t *)(local_13 + 4);
+                local_17 = local_16 <= local_15 ? (uint64_t)(uint32_t)local_15 : (uint64_t)(uint32_t)local_16;
+                uint64_t local_18 = local_13 + 8;
+                uint32_t local_19 = (uint32_t)local_17;
+                if (local_18 == local_5) break;
+                local_12 = local_19;
+                local_13 = local_18;
+            }
+            local_2 = local_17;
+            local_3 = 0;
         }
     }
-    switch (local_3) {
-    case 0:
-        return local_2;
-    default:
-        return local_11;
-    }
+    return local_3 ? local_11 : local_2;
 }
 
 void _fini(void)

@@ -166,31 +166,15 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
                 if ((uint64_t)(local_10 % (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) < (uint64_t)(((unsigned __int128)(uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) * (unsigned __int128)local_9) >> 64)) {
                     local_11 = 0;
                 } else {
-                    switch ((uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) * local_9 > param_1 << local_7 && (uint64_t)(local_10 % (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) == (uint64_t)(((unsigned __int128)(uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) * (unsigned __int128)local_9) >> 64)) {
-                    case 0:
-                        local_11 = 1;
-                        break;
-                    default:
-                        local_11 = 0;
-                    }
+                    local_11 = (uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) * local_9 > param_1 << local_7 && (uint64_t)(local_10 % (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) == (uint64_t)(((unsigned __int128)(uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) * (unsigned __int128)local_9) >> 64) ? 0 : 1;
                 }
-                switch (local_11) {
-                case 0:
-                    local_13 = (uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) - 1;
-                    break;
-                default:
-                    local_13 = (uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7)));
-                }
+                local_13 = local_11 ? (uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) : (uint64_t)(local_10 / (unsigned __int128)((param_3 >> local_8) | (param_4 << local_7))) - 1;
                 local_14 = 0;
+            } else if (param_4 >= param_2 && param_1 < param_3) {
+                local_14 = 1;
             } else {
-                switch (param_4 >= param_2 && param_1 < param_3) {
-                case 0:
-                    local_13 = 1;
-                    local_14 = 0;
-                    break;
-                default:
-                    local_14 = 1;
-                }
+                local_13 = 1;
+                local_14 = 0;
             }
         } else {
             local_13 = 0;
@@ -205,12 +189,7 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
         local_16 = (uint64_t)((((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3);
         local_14 = 1;
     }
-    switch (local_14) {
-    case 0:
-        return local_13;
-    default:
-        return local_16;
-    }
+    return local_14 ? local_16 : local_13;
 }
 
 void _fini(void)

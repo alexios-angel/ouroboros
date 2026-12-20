@@ -736,6 +736,9 @@ class Raiser(Statements):
         self.emit(c.IfOp(regions=[test, Region(then), Region(otherwise)]))
 
     def switch(self, op: scf.IndexSwitchOp) -> None:
+        if tuple(op.cases.get_values()) == (0,):
+            self.zero_or_not(op)
+            return
         test = self.expressed(partial(self.value, op.arg))
         cases = []
         for region in op.case_regions:
@@ -745,6 +748,20 @@ class Raiser(Statements):
         default = Region(self.nested(op.default_region, op.results))
         values = ArrayAttr([IntAttr(value) for value in op.cases.get_values()])
         self.emit(c.SwitchOp(properties={"values": values}, regions=[test, default, cases]))
+
+    def zero_or_not(self, op: scf.IndexSwitchOp) -> None:
+        """A `switch` with one case, for 0, as an `if` on its value as a truth: what the
+        structuring makes of a flag that says which way to go on."""
+        then = self.nested(op.default_region, op.results)
+        otherwise = self.nested(op.case_regions[0], op.results)
+        if then.first_op is None and otherwise.first_op is None:
+            return
+        negate = then.first_op is None
+        if negate:
+            then, otherwise = otherwise, Block()
+        flag = partial(self.value, op.arg)
+        test = self.expressed(lambda: self.unary("!", flag()) if negate else flag())
+        self.emit(c.IfOp(regions=[test, Region(then), Region(otherwise)]))
 
     def loop(self, op: scf.WhileOp) -> None:
         found = identity_loop(op)

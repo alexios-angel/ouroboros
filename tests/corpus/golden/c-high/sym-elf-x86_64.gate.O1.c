@@ -70,12 +70,7 @@ uint8_t gate(uint32_t param_1, uint32_t param_2)
     } else {
         local_1 = 0;
     }
-    switch (local_1) {
-    case 0:
-        return 0;
-    default:
-        return local_2;
-    }
+    return local_1 ? local_2 : 0;
 }
 
 uint32_t low_bits(uint32_t param_1)
