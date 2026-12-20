@@ -43,8 +43,9 @@ def test_one_field_is_not_a_structure() -> None:
 
 def test_the_high_output_asks_for_structures_unless_told_not_to() -> None:
     assert PassPipeline().given() == {}
-    assert PassPipeline(emitter="c-high").given() == {"types": {"structures": True}}
-    told = {"types": {"structures": False}}
+    high = {"types": {"structures": True}, "heritage": {"stack_arguments": True}}
+    assert PassPipeline(emitter="c-high").given() == high
+    told = {"types": {"structures": False}, "heritage": {"stack_arguments": False}}
     assert PassPipeline(options=told, emitter="c++-high").given() == told
 
 

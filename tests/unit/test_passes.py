@@ -9,8 +9,8 @@ from typing import Any, cast
 import pytest
 from tests.support import CORPUS, analysed
 from xdsl.dialects import cf, func, scf
-from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
+from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
 from ouroboros.core import native
@@ -18,9 +18,11 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import (
     COMPUTE,
     BoolOp,
+    CallOp,
     ConstOp,
     LoadOp,
     StoreOp,
+    VarnodeAttr,
     compute,
     constant,
     int_type,
@@ -29,6 +31,15 @@ from ouroboros.passes import double_prec, known_bits, mba, simplify_regions
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.known_bits import known_bits as bits
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
+from ouroboros.passes.prototype import (
+    EXACTLY,
+    FORMATTED,
+    Called,
+    Calls,
+    Stacked,
+    passed_on_stack,
+    stacked_of,
+)
 from ouroboros.passes.rules import Builder, any_fits, match, rules_in
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify
@@ -678,3 +689,85 @@ def test_ir_objects_hash_with_the_built_in_hash() -> None:
     for cls in (ByMore, ByName, ByLength, Unsaid):
         own = vars(cls).get("__hash__")
         assert not hash_by_identity(cls) and vars(cls).get("__hash__") is own, cls
+
+
+def _read_at(load: SSAValue) -> tuple[int | None, Attribute]:
+    """How far past the stack pointer `load` reads, and the type it reads."""
+    address = cast(Operation, load.owner).operands[0]
+    return constant(cast(Operation, address.owner).operands[1]), load.type
+
+
+def _off_the_stack(
+    name: str, way: int, text: bytes, stack: Stacked, registers: int = 6
+) -> list[tuple[int | None, Attribute]]:
+    """What a call of `name`, given its format `text` in the first of `registers`, is
+    passed off the stack: how far past the stack pointer each value is read, and at what
+    type."""
+    program = SimpleNamespace(read=lambda address, size: text)
+    given = [ConstOp.of(0x100, 8) for _ in range(registers)]
+    pointer = ConstOp.of(0x7000, 8)
+    inputs = [VarnodeAttr.of("register", 8 * at, 8) for at in range(registers)]
+    call = CallOp.build(
+        operands=[[*(op.result for op in given), pointer.result]],
+        properties={
+            "target": IntAttr(0x2000),
+            "inputs": ArrayAttr([*inputs, VarnodeAttr.of(*stack.pointer)]),
+        },
+        result_types=[[]],
+    )
+    Block([*given, pointer, call])
+    values = [op.result for op in given]
+    calls = cast(Calls, SimpleNamespace(program=program))
+    return [
+        _read_at(load)
+        for load in passed_on_stack(call, Called(name, way, 1, 0), values, calls, stack)
+    ]
+
+
+def test_the_stack_is_read_as_the_program_and_its_language_say(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first value on the stack is past the return address, and past the room kept
+    # for the four registers' values as well on Windows.
+    with analysed(tmp_path, CORPUS / "elf-x86_64" / "data.O2") as linux:
+        assert stacked_of(linux) == Stacked(("register", 0x20, 8), 8, 8, False, False)
+        monkeypatch.setattr(linux.language.default_space, "bigendian", True)
+        flipped = stacked_of(linux)
+        assert flipped is not None and flipped.bigendian
+    with analysed(tmp_path, CORPUS / "pe-x86_64" / "data.O1.exe") as windows:
+        assert stacked_of(windows) == Stacked(("register", 0x20, 8), 0x28, 8, True, False)
+
+
+def test_a_printf_call_is_given_what_its_format_asks_for_beyond_the_registers() -> None:
+    linux = Stacked(("register", 0x20, 8), 8, 8, windows=False, bigendian=False)
+    seven = b"%d %d %d %d %d %d %ld\0"
+    # The format is in the first of six registers and five values in the others, so two
+    # more are read off the stack, each at its width and a word past the one before.
+    assert _off_the_stack("printf", FORMATTED, seven, linux) == [
+        (8, int_type(4)),
+        (16, int_type(8)),
+    ]
+    # A long is 32 bits on Windows, and a value narrower than its word is at the word's
+    # end where memory keeps the high byte first.
+    windows = linux._replace(windows=True)
+    assert _off_the_stack("printf", FORMATTED, seven, windows) == [
+        (8, int_type(4)),
+        (16, int_type(4)),
+    ]
+    big = linux._replace(bigendian=True)
+    assert _off_the_stack("printf", FORMATTED, seven, big) == [(12, int_type(4)), (16, int_type(8))]
+    # A value wider than a word is a word at a time, as the format reads it.
+    narrow = linux._replace(word=4)
+    long_long = b"%d %d %d %d %d %lld\0"
+    assert _off_the_stack("printf", FORMATTED, long_long, narrow) == [
+        (8, int_type(4)),
+        (12, int_type(4)),
+    ]
+    # Nothing more is passed where the registers hold all the format asks for, nor to a
+    # call of no format or of the scanf family, one passed nothing in registers, or one
+    # whose format has a floating-point conversion.
+    assert _off_the_stack("printf", FORMATTED, b"%d %s\0", linux) == []
+    assert _off_the_stack("puts", EXACTLY, seven, linux) == []
+    assert _off_the_stack("scanf", FORMATTED, seven, linux) == []
+    assert _off_the_stack("printf", FORMATTED, seven, linux, registers=0) == []
+    assert _off_the_stack("printf", FORMATTED, b"%f %d %d %d %d %d %d\0", linux) == []

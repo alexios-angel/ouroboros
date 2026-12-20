@@ -171,11 +171,13 @@ class PassPipeline:
 
     def given(self) -> dict[str, dict[str, Any]]:
         """The options the passes are given: those named and, for output printed from C's
-        syntax tree, pointers to structures recovered unless the options say otherwise."""
+        syntax tree, pointers to structures recovered and what a call of the printf family
+        is passed on the stack read off it, unless the options say otherwise."""
         if not self.emitter.endswith("-high"):
             return self.options
         types = {"structures": True, **self.options.get("types", {})}
-        return {**self.options, "types": types}
+        heritage = {"stack_arguments": True, **self.options.get("heritage", {})}
+        return {**self.options, "types": types, "heritage": heritage}
 
     @classmethod
     def from_file(cls, path: Path) -> PassPipeline:

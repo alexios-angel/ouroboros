@@ -103,12 +103,14 @@ def drop_stack_checks(region: Region) -> None:
         erase_unreachable_blocks([region])
 
 
-def into_ssa(region: Region, language: Language, conventions: Conventions) -> None:
+def into_ssa(
+    region: Region, language: Language, conventions: Conventions, stack: bool = False
+) -> None:
     """Make values of the registers and temporaries, and simplify what that leaves."""
     to_cf(region)
     pointer = register_key(language, conventions.stack_pointer)
     assert pointer is not None
-    call_effects(region, language, conventions.default, pointer)
+    call_effects(region, language, conventions.default, pointer, stack)
     places = cover(
         region, lambda space: space in (REGISTER, UNIQUE), language.register_space.bigendian
     )
@@ -356,6 +358,12 @@ def lift_by_twin(
     return None if isinstance(answer, str) else answer
 
 
+def stacked(context: FunctionContext) -> bool:
+    """Whether a call is to be given what its format asks for beyond the registers from
+    the stack, as the high output asks."""
+    return bool(context.options.get("heritage", {}).get("stack_arguments"))
+
+
 @register_pass
 class Heritage:
     name = "heritage"
@@ -372,7 +380,9 @@ class Heritage:
         body is empty until somebody lays it out.
         """
         analysis = context.analysis
-        made = lift_by_twin(analysis, context.entry, hold=True)
+        # ponytail: the twin reads no argument off the stack, so the Python lifts a
+        # function that may need it; teaching the twin would make the high output faster.
+        made = None if stacked(context) else lift_by_twin(analysis, context.entry, hold=True)
         if made is None:
             return None
         context.held = made[1]
@@ -387,12 +397,13 @@ class Heritage:
             context.left_at_rest = context.found_at_rest
             return
         region = laid_out(module, context)
-        if _by_twin(region, context):
+        stack = stacked(context)
+        if not stack and _by_twin(region, context):
             return
         analysis = context.analysis
-        into_ssa(region, analysis.language, analysis.conventions)
+        into_ssa(region, analysis.language, analysis.conventions, stack)
         # With constants folded, the calls and the stack frame can be read off.
-        recover_prototypes(region, context)
+        recover_prototypes(region, context, stack)
         drop_stack_checks(region)
         simplify(region)
         recover_frame(region, context)

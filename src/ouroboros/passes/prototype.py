@@ -18,18 +18,22 @@ from typing import Any, NamedTuple
 from xdsl.dialects.builtin import StringAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue
 
+import ouroboros.abi.printf as printf
 from ouroboros.abi import mangled, prototypes
 from ouroboros.abi.libraries import interfaces
 from ouroboros.abi.profiles import Prototype
+from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     CallIndOp,
     CallOp,
+    ConstOp,
     InputOp,
     LoadOp,
     ReturnOp,
     UndefOp,
+    compute,
     constant,
 )
 from ouroboros.passes.cfg_to_scf import predecessors
@@ -37,6 +41,7 @@ from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.ssa import Key, register_key
 from ouroboros.sleigh.language import Language
+from ouroboros.sleigh.types import INT_ADD
 
 LONGEST_FORMAT = 512
 # The ways the number of arguments a call passes is found. The compiled twin knows them
@@ -185,7 +190,61 @@ def _set_count(values: list[SSAValue]) -> int:
     return max((index + 1 for index, value in enumerate(values) if _is_set(value)), default=0)
 
 
-def trim_calls(region: Region, calls: Calls, integers: list[Key]) -> None:
+class Stacked(NamedTuple):
+    """Where a call is passed what its registers do not hold: the stack pointer it reads,
+    how far past that the first such word is, how many bytes a word is, whether a long is
+    read at 32 bits, as on Windows, and whether memory keeps the high byte first."""
+
+    pointer: Key
+    first: int
+    word: int
+    windows: bool
+    bigendian: bool
+
+
+def passed_on_stack(
+    op: CallOp | CallIndOp, called: Called, values: list[SSAValue], calls: Calls, stack: Stacked
+) -> list[SSAValue]:
+    """What a call of the printf family is passed beyond its registers: a value read off
+    the stack, where the convention puts it, for each value its format asks for that the
+    registers do not hold. A format with a floating-point conversion passes values in
+    other registers as well, and the scanf family's own conversions differ; neither is
+    given any."""
+    known = prototypes.LIBRARY.get(called.name or "")
+    if called.way != FORMATTED or called.format >= len(values) or not known or known.scans:
+        return []
+    where = constant(values[called.format])
+    text = None if where is None else c_string(calls.program, where)
+    read = None if text is None else printf.widths(text, word=stack.word, windows=stack.windows)
+    beyond = (read or [])[len(values) - called.format - 1 :]
+    if not beyond:
+        return []
+    keys = [attr.key for attr in op.inputs.data] if op.inputs else []
+    return stack_words(op, op.arguments[keys.index(stack.pointer)], beyond, stack)
+
+
+def stack_words(
+    op: Operation, pointer: SSAValue, widths: list[int], stack: Stacked
+) -> list[SSAValue]:
+    """Values of `widths` bits read, before `op`, off the stack `pointer` points at, a word
+    each from where the convention puts the first value the registers do not hold. A
+    value narrower than its word is in the word's low bytes."""
+    block = op.parent
+    assert block is not None
+    loads = []
+    for slot, bits in enumerate(widths):
+        low = stack.word - bits // 8 if stack.bigendian else 0
+        offset = ConstOp.of(stack.first + slot * stack.word + low, stack.pointer[2])
+        address = compute(INT_ADD, [pointer, offset.result], stack.pointer[2])
+        load = LoadOp.of(address.result, bits // 8)
+        block.insert_ops_before([offset, address, load], op)
+        loads.append(load.result)
+    return loads
+
+
+def trim_calls(
+    region: Region, calls: Calls, integers: list[Key], stack: Stacked | None = None
+) -> None:
     for op in tuple(region.walk()):
         if not isinstance(op, CallOp | CallIndOp) or op.inputs is None:
             continue
@@ -193,6 +252,8 @@ def trim_calls(region: Region, calls: Calls, integers: list[Key]) -> None:
         values = [value for key, value in zip(keys, op.arguments, strict=True) if key in integers]
         called = callee_of(calls, op)
         kept = values[: argument_count(calls, called, values)]
+        if stack is not None and len(kept) == len(values):
+            kept += passed_on_stack(op, called, values, calls, stack)
         results = [result.type for result in op.results]
         made: Operation
         if called.name is not None:
@@ -258,10 +319,22 @@ def integer_registers(language: Language, prototype: Prototype) -> tuple[list[Ke
     return integers, result
 
 
-def recover_prototypes(region: Region, context: FunctionContext) -> None:
+def stacked_of(analysis: Analysis) -> Stacked | None:
+    """Where the program's convention passes a call what its registers do not hold, when it
+    says."""
+    first = analysis.conventions.default.stack_arguments
+    pointer = register_key(analysis.language, analysis.conventions.stack_pointer)
+    if first is None or pointer is None:
+        return None
+    windows = analysis.program.meta("os") == "windows"
+    bigendian = analysis.language.default_space.bigendian
+    return Stacked(pointer, first, analysis.pointer_size, windows, bigendian)
+
+
+def recover_prototypes(region: Region, context: FunctionContext, stack: bool = False) -> None:
     analysis = context.analysis
     integers, result = integer_registers(analysis.language, analysis.conventions.default)
-    trim_calls(region, Calls(analysis.program), integers)
+    trim_calls(region, Calls(analysis.program), integers, stacked_of(analysis) if stack else None)
     # Registers only the untrimmed calls read are not parameters.
     simplify(region)
     context.notes["signature"] = own_signature(region, integers, result)

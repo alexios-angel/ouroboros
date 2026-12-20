@@ -40,74 +40,82 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint32_t local_6;
     uint32_t local_7;
     uint32_t local_8;
+    uint32_t local_9;
+    uint32_t local_15;
     if (local_2) {
         local_5 = 0;
         local_6 = 0;
         local_7 = 0;
         local_8 = 0;
+        local_9 = 0;
     } else {
-        uint32_t local_10;
+        local_6 = 0;
+        uint32_t local_11;
         do {
             if (((uint8_t)local_3 & 0x1) != 0) {
-                uint64_t local_9 = local_3 * 3;
-                local_3 = local_9 + 1;
-                local_10 = local_9 != 0;
+                uint64_t local_10 = local_3 * 3;
+                local_3 = local_10 + 1;
+                local_6++;
+                local_11 = local_10 != 0;
             } else {
                 local_3 >>= 1;
-                local_10 = local_3 != 1;
+                local_6++;
+                local_11 = local_3 != 1;
             }
-        } while (local_10);
+        } while (local_11);
         if (local_4 <= 0) {
-            local_8 = (uint32_t)(uint64_t)((int64_t)(((uint64_t)(uint32_t)((int64_t)local_4 >> 32) << 32) | ((uint64_t)(uint32_t)local_4)) % 8) > 7;
+            local_9 = (uint32_t)(uint64_t)((int64_t)(((uint64_t)(uint32_t)((int64_t)local_4 >> 32) << 32) | ((uint64_t)(uint32_t)local_4)) % 8) > 7;
             local_5 = 0;
-            local_6 = 0;
+            local_7 = 0;
         } else {
-            uint64_t local_11;
-            uint32_t local_12;
+            uint64_t local_12;
+            uint32_t local_13;
             if (((uint8_t)local_4 & 0x1) == 0) {
-                local_11 = 0;
                 local_12 = 0;
+                local_13 = 0;
             } else {
-                local_12 = local_4 == 1;
+                local_13 = local_4 == 1;
                 local_3 = 2;
-                local_11 = 1;
+                local_12 = 1;
             }
-            if (local_12) {
-                local_6 = 1;
+            if (local_13) {
+                local_7 = 1;
             } else {
-                uint32_t local_13;
+                uint32_t local_14;
                 do {
-                    local_6 = local_11 + 1 + local_3 * 2;
-                    local_11 = local_6;
-                    local_13 = (uint32_t)local_3 + 2;
-                    local_3 = local_13;
-                } while (local_13 != local_4 + 1);
+                    local_7 = local_12 + 1 + local_3 * 2;
+                    local_12 = local_7;
+                    local_14 = (uint32_t)local_3 + 2;
+                    local_3 = local_14;
+                } while (local_14 != local_4 + 1);
             }
             local_5 = local_4 & 0x7;
-            local_8 = 0;
+            local_9 = 0;
         }
-        local_7 = local_4;
+        local_8 = local_4;
+        local_15 = local_6;
     }
-    uint32_t local_14;
-    if (local_8) {
-        local_14 = 0xffffffff;
-        local_6 = 0;
-        local_7 = local_4;
+    uint32_t local_16;
+    if (local_9) {
+        local_16 = 0xffffffff;
+        local_7 = 0;
+        local_8 = local_4;
     } else {
-        local_14 = ((uint32_t *)0x102040)[local_5];
+        local_16 = ((uint32_t *)0x102040)[local_5];
+        local_15 = local_6;
     }
-    uint64_t local_15 = fib(local_7);
-    uint32_t local_16 = local_7 * 12;
-    uint32_t local_17 = 18;
-    uint64_t local_18;
+    uint64_t local_17 = fib(local_8);
+    uint32_t local_18 = local_8 * 12;
+    uint32_t local_19 = 18;
+    uint64_t local_20;
     while (1) {
-        local_18 = local_17;
-        uint32_t local_19 = local_16 % local_17;
-        if (local_19 == 0) break;
-        local_16 = local_17;
-        local_17 = local_19;
+        local_20 = local_19;
+        uint32_t local_21 = local_18 % local_19;
+        if (local_21 == 0) break;
+        local_18 = local_19;
+        local_19 = local_21;
     }
-    __printf_chk(2, "gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_18, local_15, local_14, local_6);
+    __printf_chk(2, "gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_20, local_17, local_16, local_7, local_15);
     return 0;
 }
 

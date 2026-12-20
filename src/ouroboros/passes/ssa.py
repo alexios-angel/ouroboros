@@ -84,13 +84,19 @@ def register_key(language: Language, name: str) -> Key | None:
     return None if found is None else (language.spaces[found[0]].name, found[1], found[2])
 
 
-def call_effects(region: Region, language: Language, prototype: Prototype, pointer: Key) -> None:
-    """Give every call the registers it reads and sets, and every return the result."""
+def call_effects(
+    region: Region, language: Language, prototype: Prototype, pointer: Key, stack: bool = False
+) -> None:
+    """Give every call the registers it reads and sets, and every return the result. With
+    `stack`, a call reads the stack pointer too, for what it is passed on the stack to be
+    found from it."""
     arguments = [
         key
         for name in (*prototype.integer_arguments, *prototype.float_arguments)
         if (key := register_key(language, name)) is not None
     ]
+    if stack and prototype.stack_arguments is not None:
+        arguments.append(pointer)
     results = [
         key
         for name in (prototype.integer_result, prototype.float_result)
@@ -99,34 +105,7 @@ def call_effects(region: Region, language: Language, prototype: Prototype, point
     for block in region.blocks:
         for op in tuple(block.ops):
             if isinstance(op, CallOp | CallIndOp):
-                reads = [_read(key) for key in arguments]
-                block.insert_ops_before(reads, op)
-                made = type(op).build(
-                    operands=[
-                        *([op.callee] if isinstance(op, CallIndOp) else []),
-                        [read.result for read in reads],
-                    ],
-                    properties={
-                        **op.properties,
-                        "inputs": ArrayAttr([VarnodeAttr.of(*key) for key in arguments]),
-                        "outputs": ArrayAttr([VarnodeAttr.of(*key) for key in results]),
-                    },
-                    attributes=dict(op.attributes),
-                    result_types=[[int_type(key[2]) for key in results]],
-                )
-                block.insert_op_before(made, op)
-                op.detach()
-                op.erase()
-                after: list[Operation] = [
-                    _write(key, value) for key, value in zip(results, made.results, strict=True)
-                ]
-                if prototype.extra_pop:
-                    # The callee takes the return address off the stack again.
-                    old = _read(pointer)
-                    step = ConstOp.of(prototype.extra_pop, pointer[2])
-                    moved = compute(INT_ADD, [old.result, step.result], pointer[2])
-                    after += [old, step, moved, _write(pointer, moved.result)]
-                block.insert_ops_after(after, made)
+                _give_call(block, op, (arguments, results), prototype, pointer)
             elif isinstance(op, ReturnOp) and not op.values:
                 reads = [_read(key) for key in results]
                 block.insert_ops_before(reads, op)
@@ -136,6 +115,45 @@ def call_effects(region: Region, language: Language, prototype: Prototype, point
                 block.insert_op_before(made_return, op)
                 op.detach()
                 op.erase()
+
+
+def _give_call(
+    block: Block,
+    op: CallOp | CallIndOp,
+    keys: tuple[list[Key], list[Key]],
+    prototype: Prototype,
+    pointer: Key,
+) -> None:
+    """Put in place of `op` a call that reads the first of `keys` and sets the second."""
+    arguments, results = keys
+    reads = [_read(key) for key in arguments]
+    block.insert_ops_before(reads, op)
+    made = type(op).build(
+        operands=[
+            *([op.callee] if isinstance(op, CallIndOp) else []),
+            [read.result for read in reads],
+        ],
+        properties={
+            **op.properties,
+            "inputs": ArrayAttr([VarnodeAttr.of(*key) for key in arguments]),
+            "outputs": ArrayAttr([VarnodeAttr.of(*key) for key in results]),
+        },
+        attributes=dict(op.attributes),
+        result_types=[[int_type(key[2]) for key in results]],
+    )
+    block.insert_op_before(made, op)
+    op.detach()
+    op.erase()
+    after: list[Operation] = [
+        _write(key, value) for key, value in zip(results, made.results, strict=True)
+    ]
+    if prototype.extra_pop:
+        # The callee takes the return address off the stack again.
+        old = _read(pointer)
+        step = ConstOp.of(prototype.extra_pop, pointer[2])
+        moved = compute(INT_ADD, [old.result, step.result], pointer[2])
+        after += [old, step, moved, _write(pointer, moved.result)]
+    block.insert_ops_after(after, made)
 
 
 def _places(region: Region, wanted: Callable[[str], bool]) -> dict[str, list[tuple[int, int]]]:
