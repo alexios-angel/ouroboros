@@ -58,6 +58,13 @@ SIGNED_RESULTS = frozenset({"/", "%", ">>"})
 _ENDS_A_BODY = (scf.YieldOp, scf.ConditionOp, func.ReturnOp)
 
 
+def whole(bits: int) -> int:
+    """The narrowest of C's whole numbers, of 8, 16, 32, 64 and 128 bits, to hold a value
+    of `bits` bits."""
+    # ponytail: past 128 bits this is a width C lacks.
+    return 1 << (bits - 1).bit_length()
+
+
 def is_poison(value: SSAValue) -> bool:
     return isinstance(value.owner, ub.PoisonOp | UndefOp)
 
@@ -357,19 +364,20 @@ class Raiser(Statements):
             if self.is_signed(first):
                 # Widening a signed variable in C would copy its sign bit.
                 inner = self.cast(c.IntType.of(bits_of(first)), inner)
-            return self.cast(c.IntType.of(bits), inner)
+            # A value widened with zeros fits in the next width C has.
+            kind = c.IntType.of(whole(bits))
+            return inner if inner.type == kind else self.cast(kind, inner)
         if name == "INT_SEXT":
             return self.cast(c.IntType.of(bits, True), self.signed(first))
         if name == "SUBPIECE":
             return self.cast(c.IntType.of(bits), self.cut(first, constant(inputs[1]) or 0))
         if name == "PIECE":
-            low = self.binary(
-                "<<",
-                self.cast(c.IntType.of(bits), self.value(first)),
-                self.const(bits_of(inputs[1]), 32),
-                c.IntType.of(bits),
+            # The two pieces fit in the next width C has.
+            kind = c.IntType.of(whole(bits))
+            high = self.binary(
+                "<<", self.cast(kind, self.value(first)), self.const(bits_of(inputs[1]), 32), kind
             )
-            return self.binary("|", low, self.value(inputs[1]), c.IntType.of(bits))
+            return self.binary("|", high, self.value(inputs[1]), kind)
         if name in ("INT_NEGATE", "INT_2COMP", "FLOAT_NEG"):
             return self.unary("~" if name == "INT_NEGATE" else "-", self.value(first))
         if name == "BOOL_NEGATE":
