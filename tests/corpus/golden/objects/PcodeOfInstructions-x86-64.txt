@@ -1,0 +1,253 @@
+00030000 | CALL 0x00030040
+  op | (register, 0x20, 8) INT_SUB (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  STORE (const, 0x1b1, 8) , (register, 0x20, 8) , (const, 0x30005, 8)
+  op |  ---  CALL (ram, 0x30040, 8)
+  in | ['register RSP', 'scalar 0x30005', 'scalar 0x8']
+  out | ['register RSP']
+  refs | ['None', 'UNCONDITIONAL_CALL', 'None']
+  from | None
+00030005 | JZ 0x00030010
+  op |  ---  CBRANCH (ram, 0x30010, 8) , (register, 0x206, 1)
+  in | ['register ZF']
+  out | []
+  refs | ['None', 'CONDITIONAL_JUMP', 'None']
+  from | 00030000
+00030007 | JMP 0x00030020
+  op |  ---  BRANCH (ram, 0x30020, 8)
+  in | []
+  out | []
+  refs | ['None', 'UNCONDITIONAL_JUMP', 'None']
+  from | 00030005
+00030010 | MOV EAX,dword ptr [0x00030080]
+  op | (register, 0x0, 4) COPY (ram, 0x30080, 4)
+  op | (register, 0x0, 8) INT_ZEXT (register, 0x0, 4)
+  in | ['address 00030080']
+  out | ['register EAX', 'register RAX']
+  refs | ['None', 'READ_WRITE', 'READ', 'None']
+  from | None
+00030017 | MOV dword ptr [0x00030084],EAX
+  op | (ram, 0x30084, 4) COPY (register, 0x0, 4)
+  in | ['register EAX']
+  out | ['address 00030084']
+  refs | ['None', 'WRITE', 'READ', 'None']
+  from | 00030010
+0003001e | JMP 0x00030020
+  op |  ---  BRANCH (ram, 0x30020, 8)
+  in | []
+  out | []
+  refs | ['None', 'UNCONDITIONAL_JUMP', 'None']
+  from | 00030017
+00030020 | LEA EAX,[0x30088]
+  op | (register, 0x0, 4) SUBPIECE (const, 0x30088, 8) , (const, 0x0, 4)
+  op | (register, 0x0, 8) INT_ZEXT (register, 0x0, 4)
+  in | ['scalar 0x0', 'scalar 0x30088']
+  out | ['register EAX', 'register RAX']
+  refs | ['None', 'READ_WRITE', 'DATA', 'None']
+  from | None
+00030027 | IMUL EAX,ECX,0x5
+  op | (unique, 0x93a00, 8) INT_SEXT (register, 0x8, 4)
+  op | (unique, 0x93b00, 8) INT_SEXT (const, 0x5, 4)
+  op | (unique, 0x93d00, 8) INT_MULT (unique, 0x93a00, 8) , (unique, 0x93b00, 8)
+  op | (register, 0x0, 4) SUBPIECE (unique, 0x93d00, 8) , (const, 0x0, 4)
+  op | (unique, 0x94000, 4) SUBPIECE (unique, 0x93d00, 8) , (const, 0x4, 4)
+  op | (unique, 0x5a200, 8) INT_SEXT (register, 0x0, 4)
+  op | (register, 0x200, 1) INT_NOTEQUAL (unique, 0x5a200, 8) , (unique, 0x93d00, 8)
+  op | (register, 0x20b, 1) COPY (register, 0x200, 1)
+  op | (register, 0x0, 8) INT_ZEXT (register, 0x0, 4)
+  in | ['scalar 0x0', 'scalar 0x4', 'scalar 0x5', 'register ECX']
+  out | ['register EAX', 'register CF', 'register RAX', 'register OF']
+  refs | ['None', 'READ_WRITE', 'READ', 'DATA', 'None']
+  from | 00030020
+0003002a | MOV EAX,dword ptr [RCX + 0x10]
+  op | (unique, 0x8e00, 8) INT_ADD (register, 0x8, 8) , (const, 0x10, 8)
+  op | (unique, 0x23c00, 4) LOAD (const, 0x1b1, 4) , (unique, 0x8e00, 8)
+  op | (register, 0x0, 4) COPY (unique, 0x23c00, 4)
+  op | (register, 0x0, 8) INT_ZEXT (register, 0x0, 4)
+  in | ['scalar 0x10', 'register RCX']
+  out | ['register EAX', 'register RAX']
+  refs | ['None', 'READ_WRITE', 'READ', 'None']
+  from | 00030027
+0003002d | MOVSB.REP RDI,RSI
+  op | (unique, 0x26800, 1) INT_EQUAL (register, 0x8, 8) , (const, 0x0, 8)
+  op |  ---  CBRANCH (ram, 0x3002f, 8) , (unique, 0x26800, 1)
+  op | (register, 0x8, 8) INT_SUB (register, 0x8, 8) , (const, 0x1, 8)
+  op | (unique, 0x22200, 8) COPY (register, 0x38, 8)
+  op | (unique, 0x22300, 8) INT_ADD (register, 0x38, 8) , (const, 0x1, 8)
+  op | (unique, 0x22400, 8) INT_ZEXT (register, 0x20a, 1)
+  op | (unique, 0x22500, 8) INT_MULT (const, 0x2, 8) , (unique, 0x22400, 8)
+  op | (register, 0x38, 8) INT_SUB (unique, 0x22300, 8) , (unique, 0x22500, 8)
+  op | (unique, 0x20a00, 8) COPY (register, 0x30, 8)
+  op | (unique, 0x20b00, 8) INT_ADD (register, 0x30, 8) , (const, 0x1, 8)
+  op | (unique, 0x20c00, 8) INT_ZEXT (register, 0x20a, 1)
+  op | (unique, 0x20d00, 8) INT_MULT (const, 0x2, 8) , (unique, 0x20c00, 8)
+  op | (register, 0x30, 8) INT_SUB (unique, 0x20b00, 8) , (unique, 0x20d00, 8)
+  op | (unique, 0x20f00, 1) LOAD (const, 0x1b1, 4) , (unique, 0x20a00, 8)
+  op | (unique, 0x22700, 1) COPY (unique, 0x20f00, 1)
+  op |  ---  STORE (const, 0x1b1, 4) , (unique, 0x22200, 8) , (unique, 0x22700, 1)
+  op |  ---  BRANCH (ram, 0x3002d, 8)
+  in | ['scalar 0x0', 'register RSI', 'scalar 0x1', 'scalar 0x2', 'register RCX', 'register RDI', 'register DF']
+  out | ['register RSI', 'register RCX', 'register RDI']
+  refs | ['None', 'WRITE', 'READ', 'None']
+  from | 0003002a
+0003002f | PUSH RAX
+  op | (unique, 0x4f900, 8) COPY (register, 0x0, 8)
+  op | (register, 0x20, 8) INT_SUB (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  STORE (const, 0x1b1, 8) , (register, 0x20, 8) , (unique, 0x4f900, 8)
+  in | ['register RAX', 'register RSP', 'scalar 0x8']
+  out | ['register RSP']
+  refs | ['None', 'READ', 'None']
+  from | 0003002d
+00030030 | POP RAX
+  op | (unique, 0xa9400, 8) COPY (const, 0x0, 8)
+  op | (unique, 0xa9400, 8) LOAD (const, 0x1b1, 8) , (register, 0x20, 8)
+  op | (register, 0x20, 8) INT_ADD (register, 0x20, 8) , (const, 0x8, 8)
+  op | (register, 0x0, 8) COPY (unique, 0xa9400, 8)
+  in | ['scalar 0x0', 'register RSP', 'scalar 0x8']
+  out | ['register RSP', 'register RAX']
+  refs | ['None', 'WRITE', 'None']
+  from | 0003002f
+00030031 | CALL qword ptr [0x00030090]
+  op | (unique, 0x75000, 8) COPY (ram, 0x30090, 8)
+  op | (register, 0x20, 8) INT_SUB (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  STORE (const, 0x1b1, 8) , (register, 0x20, 8) , (const, 0x30038, 8)
+  op |  ---  CALLIND (unique, 0x75000, 8)
+  in | ['register RSP', 'scalar 0x8', 'scalar 0x30038', 'address 00030090']
+  out | ['register RSP']
+  refs | ['None', 'READ', 'None']
+  from | 00030030
+00030038 | PUSH 0x12345678
+  op | (unique, 0xaa400, 8) COPY (const, 0x12345678, 8)
+  op | (register, 0x20, 8) INT_SUB (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  STORE (const, 0x1b1, 8) , (register, 0x20, 8) , (unique, 0xaa400, 8)
+  in | ['register RSP', 'scalar 0x8', 'scalar 0x12345678']
+  out | ['register RSP']
+  refs | ['None', 'DATA', 'None']
+  from | 00030031
+0003003d | JMP RAX
+  op |  ---  BRANCHIND (register, 0x0, 8)
+  in | ['register RAX']
+  out | []
+  refs | ['None', 'INDIRECTION', 'None']
+  from | 00030038
+00030040 | MOV EAX,0x1
+  op | (register, 0x0, 8) COPY (const, 0x1, 8)
+  in | ['scalar 0x1']
+  out | ['register RAX']
+  refs | ['None', 'WRITE', 'DATA', 'None']
+  from | None
+00030045 | ADD EAX,-0x1
+  op | (register, 0x200, 1) INT_CARRY (register, 0x0, 4) , (const, 0xffffffff, 4)
+  op | (register, 0x20b, 1) INT_SCARRY (register, 0x0, 4) , (const, 0xffffffff, 4)
+  op | (register, 0x0, 4) INT_ADD (register, 0x0, 4) , (const, 0xffffffff, 4)
+  op | (register, 0x0, 8) INT_ZEXT (register, 0x0, 4)
+  op | (register, 0x207, 1) INT_SLESS (register, 0x0, 4) , (const, 0x0, 4)
+  op | (register, 0x206, 1) INT_EQUAL (register, 0x0, 4) , (const, 0x0, 4)
+  op | (unique, 0x58300, 4) INT_AND (register, 0x0, 4) , (const, 0xff, 4)
+  op | (unique, 0x58400, 1) POPCOUNT (unique, 0x58300, 4)
+  op | (unique, 0x58500, 1) INT_AND (unique, 0x58400, 1) , (const, 0x1, 1)
+  op | (register, 0x202, 1) INT_EQUAL (unique, 0x58500, 1) , (const, 0x0, 1)
+  in | ['register EAX', 'scalar 0xffffffff', 'scalar 0x0', 'scalar 0x1', 'scalar 0xff']
+  out | ['register CF', 'register EAX', 'register RAX', 'register PF', 'register ZF', 'register SF', 'register OF']
+  refs | ['None', 'READ_WRITE', 'DATA', 'None']
+  from | 00030040
+00030048 | LEA EAX,[RCX + 0x10]
+  op | (unique, 0x8e00, 8) INT_ADD (register, 0x8, 8) , (const, 0x10, 8)
+  op | (register, 0x0, 4) SUBPIECE (unique, 0x8e00, 8) , (const, 0x0, 4)
+  op | (register, 0x0, 8) INT_ZEXT (register, 0x0, 4)
+  in | ['scalar 0x10', 'scalar 0x0', 'register RCX']
+  out | ['register EAX', 'register RAX']
+  refs | ['None', 'READ_WRITE', 'DATA', 'None']
+  from | 00030045
+0003004b | RET 0x8
+  op | (register, 0x288, 8) LOAD (const, 0x1b1, 8) , (register, 0x20, 8)
+  op | (register, 0x20, 8) INT_ADD (register, 0x20, 8) , (const, 0x8, 8)
+  op | (register, 0x20, 8) INT_ADD (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  RETURN (register, 0x288, 8)
+  in | ['register RSP', 'scalar 0x8']
+  out | ['register RSP', 'register RIP']
+  refs | ['None', 'DATA', 'None']
+  from | 00030048
+0003004e | CMPEQPD XMM0,XMM1
+  op | (register, 0x1180, 8) COPY (register, 0x1200, 8)
+  op | (register, 0x1188, 8) COPY (register, 0x1208, 8)
+  op | (register, 0x1190, 8) COPY (register, 0x1240, 8)
+  op | (register, 0x1198, 8) COPY (register, 0x1248, 8)
+  op | (unique, 0xf4700, 1) FLOAT_EQUAL (register, 0x1180, 8) , (register, 0x1190, 8)
+  op | (unique, 0xf4800, 8) INT_ZEXT (unique, 0xf4700, 1)
+  op | (register, 0x1180, 8) INT_MULT (unique, 0xf4800, 8) , (const, 0xffffffffffffffff, 8)
+  op | (unique, 0xf4a00, 1) FLOAT_EQUAL (register, 0x1188, 8) , (register, 0x1198, 8)
+  op | (unique, 0xf4b00, 8) INT_ZEXT (unique, 0xf4a00, 1)
+  op | (register, 0x1188, 8) INT_MULT (unique, 0xf4b00, 8) , (const, 0xffffffffffffffff, 8)
+  op | (register, 0x1200, 8) COPY (register, 0x1180, 8)
+  op | (register, 0x1208, 8) COPY (register, 0x1188, 8)
+  in | ['register XMM0_Qa', 'register XMM1_Qa', 'scalar -0x1', 'register XMM0_Qb', 'register XMM1_Qb']
+  out | ['register xmmTmp1_Qa', 'register xmmTmp2_Qa', 'register XMM0_Qa', 'register xmmTmp1_Qb', 'register xmmTmp2_Qb', 'register XMM0_Qb']
+  refs | ['None', 'DATA', 'DATA', 'None', 'None']
+  from | None
+00030053 | NOP dword ptr [RAX]
+  in | []
+  out | []
+  refs | ['None', 'None', 'None']
+  from | 0003004e
+00030056 | RET
+  op | (register, 0x288, 8) LOAD (const, 0x1b1, 8) , (register, 0x20, 8)
+  op | (register, 0x20, 8) INT_ADD (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  RETURN (register, 0x288, 8)
+  in | ['register RSP', 'scalar 0x8']
+  out | ['register RSP', 'register RIP']
+  refs | ['None', 'None']
+  from | 00030053
+00030057 | CALL RAX
+  op | (unique, 0x75000, 8) COPY (register, 0x0, 8)
+  op | (register, 0x20, 8) INT_SUB (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  STORE (const, 0x1b1, 8) , (register, 0x20, 8) , (const, 0x30059, 8)
+  op |  ---  CALLIND (unique, 0x75000, 8)
+  in | ['register RAX', 'register RSP', 'scalar 0x8', 'scalar 0x30059']
+  out | ['register RSP']
+  refs | ['None', 'READ', 'None']
+  from | None
+00030059 | VPADDB XMM1,XMM1,XMM9
+  op | (unique, 0x1bf700, 16) COPY (const, 0x0, 16)
+  op | (unique, 0x1bf700, 1) INT_ADD (register, 0x1240, 1) , (register, 0x1440, 1)
+  op | (unique, 0x1bf701, 1) INT_ADD (register, 0x1241, 1) , (register, 0x1441, 1)
+  op | (unique, 0x1bf702, 1) INT_ADD (register, 0x1242, 1) , (register, 0x1442, 1)
+  op | (unique, 0x1bf703, 1) INT_ADD (register, 0x1243, 1) , (register, 0x1443, 1)
+  op | (unique, 0x1bf704, 1) INT_ADD (register, 0x1244, 1) , (register, 0x1444, 1)
+  op | (unique, 0x1bf705, 1) INT_ADD (register, 0x1245, 1) , (register, 0x1445, 1)
+  op | (unique, 0x1bf706, 1) INT_ADD (register, 0x1246, 1) , (register, 0x1446, 1)
+  op | (unique, 0x1bf707, 1) INT_ADD (register, 0x1247, 1) , (register, 0x1447, 1)
+  op | (unique, 0x1bf708, 1) INT_ADD (register, 0x1248, 1) , (register, 0x1448, 1)
+  op | (unique, 0x1bf709, 1) INT_ADD (register, 0x1249, 1) , (register, 0x1449, 1)
+  op | (unique, 0x1bf70a, 1) INT_ADD (register, 0x124a, 1) , (register, 0x144a, 1)
+  op | (unique, 0x1bf70b, 1) INT_ADD (register, 0x124b, 1) , (register, 0x144b, 1)
+  op | (unique, 0x1bf70c, 1) INT_ADD (register, 0x124c, 1) , (register, 0x144c, 1)
+  op | (unique, 0x1bf70d, 1) INT_ADD (register, 0x124d, 1) , (register, 0x144d, 1)
+  op | (unique, 0x1bf70e, 1) INT_ADD (register, 0x124e, 1) , (register, 0x144e, 1)
+  op | (unique, 0x1bf70f, 1) INT_ADD (register, 0x124f, 1) , (register, 0x144f, 1)
+  op | (register, 0x1240, 64) INT_ZEXT (unique, 0x1bf700, 16)
+  in | ['scalar 0x0', 'register XMM1_Ba', 'register XMM9_Ba', 'register XMM1_Bb', 'register XMM9_Bb', 'register XMM1_Bc', 'register XMM9_Bc', 'register XMM1_Bd', 'register XMM9_Bd', 'register XMM1_Be', 'register XMM9_Be', 'register XMM1_Bf', 'register XMM9_Bf', 'register XMM1_Bg', 'register XMM9_Bg', 'register XMM1_Bh', 'register XMM9_Bh', 'register XMM1_Bi', 'register XMM9_Bi', 'register XMM1_Bj', 'register XMM9_Bj', 'register XMM1_Bk', 'register XMM9_Bk', 'register XMM1_Bl', 'register XMM9_Bl', 'register XMM1_Bm', 'register XMM9_Bm', 'register XMM1_Bn', 'register XMM9_Bn', 'register XMM1_Bo', 'register XMM9_Bo', 'register XMM1_Bp', 'register XMM9_Bp']
+  out | ['register ZMM1']
+  refs | ['None', 'DATA', 'DATA', 'DATA', 'None']
+  from | 00030057
+0003005e | RET
+  op | (register, 0x288, 8) LOAD (const, 0x1b1, 8) , (register, 0x20, 8)
+  op | (register, 0x20, 8) INT_ADD (register, 0x20, 8) , (const, 0x8, 8)
+  op |  ---  RETURN (register, 0x288, 8)
+  in | ['register RSP', 'scalar 0x8']
+  out | ['register RSP', 'register RIP']
+  refs | ['None', 'None']
+  from | 00030059
+op | INT_ADD | LOAD | INVALID_OP | 2 | True | 10 | 54 | 59 | [True, False, False]
+seqnum | (ram, 0x30045, 2, 0) | 00030045 | 2 | 0
+inputs | None | None | ['(register, 0x0, 4)', '(const, 0xffffffff, 4)'] | True | False | 30463
+varnode | (register, 0x0, 4) | EAX | register:00000000 | register:00000000 | 0x00000000 | 782696448 | False | False | False | True | False | False | False | 0 | 4 | 548 | True | False | False | False
+varnode | (const, 0xffffffff, 4) | 0xffffffff | const:ffffffff | const:ffffffff | 0xffffffff | -929234945 | False | False | False | False | True | False | True | 4294967295 | 4 | 48 | False | True | False | False
+varnode | (const, 0x1b1, 4) | 0x1b1 | const:000001b1 | const:000001b1 | 0x000001b1 | 929235377 | False | False | False | False | True | False | True | 433 | 4 | 48 | False | True | False | False
+varnode | (unique, 0x8e00, 8) | u_8e00:8 | unique:00008e00 | unique:00008e00 | 0x00008e00 | -1949135360 | False | False | False | False | False | True | False | 36352 | 8 | 291 | False | False | True | False
+varnode | (ram, 0x30040, 8) | A_00030040:8 | 00030040 | 00030040 | 0x00030040 | -1206124480 | True | True | False | False | False | False | False | 196672 | 8 | 433 | False | False | False | True
+equal | True | False | False | 30348
+register | EAX | 0 | 32 | 4 | register:00000000 | 0 | True | False
+register named | EAX | None | xmmTmp1_Qa | xmmTmp1_Qa | None
+register at | EAX | 32 | None | None
+no handle | 3 | 4194304 | None | None | None | [] | <>
+fall from at 0 | None | 00000000

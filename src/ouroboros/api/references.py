@@ -40,7 +40,7 @@ from ouroboros.sleigh.types import (
 
 if TYPE_CHECKING:
     from ouroboros.api.flat import FlatProgramAPI
-    from ouroboros.sleigh.decoder import Decoded, FlowFlag, Scalar
+    from ouroboros.sleigh.decoder import Decoded, FlowFlag, Scalar, State
     from ouroboros.sleigh.language import Language
 
 
@@ -297,6 +297,23 @@ def _at(varnode: Varnode, space: int, offset: int) -> bool:
     return varnode.space == space and varnode.offset == offset
 
 
+# What an operation whose first input is an operand's place says of the operand's references.
+_TAKES = {
+    BRANCHIND: RefType.INDIRECTION,
+    CALLIND: RefType.INDIRECTION,
+    RETURN: RefType.INDIRECTION,
+    BRANCH: RefType.UNCONDITIONAL_JUMP,
+    CBRANCH: RefType.CONDITIONAL_JUMP,
+    CALL: RefType.UNCONDITIONAL_CALL,
+}
+
+
+def _read_write(read: bool, written: bool) -> RefType:
+    if read:
+        return RefType.READ_WRITE if written else RefType.READ
+    return RefType.WRITE if written else RefType.DATA
+
+
 class _Instruction:
     """One decoded instruction as Ghidra's prototype answers for it when it makes the
     instruction's references."""
@@ -346,6 +363,8 @@ class _Instruction:
         """The address an operand stands for, where it is a place in memory named outright, as
         Ghidra's prototype gives it (`getAddress`)."""
         hand = self.handles[operand]
+        if hand is None:
+            return []
         space = self.spaces[hand.space]
         # The language's register space is read as memory is, but Ghidra gives it a type of
         # its own (its delay is 0), and it is not memory.
@@ -360,6 +379,8 @@ class _Instruction:
             return OperandType.DYNAMIC
         code, indirect = operand_marks(self.decoded)[index]
         hand = self.handles[index]
+        if hand is None:
+            return OperandType.DYNAMIC
         flag = OperandType.INDIRECT if indirect else 0
         if hand.offset_space is not None:
             kind = OperandType.DYNAMIC
@@ -377,13 +398,15 @@ class _Instruction:
 
     def register(self, index: int) -> str | None:
         """The name of the register operand `index` stands for, as Ghidra's prototype gives
-        it (`getRegister`): its handle's, which may be wider than what it prints."""
+        it (`getRegister`): the one that holds its handle, which may be wider than what it
+        prints."""
         if not 0 <= index < len(self.handles):
             return None
         hand = self.handles[index]
-        if hand.space != self.language.register_space.index:
+        if hand is None or hand.space != self.language.register_space.index:
             return None
-        return self.language.register_name(hand.space, hand.value, hand.size)
+        found = self.language.register_holding(hand.space, hand.value, hand.size)
+        return None if found is None else found[0]
 
     def scalar(self, index: int) -> Scalar | None:
         """The number operand `index` stands for where its handle is a constant, as Ghidra's
@@ -391,7 +414,57 @@ class _Instruction:
         if not 0 <= index < len(self.handles):
             return None
         hand = self.handles[index]
-        return constant(self.language, hand) if hand.space == CONST_SPACE else None
+        if hand is None or hand.space != CONST_SPACE:
+            return None
+        return constant(self.language, hand)
+
+    def operand_ref_type(self, index: int) -> RefType | None:
+        """The type of operand `index`'s references, as Ghidra's prototype gives it
+        (`getOperandRefType`): by what the p-code does with the operand's place, or for
+        memory at a computed address with the temporary it is loaded into or stored from;
+        None past the operands, for one with no handle, and for an instruction with no
+        p-code."""
+        if not 0 <= index < len(self.handles) or not self.ops:
+            return None
+        hand = self.handles[index]
+        if hand is None:
+            return None
+        if hand.offset_space is not None:
+            return self._dynamic_ref_type(hand)
+        if hand.space == CONST_SPACE:
+            return RefType.DATA
+        place = Varnode(hand.space, hand.value & self.spaces[hand.space].mask, hand.size)
+        read = False
+        written = False
+        for op in self.ops:
+            taken = _TAKES.get(op.opcode)
+            if taken is not None and op.inputs[0] == place:
+                return taken
+            # Ghidra counts no use of a temporary.
+            if place.space != self.language.unique_space.index:
+                written = written or op.output == place
+                read = read or place in op.inputs
+        return _read_write(read, written)
+
+    def _dynamic_ref_type(self, hand: State) -> RefType:
+        """The type of a memory operand's references: read where the p-code loads into its
+        temporary, written where it stores the temporary at its address, and INDIRECTION
+        where control goes through the temporary. Ghidra names the temporary as the handle
+        has it, before the p-code makes it the instruction's own."""
+        assert hand.offset_space is not None
+        pointer = Varnode(hand.offset_space, hand.value, hand.offset_size)
+        temporary = Varnode(hand.temp_space, hand.temp_offset, hand.size)
+        read = False
+        written = False
+        for op in self.ops:
+            inputs = op.inputs
+            if op.opcode == LOAD:
+                read = read or op.output == temporary
+            elif op.opcode == STORE:
+                written = written or (inputs[1] == pointer and inputs[2] == temporary)
+            elif op.opcode in (BRANCHIND, CALLIND, RETURN) and inputs[0] == temporary:
+                return RefType.INDIRECTION
+        return _read_write(read, written)
 
     def _falls_to(self, kind: RefType, target: int) -> bool:
         return kind.isJump() and target == self.end and self.flow.hasFallthrough()
@@ -472,27 +545,8 @@ class _Instruction:
         return space.offset == self.ram.index and (offset.offset == target or offset == pointer)
 
     def _indirection(self, operand: int) -> bool:
-        """Whether an operand is what control goes through, as Ghidra's prototype finds an
-        operand's type INDIRECTION: its place, or for memory at a computed address the
-        temporary it is loaded into, is what an indirect branch, call or return takes; and
-        the operand is not first what a direct branch or call names. Ghidra names the
-        temporary as the handle has it, before the p-code makes it the instruction's own,
-        and a direct branch only by a place named outright."""
-        hand = self.handles[operand]
-        if hand.offset_space is not None:
-            place = Varnode(hand.temp_space, hand.temp_offset, hand.size)
-            named = None
-        elif hand.space == CONST_SPACE:
-            return False
-        else:
-            place = Varnode(hand.space, hand.value & self.spaces[hand.space].mask, hand.size)
-            named = place
-        for op in self.ops:
-            if op.opcode in (BRANCHIND, CALLIND, RETURN) and op.inputs[0] == place:
-                return True
-            if op.opcode in (BRANCH, CBRANCH, CALL) and op.inputs[0] == named:
-                return False
-        return False
+        """Whether an operand is what control goes through, as Ghidra finds it."""
+        return self.operand_ref_type(operand) is RefType.INDIRECTION
 
 
 def _used(

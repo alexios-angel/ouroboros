@@ -20,7 +20,7 @@ from tests.support import (
 
 from ouroboros.__main__ import main
 from ouroboros.api.java import Object
-from ouroboros.api.objects import Address, AddressFactory, AddressSpace
+from ouroboros.api.objects import Address, AddressFactory, AddressSpace, Register
 from ouroboros.api.script import Headless
 from ouroboros.api.script import run as run_script
 from ouroboros.sleigh.language import Space
@@ -41,16 +41,21 @@ def test_a_script_for_ghidra_prints_what_it_prints_under_ghidra(
 
 
 def run(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, args: tuple[str, ...] = ()
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    text: str,
+    args: tuple[str, ...] = (),
+    processor: str = "x86:LE:64:default",
 ) -> str:
-    """What a script of `text` prints, run on the sample and given `args`."""
+    """What a script of `text` prints, run on the sample loaded as `processor` and given
+    `args`."""
     scripts = tmp_path / "scripts"
     scripts.mkdir(exist_ok=True)
     (scripts / "Inline.py").write_text(text)
     sample = tmp_path / "sample.bin"
     sample.write_bytes(equate_sample())
     words = [str(tmp_path), "objects", "-import", str(sample), "-loader", "BinaryLoader"]
-    words += ["-loader-baseAddr", hex(DATA_BASE), "-processor", "x86:LE:64:default"]
+    words += ["-loader-baseAddr", hex(DATA_BASE), "-processor", processor]
     words += ["-noanalysis", "-scriptPath", str(scripts), "-postScript", "Inline.py", *args]
     assert main(["headless", *words, "-deleteProject"]) == 0
     return capsys.readouterr().out
@@ -252,6 +257,66 @@ def test_java_s_identity_hash_is_its_31_low_bits() -> None:
             return 0xFFFFFFFF
 
     assert Plain().hashCode() == 0x7FFFFFFF
+
+
+def test_a_space_of_ghidra_s_other_kind_is_memory_that_is_not_loaded() -> None:
+    # Every language has one; only p-code could name it.
+    other = AddressSpace(Space(1, "OTHER", "other", 8, False))
+    assert other.getType() == 7
+    assert other.isMemorySpace() and other.isNonLoadedMemorySpace()
+    assert not other.isLoadedMemorySpace()
+    assert Address(0, other).isNonLoadedMemoryAddress()
+
+
+def test_two_registers_of_one_name_at_two_places_are_two() -> None:
+    # x86's ESP is at 0x20 on x86-64 and at 0x10 on x86-32.
+    space = AddressSpace(Space(4, "register", "ram", 4, False))
+    assert Register("ESP", Address(0x20, space), 4) != Register("ESP", Address(0x10, space), 4)
+
+
+def test_the_p_code_of_one_operand_is_refused_by_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (
+        "from java.lang import UnsupportedOperationException\n"
+        "disassemble(toAddr(0x10000))\n"
+        "try:\n"
+        "    getInstructionAt(toAddr(0x10000)).getPcode(0)\n"
+        "except UnsupportedOperationException:\n"
+        "    print('refused')\n"
+    )
+    assert run(tmp_path, capsys, text) == "refused\n"
+
+
+def test_a_big_endian_register_at_a_place_ends_where_the_bytes_asked_for_end(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # On big-endian AArch64, w0 is the last 4 bytes of x0: 2 bytes at its start are in no
+    # register Ghidra knows by that size, and its last 2 are in w0, which starts 2 before them.
+    text = (
+        "language = currentProgram.getLanguage()\n"
+        "w0 = language.getRegister('w0')\n"
+        "for at in (w0.getAddress(), w0.getAddress().add(2)):\n"
+        "    found = language.getRegister(at, 2)\n"
+        "    print(found, found and found.getAddress())\n"
+    )
+    printed = run(tmp_path, capsys, text, processor="AARCH64:BE:64:v8A")
+    assert printed == "None None\nw0 register:00004004\n"
+
+
+def test_a_load_from_an_address_named_outright_reads_that_address(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # AArch64's load of a literal: Ghidra lists the address it reads, not the number.
+    text = (
+        "at = toAddr(0x40000)\n"
+        "createMemoryBlock('code', at, bytes.fromhex('1a21f698'), False)\n"
+        "disassemble(at)\n"
+        "instruction = getInstructionAt(at)\n"
+        "print(instruction, instruction.getInputObjects(), instruction.getResultObjects())\n"
+    )
+    printed = run(tmp_path, capsys, text, processor="AARCH64:LE:64:v8A")
+    assert printed == "ldrsw x26,0x2c420 [0002c420] [x26]\n"
 
 
 def test_two_spaces_are_one_where_ghidra_takes_them_as_one() -> None:

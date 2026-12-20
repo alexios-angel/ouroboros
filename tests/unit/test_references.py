@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tests.pcode.test_operands_golden import language
 from tests.support import DATA_BASE
 from tests.unit.test_flat_data import loaded
 from tests.unit.test_objects import run
@@ -28,7 +29,7 @@ from ouroboros.api.references import (
     _touched,
     flow_type,
 )
-from ouroboros.sleigh.decoder import _HANDLE, _NEXT2, FlowFlag, Noted
+from ouroboros.sleigh.decoder import _HANDLE, _NEXT2, FlowFlag, Noted, decode
 from ouroboros.sleigh.types import (
     BRANCH,
     BRANCHIND,
@@ -229,7 +230,9 @@ def test_an_operand_is_what_control_goes_through_only_where_ghidra_says() -> Non
     gone.ops = [RawPcodeOp(BRANCH, None, (place,)), *gone.ops]
     assert not gone._indirection(0)
     # Memory at a computed address: the temporary as the handle names it.
-    handle = SimpleNamespace(offset_space=4, temp_space=UNIQUE, temp_offset=0x80, size=8)
+    handle = SimpleNamespace(
+        offset_space=4, value=0, offset_size=8, temp_space=UNIQUE, temp_offset=0x80, size=8
+    )
     loaded = built([RawPcodeOp(CALLIND, None, (temporary(0x80),))], [], RefType.COMPUTED_CALL)
     loaded.handles = [handle]
     assert loaded._indirection(0)
@@ -241,6 +244,25 @@ def test_an_operand_is_what_control_goes_through_only_where_ghidra_says() -> Non
     gone.handles = [SimpleNamespace(offset_space=None, space=0, value=0x6000, size=8)]
     gone.ops = [RawPcodeOp(BRANCHIND, None, (const(0x6000),))]
     assert not gone._indirection(0)
+
+
+def test_an_operand_s_reference_type_is_what_the_p_code_does_with_its_place() -> None:
+    # An indirect call through the operand's place goes through it.
+    called = built([RawPcodeOp(CALLIND, None, (ram(0x6000),))], [], RefType.COMPUTED_CALL)
+    called.handles = [SimpleNamespace(offset_space=None, space=RAM, value=0x6000, size=8)]
+    assert called.operand_ref_type(0) is RefType.INDIRECTION
+    # Control goes through a branch's first input alone: AArch64's `csinc x0,x10,x9,eq`
+    # branches on the flag its last operand is, and only reads it.
+    lang, context = language("AARCH64:LE:64:v8A", False)
+    decoded = decode(lang, bytes.fromhex("4005899a") + bytes(16), 0x10000, context)
+    assert _Instruction(lang, decoded).operand_ref_type(3) is RefType.READ
+    # A register operand is the smallest register that holds its handle's bytes.
+    x86, _ = language("x86:LE:64:default", False)
+    called.language = x86
+    called.handles = [
+        SimpleNamespace(offset_space=None, space=x86.register_space.index, value=0, size=3)
+    ]
+    assert called.register(0) == "EAX"
 
 
 def test_clearing_the_listing_takes_away_the_references_kept_there(

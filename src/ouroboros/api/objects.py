@@ -70,9 +70,12 @@ from ouroboros.core.grammar import Grammar
 from ouroboros.db.program import Function as FunctionRecord
 from ouroboros.db.program import InstructionRow, Segment
 from ouroboros.sleigh import decoder
+from ouroboros.sleigh.types import BRANCH, CALL, CBRANCH, CONST_SPACE, LOAD, OPCODES, STORE
 
 if TYPE_CHECKING:
     from ouroboros.sleigh.language import Space
+    from ouroboros.sleigh.types import RawPcodeOp
+    from ouroboros.sleigh.types import Varnode as Place
 
 LONG = 1 << 64
 
@@ -171,6 +174,13 @@ class AddressSpace(
     def __init__(self, space: Space) -> None:
         self.space = space
 
+    def getType(self) -> int:
+        """Ghidra's kind of space: constant (0), memory (1), temporary (3), register (4) or
+        other (7). The register space is the one named so."""
+        if self.space.name == "register":
+            return 4
+        return {"const": 0, "unique": 3, "other": 7}.get(self.space.kind, 1)
+
     def getName(self) -> str:
         return self.space.name
 
@@ -186,13 +196,13 @@ class AddressSpace(
 
     def getSpaceID(self) -> int:
         """Ghidra's number for the space: its index in the language, the size of its
-        addresses and its kind, memory (1)."""
+        addresses and its kind."""
         size = {8: 0, 16: 1, 32: 2, 64: 3}.get(self.getSize(), 7)
-        return self.space.index << 7 | size << 4 | 1
+        return self.space.index << 7 | size << 4 | self.getType()
 
     def hashCode(self) -> int:
-        # Ghidra's: the hash of its name, with its kind, memory (1), mixed in.
-        return java.java_hash(self.getName()) ^ 1
+        # Ghidra's: the hash of its name, with its kind mixed in.
+        return java.java_hash(self.getName()) ^ self.getType()
 
     def getMinAddress(self) -> Address:
         return Address(0, self)
@@ -218,25 +228,28 @@ class AddressSpace(
         return _long(offset & self.space.mask)
 
     def isMemorySpace(self) -> bool:
-        return True
+        return self.getType() in (1, 7)
 
     def isLoadedMemorySpace(self) -> bool:
-        return True
+        return self.getType() == 1
 
     def isNonLoadedMemorySpace(self) -> bool:
-        return False
+        return self.getType() == 7
 
     def isStackSpace(self) -> bool:
         return False
 
     def isRegisterSpace(self) -> bool:
-        return False
+        return self.getType() == 4
 
     def isConstantSpace(self) -> bool:
-        return False
+        return self.getType() == 0
 
     def isUniqueSpace(self) -> bool:
-        return False
+        return self.getType() == 3
+
+    def showSpaceName(self) -> bool:
+        return self.getType() != 1
 
     def isOverlaySpace(self) -> bool:
         return False
@@ -245,7 +258,7 @@ class AddressSpace(
         return False
 
     def hasSignedOffset(self) -> bool:
-        return False
+        return self.getType() == 0
 
     def toString(self) -> str:
         return f"{self.space.name}:"
@@ -381,25 +394,25 @@ class Address(
         return other.space == self.space
 
     def isMemoryAddress(self) -> bool:
-        return True
+        return self.space.isMemorySpace()
 
     def isLoadedMemoryAddress(self) -> bool:
-        return True
+        return self.space.isLoadedMemorySpace()
 
     def isNonLoadedMemoryAddress(self) -> bool:
-        return False
+        return self.space.isNonLoadedMemorySpace()
 
     def isStackAddress(self) -> bool:
         return False
 
     def isRegisterAddress(self) -> bool:
-        return False
+        return self.space.isRegisterSpace()
 
     def isConstantAddress(self) -> bool:
-        return False
+        return self.space.isConstantSpace()
 
     def isUniqueAddress(self) -> bool:
-        return False
+        return self.space.isUniqueSpace()
 
     def isExternalAddress(self) -> bool:
         return False
@@ -409,9 +422,12 @@ class Address(
 
     def toString(self, first: bool | str | None = None, digits: bool | int = 8) -> str:
         """As Ghidra writes the address: `toString()`, `toString(prefix)`,
-        `toString(showSpace)`, `toString(showSpace, pad)` or `toString(showSpace, digits)`."""
+        `toString(showSpace)`, `toString(showSpace, pad)` or `toString(showSpace, digits)`.
+        The space is shown, unless asked otherwise, for any but memory."""
         if isinstance(first, str):
-            return first + self.toString(False)
+            return first + self.toString(not first and self.space.showSpaceName())
+        if first is None:
+            first = self.space.showSpaceName()
         if isinstance(digits, bool):
             digits = 16 if digits else 8
         width = min(digits, (self.space.getSize() - 1) // 4 + 1)
@@ -996,7 +1012,26 @@ class Program(
 
     def __init__(self, program: flat.Program) -> None:
         super().__init__(program)
-        self._space = AddressSpace(program.api.analysis.language.default_space)
+        language = program.api.analysis.language
+        self._spaces = [AddressSpace(space) for space in language.spaces]
+        self._space = self._spaces[language.default_space.index]
+
+    def getLanguage(self) -> Language:
+        return Language(self)
+
+    def _register(self, name: str) -> Register | None:
+        found = self._inner.api.analysis.language.register_named(name)
+        if found is None:
+            return None
+        named, space, offset, size = found
+        return Register(named, Address(offset, self._spaces[space]), size)
+
+    def _register_at(self, space: int, offset: int, size: int) -> Register | None:
+        """The register Ghidra's language gives for `size` bytes at `offset` of a space."""
+        found = self._inner.api.analysis.language.register_holding(space, offset, size)
+        if found is None:
+            return None
+        return Register(found[0], Address(found[1], self._spaces[space]), found[2])
 
     def getExecutableFormat(self) -> str:
         made = self._inner.getExecutableFormat()
@@ -2247,10 +2282,13 @@ class ReferenceManager(
 
 
 class Register(Bean, java="ghidra.program.model.lang.Register"):
-    """A register of the language, as Ghidra's `Register` answers: by its name."""
+    """A register of the language, as Ghidra's `Register` answers: its name, and the bytes
+    of the register space it takes."""
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, address: Address, size: int) -> None:
         self._name = name
+        self._address = address
+        self._size = size
 
     def getName(self) -> str:
         return self._name
@@ -2258,15 +2296,191 @@ class Register(Bean, java="ghidra.program.model.lang.Register"):
     toString = getName
     __str__ = getName
 
+    def getAddress(self) -> Address:
+        return self._address
+
+    def getOffset(self) -> int:
+        return java.cast(self._address, 32)
+
+    def getBitLength(self) -> int:
+        return 8 * self._size
+
+    def getMinimumByteSize(self) -> int:
+        return self._size
+
+    def _key(self) -> tuple[str, int, int]:
+        return (self._name, self._size, int(self._address))
+
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, Register) and other._name == self._name
+        return isinstance(other, Register) and other._key() == self._key()
 
     def hashCode(self) -> int:
-        # ponytail: Ghidra's is the register's offset; `ouro` keeps only its name, which
-        # gives a hash that agrees with equality all the same.
-        return java.java_hash(self._name)
+        return self.getOffset()
 
     __hash__ = hashCode
+
+
+class Language(
+    Bean,
+    java="ghidra.program.model.lang.Language",
+    interface=True,
+    impl="ghidra.app.plugin.processors.sleigh.SleighLanguage",
+):
+    """The program's language, as Ghidra's `Language` finds its registers."""
+
+    def __init__(self, program: Program) -> None:
+        self._program = program
+
+    def getRegister(self, where: str | Address, size: int | None = None) -> Register | None:
+        """The register of a name, in Ghidra's case; or the smallest that holds `size`
+        bytes at an address."""
+        if isinstance(where, str):
+            return self._program._register(where)
+        if size is None:
+            raise UnsupportedOperationException(
+                "ouro finds a register at an address only with the size asked for"
+            )
+        return self._program._register_at(where.space.space.index, int(where), size)
+
+
+class SequenceNumber(Bean, java="ghidra.program.model.pcode.SequenceNumber"):
+    """Where an operation of p-code is, as Ghidra's `SequenceNumber` says: its instruction's
+    address, and its place among the instruction's operations."""
+
+    def __init__(self, target: Address, time: int) -> None:
+        self._target = target
+        self._time = time
+
+    def getTarget(self) -> Address:
+        return self._target
+
+    def getTime(self) -> int:
+        return self._time
+
+    def getOrder(self) -> int:
+        return 0
+
+    def toString(self) -> str:
+        space = self._target.space.getName()
+        return f"({space}, 0x{int(self._target):x}, {self._time}, 0)"
+
+    __str__ = toString
+
+
+class Varnode(Bean, java="ghidra.program.model.pcode.Varnode"):
+    """A place p-code reads or writes, as Ghidra's `Varnode` answers: an address in one of
+    the language's spaces, and a size."""
+
+    def __init__(self, address: Address, size: int) -> None:
+        self._address = address
+        self._size = size
+
+    def getAddress(self) -> Address:
+        return self._address
+
+    def getOffset(self) -> int:
+        return self._address.getOffset()
+
+    def getSize(self) -> int:
+        return self._size
+
+    def getSpace(self) -> int:
+        return self._address.space.getSpaceID()
+
+    def isAddress(self) -> bool:
+        return self._address.space.getType() == 1
+
+    def isRegister(self) -> bool:
+        return self._address.space.isRegisterSpace()
+
+    def isConstant(self) -> bool:
+        return self._address.space.isConstantSpace()
+
+    def isUnique(self) -> bool:
+        return self._address.space.isUniqueSpace()
+
+    def toString(self, language: Language | None = None) -> str:
+        """As Ghidra writes it: `(space, 0xoffset, size)`; or for a language, the name of
+        the register that holds it, `u_<offset>:<size>` for a temporary, and the number for
+        a constant."""
+        offset = int(self._address)
+        if language is None:
+            return f"({self._address.space.getName()}, 0x{offset:x}, {self._size})"
+        if self.isAddress() or self.isRegister():
+            register = language.getRegister(self._address, self._size)
+            if register is not None:
+                return register.getName()
+        if self.isUnique():
+            return f"u_{offset:x}:{self._size}"
+        if self.isConstant():
+            return f"0x{offset:x}"
+        return f"A_{self._address}:{self._size}"
+
+    __str__ = toString
+
+    def _key(self) -> tuple[int, int, int]:
+        return (int(self._address), self._size, self.getSpace())
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Varnode) and other._key() == self._key()
+
+    def hashCode(self) -> int:
+        offset = int(self._address)
+        hashed = 31 * (31 * (31 + java.cast(offset ^ offset >> 32, 32)) + self._size)
+        return java.cast(hashed + self.getSpace(), 32)
+
+    __hash__ = hashCode
+
+
+class PcodeOp(Bean, java="ghidra.program.model.pcode.PcodeOp"):
+    """An operation of an instruction's p-code, as Ghidra's `PcodeOp` answers. The class
+    holds Ghidra's number for each operation, by Ghidra's name for it (`PcodeOp.INT_ADD`)."""
+
+    def __init__(
+        self, code: int, output: Varnode | None, inputs: list[Varnode], seqnum: SequenceNumber
+    ) -> None:
+        self._code = code
+        self._output = output
+        self._inputs = inputs
+        self._seqnum = seqnum
+
+    def getMnemonic(self: PcodeOp | int) -> str:
+        """The operation's name; asked of the class with a number, that number's."""
+        code = self if isinstance(self, int) else self._code
+        return OPCODES.get(code, "INVALID_OP")
+
+    def getOpcode(self) -> int:
+        return self._code
+
+    def getOutput(self) -> Varnode | None:
+        return self._output
+
+    def getInputs(self) -> list[Varnode]:
+        return list(self._inputs)
+
+    def getInput(self, index: int) -> Varnode | None:
+        return self._inputs[index] if 0 <= index < len(self._inputs) else None
+
+    def getNumInputs(self) -> int:
+        return len(self._inputs)
+
+    def getSeqnum(self) -> SequenceNumber:
+        return self._seqnum
+
+    def isAssignment(self) -> bool:
+        return self._output is not None
+
+    def toString(self) -> str:
+        output = " --- " if self._output is None else str(self._output)
+        return f"{output} {self.getMnemonic()} " + " , ".join(map(str, self._inputs))
+
+    __str__ = toString
+
+
+# Ghidra's names for the operations, where they are not the names it prints.
+_FLOATS = {"INT2FLOAT", "FLOAT2FLOAT", "TRUNC", "CEIL", "FLOOR", "ROUND"}
+for _code, _name in OPCODES.items():
+    setattr(PcodeOp, "FLOAT_" + _name if _name in _FLOATS else _name, _code)
 
 
 class Scalar(Bean, java="ghidra.program.model.scalar.Scalar"):
@@ -2376,7 +2590,7 @@ class Instruction(
 
     def _object(self, thing: decoder.Scalar | int | str) -> Any:
         if isinstance(thing, str):
-            return Register(thing)
+            return self._program._register(thing)
         if isinstance(thing, int):
             return self._at(thing)
         return Scalar(thing.bits, thing.value, thing.signed)
@@ -2404,7 +2618,104 @@ class Instruction(
 
     def getRegister(self, index: int) -> Register | None:
         name = self._decoding.register(index)
-        return None if name is None else Register(name)
+        return None if name is None else self._program._register(name)
+
+    def getOperandRefType(self, index: int) -> RefType | None:
+        return self._decoding.operand_ref_type(index)
+
+    def getPcode(self, overrides: bool = False) -> list[PcodeOp]:
+        """The instruction's p-code, as Ghidra gives it. `ouro` keeps no flow overrides, so
+        with them it is the same."""
+        if not isinstance(overrides, bool):
+            raise UnsupportedOperationException("ouro gives no p-code of one operand")
+        at = self.getMinAddress()
+        ops = enumerate(self._decoding.ops)
+        return [self._op(op, SequenceNumber(at, time)) for time, op in ops]
+
+    def _varnode(self, place: Place) -> Varnode:
+        return Varnode(Address(place.offset, self._program._spaces[place.space]), place.size)
+
+    def _op(self, op: RawPcodeOp, seqnum: SequenceNumber) -> PcodeOp:
+        inputs = [self._varnode(one) for one in op.inputs]
+        if op.opcode in (LOAD, STORE):
+            # `ouro` names the space of a load or store by its index, Ghidra by its number.
+            spaces = self._program._spaces
+            number = spaces[op.inputs[0].offset].getSpaceID()
+            inputs[0] = Varnode(Address(number, spaces[CONST_SPACE]), op.inputs[0].size)
+        output = None if op.output is None else self._varnode(op.output)
+        return PcodeOp(op.opcode, output, inputs, seqnum)
+
+    def _thing(self, place: Place) -> Any:
+        """What a varnode stands for, as Ghidra's prototype gives it: a number for a
+        constant, else the register that holds it or its address; None for a temporary."""
+        space = self._program._spaces[place.space]
+        if space.isConstantSpace():
+            return Scalar(min(64, 8 * place.size), place.offset, place.offset >= 1 << 63)
+        if space.getType() not in (1, 4):
+            return None
+        return self._program._register_at(place.space, place.offset, place.size) or Address(
+            place.offset, space
+        )
+
+    def _memory(self, op: RawPcodeOp) -> Address | None:
+        """The address a load or store names outright, where its address is a constant."""
+        spaces = self._program._spaces
+        if not spaces[op.inputs[1].space].isConstantSpace():
+            return None
+        return Address(op.inputs[1].offset, spaces[op.inputs[0].offset])
+
+    def _read(self, op: RawPcodeOp) -> list[Any]:
+        """What an operation reads, as Ghidra's prototype lists it: nothing of a branch or a
+        call, and of a load from an address named outright that address alone."""
+        code = op.opcode
+        if code in (CALL, BRANCH):
+            return []
+        memory = self._memory(op) if code == LOAD else None
+        if memory is not None:
+            return [memory]
+        first = 1 if code in (CBRANCH, STORE, LOAD) else 0
+        return [self._thing(one) for one in op.inputs[first:]]
+
+    def _written(self, op: RawPcodeOp) -> Any:
+        if op.opcode == STORE:
+            return self._memory(op)
+        return None if op.output is None else self._thing(op.output)
+
+    def _objects(self) -> tuple[java.HashSet, java.HashSet]:
+        """What the instruction's p-code reads before it writes it, and what it writes, as
+        Ghidra's prototype gathers them."""
+        read = java.HashSet()
+        written = java.HashSet()
+        for op in self._decoding.ops:
+            read.addAll(
+                one for one in self._read(op) if one is not None and not written.contains(one)
+            )
+            made = self._written(op)
+            if made is not None:
+                written.add(made)
+        return read, written
+
+    def getInputObjects(self) -> list[Any]:
+        """What the p-code reads before it writes it, in the order Java's `HashSet` walks."""
+        return list(self._objects()[0])
+
+    def getResultObjects(self) -> list[Any]:
+        """What the p-code writes, in the order Java's `HashSet` walks."""
+        return list(self._objects()[1])
+
+    def getFallFrom(self) -> Address | None:
+        """The instruction just before this one, where its flow goes on to this one, as
+        Ghidra finds it."""
+        # ponytail: Ghidra steps back over delay slots; no language `ouro` reads has one.
+        align = max(self._decoding.language.align, 1)
+        try:
+            before = self.getMinAddress().subtractNoWrap(align)
+        except AddressOverflowException:
+            return None
+        found = self._program.getListing().getInstructionContaining(before)
+        if found is None or found.getFallThrough() != self.getMinAddress():
+            return None
+        return found.getMinAddress()
 
     def getScalar(self, index: int) -> Scalar | None:
         found = self._decoding.scalar(index)
@@ -2744,7 +3055,16 @@ PACKAGES: dict[str, dict[str, type]] = {
         "MemoryBlock": MemoryBlock,
         "MemoryConflictException": MemoryConflictException,
     },
-    "ghidra.program.model.lang": {"OperandType": OperandType, "Register": Register},
+    "ghidra.program.model.lang": {
+        "Language": Language,
+        "OperandType": OperandType,
+        "Register": Register,
+    },
+    "ghidra.program.model.pcode": {
+        "PcodeOp": PcodeOp,
+        "SequenceNumber": SequenceNumber,
+        "Varnode": Varnode,
+    },
     "ghidra.program.model.listing": {
         "Function": Function,
         "FunctionManager": FunctionManager,

@@ -809,14 +809,31 @@ def operand_marks(decoded: Decoded) -> list[tuple[bool, bool]]:
     return [(bool(ct.operands[piece].code), piece in targets) for piece in pieces]
 
 
-def operand_handles(decoded: Decoded) -> list[State]:
+def operand_handles(decoded: Decoded) -> list[State | None]:
     """What each operand of `decoded` stands for, in the order the operands print, as
     Ghidra's prototype finds an operand's handle: memory at a computed address where its
-    `offset_space` is set, else a varnode or a constant."""
+    `offset_space` is set, else a varnode or a constant; None for an operand whose
+    constructor exports nothing, which Ghidra's handle calls invalid."""
     state, pieces = _printed(decoded)
     # An operand's state is made in the order of the constructor's operands, which is the
     # order SLEIGH numbers them in.
-    return [state.subs[piece] for piece in pieces]
+    subs = [state.subs[piece] for piece in pieces]
+    return [sub if _exports(sub) else None for sub in subs]
+
+
+def _exports(state: State) -> bool:
+    """Whether the operand at `state` has a handle: one that is no subtable has; a
+    constructor has where it exports something, and where that is an operand's handle passed
+    on, where that operand has."""
+    ct = state.ct
+    if ct is None:
+        return True
+    if ct.template is None or ct.template[2] is None:
+        return False
+    space = ct.template[2][0]
+    if space[0] == _HANDLE and space[2] == _V_SPACE:
+        return _exports(state.subs[space[1]])
+    return True
 
 
 def _printed(decoded: Decoded) -> tuple[State, list[int]]:

@@ -278,6 +278,32 @@ class Language:
         ).fetchone()
         return None if row is None else row[0]
 
+    def register_named(self, name: str) -> tuple[str, int, int, int] | None:
+        """The register Ghidra's language gives for a name: the one whose name, lower-cased
+        or upper-cased, it is; its own name, space, offset and size. No two registers' names
+        differ in case alone."""
+        row = self._db.execute(
+            "SELECT name, space, offset, size FROM registers "
+            "WHERE ? IN (name, lower(name), upper(name))",
+            (name,),
+        ).fetchone()
+        return None if row is None else (row[0], row[1], row[2], row[3])
+
+    def register_holding(self, space: int, offset: int, size: int) -> tuple[str, int, int] | None:
+        """The register Ghidra's language gives for `size` bytes at `offset` of `space`
+        (`getRegister(address, size)`): the smallest that holds them from its first byte,
+        or on a big-endian space up to its last."""
+        # ponytail: the context register is among them, where Ghidra leaves it out; no
+        # p-code names it.
+        big = self.spaces[space].bigendian
+        where = "offset + size" if big else "offset"
+        row = self._db.execute(
+            f"SELECT name, offset, size FROM registers WHERE space = ? AND {where} = ? "
+            "AND size >= ? ORDER BY size LIMIT 1",
+            (space, offset + size if big else offset, size),
+        ).fetchone()
+        return None if row is None else (row[0], row[1], row[2])
+
     def registers_end(self) -> int:
         """One past the last byte of the register space that a named register takes up."""
         (end,) = self._db.execute(
