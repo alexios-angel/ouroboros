@@ -207,7 +207,7 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint64_t local_3 = virt_steps(local_1);
     uint32_t local_4 = plain_steps(local_1);
     uint64_t local_5 = virt_gcd(local_1, local_2);
-    __printf_chk(2, "%u %u %u %u %u %u\n", (uint64_t)plain_gcd(local_1, local_2), (uint64_t)(uint32_t)local_5, (uint64_t)local_4, (uint64_t)(uint32_t)local_3);
+    __printf_chk(2, "%u %u %u %u %u %u\n", plain_gcd(local_1, local_2), (uint32_t)local_5, local_4, (uint32_t)local_3);
     return 0;
 }
 

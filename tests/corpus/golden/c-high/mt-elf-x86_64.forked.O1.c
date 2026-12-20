@@ -91,7 +91,7 @@ uint64_t main(void)
     /* in the parent process */
     waitpid((uint64_t)(uint32_t)local_1, &frame_14, 0);
     uint8_t frame_13;
-    __printf_chk(2, "child %d\n", (uint64_t)frame_13);
+    __printf_chk(2, "child %d\n", frame_13);
     return 0;
 }
 

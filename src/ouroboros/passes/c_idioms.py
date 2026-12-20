@@ -12,6 +12,8 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
+import ouroboros.abi.printf as printf
+from ouroboros.abi import prototypes
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.passes.context import FunctionContext
@@ -206,12 +208,44 @@ def implied(op: c.CastOp, returns: Attribute) -> None:
         op.properties["implicit"] = IntAttr(1)
 
 
+def formatted(op: c.CallOp, context: FunctionContext) -> None:
+    """No cast on an argument that a function of the printf family reads at as many
+    bits without it, as the format's text says how many bits that is."""
+    known = prototypes.LIBRARY.get(op.callee.data if op.callee else "")
+    if known is None or known.format is None or known.scans:
+        return
+    arguments = op.arguments
+    template = arguments[known.format].owner if known.format < len(arguments) else None
+    if not isinstance(template, c.StringOp):
+        return
+    analysis = context.analysis
+    windows = analysis.program.meta("os") == "windows"
+    read = printf.widths(template.text.data, word=analysis.pointer_size, windows=windows)
+    # A call may be given fewer arguments than its format asks for, or more.
+    for value, bits in zip(arguments[known.format + 1 :], read or (), strict=False):
+        while isinstance(cast := value.owner, c.CastOp) and unneeded(cast, bits):
+            value = cast.operand
+            cast.result.replace_all_uses_with(value)
+            Rewriter.erase_op(cast)
+
+
+def unneeded(cast: c.CastOp, bits: int) -> bool:
+    """Whether a function that reads `bits` bits of an argument reads the same without
+    this cast between whole numbers: the cast makes at least that many bits, and C
+    gives its operand as that many, widened to an `int` where it is narrower."""
+    inner, outer = cast.operand.type, cast.result.type
+    if not isinstance(inner, c.IntType) or not isinstance(outer, c.IntType):
+        return False
+    return max(inner.bits.data, 32) == bits <= outer.bits.data
+
+
 @register_pass
 class Operators:
     """Writes C's operators where they say more: `x op= y`, `x++` or `x--` for an
     assignment that reads the place it writes, `&&` or `||` for a choice between a truth
     and 0 or 1, `!` taken into the comparisons it turns over, a number compared with
-    something else on the right, and no cast where C makes it anyway."""
+    something else on the right, and no cast where C makes it anyway or where the
+    function of the printf family it is given to reads the same without it."""
 
     name = "c_operators"
 
@@ -231,6 +265,8 @@ class Operators:
                 mirrored(op)
             elif isinstance(op, c.CastOp):
                 implied(op, returns)
+            elif isinstance(op, c.CallOp):
+                formatted(op, context)
 
 
 # Loops

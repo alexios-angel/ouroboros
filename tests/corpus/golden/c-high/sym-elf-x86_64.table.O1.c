@@ -59,7 +59,7 @@ uint64_t frame_dummy(void)
 
 uint64_t say(uint64_t param_1, uint32_t param_2)
 {
-    return __printf_chk(2, "%s %u\n", param_1, (uint64_t)param_2);
+    return __printf_chk(2, "%s %u\n", param_1, param_2);
 }
 
 uint64_t masked(uint32_t param_1)

@@ -56,7 +56,7 @@ uint64_t main(uint32_t param_1)
     uint64_t local_10 = apply(param_1, 6, 7);
     uint64_t local_11 = (uint64_t)(param_1 & 0x3) << 4;
     uint64_t local_12 = total_name_length(&points, 4);
-    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_11 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_11 + 0x104024)), local_12, (uint64_t)(uint32_t)local_10);
+    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_11 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_11 + 0x104024), local_12, (uint32_t)local_10);
     return 0;
 }
 

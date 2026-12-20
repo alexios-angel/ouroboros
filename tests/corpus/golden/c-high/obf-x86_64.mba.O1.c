@@ -114,7 +114,7 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint32_t local_3 = mba_or(local_1, local_2);
     uint32_t local_4 = mba_xor(local_1, local_2);
     uint32_t local_5 = mba_sub(local_1, local_2);
-    __printf_chk(2, "%u %u %u %u %lu %u %d %d\n", (uint64_t)mba_add(local_1, local_2), (uint64_t)local_5, (uint64_t)local_4, (uint64_t)local_3);
+    __printf_chk(2, "%u %u %u %u %lu %u %d %d\n", mba_add(local_1, local_2), local_5, local_4, local_3);
     return 0;
 }
 

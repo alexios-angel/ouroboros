@@ -117,7 +117,7 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
     }
     uint64_t local_4 = never(local_3);
     uint32_t local_5 = low_bits(local_3);
-    __printf_chk(2, "%d %d %d\n", (uint64_t)gate(local_3, local_2), (uint64_t)local_5, (uint64_t)(uint32_t)local_4);
+    __printf_chk(2, "%d %d %d\n", gate(local_3, local_2), local_5, (uint32_t)local_4);
     return 0;
 }
 

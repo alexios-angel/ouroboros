@@ -19,7 +19,7 @@ uint64_t main(void)
     /* in the parent process */
     waitpid(local_1, &frame_14, 0);
     uint8_t frame_13;
-    printf("child %d\n", (uint64_t)frame_13);
+    printf("child %d\n", frame_13);
     return 0;
 }
 

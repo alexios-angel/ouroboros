@@ -107,7 +107,7 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
         local_16 = local_17;
         local_17 = local_19;
     }
-    __printf_chk(2, "gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_18, local_15, (uint64_t)local_14, (uint64_t)local_6);
+    __printf_chk(2, "gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_18, local_15, local_14, local_6);
     return 0;
 }
 

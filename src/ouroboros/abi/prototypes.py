@@ -16,6 +16,9 @@ class Known(NamedTuple):
     returns: bool = True
     # The argument that is a printf-style format, when more arguments follow it.
     format: int | None = None
+    # Whether the arguments after the format are where to store what is read, as
+    # `scanf`'s are, and not values to write.
+    scans: bool = False
 
 
 LIBRARY: dict[str, Known] = {
@@ -23,8 +26,8 @@ LIBRARY: dict[str, Known] = {
     "fprintf": Known(2, format=1), "__fprintf_chk": Known(3, format=2),
     "sprintf": Known(2, format=1), "snprintf": Known(3, format=2),
     "__sprintf_chk": Known(4, format=3), "__snprintf_chk": Known(5, format=4),
-    "scanf": Known(1, format=0), "__isoc99_scanf": Known(1, format=0),
-    "sscanf": Known(2, format=1), "__isoc99_sscanf": Known(2, format=1),
+    "scanf": Known(1, format=0, scans=True), "__isoc99_scanf": Known(1, format=0, scans=True),
+    "sscanf": Known(2, format=1, scans=True), "__isoc99_sscanf": Known(2, format=1, scans=True),
     "puts": Known(1), "putchar": Known(1), "fputs": Known(2), "fputc": Known(2),
     "putc": Known(2), "getchar": Known(0), "fgets": Known(3), "fopen": Known(2),
     "fclose": Known(1), "fread": Known(4), "fwrite": Known(4), "fflush": Known(1),

@@ -50,7 +50,7 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
     }
     uint8_t local_5 = gate(local_1, local_2);
     uint32_t local_6 = low_bits(local_1);
-    printf("%d %d %d\n", (uint64_t)local_5, (uint64_t)local_6, (uint64_t)never(local_1));
+    printf("%d %d %d\n", local_5, local_6, never(local_1));
     return 0;
 }
 

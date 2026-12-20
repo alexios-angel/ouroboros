@@ -129,7 +129,7 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint32_t local_4 = (uint32_t)(local_1 >> 31) >> 29;
     uint64_t local_5 = classify(((local_1 + local_4) & 0x7) - local_4);
     uint64_t local_6 = fib(local_1);
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint64_t)gcd(local_1 * 12, 18), local_6, (uint64_t)(uint32_t)local_5, (uint64_t)local_3, (uint64_t)local_2);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), local_6, (uint32_t)local_5, local_3, local_2);
     return 0;
 }
 

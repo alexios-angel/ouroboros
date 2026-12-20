@@ -104,7 +104,7 @@ uint8_t main(uint32_t param_1, uint64_t *param_2)
     uint64_t local_1 = stops(param_1);
     uint64_t local_2 = fresh();
     uint32_t local_3 = copied(param_1);
-    __printf_chk(2, "%d %d %d %d\n", (uint64_t)(uint32_t)length(), (uint64_t)local_3, (uint64_t)(uint32_t)local_2, (uint64_t)(uint32_t)local_1);
+    __printf_chk(2, "%d %d %d %d\n", (uint32_t)length(), local_3, (uint32_t)local_2, (uint32_t)local_1);
     return *param_2 == 0;
 }
 

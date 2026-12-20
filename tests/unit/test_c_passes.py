@@ -129,10 +129,10 @@ class Built:
             yield
         self.block.add_op(c.IfOp(regions=[cond, Region(then), Region(Block())]))
 
-    def printed(self, *passes: str) -> str:
+    def printed(self, *passes: str, context: object = None) -> str:
         module = ModuleOp([self.function])
         for name in passes:
-            registry.get("passes", name).apply(module, cast(Any, None))
+            registry.get("passes", name).apply(module, cast(Any, context))
         module.verify()
         return Writer(self.function, cplusplus=False).text({})
 
@@ -1339,4 +1339,78 @@ def test_a_variable_called_or_set_where_it_is_declared_stays_one() -> None:
         "    (*(code *)c)(a);\n"
         "    *(uint8_t *)l = 1;\n"
         "}\n"
+    )
+
+
+# Arguments of the printf family
+
+
+U8_P = c.PointerType(U8)
+
+
+def string(f: Built, text: str) -> SSAValue:
+    return f.add(
+        c.StringOp(properties={"text": StringAttr(text)}, result_types=[c.PointerType(U8)])
+    )
+
+
+def widened(f: Built, place: SSAValue, *kinds: Attribute) -> SSAValue:
+    """`place` read, then cast to each of `kinds` in turn."""
+    value = f.read(place)
+    for kind in kinds:
+        value = converted(f, kind, value)
+    return value
+
+
+def printed_calls(f: Built) -> None:
+    """Calls whose arguments are cast to other widths than they have."""
+    u64 = c.IntType.of(64)
+    x, y, s = f.local("x"), f.local("y", u64), f.local("s", c.IntType.of(32, True))
+    ch, h, p = f.local("ch", U8), f.local("h", c.IntType.of(128)), f.local("p", c.PointerType(U32))
+    arguments = [(x, u64), (s, U32, u64), (ch, u64), (x, u64), (y, U32, u64), (x, u64)]
+    arguments += [(h, u64), (s, c.IntType.of(64, True)), (x, u64), (x, U8)]
+    template = string(f, "%d %u %c %ld %d %s %d %d %zu %d")
+    f.statement(f.call("printf", template, *(widened(f, *each) for each in arguments)))
+    f.statement(f.call("__printf_chk", f.const(2), string(f, "%d"), widened(f, x, u64)))
+    f.statement(f.call("printf", string(f, "%d"), widened(f, x, u64), widened(f, x, u64)))
+    # A floating-point conversion is read from other registers than the rest.
+    f.statement(f.call("printf", string(f, "%f %d"), widened(f, x, u64)))
+    f.statement(f.call("printf", string(f, "%d %s"), widened(f, p, u64), widened(f, y, U8_P)))
+    for callee in ("scanf", "g"):
+        f.statement(f.call(callee, string(f, "%d"), widened(f, x, u64)))
+    f.statement(f.call("puts", widened(f, x, u64)))
+    f.statement(f.call("printf", f.read(x), widened(f, x, u64)))
+    f.statement(f.call("__printf_chk", f.const(2)))
+
+
+def printing(system: str) -> str:
+    """`printed_calls` after the operators pass, in a 64-bit program of `system`."""
+    f = Built()
+    printed_calls(f)
+    analysis = SimpleNamespace(pointer_size=8, program=SimpleNamespace(meta={"os": system}.get))
+    text = f.printed("c_operators", context=SimpleNamespace(analysis=analysis))
+    return text.split("\n\n")[1]
+
+
+def test_an_argument_of_the_printf_family_is_not_cast_where_it_is_read_the_same() -> None:
+    kept = (
+        '    __printf_chk(2, "%d", x);\n'
+        '    printf("%d", x, (uint64_t)x);\n'
+        '    printf("%f %d", (uint64_t)x);\n'
+        '    printf("%d %s", (uint64_t)p, (uint8_t *)y);\n'
+        '    scanf("%d", (uint64_t)x);\n'
+        '    g("%d", (uint64_t)x);\n'
+        "    puts((uint64_t)x);\n"
+        "    printf(x, (uint64_t)x);\n"
+        "    __printf_chk(2);\n"
+        "}\n"
+    )
+    assert printing("linux") == (
+        '    printf("%d %u %c %ld %d %s %d %d %zu %d", x, s, ch, (uint64_t)x, (uint32_t)y, '
+        "(uint64_t)x, (uint64_t)h, s, (uint64_t)x, (uint8_t)x);\n" + kept
+    )
+    # A long is 32 bits on Windows.
+    assert printing("windows") == (
+        '    printf("%d %u %c %ld %d %s %d %d %zu %d", x, s, ch, x, (uint32_t)y, (uint64_t)x, '
+        "(uint64_t)h, s, (uint64_t)x, (uint8_t)x);\n" + kept
     )
