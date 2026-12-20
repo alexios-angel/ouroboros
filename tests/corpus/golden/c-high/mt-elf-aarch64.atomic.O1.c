@@ -3,8 +3,6 @@ _Atomic uint64_t owner; /* shared by main, worker */
 
 uint64_t entry(void)
 {
-    uint8_t stack_8[2147483640];
-
     return __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
 }
 

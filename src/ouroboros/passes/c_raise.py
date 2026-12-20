@@ -145,14 +145,17 @@ class Raiser(Statements):
         return place
 
     def local(self, op: high.VarOp) -> SSAValue:
-        """The variable of a slot of the stack frame."""
+        """The variable of a slot of the stack frame. What lies above the return address
+        is the caller's, so it is named where it is used and not declared."""
         offset, size = op.offset.data, op.size.data
-        name = f"frame_{-offset:x}" if offset < 0 else f"stack_{offset:x}"
+        if self.is_array(op):
+            kind: Attribute = c.ArrayType(c.IntType.of(8), IntAttr(size))
+        else:
+            kind = c.IntType.of(8 * size)
+        if offset >= 0:
+            return self.name(f"stack_{offset:x}", c.LValueType(kind))
+        name = f"frame_{-offset:x}"
         if name not in self.frame:
-            if self.is_array(op):
-                kind: Attribute = c.ArrayType(c.IntType.of(8), IntAttr(size))
-            else:
-                kind = c.IntType.of(8 * size)
             self.frame[name] = self.declare(name, kind)
         return self.frame[name]
 

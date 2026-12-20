@@ -45,8 +45,6 @@ int main(int argc, char **argv)
 
 void entry(void)
 {
-    uint8_t stack_8[2147483640];
-
     uint64_t local_1 = stack_8 & 0xfffffffffffffff0;
     uint64_t local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
