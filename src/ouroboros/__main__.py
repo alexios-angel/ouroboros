@@ -36,7 +36,7 @@ from ouroboros.emulation.debug import Debugger
 from ouroboros.emulation.engine import REPEATS, Engine
 from ouroboros.emulation.os import SYSTEMS
 from ouroboros.loaders.common import LoaderError, open_project, project_path
-from ouroboros.passes.pipeline import PassPipeline, processes
+from ouroboros.passes.pipeline import HIGH_PASSES, PassPipeline, processes
 from ouroboros.ui import tui
 
 # The exit status of a command the user interrupted.
@@ -116,21 +116,38 @@ def pipeline_of(
     settings: Path | None,
     emitter: str | None = None,
     to: str | None = None,
+    high: bool = False,
 ) -> PassPipeline:
+    """The pipeline a file names, or the one this project was last decompiled with,
+    pointed at what is to be printed, and kept in the project for the next run."""
+    pipeline = chosen_pipeline(analysis, settings)
+    aimed(pipeline, emitter, to)
+    raised(pipeline, high)
+    printable(registry.get("frontends", analysis.frontend), pipeline.emitter)
+    analysis.program.set_meta("pipeline", json.dumps(dataclasses.asdict(pipeline)))
+    analysis.program.commit()
+    return pipeline
+
+
+def chosen_pipeline(analysis: Analysis, settings: Path | None) -> PassPipeline:
     """The pipeline a file names, or the one this project was last decompiled with."""
-    program = analysis.program
     if settings is not None:
-        pipeline = PassPipeline.from_file(settings)
-    else:
-        stored = program.meta("pipeline")
-        # A program that has never been decompiled gets what its front end prefers.
-        frontend = registry.get("frontends", analysis.frontend)
-        pipeline = (
-            PassPipeline(**json.loads(stored))
-            if stored
-            else PassPipeline(passes=frontend.passes, emitter=frontend.emitter)
-        )
-        pipeline.passes = tuple(pipeline.passes)
+        return PassPipeline.from_file(settings)
+    stored = analysis.program.meta("pipeline")
+    # A program that has never been decompiled gets what its front end prefers.
+    frontend = registry.get("frontends", analysis.frontend)
+    pipeline = (
+        PassPipeline(**json.loads(stored))
+        if stored
+        else PassPipeline(passes=frontend.passes, emitter=frontend.emitter)
+    )
+    pipeline.passes = tuple(pipeline.passes)
+    return pipeline
+
+
+def aimed(pipeline: PassPipeline, emitter: str | None, to: str | None) -> None:
+    """Point a pipeline at a language and perhaps a version of it (`to`), or at an
+    emitter by its name."""
     if to is not None:
         # A language and perhaps a version of it: `rust`, `c23`, `c++:20`.
         try:
@@ -147,21 +164,17 @@ def pipeline_of(
         if emitter != pipeline.emitter and to is None:
             pipeline.version = ""
         pipeline.emitter = emitter
-    printable(registry.get("frontends", analysis.frontend), pipeline.emitter)
-    program.set_meta(
-        "pipeline",
-        json.dumps(
-            {
-                "passes": pipeline.passes,
-                "options": pipeline.options,
-                "debug": pipeline.debug,
-                "emitter": pipeline.emitter,
-                "version": pipeline.version,
-            }
-        ),
-    )
-    program.commit()
-    return pipeline
+
+
+def raised(pipeline: PassPipeline, high: bool) -> None:
+    """With `high`, print C or C++ from C's syntax tree. The passes over that tree run
+    exactly when what prints is that tree."""
+    if high:
+        if pipeline.emitter not in ("c", "c++", "c-high", "c++-high"):
+            raise PluginError(f"--high prints C or C++, not {pipeline.emitter}")
+        pipeline.emitter = "c++-high" if pipeline.emitter.startswith("c++") else "c-high"
+    kept = tuple(name for name in pipeline.passes if name not in HIGH_PASSES)
+    pipeline.passes = (*kept, *HIGH_PASSES) if pipeline.emitter.endswith("-high") else kept
 
 
 def analyse(analysis: Analysis) -> None:
@@ -465,7 +478,7 @@ def _diff(args: argparse.Namespace) -> int:
 def _decompile(args: argparse.Namespace) -> int:
     with opened(args) as analysis:
         analyse(analysis)
-        pipeline = pipeline_of(analysis, args.passes, args.emitter, args.to)
+        pipeline = pipeline_of(analysis, args.passes, args.emitter, args.to, args.high)
         say(f"decompile: {pipeline.enqueue(analysis)} functions queued")
         decompile(analysis, pipeline, jobs_of(args))
         naming = None
@@ -636,6 +649,30 @@ def _languages(args: argparse.Namespace) -> int:
 
 # The same for every command line, so one serves a process that runs several.
 @cache
+def decompile_options(made: argparse.ArgumentParser) -> None:
+    made.add_argument("--function", help="print only this function, by name or 0x address")
+    made.add_argument("--passes", type=Path, help="a TOML file naming the passes and options")
+    made.add_argument("--emitter", help="the emitter plugin to print with, by name")
+    made.add_argument(
+        "--to",
+        help="the language to print, and perhaps a version: c, c23, c++:20, rust:2021 "
+        "(see `ouro languages`)",
+    )
+    made.add_argument(
+        "--high",
+        action="store_true",
+        help="raise the C to its syntax tree and make it read better before printing "
+        "(after VAST and rev.ng); with --to c++, as C++",
+    )
+    made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
+    made.add_argument(
+        "--thunks",
+        action="store_true",
+        help="also print, one line each, the functions that only pass control on",
+    )
+    made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ouro", description=__doc__)
     parser.add_argument("--version", action="version", version=f"ouro {__version__}")
@@ -686,21 +723,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="how many stack depths an offset keeps before the rest count as many",
     )
     made = command("decompile", _decompile, "decompile what is new or changed, and print the C")
-    made.add_argument("--function", help="print only this function, by name or 0x address")
-    made.add_argument("--passes", type=Path, help="a TOML file naming the passes and options")
-    made.add_argument("--emitter", help="the emitter plugin to print with, by name")
-    made.add_argument(
-        "--to",
-        help="the language to print, and perhaps a version: c, c23, c++:20, rust:2021 "
-        "(see `ouro languages`)",
-    )
-    made.add_argument("-o", "--output", type=Path, help="write the text here instead of printing")
-    made.add_argument(
-        "--thunks",
-        action="store_true",
-        help="also print, one line each, the functions that only pass control on",
-    )
-    made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
+    decompile_options(made)
     made = command("suggest", _suggest, "ask a suggester for better names, and store its answers")
     made.add_argument("--provider", default="rules", help="the suggester plugin to ask")
     made.add_argument("--yes", action="store_true", help="allow sending code to a remote service")

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from tests.support import decompile_binaries, golden_c, golden_named, golden_names
+from tests.support import decompile_binaries, golden_c, golden_high, golden_named, golden_names
 
 from ouroboros.__main__ import function_texts, listing, main, opened
 from ouroboros.codegen import names
@@ -34,6 +34,19 @@ def test_decompiled_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     out = tmp_path / "out.c"
     assert ouro("analyze", str(binary), "--project", project) == 0
     assert ouro("decompile", str(binary), "--project", project, "-o", str(out)) == 0
+    assert out.read_text() == golden.read_text()
+    assert "not decompiled" not in out.read_text()
+
+
+@pytest.mark.parametrize("binary", decompile_binaries(), ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_high_c_matches_golden(binary: Path, tmp_path: Path) -> None:
+    """C printed from C's syntax tree, after the passes over it, gives the committed text."""
+    golden = golden_high(binary)
+    assert golden.exists(), f"no golden for {binary.name}; see tools/golden/dump_decompile.py"
+    project = str(tmp_path / "p.ouro")
+    out = tmp_path / "out.c"
+    assert ouro("analyze", str(binary), "--project", project) == 0
+    assert ouro("decompile", str(binary), "--project", project, "--high", "-o", str(out)) == 0
     assert out.read_text() == golden.read_text()
     assert "not decompiled" not in out.read_text()
 

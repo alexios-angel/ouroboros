@@ -52,6 +52,9 @@ DEFAULT_PASSES = (
     "merge",
 )
 
+# The passes that raise a function to C's syntax tree, run after the others when the
+# output is printed from that tree (`ouro decompile --high`).
+HIGH_PASSES = ("c",)
 # Raised whenever the passes change what they produce, so that stored output is redone.
 PASS_SET_VERSION = 6
 # How many times one run does a function over when signatures it reads keep moving.

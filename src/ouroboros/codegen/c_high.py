@@ -1,0 +1,363 @@
+"""Prints the `c` dialect as C or C++: the output of `ouro decompile --high`.
+
+The function was raised to C's syntax tree by the pass `c` and made to read better by
+the passes over it, so what is left here is spelling: types, brackets where precedence
+needs them, and indentation.
+"""
+
+from __future__ import annotations
+
+from xdsl.dialects.builtin import ModuleOp
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
+
+from ouroboros.codegen.c_printer import c_type, structure_lines
+from ouroboros.codegen.printer import (
+    AND,
+    EQUALITY,
+    INDENT,
+    LEVEL_OF,
+    LOGIC_OR,
+    LOOSEST,
+    OR,
+    PRIMARY,
+    RELATION,
+    SHIFT,
+    UNARY,
+    UNDEFINED,
+    XOR,
+    number,
+    quote,
+)
+from ouroboros.core.registry import PluginError, register_emitter
+from ouroboros.dialects import c
+from ouroboros.passes.context import FunctionContext
+
+SELECT = LOGIC_OR + 1
+ASSIGN = SELECT + 1
+BITWISE = (SHIFT, AND, XOR, OR)
+
+
+def spelled(kind: Attribute) -> str:
+    """How C writes a type."""
+    if isinstance(kind, c.IntType):
+        return c_type(kind.bits.data, bool(kind.signed.data))
+    if isinstance(kind, c.PointerType):
+        inner = spelled(kind.pointee)
+        return f"{inner}*" if inner.endswith("*") else f"{inner} *"
+    if isinstance(kind, c.StructType):
+        return f"struct {kind.tag.data}"
+    if isinstance(kind, c.NamedType):
+        return kind.spelled.data
+    if isinstance(kind, c.ArrayType):
+        return f"{spelled(kind.element)}[{kind.count.data}]"
+    return "void"
+
+
+def declared(kind: Attribute, name: str) -> str:
+    """`name` declared as a `kind`."""
+    if isinstance(kind, c.ArrayType):
+        return f"{spelled(kind.element)} {name}[{kind.count.data}]"
+    text = spelled(kind)
+    return f"{text}{name}" if text.endswith("*") else f"{text} {name}"
+
+
+def declares(op: Operation) -> bool:
+    """Whether a statement only declares: a parameter, or a variable with no first value."""
+    return isinstance(op, c.ParamOp) or (isinstance(op, c.LocalOp) and not op.init.blocks)
+
+
+class Writer:
+    """Writes one raised function as text."""
+
+    def __init__(self, function: c.FuncOp, cplusplus: bool) -> None:
+        self.function = function
+        self.cplusplus = cplusplus
+        self.lines: list[str] = []
+        self.depth = 1
+
+    # Expressions
+
+    def wrap(self, value: SSAValue, level: int) -> str:
+        text, own = self.expression(value)
+        return f"({text})" if own > level else text
+
+    def loose(self, region: Region) -> str:
+        """The expression of a region, or nothing for an empty one."""
+        value = c.expression_of(region)
+        return "" if value is None else self.wrap(value, LOOSEST)
+
+    def expression(self, value: SSAValue) -> tuple[str, int]:
+        """The text of a value and the precedence level of its outermost operator."""
+        op = value.owner
+        if isinstance(op, c.ReadOp):
+            return self.place(op.place)
+        if isinstance(op, c.BinaryOp):
+            return self.binary(op)
+        if isinstance(op, c.CastOp):
+            return self.cast(op)
+        if isinstance(op, c.ConstOp):
+            return self.constant(op), PRIMARY
+        if isinstance(op, c.CallOp | c.IntrinsicOp):
+            return self.call(op), PRIMARY
+        if isinstance(op, c.UnaryOp):
+            text = self.wrap(op.operand, UNARY)
+            symbol = op.op.data
+            # Two minus signs together would be read as a decrement.
+            return f"{symbol}({text})" if symbol == text[:1] == "-" else symbol + text, UNARY
+        if isinstance(op, c.AddrOp):
+            text, level = self.place(op.place)
+            return f"&{f'({text})' if level > UNARY else text}", UNARY
+        if isinstance(op, c.AssignOp):
+            place = self.place(op.place)[0]
+            return f"{place} {op.op.data}= {self.wrap(op.value, ASSIGN)}", ASSIGN
+        if isinstance(op, c.StepOp):
+            place, level = self.place(op.place)
+            twice = op.op.data * 2
+            if op.post.data:
+                # `*p++` would step the pointer.
+                return f"({place}){twice}" if level > PRIMARY else place + twice, PRIMARY
+            return twice + (f"({place})" if level > UNARY else place), UNARY
+        return self.leaf(op)
+
+    def leaf(self, op: Operation | Block) -> tuple[str, int]:
+        if isinstance(op, c.SelectOp):
+            then = self.wrap(op.then, SELECT)
+            otherwise = self.wrap(op.otherwise, SELECT)
+            return f"{self.wrap(op.cond, SELECT - 1)} ? {then} : {otherwise}", SELECT
+        if isinstance(op, c.NameOp):
+            # A named constant may be several joined with `|`.
+            text = op.text.data
+            return text, OR if " | " in text else PRIMARY
+        if isinstance(op, c.StringOp):
+            return quote(op.text.data), PRIMARY
+        if isinstance(op, c.UndefinedOp):
+            return UNDEFINED, PRIMARY
+        raise PluginError(f"the high-level printer cannot write {getattr(op, 'name', op)}")
+
+    @staticmethod
+    def constant(op: c.ConstOp, hexadecimal: bool = False) -> str:
+        value = op.value.data
+        kind = op.result.type
+        bits = kind.bits.data if isinstance(kind, c.IntType) else 64
+        if value < 0:
+            return f"-{number(-value, bits)}"
+        return hex(value) if hexadecimal else number(value, bits)
+
+    def binary(self, op: c.BinaryOp) -> tuple[str, int]:
+        symbol = op.op.data
+        level = LEVEL_OF[symbol]
+        if symbol in ("&&", "||"):
+            return f"{self.wrap(op.lhs, level)} {symbol} {self.wrap(op.rhs, level - 1)}", level
+        if level in (RELATION, EQUALITY):
+            # A comparison of comparisons reads like a chain, which in C it is not.
+            return f"{self.wrap(op.lhs, SHIFT)} {symbol} {self.wrap(op.rhs, SHIFT)}", level
+        # Bitwise operators and shifts bind in ways people misread, so their
+        # operands are bracketed unless they are simple.
+        inner = UNARY if level in BITWISE else level
+        right = op.rhs.owner
+        if symbol in ("&", "|", "^") and isinstance(right, c.ConstOp):
+            # A mask reads best in hexadecimal.
+            return f"{self.wrap(op.lhs, inner)} {symbol} {self.constant(right, True)}", level
+        return f"{self.wrap(op.lhs, inner)} {symbol} {self.wrap(op.rhs, inner - 1)}", level
+
+    def cast(self, op: c.CastOp) -> tuple[str, int]:
+        if op.implicit is not None:
+            return self.expression(op.operand)
+        kind = op.result.type
+        if self.cplusplus and isinstance(kind, c.PointerType):
+            return f"reinterpret_cast<{spelled(kind)}>({self.wrap(op.operand, LOOSEST)})", PRIMARY
+        return f"({spelled(kind)}){self.wrap(op.operand, UNARY)}", UNARY
+
+    def call(self, op: c.CallOp | c.IntrinsicOp) -> str:
+        arguments = list(op.arguments)
+        callee = op.callee
+        name = f"(*{self.wrap(arguments.pop(0), UNARY)})" if callee is None else callee.data
+        return f"{name}({', '.join(self.wrap(value, LOOSEST) for value in arguments)})"
+
+    def place(self, value: SSAValue) -> tuple[str, int]:
+        """The text of a place."""
+        op = value.owner
+        if isinstance(op, c.ParamOp | c.LocalOp):
+            return op.sym_name.data, PRIMARY
+        if isinstance(op, c.NameOp):
+            return op.text.data, PRIMARY
+        if isinstance(op, c.DerefOp):
+            return f"*{self.wrap(op.pointer, UNARY)}", UNARY
+        if isinstance(op, c.MemberOp):
+            base = op.base.owner
+            if isinstance(base, c.DerefOp):
+                return f"{self.wrap(base.pointer, PRIMARY)}->{op.field.data}", PRIMARY
+            text, level = self.place(op.base)
+            return f"{f'({text})' if level > PRIMARY else text}.{op.field.data}", PRIMARY
+        if isinstance(op, c.SubscriptOp):
+            return f"{self.wrap(op.base, PRIMARY)}[{self.wrap(op.index, LOOSEST)}]", PRIMARY
+        if isinstance(op, c.CompoundOp):
+            return f"({spelled(c.held(value))}){{{self.wrap(op.value, LOOSEST)}}}", PRIMARY
+        raise PluginError(f"the high-level printer cannot write {getattr(op, 'name', op)}")
+
+    # Statements
+
+    def line(self, text: str) -> None:
+        self.lines.append(INDENT * self.depth + text)
+
+    def block(self, block: Block) -> None:
+        self.depth += 1
+        for op in block.ops:
+            self.statement(op)
+        self.depth -= 1
+
+    def declaration(self, op: c.LocalOp) -> str:
+        text = declared(c.held(op.result), op.sym_name.data)
+        start = c.expression_of(op.init)
+        return f"{text};" if start is None else f"{text} = {self.wrap(start, ASSIGN)};"
+
+    def statement(self, op: Operation) -> None:
+        if isinstance(op, c.ExprOp):
+            self.line(f"{self.loose(op.value)};")
+        elif isinstance(op, c.ReturnOp):
+            value = self.loose(op.value)
+            self.line(f"return {value};" if value else "return;")
+        elif isinstance(op, c.IfOp):
+            self.branch(op)
+        elif isinstance(op, c.LocalOp):
+            self.line(self.declaration(op))
+        elif isinstance(op, c.WhileOp | c.DoOp | c.ForOp | c.SwitchOp):
+            self.loop(op)
+        elif isinstance(op, c.BreakOp | c.ContinueOp):
+            self.line("break;" if isinstance(op, c.BreakOp) else "continue;")
+        elif isinstance(op, c.GotoOp):
+            label = op.label.data
+            self.line(f"goto {label};" if label else f"goto *{self.wrap_region(op.value)};")
+        elif isinstance(op, c.LabelOp):
+            self.lines.append(INDENT * (self.depth - 1) + f"{op.label.data}:")
+        elif isinstance(op, c.CommentOp):
+            self.line(f"/* {op.text.data} */")
+        elif not isinstance(op, c.ParamOp):
+            raise PluginError(f"the high-level printer cannot write {op.name}")
+
+    def wrap_region(self, region: Region) -> str:
+        value = c.expression_of(region)
+        assert value is not None
+        return self.wrap(value, UNARY)
+
+    def branch(self, op: c.IfOp) -> None:
+        then = op.then.block
+        otherwise = op.otherwise.block
+        only = c.lone(then)
+        if otherwise.first_op is None and isinstance(only, c.BreakOp | c.ContinueOp):
+            word = "break" if isinstance(only, c.BreakOp) else "continue"
+            self.line(f"if ({self.loose(op.cond)}) {word};")
+            return
+        self.line(f"if ({self.loose(op.cond)}) {{")
+        self.block(then)
+        while otherwise.first_op is not None:
+            chained = c.lone(otherwise)
+            if not isinstance(chained, c.IfOp):
+                self.line("} else {")
+                self.block(otherwise)
+                break
+            # An `if` alone in an `else` reads as one more arm of a chain.
+            self.line(f"}} else if ({self.loose(chained.cond)}) {{")
+            self.block(chained.then.block)
+            otherwise = chained.otherwise.block
+        self.line("}")
+
+    def loop(self, op: c.WhileOp | c.DoOp | c.ForOp | c.SwitchOp) -> None:
+        if isinstance(op, c.WhileOp):
+            self.line(f"while ({self.loose(op.cond)}) {{")
+            self.block(op.body.block)
+            self.line("}")
+        elif isinstance(op, c.DoOp):
+            self.line("do {")
+            self.block(op.body.block)
+            self.line(f"}} while ({self.loose(op.cond)});")
+        elif isinstance(op, c.ForOp):
+            self.line(f"for ({self.start(op)}; {self.loose(op.cond)}; {self.loose(op.step)}) {{")
+            self.block(op.body.block)
+            self.line("}")
+        else:
+            self.switch(op)
+
+    def start(self, op: c.ForOp) -> str:
+        """What a `for` does before its first turn: an expression, or a declaration."""
+        first = op.init.block.first_op if op.init.blocks else None
+        if isinstance(first, c.LocalOp):
+            return self.declaration(first).removesuffix(";")
+        return self.loose(op.init)
+
+    def switch(self, op: c.SwitchOp) -> None:
+        self.line(f"switch ({self.loose(op.value)}) {{")
+        for value, case in zip(op.values.data, op.cases, strict=True):
+            self.line(f"case {value.data}:")
+            self.case(case.block)
+        if op.default.block.first_op is not None:
+            self.line("default:")
+            self.case(op.default.block)
+        self.line("}")
+
+    def case(self, block: Block) -> None:
+        """A case's statements; braced when it declares a variable, which a label
+        cannot stand right before in C, and a jump to the next label must not cross."""
+        if not any(isinstance(op, c.LocalOp) for op in block.ops):
+            self.block(block)
+            return
+        self.line(INDENT + "{")
+        self.depth += 1
+        self.block(block)
+        self.depth -= 1
+        self.line(INDENT + "}")
+
+    # The whole function
+
+    def text(self, layouts: dict[str, list[tuple[int, int]]]) -> str:
+        body = self.function.body.block
+        parameters = [
+            declared(c.held(op.result), op.sym_name.data)
+            for op in body.ops
+            if isinstance(op, c.ParamOp)
+        ]
+        returns = spelled(self.function.returns)
+        name = self.function.sym_name.data
+        heading = f"{returns} {name}({', '.join(parameters) or 'void'})"
+        ops = list(body.ops)
+        work = next((i for i, op in enumerate(ops) if not declares(op)), len(ops))
+        for op in ops[:work]:
+            self.statement(op)
+        if self.lines and work < len(ops):
+            # A blank line between the declarations and the work.
+            self.lines.append("")
+        for op in ops[work:]:
+            self.statement(op)
+        return "\n".join([*structure_lines(layouts), heading, "{", *self.lines, "}"]) + "\n"
+
+
+def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
+    function = next((op for op in module.ops if isinstance(op, c.FuncOp)), None)
+    if function is None:
+        raise PluginError(
+            "the high-level printer prints what the pass `c` raises; "
+            "`ouro decompile --high` runs it"
+        )
+    return Writer(function, cplusplus).text(context.notes.get("structures", {}))
+
+
+@register_emitter
+class CHighPrinter:
+    """C from the `c` dialect, which the pass `c` raises from `high`."""
+
+    name = "c-high"
+    reads = ("high",)
+
+    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
+        return written(module, context, cplusplus=False)
+
+
+@register_emitter
+class CxxHighPrinter:
+    """C++ from the `c` dialect: memory is reached through named casts."""
+
+    name = "c++-high"
+    reads = ("high",)
+
+    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
+        return written(module, context, cplusplus=True)

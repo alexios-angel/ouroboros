@@ -133,7 +133,7 @@ def test_a_pair_that_is_not_built_is_refused_by_name(
 def test_ouro_languages_prints_the_table(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["languages"]) == 0
     printed = capsys.readouterr().out
-    assert "prints as: c, c++, mlir, rust" in printed
+    assert "prints as: c, c++, c++-high, c-high, mlir, rust" in printed
     assert "prints as: bytecode, java, mlir" in printed
     assert "prints as: bytecode, mlir, python" in printed
     assert "[c11]" in printed and "[2024]" in printed

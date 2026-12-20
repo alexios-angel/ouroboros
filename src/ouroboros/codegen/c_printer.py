@@ -32,6 +32,26 @@ def thread_local(target: Target) -> str:
     return "_Thread_local" if target.at_least("c11") else "__thread"
 
 
+def structure_lines(layouts: dict[str, list[tuple[int, int]]]) -> list[str]:
+    """The declarations of structures, from the offset and width of each field."""
+    out = []
+    for name, layout in sorted(layouts.items()):
+        out += [f"struct {name} {{", *field_lines(layout), "};", ""]
+    return out
+
+
+def field_lines(layout: list[tuple[int, int]]) -> list[str]:
+    out = []
+    end = 0
+    for offset, width in layout:
+        if offset > end:
+            # Bytes nothing here reads; they keep the next field in its place.
+            out.append(f"{INDENT}uint8_t pad_{end:x}[{offset - end}];")
+        out.append(f"{INDENT}{c_type(8 * width)} field_{offset:x};")
+        end = offset + width
+    return out
+
+
 class CSyntax(Printer):
     """C. The one place a version shows is `thread_local` above."""
 
@@ -187,18 +207,7 @@ class CSyntax(Printer):
 
     def structures(self) -> list[str]:
         """The declarations of the structures this function's parameters point at."""
-        out = []
-        for name, layout in sorted(self.context.notes.get("structures", {}).items()):
-            out.append(f"struct {name} {{")
-            end = 0
-            for offset, width in layout:
-                if offset > end:
-                    # Bytes nothing here reads; they keep the next field in its place.
-                    out.append(f"{INDENT}uint8_t pad_{end:x}[{offset - end}];")
-                out.append(f"{INDENT}{self.kind(8 * width)} field_{offset:x};")
-                end = offset + width
-            out += ["};", ""]
-        return out
+        return structure_lines(self.context.notes.get("structures", {}))
 
 
 class CxxSyntax(CSyntax):

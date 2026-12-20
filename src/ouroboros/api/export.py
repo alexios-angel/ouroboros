@@ -125,9 +125,10 @@ def listing(
 ) -> str:
     """Every function's text in address order, under suggested names when some are given."""
     parts = []
-    if not only and emitter in ("c", "c++"):
+    language = emitter.removesuffix("-high")
+    if not only and language in ("c", "c++"):
         # What several threads share, and what each has its own copy of, is declared first.
-        word = thread_local(Target.of(emitter, version))
+        word = thread_local(Target.of(language, version))
         declared = [place.declaration(word) for place in shared_globals(analysis.program)]
         if declared:
             parts.append("\n".join(declared) + "\n")
@@ -141,7 +142,7 @@ def listing(
             continue
         text = once(text, declared)
         written = analysis.program.meta(f"mangled.{function.name}")
-        readable = mangled.read(written) if written and emitter in ("c", "c++", "rust") else None
+        readable = mangled.read(written) if written and language in ("c", "c++", "rust") else None
         if readable is not None:
             # The name as its own language writes it, right above the C spelling of it.
             cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
