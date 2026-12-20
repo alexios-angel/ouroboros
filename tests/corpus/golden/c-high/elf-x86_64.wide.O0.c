@@ -124,7 +124,7 @@ uint64_t main(int32_t param_1, uint64_t *param_2)
     uint32_t local_4 = rotl(0xdeadbeef, param_1);
     scale((uint64_t)(uint32_t)param_1);
     average(&frame_58, 4);
-    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, muldiv(0x3b9aca07, (int64_t)param_1, 3), (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
+    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, muldiv(1000000007, (int64_t)param_1, 3), (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
     return add128((int64_t)param_1, (uint64_t)((__int128)param_1 >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
 }
 

@@ -89,7 +89,7 @@ uint64_t main(void)
     uint64_t frame_18;
 
     pthread_create(&frame_20, 0, worker, 1000);
-    pthread_create(&frame_18, 0, worker, 0x7d0);
+    pthread_create(&frame_18, 0, worker, 2000);
     pthread_join(frame_20, 0);
     pthread_join(frame_18, 0);
     __printf_chk(2, "%ld\n", total);

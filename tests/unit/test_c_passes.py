@@ -575,6 +575,20 @@ def test_no_declaration_moves_where_a_jump_could_pass_it() -> None:
     assert f.printed("c_declare").startswith("void f(void)\n{\n    uint32_t x;\n\n    x = f();\n")
 
 
+def test_a_number_reads_in_the_base_whose_digits_are_rounder() -> None:
+    f = Built()
+    x = f.local("x")
+    numbers = (1000000007, 1200, 86400, 0x400, 0xFFF, 0x7FFFFFFF, 0x9E3779B9, 0x1020A38, 258)
+    f.statement(f.call("h", *(f.const(number) for number in numbers)))
+    # A mask stays in hexadecimal.
+    f.statement(f.call("h", f.binary("&", f.read(x), f.const(3600)), f.const(-2000)))
+    assert f.printed().split("\n\n")[1] == (
+        "    h(1000000007, 1200, 86400, 0x400, 0xfff, 0x7fffffff, 0x9e3779b9, 0x1020a38, 258);\n"
+        "    h(x & 0xe10, -2000);\n"
+        "}\n"
+    )
+
+
 def test_a_number_compared_goes_on_the_right() -> None:
     f = Built()
     x, y = f.local("x"), f.local("y")

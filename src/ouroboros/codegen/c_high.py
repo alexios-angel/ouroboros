@@ -66,6 +66,18 @@ def declares(op: Operation) -> bool:
     return isinstance(op, c.ParamOp) or (isinstance(op, c.LocalOp) and not op.init.blocks)
 
 
+def rounder(text: str) -> str:
+    """A number written in hexadecimal written in decimal instead where no more of its
+    decimal digits are other than 0 than of its hexadecimal digits are other than 0
+    and f, as 1000000007, 86400 or 1200 read best, and not 0x400, 0xffff or an address.
+    After rev.ng's choice of base by the digits."""
+    if not text.startswith("0x"):
+        return text
+    digits = str(int(text, 16))
+    uneven = sum(digit != "0" for digit in digits)
+    return digits if uneven <= sum(digit not in "0f" for digit in text[2:]) else text
+
+
 class Writer:
     """Writes one raised function as text."""
 
@@ -140,8 +152,8 @@ class Writer:
         kind = op.result.type
         bits = kind.bits.data if isinstance(kind, c.IntType) else 64
         if value < 0:
-            return f"-{number(-value, bits)}"
-        return hex(value) if hexadecimal else number(value, bits)
+            return f"-{rounder(number(-value, bits))}"
+        return hex(value) if hexadecimal else rounder(number(value, bits))
 
     def binary(self, op: c.BinaryOp) -> tuple[str, int]:
         symbol = op.op.data
