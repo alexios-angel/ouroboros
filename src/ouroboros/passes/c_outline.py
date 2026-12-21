@@ -23,7 +23,8 @@ alone, and so is a function with a `goto`.
 Where the output asks for abstractions, work no function of the program gives is tried
 against the algorithms of `ALGORITHMS` too, worked out in Python on the same inputs, and
 becomes the abstraction: `gcd(n * 12, 18)` in a program whose `gcd` the compiler wrote out
-in place and left out.
+in place and left out. One that reads memory, as `strlen` reads a string, reads it as the
+test left it, and must read every byte the work read.
 
 A function that acts, calling others or storing, may stand for a run of statements that
 act, where the run leaves only at its end and sets at most one variable read after it.
@@ -76,7 +77,7 @@ from ouroboros.sleigh.types import OPCODES, Varnode
 
 # The abstractions of `cs` that work is found to be by testing, where the output asks for
 # abstractions: those no pattern finds, as a loop can be written many ways.
-ALGORITHMS = ("gcd",)
+ALGORITHMS = ("gcd", "strlen", "fnv1a32")
 # How many made-up inputs a function is run on, and in how many a value must be known.
 TESTS = 32
 ENOUGH = 12
@@ -923,18 +924,36 @@ class Outliner:
 
 def works_out(row: cs.Abstraction, seen: Seen, kind: Kind, given: tuple[Atom, ...]) -> bool:
     """Whether the abstraction `row` of `given` gives the value seen in every test, where
-    the work read no memory a test made up. A value given twice, or 0 in every test, makes
-    an abstraction of a copy (`gcd(x, x)` and `gcd(x, 0)` are `x`), and is refused."""
-    if any(seen.reads) or len({atom.values for atom in given}) < len(given):
+    the work read memory a test made up only if `row` reads memory. A value given twice,
+    or 0 in every test, makes an abstraction of a copy (`gcd(x, x)` and `gcd(x, 0)` are
+    `x`), and is refused."""
+    if any(seen.reads) != row.reads or len({atom.values for atom in given}) < len(given):
         return False
     if not all(any(atom.values) for atom in given):
         return False
-    # ponytail: the width of the value worked out stands for the first value's, which no
-    # algorithm of `ALGORITHMS` asks for.
     return all(
-        fit(row.work([atom.values[index] for atom in given], kind[0]), kind) == value
-        for index, value in enumerate(seen.values)
+        worked(row, [atom.values[index] for atom in given], seen, index, kind)
+        for index in range(len(seen.values))
     )
+
+
+def worked(row: cs.Abstraction, values: list[int], seen: Seen, index: int, kind: Kind) -> bool:
+    """Whether `row` of `values` gives the value seen in the test `index`, reading memory
+    as the test left it, and every byte the work read there."""
+    touched: set[int] = set()
+
+    def load(address: int) -> int | None:
+        touched.add(address)
+        return seen.memories[index].byte(address)
+
+    # ponytail: the first value is taken to be 64 bits wide, as a pointer is on a 64-bit
+    # target; only an algorithm that reads memory asks, to wrap an address. On a 32-bit
+    # target a test whose string runs past the top of memory refuses the match; give each
+    # argument its width if one needs it.
+    found = row.work(values, 64, load)
+    if found is None or fit(found, kind) != seen.values[index]:
+        return False
+    return seen.reads[index] <= touched
 
 
 def unfixed(program: ProgramDB, address: int) -> bool:

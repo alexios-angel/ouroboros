@@ -13,7 +13,7 @@ from typing import Any, cast
 import pytest
 from tests.support import CORPUS, analysed
 from tests.unit.test_c_eval import main_given, printed, raised
-from tests.unit.test_c_passes import U32, Built, global_place, param
+from tests.unit.test_c_passes import U8, U32, U64, Built, global_place, param
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
@@ -1092,6 +1092,129 @@ def test_an_algorithm_agrees_on_the_values_seen_and_stands_for_no_copy() -> None
     copy = replace(seen, values=[12, 8])
     assert not works_out(gcd, copy, kind, (a, a))
     assert not works_out(gcd, copy, kind, (a, zero))
+
+
+BYTES = c.PointerType(U8)
+
+
+def number(f: Built, value: int, kind: c.IntType) -> SSAValue:
+    return f.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
+
+
+def stepped(f: Built, place: SSAValue) -> None:
+    """`place++;`"""
+    properties = {"op": StringAttr("+"), "post": IntAttr(1)}
+    f.statement(
+        f.add(c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)]))
+    )
+
+
+def measured() -> Built:
+    """`n = 0; while (s[n] != 0) n++; return n;`, the length of the string `s`."""
+    f = Built(U64)
+    s = param(f, "s", BYTES)
+    n = f.local("n", U64)
+    f.statement(f.assign(n, number(f, 0, U64)))
+    byte = f.add(c.SubscriptOp(operands=[f.read(s), f.read(n)], result_types=[c.LValueType(U8)]))
+    with f.loop(f.binary("!=", f.read(byte), number(f, 0, U8))):
+        stepped(f, n)
+    f.returning(f.read(n))
+    return f
+
+
+def hashed() -> Built:
+    """`h = 0x811c9dc5; while (*p != 0) { h = (h ^ *p) * 0x1000193; p++; } return h;`, the
+    FNV-1a hash of 32 bits of the string `p`."""
+    f = Built(U32)
+    p = param(f, "p", BYTES)
+    h = f.local("h", U32)
+    f.statement(f.assign(h, number(f, 0x811C9DC5, U32)))
+    first = f.add(c.DerefOp(operands=[f.read(p)], result_types=[c.LValueType(U8)]))
+    with f.loop(f.binary("!=", f.read(first), number(f, 0, U8))):
+        byte = f.add(c.DerefOp(operands=[f.read(p)], result_types=[c.LValueType(U8)]))
+        widened = f.add(c.CastOp(operands=[f.read(byte)], result_types=[U32]))
+        mixed = f.binary("^", f.read(h), widened)
+        f.statement(f.assign(h, f.binary("*", mixed, number(f, 0x01000193, U32))))
+        stepped(f, p)
+    f.returning(f.read(h))
+    return f
+
+
+@pytest.mark.parametrize(
+    ("built", "name", "given"), [(measured, "strlen", "s"), (hashed, "fnv1a32", "p")]
+)
+def test_a_string_walked_to_its_zero_is_the_algorithm_of_it_where_the_output_asks(
+    data: Analysis, built: Callable[[], Built], name: str, given: str
+) -> None:
+    """A loop that counts or hashes the bytes of a string up to its zero is
+    `return strlen(s);` or `return fnv1a32(p);` where abstractions are asked for, and is
+    left where they are not; the two give one answer for the strings memory makes up."""
+    entry = named_in(data, "main").entry
+    for options, wanted in (({}, 0), (ABSTRACT, 1)):
+        f = built()
+        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted), options
+    (made,) = applied_in(f.function)
+    assert made.abstraction.data == name and given_names(made) == [given]
+    machines = [Machine(g.function, data.program, data.pointer_size, {}) for g in (built(), f)]
+    for seed in range(4):
+        pointer = {("param", 0): 0x10_0000_0000 + seed * 0x1000}
+        runs = [
+            machine.run(
+                lambda key, kind, pointer=pointer: pointer[key],
+                Memory(data.program, False, seed),
+                200_000,
+            )
+            for machine in machines
+        ]
+        assert all(run.finished for run in runs) and runs[0].value == runs[1].value, seed
+
+
+STARTS = (0x10_0000_0000, 0x10_0000_1000)
+
+
+def strings_seen(data: Analysis, *texts: bytes) -> Seen:
+    """What tests saw of work that read each of `texts`, at `STARTS`, to its zero byte and
+    gave its length."""
+    starts = STARTS[: len(texts)]
+    memories = [Memory(data.program, False, 0) for _ in texts]
+    for memory, start, text in zip(memories, starts, texts, strict=True):
+        memory.update(zip(range(start, start + len(text)), text, strict=True))
+    reads = [
+        set(range(start, start + len(text))) for start, text in zip(starts, texts, strict=True)
+    ]
+    values = [len(text) - 1 for text in texts]
+    return Seen(
+        list(range(len(texts))), values, [{} for _ in texts], memories, reads, [1] * len(texts)
+    )
+
+
+def test_an_algorithm_that_reads_memory_reads_every_byte_the_work_read(data: Analysis) -> None:
+    """`strlen` of the strings the tests left agrees where the work read each string to
+    its zero byte and nothing else, and not where it read past it, read nothing, gave
+    another value, or read a byte nobody knows."""
+    length, kind = cs.ABSTRACTIONS["strlen"], (64, False, 0)
+    seen = strings_seen(data, b"abc\0", b"hello\0")
+    s = Atom(("const", 0, U64), STARTS, 0)
+    assert works_out(length, seen, kind, (s,))
+    assert not works_out(length, replace(seen, values=[3, 4]), kind, (s,))
+    assert not works_out(length, replace(seen, reads=[set(), set()]), kind, (s,))
+    past = [seen.reads[0] | {STARTS[0] + 9}, seen.reads[1]]
+    assert not works_out(length, replace(seen, reads=past), kind, (s,))
+    # Bytes read up to one nobody knows, where `strlen` stops with no answer.
+    seen.memories[1][STARTS[1] + 2] = None
+    cut = [seen.reads[0], set(range(STARTS[1], STARTS[1] + 3))]
+    assert not works_out(length, replace(seen, reads=cut), kind, (s,))
+
+
+def test_a_hash_kept_in_a_signed_variable_agrees_by_its_bits(data: Analysis) -> None:
+    """A value is held to the work's as its type holds it: the hash of "a", kept in a
+    signed variable, is a negative number."""
+    seen = strings_seen(data, b"a\0")
+    seen.values[0] = 0xE40C292C - (1 << 32)
+    one = Atom(("const", 0, U64), STARTS[:1], 0)
+    assert works_out(cs.ABSTRACTIONS["fnv1a32"], seen, (32, True, 0), (one,))
 
 
 def test_the_stripped_main_gives_its_gcd_as_its_source_does(stripped: Analysis) -> None:

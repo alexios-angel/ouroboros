@@ -36,21 +36,7 @@ uint8_t popcount(uint64_t param_1)
 
 uint64_t hash(uint8_t *param_1)
 {
-    uint8_t local_1 = *param_1;
-    if ((uint32_t)local_1 == 0) return 0x811c9dc5;
-    uint32_t local_2 = 0x811c9dc5;
-    uint8_t *local_3 = param_1 + 1;
-    uint32_t local_4 = local_1;
-    uint64_t local_6;
-    while (1) {
-        uint8_t *local_5 = local_3 + 1;
-        local_2 = (local_2 ^ local_4) * 0x1000193;
-        local_6 = local_2;
-        local_4 = *local_3;
-        if (local_4 == 0) break;
-        local_3 = local_5;
-    }
-    return local_6;
+    return fnv1a32(param_1);
 }
 
 int main(int argc, char **argv, char **envp, uint64_t param_4, uint64_t param_5, uint64_t param_6, uint64_t param_7, uint64_t param_8)

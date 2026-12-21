@@ -10,7 +10,7 @@ from xdsl.ir import Attribute, Operation, SSAValue, Use
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.passes.c_idioms import drop, number
 from ouroboros.passes.context import FunctionContext
 
@@ -35,6 +35,12 @@ def pointee(op: Operation | None) -> Attribute | None:
         return None
     kind = op.result.type.pointee
     return kind if size_of(kind) else None
+
+
+def string(op: Operation | None) -> Attribute | None:
+    """Bytes, where `op` is an abstraction that reads memory: each reads a string, the
+    one value it is given."""
+    return c.IntType.of(8) if isinstance(op, cs.ApplyOp) and op.row.reads else None
 
 
 def user(value: SSAValue) -> Operation | None:
@@ -139,8 +145,9 @@ class Evidence:
             moved = stride(reader) or 0
             value = reader.result
             reader = user(value)
-        self.note(place, pointee(reader), moved)
-        if pointee(reader):
+        kind = pointee(reader) or string(reader)
+        self.note(place, kind, moved)
+        if kind:
             return
         if isinstance(reader, c.BinaryOp) and reader.op.data in COMPARISONS:
             self.compared(place, reader, value)

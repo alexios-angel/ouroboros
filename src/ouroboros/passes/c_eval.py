@@ -740,7 +740,13 @@ class Machine:
         if None in values:
             return None
         bits = self.kind_of(op.arguments[0])[0]
-        return fit(op.row.work(values, bits), self.kind(op.result.type))
+        found = op.row.work(values, bits, lambda address: self.byte(op, address))
+        return None if found is None else fit(found, self.kind(op.result.type))
+
+    def byte(self, op: cs.ApplyOp, address: int) -> int | None:
+        """A byte of memory an abstraction reads, noted as what C reads is."""
+        self.ran.reads.append((op, address, 1))
+        return self.memory.byte(address)
 
     def swap(self, op: cs.SwapOp) -> None:
         held = c.held(op.first)

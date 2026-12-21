@@ -59,10 +59,12 @@ def pure(op: Operation) -> bool:
 
 
 def memory(ops: Iterable[Operation]) -> bool:
-    """Whether any of `ops` reads what a call could change, a pure call among them. The
-    name of an array gives where it is, which none changes."""
+    """Whether any of `ops` reads what a call could change, a pure call and an abstraction
+    that reads memory among them. The name of an array gives where it is, which none
+    changes."""
     return any(
         pure(op)
+        or (isinstance(op, cs.ApplyOp) and op.row.reads)
         or (
             isinstance(op, c.ReadOp)
             and not variable(op.place)

@@ -63,18 +63,7 @@ uint32_t popcount(uint64_t param_1)
 
 uint32_t hash(uint8_t *param_1)
 {
-    uint8_t local_1 = *param_1;
-    if (local_1 == 0) return 0x811c9dc5;
-    uint32_t local_2 = 0x811c9dc5;
-    uint32_t local_3 = local_1;
-    uint8_t local_4;
-    do {
-        local_4 = param_1[1];
-        local_2 = (local_2 ^ local_3) * 0x1000193;
-        local_3 = local_4;
-        param_1++;
-    } while (local_4 != 0);
-    return local_2;
+    return fnv1a32(param_1);
 }
 
 uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)

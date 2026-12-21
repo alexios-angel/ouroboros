@@ -644,10 +644,12 @@ def test_a_loop_that_counts_otherwise_or_leaves_its_number_to_be_read_stays(case
 
 def test_a_count_reads_a_signed_number_as_the_bits_of_its_width() -> None:
     # The interpreter hands a value over as its type holds it, so a signed one may be
-    # negative; C converts it to the unsigned number of its width first.
+    # negative; C converts it to the unsigned number of its width first. Neither reads
+    # memory.
     ones, zeros = cs.ABSTRACTIONS["popcount"].work, cs.ABSTRACTIONS["clz"].work
-    assert (ones([-1], 64), ones([-2], 32), ones([5], 8)) == (64, 31, 2)
-    assert (zeros([-1], 64), zeros([1], 32), zeros([0], 16)) == (0, 31, 16)
+    none = {}.get
+    assert (ones([-1], 64, none), ones([-2], 32, none), ones([5], 8, none)) == (64, 31, 2)
+    assert (zeros([-1], 64, none), zeros([1], 32, none), zeros([0], 16, none)) == (0, 31, 16)
 
 
 # Swaps
@@ -734,6 +736,23 @@ def test_an_abstraction_of_a_value_nothing_gave_is_unknown(basic: Analysis) -> N
     assert machine.run(given((1,)), Memory(basic.program, False, 3)).value is None
 
 
+def test_a_run_notes_the_bytes_strlen_reads_and_knows_no_length_past_an_unknown_byte(
+    basic: Analysis,
+) -> None:
+    f = Built(U64)
+    s = param(f, "s", c.PointerType(U8))
+    f.returning(f.add(cs.applied("strlen", [f.read(s)], U64)))
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    start = 0x10_0000_0000
+    memory = Memory(basic.program, False, 3)
+    memory.update(zip(range(start, start + 4), b"abc\0", strict=True))
+    found = machine.run(given((start,)), memory)
+    assert found.value == 3
+    assert [address for _, address, _ in found.reads] == list(range(start, start + 4))
+    memory[start + 1] = None
+    assert machine.run(given((start,)), memory).value is None
+
+
 def test_a_block_with_no_abstraction_is_left_as_it_was() -> None:
     """`y = x; return y;`, which `c_copies` would write as `return x;`."""
     f = Built(U32)
@@ -758,6 +777,56 @@ def test_abstractions_are_named_as_each_language_and_version_names_them() -> Non
     divisor = cs.ABSTRACTIONS["gcd"]
     targets = (Target.of("c"), Target.of("c++", "c++14"), Target.of("c++", "c++17"))
     assert [divisor.spelled(target, 32) for target in targets] == ["gcd", "gcd", "std::gcd"]
+    length, hashed = cs.ABSTRACTIONS["strlen"], cs.ABSTRACTIONS["fnv1a32"]
+    assert [length.spelled(target, 64) for target in targets[:2]] == ["strlen", "std::strlen"]
+    assert [hashed.spelled(target, 32) for target in targets[:2]] == ["fnv1a32", "fnv1a32"]
+
+
+def test_a_strings_length_and_hash_are_of_its_bytes_up_to_its_zero_and_no_further() -> None:
+    """The hashes are FNV's own test values; a byte nobody knows, or no zero within
+    `LONGEST` bytes, gives no answer."""
+    length, hashed = cs.ABSTRACTIONS["strlen"], cs.ABSTRACTIONS["fnv1a32"]
+    text = dict(enumerate(b"foobar\0"))
+    assert length.work([0], 64, text.get) == 6 and length.work([6], 64, text.get) == 0
+    assert hashed.work([0], 32, text.get) == 0xBF9CF968
+    assert hashed.work([0], 32, dict(enumerate(b"a\0")).get) == 0xE40C292C
+    assert hashed.work([6], 32, text.get) == 0x811C9DC5
+    assert length.work([0], 64, {0: 0x61}.get) is None
+
+    def ones(address: int) -> int:
+        """Bytes of 1 up to `LONGEST`, where the zero is."""
+        return int(address < cs.LONGEST)
+
+    assert length.work([0], 64, ones) is None and length.work([1], 64, ones) == cs.LONGEST - 1
+    # An address wraps at the width of the pointer.
+    top = {(1 << 64) - 1: 0x61, (1 << 32) - 1: 0x62, 0: 0}
+    assert length.work([(1 << 64) - 1], 64, top.get) == 1
+    assert length.work([(1 << 32) - 1], 32, top.get) == 1
+
+
+def test_what_a_string_abstraction_is_given_points_at_bytes() -> None:
+    """`strlen(s)` reads the string at `s`, so `s` is `uint8_t *`; `gcd(a, b)` reads no
+    memory, so `a` and `b` stay numbers."""
+    f = Built(U64)
+    s, a, b = param(f, "s", U64), param(f, "a", U32), param(f, "b", U32)
+    t = f.local("t")
+    f.statement(f.assign(t, f.add(cs.applied("gcd", [f.read(a), f.read(b)], U32))))
+    f.returning(f.add(cs.applied("strlen", [f.read(s)], U64)))
+    assert f.printed("c_pointers").startswith("uint64_t f(uint8_t *s, uint32_t a, uint32_t b)\n")
+
+
+def test_a_copy_of_a_strings_length_stays_before_a_call_and_of_a_gcd_does_not() -> None:
+    """A call may change the string `strlen` reads, and nothing `gcd` reads."""
+    f = Built()
+    a, b, t, u = f.local("a"), f.local("b"), f.local("t"), f.local("u")
+    s = f.local("s", c.PointerType(U8))
+    f.statement(f.assign(t, f.add(cs.applied("strlen", [f.read(s)], U32))))
+    f.statement(f.call("g", f.call("h"), f.read(t)))
+    f.statement(f.assign(u, f.add(cs.applied("gcd", [f.read(a), f.read(b)], U32))))
+    f.statement(f.call("g", f.call("h"), f.read(u)))
+    assert f.printed("c_copies").split("\n\n")[1] == (
+        "    t = strlen(s);\n    g(h(), t);\n    g(h(), gcd(a, b));\n}\n"
+    )
 
 
 def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() -> None:
@@ -790,9 +859,9 @@ FOUND = {
     "elf-x86_64/data.O0": {"max": 1, "swap": 1},
     "elf-x86_64/data.O2": {"max": 3, "swap": 1},
     "elf-aarch64/data.O1": {"max": 1, "swap": 1},
-    "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1},
-    "elf-x86_64/wide.O2": {"rotl": 2, "popcount": 1},
-    "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4},
+    "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1, "fnv1a32": 1},
+    "elf-x86_64/wide.O2": {"rotl": 2, "popcount": 1, "fnv1a32": 1},
+    "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4, "fnv1a32": 1},
 }
 
 
