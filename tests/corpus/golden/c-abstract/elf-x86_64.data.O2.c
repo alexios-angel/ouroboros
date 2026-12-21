@@ -82,7 +82,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     *(uint64_t *)(frame_28 + 16) = mul;
     *(unsigned __int128 *)frame_28 = 0x1012d000000000001012c0;
     uint32_t local_1 = param_1 / 3;
-    return (*(code *)((uint64_t *)frame_28)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
+    return (*(code *)((uint64_t *)frame_28)[param_1 % 3])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
 }
 
 uint64_t max_of(uint32_t *param_1, int32_t param_2)

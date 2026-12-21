@@ -218,6 +218,73 @@ def implied(op: c.CastOp, returns: Attribute) -> None:
         op.properties["implicit"] = IntAttr(1)
 
 
+def keeps_every(kind: Attribute, given: Attribute) -> bool:
+    """Whether every number of the whole number type `given` is one of `kind` too, so
+    that converting one to `kind` keeps it. A truth is a number of one bit here, which
+    keeps 0 and 1 and no other."""
+    if not isinstance(kind, c.IntType) or not isinstance(given, c.IntType):
+        return False
+    bits, before = kind.bits.data, given.bits.data
+    if given.signed.data:
+        return bool(kind.signed.data) and bits >= before
+    return bits > before or (bits == before and not kind.signed.data)
+
+
+def straight(kind: Attribute, middle: Attribute, given: Attribute) -> bool:
+    """Whether converting a whole number of the type `given` to `middle` and then to
+    `kind` gives what converting it straight to `kind` does: `middle` has at least the
+    bits of `kind`, of which C keeps the low ones either way, or keeps every number of
+    `given`. What a truth becomes is any bit set, which its low bits do not tell, so the
+    last conversion may not make one."""
+    if not isinstance(kind, c.IntType) or not isinstance(middle, c.IntType):
+        return False
+    if kind == c.BOOL or not isinstance(given, c.IntType):
+        return False
+    return middle.bits.data >= kind.bits.data or keeps_every(middle, given)
+
+
+def through(op: c.CastOp) -> bool:
+    """A cast of a cast made one where `straight` says it converts the same, and no cast
+    at all where what the inner cast is given is of the outer type. Whether `op` is
+    still there."""
+    inner = op.operand.owner
+    if not isinstance(inner, c.CastOp):
+        return True
+    given = c.bare(inner.operand.type)
+    if not straight(op.result.type, inner.result.type, given):
+        return True
+    op.operands[0] = inner.operand
+    drop(inner.result)
+    if given != op.result.type:
+        return True
+    op.result.replace_all_uses_with(op.operand)
+    Rewriter.erase_op(op)
+    return False
+
+
+def kept(cast: c.CastOp) -> bool:
+    """Whether a cast between whole numbers keeps the number it is given: of a type every
+    number of which is one of its own, or masked to fewer bits than make it negative."""
+    kind, given = cast.result.type, c.bare(cast.operand.type)
+    if keeps_every(kind, given):
+        return True
+    masked = cast.operand.owner
+    if not isinstance(kind, c.IntType) or not isinstance(given, c.IntType):
+        return False
+    if not isinstance(masked, c.BinaryOp) or masked.op.data != "&":
+        return False
+    mask = number(masked.rhs)
+    return mask is not None and 0 <= mask < 1 << (kind.bits.data - kind.signed.data)
+
+
+def indexed(op: c.SubscriptOp) -> None:
+    """No cast on an index that keeps the number it is given, as C indexes by the
+    number."""
+    while isinstance(cast := op.index.owner, c.CastOp) and kept(cast):
+        op.operands[1] = cast.operand
+        drop(cast.result)
+
+
 def beside(user: c.BinaryOp, side: SSAValue) -> Attribute | None:
     """What a variable on the other side of `user` from `side` holds, where `user` is an
     operator C works out with both sides converted to one type."""
@@ -263,8 +330,10 @@ class Operators:
     """Writes C's operators where they say more: `x op= y`, `x++` or `x--` for an
     assignment that reads the place it writes, `&&` or `||` for a choice between a truth
     and 0 or 1, `!` taken into the comparisons it turns over, a number compared with
-    something else on the right, and no cast where C makes it anyway or where the
-    function of the printf family it is given to reads the same without it."""
+    something else on the right, and no cast where C makes it anyway, where the function
+    of the printf family it is given to reads the same without it, on an index that
+    keeps its number, or between a cast and what it is given where converting straight
+    gives the same."""
 
     name = "c_operators"
 
@@ -282,8 +351,10 @@ class Operators:
                 pushed(op)
             elif isinstance(op, c.BinaryOp):
                 mirrored(op)
-            elif isinstance(op, c.CastOp):
+            elif isinstance(op, c.CastOp) and through(op):
                 implied(op, returns)
+            elif isinstance(op, c.SubscriptOp):
+                indexed(op)
             elif isinstance(op, c.CallOp):
                 formatted(op, context)
 

@@ -48,7 +48,7 @@ uint64_t reverse(uint64_t param_1)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint64_t param_3)
 {
-    uint64_t local_1 = ((uint64_t *)0x1020a20)[(int64_t)(int32_t)(uint32_t)(param_1 % 3)];
+    uint64_t local_1 = ((uint64_t *)0x1020a20)[param_1 % 3];
     counter++;
     return (*(code *)local_1)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_1);
 }

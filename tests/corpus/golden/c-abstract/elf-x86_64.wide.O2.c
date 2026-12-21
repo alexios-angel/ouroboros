@@ -13,7 +13,7 @@ int main(int argc, char **argv)
             local_2++;
         } while (local_3);
     }
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((unsigned __int128)(uint64_t)(int64_t)argc * 1000000007 / 3), (uint64_t)rotl32(0xdeadbeef, argc), popcount(local_1 * 0x123456789abcdef));
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((unsigned __int128)(uint64_t)argc * 1000000007 / 3), (uint64_t)rotl32(0xdeadbeef, argc), popcount(local_1 * 0x123456789abcdef));
     return argc - 1;
 }
 

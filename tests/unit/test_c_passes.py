@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import partial
@@ -27,6 +28,8 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import c, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute
 from ouroboros.dialects.upstream import IndexCastUIOp
+from ouroboros.passes.c_eval import fit
+from ouroboros.passes.c_idioms import keeps_every, straight
 from ouroboros.passes.c_pointers import INT
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -1088,6 +1091,71 @@ def test_a_side_cast_otherwise_than_c_widens_it_keeps_its_cast() -> None:
         "    z = (uint16_t)b + h;\n"
         "    z = (int32_t)x < s;\n"
         "    z = (uint64_t)x < y;\n"
+        "}\n"
+    )
+
+
+def edges(kind: c.IntType) -> list[int]:
+    """The numbers at the ends of a whole number type and either side of where a sign
+    would turn: what converting one is likeliest to get wrong."""
+    bits, signed = kind.bits.data, kind.signed.data
+    low = -(1 << (bits - 1)) if signed else 0
+    turn = 1 << (bits - 1 - signed)
+    return sorted({low, low + 1, -1 if signed else 0, 0, 1, turn - 1, turn, (turn << 1) - 1})
+
+
+def test_converting_through_a_type_is_taken_as_one_conversion_only_where_it_is_one() -> None:
+    """Against what the interpreter of C makes of each conversion, for every three whole
+    number types and the numbers at the edges of the first."""
+    every = [c.BOOL] + [c.IntType.of(bits, sign) for bits in (8, 16, 32, 64) for sign in (0, 1)]
+    kind_of = {kind: (kind.bits.data, bool(kind.signed.data), 0) for kind in every}
+    for given, middle, kind in itertools.product(every, every, every):
+        values = edges(given)
+        kept = [fit(value, kind_of[kind]) == value for value in values]
+        assert keeps_every(kind, given) == all(kept), (kind, given)
+        twice = [fit(fit(value, kind_of[middle]), kind_of[kind]) for value in values]
+        alike = twice == [fit(value, kind_of[kind]) for value in values]
+        assert not straight(kind, middle, given) or alike, (kind, middle, given)
+        assert straight(kind, middle, given) or middle.bits.data < kind.bits.data or kind == c.BOOL
+
+
+def read_into(f: Built, pointer: SSAValue, place: SSAValue, index: SSAValue) -> None:
+    """`place = pointer[index];`."""
+    element = c.SubscriptOp(operands=[f.read(pointer), index], result_types=[c.LValueType(U32)])
+    f.statement(f.assign(place, f.read(f.add(element))))
+
+
+def test_a_cast_of_a_cast_is_written_as_one_where_it_converts_the_same() -> None:
+    s32, s64 = c.IntType.of(32, True), c.IntType.of(64, True)
+    wide, byte = c.IntType.of(64), c.IntType.of(8)
+    f = Built(returns=U32)
+    x, y, s, b = f.local("x"), f.local("y", wide), f.local("s", s32), f.local("b", byte)
+    p = f.local("p", c.PointerType(U32))
+    f.statement(f.call("g", converted(f, s32, converted(f, U32, f.read(s)))))
+    f.statement(f.call("g", converted(f, wide, converted(f, s64, f.read(s)))))
+    f.statement(f.call("g", converted(f, s64, converted(f, U32, f.read(b)))))
+    f.statement(f.call("g", converted(f, wide, converted(f, U32, f.read(y)))))
+    f.statement(f.call("g", converted(f, s64, converted(f, s32, f.read(x)))))
+    f.statement(f.call("g", converted(f, c.BOOL, converted(f, byte, f.read(x)))))
+    read_into(f, p, x, converted(f, s64, f.read(s)))
+    read_into(f, p, x, converted(f, s64, converted(f, s32, f.binary("&", f.read(x), f.const(3)))))
+    read_into(f, p, x, converted(f, s64, converted(f, s32, f.read(x))))
+    read_into(f, p, x, converted(f, s32, f.binary("&", f.read(x), f.const(0x80000000))))
+    read_into(f, p, x, converted(f, s32, f.binary("&", f.read(x), f.const(-4))))
+    read_into(f, p, x, converted(f, s32, f.binary("|", f.read(x), f.const(3))))
+    assert f.printed("c_operators").split("\n\n")[1] == (
+        "    g(s);\n"
+        "    g((uint64_t)s);\n"
+        "    g((int64_t)b);\n"
+        "    g((uint64_t)(uint32_t)y);\n"
+        "    g((int64_t)(int32_t)x);\n"
+        "    g((bool)(uint8_t)x);\n"
+        "    x = p[s];\n"
+        "    x = p[x & 0x3];\n"
+        "    x = p[(int32_t)x];\n"
+        "    x = p[(int32_t)(x & 0x80000000)];\n"
+        "    x = p[(int32_t)(x & -4)];\n"
+        "    x = p[(int32_t)(x | 0x3)];\n"
         "}\n"
     )
 

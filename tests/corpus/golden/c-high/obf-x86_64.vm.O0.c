@@ -47,33 +47,33 @@ L19:
 L21:
     goto L22;
 L22:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = *(uint8_t *)(local_1 + 2);
+    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = *(uint8_t *)(local_1 + 2);
     local_3 = local_1 + 3;
     goto L23;
 L20:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L18:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] += ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] += ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L16:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] -= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] -= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L14:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] *= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] *= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L12:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] %= ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] %= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L10:
     local_4 = *(uint8_t *)(local_1 + 2);
     local_5 = local_1 + 3;
-    if (((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] != 0) {
+    if (((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] != 0) {
         local_6 = local_5;
         goto L24;
     } else {
@@ -86,7 +86,7 @@ L8:
     local_3 = local_1 + 1 + (int64_t)(int32_t)((int32_t)(int8_t)*(uint8_t *)(local_1 + 1) + 1);
     goto L23;
 L6:
-    local_7 = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
+    local_7 = ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3];
     goto L26;
 L3:
     local_7 = 0;
