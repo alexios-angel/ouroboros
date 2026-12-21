@@ -683,6 +683,24 @@ def test_a_value_kept_while_one_place_takes_anothers_is_a_swap(basic: Analysis) 
     assert agrees(before, f.function, basic, map(given, places)) == 2
 
 
+def test_a_swap_through_a_pointer_moved_by_numbers_is_one_of_its_elements(
+    basic: Analysis,
+) -> None:
+    f = Built(U32)
+    p, i, j = param(f, "p", POINTER), param(f, "i", U32), param(f, "j", U32)
+    a, b, t = f.local("a", POINTER), f.local("b", POINTER), f.local("t")
+    f.statement(f.assign(a, operation(f, "+", f.read(p), f.read(i))))
+    f.statement(f.assign(b, operation(f, "+", f.read(p), f.read(j))))
+    f.statement(f.assign(t, f.read(f.deref(a))))
+    f.statement(f.assign(f.deref(a), f.read(f.deref(b))))
+    f.statement(f.assign(f.deref(b), f.read(t)))
+    f.returning(f.const(0))
+    before, text = changed(f)
+    assert "    swap(p[i], p[j]);\n    return 0;\n" in text
+    places = [(0x5000_0000, 1, 3), (0x5000_0000, 2, 2)]
+    assert agrees(before, f.function, basic, map(given, places)) == 2
+
+
 @pytest.mark.parametrize(
     "case", ["kept read again", "address changed", "call between", "address in memory"]
 )

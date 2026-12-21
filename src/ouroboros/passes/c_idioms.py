@@ -282,6 +282,19 @@ def kept(cast: c.CastOp) -> bool:
     return mask is not None and 0 <= mask < 1 << (kind.bits.data - kind.signed.data)
 
 
+def dereferenced(op: c.DerefOp) -> None:
+    """`*(p + i)` as `p[i]`, for a whole number `i`: what it is added to is the pointer."""
+    sum_ = op.pointer.owner
+    if not isinstance(sum_, c.BinaryOp) or sum_.op.data != "+":
+        return
+    if not isinstance(sum_.rhs.type, c.IntType):
+        return
+    made = c.SubscriptOp(operands=[sum_.lhs, sum_.rhs], result_types=[op.result.type])
+    Rewriter.replace_op(op, made)
+    Rewriter.erase_op(sum_)
+    indexed(made)
+
+
 def indexed(op: c.SubscriptOp) -> None:
     """No cast on an index that keeps the number it is given, as C indexes by the
     number."""
@@ -338,7 +351,7 @@ class Operators:
     something else on the right, and no cast where C makes it anyway, where the function
     of the printf family it is given to reads the same without it, on an index that
     keeps its number, or between a cast and what it is given where converting straight
-    gives the same."""
+    gives the same, and `p[i]` for `*(p + i)`."""
 
     name = "c_operators"
 
@@ -360,6 +373,8 @@ class Operators:
                 implied(op, returns)
             elif isinstance(op, c.SubscriptOp):
                 indexed(op)
+            elif isinstance(op, c.DerefOp):
+                dereferenced(op)
             elif isinstance(op, c.CallOp):
                 formatted(op, context)
 

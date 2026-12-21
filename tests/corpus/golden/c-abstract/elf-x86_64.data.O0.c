@@ -34,7 +34,7 @@ uint64_t reverse(uint8_t *param_1)
     while (1) {
         local_3 = local_1 >> 1;
         if (local_2 >= local_3) break;
-        swap(*(param_1 + local_2), *(param_1 + (local_1 - local_2 - 1)));
+        swap(param_1[local_2], param_1[local_1 - local_2 - 1]);
         local_2++;
     }
     return local_3;

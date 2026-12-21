@@ -26,7 +26,7 @@ from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import takes, typed
-from ouroboros.passes.c_idioms import drop, expression, implied, number, reads, same
+from ouroboros.passes.c_idioms import dereferenced, drop, expression, implied, number, reads, same
 from ouroboros.passes.c_pointers import handed_on, size_of
 from ouroboros.passes.c_variables import (
     assignment,
@@ -918,6 +918,14 @@ def tables_typed(function: c.FuncOp, program: ProgramDB) -> None:
             table_typed(listed, program, targets, function.returns)
 
 
+def tidied(block: Block) -> None:
+    """A block an abstraction was written in, with a value read once written where it is
+    read, and a read through a pointer with a number added to it written as an index."""
+    fold(block)
+    for op in [op for op in block.walk() if isinstance(op, c.DerefOp)]:
+        dereferenced(op)
+
+
 @register_pass
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max`
@@ -925,11 +933,12 @@ class Abstractions:
     smaller), `abs`, rotations, counts of bits, loops that count ones and `swap`. Then, in
     each block it wrote one in, a value read once is written where it is read, as
     `c_copies` writes it, since the work an abstraction took the place of may have read
-    it more than once; and a rotation's count is read through to what it was masked or
-    negated from. First, a local array given its first values by stores is declared with
-    them, and a call through such an array of the program's functions is given only as
-    many values as they take. Last, such an array that is only called through is typed
-    as an array of pointers to the type the functions have."""
+    it more than once, and a read through a pointer with a number added to it is an
+    index, as `c_operators` writes it; and a rotation's count is read through to what it
+    was masked or negated from. First, a local array given its first values by stores is
+    declared with them, and a call through such an array of the program's functions is
+    given only as many values as they take. Last, such an array that is only called
+    through is typed as an array of pointers to the type the functions have."""
 
     name = "cs"
 
@@ -965,7 +974,7 @@ class Abstractions:
         }
         for block in statement_blocks(module):
             if block in made:
-                fold(block)
+                tidied(block)
         for op in module.ops:
             if isinstance(op, c.FuncOp) and program is not None:
                 tables_typed(op, program)

@@ -1113,6 +1113,38 @@ def test_a_side_cast_otherwise_than_c_widens_it_keeps_its_cast() -> None:
     )
 
 
+def reached_by(f: Built, pointer: SSAValue, symbol: str, by: SSAValue) -> SSAValue:
+    """`*(pointer symbol by)`, a place, where `pointer` holds a pointer."""
+    moved = c.BinaryOp(
+        operands=[f.read(pointer), by],
+        properties={"op": StringAttr(symbol)},
+        result_types=[c.held(pointer)],
+    )
+    return f.add(c.DerefOp(operands=[f.add(moved)], result_types=[c.LValueType(U32)]))
+
+
+def test_a_read_through_a_pointer_with_a_number_added_is_an_index() -> None:
+    f = Built()
+    x, i, n, p = f.local("x"), f.local("i"), f.local("n"), f.local("p", c.PointerType(U32))
+    q = f.local("q", c.PointerType(U32))
+    f.statement(f.assign(x, f.read(reached_by(f, p, "+", f.read(i)))))
+    wide = converted(f, c.IntType.of(64), f.read(i))
+    f.statement(f.assign(reached_by(f, p, "+", wide), f.const(1)))
+    f.statement(f.assign(x, f.read(reached_by(f, p, "-", f.const(2)))))
+    # A pointer with a pointer added to it is no index, and a number with a number added
+    # to it is no pointer.
+    f.statement(f.assign(x, f.read(reached_by(f, p, "+", f.read(q)))))
+    f.statement(f.assign(x, f.read(through(f, U32, f.binary("+", f.read(n), f.read(i))))))
+    assert f.printed("c_operators").split("\n\n")[1] == (
+        "    x = p[i];\n"
+        "    p[i] = 1;\n"
+        "    x = *(p - 2);\n"
+        "    x = *(p + q);\n"
+        "    x = *(uint32_t *)(n + i);\n"
+        "}\n"
+    )
+
+
 def edges(kind: c.IntType) -> list[int]:
     """The numbers at the ends of a whole number type and either side of where a sign
     would turn: what converting one is likeliest to get wrong."""
