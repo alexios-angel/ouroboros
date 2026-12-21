@@ -76,13 +76,9 @@ uint32_t max_of(uint32_t *param_1, int32_t param_2)
 
 int main(uint32_t argc, char **argv)
 {
-    uint64_t frame_58[5];
+    uint8_t frame_58[40] = "ouroboros";
     uint32_t frame_78[8];
 
-    frame_58[0] = 0x6f726f626f72756f;
-    frame_58[1] = 115;
-    frame_58[2] = 0;
-    frame_58[3] = 0;
     frame_78[0] = 3;
     frame_78[1] = 9;
     frame_78[2] = 2;

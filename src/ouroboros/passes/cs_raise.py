@@ -14,6 +14,8 @@ a rewrite holds for every input C gives a meaning to.
 
 from __future__ import annotations
 
+from typing import cast
+
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
@@ -21,6 +23,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_idioms import drop, expression, number, reads, same
+from ouroboros.passes.c_pointers import handed_on, size_of
 from ouroboros.passes.c_variables import (
     assignment,
     effects,
@@ -77,9 +80,9 @@ def peeled(then: SSAValue, otherwise: SSAValue) -> tuple[SSAValue, SSAValue, lis
 def recast(value: SSAValue, casts: list[c.CastOp], before: c.SelectOp) -> SSAValue:
     """`value` cast again as `casts` cast it, each cast made right before the choice
     `before`, and to its type by a cast C makes anyway where that is another."""
-    for cast in reversed(casts):
+    for old in reversed(casts):
         made = c.CastOp(
-            operands=[value], properties=dict(cast.properties), result_types=[cast.result.type]
+            operands=[value], properties=dict(old.properties), result_types=[old.result.type]
         )
         placed(made, before)
         value = made.result
@@ -527,6 +530,147 @@ def written_in(op: Operation) -> Block | None:
     return block
 
 
+# Bytes text may hold, where a local array is found to start as a string.
+TEXT = frozenset(range(32, 127)) | {9, 10}
+BYTE = c.IntType.of(8)
+# A store of a number into a local array: the statement, the byte it starts at, how many
+# bytes it has, and the number.
+Store = tuple[Operation, int, int, int]
+
+
+def array_of(value: SSAValue) -> SSAValue | None:
+    """The local array whose address a read gives."""
+    owner = value.owner
+    if not isinstance(owner, c.ReadOp) or not isinstance(owner.place.owner, c.LocalOp):
+        return None
+    return owner.place if isinstance(c.held(owner.place), c.ArrayType) else None
+
+
+def within(
+    base: SSAValue, index: SSAValue | None, place: SSAValue
+) -> tuple[SSAValue, int, int] | None:
+    """The array `base` reads, and the byte `place` at `base[index]` starts at and its size."""
+    array = array_of(base)
+    step = 0 if index is None else number(index)
+    size = size_of(c.held(place))
+    if array is None or step is None or size is None:
+        return None
+    element = size_of(cast(c.ArrayType, c.held(array)).element)
+    return None if element is None else (array, step * element, size)
+
+
+def spot(place: SSAValue) -> tuple[SSAValue, int, int] | None:
+    """The local array a place lies in, the byte it starts at and its size: `a[k]`, `*a`,
+    `*(T *)a` or `*(T *)(a + k)`."""
+    owner = place.owner
+    if isinstance(owner, c.SubscriptOp):
+        return within(owner.base, owner.index, place)
+    if not isinstance(owner, c.DerefOp):
+        return None
+    pointer = owner.pointer
+    if isinstance(pointer.owner, c.CastOp):
+        pointer = pointer.owner.operand
+    sum_ = pointer.owner
+    if isinstance(sum_, c.BinaryOp) and sum_.op.data == "+":
+        return within(sum_.lhs, sum_.rhs, place)
+    return within(pointer, None, place)
+
+
+def stored(statement: Operation) -> tuple[SSAValue, Store] | None:
+    """For a statement `p = k;`, `k` a number and `p` in a local array, the array and the store."""
+    assign = assignment(statement)
+    found = None if assign is None else spot(assign.place)
+    value = None if assign is None else number(assign.value)
+    if found is None or value is None:
+        return None
+    array, offset, size = found
+    return array, (statement, offset, size, value)
+
+
+def stores_into(array: SSAValue, block: Block) -> list[Store]:
+    """The stores of numbers into `array` that are statements of `block` and come before
+    anything else is done with it."""
+    stores = []
+    for statement in block.ops:
+        if not any(statement.is_ancestor(use.operation) for use in array.uses):
+            continue
+        store = stored(statement)
+        if store is None or store[0] is not array:
+            break
+        stores.append(store[1])
+    return stores
+
+
+def first_stores(function: c.FuncOp) -> dict[SSAValue, list[Store]]:
+    """The stores of numbers into each local array that are statements of the function's
+    own block and come before anything else is done with the array."""
+    block = function.body.block
+    return {
+        op.result: stores_into(op.result, block)
+        for op in block.ops
+        if isinstance(op, c.LocalOp) and isinstance(c.held(op.result), c.ArrayType)
+    }
+
+
+def text_of(stores: list[Store], total: int, bigendian: bool) -> str | None:
+    """The text the stores give the first bytes of an array of `total` bytes, where they
+    give it every byte from the first to a zero, text, then zeros only."""
+    data: dict[int, int] = {}
+    for _, offset, size, value in stores:
+        made = (value % (1 << 8 * size)).to_bytes(size, "big" if bigendian else "little")
+        data.update(zip(range(offset, offset + size), made, strict=True))
+    if sorted(data) != list(range(len(data))) or len(data) > total:
+        return None
+    text, zero, rest = bytes(data[index] for index in range(len(data))).partition(b"\0")
+    if not text or not zero or rest.strip(b"\0") or not set(text) <= TEXT:
+        return None
+    return text.decode("ascii")
+
+
+def handed(array: SSAValue, stores: list[Store]) -> bool:
+    """Whether an array holds bytes, or all else done with it hands its address on."""
+    if size_of(cast(c.ArrayType, c.held(array)).element) == 1:
+        return True
+    statements = [store[0] for store in stores]
+    others = [
+        use.operation
+        for use in array.uses
+        if not any(statement.is_ancestor(use.operation) for statement in statements)
+    ]
+    return all(isinstance(op, c.ReadOp) and handed_on(op.result) for op in others)
+
+
+def started_as(array: SSAValue, stores: list[Store], text: str) -> None:
+    """The stores taken away, and the array made one of bytes that starts as `text`."""
+    for statement, *_ in stores:
+        Rewriter.erase_op(statement)
+    held = cast(c.ArrayType, c.held(array))
+    element = size_of(held.element) or 1
+    if element != 1:
+        made = c.ArrayType(BYTE, IntAttr(held.count.data * element))
+        array = Rewriter.replace_value_with_new_type(array, c.LValueType(made))
+        for use in list(array.uses):
+            Rewriter.replace_value_with_new_type(use.operation.results[0], c.PointerType(BYTE))
+    literal = c.StringOp(properties={"text": StringAttr(text)}, result_types=[c.PointerType(BYTE)])
+    local = array.owner
+    assert isinstance(local, c.LocalOp)
+    local.init.add_block(Block([literal, c.YieldOp(operands=[literal.result])]))
+
+
+def texts_started(function: c.FuncOp, bigendian: bool) -> None:
+    """A local array whose first bytes are given text and then zeros, by stores of numbers
+    before anything else is done with it, starts as that text: `char s[32] = "abc";`. The
+    bytes after those stored start as zeros, where nothing gave them a value."""
+    if any(isinstance(op, c.LabelOp | c.GotoOp) for op in function.walk()):
+        return
+    for array, stores in first_stores(function).items():
+        held = cast(c.ArrayType, c.held(array))
+        total = held.count.data * (size_of(held.element) or 0)
+        text = text_of(stores, total, bigendian)
+        if text is not None and handed(array, stores):
+            started_as(array, stores, text)
+
+
 @register_pass
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max`
@@ -540,6 +684,11 @@ class Abstractions:
     name = "cs"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        # A function built by hand, with no program, is taken to be little-endian.
+        bigendian = context is not None and context.analysis.language.bigendian
+        for op in module.ops:
+            if isinstance(op, c.FuncOp):
+                texts_started(op, bigendian)
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 ones_counted(op)

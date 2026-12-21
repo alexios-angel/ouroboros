@@ -469,10 +469,23 @@ class Machine:
                 raise _Break
             case c.ContinueOp():
                 raise _Continue
+            case c.LocalOp() if op.init.blocks:
+                self.started(op)
             case c.LocalOp() | c.ParamOp() | c.CommentOp():
                 pass
             case _:
                 raise Stuck(f"a {op.name} statement")
+
+    def started(self, op: c.LocalOp) -> None:
+        """An array declared with text: its bytes, then zeros to its end."""
+        given = c.expression_of(op.init)
+        literal = None if given is None else given.owner
+        home = self.homes.get(op.result)
+        if not isinstance(literal, c.StringOp) or home is None:
+            raise Stuck("a declaration that gives a value")
+        start, size = home
+        data = literal.text.data.encode("latin-1").ljust(size, b"\0")
+        self.memory.update(zip(range(start, start + size), data, strict=False))
 
     def branch(self, op: c.IfOp) -> None:
         if self.truth(op.cond):

@@ -4,6 +4,7 @@ version names them."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import zlib
@@ -11,6 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from functools import reduce
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -840,6 +842,129 @@ def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() ->
     g.printed("cs")
     assert "return rotl32(x, n);" in Writer(g.function, True, "c++17").text({})
     assert "return std::rotl(x, n);" in Writer(g.function, True, "c++20").text({})
+
+
+# Text a local array starts as
+
+OUROBOROS = 0x6F726F626F72756F  # "ouroboro", little-endian
+
+
+def decayed(f: Built, array: SSAValue) -> SSAValue:
+    """A read of an array, which gives the address of its first element."""
+    held = c.held(array)
+    assert isinstance(held, c.ArrayType)
+    return f.add(c.ReadOp(operands=[array], result_types=[c.PointerType(held.element)]))
+
+
+def element(f: Built, array: SSAValue, index: int) -> SSAValue:
+    """`array[index]`."""
+    pointer = decayed(f, array)
+    assert isinstance(pointer.type, c.PointerType)
+    made = c.SubscriptOp(
+        operands=[pointer, number(f, index, U32)], result_types=[c.LValueType(pointer.type.pointee)]
+    )
+    return f.add(made)
+
+
+def through(f: Built, array: SSAValue, offset: int, kind: c.IntType) -> SSAValue:
+    """`*(kind *)(array + offset)`, `*(kind *)(array - -offset)` below 0, or `*(kind *)array`
+    at 0."""
+    address = decayed(f, array)
+    if offset:
+        address = operation(f, "+" if offset > 0 else "-", address, number(f, abs(offset), U64))
+    pointer = cast(f, address, c.PointerType(kind))
+    return f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(kind)]))
+
+
+def test_an_array_given_text_before_anything_else_is_done_with_it_starts_as_that_text() -> None:
+    f = Built()
+    s = f.local("s", c.ArrayType(U64, IntAttr(5)))
+    f.statement(f.assign(through(f, s, 0, U64), number(f, OUROBOROS, U64)))
+    f.statement(f.assign(element(f, s, 1), number(f, ord("s"), U64)))
+    f.statement(f.call("g", decayed(f, s)))
+    assert changed(f)[1].split("{\n")[1] == '    uint8_t s[40] = "ouroboros";\n\n    g(s);\n}\n'
+    local = next(op for op in f.function.walk() if isinstance(op, c.LocalOp))
+    assert {use.operation.results[0].type for use in local.result.uses} == {c.PointerType(U8)}
+
+
+def test_the_text_an_array_starts_as_is_what_its_stores_gave_it(basic: Analysis) -> None:
+    f = Built(U8)
+    t = f.local("t", c.ArrayType(U8, IntAttr(8)))
+    text = int.from_bytes(b"a ~\t\n", "little")
+    f.statement(f.assign(through(f, t, 0, U64), number(f, text, U64)))
+    f.statement(f.call("g", f.read(element(f, t, 5))))
+    f.returning(f.read(element(f, t, 1)))
+    before, after = changed(f)
+    assert 'uint8_t t[8] = "a ~\\t\\n";' in after
+    assert agrees(before, f.function, basic, [given(())]) == 1
+
+
+def test_a_stores_bytes_are_taken_in_the_order_the_target_keeps_them() -> None:
+    f = Built()
+    t = f.local("t", c.ArrayType(U8, IntAttr(4)))
+    f.statement(f.assign(through(f, t, 0, U32), number(f, 0x61626300, U32)))
+    f.statement(f.call("g", decayed(f, t)))
+    big = SimpleNamespace(analysis=SimpleNamespace(language=SimpleNamespace(bigendian=True)))
+    assert 'uint8_t t[4] = "abc";' in f.printed("cs", context=big)
+
+
+# Stores into `t`, an array of eight bytes, that do not give it text then zeros:
+# (the byte the store starts at, its type, the number).
+NOT_TEXT = {
+    "a gap": [(0, U16, 0x6261), (3, U8, 0)],
+    "past the end": [(0, U64, 0x636261), (8, U8, 0)],
+    "no zero": [(0, U32, 0x64636261)],
+    "only zeros": [(0, U32, 0)],
+    "text after the zero": [(0, U32, 0x63006261)],
+    "numbers": [(0, U32, 0x030201)],
+    "a byte below a space": [(0, U16, 0x1F)],
+    "delete": [(0, U16, 0x7F)],
+    "a negative number": [(0, I32, -1)],
+    "below the start": [(0, U16, 0x6261), (-2, U16, 0)],
+}
+
+
+@pytest.mark.parametrize("case", NOT_TEXT)
+def test_an_array_whose_stores_do_not_give_text_then_zeros_is_left_as_it_is(case: str) -> None:
+    f = Built()
+    t = f.local("t", c.ArrayType(U8, IntAttr(8)))
+    for offset, kind, value in NOT_TEXT[case]:
+        f.statement(f.assign(through(f, t, offset, kind), number(f, value, kind)))
+    f.statement(f.call("g", decayed(f, t)))
+    before, after = changed(f)
+    assert after == Writer(before, False).text({})
+
+
+def text_given(f: Built, case: str) -> None:
+    """`*(uint32_t *)t = 0x636261;` (the text "abc") with `t` an array of eight bytes, or of
+    one `uint64_t` for "read as a number", where `case` says the array starts as no text."""
+    kind = U64 if case == "read as a number" else U8
+    t = f.local("t", c.ArrayType(kind, IntAttr(8 // (kind.bits.data // 8))))
+    x = param(f, "x", U32)
+    if case == "used first":
+        f.statement(f.call("g", decayed(f, t)))
+    within = f.branch(f.read(x)) if case == "in a branch" else contextlib.nullcontext()
+    with within:
+        value = f.read(x) if case == "a value" else number(f, 0x636261, U32)
+        f.statement(f.assign(through(f, t, 0, U32), value, "|" if case == "compound" else ""))
+    if case == "a label":
+        f.block.add_op(c.LabelOp(properties={"label": StringAttr("next")}))
+    if case == "read as a number":
+        f.statement(f.call("g", f.read(element(f, t, 0))))
+    f.statement(f.call("g", decayed(f, t)))
+
+
+@pytest.mark.parametrize(
+    "case", ["used first", "a value", "compound", "in a branch", "a label", "read as a number"]
+)
+def test_an_array_given_text_after_or_beside_other_work_is_left_as_it_is(case: str) -> None:
+    f = Built()
+    text_given(f, case)
+    before, after = changed(f)
+    assert after == Writer(before, False).text({})
+    g = Built()
+    text_given(g, "")
+    assert '[8] = "abc";' in changed(g)[1]
 
 
 # The corpus

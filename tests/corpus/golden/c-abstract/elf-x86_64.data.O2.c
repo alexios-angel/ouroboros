@@ -4,11 +4,9 @@
 
 int main(uint32_t argc)
 {
-    uint8_t frame_68[40];
+    uint8_t frame_68[40] = "ouroboros";
     uint8_t frame_88[32];
 
-    *(unsigned __int128 *)frame_68 = 0x736f726f626f72756f;
-    *(unsigned __int128 *)(frame_68 + 16) = 0;
     *(uint64_t *)(frame_88 + 16) = 0x40000000b;
     *(unsigned __int128 *)frame_88 = 0x7000000020000000900000003;
     reverse(frame_68);

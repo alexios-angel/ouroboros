@@ -64,8 +64,11 @@ def declared(kind: Attribute, name: str) -> str:
 
 
 def declares(op: Operation) -> bool:
-    """Whether a statement only declares: a parameter, or a variable with no first value."""
-    return isinstance(op, c.ParamOp) or (isinstance(op, c.LocalOp) and not op.init.blocks)
+    """Whether a statement only declares: a parameter, a variable with no first value, or an
+    array, which starts as a constant where it starts as anything."""
+    if not isinstance(op, c.LocalOp):
+        return isinstance(op, c.ParamOp)
+    return not op.init.blocks or isinstance(c.held(op.result), c.ArrayType)
 
 
 def rounder(text: str) -> str:

@@ -119,10 +119,8 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
 
 int main(int argc)
 {
-    unsigned __int128 frame_50[2];
+    uint8_t frame_50[32] = "ouroboros";
 
-    frame_50[0] = 0x736f726f626f72756f;
-    frame_50[1] = 0;
     reverse(frame_50);
     uint64_t local_1 = (uint64_t)(argc & 0x3) << 4;
     uint32_t local_2 = *(uint32_t *)(local_1 + 0x1020a38);
