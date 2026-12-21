@@ -251,6 +251,8 @@ class Writer:
 
     def declaration(self, op: c.LocalOp) -> str:
         text = declared(c.held(op.result), op.sym_name.data)
+        if op.constant is not None:
+            text = f"static const {text}"
         start = c.expression_of(op.init)
         return f"{text};" if start is None else f"{text} = {self.wrap(start, ASSIGN)};"
 

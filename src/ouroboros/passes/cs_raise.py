@@ -1264,6 +1264,138 @@ def tables_typed(function: c.FuncOp, program: ProgramDB) -> None:
             table_typed(listed, program, targets, function.returns)
 
 
+# Tables in read-only data
+
+# How a choice bounds the index of a subscript in one of its arms: by its comparison, and
+# whether the arm is the one taken where the test holds, what is added to the number
+# compared with to give how many elements from the first the index is below.
+GUARDS = {("<", True): 0, ("<=", True): 1, (">", False): 1, (">=", False): 0}
+# The most elements a table is declared with.
+LONGEST_TABLE = 1024
+
+
+def table_address(subscript: c.SubscriptOp, program: ProgramDB) -> int | None:
+    """Where a subscript of a number cast to a pointer to whole numbers reads, where that
+    is in a segment of the program nothing writes."""
+    base = subscript.base.owner
+    if not isinstance(base, c.CastOp) or not isinstance(base.result.type, c.PointerType):
+        return None
+    address = number(base.operand)
+    segment = None if address is None else program.segment_at(address)
+    if segment is None or segment.writable:
+        return None
+    return address if isinstance(base.result.type.pointee, c.IntType) else None
+
+
+def arms_around(op: Operation) -> list[tuple[c.SelectOp, bool]]:
+    """The choices an operation of an expression is in, the nearest first, each with
+    whether it is in the arm taken where the test holds. One in a test is taken to be in
+    the other arm, which bounds nothing: a test that bounds an index compares the index,
+    which no subscript of it is in."""
+    found = []
+    uses = list(op.results[0].uses)
+    while len(uses) == 1 and uses[0].operation.results:
+        user = uses[0].operation
+        if isinstance(user, c.SelectOp):
+            found.append((user, uses[0].index == 1))
+        uses = list(user.results[0].uses)
+    return found
+
+
+def bound(subscript: c.SubscriptOp) -> int | None:
+    """How many elements from the first a subscript's index is sure to be below: where an
+    arm of a choice takes the subscript only for an unsigned index below a number, as in
+    `i > 7 ? d : t[i]`, or where the index is a mask by a number, `t[x & 0xff]`."""
+    index = subscript.index
+    kind = index.type
+    unsigned = isinstance(kind, c.IntType) and not kind.signed.data
+    for select, then in arms_around(subscript):
+        test = select.cond.owner
+        if not unsigned or not isinstance(test, c.BinaryOp) or not same(test.lhs, index):
+            continue
+        added = GUARDS.get((test.op.data, then))
+        limit = number(test.rhs)
+        if added is not None and limit is not None and limit + added > 0:
+            return limit + added
+    op = index.owner
+    mask = number(op.rhs) if isinstance(op, c.BinaryOp) and op.op.data == "&" else None
+    return None if mask is None or mask < 0 else mask + 1
+
+
+def table_name(program: ProgramDB, address: int) -> str:
+    """What a table is called: the program's name for where it is, made a C name, or
+    `DAT_` and its address. A name that starts with `$` is a marker the assembler left."""
+    name = program.name_at(address) or "$"
+    made = "".join(char if char.isalnum() else "_" for char in name)
+    return made if made.isidentifier() and name[0] != "$" else f"DAT_{address:08x}"
+
+
+def constant_array(name: str, element: c.IntType, values: list[int]) -> c.LocalOp:
+    """A constant array of the numbers `values`, declared with them; zeros at the end are
+    left off its list, as the elements after a list start as zeros."""
+    held = c.ArrayType(element, IntAttr(len(values)))
+    while len(values) > 1 and values[-1] == 0:
+        values = values[:-1]
+    elements = [made_of(value, element) for value in values]
+    listed = c.ListOp(operands=[elements], result_types=[held])
+    start = [cast(Operation, value.owner) for value in elements]
+    return c.LocalOp(
+        properties={"sym_name": StringAttr(name), "constant": IntAttr(1)},
+        regions=[Region(Block([*start, listed, c.YieldOp(operands=[listed.result])]))],
+        result_types=[c.LValueType(held)],
+    )
+
+
+def read_only_table(
+    program: ProgramDB, address: int, subscripts: list[c.SubscriptOp], bigendian: bool
+) -> c.LocalOp | None:
+    """The constant array the table at `address` is, where `subscripts` read it as one
+    type of whole number and only at indices they bound, and the program holds all of it."""
+    kinds = {cast(c.PointerType, op.base.type).pointee for op in subscripts}
+    bounds = [bound(op) for op in subscripts]
+    uses = [use.operation for op in subscripts for use in op.result.uses]
+    if len(kinds) != 1 or None in bounds or not all(isinstance(op, c.ReadOp) for op in uses):
+        return None
+    element = cast(c.IntType, kinds.pop())
+    count = max(cast(list[int], bounds))
+    size = element.bits.data // 8
+    data = program.read(address, count * size) if count <= LONGEST_TABLE else b""
+    if len(data) != count * size:
+        return None
+    order = "big" if bigendian else "little"
+    values = [int.from_bytes(data[at : at + size], order) for at in range(0, len(data), size)]
+    return constant_array(table_name(program, address), element, values)
+
+
+def declared_table(function: c.FuncOp, local: c.LocalOp, subscripts: list[c.SubscriptOp]) -> None:
+    """`local` declared first in the function, and each of `subscripts` a subscript of it
+    in place of the number its base was."""
+    body = function.body.block
+    body.insert_op_before(local, cast(Operation, body.first_op))
+    for op in subscripts:
+        read = c.ReadOp(operands=[local.result], result_types=[op.base.type])
+        placed(read, op)
+        old = op.base
+        op.operands[0] = read.result
+        drop(old)
+
+
+def tables(function: c.FuncOp, program: ProgramDB | None, bigendian: bool) -> None:
+    """Each table of whole numbers in data of the program nothing writes, that the function
+    reads only at indices it bounds, declared as a constant array of what the program
+    holds there and read as one: `static const uint32_t DAT_00102040[8] = {10, 21, 32};`."""
+    if program is None:
+        return
+    found: dict[int, list[c.SubscriptOp]] = {}
+    for op in function.walk():
+        if isinstance(op, c.SubscriptOp) and (address := table_address(op, program)) is not None:
+            found.setdefault(address, []).append(op)
+    for address, subscripts in found.items():
+        local = read_only_table(program, address, subscripts, bigendian)
+        if local is not None:
+            declared_table(function, local, subscripts)
+
+
 def tidied(block: Block) -> None:
     """A block an abstraction was written in, with a value read once written where it is
     read, and a read through a pointer with a number added to it written as an index."""
@@ -1285,19 +1417,22 @@ class Abstractions:
     `c_operators` writes it; and a rotation's count is read through to what it was masked or
     negated from. First, a local array given its first values by stores is declared with
     them, and a call through such an array of the program's functions is given only as many
-    values as they take. Last, such an array that is only called through is typed as an
-    array of pointers to the type the functions have."""
+    values as they take, and a table of numbers in data nothing writes that is read at
+    indices the function bounds is declared as a constant array of what the program holds
+    there. Last, such an array of functions that is only called through is typed as an
+    array of pointers to the type they have."""
 
     name = "cs"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         # A function built by hand, with no program, is taken to be little-endian.
         bigendian = context is not None and context.analysis.language.bigendian
+        program = None if context is None else context.analysis.program
         for op in module.ops:
             if isinstance(op, c.FuncOp):
                 arrays_started(op, bigendian)
                 lists_named(op, context)
-        program = None if context is None else context.analysis.program
+                tables(op, program, bigendian)
         calls = [op for op in module.walk() if isinstance(op, c.CallOp)]
         cut = set() if program is None else {table_call_cut(op, program) for op in calls}
         for op in list(module.walk()):

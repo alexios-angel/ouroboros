@@ -191,12 +191,15 @@ class ParamOp(IRDLOperation):
 
 @irdl_op_definition
 class LocalOp(IRDLOperation):
-    """A local variable, with the expression it starts as in `init`, if it has one."""
+    """A local variable, with the expression it starts as in `init`, if it has one.
+    `constant` marks a table the program holds in data nothing writes, written `static
+    const`: the same on every call, and only read."""
 
     name = "c.local"
 
     sym_name = prop_def(StringAttr)
     init = region_def()
+    constant = opt_prop_def(IntAttr)
     result = result_def(LValueType)
 
 

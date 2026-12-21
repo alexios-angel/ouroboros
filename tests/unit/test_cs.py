@@ -28,6 +28,7 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import Machine, Memory
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.cs_raise import table_name
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 
 I64 = c.IntType.of(64, signed=True)
@@ -2507,6 +2508,122 @@ def test_a_loop_counted_down_otherwise_keeps_its_shape(case: str) -> None:
     assert "for (" not in changed(f)[1]
 
 
+# Tables in read-only data
+
+# `classify`'s table in the x86 basic program at -O2, which gcc made of its `switch` and
+# named `CSWTCH.6`: what each case gives, and -1 for the one the default covers.
+CSWTCH = "{10, 21, 32, 43, 54, 65, 0xffffffff, 87}"
+TABLE = 0x102040
+# Where each case reads a table instead: in data a program may write (`.dynamic`, whose
+# bytes the file holds), after the table's first element, which has no name, in code,
+# which nothing writes and whose bytes are more than the longest table, and where the C
+# library's `_IO_stdin_used` is, a number then zeros.
+ELSEWHERE = {
+    "written": 0x103DC0, "unnamed": TABLE + 4, "too long": 0x101080,
+    "zeros at the end": 0x102000, "all zeros": 0x102004,
+}  # fmt: skip
+# The type of the numbers each case reads instead of `uint32_t`.
+KINDS = {"too long": U8, "of pointers": c.PointerType(U32)}
+# Each case's test of the index before a read of the table, `x > 7 ? -1 : t[x]`, and
+# whether the table is read where it holds.
+GUARDS = {
+    "at most": ("<=", 7, True), "below": ("<", 8, True), "at least": (">=", 8, False),
+    "fewer": (">", 3, False), "unnamed": (">", 6, False), "wrong arm": (">", 7, True),
+    "twice": (">", 3, False), "never below": ("<", 0, True),
+}  # fmt: skip
+# Each case that works out the index from a number instead, `t[x & 7]`, and how.
+MASKS = {
+    "masked": ("&", 7), "past the segment": ("&", 0xFF), "too long": ("&", 0x4FF),
+    "masked by all": ("&", -1), "or": ("|", 7), "zeros at the end": ("&", 1),
+    "all zeros": ("&", 0),
+}  # fmt: skip
+# What the table is declared as in each case that declares it.
+DECLARED = {
+    "": f"CSWTCH_6[8] = {CSWTCH}",
+    "at most": f"CSWTCH_6[8] = {CSWTCH}",
+    "below": f"CSWTCH_6[8] = {CSWTCH}",
+    "at least": f"CSWTCH_6[8] = {CSWTCH}",
+    "masked": f"CSWTCH_6[8] = {CSWTCH}",
+    "fewer": "CSWTCH_6[4] = {10, 21, 32, 43}",
+    "unnamed": "DAT_00102044[7] = {21, 32, 43, 54, 65, 0xffffffff, 87}",
+    "twice": f"CSWTCH_6[8] = {CSWTCH}",
+    "zeros at the end": "_IO_stdin_used[2] = {0x20001}",
+    "all zeros": "DAT_00102004[1] = {0}",
+}
+UNDECLARED = [
+    "signed", "another index", "wrong arm", "never below", "unguarded", "masked by all",
+    "or", "written", "past the segment", "too long", "of pointers", "one unbounded",
+    "address taken", "another type",
+]  # fmt: skip
+
+
+def entry(f: Built, index: SSAValue, case: str, kind: Attribute = U32) -> SSAValue:
+    """`((uint32_t *)0x102040)[index]`, or of another table or type, as a place."""
+    if case in MASKS:
+        symbol, by = MASKS[case]
+        index = operation(f, symbol, index, number(f, by, index.type))
+    elements = cast(f, number(f, ELSEWHERE.get(case, TABLE), U64), c.PointerType(kind))
+    return f.add(c.SubscriptOp(operands=[elements, index], result_types=[c.LValueType(kind)]))
+
+
+def guarded_by(f: Built, x: SSAValue, value: SSAValue, case: str) -> SSAValue:
+    """`value` where `x` is in the table, by the case's test, and -1 where it is not."""
+    symbol, limit, holds = GUARDS.get(case, (">", 7, False))
+    test = operation(f, symbol, f.read(x), number(f, limit, c.held(x)))
+    other = number(f, 0xFFFFFFFF, U32)
+    return choice(f, test, (value, other) if holds else (other, value), U32)
+
+
+def looked_up(f: Built, case: str) -> None:
+    """`return x > 7 ? -1 : ((uint32_t *)0x102040)[x];`, the lookup gcc made of
+    `classify`'s `switch`, with the case's other test, index or table."""
+    x, y = param(f, "x", I32 if case == "signed" else U32), param(f, "y", U32)
+    index = f.read(y if case == "another index" else x)
+    place = entry(f, index, case, KINDS.get(case, U32))
+    if case == "address taken":
+        made = c.AddrOp(operands=[place], result_types=[c.PointerType(U32)])
+        found = cast(f, f.add(made), U32)
+    else:
+        found = f.read(place) if case not in KINDS else cast(f, f.read(place), U32)
+    if case in MASKS or case == "unguarded":
+        f.returning(found)
+        return
+    value = guarded_by(f, x, found, case)
+    if case in ("twice", "one unbounded", "another type"):
+        kind = U16 if case == "another type" else U32
+        bounded = "unguarded" if case == "one unbounded" else "masked"
+        other = cast(f, f.read(entry(f, f.read(x), bounded, kind)), U32)
+        value = operation(f, "+", value, other)
+    f.returning(value)
+
+
+@pytest.mark.parametrize("case", [*DECLARED, *UNDECLARED])
+def test_a_table_in_read_only_data_read_at_bounded_indices_is_declared_with_its_numbers(
+    case: str, basic: Analysis
+) -> None:
+    f = Built(U32)
+    looked_up(f, case)
+    before = f.function.clone()
+    text = f.printed("cs", context=SimpleNamespace(analysis=basic))
+    declared = f"    static const uint32_t {DECLARED.get(case, '')};\n"
+    assert (declared in text) == (case in DECLARED) and ("static" in text) == (case in DECLARED)
+    if case in DECLARED:
+        name = DECLARED[case].partition("[")[0]
+        assert f"{name}[x" in text and "*)0x" not in text
+        table = ELSEWHERE.get(case, TABLE)
+        numbers = [op.value.data for op in f.function.walk() if isinstance(op, c.ConstOp)]
+        assert table not in numbers, "the number the table was read through is taken away"
+        runs = [given((x, 0)) for x in range(12)]
+        assert agrees(before, f.function, basic, runs) == len(runs)
+
+
+@pytest.mark.parametrize("name", ["$d", "2nd.table", ""])
+def test_a_table_is_named_by_its_address_where_its_name_is_no_c_name(name: str) -> None:
+    """An assembler's marker, a name C cannot have, and none."""
+    program: Any = SimpleNamespace(name_at=lambda address: name or None)
+    assert table_name(program, 0x100046C) == "DAT_0100046c"
+
+
 # The corpus
 
 # What the pass finds in each program, every one of which a test of `basic.c`, `data.c`
@@ -2521,8 +2638,12 @@ def test_a_loop_counted_down_otherwise_keeps_its_shape(case: str) -> None:
 # copy of `reverse` is put back as a call of it, and its swap goes with it. At -O0,
 # `max_of` keeps the larger in its variable by an `if`. In `total_name_length` and
 # `reverse` the compiler walked the arrays by pointers or counted the times left down,
-# and each loop is the `for` over an index it was; at -O0 they keep their index.
+# and each loop is the `for` over an index it was; at -O0 they keep their index. At -O2
+# on x86 and at -O1 on AArch64, `classify` reads what its `switch` gives from a table
+# where its number is at most 7, and the table is declared.
 FOUND = {
+    "elf-x86_64/basic.O2": {"table": 1},
+    "elf-aarch64/basic.O1": {"table": 1},
     "elf-x86_64/data.O0": {"max": 1, "swap": 1},
     "elf-x86_64/data.O2": {"max": 3, "swap": 1, "for": 2},
     "elf-aarch64/data.O1": {"max": 1, "swap": 1, "for": 2},
@@ -2577,6 +2698,10 @@ def fors(function: c.FuncOp) -> int:
     return sum(isinstance(op, c.ForOp) for op in function.walk())
 
 
+def tables_in(function: c.FuncOp) -> int:
+    return sum(isinstance(op, c.LocalOp) and op.constant is not None for op in function.walk())
+
+
 def checked(analysis: Analysis) -> tuple[Counter[str], int]:
     """What the pass `cs` finds in a program's functions, raised callee first as
     `ouro decompile` raises them, and how many runs of them end the same before it
@@ -2588,7 +2713,8 @@ def checked(analysis: Analysis) -> tuple[Counter[str], int]:
         if function is None or function.thunk is not None:
             continue
         before, after = raised(analysis, entry)
-        found += found_in(after) + Counter({"for": fors(after) - fors(before)})
+        changes = {"for": fors(after) - fors(before), "table": tables_in(after)}
+        found += found_in(after) + Counter(changes)
         told += agrees(before, after, analysis, map(answers, range(12)))
     return found, told
 
