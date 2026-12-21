@@ -16,17 +16,17 @@ as zeros, or as a list of the values of its first elements.
 
 from __future__ import annotations
 
-from typing import cast
+from typing import TypeGuard, cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
-from ouroboros.passes.c_eval import takes
-from ouroboros.passes.c_idioms import drop, expression, number, reads, same
+from ouroboros.passes.c_eval import takes, typed
+from ouroboros.passes.c_idioms import drop, expression, implied, number, reads, same
 from ouroboros.passes.c_pointers import handed_on, size_of
 from ouroboros.passes.c_variables import (
     assignment,
@@ -808,6 +808,116 @@ def table_call_cut(call: c.CallOp, program: ProgramDB) -> Block | None:
     return written_in(call)
 
 
+def kind_listed(program: ProgramDB, listed: c.ListOp) -> c.FunctionType | None:
+    """The type each function a table lists has by its stored signature, where it lists
+    only functions of the program and they all have one type."""
+    named = [value.owner for value in listed.elements]
+    kinds = {typed(program, op.text.data) if isinstance(op, c.NameOp) else None for op in named}
+    return kinds.pop() if len(kinds) == 1 else None
+
+
+def elements_of(listed: c.ListOp) -> list[list[Operation]]:
+    """The local array a table is declared with, its reads, the subscripts of what they
+    give, and the reads of those, which are the elements read."""
+    levels = [[cast(Operation, listed.parent_op())]]
+    for _ in range(3):
+        levels.append([use.operation for op in levels[-1] for use in op.results[0].uses])
+    return levels
+
+
+def called_with(read: Operation, targets: dict[SSAValue, c.CallOp], count: int) -> c.CallOp | None:
+    """The call an element of a table is read for, cast to the code it calls, of the
+    calls `targets` gives by what each calls through, where nothing else is done with
+    the element and the call is given `count` whole numbers, which C converts to what a
+    function of the table takes."""
+    use = read.results[0].get_unique_use()
+    code = None if use is None else use.operation
+    call = targets.get(code.result) if isinstance(code, c.CastOp) else None
+    if call is None or len(call.arguments) != 1 + count:
+        return None
+    return call if all(isinstance(value.type, c.IntType) for value in call.arguments[1:]) else None
+
+
+def widens(widened: Operation | Block, param: Attribute) -> TypeGuard[c.CastOp]:
+    """Whether `widened` casts a whole number to one of at least the bits of `param`, so
+    that C converting the number or what the cast makes of it to `param` gives the same."""
+    if not isinstance(widened, c.CastOp) or not isinstance(param, c.IntType):
+        return False
+    kind = widened.result.type
+    whole = isinstance(c.bare(widened.operand.type), c.IntType) and isinstance(kind, c.IntType)
+    return whole and kind.bits.data >= param.bits.data
+
+
+def returned_as(call: c.CallOp, kind: Attribute, returns: Attribute) -> None:
+    """A call made to give back a value of `kind`, converted to the type it gave before
+    by a cast written only where C would not make it."""
+    before = call.result.type
+    if before == kind:
+        return
+    uses = [(use.operation, use.index) for use in call.result.uses]
+    given = Rewriter.replace_value_with_new_type(call.result, kind)
+    back = c.CastOp(operands=[given], result_types=[before])
+    cast(Block, call.parent_block()).insert_op_after(back, call)
+    for op, index in uses:
+        op.operands[index] = back.result
+    implied(back, returns)
+
+
+def fitted(call: c.CallOp, kind: c.FunctionType, returns: Attribute) -> None:
+    """A call through a pointer to a function of `kind`: called as it is, not as code;
+    handed each value as C converts it, without a cast that keeps every bit the function
+    takes; and giving back what the function gives."""
+    code = cast(c.CastOp, call.arguments[0].owner)
+    code.result.replace_all_uses_with(code.operand)
+    Rewriter.erase_op(code)
+    for index, param in enumerate(kind.params, start=1):
+        widened = call.operands[index].owner
+        if widens(widened, param):
+            call.operands[index] = widened.operand
+            drop(widened.result)
+    returned_as(call, kind.returns, returns)
+
+
+def retyped(listed: c.ListOp, kind: c.FunctionType) -> None:
+    """A table of functions, its declaration, and each read of it and of its elements,
+    typed as an array of pointers to functions of `kind`."""
+    pointer = c.PointerType(kind)
+    whole = c.ArrayType(pointer, cast(c.ArrayType, listed.result.type).count)
+    names = [cast(Operation, value.owner) for value in listed.elements]
+    kinds = [c.LValueType(whole), c.PointerType(pointer), c.LValueType(pointer), pointer]
+    levels = [names, [listed], *elements_of(listed)]
+    for ops, made in zip(levels, [pointer, whole, *kinds], strict=True):
+        for op in ops:
+            Rewriter.replace_value_with_new_type(op.results[0], made)
+
+
+def table_typed(
+    listed: c.ListOp, program: ProgramDB, targets: dict[SSAValue, c.CallOp], returns: Attribute
+) -> None:
+    """A table of the program's functions that is only called through, typed as an array
+    of pointers to the type they all have, so that a call through it reads `t[i](a, b)`;
+    each call must be given as many values as they take."""
+    kind = kind_listed(program, listed)
+    if kind is None:
+        return
+    calls = [called_with(read, targets, len(kind.params)) for read in elements_of(listed)[-1]]
+    if any(call is None for call in calls):
+        return
+    retyped(listed, kind)
+    for call in calls:
+        fitted(cast(c.CallOp, call), kind, returns)
+
+
+def tables_typed(function: c.FuncOp, program: ProgramDB) -> None:
+    """Each table of the program's functions that a call of `function` goes through,
+    typed by `table_typed`."""
+    calls = [op for op in function.walk() if isinstance(op, c.CallOp) and op.callee is None]
+    targets = {op.arguments[0]: op for op in calls}
+    for listed in dict.fromkeys(table_of(op.arguments[0]) for op in calls):
+        if listed is not None:
+            table_typed(listed, program, targets, function.returns)
+
+
 @register_pass
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max`
@@ -818,7 +928,8 @@ class Abstractions:
     it more than once; and a rotation's count is read through to what it was masked or
     negated from. First, a local array given its first values by stores is declared with
     them, and a call through such an array of the program's functions is given only as
-    many values as they take."""
+    many values as they take. Last, such an array that is only called through is typed
+    as an array of pointers to the type the functions have."""
 
     name = "cs"
 
@@ -855,6 +966,9 @@ class Abstractions:
         for block in statement_blocks(module):
             if block in made:
                 fold(block)
+        for op in module.ops:
+            if isinstance(op, c.FuncOp) and program is not None:
+                tables_typed(op, program)
         for op in list(module.walk()):
             if isinstance(op, cs.ApplyOp) and op.abstraction.data in TURNED:
                 counted(op)

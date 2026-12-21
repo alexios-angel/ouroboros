@@ -56,9 +56,15 @@ def spelled(kind: Attribute) -> str:
 
 
 def declared(kind: Attribute, name: str) -> str:
-    """`name` declared as a `kind`."""
+    """`name` declared as a `kind`, from the name outwards as C reads a declaration, so
+    that an array of pointers to functions is `uint32_t (*t[3])(uint32_t)`."""
     if isinstance(kind, c.ArrayType):
-        return f"{spelled(kind.element)} {name}[{kind.count.data}]"
+        return declared(kind.element, f"{name}[{kind.count.data}]")
+    if isinstance(kind, c.FunctionType):
+        taken = ", ".join(spelled(param) for param in kind.params) or "void"
+        return declared(kind.returns, f"{name}({taken})")
+    if isinstance(kind, c.PointerType) and isinstance(kind.pointee, c.FunctionType):
+        return declared(kind.pointee, f"(*{name})")
     text = spelled(kind)
     return f"{text}{name}" if text.endswith("*") else f"{text} {name}"
 
@@ -200,8 +206,15 @@ class Writer:
 
     def call(self, op: c.CallOp | c.IntrinsicOp) -> str:
         arguments = list(op.arguments)
-        callee = op.callee
-        name = f"(*{self.wrap(arguments.pop(0), UNARY)})" if callee is None else callee.data
+        if op.callee is not None:
+            name = op.callee.data
+        elif isinstance(kind := arguments[0].type, c.PointerType) and isinstance(
+            kind.pointee, c.FunctionType
+        ):
+            # A pointer to a function is called as it is.
+            name = self.wrap(arguments.pop(0), PRIMARY)
+        else:
+            name = f"(*{self.wrap(arguments.pop(0), UNARY)})"
         return f"{name}({', '.join(self.wrap(value, LOOSEST) for value in arguments)})"
 
     def place(self, value: SSAValue) -> tuple[str, int]:

@@ -89,6 +89,16 @@ class ArrayType(ParametrizedAttribute, TypeAttribute):
 
 
 @irdl_attr_definition
+class FunctionType(ParametrizedAttribute, TypeAttribute):
+    """A function's type: what it gives back and the types of what it takes, in order."""
+
+    name = "c.function"
+
+    returns: Attribute
+    params: ArrayAttr[Attribute]
+
+
+@irdl_attr_definition
 class StructType(ParametrizedAttribute, TypeAttribute):
     """A structure, by its name; its fields are the model's."""
 
@@ -579,5 +589,5 @@ C = Dialect(
         UndefinedOp, ReadOp, AddrOp, DerefOp, MemberOp, SubscriptOp, CompoundOp, AssignOp,
         StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, CallOp, IntrinsicOp,
     ],
-    [IntType, VoidType, PointerType, ArrayType, StructType, NamedType, LValueType],
+    [IntType, VoidType, PointerType, ArrayType, FunctionType, StructType, NamedType, LValueType],
 )  # fmt: skip

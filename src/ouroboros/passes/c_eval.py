@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from xdsl.dialects.builtin import ArrayAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.db.program import ProgramDB
@@ -157,12 +158,34 @@ def callee_named(program: ProgramDB, target: int) -> str | int:
     return (final or function).name
 
 
-def takes(program: ProgramDB, name: str | int) -> int | None:
-    """How many values a function of the program takes, by the signature stored for it."""
+def stored(program: ProgramDB, name: str | int) -> dict[str, Any] | None:
+    """The signature stored for a function of the program that is no trampoline."""
     function = program.function_named(name) if isinstance(name, str) else None
     if function is None or function.thunk is not None or not function.signature:
         return None
-    return int(json.loads(function.signature)["params"])
+    return json.loads(function.signature)
+
+
+def takes(program: ProgramDB, name: str | int) -> int | None:
+    """How many values a function of the program takes, by the signature stored for it."""
+    found = stored(program, name)
+    return None if found is None else int(found["params"])
+
+
+def typed(program: ProgramDB, name: str | int) -> c.FunctionType | None:
+    """A function's type by the signature stored for it, where that gives the size of each
+    value it takes and of the one it gives back: whole numbers of those sizes, unsigned
+    but for a value given back that was found signed."""
+    found = stored(program, name)
+    if found is None or "return_size" not in found:
+        return None
+    sizes = found.get("param_sizes", {})
+    if set(sizes) != {str(index) for index in range(found["params"])}:
+        return None
+    # ponytail: sizes alone; a parameter's own C type (signed, a pointer) is not stored.
+    params = [c.IntType.of(8 * sizes[str(index)]) for index in range(found["params"])]
+    returned = c.IntType.of(8 * found["return_size"], bool(found.get("return_signed")))
+    return c.FunctionType(returned, ArrayAttr(params))
 
 
 def clobber(memory: Memory, homes: Iterable[tuple[int, int]], values: Iterable[int | None]) -> None:
@@ -727,20 +750,45 @@ class Machine:
 
     def call(self, op: c.CallOp) -> int | None:
         callee, values = self.callee(op)
-        arguments = [(self.at[value], self.kind_of(value), text_of(value)) for value in values]
-        kind = op.result.type
-        given = None
-        if not isinstance(kind, c.VoidType):
-            numbers = tuple(value for value, _, _ in arguments)
-            given = self.answer(("call", callee, self.calls, numbers), self.kind(kind))
-            given = None if given is None else fit(given, self.kind(kind))
+        # Through a pointer, a function the program knows is handed values of the types it
+        # takes and gives back one of the type it gives, as a call of it by name is. Given
+        # fewer values than it takes, it reads the others from where they happen to be.
+        kind = typed(self.program, callee) if op.callee is None else None
+        params = [None] * len(values) if kind is None else list(kind.params)
+        arguments = [
+            self.handed(value, param) for value, param in zip(values, params, strict=False)
+        ]
+        given = self.given_back(op, callee, kind, arguments)
         changes = op.pure is None and callee not in UNCHANGING
         self.ran.events.append(("call", callee, arguments, given, changes))
         self.calls += 1
         if changes:
             clobber(self.memory, self.homes.values(), [value for value, _, _ in arguments])
             self.memory.forget()
-        return given
+        return None if given is None else fit(given, self.kind(op.result.type))
+
+    def handed(
+        self, value: SSAValue, param: Attribute | None
+    ) -> tuple[int | None, Kind, str | None]:
+        """An argument as a call hands it on: converted to `param`, where that is known."""
+        given = self.at[value]
+        if param is None:
+            return given, self.kind_of(value), text_of(value)
+        kind = self.kind(param)
+        return (None if given is None else fit(given, kind)), kind, text_of(value)
+
+    def given_back(
+        self, op: c.CallOp, callee: str | int, kind: c.FunctionType | None, arguments: list[Any]
+    ) -> int | None:
+        """What a call's function gives back: of the type it gives, where that is known,
+        and else of the call's own, which `call` converts it to."""
+        returned = op.result.type
+        if isinstance(returned, c.VoidType):
+            return None
+        asked = self.kind(returned if kind is None else kind.returns)
+        numbers = tuple(value for value, _, _ in arguments)
+        given = self.answer(("call", callee, self.calls, numbers), asked)
+        return None if given is None else fit(given, asked)
 
     def callee(self, op: c.CallOp) -> tuple[str | int, Sequence[SSAValue]]:
         """What a call is of, and the values it is given: through a pointer, as many as

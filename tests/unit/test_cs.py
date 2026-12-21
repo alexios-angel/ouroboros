@@ -19,7 +19,7 @@ import pytest
 from tests.support import CORPUS, analysed
 from tests.unit.test_c_passes import U32, Built
 from xdsl.dialects.builtin import IntAttr, StringAttr
-from xdsl.ir import Attribute, SSAValue
+from xdsl.ir import Attribute, Operation, SSAValue
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen.c_high import Writer
@@ -1042,12 +1042,20 @@ CODE = c.PointerType(c.NamedType(StringAttr("code"), c.VoidType()))
 @pytest.fixture(scope="module")
 def tabled(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
     """The x86 data program at -O0, with the signatures of the functions tables list,
-    the C library's `printf` among them."""
+    the C library's `printf` among them, and one stored by hand for `dot` that says it
+    takes two 32-bit numbers and gives a signed one back."""
     with analysed(tmp_path_factory.mktemp("cs"), CORPUS / "elf-x86_64" / "data.O0") as found:
-        for name in ("add", "sub", "mul", "reverse", "printf"):
+        for name in ("add", "sub", "mul", "max_of", "reverse", "printf"):
             function = found.program.function_named(name)
             assert function is not None
             raised(found, function.entry)
+        dot = found.program.function_named("dot")
+        assert dot is not None
+        signed = {
+            "params": 2, "returns": True, "param_sizes": {"0": 4, "1": 4},
+            "return_size": 4, "return_signed": True,
+        }  # fmt: skip
+        found.program.set_function(dot.entry, signature=json.dumps(signed))
         yield found
 
 
@@ -1058,9 +1066,10 @@ def named(f: Built, text: str) -> SSAValue:
 
 def table_filled(f: Built, t: SSAValue, case: str) -> None:
     """`t[0] = add; t[1] = sub; t[2] = mul;`, or what `case` puts in their place."""
-    last = {"a global": "counter", "takes one": "reverse", "a number": ""}.get(case, "mul")
-    names = ("printf",) * 3 if case == "a library's" else ("add", "sub", last)
-    for index, name in enumerate(names):
+    others = {"a global": "counter", "takes one": "reverse", "of two types": "max_of"}
+    last = {**others, "of two kinds": "dot", "a number": ""}.get(case, "mul")
+    alike = {"a library's": ("printf",) * 3, "signed": ("dot",) * 3}
+    for index, name in enumerate(alike.get(case, ("add", "sub", last))):
         value = named(f, name) if name else number(f, 16, U64)
         f.statement(f.assign(element(f, t, index), value))
 
@@ -1074,6 +1083,11 @@ def table_touched(f: Built, t: SSAValue, v: SSAValue, case: str) -> None:
         f.statement(f.call("g", f.add(taken)))
     if case == "handed on":
         f.statement(f.call("g", decayed(f, t)))
+    if case == "an element handed on":
+        f.statement(f.call("g", f.read(element(f, t, 0))))
+    if case == "handed on as code":
+        code = cast(f, f.read(element(f, t, 0)), CODE)
+        f.statement(f.call("g", code, number(f, 1, U64), number(f, 2, U64)))
     if case == "handed on through its address":
         whole = c.ArrayType(U64, IntAttr(3))
         taken = f.add(c.AddrOp(operands=[t], result_types=[c.PointerType(whole)]))
@@ -1092,40 +1106,57 @@ def table_touched(f: Built, t: SSAValue, v: SSAValue, case: str) -> None:
 
 
 def table_called(case: str = "") -> Built:
-    """`t[0] = add; t[1] = sub; t[2] = mul; v = t[i % 3]; return (*(code *)v)(a, b, b, v);`.
-    `case` reads `t[i % 3]` where `v` is read ("read directly"); sets `v` twice ("set
-    twice") or adds to it ("added to"); takes the address of `v` or `t` ("address
-    taken", "its address taken"), hands `t` on ("handed on"), as `(&t)[0]` ("handed on
-    through its address") or through a pointer it starts (`uint64_t *p = t;`, "kept"),
-    or writes it after ("written after"); puts a global, a function that takes one
-    value, a number or the C library's functions in the table ("a global", "takes one",
-    "a number", "a library's"); or gives a call past the values taken ("a call given"),
-    or only the values taken ("given what they take")."""
-    f = Built(U32)
+    """`t[0] = add; t[1] = sub; t[2] = mul; v = t[i % 3];` and the call `table_call`
+    makes through `v`. `case` reads `t[i % 3]` where `v` is read ("read directly"); sets
+    `v` twice ("set twice") or adds to it ("added to"); takes the address of `v` or `t`
+    ("address taken", "its address taken"), hands `t` on ("handed on"), as `(&t)[0]`
+    ("handed on through its address") or through a pointer it starts (`uint64_t *p =
+    t;`, "kept"), hands `t[0]` on ("an element handed on"), as code with as many
+    numbers as the functions take ("handed on as code"), or writes it after ("written
+    after"); or puts a global, a function that takes one value, one whose signature
+    leaves the size of a parameter out, a number or the C library's functions in the
+    table ("a global", "takes one", "of two types", "a number", "a library's"), or
+    `dot`, whose signature says it gives back a signed number, last or in every place
+    ("of two kinds", "signed"). `a` is a pointer ("a pointer given"), and the call
+    reads `t[i % 3]` itself where it is given only `a` ("given one")."""
+    f = Built(U64)
     t = f.local("t", c.ArrayType(U64, IntAttr(3)))
     v = f.local("v", U64)
-    i, a, b = (param(f, name, U32) for name in "iab")
+    i = param(f, "i", U32)
+    a = param(f, "a", POINTER if case == "a pointer given" else U32)
+    b = param(f, "b", U32)
+    direct = case in ("read directly", "given one")
     table_filled(f, t, case)
     table_touched(f, t, v, case)
     index = [decayed(f, t), f.binary("%", f.read(i), f.const(3))]
     chosen = f.add(c.SubscriptOp(operands=index, result_types=[c.LValueType(U64)]))
-    if case != "read directly":
+    if not direct:
         f.statement(f.assign(v, f.read(chosen), "+" if case == "added to" else ""))
     if case == "written after":
         f.statement(f.assign(element(f, t, 0), f.read(v)))
-    table_call(f, chosen if case == "read directly" else v, (a, b), case)
+    table_call(f, chosen if direct else v, (a, b), case)
     return f
 
 
 def table_call(f: Built, source: SSAValue, values: tuple[SSAValue, SSAValue], case: str) -> None:
-    """`return (*(code *)source)(a, b, b, source);`, with `g()` in place of the second `b`
-    ("a call given"), or with only `a` and `b` ("given what they take")."""
+    """`return (*(code *)source)((uint64_t)a, (uint64_t)b, (uint64_t)b, source);`, as a
+    call through a pointer is raised, with `g()` in place of the second `b` ("a call
+    given"), with only `a` and `b` ("given what they take") or only `a` ("given one"),
+    with `a` cast to a byte instead ("narrowed"), the first `b` cast to a pointer ("a
+    pointer made"), or times 3 ("worked on"); what it gives is handed to `g` where the
+    table's functions give back a signed number ("signed")."""
     a, b = values
     target = cast(f, f.read(source), CODE)
-    given = [f.read(a), f.read(b)]
-    if case != "given what they take":
-        given += [f.call("g") if case == "a call given" else f.read(b), f.read(source)]
-    f.returning(f.add(c.CallOp(operands=[[target, *given]], result_types=[U32])))
+    given = [cast(f, f.read(a), U8 if case == "narrowed" else U64)]
+    if case != "given one":
+        given.append(cast(f, f.read(b), POINTER if case == "a pointer made" else U64))
+    if case not in ("given what they take", "given one"):
+        more = f.call("g") if case == "a call given" else cast(f, f.read(b), U64)
+        given += [more, f.read(source)]
+    made = f.add(c.CallOp(operands=[[target, *given]], result_types=[U64]))
+    if case == "signed":
+        made = f.call("g", made)
+    f.returning(operation(f, "*", made, number(f, 3, U64)) if case == "worked on" else made)
 
 
 REFUSED = [
@@ -1133,6 +1164,44 @@ REFUSED = [
     "handed on through its address", "kept", "written after", "a global", "takes one",
     "a number", "a library's", "a call given",
 ]  # fmt: skip
+UNTYPED = "    return (*(code *)t[i % 3])((uint64_t)a, (uint64_t)b);\n"
+
+
+def given_type(op: Operation) -> Attribute | None:
+    """The type C gives what a read or an element gives: a read what its place holds, an
+    array read as a pointer to its first element; an element a place of what its
+    pointer points at. None for any other operation."""
+    if isinstance(op, c.ReadOp):
+        held = c.held(op.place)
+        return c.PointerType(held.element) if isinstance(held, c.ArrayType) else held
+    if isinstance(op, c.SubscriptOp):
+        pointer = op.base.type
+        assert isinstance(pointer, c.PointerType)
+        return c.LValueType(pointer.pointee)
+    return None
+
+
+def listed_alike(op: c.ListOp) -> bool:
+    """Whether each value a list gives is of the type of the elements of its array."""
+    array = op.result.type
+    assert isinstance(array, c.ArrayType)
+    return all(value.type == array.element for value in op.elements)
+
+
+def read_as_held(function: c.FuncOp) -> bool:
+    """Whether what `function` reads, lists and indexes has the type C gives it, by
+    `given_type` and `listed_alike`."""
+    ops = list(function.walk())
+    kinds = [(given_type(op), op) for op in ops]
+    alike = all(op.results[0].type == wanted for wanted, op in kinds if wanted is not None)
+    return alike and all(listed_alike(op) for op in ops if isinstance(op, c.ListOp))
+
+
+def read_once(function: c.FuncOp) -> bool:
+    """Whether every value of `function` that is not a place is read once, as C writes
+    an expression: a tree, with nothing left over."""
+    values = [value for op in function.walk() for value in op.results]
+    return all(value.has_one_use() for value in values if not isinstance(value.type, c.LValueType))
 
 
 def test_a_call_through_a_table_of_functions_is_given_as_many_values_as_they_take(
@@ -1141,14 +1210,47 @@ def test_a_call_through_a_table_of_functions_is_given_as_many_values_as_they_tak
     context = SimpleNamespace(analysis=tabled)
     f = table_called()
     before = f.function.clone()
-    assert "    return (*(code *)t[i % 3])(a, b);\n" in f.printed("cs", context=context)
+    text = f.printed("cs", context=context)
+    assert "    uint32_t (*t[3])(uint32_t, uint32_t) = {add, sub, mul};\n" in text
+    assert "    return t[i % 3](a, b);\n" in text
+    assert read_as_held(f.function) and read_once(f.function)
     assert agrees(before, f.function, tabled, map(answers, range(8))) > 0
     directly = table_called("read directly").printed("cs", context=context)
-    assert "    return (*(code *)t[i % 3])(a, b);\n" in directly
+    assert "    return t[i % 3](a, b);\n" in directly
     for case in REFUSED:
-        assert ", v);\n" in table_called(case).printed("cs", context=context), case
+        text = table_called(case).printed("cs", context=context)
+        assert ", v);\n" in text and "    uint64_t t[3] = {" in text, case
     exact = table_called("given what they take").printed("cs", context=context)
-    assert "    return (*(code *)v)(a, b);\n" in exact
+    assert "    return (*(code *)v)((uint64_t)a, (uint64_t)b);\n" in exact
+
+
+@pytest.mark.parametrize(
+    ("case", "line"),
+    [
+        ("narrowed", "    return t[i % 3]((uint8_t)a, b);\n"),
+        ("worked on", "    return (uint64_t)t[i % 3](a, b) * 3;\n"),
+        ("a pointer given", "    return t[i % 3]((uint64_t)a, b);\n"),
+        ("signed", "    int32_t (*t[3])(uint32_t, uint32_t) = {dot, dot, dot};\n"),
+        ("of two types", UNTYPED),
+        ("of two kinds", UNTYPED),
+        ("an element handed on", UNTYPED),
+        ("handed on as code", UNTYPED),
+        ("a pointer made", "    return (*(code *)t[i % 3])((uint64_t)a, (uint32_t *)b);\n"),
+        ("given one", "    return (*(code *)t[i % 3])((uint64_t)a);\n"),
+    ],
+)
+def test_a_table_of_functions_only_called_through_is_typed_as_pointers_to_them(
+    case: str, line: str, tabled: Analysis
+) -> None:
+    """Typed where every element read is called with what the functions take, and the
+    functions have one type by their signatures: a value is handed on with no cast that
+    keeps as many bits as it is converted to, and what a call gives is converted back
+    to what it gave before, by a cast written where C would not make it."""
+    f = table_called(case)
+    before = f.function.clone()
+    assert line in f.printed("cs", context=SimpleNamespace(analysis=tabled))
+    # Sixteen runs, so that a function found signed gives back a negative number in some.
+    assert agrees(before, f.function, tabled, map(answers, range(16))) > 0
 
 
 # The corpus
