@@ -1,13 +1,15 @@
 """The pass `cs`: the abstractions of the `cs` dialect, found in a function raised to C.
 
 A choice between two numbers by their order is their `min` or `max`, and one between a
-number and its negation by its sign is its `abs`; two shifts of one number, one each way,
-whose counts add up to its width, are a rotation; and a value kept in a variable while one
-place takes another's and then is given back is a `swap`. The counts of ones and of
-leading zeros that p-code has and C has not are `popcount` and `clz`, and so are a sum of
-the counts of the ones of each byte of a number, and a loop that takes the lowest one off
-a number and counts it until none is left. Each is put where the C that did its work was,
-and nothing it rests on is guessed: a rewrite holds for every input C gives a meaning to.
+number and its negation by its sign is its `abs`; a variable given a number only where
+the number is the larger of the two, or the smaller, is given their `max` or `min`; two
+shifts of one number, one each way, whose counts add up to its width, are a rotation;
+and a value kept in a variable while one place takes another's and then is given back is
+a `swap`. The counts of ones and of leading zeros that p-code has and C has not are
+`popcount` and `clz`, and so are a sum of the counts of the ones of each byte of a
+number, and a loop that takes the lowest one off a number and counts it until none is
+left. Each is put where the C that did its work was, and nothing it rests on is guessed:
+a rewrite holds for every input C gives a meaning to.
 """
 
 from __future__ import annotations
@@ -108,6 +110,60 @@ def extreme(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
     if same(then, b) and same(otherwise, a):
         return "max" if smaller else "min", [otherwise, then]
     return None
+
+
+def set_if(branch: c.IfOp) -> c.AssignOp | None:
+    """For `if (t) m = v;`, with no `else`, the assignment of the variable `m`."""
+    if any(block.ops for block in branch.otherwise.blocks):
+        return None
+    statements = [op for block in branch.then.blocks for op in block.ops]
+    found = assignment(statements[0]) if len(statements) == 1 else None
+    return found if found is not None and variable(found.place) else None
+
+
+def kept_extreme(branch: c.IfOp) -> tuple[c.AssignOp, str] | None:
+    """For `if (v > m) m = v;` and the like, the assignment and `max` or `min`: the test
+    compares a read of `m` with `v`, or with `v` cast to `m`'s type, as setting `m`
+    converts it. That `v` is worked out alike in both says it has no effect."""
+    assign = set_if(branch)
+    test = expression(branch.cond)
+    if assign is None or not isinstance(test, c.BinaryOp) or test.op.data not in SMALLER:
+        return None
+    others = [side for side in (test.lhs, test.rhs) if not reads(side, assign.place)]
+    if len(others) != 1:
+        return None
+    other = others[0]
+    cut = other.owner
+    plain = same(other, assign.value)
+    if not plain and not (isinstance(cut, c.CastOp) and same(cut.operand, assign.value)):
+        return None
+    found = extreme(test, other, test.rhs if other is test.lhs else test.lhs)
+    return None if found is None else (assign, found[0])
+
+
+def extreme_kept(branch: c.IfOp) -> None:
+    """`if (v > m) m = v;` as `m = max(m, v);`, `v` cast to `m`'s type where it is
+    another, and so on for each comparison and for `min`."""
+    found = kept_extreme(branch)
+    if found is None:
+        return
+    assign, name = found
+    place = assign.place
+    read = c.ReadOp(operands=[place], result_types=[c.held(place)])
+    placed(read, assign)
+    value = assign.value
+    if value.type != c.held(place):
+        cast = c.CastOp(operands=[value], result_types=[c.held(place)])
+        placed(cast, assign)
+        value = cast.result
+    made = cs.applied(name, [read.result, value], c.held(place))
+    placed(made, assign)
+    assign.set_operands([place, made.result])
+    statement = assign.parent_op()
+    assert statement is not None
+    statement.detach()
+    placed(statement, branch)
+    Rewriter.erase_op(branch)
 
 
 def absolute(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
@@ -473,12 +529,13 @@ def written_in(op: Operation) -> Block | None:
 
 @register_pass
 class Abstractions:
-    """Writes the abstractions of the `cs` dialect where C did their work: `min`, `max`,
-    `abs`, rotations, counts of bits, loops that count ones and `swap`. Then, in each
-    block it wrote one in, a value read once is written where it is read, as `c_copies`
-    writes it, since the work an abstraction took the place of may have read it more
-    than once; and a rotation's count is read through to what it was masked or negated
-    from."""
+    """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max`
+    (of a choice, or of a variable given a number only where it is the larger, or the
+    smaller), `abs`, rotations, counts of bits, loops that count ones and `swap`. Then, in
+    each block it wrote one in, a value read once is written where it is read, as
+    `c_copies` writes it, since the work an abstraction took the place of may have read
+    it more than once; and a rotation's count is read through to what it was masked or
+    negated from."""
 
     name = "cs"
 
@@ -491,6 +548,8 @@ class Abstractions:
                 continue  # taken away by the rewrite of an expression it was in
             if isinstance(op, c.SelectOp):
                 chosen(op)
+            elif isinstance(op, c.IfOp):
+                extreme_kept(op)
             elif isinstance(op, c.IntrinsicOp):
                 count(op)
             elif isinstance(op, c.BinaryOp) and op.op.data == "+":

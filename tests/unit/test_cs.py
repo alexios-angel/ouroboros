@@ -224,6 +224,103 @@ def test_a_choice_that_is_not_an_abs_is_left(case: str) -> None:
     assert "abs(" not in changed(f)[1]
 
 
+# Kept the larger or the smaller
+
+
+def kept(f: Built, symbol: str = ">", left: bool = True, case: str = "") -> None:
+    """`if (v symbol m) m = v; return m;`, `v` on the left where `left` says. A `case`
+    changes one thing: `cast` makes `v` unsigned and compares it cast to `m`'s type, and
+    `narrower` compares it cast to 16 bits; `else` adds `else m = 0;`, `two statements`
+    adds `w = 0;` to the arm, `added` sets `m += v`, `in memory` keeps `*p` in place of
+    `m`, `another value` sets `m = w`, and `cast another` does as well as what `cast`
+    does; `another test` compares `v` with `w`, `equal` tests with `==` and `truth` tests
+    `w` alone."""
+    v = param(f, "v", U32 if case in ("cast", "cast another") else I32)
+    m, w = param(f, "m", I32), param(f, "w", I32)
+    p = param(f, "p", c.PointerType(I32))
+
+    def kept_in() -> SSAValue:
+        """`m`, or `*p` for the case `in memory`."""
+        if case != "in memory":
+            return m
+        return f.add(c.DerefOp(operands=[f.read(p)], result_types=[c.LValueType(I32)]))
+
+    if case == "truth":
+        test = f.read(w)
+    else:
+        test = condition(
+            f, v, f.read(w if case == "another test" else kept_in()), symbol, left, case
+        )
+    with f.branch(test):
+        value = f.read(w if case in ("another value", "cast another") else v)
+        f.statement(f.add(compound(kept_in(), "+" if case == "added" else "", value)))
+        if case == "two statements":
+            f.statement(f.add(compound(w, "", number(f, 0, I32))))
+    branch = f.block.last_op
+    if case == "else" and isinstance(branch, c.IfOp):
+        with f.inside(branch.otherwise.block):
+            f.statement(f.add(compound(m, "", number(f, 0, I32))))
+    f.returning(f.read(m))
+
+
+# The values `kept` is run on, for `v` and `m`, and nothing for `w` and `p`.
+KEPT = [(v, m, 0, 0) for v, m in PAIRS]
+
+
+def condition(
+    f: Built, v: SSAValue, other: SSAValue, symbol: str, left: bool, case: str
+) -> SSAValue:
+    """The test of `kept`: `v symbol other`, or `other symbol v` where not `left`, with `v`
+    cast as the cases `cast`, `cast another` and `narrower` say, and by `==` for the case
+    `equal`."""
+    compared = f.read(v)
+    if case in ("cast", "narrower", "cast another"):
+        compared = cast(f, compared, I16 if case == "narrower" else I32)
+    sides = (compared, other) if left else (other, compared)
+    return operation(f, "==" if case == "equal" else symbol, *sides)
+
+
+@pytest.mark.parametrize(("symbol", "left", "name"), CHOICES)
+def test_a_variable_given_a_number_only_where_it_is_larger_or_smaller_is_given_max_or_min(
+    symbol: str, left: bool, name: str, basic: Analysis
+) -> None:
+    f = Built(I32)
+    kept(f, symbol, left)
+    before, text = changed(f)
+    assert f"    m = {name}(m, v);\n" in text and "if (" not in text
+    assert agrees(before, f.function, basic, map(given, KEPT)) == len(KEPT)
+
+
+def test_a_number_compared_cast_to_the_variables_type_is_given_cast(basic: Analysis) -> None:
+    f = Built(I32)
+    kept(f, case="cast")
+    before, text = changed(f)
+    assert "    m = max(m, (int32_t)v);\n" in text
+    assert agrees(before, f.function, basic, map(given, KEPT)) == len(KEPT)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "else",
+        "two statements",
+        "added",
+        "in memory",
+        "another value",
+        "cast another",
+        "another test",
+        "equal",
+        "truth",
+        "narrower",
+    ],
+)
+def test_a_variable_set_otherwise_or_by_another_test_keeps_its_if(case: str) -> None:
+    f = Built(I32)
+    kept(f, case=case)
+    text = changed(f)[1]
+    assert "if (" in text and "max(" not in text and "min(" not in text
+
+
 # Rotations
 
 
@@ -687,8 +784,10 @@ def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() ->
 # byte: one count in `popcount`, and eight counts of a byte in the copy in `main`, whose
 # lowest byte the compiler worked out from `argc`. The four counts of leading zeros are
 # in the division of 128-bit numbers that zig's runtime links in. For AArch64, `main`'s
-# copy of `reverse` is put back as a call of it, and its swap goes with it.
+# copy of `reverse` is put back as a call of it, and its swap goes with it. At -O0,
+# `max_of` keeps the larger in its variable by an `if`.
 FOUND = {
+    "elf-x86_64/data.O0": {"max": 1, "swap": 1},
     "elf-x86_64/data.O2": {"max": 3, "swap": 1},
     "elf-aarch64/data.O1": {"max": 1, "swap": 1},
     "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1},
