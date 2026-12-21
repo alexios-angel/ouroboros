@@ -435,9 +435,10 @@ def printed(n: int) -> list[int]:
             collatz((n + 1) % 2**64)]  # fmt: skip
 
 
-def raised(analysis: Analysis, name: str, last: str) -> c.FuncOp:
-    """The function `name` of a program, raised to C as far as the pass `last`."""
-    pipeline = PassPipeline(emitter="c-high")
+def raised(analysis: Analysis, name: str, last: str, emitter: str = "c-high") -> c.FuncOp:
+    """The function `name` of a program, raised to C as far as the pass `last` of the
+    output `emitter`."""
+    pipeline = PassPipeline(emitter=emitter)
     steps = pipeline.steps()
     function = analysis.program.function_named(name)
     assert function is not None

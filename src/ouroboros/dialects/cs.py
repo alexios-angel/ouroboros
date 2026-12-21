@@ -10,12 +10,13 @@ What each abstraction takes, gives and is called is a row of `ABSTRACTIONS`: wha
 out for numbers, which the interpreter of `c` runs, and its names, by language and
 version. An abstraction is added as a row, with a pass that finds it. Where C has no name
 of its own, the name is the one C programmers use most: the Linux kernel's `min`, `max`,
-`abs` and `swap`, and `rotl32` or `popcount64` with the width in the name, as C has no
-overloading; a reader who wants to compile the output defines them.
+`abs`, `swap` and `gcd`, and `rotl32` or `popcount64` with the width in the name, as C has
+no overloading; a reader who wants to compile the output defines them.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -93,6 +94,13 @@ ABSTRACTIONS = {
             lambda v, bits: (v[0] % (1 << bits)).bit_count(),
             (("", "popcount{bits}"), ("c23", "stdc_count_ones")),
             (("", "popcount{bits}"), ("c++20", "std::popcount")),
+        ),
+        Abstraction(
+            "gcd",
+            2,
+            lambda v, bits: math.gcd(*v),
+            (("", "gcd"),),
+            (("", "gcd"), ("c++17", "std::gcd")),
         ),
         Abstraction(
             "clz",

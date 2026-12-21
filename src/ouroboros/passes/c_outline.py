@@ -20,6 +20,11 @@ Only a function that calls nothing and stores nothing outside its own stack is t
 that the call can stand where the value was worked out. Work inside a loop is left
 alone, and so is a function with a `goto`.
 
+Where the output asks for abstractions, work no function of the program gives is tried
+against the algorithms of `ALGORITHMS` too, worked out in Python on the same inputs, and
+becomes the abstraction: `gcd(n * 12, 18)` in a program whose `gcd` the compiler wrote out
+in place and left out.
+
 A function that acts, calling others or storing, may stand for a run of statements that
 act, where the run leaves only at its end and sets at most one variable read after it.
 The function is run in the emulator from where the run of statements started, and each
@@ -38,7 +43,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from itertools import combinations, product
+from itertools import chain, combinations, product
 from typing import Any, cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -48,7 +53,7 @@ from xdsl.rewriter import InsertPoint, Rewriter
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import Function, ProgramDB
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.emulation.vm import INDIRECT, RETURNED, VM
 from ouroboros.passes.c_eval import (
@@ -69,6 +74,9 @@ from ouroboros.passes.lift import spans_of
 from ouroboros.sleigh.language import DecodeError
 from ouroboros.sleigh.types import OPCODES, Varnode
 
+# The abstractions of `cs` that work is found to be by testing, where the output asks for
+# abstractions: those no pattern finds, as a loop can be written many ways.
+ALGORITHMS = ("gcd",)
 # How many made-up inputs a function is run on, and in how many a value must be known.
 TESTS = 32
 ENOUGH = 12
@@ -437,10 +445,10 @@ class Needs:
             found += jumps(op, c.BreakOp) + jumps(op, c.ContinueOp)
         return found
 
-    def sweep(self, among: Iterable[Operation]) -> None:
-        """Take away the statements of `among` that are not needed, none inside another,
-        and every variable left unread."""
-        found = self.needed(set())
+    def sweep(self, among: Iterable[Operation], every: bool = False) -> None:
+        """Take away the statements of `among` that are not needed, or `every` one of them,
+        none inside another, and every variable left unread."""
+        found = set() if every else self.needed(set())
         holders = []
         for op in among:
             if op not in found:
@@ -517,12 +525,14 @@ def candidates(function: c.FuncOp) -> list[Operation]:
 
 @dataclass(slots=True)
 class Work:
-    """An expression, what works it out, and the statements only it needs."""
+    """An expression, what works it out, and the statements only it needs; and whether
+    that is all the function does, which only an algorithm may then stand for."""
 
     top: Operation
     gone: list[Operation]
     dead: list[Operation]
     size: int
+    whole: bool = False
 
     def ops(self) -> list[Operation]:
         return self.gone + [inner for op in self.dead for inner in op.walk()]
@@ -536,9 +546,9 @@ def work_of(top: Operation, needs: Needs, before: set[Operation]) -> Work | None
     dead = {op for op in needs.statements if op in before and op not in after}
     outer = [op for op in needs.statements if op in dead and op.parent_op() not in dead]
     size = len(gone) + sum(1 for op in outer for _ in op.walk())
-    work = Work(top, gone, outer, size)
+    work = Work(top, gone, outer, size, copied(top, dead, needs.function))
     # A call of one argument at the least takes two operations.
-    if size - 2 < GAIN or not worth(work.ops()) or copied(top, dead, needs.function):
+    if size - 2 < GAIN or not worth(work.ops()):
         return None
     return work
 
@@ -649,6 +659,11 @@ class Outliner:
         self.arguments = analysis.conventions.default.integer_arguments
         self.layouts = context.notes.get("structures", {})
         self.arities: dict[int, int] = {}
+        # The algorithms work may be written as. A function never gives itself as one, which
+        # would read as a call of itself.
+        asked = context.options.get("c_outline", {}).get("abstractions")
+        own = function.sym_name.data
+        self.algorithms = [name for name in ALGORITHMS if name != own] if asked else []
         # What a call made here gave back where it read nothing a test makes up.
         self.kept: dict[tuple[int, tuple[int, ...]], int | None] = {}
 
@@ -657,7 +672,11 @@ class Outliner:
         run of statements that acts that has one; whether one had."""
         needs = Needs(self.function)
         before = needs.needed(set())
-        works = [work for op in candidates(self.function) if (work := work_of(op, needs, before))]
+        works = [
+            work
+            for op in candidates(self.function)
+            if (work := work_of(op, needs, before)) and (self.algorithms or not work.whole)
+        ]
         works.sort(key=lambda work: -work.size)
         acted = [span for span in spans(self.function) if span.calls in self.acting.callsets]
         acted.sort(key=lambda span: -span.size)
@@ -739,12 +758,20 @@ class Outliner:
             return False
         kind = machine.kind_of(work.top.results[0])
         atoms = Atoms(self, work, seen, machine, needs).made()
-        words = c_words(work.ops())
-        for function in self.index.nearest(words, NEAREST, self.size):
-            chosen = self.search(function, atoms, seen, kind)
+        # A function whose work is all another does is a copy of it, not its caller.
+        nearest = [] if work.whole else self.index.nearest(c_words(work.ops()), NEAREST, self.size)
+        found = ((function, self.search(function, atoms, seen, kind)) for function in nearest)
+        rows = (cs.ABSTRACTIONS[name] for name in self.algorithms)
+        tried = (
+            (row.name, self.tried(row.arity, atoms, partial(works_out, row, seen, kind)))
+            for row in rows
+        )
+        for callee, chosen in chain(found, tried):
             if chosen is not None and self.saves(work, chosen, needs):
-                self.replace(work, function, chosen)
-                Needs(self.function).sweep(work.dead)
+                self.replace(work, callee, chosen)
+                # All a function does goes, though the call reads what it set: the call is of
+                # the parameters as they were given.
+                Needs(self.function).sweep(work.dead, work.whole)
                 return True
         return False
 
@@ -753,17 +780,17 @@ class Outliner:
     ) -> tuple[Atom, ...] | None:
         """The likeliest arguments for which `function` gives the value seen in every
         test, if it is given any."""
-        return self.tried(function, atoms, lambda given: self.agrees(function, given, seen, kind))
+        return self.tried(
+            self.arity(function), atoms, lambda given: self.agrees(function, given, seen, kind)
+        )
 
     def tried(
         self,
-        function: Function,
+        arity: int,
         atoms: list[Atom],
         agrees: Callable[[tuple[Atom, ...]], bool],
     ) -> tuple[Atom, ...] | None:
-        """The likeliest arguments `function` could be given that `agrees` takes, if it
-        takes any."""
-        arity = self.arity(function)
+        """The likeliest `arity` arguments that `agrees` takes, if it takes any."""
         if arity > min(ARITY, len(self.arguments)):
             return None
         # Likeliest first; of two as likely, the one with its constants last.
@@ -841,7 +868,7 @@ class Outliner:
         atoms = Atoms(self, work, seen, machine, needs).made()
         replayed = Replayed(self, span, seen, machine)
         for function in self.acting.nearest(c_words(span.ops()), NEAREST, self.size, span.calls):
-            chosen = self.tried(function, atoms, partial(replayed.agrees, function))
+            chosen = self.tried(self.arity(function), atoms, partial(replayed.agrees, function))
             if chosen is not None and spares(span, chosen):
                 stand_in(span, call_statement(function, chosen, span.live))
                 swept(self.function, before)
@@ -863,22 +890,27 @@ class Outliner:
 
     def saves(self, work: Work, given: tuple[Atom, ...], needs: Needs) -> bool:
         """Whether the call saves enough, with the variables its arguments read kept."""
-        read = [atom.recipe[1] for atom in given if atom.recipe[0] in ("read", "op")]
-        after = needs.needed(set(work.gone), read)
+        read = [atom.recipe[1] for atom in given if atom.recipe[0] in ("read", "op", "cast")]
+        # Where the work is all the function does, its arguments read the parameters as
+        # given, and keep nothing that sets them.
+        after = needs.needed(set(work.gone), [] if work.whole else read)
         kept = [op for op in work.dead if op in after or any(o in after for o in op.walk())]
         saved = work.size - sum(1 for op in kept for _ in op.walk())
         made = 1 + sum(1 if atom.recipe[0] in ("read", "const") else 3 for atom in given)
         return saved - made >= GAIN
 
-    def replace(self, work: Work, function: Function, given: tuple[Atom, ...]) -> None:
+    def replace(self, work: Work, function: Function | str, given: tuple[Atom, ...]) -> None:
+        """Write `work` as a call of `function`, or as the abstraction it names."""
         top = work.top
         arguments = [self.written(atom, top) for atom in given]
-        properties = {"callee": StringAttr(function.name), "pure": IntAttr(1)}
-        call = c.CallOp(
-            operands=[arguments], properties=properties, result_types=[top.results[0].type]
-        )
-        Rewriter.insert_op(call, InsertPoint.before(top))
-        top.results[0].replace_all_uses_with(call.results[0])
+        kind = top.results[0].type
+        if isinstance(function, str):
+            made = cs.applied(function, arguments, kind)
+        else:
+            properties = {"callee": StringAttr(function.name), "pure": IntAttr(1)}
+            made = c.CallOp(operands=[arguments], properties=properties, result_types=[kind])
+        Rewriter.insert_op(made, InsertPoint.before(top))
+        top.results[0].replace_all_uses_with(made.results[0])
         drop(top.results[0])
 
     def written(self, atom: Atom, before: Operation) -> SSAValue:
@@ -887,6 +919,22 @@ class Outliner:
         for op in made:
             Rewriter.insert_op(op, InsertPoint.before(before))
         return made[-1].results[0]
+
+
+def works_out(row: cs.Abstraction, seen: Seen, kind: Kind, given: tuple[Atom, ...]) -> bool:
+    """Whether the abstraction `row` of `given` gives the value seen in every test, where
+    the work read no memory a test made up. A value given twice, or 0 in every test, makes
+    an abstraction of a copy (`gcd(x, x)` and `gcd(x, 0)` are `x`), and is refused."""
+    if any(seen.reads) or len({atom.values for atom in given}) < len(given):
+        return False
+    if not all(any(atom.values) for atom in given):
+        return False
+    # ponytail: the width of the value worked out stands for the first value's, which no
+    # algorithm of `ALGORITHMS` asks for.
+    return all(
+        fit(row.work([atom.values[index] for atom in given], kind[0]), kind) == value
+        for index, value in enumerate(seen.values)
+    )
 
 
 def unfixed(program: ProgramDB, address: int) -> bool:
@@ -942,6 +990,8 @@ def built(recipe: tuple[Any, ...]) -> list[Operation]:
     read = c.ReadOp(operands=[place], result_types=[kind])
     if recipe[0] == "read":
         return [read]
+    if recipe[0] == "cast":
+        return [read, c.CastOp(operands=[read.result], result_types=[recipe[2]])]
     number = c.ConstOp(properties={"value": IntAttr(recipe[3])}, result_types=[int_type(recipe[3])])
     properties = {"op": StringAttr(recipe[2])}
     worked = c.BinaryOp(
@@ -953,8 +1003,9 @@ def built(recipe: tuple[Any, ...]) -> list[Operation]:
 class Atoms:
     """The arguments a call standing for a piece of work could be given: the variables
     and arrays of the function, the addresses of the globals it names, its constants and
-    small numbers, and a variable the work reads with an operation and a constant the
-    work uses. Two that are equal in every test are tried as one."""
+    small numbers, a variable the work reads with an operation and a constant the work
+    uses, and one it reads cast to a narrower whole number. Two that are equal in every
+    test are tried as one."""
 
     def __init__(
         self, outliner: Outliner, work: Work, seen: Seen, machine: Machine, needs: Needs
@@ -965,10 +1016,20 @@ class Atoms:
         self.needs = needs
         ops = work.ops()
         read = dict.fromkeys(place for op in ops for place in read_places(op))
+        # Where the work is all the function does, nothing of it is left to set a variable:
+        # a parameter holds what the test gave it, and a local nothing.
+        params = [op.results[0] for op in machine.function.walk() if isinstance(op, c.ParamOp)]
+        self.given: dict[SSAValue, int] = (
+            {place: index for index, place in enumerate(params)} if work.whole else {}
+        )
+        self.made_up = Inputs(machine.function)
         # What the work reads that is set outside it, or is a parameter.
-        self.inputs = [place for place in read if self.outside(place)]
+        self.inputs = [place for place in read if self.outside(place) or place in self.given]
         self.constants = {op.value.data for op in ops if isinstance(op, c.ConstOp)}
         self.pairs = pairs(ops)
+        # A variable may be wider than the work uses of it, until `c_narrow`, as a compiler
+        # leaves a number of 32 bits in a register of 64.
+        self.casts = dict.fromkeys(kind for op in ops if (kind := cut(op)) is not None)
         # A compiler may keep part of what an argument was worked out from alive for
         # other uses, as `n % 8` is kept for the test of a switch written out in place.
         self.other_pairs = pairs(machine.function.walk()) - self.pairs
@@ -999,6 +1060,12 @@ class Atoms:
             for symbol, number in sorted(self.pairs | self.other_pairs)
         ]
         found += [(("read", place), 0 if place in self.inputs else 2) for place in places]
+        found += [
+            (("cast", place, kind), 1)
+            for place in self.inputs
+            for kind in self.casts
+            if narrower(kind, c.held(place))
+        ]
         numbers = sorted(self.constants | set(range(9)) | self.all_constants(function))
         found += [(("const", n, int_type(n)), 0 if n in self.constants else 2) for n in numbers]
         names = dict.fromkeys(
@@ -1027,6 +1094,8 @@ class Atoms:
         number = self.read(recipe[1], index)
         if recipe[0] == "read":
             return number
+        if recipe[0] == "cast":
+            return None if number is None else fit(number, machine.kind(recipe[2]))
         kind = machine.kind(c.held(recipe[1]))
         return machine.operated(
             recipe[2], number, kind, recipe[3], machine.kind(int_type(recipe[3]))
@@ -1034,6 +1103,8 @@ class Atoms:
 
     def read(self, place: SSAValue, index: int) -> int | None:
         """A variable's value, or an array's address, where the work was worked out."""
+        if self.work.whole:
+            return self.entry(place, index)
         home = self.machine.homes.get(place)
         if home is None:
             return self.seen.variables[index].get(place)
@@ -1042,6 +1113,14 @@ class Atoms:
             return home[0]
         loaded = self.seen.memories[index].load(home[0], home[1])
         return None if loaded is None else fit(loaded, self.machine.kind(held))
+
+    def entry(self, place: SSAValue, index: int) -> int | None:
+        """What a test gave a parameter as the function began; nothing, for a local."""
+        if place not in self.given:
+            return None
+        kind = self.machine.kind(c.held(place))
+        given = self.made_up.answer(self.seen.tests[index])(("param", self.given[place]), kind)
+        return None if given is None else fit(given, kind)
 
 
 def pairs(ops: Iterable[Operation]) -> set[tuple[str, int]]:
@@ -1053,6 +1132,22 @@ def pairs(ops: Iterable[Operation]) -> set[tuple[str, int]]:
         and isinstance(op.rhs.owner, c.ConstOp)
         and op.op.data in ("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>")
     }
+
+
+def cut(op: Operation) -> Attribute | None:
+    """The whole number a variable read is cast to at once, where it is narrower."""
+    read = op.operands[0].owner if isinstance(op, c.CastOp) else None
+    if not isinstance(read, c.ReadOp) or not narrower(op.results[0].type, c.held(read.place)):
+        return None
+    return op.results[0].type
+
+
+def narrower(kind: Attribute, held: Attribute) -> bool:
+    """Whether `kind` is a whole number no wider than `held` and not it, as `c_narrow` has
+    a narrower number."""
+    if not isinstance(kind, c.IntType) or not isinstance(held, c.IntType) or kind in (c.BOOL, held):
+        return False
+    return kind.bits.data <= held.bits.data
 
 
 def int_type(number: int) -> Attribute:

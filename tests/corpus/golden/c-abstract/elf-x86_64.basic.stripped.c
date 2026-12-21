@@ -86,18 +86,7 @@ int main(int argc, char **argv)
         local_16 = ((uint32_t *)0x102040)[local_5];
         local_15 = local_6;
     }
-    uint64_t local_17 = FUN_001012e0(local_8);
-    uint32_t local_18 = local_8 * 12;
-    uint32_t local_19 = 18;
-    uint64_t local_20;
-    while (1) {
-        local_20 = local_19;
-        uint32_t local_21 = local_18 % local_19;
-        if (local_21 == 0) break;
-        local_18 = local_19;
-        local_19 = local_21;
-    }
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_20, local_17, local_16, local_7, local_15);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_8 * 12, 18), FUN_001012e0(local_8), local_16, local_7, local_15);
     return 0;
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from math import gcd
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -12,13 +13,13 @@ from typing import Any, cast
 import pytest
 from tests.support import CORPUS, analysed
 from tests.unit.test_c_eval import main_given, printed, raised
-from tests.unit.test_c_passes import U32, Built, global_place
+from tests.unit.test_c_passes import U32, Built, global_place, param
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import Function, ProgramDB
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.passes import c_outline
 from ouroboros.passes.c_eval import OWN_START, Answer, Machine, Memory, Ran
@@ -68,6 +69,7 @@ from ouroboros.passes.c_outline import (
     takeable,
     words_of,
     work_of,
+    works_out,
     worth,
 )
 from ouroboros.passes.context import FunctionContext
@@ -910,6 +912,204 @@ def test_a_function_stands_for_statements_of_a_larger_caller_where_it_saves_enou
         patched.setattr(c_outline, "GAIN", span.size)
         assert not stands("main")
     assert stands("main")
+
+
+# Algorithms
+
+
+@pytest.fixture(scope="module")
+def stripped(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
+    place = tmp_path_factory.mktemp("outline")
+    with analysed(place, CORPUS / "elf-x86_64" / "basic.stripped") as found:
+        yield found
+
+
+ABSTRACT = {"c_outline": {"abstractions": True}}
+
+
+def gcd_of_copies(name: str, acting: bool = True) -> Built:
+    """`g(); x = a; y = b; while (y != 0) { t = x % y; x = y; y = t; } return x;`, named
+    `name`: with `g()`, a function that does more than the loop, which the outliner never
+    writes as one call; without it, one that is all the loop."""
+    f = Built(U32)
+    f.function.properties["sym_name"] = StringAttr(name)
+    a, b = param(f, "a"), param(f, "b")
+    x, y, t = f.local("x"), f.local("y"), f.local("t")
+    if acting:
+        f.statement(f.call("g"))
+    f.statement(f.assign(x, f.read(a)))
+    f.statement(f.assign(y, f.read(b)))
+    with f.loop(f.binary("!=", f.read(y), f.const(0))):
+        f.statement(f.assign(t, f.binary("%", f.read(x), f.read(y))))
+        f.statement(f.assign(x, f.read(y)))
+        f.statement(f.assign(y, f.read(t)))
+    f.returning(f.read(x))
+    return f
+
+
+def gcd_in_place() -> Built:
+    """`while (b != 0) { t = a % b; a = b; b = t; } return a;`, which works on its
+    parameters themselves."""
+    f = Built(U32)
+    a, b = param(f, "a"), param(f, "b")
+    t = f.local("t")
+    with f.loop(f.binary("!=", f.read(b), f.const(0))):
+        f.statement(f.assign(t, f.binary("%", f.read(a), f.read(b))))
+        f.statement(f.assign(a, f.read(b)))
+        f.statement(f.assign(b, f.read(t)))
+    f.returning(f.read(a))
+    return f
+
+
+def applied_in(function: c.FuncOp) -> list[cs.ApplyOp]:
+    return [op for op in function.walk() if isinstance(op, cs.ApplyOp)]
+
+
+def test_work_no_function_gives_is_an_algorithm_where_the_output_asks(data: Analysis) -> None:
+    """The O2 data program has no `gcd`, so a loop that works one out is the abstraction,
+    of the two values it starts from, where abstractions are asked for, and not in a
+    function of that name, which would then read as a call of itself."""
+    entry = named_in(data, "main").entry
+    found: list[cs.ApplyOp] = []
+    for options, name, wanted in (({}, "f", 0), (ABSTRACT, "gcd", 0), (ABSTRACT, "f", 1)):
+        f = gcd_of_copies(name)
+        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        found = applied_in(f.function)
+        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        assert (len(found), len(loops)) == (wanted, 1 - wanted), (options, name)
+    (made,) = found
+    assert made.abstraction.data == "gcd"
+    places = [cast(c.ReadOp, value.owner).place.owner for value in made.arguments]
+    assert sorted(cast(c.ParamOp, place).sym_name.data for place in places) == ["a", "b"]
+
+
+def given_names(made: cs.ApplyOp) -> list[str]:
+    """The parameters each argument of `made` reads, by name."""
+    places = [cast(c.ReadOp, value.owner).place.owner for value in made.arguments]
+    return sorted(cast(c.ParamOp, place).sym_name.data for place in places)
+
+
+def test_a_function_that_is_all_an_algorithm_is_that_algorithm_of_what_it_was_given(
+    data: Analysis,
+) -> None:
+    """A function that is all a gcd, worked on its parameters or on copies of them, is
+    `return gcd(a, b);` where abstractions are asked for, of the parameters as they were
+    given, though the loop leaves them otherwise; and is left where they are not."""
+    entry = named_in(data, "main").entry
+    for options, f in (
+        ({}, gcd_in_place()),
+        (ABSTRACT, gcd_in_place()),
+        (ABSTRACT, gcd_of_copies("f", acting=False)),
+    ):
+        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        found = applied_in(f.function)
+        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        if not options:
+            assert (len(found), len(loops)) == (0, 1)
+            continue
+        (made,) = found
+        assert not loops and given_names(made) == ["a", "b"]
+        assert isinstance(made.parent_op(), c.ReturnOp)
+
+
+def test_the_parameters_all_a_function_does_sets_are_still_its_likeliest_arguments(
+    data: Analysis,
+) -> None:
+    """`gcd_in_place` sets both its parameters, but all it does starts from them, as it
+    was given them: they rank with what the work reads that is set before it."""
+    f = gcd_in_place()
+    outliner = Outliner(f.function, FunctionContext(data, named_in(data, "main").entry, ABSTRACT))
+    needs = Needs(f.function)
+    (work,) = [w for op in candidates(f.function) if (w := work_of(op, needs, needs.needed(set())))]
+    machine = Machine(f.function, data.program, data.pointer_size, {})
+    seen = outliner.seen(work, outliner.tested(machine, frozenset([work.top])))
+    assert work.whole and seen is not None
+    atoms = Atoms(outliner, work, seen, machine, needs).made()
+    reads = [atom for atom in atoms if atom.recipe[0] == "read"]
+    assert sorted(cast(c.ParamOp, atom.recipe[1].owner).sym_name.data for atom in reads) == [
+        "a",
+        "b",
+    ]
+    assert {atom.rank for atom in reads} == {0}
+
+
+def test_a_programs_own_function_comes_before_an_algorithm_but_not_for_a_copy(
+    basic: Analysis,
+) -> None:
+    """The O2 basic program has `gcd`: a loop that works one out, in a function that does
+    more, is a call of it even where abstractions are asked for. A function that is all
+    the loop is a copy of it, not its caller: it is the abstraction where they are asked
+    for, and left where they are not."""
+    entry = named_in(basic, "main").entry
+    for options, more, wanted in ((ABSTRACT, True, (1, 0)), ({}, False, (0, 0))):
+        f = gcd_of_copies("f", more)
+        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(basic, entry, options))
+        calls = [op for op in f.function.walk() if isinstance(op, c.CallOp) and op.callee]
+        mine = [op for op in calls if op.callee and op.callee.data == "gcd"]
+        assert (len(mine), len(applied_in(f.function))) == wanted, (options, more)
+    f = gcd_of_copies("f", acting=False)
+    c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(basic, entry, ABSTRACT))
+    calls = [op for op in f.function.walk() if isinstance(op, c.CallOp)]
+    assert not calls and [op.abstraction.data for op in applied_in(f.function)] == ["gcd"]
+
+
+@pytest.fixture(scope="module")
+def flattened(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
+    place = tmp_path_factory.mktemp("outline")
+    with analysed(place, CORPUS / "obf-x86_64" / "flatten.O1") as found:
+        yield found
+
+
+def test_a_flattened_gcd_is_the_algorithm_of_what_it_reads_of_its_parameters(
+    flattened: Analysis,
+) -> None:
+    """`flat_gcd`, a gcd whose flow is flattened into a loop over states, has its second
+    parameter in a register of 64 bits, of which it works on the 32 `c_narrow` later
+    leaves it: it is `return gcd(param_1, (uint32_t)param_2);`, and answers so."""
+    function = raised(flattened, "flat_gcd", "c_outline", "c-abstract")
+    (made,) = applied_in(function)
+    first, second = (value.owner for value in made.arguments)
+    assert isinstance(first, c.ReadOp) and isinstance(second, c.CastOp)
+    assert second.results[0].type == c.IntType.of(32, False)
+    machine = Machine(function, flattened.program, flattened.pointer_size, {})
+    for a, b in ((12, 18), (7, 0), (0, 9), (48, (1 << 32) + 36)):
+        given = {("param", 0): a, ("param", 1): b}
+        memory = Memory(flattened.program, False, 0)
+        found = machine.run(lambda key, kind, given=given: given[key], memory)
+        assert found.finished and found.value == gcd(a, b % (1 << 32)), (a, b)
+
+
+def test_an_algorithm_agrees_on_the_values_seen_and_stands_for_no_copy() -> None:
+    gcd = cs.ABSTRACTIONS["gcd"]
+    kind = (32, False, 0)
+    a, b, zero = (Atom(("const", 0, U32), values, 0) for values in ((12, 8), (18, 12), (0, 0)))
+    seen = Seen([0, 1], [6, 4], [{}, {}], [], [set(), set()], [1, 1])
+    assert works_out(gcd, seen, kind, (a, b))
+    assert not works_out(gcd, replace(seen, values=[6, 5]), kind, (a, b))
+    assert not works_out(gcd, replace(seen, reads=[{0x1000}, set()]), kind, (a, b))
+    # `a` itself in each test: what a copy of `a` gives, which gcd of `a` and `a` or of `a`
+    # and 0 would give as well.
+    copy = replace(seen, values=[12, 8])
+    assert not works_out(gcd, copy, kind, (a, a))
+    assert not works_out(gcd, copy, kind, (a, zero))
+
+
+def test_the_stripped_main_gives_its_gcd_as_its_source_does(stripped: Analysis) -> None:
+    """The stripped build has no `gcd`: the compiler wrote it out in `main` and left it
+    out, so the abstract output's `main` holds the abstraction, and prints what its source
+    works out; `FUN_001012e0`, which is `fib` and calls itself, is answered with 77."""
+    function = raised(stripped, "main", "c_outline", "c-abstract")
+    assert [op.abstraction.data for op in applied_in(function)] == ["gcd"]
+    machine = Machine(function, stripped.program, stripped.pointer_size, {})
+    for argc, n in [(1, 10), (2, 0), (2, 1), (2, 5), (2, 7), (2, 12), (2, 100)]:
+        made = main_given(argc, n)
+        found = machine.run(
+            lambda key, kind, made=made: 77 if key[1] == "FUN_001012e0" else made(key, kind),
+            Memory(stripped.program, False, 7),
+        )
+        calls = [event for event in found.events if event[0] == "call"]
+        values = [value for value, _, _ in calls[-1][2][2:]]
+        assert found.finished and values == [*printed(n)[:1], 77, *printed(n)[1:]], (argc, n)
 
 
 def test_statements_a_compiler_wrote_out_in_place_are_written_as_the_calls(arm: Analysis) -> None:

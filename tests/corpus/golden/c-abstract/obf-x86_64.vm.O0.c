@@ -105,12 +105,7 @@ L27:
 
 uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 {
-    while (param_2 != 0) {
-        uint32_t local_1 = param_1 % param_2;
-        param_1 = param_2;
-        param_2 = local_1;
-    }
-    return param_1;
+    return gcd(param_1, param_2);
 }
 
 uint64_t virt_gcd(uint32_t param_1, uint32_t param_2)

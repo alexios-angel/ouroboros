@@ -181,7 +181,8 @@ class PassPipeline:
         """The options the passes are given: those named and, for output printed from C's
         syntax tree, pointers to structures recovered, text of several lines taken for a
         string, and what a call of the printf family is passed on the stack read off it,
-        unless the options say otherwise."""
+        and for the abstract output, work written out in place tried against the
+        algorithms programmers name, unless the options say otherwise."""
         if not self.emitter.endswith(("-high", "-abstract")):
             return self.options
         types = {
@@ -195,7 +196,11 @@ class PassPipeline:
             "whole_objects": True,
             **self.options.get("heritage", {}),
         }
-        return {**self.options, "types": types, "heritage": heritage}
+        given = {**self.options, "types": types, "heritage": heritage}
+        if self.emitter.endswith("-abstract"):
+            outline = {"abstractions": True, **self.options.get("c_outline", {})}
+            given["c_outline"] = outline
+        return given
 
     @classmethod
     def from_file(cls, path: Path) -> PassPipeline:

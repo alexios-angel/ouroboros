@@ -658,6 +658,9 @@ def test_abstractions_are_named_as_each_language_and_version_names_them() -> Non
         "max",
         "std::max",
     )
+    divisor = cs.ABSTRACTIONS["gcd"]
+    targets = (Target.of("c"), Target.of("c++", "c++14"), Target.of("c++", "c++17"))
+    assert [divisor.spelled(target, 32) for target in targets] == ["gcd", "gcd", "std::gcd"]
 
 
 def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() -> None:
