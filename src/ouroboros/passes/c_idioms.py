@@ -197,10 +197,11 @@ def mirrored(op: c.BinaryOp) -> None:
 
 def implied(op: c.CastOp, returns: Attribute) -> None:
     """A cast from one whole number to another marked as one C makes anyway, so that it
-    is not written: of all of what is assigned to a place of its type, or given back by
-    a function that returns its type, which C converts as the cast does; and of one side
-    of an operator, widened to at least an `int` of the type of a variable on the other
-    side, which C widens in the same way before it works the operator out."""
+    is not written: of all of what is assigned to a place, or given back by a function,
+    where converting straight to the type of the place, or of what the function gives
+    back, gives the same, which C then does; and of one side of an operator, widened to
+    at least an `int` of the type of a variable on the other side, which C widens in the
+    same way before it works the operator out."""
     inner, kind = c.bare(op.operand.type), op.result.type
     if not isinstance(inner, c.IntType) or not isinstance(kind, c.IntType):
         return
@@ -210,12 +211,16 @@ def implied(op: c.CastOp, returns: Attribute) -> None:
     elif isinstance(user, c.YieldOp) and isinstance(user.parent_op(), c.ReturnOp):
         wanted = returns
     elif isinstance(user, c.BinaryOp) and inner.bits.data < kind.bits.data >= 32:
-        wanted = beside(user, op.result)
+        if beside(user, op.result) != kind:
+            return
+        wanted = kind
     else:
         return
-    # A cast to one bit is left as it is: what C makes of one is any bit set.
-    if wanted == kind and kind != c.BOOL:
-        op.properties["implicit"] = IntAttr(1)
+    if not straight(wanted, kind, inner):
+        return
+    if wanted != kind:
+        Rewriter.replace_value_with_new_type(op.result, wanted)
+    op.properties["implicit"] = IntAttr(1)
 
 
 def keeps_every(kind: Attribute, given: Attribute) -> bool:

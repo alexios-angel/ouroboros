@@ -14,7 +14,7 @@ uint32_t gcd(uint32_t param_1, uint32_t param_2)
 
 uint64_t fib(int32_t param_1)
 {
-    if (param_1 <= 1) return (int64_t)param_1;
+    if (param_1 <= 1) return param_1;
     return fib(param_1 - 2) + fib(param_1 - 1);
 }
 
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
     if (argc <= 1) {
         local_1 = 10;
     } else {
-        local_1 = (uint32_t)atoi(argv[1]);
+        local_1 = atoi(argv[1]);
     }
     printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), fib(local_1), (uint32_t)classify((uint32_t)(local_1 % 8)), sum_to(local_1), collatz((int64_t)(int32_t)(local_1 + 1)));
     return 0;

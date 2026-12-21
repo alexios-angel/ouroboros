@@ -11,7 +11,7 @@ int main(int argc, char **argv)
     if (argc > 1) {
         uint32_t local_1 = atoi(argv[1]);
         local_2 = local_1 == 0;
-        local_3 = (int64_t)(int32_t)(local_1 + 1);
+        local_3 = (int32_t)(local_1 + 1);
         local_4 = local_1;
     } else {
         local_3 = 11;
@@ -95,7 +95,7 @@ uint64_t FUN_001012e0(int32_t param_1)
     uint8_t frame_b8[136];
 
     uint32_t local_1 = param_1 - 1;
-    if (param_1 <= 1) return (int64_t)param_1;
+    if (param_1 <= 1) return param_1;
     uint32_t local_2 = param_1 - (local_1 & 0xfffffffe);
     uint64_t local_3;
     if (param_1 == local_2) {

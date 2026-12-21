@@ -1018,6 +1018,18 @@ def converted(f: Built, kind: Attribute, value: SSAValue) -> SSAValue:
     return f.add(c.CastOp(operands=[value], result_types=[kind]))
 
 
+def converted_as_c_does(function: c.FuncOp) -> bool:
+    """Whether every cast left unwritten on what is assigned is to the place's type, the
+    conversion C makes."""
+    casts = [op for op in function.walk() if isinstance(op, c.CastOp) and op.implicit]
+    uses = [(op, op.result.get_unique_use()) for op in casts]
+    return all(
+        op.result.type == c.held(use.operation.place)
+        for op, use in uses
+        if use is not None and isinstance(use.operation, c.AssignOp)
+    )
+
+
 def test_a_cast_c_makes_anyway_is_not_written() -> None:
     wide, signed, pointer = c.IntType.of(64), c.IntType.of(32, True), c.PointerType(U32)
     f = Built(returns=U32)
@@ -1026,6 +1038,7 @@ def test_a_cast_c_makes_anyway_is_not_written() -> None:
     f.statement(f.assign(x, converted(f, U32, f.read(y))))
     f.statement(f.assign(y, converted(f, wide, f.read(x))))
     f.statement(f.assign(s, converted(f, signed, f.read(x))))
+    f.statement(f.assign(y, converted(f, c.IntType.of(64, True), f.read(s))))
     # A cast that changes what is assigned, is a part of it, or is to or from no whole
     # number, stays.
     f.statement(f.assign(y, converted(f, U32, f.read(y))))
@@ -1041,21 +1054,26 @@ def test_a_cast_c_makes_anyway_is_not_written() -> None:
     f.statement(f.assign(p, converted(f, pointer, f.read(x))))
     with f.branch(converted(f, U32, f.read(y))):
         f.returning(converted(f, wide, f.read(x)))
+    with f.branch(f.read(x)):
+        f.returning(converted(f, c.IntType.of(8), f.read(y)))
     f.returning(converted(f, U32, f.read(y)))
     assert f.printed("c_operators").split("\n\n")[1] == (
         "    x = y;\n"
         "    y = x;\n"
         "    s = x;\n"
+        "    y = s;\n"
         "    y = (uint32_t)y;\n"
         "    x = (uint32_t)y + 1;\n"
         "    x /= (uint32_t)y;\n"
         "    b = (bool)x;\n"
         "    x = (uint32_t)p;\n"
         "    p = (uint32_t *)x;\n"
-        "    if ((uint32_t)y) return (uint64_t)x;\n"
+        "    if ((uint32_t)y) return x;\n"
+        "    if (x) return (uint8_t)y;\n"
         "    return y;\n"
         "}\n"
     )
+    assert converted_as_c_does(f.function)
 
 
 def test_a_side_widened_as_c_widens_it_is_not_cast() -> None:
