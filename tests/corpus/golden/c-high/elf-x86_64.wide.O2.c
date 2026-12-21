@@ -13,9 +13,8 @@ int main(int argc, char **argv)
             local_2++;
         } while (local_3);
     }
-    uint64_t local_4 = (int64_t)argc * 1000000007;
-    uint8_t local_5 = (uint8_t)argc & 0x1f;
-    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_4 - (uint64_t)(((((unsigned __int128)local_4 << 64) | local_4) + (((unsigned __int128)(uint64_t)(((unsigned __int128)(uint64_t)(int64_t)argc * 1000000007) >> 64) << 64) | ((uint64_t)(((unsigned __int128)(uint64_t)(int64_t)argc * 1000000007) >> 64)))) >> 64) % 3) * 0xaaaaaaaaaaaaaaab, (uint64_t)((0xdeadbeef << local_5) | (0xdeadbeef >> (32 - local_5))), popcount(local_1 * 0x123456789abcdef));
+    uint8_t local_4 = (uint8_t)argc & 0x1f;
+    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((unsigned __int128)(uint64_t)(int64_t)argc * 1000000007 / 3), (uint64_t)((0xdeadbeef << local_4) | (0xdeadbeef >> (32 - local_4))), popcount(local_1 * 0x123456789abcdef));
     return argc - 1;
 }
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -75,22 +76,34 @@ def rewritten(rule: Callable[[Compute, Builder], SSAValue | None], value: SSAVal
     return answer
 
 
+def tried_values(bits: int, count: int) -> list[tuple[int, ...]]:
+    """What `agree` tries for `count` unknowns of `bits` bits: every value where there
+    are few, and elsewhere the edges and a fixed sample."""
+    if bits == 8 or (bits == 16 and count == 1):
+        return list(product(range(1 << bits), repeat=count))
+    rng = random.Random(bits)
+    top = (1 << bits) - 1
+    edges = [0, 1, 2, top, top - 1, top >> 1, (top >> 1) + 1, (top >> 1) + 2]
+    if count == 1:
+        return [(x,) for x in edges + [rng.getrandbits(bits) for _ in range(500)]]
+    tried = list(product(edges, repeat=count))
+    return tried + [tuple(rng.getrandbits(bits) for _ in range(count)) for _ in range(500)]
+
+
 def agree(before: SSAValue, after: SSAValue) -> None:
     """The two values are equal: proved where the solver can, tried on numbers elsewhere."""
     names: dict[SSAValue, str] = {}
     old, new = meaning(before, names), meaning(after, names)
-    (name,) = names.values()
     bits = 8 * bytes_of(next(iter(names)))
     if bits == 8:
-        assert same(old, new, solver="python").status == UNSAT
-        return
-    rng = random.Random(bits)
-    top = (1 << bits) - 1
-    edges = [0, 1, 2, top, top - 1, top >> 1, (top >> 1) + 1, (top >> 1) + 2]
-    tried = range(1 << bits) if bits == 16 else edges + [rng.getrandbits(bits) for _ in range(500)]
-    for x in tried:
-        got, want = E.evaluate([old, new], {name: x})
-        assert got == want, (hex(x), got, want)
+        status = same(old, new, solver="python").status
+        assert status != SAT
+        if status == UNSAT:
+            return
+    # Where the search gives up, as on a division of two bytes, every value is tried.
+    for values in tried_values(bits, len(names)):
+        got, want = E.evaluate([old, new], dict(zip(names.values(), values, strict=True)))
+        assert got == want, ([hex(x) for x in values], got, want)
 
 
 def magic(bits: int, d: int, signed: bool) -> tuple[int, int]:
@@ -189,12 +202,14 @@ def is_division(answer: SSAValue, name: str, x: SSAValue, d: int) -> bool:
 
 def test_the_rules_are_registered_and_the_pass_is_opt_in() -> None:
     assert rules_in(idioms.GROUP) == [
+        "exact_quotient",
         "masked_quotient",
         "power_division",
         "power_remainder",
         "remainder",
         "signed_division",
         "unsigned_division",
+        "whole_product",
     ]
     assert registry.get("passes", "idioms").name == "idioms"
     assert "idioms" not in DEFAULT_PASSES
@@ -297,6 +312,107 @@ def test_a_remainder_through_a_quotient_with_its_low_bits_cleared(size: int, d: 
     times = op("INT_ADD", after, inner[0], size=size)
     answer = rewritten(idioms.remainder, op("INT_SUB", x, times, size=size))
     assert is_division(answer, "INT_REM", x, d)
+
+
+def joined_sum(pairs: tuple[tuple[SSAValue, SSAValue], ...], offset: int) -> SSAValue:
+    """The piece at `offset` of the sum of each pair's two words joined."""
+    size = bytes_of(pairs[0][0])
+    joined = [op("PIECE", *pair, size=2 * size) for pair in pairs]
+    return op("SUBPIECE", op("INT_ADD", *joined, size=2 * size), const(offset, 4), size=size)
+
+
+def end_around(first: SSAValue, second: SSAValue, offset: int) -> SSAValue:
+    """The piece at `offset` of `first:first + second:second`."""
+    return joined_sum(((first, first), (second, second)), offset)
+
+
+def inverted(
+    word: SSAValue, s: SSAValue, d: int, inverse: int, taken: str = "INT_SUB", rest: str = "INT_REM"
+) -> SSAValue:
+    """`(word - s % d) * inverse`, with the remainder `rest` and the difference `taken`."""
+    size = bytes_of(word)
+    left = op(taken, word, op(rest, s, const(d, size), size=size), size=size)
+    return op("INT_MULT", left, const(inverse, size), size=size)
+
+
+@pytest.mark.parametrize("size", WIDTHS)
+@pytest.mark.parametrize("d", [3, 5, 17, 255])
+def test_a_quotient_of_two_words_by_a_divisor_of_a_word_less_one(size: int, d: int) -> None:
+    # gcc's low half of `high:low / d`, for a `d` that divides a word's largest number:
+    # what is left once the remainder is taken away, times the inverse of `d`.
+    low, high = unknown(size), unknown(size)
+    # The sum is added either way round.
+    for words in ((low, high), (high, low)):
+        before = inverted(low, end_around(*words, size), d, pow(d, -1, 1 << (8 * size)))
+        after = rewritten(idioms.exact_quotient, before)
+        cut = match(after, "SUBPIECE")
+        division = match(cut[0], "INT_DIV") if cut is not None else None
+        assert cut is not None and constant(cut[1]) == 0
+        assert division is not None and constant(division[1]) == d
+        assert list(match(division[0], "PIECE") or []) == [high, low]
+        agree(before, after)
+
+
+def test_what_is_not_a_quotient_of_two_words_is_left_alone() -> None:
+    low, high = unknown(4), unknown(4)
+    s = end_around(low, high, 4)
+    three = pow(3, -1, 1 << 32)
+    for others in (
+        # Seven does not divide 2**32 - 1, another number is not the inverse, and a
+        # remainder by nothing is no division.
+        inverted(low, s, 7, pow(7, -1, 1 << 32)),
+        inverted(low, s, 3, three + 2),
+        inverted(low, s, 0, three),
+        # A signed remainder, and the remainder added instead of taken away.
+        inverted(low, s, 3, three, rest="INT_SREM"),
+        inverted(low, s, 3, three, taken="INT_ADD"),
+        # The low half of the sum, and sums of which one half is not one word twice:
+        # the low word once, the low word as the top word only, and the other word mixed.
+        inverted(low, end_around(low, high, 0), 3, three),
+        inverted(low, joined_sum(((low, high), (high, high)), 4), 3, three),
+        inverted(low, joined_sum(((high, low), (high, high)), 4), 3, three),
+        inverted(low, joined_sum(((low, low), (high, low)), 4), 3, three),
+    ):
+        assert idioms.exact_quotient(others.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("size", [1, 4])
+@pytest.mark.parametrize("widen", ["INT_ZEXT", "INT_SEXT"])
+def test_the_top_of_a_product_joined_to_the_product_of_its_low_halves_is_the_product(
+    size: int, widen: str
+) -> None:
+    a, b = unknown(size), unknown(size)
+    big = (1 << (8 * size)) * 3 + 7
+    for wide, narrow in ((op(widen, b, size=2 * size), b), (const(big, 2 * size), const(7, size))):
+        whole = op("INT_MULT", op(widen, a, size=2 * size), wide, size=2 * size)
+        top = op("SUBPIECE", whole, const(size, 4), size=size)
+        joined = op("PIECE", top, op("INT_MULT", narrow, a, size=size), size=2 * size)
+        assert rewritten(idioms.whole_product, joined) is whole
+        agree(joined, whole)
+
+
+def test_halves_of_other_products_are_left_apart() -> None:
+    a, b = unknown(4), unknown(4)
+    whole = op("INT_MULT", op("INT_ZEXT", a, size=8), op("INT_ZEXT", b, size=8), size=8)
+    wider = op("INT_MULT", op("INT_ZEXT", a, size=16), op("INT_ZEXT", b, size=16), size=16)
+    for top, low in (
+        # The low half of another product, and the product's own low half in its top's place.
+        (op("SUBPIECE", whole, const(4, 4), size=4), op("INT_MULT", a, a, size=4)),
+        (op("SUBPIECE", whole, const(0, 4), size=4), op("INT_MULT", a, b, size=4)),
+        # A middle piece of a wider product, and a constant whose low half is another.
+        (op("SUBPIECE", wider, const(4, 4), size=4), op("INT_MULT", a, b, size=4)),
+        (
+            op(
+                "SUBPIECE",
+                op("INT_MULT", op("INT_ZEXT", a, size=8), const(0x1_0000_0007, 8), size=8),
+                const(4, 4),
+                size=4,
+            ),
+            op("INT_MULT", a, const(5, 4), size=4),
+        ),
+    ):
+        joined = op("PIECE", top, low, size=8)
+        assert idioms.whole_product(joined.owner, Builder(8)) is None  # ty: ignore[invalid-argument-type]
 
 
 def test_a_quotient_kept_wide_is_extended() -> None:

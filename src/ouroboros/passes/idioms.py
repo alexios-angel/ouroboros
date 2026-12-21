@@ -380,6 +380,92 @@ def remainder(op: Compute, b: Builder) -> SSAValue | None:
     return b.op("INT_SREM" if found[1] == "INT_SDIV" else "INT_REM", x, b.const(found[2]))
 
 
+def end_around(value: SSAValue, low: SSAValue) -> SSAValue | None:
+    """The `high` of `value` when it is the top half of `low:low + high:high`.
+
+    That top half is `low + high` with the carry out of it added back, which is
+    `low + high` modulo `2**bits - 1`.
+    """
+    piece = match(value, "SUBPIECE")
+    total = match(piece[0], "INT_ADD") if piece is not None else None
+    if piece is None or total is None or constant(piece[1]) != size_of(value):
+        return None
+    halves = [match(side, "PIECE") for side in total]
+    for mine, other in ((halves[0], halves[1]), (halves[1], halves[0])):
+        if (
+            mine is not None
+            and other is not None
+            and same(mine[0], low)
+            and same(mine[1], low)
+            and same(other[0], other[1])
+        ):
+            return other[0]
+    return None
+
+
+@rule(GROUP, "INT_MULT")
+def exact_quotient(op: Compute, b: Builder) -> SSAValue | None:
+    """`(low - s % d) * inverse` is the low half of `high:low / d`.
+
+    Here `s` is the top half of `low:low + high:high`, `d` divides `2**bits - 1`,
+    and `inverse` times `d` is one modulo `2**bits`. Then `s` is `high:low`
+    modulo `2**bits - 1`, so `s % d` is `high:low % d`, and `high:low` less it is
+    `d` times the quotient: the low half of that times `inverse` is the low
+    half of the quotient. It is how gcc divides a number of two words by such
+    a `d`, after Granlund and Montgomery's exact division.
+    """
+    difference, inverse = op.inputs
+    sides = match(difference, "INT_SUB")
+    rest = match(sides[1], "INT_REM") if sides is not None else None
+    k = constant(inverse)
+    d = constant(rest[1]) if rest is not None else None
+    whole = 1 << (8 * b.size)
+    if sides is None or rest is None or k is None or not d or (whole - 1) % d or d * k % whole != 1:
+        return None
+    high = end_around(rest[0], sides[0])
+    if high is None:
+        return None
+    # ponytail: the low half of the quotient only, as the corpus has; gcc's top half of
+    # it is a sum of products of the halves, left as it is until a program needs it.
+    size = 2 * b.size
+    x = b.op("PIECE", high, sides[0], size=size)
+    return b.op("SUBPIECE", b.op("INT_DIV", x, b.const(d, size), size=size), b.const(0, 4))
+
+
+def low_half(wide: SSAValue, narrow: SSAValue) -> bool:
+    """Whether `narrow` is the low half of `wide`: what it widens, or a constant's."""
+    for name in ("INT_ZEXT", "INT_SEXT"):
+        inner = match(wide, name)
+        if inner is not None:
+            return same(inner[0], narrow)
+    number, low = constant(wide), constant(narrow)
+    return number is not None and low is not None and number % (1 << 8 * size_of(narrow)) == low
+
+
+@rule(GROUP, "PIECE")
+def whole_product(op: Compute, b: Builder) -> SSAValue | None:
+    """The top half of `a * b` joined to the product of their low halves is `a * b`.
+
+    The low half of a product is the product of the low halves of its sides.
+    """
+    high, low = op.inputs
+    top = match(high, "SUBPIECE")
+    product = match(top[0], "INT_MULT") if top is not None else None
+    sides = match(low, "INT_MULT")
+    if (
+        top is None
+        or product is None
+        or sides is None
+        or constant(top[1]) != size_of(low)
+        or size_of(top[0]) != b.size
+    ):
+        return None
+    for first, second in ((sides[0], sides[1]), (sides[1], sides[0])):
+        if low_half(product[0], first) and low_half(product[1], second):
+            return top[0]
+    return None
+
+
 @register_pass
 class Idioms:
     name = "idioms"
