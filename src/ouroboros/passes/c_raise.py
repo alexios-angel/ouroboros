@@ -512,8 +512,16 @@ class Raiser(Statements):
         return self.deref(self.cast(c.PointerType(kind), self.value(address)))
 
     def member(self, op: high.MemberOp, kind: Attribute) -> SSAValue:
-        """The field of the structure `op`'s base points at, as a place."""
-        structure = self.deref(self.value(op.base))
+        """The field of the structure `op`'s base points at, as a place: `p->f`, or
+        `p[i].f` where the base is an element of an array of structures."""
+        element = op.base.owner
+        if isinstance(element, high.ArrayIndexOp):
+            base = self.value(element.base)
+            held = base.type.pointee if isinstance(base.type, c.PointerType) else c.VoidType()
+            at = [base, self.index(element.index)]
+            structure = self.add(c.SubscriptOp(operands=at, result_types=[c.LValueType(held)]))
+        else:
+            structure = self.deref(self.value(op.base))
         return self.add(
             c.MemberOp(
                 operands=[structure],

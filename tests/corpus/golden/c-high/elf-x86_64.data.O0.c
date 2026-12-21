@@ -12,11 +12,16 @@ uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
     return param_2->field_4 * param_1->field_4 + param_1->field_0 * param_2->field_0;
 }
 
-uint64_t total_name_length(uint64_t param_1, int32_t param_2)
+struct s_ababa3 {
+    uint8_t pad_0[8];
+    uint64_t field_8;
+};
+
+uint64_t total_name_length(struct s_ababa3 *param_1, int32_t param_2)
 {
     uint64_t local_2 = 0;
     for (int32_t local_1 = 0; local_1 < param_2; local_1++) {
-        local_2 += strlen(*(uint64_t *)(param_1 + ((int64_t)local_1 << 4) + 8));
+        local_2 += strlen(param_1[local_1].field_8);
     }
     return local_2;
 }

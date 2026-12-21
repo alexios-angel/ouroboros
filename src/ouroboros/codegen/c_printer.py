@@ -47,7 +47,9 @@ def field_lines(layout: list[tuple[int, int]]) -> list[str]:
         if offset > end:
             # Bytes nothing here reads; they keep the next field in its place.
             out.append(f"{INDENT}uint8_t pad_{end:x}[{offset - end}];")
-        out.append(f"{INDENT}{c_type(8 * width)} field_{offset:x};")
+        # A field of no width is where the structure ends: an element of an array.
+        if width:
+            out.append(f"{INDENT}{c_type(8 * width)} field_{offset:x};")
         end = offset + width
     return out
 

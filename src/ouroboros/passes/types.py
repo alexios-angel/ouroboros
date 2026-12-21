@@ -37,7 +37,7 @@ from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.prototype import c_string
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.simplify import simplify
-from ouroboros.passes.structures import recover_structures
+from ouroboros.passes.structures import recover_structures, scaled
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 # A constant offset past this is not taken for a field of anything.
@@ -77,17 +77,6 @@ def _symbol(
     return high.SymbolOp.build(properties=properties, result_types=[value.type])
 
 
-def _scaled(value: SSAValue) -> tuple[SSAValue, int] | None:
-    """The index and element size of `index * size` or `index << log2(size)`."""
-    times = match(value, "INT_MULT")
-    if times is not None and (size := constant(times[1])) in (2, 4, 8, 16):
-        return times[0], size
-    shifted = match(value, "INT_LEFT")
-    if shifted is not None and (by := constant(shifted[1])) in (1, 2, 3, 4):
-        return shifted[0], 1 << by
-    return None
-
-
 def _address(program: ProgramDB, value: SSAValue, width: int) -> Operation | None:
     """What an address that is about to be read or written through stands for."""
     if isinstance(value.owner, ConstOp):
@@ -96,10 +85,10 @@ def _address(program: ProgramDB, value: SSAValue, width: int) -> Operation | Non
     if sides is None:
         return None
     for base, other in (sides, reversed(sides)):
-        scaled = _scaled(other)
-        if scaled is not None and scaled[1] == width:
+        found = scaled(other)
+        if found is not None and found[1] == width:
             return high.ArrayIndexOp.build(
-                operands=[base, scaled[0]],
+                operands=[base, found[0]],
                 properties={"scale": IntAttr(width)},
                 result_types=[value.type],
             )
@@ -301,4 +290,4 @@ class Types:
         # are no structures.
         standard = told.get("standard_main") and function.sym_name.data == "main"
         if told.get("structures") and not standard:
-            recover_structures(region, context)
+            recover_structures(region, context, bool(told.get("structure_arrays")))
