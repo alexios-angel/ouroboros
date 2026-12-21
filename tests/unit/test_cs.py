@@ -1175,7 +1175,6 @@ def test_a_value_that_may_change_ends_the_values_an_array_starts_as() -> None:
 # Stores of numbers into `a`, an array of four `uint32_t`, that do not give each element
 # from the first once: (the element the store starts at, its type, the number).
 NOT_LISTED = {
-    "two elements at once": [(0, U64, 0x900000003)],
     "part of an element": [(0, U16, 1)],
     "an element twice": [(0, U32, 1), (0, U32, 2)],
     "a gap": [(0, U32, 1), (2, U32, 2)],
@@ -1190,6 +1189,134 @@ def test_an_array_whose_stores_do_not_give_each_element_once_is_left_as_it_is(ca
     for index, kind, value in NOT_LISTED[case]:
         f.statement(f.assign(through(f, a, index, kind), number(f, value, kind)))
     f.statement(f.call("g", decayed(f, a)))
+    before, after = changed(f)
+    assert after == Writer(before, False).text({})
+
+
+# Several elements given at once
+
+U128 = c.IntType.of(128)
+
+
+def several(values: list[int], width: int) -> int:
+    """The number that gives elements of `width` bytes `values`, the first in its lowest
+    bytes."""
+    return sum(value % (1 << 8 * width) << 8 * width * at for at, value in enumerate(values))
+
+
+def test_a_store_of_a_number_of_several_elements_gives_each_its_part(basic: Analysis) -> None:
+    f = Built(I32)
+    a = f.local("a", c.ArrayType(I32, IntAttr(4)))
+    f.statement(f.assign(through(f, a, 0, U64), number(f, several([5, -1], 4), U64)))
+    f.statement(f.call("g", f.read(element(f, a, 0))))
+    f.returning(f.read(element(f, a, 1)))
+    before, after = changed(f)
+    assert "int32_t a[4] = {5, -1};" in after
+    assert agrees(before, f.function, basic, [given(())]) == 1
+    g = Built()
+    b = g.local("b", c.ArrayType(U32, IntAttr(4)))
+    g.statement(g.assign(through(g, b, 0, U64), number(g, several([9, 3], 4), U64)))
+    g.statement(g.call("g", decayed(g, b)))
+    language = SimpleNamespace(bigendian=True)
+    big = SimpleNamespace(analysis=SimpleNamespace(language=language, program=None))
+    assert "uint32_t b[4] = {3, 9};" in g.printed("cs", context=big)
+
+
+@pytest.mark.parametrize(
+    ("width", "values", "declared"),
+    [
+        (8, [3, 9, "mul"], "uint64_t t[4] = {3, 9, mul};"),
+        (4, [3, 9, -2, 7, 11, 4], "uint32_t t[8] = {3, 9, 0xfffffffe, 7, 11, 4};"),
+        (
+            2,
+            [3, 9, 2, 7, 11, 4, 1, 0, 6, 8, 5, 10],
+            "uint16_t t[16] = {3, 9, 2, 7, 11, 4, 1, 0, 6, 8, 5, 10};",
+        ),
+    ],
+)
+def test_an_array_of_bytes_given_numbers_several_at_once_holds_the_widest_they_fit_half_of(
+    width: int, values: list[int | str], declared: str
+) -> None:
+    """A function's name is a value of its own, which fits."""
+    f = Built()
+    t = f.local("t", c.ArrayType(U8, IntAttr(32)))
+    split = 16 // width
+    last = values[split:]
+    numbers = [value for value in last if isinstance(value, int)]
+    given = named(f, str(last[0])) if not numbers else number(f, several(numbers, width), U64)
+    f.statement(f.assign(through(f, t, 16, U64), given))
+    first = [value for value in values[:split] if isinstance(value, int)]
+    f.statement(f.assign(through(f, t, 0, U128), number(f, several(first, width), U128)))
+    f.statement(f.call("g", decayed(f, t)))
+    after = changed(f)[1]
+    assert after.split("{\n")[1] == f"    {declared}\n\n    g(t);\n}}\n"
+    local = next(op for op in f.function.walk() if isinstance(op, c.LocalOp))
+    read = {use.operation.results[0].type for use in local.result.uses}
+    assert read == {c.PointerType(c.IntType.of(8 * width))}
+
+
+def test_an_array_of_bytes_holds_elements_of_a_width_that_divides_it() -> None:
+    """Half the bits of 3 and 9 hold each as numbers of 8 bytes, but 8 does not divide 20:
+    they are elements of 4. Its address cast to a number is handed on as it was."""
+    f = Built()
+    t = f.local("t", c.ArrayType(U8, IntAttr(20)))
+    f.statement(f.assign(through(f, t, 0, U128), number(f, several([3, 9], 8), U128)))
+    f.statement(f.call("g", cast(f, decayed(f, t), U64)))
+    after = changed(f)[1]
+    assert after.split("{\n")[1] == "    uint32_t t[5] = {3, 0, 9};\n\n    g((uint64_t)t);\n}\n"
+
+
+def picked(f: Built, t: SSAValue, i: SSAValue, kind: c.IntType) -> SSAValue:
+    """`((kind *)t)[i % 3]`."""
+    pointer = cast(f, decayed(f, t), c.PointerType(kind))
+    index = f.binary("%", f.read(i), f.const(3))
+    return f.add(c.SubscriptOp(operands=[pointer, index], result_types=[c.LValueType(kind)]))
+
+
+def test_an_array_of_bytes_read_through_a_cast_holds_what_it_is_cast_to_point_at(
+    basic: Analysis,
+) -> None:
+    f = Built(U64)
+    i = param(f, "i", U32)
+    t = f.local("t", c.ArrayType(U8, IntAttr(24)))
+    f.statement(f.assign(through(f, t, 16, U64), number(f, 5, U64)))
+    given_at_once = several([0x8000000700000002, 0x900000003], 8)
+    f.statement(f.assign(through(f, t, 0, U128), number(f, given_at_once, U128)))
+    f.returning(f.read(picked(f, t, i, U64)))
+    before, after = changed(f)
+    # The read says 8 bytes, where no width's half holds the first element.
+    assert "uint64_t t[3] = {0x8000000700000002, 0x900000003, 5};" in after
+    assert "return t[i % 3];" in after
+    assert agrees(before, f.function, basic, [given((k,)) for k in range(3)]) == 3
+
+
+NOT_REGROUPED = ["one element each", "read two ways", "moved", "a value", "no fit", "not bytes"]
+
+
+@pytest.mark.parametrize("case", NOT_REGROUPED)
+def test_an_array_of_bytes_whose_elements_are_not_found_is_left_as_it_is(case: str) -> None:
+    f = Built()
+    i = param(f, "i", U32)
+    held = c.ArrayType(U64, IntAttr(32)) if case == "not bytes" else c.ArrayType(U8, IntAttr(32))
+    t = f.local("t", held)
+    if case == "not bytes":
+        # Of 3, 9, 2, 7 and 11 as numbers of 4 bytes, the last is part of an element of 8.
+        f.statement(f.assign(through(f, t, 2, U32), number(f, 11, U32)))
+    if case == "one element each":
+        for at, value in enumerate([3, 9]):
+            f.statement(f.assign(through(f, t, 4 * at, U32), number(f, value, U32)))
+    else:
+        value = (
+            several([3, 9, 2, 7], 4)
+            if case != "no fit"
+            else several([0x0123456789ABCDEF, 0x7EDCBA9876543210], 8)
+        )
+        given_at_once = f.read(param(f, "x", U128)) if case == "a value" else number(f, value, U128)
+        f.statement(f.assign(through(f, t, 0, U128), given_at_once))
+    if case == "read two ways":
+        f.statement(f.call("g", f.read(picked(f, t, i, U64)), f.read(picked(f, t, i, U32))))
+    moved = operation(f, "+", decayed(f, t), number(f, 4, U64)) if case == "moved" else None
+    f.statement(f.call("g", decayed(f, t) if moved is None else moved))
     before, after = changed(f)
     assert after == Writer(before, False).text({})
 

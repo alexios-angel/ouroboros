@@ -786,30 +786,150 @@ def text_of(data: bytes) -> str | None:
     return text.decode("ascii")
 
 
-def listed(stores: list[Store], held: c.ArrayType) -> list[SSAValue] | None:
-    """The values an array's first elements are given, where each store gives one whole
-    element and together they give each from the first once; zeros at the end left off."""
-    width = size_of(held.element)
-    given = {offset // width: value for _, offset, size, value in stores if width and size == width}
-    if len(given) != len(stores) or sorted(given) != list(range(len(given))):
+# An element a store gives: the byte it starts at, and the value it is given or the
+# number it is.
+Part = tuple[int, SSAValue | int]
+
+
+def parts_of(store: Store, width: int, bigendian: bool) -> list[Part] | None:
+    """The elements of `width` bytes a store gives: one, where it gives one, and the parts of
+    a number, in the order the target keeps its bytes, where it gives several of more than
+    a byte each. A number given to bytes is not split: it may be a structure's or text's."""
+    _, offset, size, value = store
+    if not width or size % width:
         return None
-    values = [given[index] for index in range(len(given))]
+    if size == width:
+        return [(offset, value)]
+    known = number(value)
+    if known is None or width == 1:
+        return None
+    order = "big" if bigendian else "little"
+    data = (known % (1 << 8 * size)).to_bytes(size, order)
+    starts = range(0, size, width)
+    return [(offset + at, int.from_bytes(data[at : at + width], order)) for at in starts]
+
+
+def split(stores: list[Store], width: int, bigendian: bool) -> list[list[Part]]:
+    """The elements of `width` bytes each store gives, or none where one gives part of one."""
+    found = [parts_of(store, width, bigendian) for store in stores]
+    return [] if any(parts is None for parts in found) else cast(list[list[Part]], found)
+
+
+def made_of(value: SSAValue | int, kind: Attribute) -> SSAValue:
+    """An element's value: a number made one of `kind`, as the signed number its bits are
+    where `kind` is signed."""
+    if not isinstance(value, int):
+        return value
+    assert isinstance(kind, c.IntType)
+    bits = kind.bits.data
+    signed = value - (1 << bits) if kind.signed.data and value >> (bits - 1) else value
+    return c.ConstOp(properties={"value": IntAttr(signed)}, result_types=[kind]).result
+
+
+def listed(stores: list[Store], held: c.ArrayType, bigendian: bool) -> list[SSAValue] | None:
+    """The values an array's first elements are given, where its stores give each from the
+    first once, a store of a number of several elements giving each its part; zeros at the
+    end left off."""
+    width = size_of(held.element) or 0
+    parts = split(stores, width, bigendian)
+    given = dict(part for found in parts for part in found)
+    count = sum(map(len, parts))
+    every = list(range(0, count * width, width))
+    if not parts or len(given) != count or sorted(given) != every or count > held.count.data:
+        return None
+    values = [made_of(given[at], held.element) for at in every]
     while len(values) > 1 and number(values[-1]) == 0:
         values.pop()
-    return values if len(given) <= held.count.data else None
+    return values
+
+
+def besides(array: SSAValue, stores: list[Store]) -> list[Operation]:
+    """All that is done with an array but its stores."""
+    statements = [store[0] for store in stores]
+    return [
+        use.operation
+        for use in array.uses
+        if not any(statement.is_ancestor(use.operation) for statement in statements)
+    ]
 
 
 def handed(array: SSAValue, stores: list[Store]) -> bool:
     """Whether an array holds bytes, or all else done with it hands its address on."""
     if size_of(cast(c.ArrayType, c.held(array)).element) == 1:
         return True
-    statements = [store[0] for store in stores]
-    others = [
-        use.operation
-        for use in array.uses
-        if not any(statement.is_ancestor(use.operation) for statement in statements)
-    ]
-    return all(isinstance(op, c.ReadOp) and handed_on(op.result) for op in others)
+    return all(isinstance(op, c.ReadOp) and handed_on(op.result) for op in besides(array, stores))
+
+
+def pointed_at(array: SSAValue, stores: list[Store]) -> set[Attribute] | None:
+    """What all else done with an array but its stores casts its address to point at, where
+    all else hands its address on."""
+    others = besides(array, stores)
+    if not all(isinstance(op, c.ReadOp) and handed_on(op.result) for op in others):
+        return None
+    casts = [use.operation for op in others for use in op.results[0].uses]
+    return {
+        kind.pointee
+        for op in casts
+        if isinstance(op, c.CastOp) and isinstance(kind := op.result.type, c.PointerType)
+    }
+
+
+def fits(value: SSAValue | int, width: int) -> bool:
+    """Whether half the bits of an element of `width` bytes hold its value, as the signed
+    number its bits are; a value that is no number does."""
+    known = value if isinstance(value, int) else number(value)
+    if known is None:
+        return True
+    half = 1 << (4 * width - 1)
+    bits = known % (1 << 8 * width)
+    return bits < half or bits >= (1 << 8 * width) - half
+
+
+def element_width(
+    array: SSAValue, stores: list[Store], bigendian: bool
+) -> tuple[int, list[list[Part]]] | None:
+    """The bytes of each element of an array of bytes, and the elements of that width each
+    store gives: the one whole number its address is cast to point at, or, where it is not
+    cast to point at one, the widest of 8, 4 and 2 bytes at which half the bits of each
+    element hold it."""
+    held = cast(c.ArrayType, c.held(array))
+    pointed = pointed_at(array, stores)
+    if held.element != BYTE or pointed is None or len(pointed) > 1:
+        return None
+    for width in [size_of(kind) or 0 for kind in pointed] or [8, 4, 2]:
+        parts = split(stores, width, bigendian)
+        if not parts or held.count.data % width:
+            continue
+        if pointed or all(fits(value, width) for found in parts for _, value in found):
+            return width, parts
+    return None
+
+
+def regrouped(array: SSAValue, stores: list[Store], bigendian: bool) -> c.ArrayType | None:
+    """The array of whole numbers an array of bytes holds, of the width `element_width`
+    finds, where a store gives it several of them at once, as a compiler gives an array
+    its list."""
+    found = element_width(array, stores, bigendian)
+    if found is None or all(len(parts) == 1 for parts in found[1]):
+        return None
+    width = found[0]
+    count = cast(c.ArrayType, c.held(array)).count.data // width
+    return c.ArrayType(c.IntType.of(8 * width), IntAttr(count))
+
+
+def list_of(
+    array: SSAValue, stores: list[Store], bigendian: bool
+) -> tuple[c.ArrayType, list[SSAValue]] | None:
+    """The array an array is declared as with a list, and the list: of the values its stores
+    give its elements, or, for an array of bytes `regrouped` finds the elements of, of
+    theirs."""
+    held = cast(c.ArrayType, c.held(array))
+    values = listed(stores, held, bigendian)
+    if values is not None:
+        return held, values
+    whole = regrouped(array, stores, bigendian)
+    values = None if whole is None else listed(stores, whole, bigendian)
+    return None if whole is None or values is None else (whole, values)
 
 
 def declared_with(array: SSAValue, stores: list[Store], start: list[Operation]) -> None:
@@ -836,13 +956,31 @@ def as_bytes(array: SSAValue) -> None:
             Rewriter.replace_value_with_new_type(use.operation.results[0], c.PointerType(BYTE))
 
 
+def uncast(value: SSAValue) -> None:
+    """Each cast of a value to the type it has taken away."""
+    for op in [use.operation for use in list(value.uses)]:
+        if isinstance(op, c.CastOp) and op.result.type == value.type:
+            op.result.replace_all_uses_with(value)
+            Rewriter.erase_op(op)
+
+
+def as_elements(array: SSAValue, whole: c.ArrayType) -> None:
+    """An array made one of `whole`'s elements where it is one of others, what reads it a
+    pointer to them, and a cast of that to such a pointer taken away."""
+    if c.held(array) == whole:
+        return
+    array = Rewriter.replace_value_with_new_type(array, c.LValueType(whole))
+    pointer = c.PointerType(whole.element)
+    for use in list(array.uses):
+        uncast(Rewriter.replace_value_with_new_type(use.operation.results[0], pointer))
+
+
 def started(array: SSAValue, stores: list[Store], bigendian: bool) -> None:
     """The array declared with text, with zeros or with a list of the values its stores
     give it, where they give it one."""
     held = cast(c.ArrayType, c.held(array))
     data = image(stores, held.count.data * (size_of(held.element) or 0), bigendian)
     text = None if data is None else text_of(data)
-    values = listed(stores, held)
     if text is not None and handed(array, stores):
         literal = c.StringOp(
             properties={"text": StringAttr(text)}, result_types=[c.PointerType(BYTE)]
@@ -854,11 +992,13 @@ def started(array: SSAValue, stores: list[Store], bigendian: bool) -> None:
         declared_with(
             array, stores, [zero, c.ListOp(operands=[[zero.result]], result_types=[held])]
         )
-    elif values is not None:
-        made = c.ListOp(operands=[values], result_types=[held])
+    elif (found := list_of(array, stores, bigendian)) is not None:
+        whole, values = found
+        made = c.ListOp(operands=[values], result_types=[whole])
         # A steady value is worked out by an operation, never given as a block's argument.
         moved = [cast(Operation, value.owner) for value in values]
         declared_with(array, stores, [*moved, made])
+        as_elements(array, whole)
 
 
 def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
@@ -866,7 +1006,9 @@ def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
     else is done with it, is declared with them: with text where its bytes are text and
     then zeros (`char s[32] = "abc";`), with zeros (`= {0}`) where they are all zero, and
     else with the values that stores of whole elements give each element from the first
-    (`= {3, 9, add}`). The elements after those stored start as zeros, where nothing gave
+    (`= {3, 9, add}`), a store of a number of several elements at once giving each its
+    part. An array of bytes given several at once is first made an array of the elements
+    `regrouped` finds. The elements after those stored start as zeros, where nothing gave
     them a value."""
     if any(isinstance(op, c.LabelOp | c.GotoOp) for op in function.walk()):
         return
