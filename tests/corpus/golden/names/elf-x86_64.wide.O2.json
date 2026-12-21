@@ -3,7 +3,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x101060",
-   "hash": "57a7546161cd07d10c55174c16581e7761cac96a769732d35631d205befedd0a",
+   "hash": "2008d37a21d5ab5ebdb81faf898a6129316a1c5eed5edcdb2c83a9dffe1727c0",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -31,7 +31,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
    "function": "0x1012c0",
-   "hash": "cd5d94553d720e62b4842b4a57010eea73c60cc2288a881352a876d00138ed82",
+   "hash": "f67e174700df9ac0695b8a8f20d622ac3b3191595799a13c55e20ae33123bc81",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

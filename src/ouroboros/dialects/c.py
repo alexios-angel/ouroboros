@@ -13,7 +13,7 @@ holds, and is told apart from the value read from it (`c.read`) and from its
 address (`c.addr`), as VAST's value categories are. A variable is the value
 its `c.local` or `c.param` gives, so renaming it is changing one name.
 
-C's types are attributes: `c.int`, `c.ptr`, `c.array`, `c.struct`, `c.void`,
+C's types are attributes: `c.int`, `c.float`, `c.ptr`, `c.array`, `c.struct`, `c.void`,
 and `c.named` for a type written by a name of its own (`size_t`, `code`),
 which keeps that name above the type it stands for, as VAST keeps typedefs.
 """
@@ -66,6 +66,20 @@ class IntType(ParametrizedAttribute, TypeAttribute):
 
 # A truth, 0 or 1: what a comparison, `!`, `&&` and `||` give.
 BOOL = IntType.of(1)
+
+
+@irdl_attr_definition
+class FloatType(ParametrizedAttribute, TypeAttribute):
+    """A floating-point number `width` bits wide: a `float`, a `double` or the x87's `long
+    double`. A constant of the type is written down as the whole number its bits are."""
+
+    name = "c.float"
+
+    width: IntAttr
+
+    @staticmethod
+    def of(width: int) -> FloatType:
+        return FloatType(IntAttr(width))
 
 
 @irdl_attr_definition
@@ -559,7 +573,9 @@ class CallOp(IRDLOperation):
 
 @irdl_op_definition
 class IntrinsicOp(IRDLOperation):
-    """An operation C has no operator for, written as a call of its name."""
+    """An operation C has no operator for, written as a call of its name: the one p-code
+    has for it, or `FROM_BITS` and `TO_BITS`, which read the bits of a whole number as a
+    floating-point one and the other way round."""
 
     name = "c.intrinsic"
 
@@ -592,5 +608,8 @@ C = Dialect(
         UndefinedOp, ReadOp, AddrOp, DerefOp, MemberOp, SubscriptOp, CompoundOp, AssignOp,
         StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, CallOp, IntrinsicOp,
     ],
-    [IntType, VoidType, PointerType, ArrayType, FunctionType, StructType, NamedType, LValueType],
+    [
+        IntType, FloatType, VoidType, PointerType, ArrayType, FunctionType, StructType,
+        NamedType, LValueType,
+    ],
 )  # fmt: skip

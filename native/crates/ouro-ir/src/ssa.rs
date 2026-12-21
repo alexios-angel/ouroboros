@@ -64,6 +64,9 @@ pub struct Conventions {
     pub integers: Vec<Place>,
     /// The register a whole number comes back in, when there is one.
     pub integer_result: Option<Place>,
+    /// The registers a call passes floating-point numbers in. What is in them
+    /// is only looked at to see whether the Python has to: see `reals`.
+    pub reals: Vec<Place>,
     /// The numbers `flat.py` writes the names of `GUARD_FAILURES` as: the
     /// functions a compiler calls when its stack guard was overwritten.
     pub guards: Vec<u32>,

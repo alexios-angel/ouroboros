@@ -3,13 +3,11 @@
 `render` gives the text a template makes of its arguments. Every kind of
 conversion is a rule, and the method of that name takes the value and writes
 it, so there is no second pass over what the grammar found. A template the
-grammar does not know (a floating-point conversion, a stray `%`) and a value
-nobody knows both give nothing, so a model answers "nobody knows" and never a
-wrong string. `widths` gives how wide each argument a template takes is read,
-which the decompiler asks of a call.
-ponytail: floating-point conversions are not rules; their values are not among
-the whole-number arguments. Add a rule and read the vector registers when a
-program needs one.
+grammar does not know (a stray `%`) and a value nobody knows both give nothing,
+so a model answers "nobody knows" and never a wrong string. `takes` gives what
+each argument a template takes is, which the decompiler asks of a call.
+ponytail: `render` writes no floating-point conversion; their values are not among
+the whole-number arguments. Read the vector registers when a program needs one.
 """
 
 from __future__ import annotations
@@ -24,9 +22,10 @@ from lark.exceptions import LarkError
 from ouroboros.core.grammar import Grammar
 
 GRAMMAR = r"""
-    start: (PLAIN | percent | number | string | char | pointer)*
+    start: (PLAIN | percent | number | real | string | char | pointer)*
     percent: "%%"
     number: "%" layout SIZE? NUMBER
+    real: "%" layout SIZE? REAL
     string: "%" layout SIZE? STRING
     char: "%" layout SIZE? CHAR
     pointer: "%" layout "p"
@@ -42,6 +41,7 @@ GRAMMAR = r"""
     DOT: "."
     SIZE: "I64" | "I32" | "ll" | "hh" | "h" | "l" | "w" | "z" | "t" | "j"
     NUMBER: "d" | "i" | "u" | "x" | "X" | "o"
+    REAL: "f" | "F" | "e" | "E" | "g" | "G" | "a" | "A"
     STRING: "s" | "S"
     CHAR: "c" | "C"
     // Everything up to the next conversion; lark has no built-in for "any character but".
@@ -82,6 +82,11 @@ def number_bits(size: str, word: int, windows: bool) -> int:
     bits, or a 64-bit type."""
     long = size in ("z", "t", "j") or (size == "l" and not windows)
     return 64 if size in ("ll", "I64") or (long and word == 8) else 32
+
+
+# What stands for a floating-point number among the widths of a template's arguments: it is
+# a `double`, whatever the conversion.
+REAL = 0
 
 
 class _Unknown(Exception):
@@ -131,6 +136,9 @@ class _Writer(Transformer[Token, str]):
             value -= 1 << bits
         return (layout + ("d" if kind in "diu" else kind)) % value
 
+    def real(self, _: list[str]) -> str:
+        raise _Unknown
+
     def string(self, parts: list[str]) -> str:
         layout, *size, kind = parts
         other = self.other("".join(size), kind)
@@ -176,6 +184,14 @@ class _Widths(Transformer[Token, list[int]]):
         layout, *size, _ = parts
         return layout + self.taken(number_bits("".join(size), self.word, self.windows))
 
+    def real(self, parts: list[Any]) -> list[int]:
+        # An `l` changes nothing, and no other size is one of these conversions'. That of a
+        # `long double`, which is passed in memory, is not in the grammar.
+        layout, *size, _ = parts
+        if size not in ([], ["l"]):
+            raise _Unknown
+        return [*layout, REAL]
+
     def char(self, parts: list[Any]) -> list[int]:
         return parts[0] + [32]
 
@@ -185,13 +201,20 @@ class _Widths(Transformer[Token, list[int]]):
     pointer = string
 
 
-def widths(template: str, *, word: int, windows: bool) -> list[int] | None:
-    """How many bits each argument `template` takes is read at, in order; nothing for a
-    template the grammar does not know, such as one with a floating-point conversion."""
+def takes(template: str, *, word: int, windows: bool) -> list[int] | None:
+    """How many bits each argument `template` takes is read at, in order, with `REAL` for
+    a floating-point number; nothing for a template the grammar does not know."""
     try:
         return _Widths(word, windows).transform(_parse(template))
     except LarkError:
         return None
+
+
+def widths(template: str, *, word: int, windows: bool) -> list[int] | None:
+    """What `takes` gives of a template that takes whole numbers only, and nothing for
+    any other."""
+    read = takes(template, word=word, windows=windows)
+    return None if read is None or REAL in read else read
 
 
 def render(

@@ -140,6 +140,7 @@ pub struct Facts {
     extra_pop: i64,
     integers: Vec<Told>,
     integer_result: Option<Told>,
+    reals: Vec<Told>,
     guards: Vec<u32>,
     memory_bigendian: bool,
 }
@@ -158,6 +159,7 @@ impl From<Facts> for Conventions {
             extra_pop: facts.extra_pop,
             integers: places(facts.integers),
             integer_result: facts.integer_result.map(place),
+            reals: places(facts.reals),
             guards: facts.guards,
             memory_bigendian: facts.memory_bigendian,
         }

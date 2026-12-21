@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import corpus_functions, shape_of
+from tests.support import ON_REALS, TRIM, corpus_functions, shape_of, works_on_reals
 from xdsl.dialects.builtin import IntAttr, ModuleOp
 from xdsl.ir import Block, Operation
 
@@ -138,7 +138,8 @@ def printed_the_same(analysis: Analysis, entry: int, monkeypatch: pytest.MonkeyP
     """Decompile the function with the twin lifting it and with the Python: one text."""
     described, left, faults = twin().lift_counts()
     by_twin = printed(analysis, entry)
-    assert twin().lift_counts() == (described + 1, left, faults), "the twin lifted it"
+    leaves = works_on_reals(analysis, entry)
+    assert twin().lift_counts() == (described + (not leaves), left + leaves, faults)
     with monkeypatch.context() as patch:
         patch.setattr(heritage, "lift_by_twin", lambda *_, **__: None)
         assert printed(analysis, entry) == by_twin
@@ -154,6 +155,7 @@ def test_the_twin_lifts_what_the_python_lifts(
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
         module = lifted_by_both(analysis, entry, heard)
         met["functions"] += 1
+        met["functions on floating-point numbers"] += works_on_reals(analysis, entry)
         for held in {type(op) for op in body_of(module).walk()}:
             met[held.__name__] += 1
         for name, *arguments, answer in heard:
@@ -183,8 +185,11 @@ def test_the_twin_lifts_what_the_python_lifts(
         "a service without a result",
     ):
         assert met[what], (what, met)
-    # The twin lifted every one of them itself, at every stop.
-    runs = met["functions"] * len(STOPS)
+    # The twin lifted every one of them itself, at every stop, but for those on
+    # floating-point numbers past the step that finds them.
+    left += ON_REALS * (len(STOPS) - TRIM)
+    runs = met["functions"] * len(STOPS) - ON_REALS * (len(STOPS) - TRIM)
+    assert met["functions on floating-point numbers"] == ON_REALS
     assert twin().lift_counts() == (described + runs, left, faults)
 
 
@@ -200,13 +205,16 @@ def test_the_pipeline_begins_with_the_twin_and_prints_the_same(
 
     monkeypatch.setattr(Machine, "lift", lift)
     functions = 0
+    left = 0
     for analysis, entry in corpus_functions(tmp_path):
         lifted.clear()
         printed_the_same(analysis, entry, monkeypatch)
-        # The front end lifted the function only where the twin was kept from it.
-        assert lifted == [entry]
+        # The front end lifted the function only where the twin was kept from it, or had
+        # left it.
+        assert lifted == [entry] * (1 + works_on_reals(analysis, entry))
+        left += works_on_reals(analysis, entry)
         functions += 1
-    assert functions >= 10
+    assert functions >= 10 and left == 1
 
 
 @contextmanager

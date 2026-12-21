@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
+from typing import Any
 
 from xdsl.dialects import cf, scf
 from xdsl.dialects.builtin import ModuleOp
@@ -22,6 +23,30 @@ def c_type(bits: int, signed: bool = False) -> str:
     return f"{'' if signed else 'u'}int{bits}_t"
 
 
+REAL_TYPES = {32: "float", 64: "double", 80: "long double"}
+# What ends a constant, or the name of a function of `math.h`, of each such type.
+REAL_ENDS = {32: "f", 64: "", 80: "l"}
+
+
+def real_type(bits: int) -> str:
+    return REAL_TYPES.get(bits, f"_Float{bits}")
+
+
+def real_from_bits(text: str, bits: int) -> str:
+    """The number whose bits a whole number holds. C has no word for it: a reader who
+    wants to compile the output defines these, by a `union` or by `memcpy`."""
+    return f"as_{real_type(bits).replace(' ', '_')}({text})"
+
+
+def bits_of_real(text: str, bits: int) -> str:
+    return f"as_uint{bits}({text})"
+
+
+def math_name(name: str, bits: int) -> str:
+    """A function of `math.h` for numbers of `bits` bits; `isnan` is one macro for all."""
+    return name if name == "isnan" else f"{name}{REAL_ENDS.get(bits, '')}"
+
+
 def thread_local(target: Target) -> str:
     """The word that gives each thread its own copy of a variable.
 
@@ -32,15 +57,17 @@ def thread_local(target: Target) -> str:
     return "_Thread_local" if target.at_least("c11") else "__thread"
 
 
-def structure_lines(layouts: dict[str, list[tuple[int, int]]]) -> list[str]:
-    """The declarations of structures, from the offset and width of each field."""
+def structure_lines(notes: dict[str, Any]) -> list[str]:
+    """The declarations of the structures in a function's notes, from the offset and
+    width of each field, and which of them hold floating-point numbers."""
     out = []
-    for name, layout in sorted(layouts.items()):
-        out += [f"struct {name} {{", *field_lines(layout), "};", ""]
+    for name, layout in sorted(notes.get("structures", {}).items()):
+        reals = notes.get("real_fields", {}).get(name, ())
+        out += [f"struct {name} {{", *field_lines(layout, reals), "};", ""]
     return out
 
 
-def field_lines(layout: list[tuple[int, int]]) -> list[str]:
+def field_lines(layout: list[tuple[int, int]], reals: Container[int] = ()) -> list[str]:
     out = []
     end = 0
     for offset, width in layout:
@@ -49,7 +76,8 @@ def field_lines(layout: list[tuple[int, int]]) -> list[str]:
             out.append(f"{INDENT}uint8_t pad_{end:x}[{offset - end}];")
         # A field of no width is where the structure ends: an element of an array.
         if width:
-            out.append(f"{INDENT}{c_type(8 * width)} field_{offset:x};")
+            kind = real_type(8 * width) if offset in reals else c_type(8 * width)
+            out.append(f"{INDENT}{kind} field_{offset:x};")
         end = offset + width
     return out
 
@@ -67,6 +95,21 @@ class CSyntax(Printer):
     def kind(self, bits: int, signed: bool = False) -> str:
         """The type of a whole number of `bits` bits."""
         return c_type(bits, signed)
+
+    def real_kind(self, bits: int) -> str:
+        return real_type(bits)
+
+    def real_number(self, digits: str, bits: int) -> str:
+        return f"{digits}{REAL_ENDS.get(bits, '')}"
+
+    def from_bits(self, text: str, bits: int) -> str:
+        return real_from_bits(text, bits)
+
+    def to_bits(self, text: str, bits: int) -> str:
+        return bits_of_real(text, bits)
+
+    def real_call(self, name: str, bits: int, arguments: list[str]) -> str:
+        return f"{math_name(name, bits)}({', '.join(arguments)})"
 
     def array(self, size: int) -> str:
         """The type of `size` bytes kept together."""
@@ -209,7 +252,7 @@ class CSyntax(Printer):
 
     def structures(self) -> list[str]:
         """The declarations of the structures this function's parameters point at."""
-        return structure_lines(self.context.notes.get("structures", {}))
+        return structure_lines(self.context.notes)
 
 
 class CxxSyntax(CSyntax):

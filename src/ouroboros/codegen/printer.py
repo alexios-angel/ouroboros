@@ -16,6 +16,7 @@ in whatever way the language has of jumping between blocks.
 from __future__ import annotations
 
 import io
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import cast
@@ -46,15 +47,19 @@ from ouroboros.dialects.pcode import (
     opcode_of,
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
+from ouroboros.emulation import floating
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.merge import identity_loop
+from ouroboros.passes.rules import match
 from ouroboros.passes.statements import (
     CALLS,
     OPERATORS,
     OPPOSITE,
+    REAL_READS,
     Statements,
     bits_of,
     fork_sides,
+    real_places,
 )
 from ouroboros.sleigh.types import OPCODES
 
@@ -78,7 +83,11 @@ LEVEL_OF = {
 BINARY: dict[str, tuple[str, int, bool]] = {
     name: (symbol, LEVEL_OF[symbol], signed) for name, (symbol, signed) in OPERATORS.items()
 }
-FLOATS = frozenset(name for name in OPCODES.values() if name.startswith("FLOAT_"))
+# What `math.h` calls the operations on floating-point numbers that C has no operator for.
+NAMED_REALS = {
+    "FLOAT_NAN": "isnan", "FLOAT_ABS": "fabs", "FLOAT_SQRT": "sqrt",
+    "CEIL": "ceil", "FLOOR": "floor", "ROUND": "round",
+}  # fmt: skip
 _ENDS_A_BODY = fits(scf.YieldOp, scf.ConditionOp, func.ReturnOp)
 
 
@@ -87,6 +96,19 @@ def number(value: int, bits: int, signed: bool = False) -> str:
     if signed and value >> (bits - 1):
         return f"-{number((1 << bits) - value, bits)}"
     return str(value) if value < 1024 else hex(value)
+
+
+def decimal(value: int, bits: int) -> str | None:
+    """The shortest digits that read back as the floating-point number `value` holds the
+    bits of; None for one that has none, such as an infinity."""
+    known = floating.decode(value, bits // 8)
+    if known is None or not math.isfinite(known) or floating.encode(known, bits // 8) != value:
+        return None
+    digits = repr(known)
+    if bits == 32:
+        tried = (f"{known:.{count}g}" for count in range(1, 10))
+        digits = next(repr(n) for n in map(float, tried) if floating.encode(n, 4) == value)
+    return digits if any(letter in digits for letter in ".e") else f"{digits}.0"
 
 
 def quote(text: str) -> str:
@@ -125,6 +147,26 @@ class Printer(Statements, ABC):
     @abstractmethod
     def kind(self, bits: int, signed: bool = False) -> str:
         """The type of a whole number of `bits` bits."""
+
+    @abstractmethod
+    def real_kind(self, bits: int) -> str:
+        """The type of a floating-point number of `bits` bits."""
+
+    @abstractmethod
+    def real_number(self, digits: str, bits: int) -> str:
+        """The floating-point constant `digits`, which has a point or an exponent."""
+
+    @abstractmethod
+    def from_bits(self, text: str, bits: int) -> str:
+        """The floating-point number the whole number `text` holds the bits of."""
+
+    @abstractmethod
+    def to_bits(self, text: str, bits: int) -> str:
+        """The bits of the floating-point number `text`, as a whole number."""
+
+    @abstractmethod
+    def real_call(self, name: str, bits: int, arguments: list[str]) -> str:
+        """The function `name` of C's `math.h`, asked of numbers of `bits` bits."""
 
     @abstractmethod
     def array(self, size: int) -> str:
@@ -231,6 +273,8 @@ class Printer(Statements, ABC):
         self.names: dict[SSAValue, str] = {}
         self.shared: dict[str, str] = {}
         self.declared: dict[str, str] = {}
+        # The variables that hold floating-point numbers.
+        self.real_names: set[str] = set()
         self.parameters: dict[int, tuple[str, int]] = {}
         self.labels: dict[Block, str] = {}
         self.lines: list[str] = []
@@ -239,10 +283,12 @@ class Printer(Statements, ABC):
 
     # Names
 
-    def fresh(self, bits: int, signed: bool = False) -> str:
+    def fresh(self, bits: int, signed: bool = False, real: bool = False) -> str:
         self.counter += 1
         name = f"local_{self.counter}"
-        self.declared[name] = self.kind(bits, signed)
+        self.declared[name] = self.real_kind(bits) if real else self.kind(bits, signed)
+        if real:
+            self.real_names.add(name)
         return name
 
     def variable(self, value: SSAValue) -> str:
@@ -251,10 +297,14 @@ class Printer(Statements, ABC):
             hint = value.name_hint
             if hint and hint[:1] == "m" and hint[1:].isdigit():
                 if hint not in self.shared:
-                    self.shared[hint] = self.fresh(bits_of(value), hint in self.signed_keys)
+                    self.shared[hint] = self.fresh(
+                        bits_of(value), hint in self.signed_keys, hint in self.real_keys
+                    )
                 self.names[value] = self.shared[hint]
             else:
-                self.names[value] = self.fresh(bits_of(value), value in self.signed_keys)
+                self.names[value] = self.fresh(
+                    bits_of(value), value in self.signed_keys, value in self.real_keys
+                )
         return self.names[value]
 
     def input_name(self, op: InputOp) -> tuple[str, int]:
@@ -273,8 +323,25 @@ class Printer(Statements, ABC):
     # Expressions
 
     def wrap(self, value: SSAValue, level: int) -> str:
+        """A value read as a whole number."""
+        text, own = self.expression(value)
+        if self.is_real(value):
+            return self.to_bits(text, bits_of(value))
+        return f"({text})" if own > level else text
+
+    def real(self, value: SSAValue, level: int) -> str:
+        """A value read as a floating-point number."""
+        bits, known = bits_of(value), constant(value)
+        if known is not None and (digits := decimal(known, bits)) is not None:
+            number = self.real_number(digits, bits)
+            return f"({number})" if digits[0] == "-" and level < UNARY else number
+        if not self.is_real(value):
+            return self.from_bits(self.wrap(value, LOOSEST), bits)
         text, own = self.expression(value)
         return f"({text})" if own > level else text
+
+    def read(self, value: SSAValue, real: bool, level: int = LOOSEST) -> str:
+        return self.real(value, level) if real else self.wrap(value, level)
 
     def signed(self, value: SSAValue, level: int) -> str:
         """A value read as a signed number."""
@@ -364,8 +431,7 @@ class Printer(Statements, ABC):
         if isinstance(op, ub.PoisonOp | UndefOp):
             return UNDEFINED, PRIMARY
         if isinstance(op, InputOp):
-            name, level = self.input_name(op)
-            return self.cast(self.kind(bits), name) if level == UNARY else (name, PRIMARY)
+            return self.given(op, bits)
         if isinstance(op, high.VarOp):
             name = self.local(op)
             return (name, PRIMARY) if self.is_array(op) else self.address(name)
@@ -380,7 +446,7 @@ class Printer(Statements, ABC):
         if isinstance(op, IndexCastUIOp):
             return self.expression(op.input)
         if isinstance(op, LoadOp):
-            return self.place(op.address, bits)
+            return self.place(op.address, bits, self.gives_real(op))
         if isinstance(op, high.NamedOp):
             return op.text.data, PRIMARY
         if isinstance(op, high.MemberOp):
@@ -399,9 +465,20 @@ class Printer(Statements, ABC):
         assert isinstance(op, Compute), op.name
         return self.computed(op, bits)
 
+    def given(self, op: InputOp, bits: int) -> tuple[str, int]:
+        """What a register held when the function was entered, a parameter as a rule."""
+        name, level = self.input_name(op)
+        if self.gives_real(op) and level == UNARY:
+            # The low half of a `double`: a `float` some of the code reads from it.
+            whole = self.cast(self.kind(bits), self.to_bits(name, 64))[0]
+            return self.from_bits(whole, bits), PRIMARY
+        return self.cast(self.kind(bits), name) if level == UNARY else (name, PRIMARY)
+
     def computed(self, op: Compute, bits: int) -> tuple[str, int]:
         name = OPCODES[opcode_of(op) or 0]
         inputs = op.inputs
+        if name in REAL_READS or name == "INT2FLOAT":
+            return self.on_reals(name, inputs, bits)
         if name in BINARY:
             symbol, level, signed = BINARY[name]
             if name == "INT_ADD" and (k := constant(inputs[1])) is not None and k >> (bits - 1):
@@ -439,11 +516,29 @@ class Printer(Statements, ABC):
             return self.negate(self.wrap(first, UNARY)), UNARY
         if name == "BOOL_NEGATE":
             return self.condition(first, True)
-        if name == "FLOAT_NEG":
-            return f"-{self.wrap(first, UNARY)}", UNARY
         # Everything else is written as a call of the operation's name.
         arguments = ", ".join(self.wrap(v, LOOSEST) for v in inputs)
         return f"{name}({arguments})", PRIMARY
+
+    def on_reals(self, name: str, inputs: Sequence[SSAValue], bits: int) -> tuple[str, int]:
+        """An operation on floating-point numbers, or one that makes a number one."""
+        first = inputs[0]
+        if name in BINARY:
+            symbol, level, _ = BINARY[name]
+            return f"{self.real(first, level)} {symbol} {self.real(inputs[1], level - 1)}", level
+        if name == "INT2FLOAT":
+            # A number widened from an unsigned one has no sign to read.
+            widened = match(first, "INT_ZEXT") if first in self.inline else None
+            whole = self.wrap(widened[0], UNARY) if widened else self.signed(first, UNARY)
+            return self.cast(self.real_kind(bits), whole)
+        if name == "FLOAT2FLOAT":
+            return self.cast(self.real_kind(bits), self.real(first, UNARY))
+        if name == "TRUNC":
+            return self.cast(self.kind(bits, signed=True), self.real(first, UNARY))
+        if name == "FLOAT_NEG":
+            return f"-{self.real(first, UNARY - 1)}", UNARY
+        called = NAMED_REALS[name]
+        return self.real_call(called, bits_of(first), [self.real(first, LOOSEST)]), PRIMARY
 
     # Memory
 
@@ -452,15 +547,18 @@ class Printer(Statements, ABC):
         name = f"frame_{-offset:x}" if offset < 0 else f"stack_{offset:x}"
         if name not in self.declared:
             scalar = size in (1, 2, 4, 8)
-            self.declared[name] = self.kind(8 * size) if scalar else self.array(size)
+            real = scalar and ("frame", offset) in self.real_keys
+            kind = self.real_kind if real else self.kind
+            self.declared[name] = kind(8 * size) if scalar else self.array(size)
         return name
 
     def is_array(self, op: high.VarOp) -> bool:
         return op.size.data not in (1, 2, 4, 8)
 
-    def place(self, address: SSAValue, bits: int) -> tuple[str, int]:
+    def place(self, address: SSAValue, bits: int, real: bool = False) -> tuple[str, int]:
         """The C text of the `bits` wide thing at an address."""
         owner = address.owner
+        kind = self.real_kind(bits) if real else self.kind(bits)
         if isinstance(owner, high.VarOp) and not self.is_array(owner):
             name = self.local(owner)
             if 8 * owner.size.data == bits:
@@ -474,8 +572,8 @@ class Printer(Statements, ABC):
             return owner.symbol.data, PRIMARY
         if isinstance(owner, high.ArrayIndexOp) and 8 * owner.scale.data == bits:
             base = self.wrap(owner.base, UNARY)
-            return self.element(self.kind(bits), base, self.index(owner.index))
-        return self.deref(self.kind(bits), self.wrap(address, UNARY))
+            return self.element(kind, base, self.index(owner.index))
+        return self.deref(kind, self.wrap(address, UNARY))
 
     def index(self, value: SSAValue) -> str:
         """An array index, without the widening C does to it anyway."""
@@ -503,21 +601,27 @@ class Printer(Statements, ABC):
             assert isinstance(op, CallOtherOp)
             callee = op.userop.data
             arguments = op.inputs
-        written = [self.wrap(v, LOOSEST) for v in arguments]
-        described = interfaces().functions.get(callee) if isinstance(op, high.CallOp) else None
-        if described is not None:
-            # A constant passed where the library's header names constants is
-            # written by that name.
-            for index, names in described.constants.items():
-                number = constant(arguments[index]) if index < len(arguments) else None
-                if number is not None:
-                    bits = bits_of(arguments[index])
-                    signed = number - (1 << bits) if number >> (bits - 1) else number
-                    written[index] = names.spell(signed) or names.spell(number) or written[index]
+        marked = None if isinstance(op, CallOtherOp) else op.reals
+        reals = {index.data for index in marked or ()}
+        written = [self.read(v, i in reals) for i, v in enumerate(arguments)]
+        if isinstance(op, high.CallOp):
+            self.name_constants(callee, arguments, written)
         if callee == "atomic_compare_exchange_strong":
             # C wants the expected value in a place it can write what it found to.
             written[1] = self.expected(self.kind(bits_of(arguments[1])), written[1])
         return f"{callee}({', '.join(written)})"
+
+    def name_constants(
+        self, callee: str, arguments: Sequence[SSAValue], written: list[str]
+    ) -> None:
+        """Write a constant passed where the library's header names constants by that name."""
+        described = interfaces().functions.get(callee)
+        for index, names in described.constants.items() if described is not None else ():
+            number = constant(arguments[index]) if index < len(arguments) else None
+            if number is not None:
+                bits = bits_of(arguments[index])
+                signed = number - (1 << bits) if number >> (bits - 1) else number
+                written[index] = names.spell(signed) or names.spell(number) or written[index]
 
     # Statements
 
@@ -532,8 +636,10 @@ class Printer(Statements, ABC):
                 continue
             rest = text[len(lead) :]
             # Only `+` may swallow a longer tail: a + b - c is a + (b - c).
+            # A sum of floating-point numbers is rounded at each step, so it may not.
             simple = " " not in rest or (rest[0] == "(" and rest.find(")") == len(rest) - 1)
-            if not simple and (symbol != "+" or any(c in rest for c in "*/%&|^<>?")):
+            longer = symbol == "+" and name not in self.real_names
+            if not simple and (not longer or any(c in rest for c in "*/%&|^<>?")):
                 continue
             if rest == "1" and symbol in "+-" and self.increments:
                 self.line(f"{name}{symbol}{symbol};")
@@ -553,7 +659,7 @@ class Printer(Statements, ABC):
             if known is not None and self.is_signed(target):
                 text = number(known, bits_of(source), signed=True)
             else:
-                text = self.wrap(source, LOOSEST)
+                text = self.read(source, self.is_real(target))
             if text != name:
                 pending.append((name, text, source))
         last: list[str] = []
@@ -567,7 +673,7 @@ class Printer(Statements, ABC):
             else:
                 # Every target is still read by another copy: park one source.
                 name, text, source = pending.pop(0)
-                parked = self.fresh(bits_of(source))
+                parked = self.fresh(bits_of(source), real=self.is_real(source))
                 self.line(f"{parked} = {text};")
                 last.append(f"{name} = {parked};")
         for text in last:
@@ -587,19 +693,29 @@ class Printer(Statements, ABC):
     def kept(self, op: Operation) -> None:
         """Assign what `op` works out to its variable, when it has one of its own."""
         if op.results and op.results[0] not in self.inline and op.results[0].uses:
-            text, _ = self.written(op)
+            text = self.fitted(op, self.written(op)[0])
             self.assign(self.variable(op.results[0]), text)
+
+    def fitted(self, op: Operation, text: str) -> str:
+        """`text`, which works out the result of `op`, as the kind of number the variable
+        it is kept in holds."""
+        wanted, given = self.is_real(op.results[0]), self.gives_real(op)
+        if wanted == given:
+            return text
+        convert = self.from_bits if wanted else self.to_bits
+        return convert(text, bits_of(op.results[0]))
 
     def statement(self, op: Operation) -> None:
         if not self.is_statement(op):
             self.kept(op)  # most operations, and none of the classes asked about below
         elif isinstance(op, StoreOp):
-            target, _ = self.place(op.address, bits_of(op.value))
-            self.line(f"{target} = {self.wrap(op.value, LOOSEST)};")
+            real = self.stores_real(op)
+            target, _ = self.place(op.address, bits_of(op.value), real)
+            self.line(f"{target} = {self.read(op.value, real)};")
         elif isinstance(op, CALLS):
             used = [result for result in op.results if result.uses]
             if used:
-                self.line(f"{self.variable(used[0])} = {self.call(op)};")
+                self.line(f"{self.variable(used[0])} = {self.fitted(op, self.call(op))};")
                 for extra in used[1:]:
                     self.line(f"{self.variable(extra)} = {UNDEFINED};")
             else:
@@ -608,7 +724,7 @@ class Printer(Statements, ABC):
             if not op.values:
                 self.line("return;")
             elif not is_poison(op.values[0]):
-                self.line(f"return {self.wrap(op.values[0], LOOSEST)};")
+                self.line(f"return {self.read(op.values[0], op.returns_real is not None)};")
         elif isinstance(op, scf.IfOp):
             self.branch(op)
         elif isinstance(op, scf.IndexSwitchOp):
@@ -758,13 +874,15 @@ class Printer(Statements, ABC):
         ops = ops_of(region)
         self.classify(ops)
         self.find_signs(ops)
+        signature = self.context.notes.get("signature", {"params": 0, "returns": False})
+        keys = self.context.notes.get("parameters", [])
+        self.find_reals(ops, real_places(self.context))
         first = region.blocks.first
         assert first is not None
         if first.next_block is None:
             self.body(first)
         else:
             self.blocks(region)
-        signature = self.context.notes.get("signature", {"params": 0, "returns": False})
         returned = next(
             (op.values[0] for op in ops if isinstance(op, ReturnOp) and op.values),
             None,
@@ -772,12 +890,15 @@ class Printer(Statements, ABC):
         kind = None
         if returned is not None:
             kind = self.kind(bits_of(returned), bool(signature.get("return_signed")))
-        keys = self.context.notes.get("parameters", [])
+            if signature.get("returns_real"):
+                kind = self.real_kind(bits_of(returned))
         pointers = self.context.notes.get("parameter_structures", {})
         parameters = []
         for i in range(int(signature["params"])):
             name, bits = self.parameters.get(i, (f"param_{i + 1}", 64))
-            if i in pointers:
+            if i in signature.get("reals", ()):
+                wide = self.real_kind(bits)
+            elif i in pointers:
                 wide = self.structure_pointer(pointers[i])
             else:
                 signed = i in self.parameters and ("input", *keys[i][:2]) in self.signed_keys

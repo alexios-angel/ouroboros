@@ -108,18 +108,29 @@ uint64_t add128(uint64_t a_low, uint64_t a_high, uint64_t b_low, uint64_t b_high
     return b_low + a_low;
 }
 
-uint32_t average(uint64_t values, int32_t count)
+double average(uint64_t values, int32_t count)
 {
     int32_t local_1;
+    double local_2;
+    double local_3;
 
-    for (local_1 = 0; local_1 < count; local_1++) {
+    local_1 = 0;
+    local_2 = 0.0;
+    while (local_1 < count) {
+        local_2 = ((double *)values)[local_1] + local_2;
+        local_1++;
     }
-    return local_1;
+    if (count == 0) {
+        local_3 = 0.0;
+    } else {
+        local_3 = local_2 / (double)count;
+    }
+    return local_3;
 }
 
-void scale(uint64_t param_1)
+float scale(float param_1, int32_t param_2)
 {
-    return;
+    return 0.5f + (float)param_2 * param_1;
 }
 
 /* Rotates a 32-bit value left. */
@@ -168,8 +179,10 @@ uint64_t main(int32_t argc, uint64_t argv)
     uint32_t local_2;
     uint32_t local_3;
     uint32_t local_4;
-    uint64_t local_5;
-    uint64_t local_6;
+    float local_5;
+    double local_6;
+    uint64_t local_7;
+    uint64_t local_8;
 
     frame_58 = 0x3ff8000000000000;
     frame_50 = 0x4004000000000000;
@@ -179,12 +192,12 @@ uint64_t main(int32_t argc, uint64_t argv)
     local_2 = hash(*(uint64_t *)argv);
     local_3 = popcount(local_1);
     local_4 = rotl(0xdeadbeef, argc);
-    scale((uint64_t)(uint32_t)argc);
-    average(&frame_58, 4);
-    local_5 = muldiv(0x3b9aca07, (int64_t)argc, 3);
-    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, local_5, (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
-    local_6 = add128((int64_t)argc, (uint64_t)((__int128)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
-    return local_6;
+    local_5 = scale(1.25f, argc);
+    local_6 = average(&frame_58, 4);
+    local_7 = muldiv(0x3b9aca07, (int64_t)argc, 3);
+    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, local_7, local_6, (double)local_5, (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
+    local_8 = add128((int64_t)argc, (uint64_t)((__int128)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
+    return local_8;
 }
 
 uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)

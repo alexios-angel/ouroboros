@@ -23,7 +23,9 @@ FIELDS = 4096
 
 
 def size_of(kind: Attribute) -> int | None:
-    """The bytes a whole number of type `kind` takes, where it takes whole bytes."""
+    """The bytes a number of type `kind` takes, where it takes whole bytes."""
+    if isinstance(kind, c.FloatType):
+        return kind.width.data // 8
     if isinstance(kind, c.IntType) and kind.bits.data % 8 == 0:
         return kind.bits.data // 8
     return None

@@ -12,12 +12,14 @@ rev.ng's `SwitchToStatements` decides it before its C dialect is made: one
 set of rules, so that both say the same.
 
 Which variables are signed is decided here too, from how they are compared,
-divided and widened: a variable read as signed and never as unsigned is.
+divided and widened: a variable read as signed and never as unsigned is. So is
+which hold floating-point numbers: those worked out or read by an operation on
+such numbers, and every variable one of them is copied to or from.
 """
 
 from __future__ import annotations
 
-from collections.abc import Container, Sequence
+from collections.abc import Container, Iterator, Sequence
 from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
@@ -43,6 +45,9 @@ from ouroboros.dialects.pcode import (
     opcode_of,
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
+from ouroboros.passes.cfg_to_scf import successor_edges
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.reals import MAKES_REAL
 from ouroboros.sleigh.types import OPCODES
 
 # Per two-input operation: how C spells it, and whether its inputs are read as signed numbers.
@@ -63,9 +68,14 @@ OPERATORS: dict[str, tuple[str, bool]] = {
 OPPOSITE = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 # Operations that read their inputs as signed numbers, and their unsigned twins.
 SIGNED_READS = frozenset(
-    {"INT_SLESS", "INT_SLESSEQUAL", "INT_SDIV", "INT_SREM", "INT_SRIGHT", "INT_SEXT"}
+    {"INT_SLESS", "INT_SLESSEQUAL", "INT_SDIV", "INT_SREM", "INT_SRIGHT", "INT_SEXT", "INT2FLOAT"}
 )
 UNSIGNED_READS = frozenset({"INT_LESS", "INT_LESSEQUAL", "INT_DIV", "INT_REM", "INT_RIGHT"})
+# Operations that read their inputs as floating-point numbers.
+REAL_READS = frozenset(
+    {name for name in OPCODES.values() if name.startswith("FLOAT")}
+    | {"TRUNC", "CEIL", "FLOOR", "ROUND"}
+)
 CASTS = frozenset({"INT_ZEXT", "INT_SEXT", "SUBPIECE", "COPY"})
 CALLS = (CallOp, CallIndOp, CallOtherOp, high.CallOp)
 STATEMENTS = (
@@ -117,6 +127,82 @@ def fork_sides(cond: SSAValue, forks: Container[str]) -> tuple[str, str] | None:
     return ("child", "parent") if zero_is_true else ("parent", "child")
 
 
+def reals_of(op: Operation, parameters: Container[tuple[str, int]]) -> list[SSAValue]:
+    """The values an operation shows to be floating-point numbers: what it reads or works
+    out as one. A constant is whatever reads it, so it is never among them."""
+    found: list[SSAValue] = []
+    if _COMPUTES(type(op)):
+        name = OPCODES[opcode_of(op) or 0]
+        found += cast(Compute, op).inputs if name in REAL_READS else ()
+        found += op.results if name in MAKES_REAL else ()
+    elif isinstance(op, InputOp):
+        found += [op.result] if op.varnode.key[:2] in parameters else []
+    elif isinstance(op, CallOp | CallIndOp | high.CallOp):
+        found += [op.arguments[index.data] for index in op.reals or ()]
+        found += op.results if op.returns_real is not None else ()
+    elif isinstance(op, ReturnOp) and op.returns_real is not None:
+        found += op.values
+    elif isinstance(op, LoadOp | StoreOp):
+        value = op.result if isinstance(op, LoadOp) else op.value
+        found += [value] if real_field(op.address, bits_of(value)) else []
+    return [value for value in found if constant(value) is None]
+
+
+def real_field(address: SSAValue, bits: int) -> bool | None:
+    """Whether the structure's field at `address`, read or written whole, is declared a
+    floating-point number; None for what is no such field."""
+    owner = address.owner
+    if isinstance(owner, high.MemberOp) and 8 * owner.size.data == bits:
+        return owner.real is not None
+    return None
+
+
+def real_places(context: FunctionContext) -> set[tuple[str, int]]:
+    """Where the function's floating-point parameters come in."""
+    keys = context.notes.get("parameters", [])
+    reals = context.notes.get("signature", {}).get("reals", ())
+    return {keys[index][:2] for index in reals}
+
+
+def handed_on(op: Operation) -> list[tuple[SSAValue, SSAValue]]:
+    """What takes what from where control goes on from `op`: a branch's results from its
+    arms, a loop's variables from what goes in and from each turn, a block's arguments."""
+    pairs: list[tuple[SSAValue, SSAValue]] = []
+    if isinstance(op, cf.BranchOp | cf.ConditionalBranchOp | cf.SwitchOp):
+        assert op.parent is not None
+        for edge in successor_edges(op.parent):
+            pairs += zip(edge.successor.args, edge.operands, strict=True)
+    elif isinstance(op, scf.IfOp | scf.IndexSwitchOp):
+        lasts = [region.block.last_op for region in op.regions if region.blocks]
+        for last in (last for last in lasts if isinstance(last, scf.YieldOp)):
+            pairs += zip(op.results, last.operands, strict=True)
+    elif isinstance(op, scf.WhileOp):
+        before, after = op.before_region.block, op.after_region.block
+        handed = cast(scf.ConditionOp, before.last_op).args
+        pairs += zip(before.args, op.arguments, strict=True)
+        pairs += zip(after.args, handed, strict=True)
+        pairs += zip(op.results, handed, strict=True)
+        pairs += zip(before.args, cast(scf.YieldOp, after.last_op).operands, strict=True)
+    return pairs
+
+
+class Joined:
+    """Sets of variables that hold the same kind of number."""
+
+    def __init__(self) -> None:
+        self.parent: dict[object, object] = {}
+
+    def find(self, key: object) -> object:
+        self.parent.setdefault(key, key)
+        while self.parent[key] != key:
+            self.parent[key] = self.parent[self.parent[key]]
+            key = self.parent[key]
+        return key
+
+    def join(self, a: object, b: object) -> None:
+        self.parent[self.find(a)] = self.find(b)
+
+
 class Statements:
     """What is written in place (`inline`) and which variables are signed, for one function."""
 
@@ -124,6 +210,8 @@ class Statements:
         self.inline: set[SSAValue] = set()
         # Variables and parameters read as signed numbers and never as unsigned ones.
         self.signed_keys: set[object] = set()
+        # Variables, parameters and places in memory that hold floating-point numbers.
+        self.real_keys: set[object] = set()
 
     def sign_key(self, value: SSAValue) -> object:
         """What stands for the variable a value lives in, when signs are counted."""
@@ -152,6 +240,67 @@ class Statements:
         """Whether a value is printed as a variable of a signed type."""
         named = value not in self.inline or isinstance(value.owner, InputOp)
         return named and self.sign_key(value) in self.signed_keys
+
+    def place_key(self, address: SSAValue, bits: int) -> object | None:
+        """What stands for a variable of the frame or a global that is read or written whole."""
+        owner = address.owner
+        if isinstance(owner, high.VarOp) and 8 * owner.size.data == bits:
+            return ("frame", owner.offset.data)
+        if isinstance(owner, high.SymbolOp) and owner.text is None:
+            return ("global", owner.address.data, bits)
+        return None
+
+    def hold_the_same(self, op: Operation) -> Iterator[tuple[object, object]]:
+        """The pairs of variables that `op` makes hold the same number: one takes it from the
+        other, or is a place in memory it is read from or written to."""
+        for target, source in handed_on(op):
+            if constant(source) is None:
+                yield self.sign_key(target), self.sign_key(source)
+        if isinstance(op, LoadOp | StoreOp):
+            value = op.result if isinstance(op, LoadOp) else op.value
+            key = self.place_key(op.address, bits_of(value))
+            if key is not None and constant(value) is None:
+                yield key, self.sign_key(value)
+
+    def find_reals(self, ops: Sequence[Operation], parameters: Container[tuple[str, int]]) -> None:
+        """Decide which variables hold floating-point numbers. `parameters` are the places
+        such parameters come in."""
+        group = Joined()
+        real: set[object] = set()
+        for op in ops:
+            real.update(self.sign_key(value) for value in reals_of(op, parameters))
+            for one, other in self.hold_the_same(op):
+                group.join(one, other)
+        roots = {group.find(key) for key in real}
+        self.real_keys = {key for key in (*group.parent, *real) if group.find(key) in roots}
+        self.signed_keys -= self.real_keys
+
+    def is_real(self, value: SSAValue) -> bool:
+        """Whether what is written for a value is a floating-point number: the variable it
+        lives in, or what works it out where that is written in place."""
+        if value in self.inline and isinstance(value.owner, Operation):
+            return self.gives_real(value.owner)
+        return self.sign_key(value) in self.real_keys
+
+    def gives_real(self, op: Operation) -> bool:
+        """Whether what `op` is written as is a floating-point number."""
+        if isinstance(op, Compute):
+            name = OPCODES[opcode_of(op) or 0]
+            return self.is_real(op.inputs[0]) if name == "COPY" else name in MAKES_REAL
+        if isinstance(op, CallOp | CallIndOp | high.CallOp):
+            return op.returns_real is not None
+        if isinstance(op, InputOp | LoadOp):
+            field = real_field(op.address, bits_of(op.result)) if isinstance(op, LoadOp) else None
+            return self.sign_key(op.result) in self.real_keys if field is None else field
+        return False
+
+    def stores_real(self, op: StoreOp) -> bool:
+        """Whether what is written to memory is a floating-point number."""
+        field = real_field(op.address, bits_of(op.value))
+        if field is not None:
+            return field
+        key = self.place_key(op.address, bits_of(op.value))
+        return key in self.real_keys if key is not None else self.is_real(op.value)
 
     def is_statement(self, op: Operation) -> bool:
         return _IS_STATEMENT(type(op))

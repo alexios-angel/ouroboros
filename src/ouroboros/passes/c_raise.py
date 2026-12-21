@@ -42,13 +42,16 @@ from ouroboros.dialects.pcode import (
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.merge import identity_loop
+from ouroboros.passes.rules import match
 from ouroboros.passes.statements import (
     CALLS,
     OPERATORS,
     OPPOSITE,
+    REAL_READS,
     Statements,
     bits_of,
     fork_sides,
+    real_places,
 )
 from ouroboros.sleigh.types import OPCODES
 
@@ -100,6 +103,12 @@ def spelled(names: Constants | None, argument: SSAValue) -> str | None:
     return names.spell(signed) or names.spell(number)
 
 
+def spare_kind(value: SSAValue) -> Attribute:
+    """The type of a variable that keeps `value` for a while: numbers lose their sign."""
+    kind = c.held(value)
+    return c.IntType.of(kind.bits.data) if isinstance(kind, c.IntType) else kind
+
+
 class Raiser(Statements):
     """Builds the `c` form of one structured function."""
 
@@ -133,9 +142,15 @@ class Raiser(Statements):
         self.declared.append(local)
         return local.result
 
-    def fresh(self, bits: int, signed: bool = False) -> SSAValue:
+    def fresh(self, kind: Attribute) -> SSAValue:
         self.counter += 1
-        return self.declare(f"local_{self.counter}", c.IntType.of(bits, signed))
+        return self.declare(f"local_{self.counter}", kind)
+
+    def kind_of(self, value: SSAValue, key: object) -> Attribute:
+        """The type of the variable `key` stands for, which `value` lives in."""
+        if key in self.real_keys:
+            return c.FloatType.of(bits_of(value))
+        return c.IntType.of(bits_of(value), key in self.signed_keys)
 
     def variable(self, value: SSAValue) -> SSAValue:
         """The variable a value lives in, made on first asking."""
@@ -145,10 +160,10 @@ class Raiser(Statements):
         hint = value.name_hint
         if hint and hint[:1] == "m" and hint[1:].isdigit():
             if hint not in self.shared:
-                self.shared[hint] = self.fresh(bits_of(value), hint in self.signed_keys)
+                self.shared[hint] = self.fresh(self.kind_of(value, hint))
             place = self.shared[hint]
         else:
-            place = self.fresh(bits_of(value), value in self.signed_keys)
+            place = self.fresh(self.kind_of(value, value))
         self.places[value] = place
         return place
 
@@ -158,6 +173,8 @@ class Raiser(Statements):
         offset, size = op.offset.data, op.size.data
         if self.is_array(op):
             kind: Attribute = c.ArrayType(c.IntType.of(8), IntAttr(size))
+        elif ("frame", offset) in self.real_keys:
+            kind = c.FloatType.of(8 * size)
         else:
             kind = c.IntType.of(8 * size)
         if offset >= 0:
@@ -191,9 +208,12 @@ class Raiser(Statements):
         notes = self.context.notes
         keys = notes.get("parameters", [])
         pointers = notes.get("parameter_structures", {})
-        for index in range(int(notes.get("signature", {"params": 0})["params"])):
-            if index in pointers:
-                kind: Attribute = c.PointerType(c.StructType(StringAttr(pointers[index])))
+        signature = notes.get("signature", {"params": 0})
+        for index in range(int(signature["params"])):
+            if index in signature.get("reals", ()):
+                kind: Attribute = c.FloatType.of(self.widest.get(index, 64))
+            elif index in pointers:
+                kind = c.PointerType(c.StructType(StringAttr(pointers[index])))
             else:
                 signed = index in self.widest and ("input", *keys[index][:2]) in self.signed_keys
                 kind = c.IntType.of(self.widest.get(index, 64), signed)
@@ -265,6 +285,40 @@ class Raiser(Statements):
     # Expressions
 
     def value(self, value: SSAValue) -> SSAValue:
+        """The expression of a value read as a whole number, an address or a truth."""
+        return self.whole(self.plain(value))
+
+    def real(self, value: SSAValue) -> SSAValue:
+        """The expression of a value read as a floating-point number."""
+        kind = c.FloatType.of(bits_of(value))
+        known = constant(value)
+        if known is not None:
+            number = {"value": IntAttr(known)}
+            return self.add(c.ConstOp(properties=number, result_types=[kind]))
+        return self.fitted(self.plain(value), kind)
+
+    def whole(self, made: SSAValue) -> SSAValue:
+        """An expression as a whole number: the bits of a floating-point one."""
+        kind = made.type
+        if not isinstance(kind, c.FloatType):
+            return made
+        return self.intrinsic("TO_BITS", [made], c.IntType.of(kind.width.data))
+
+    def fitted(self, made: SSAValue, wanted: Attribute) -> SSAValue:
+        """An expression as the kind of number `wanted` is, its bits kept."""
+        if not isinstance(wanted, c.FloatType):
+            return self.whole(made)
+        if isinstance(made.type, c.FloatType):
+            return made
+        return self.intrinsic("FROM_BITS", [made], wanted)
+
+    def intrinsic(self, name: str, arguments: Sequence[SSAValue], kind: Attribute) -> SSAValue:
+        properties = {"callee": StringAttr(name)}
+        operands = [list(arguments)]
+        made = c.IntrinsicOp(operands=operands, properties=properties, result_types=[kind])
+        return self.add(made)
+
+    def plain(self, value: SSAValue) -> SSAValue:
         """The expression of a value: its variable, or what works it out, written in place."""
         place = self.places.get(value)
         if place is None and value not in self.inline:
@@ -286,7 +340,7 @@ class Raiser(Statements):
         if isinstance(op, IndexCastUIOp | high.PtrCastOp):
             return self.value(op.input)
         if isinstance(op, LoadOp):
-            return self.read(self.place(op.address, bits))
+            return self.read(self.place(op.address, bits, self.gives_real(op)))
         if isinstance(op, CALLS):
             return self.call(op)
         if isinstance(op, high.MemberOp):
@@ -341,7 +395,10 @@ class Raiser(Statements):
             read = self.read(self.params[index].result)
         else:
             read = self.name(f"param_{index + 1}", c.IntType.of(bits))
-        return self.cast(c.IntType.of(bits), read) if 8 * size < self.widest[index] else read
+        if 8 * size >= self.widest[index]:
+            return read
+        cut = self.cast(c.IntType.of(bits), self.whole(read))
+        return self.fitted(cut, c.FloatType.of(bits)) if self.gives_real(op) else cut
 
     def symbol(self, op: high.SymbolOp) -> SSAValue:
         """A string, a function or the address of a global."""
@@ -355,11 +412,13 @@ class Raiser(Statements):
     def computed(self, op: Compute, bits: int) -> SSAValue:
         name = OPCODES[opcode_of(op) or 0]
         inputs = op.inputs
+        if name in REAL_READS or name == "INT2FLOAT":
+            return self.on_reals(name, inputs, bits)
         if name in OPERATORS:
             return self.operator(name, inputs, bits)
         first = inputs[0]
         if name == "COPY":
-            return self.value(first)
+            return self.plain(first)
         if name == "INT_ZEXT":
             inner = self.value(first)
             held = c.held(inner)
@@ -380,19 +439,33 @@ class Raiser(Statements):
                 "<<", self.cast(kind, self.value(first)), self.const(bits_of(inputs[1]), 32), kind
             )
             return self.binary("|", high, self.value(inputs[1]), kind)
-        if name in ("INT_NEGATE", "INT_2COMP", "FLOAT_NEG"):
+        if name in ("INT_NEGATE", "INT_2COMP"):
             return self.unary("~" if name == "INT_NEGATE" else "-", self.value(first))
         if name == "BOOL_NEGATE":
             return self.condition(first, True)
         # Everything else is written as a call of the operation's name.
-        arguments = [self.value(value) for value in inputs]
-        return self.add(
-            c.IntrinsicOp(
-                operands=[arguments],
-                properties={"callee": StringAttr(name)},
-                result_types=[c.IntType.of(bits)],
-            )
-        )
+        return self.intrinsic(name, [self.value(value) for value in inputs], c.IntType.of(bits))
+
+    def on_reals(self, name: str, inputs: Sequence[SSAValue], bits: int) -> SSAValue:
+        """An operation on floating-point numbers, or one that makes a number one."""
+        kind: Attribute = c.FloatType.of(bits)
+        first = inputs[0]
+        if name in OPERATORS:
+            symbol = OPERATORS[name][0]
+            compares = symbol in OPPOSITE
+            left, right = self.real(first), self.real(inputs[1])
+            return self.binary(symbol, left, right, c.BOOL if compares else kind, compares)
+        if name == "INT2FLOAT":
+            # A number widened from an unsigned one has no sign to read.
+            unsigned = first in self.inline and match(first, "INT_ZEXT") is not None
+            return self.cast(kind, self.value(first) if unsigned else self.signed(first))
+        if name == "FLOAT2FLOAT":
+            return self.cast(kind, self.real(first))
+        if name == "TRUNC":
+            return self.cast(c.IntType.of(bits, True), self.real(first))
+        if name == "FLOAT_NEG":
+            return self.unary("-", self.real(first))
+        return self.intrinsic(name, [self.real(first)], c.BOOL if name == "FLOAT_NAN" else kind)
 
     def operator(self, name: str, inputs: Sequence[SSAValue], bits: int) -> SSAValue:
         """A two-input operation C has an operator for."""
@@ -406,8 +479,7 @@ class Raiser(Statements):
             return self.binary("-", self.value(inputs[0]), negated, kind)
         if name in ("INT_AND", "INT_OR", "INT_XOR") and known is not None:
             return self.binary(symbol, self.value(inputs[0]), self.const(known, bits), kind)
-        floating = name.startswith("FLOAT") and symbol in OPPOSITE
-        result = self.sides(symbol, signed, inputs, kind, floating)
+        result = self.sides(symbol, signed, inputs, kind)
         if signed and symbol in SIGNED_RESULTS:
             # The result goes back to being an unsigned value.
             return self.cast(c.IntType.of(bits), result)
@@ -419,14 +491,13 @@ class Raiser(Statements):
         signed: bool,
         inputs: Sequence[SSAValue],
         kind: Attribute,
-        floating: bool = False,
     ) -> SSAValue:
         left, right = inputs
         if signed:
-            return self.binary(symbol, self.signed(left), self.signed(right), kind, floating)
+            return self.binary(symbol, self.signed(left), self.signed(right), kind)
         if symbol in ("&&", "||"):
             return self.binary(symbol, self.condition(left), self.condition(right), kind)
-        return self.binary(symbol, self.value(left), self.value(right), kind, floating)
+        return self.binary(symbol, self.value(left), self.value(right), kind)
 
     def cut(self, value: SSAValue, offset: int) -> SSAValue:
         """A value moved down by `offset` bytes, before it is cut to a narrower width."""
@@ -488,10 +559,10 @@ class Raiser(Statements):
 
     # Memory
 
-    def place(self, address: SSAValue, bits: int) -> SSAValue:
+    def place(self, address: SSAValue, bits: int, real: bool = False) -> SSAValue:
         """The place of the `bits` wide thing at an address."""
         owner = address.owner
-        kind = c.IntType.of(bits)
+        kind: Attribute = c.FloatType.of(bits) if real else c.IntType.of(bits)
         if isinstance(owner, high.VarOp) and not self.is_array(owner):
             place = self.local(owner)
             if 8 * owner.size.data == bits:
@@ -556,7 +627,9 @@ class Raiser(Statements):
             assert isinstance(op, CallOtherOp)
             callee, arguments = op.userop.data, list(op.inputs)
         written = [*target, *self.arguments(op, callee, arguments)]
-        kind = c.IntType.of(bits_of(op.results[0])) if op.results else c.VoidType()
+        kind: Attribute = c.IntType.of(bits_of(op.results[0])) if op.results else c.VoidType()
+        if self.gives_real(op):
+            kind = c.FloatType.of(bits_of(op.results[0]))
         properties: dict[str, Attribute] = {} if callee is None else {"callee": StringAttr(callee)}
         if self.unchanging(op):
             properties["pure"] = IntAttr(1)
@@ -581,8 +654,13 @@ class Raiser(Statements):
         header names the constants that parameter takes."""
         described = interfaces().functions.get(callee or "")
         named = described.constants if described and isinstance(op, high.CallOp) else {}
+        marked = None if isinstance(op, CallOtherOp) else getattr(op, "reals", None)
+        reals = {index.data for index in marked or ()}
         written = []
         for index, argument in enumerate(arguments):
+            if index in reals:
+                written.append(self.real(argument))
+                continue
             text = spelled(named.get(index), argument)
             kind = c.IntType.of(bits_of(argument))
             written.append(self.value(argument) if text is None else self.name(text, kind))
@@ -640,16 +718,19 @@ class Raiser(Statements):
         """Assign what `op` works out to its variable, when it has one of its own."""
         result = op.results[0] if op.results else None
         if result is not None and result not in self.inline and result.uses:
-            block, value = self.built(partial(self.written, op))
-            self.assigned(self.variable(result), block, value)
+            place = self.variable(result)
+            block, value = self.built(lambda: self.fitted(self.written(op), c.held(place)))
+            self.assigned(place, block, value)
 
     def statement(self, op: Operation) -> None:
         if not self.is_statement(op):
             self.kept(op)  # most operations, and none of the classes asked about below
         elif isinstance(op, StoreOp):
+            real = self.stores_real(op)
+            read = self.real if real else self.value
             self.compute(
                 lambda: self.assignment(
-                    self.place(op.address, bits_of(op.value)), self.value(op.value)
+                    self.place(op.address, bits_of(op.value), real), read(op.value)
                 )
             )
         elif isinstance(op, CALLS):
@@ -677,7 +758,7 @@ class Raiser(Statements):
             self.compute(partial(self.call, op))
             return
         place = self.variable(used[0])
-        self.compute(lambda: self.assignment(place, self.call(op)))
+        self.compute(lambda: self.assignment(place, self.fitted(self.call(op), c.held(place))))
         for extra in used[1:]:
             block, value = self.built(partial(self.undefined, bits_of(extra)))
             self.assigned(self.variable(extra), block, value)
@@ -686,9 +767,12 @@ class Raiser(Statements):
         if not op.values:
             self.emit(c.ReturnOp(regions=[Region()]))
         elif not is_poison(op.values[0]):
-            self.emit(c.ReturnOp(regions=[self.expressed(partial(self.value, op.values[0]))]))
+            read = self.value if op.returns_real is None else self.real
+            self.emit(c.ReturnOp(regions=[self.expressed(partial(read, op.values[0]))]))
 
     def copied(self, target: SSAValue, source: SSAValue) -> SSAValue:
+        if isinstance(c.held(self.variable(target)), c.FloatType):
+            return self.real(source)
         known = constant(source)
         if known is not None and self.is_signed(target):
             bits = bits_of(source)
@@ -697,9 +781,9 @@ class Raiser(Statements):
 
     def pending(
         self, pairs: Sequence[tuple[SSAValue, SSAValue]]
-    ) -> list[tuple[SSAValue, Block, SSAValue, int]]:
+    ) -> list[tuple[SSAValue, Block, SSAValue]]:
         """The copies worth making: each target's variable, its source made in a block of
-        its own, and the source's width. A copy of a variable to itself is left out."""
+        its own. A copy of a variable to itself is left out."""
         pending = []
         for target, source in pairs:
             if is_poison(source):
@@ -710,7 +794,7 @@ class Raiser(Statements):
             if isinstance(owner, c.ReadOp) and owner.place is place:
                 block.erase()  # Its read would still count as a use of the variable.
             else:
-                pending.append((place, block, value, bits_of(source)))
+                pending.append((place, block, value))
         return pending
 
     def copies(self, pairs: Sequence[tuple[SSAValue, SSAValue]]) -> None:
@@ -729,12 +813,12 @@ class Raiser(Statements):
                 None,
             )
             if free is not None:
-                place, block, value, _ = pending.pop(free)
+                place, block, value = pending.pop(free)
                 self.assigned(place, block, value)
                 continue
             # Every target is still read by another copy: park one source.
-            place, block, value, bits = pending.pop(0)
-            spare = self.fresh(bits)
+            place, block, value = pending.pop(0)
+            spare = self.fresh(spare_kind(value))
             self.assigned(spare, block, value)
             parked.append((place, spare))
         for place, spare in parked:
@@ -829,7 +913,7 @@ class Raiser(Statements):
         moving = [self.variable(t) for t, v in handed if not is_poison(v) and v is not t]
         if any(mentions(block, place) for place in moving):
             # The copies below would change what the test reads.
-            kept = self.fresh(1)
+            kept = self.fresh(c.BOOL)
             self.assigned(kept, block, test)
             block, test = self.built(partial(self.read, kept))
         self.copies(handed)
@@ -916,6 +1000,8 @@ class Raiser(Statements):
         if returned is None:
             return c.VoidType()
         signature = self.context.notes.get("signature", {})
+        if signature.get("returns_real"):
+            return c.FloatType.of(bits_of(returned))
         return c.IntType.of(bits_of(returned), bool(signature.get("return_signed")))
 
     def raised(self) -> c.FuncOp:
@@ -923,6 +1009,7 @@ class Raiser(Statements):
         ops = ops_of(region)
         self.classify(ops)
         self.find_signs(ops)
+        self.find_reals(ops, real_places(self.context))
         self.make_parameters(ops)
         statements = self.nested(region)
         body = Block([*self.params, *self.declared])

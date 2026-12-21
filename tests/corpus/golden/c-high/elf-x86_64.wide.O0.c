@@ -17,17 +17,18 @@ uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t p
     return param_3 + param_1;
 }
 
-uint32_t average(uint64_t param_1, int32_t param_2)
+double average(double *param_1, int32_t param_2)
 {
-    int32_t local_1;
-
-    for (local_1 = 0; local_1 < param_2; local_1++) {
+    double local_2 = 0.0;
+    for (int32_t local_1 = 0; local_1 < param_2; local_1++) {
+        local_2 += param_1[local_1];
     }
-    return local_1;
+    return param_2 == 0 ? 0.0 : local_2 / (double)param_2;
 }
 
-void scale(uint64_t param_1)
+float scale(float param_1, int32_t param_2)
 {
+    return 0.5f + (float)param_2 * param_1;
 }
 
 uint32_t rotl(uint32_t param_1, uint32_t param_2)
@@ -63,13 +64,7 @@ int main(int argc, char **argv)
     frame_58[1] = 0x4004000000000000;
     frame_58[2] = 0x400c000000000000;
     frame_58[3] = 0x4012000000000000;
-    uint64_t local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
-    uint32_t local_2 = hash(*argv);
-    uint32_t local_3 = popcount(local_1);
-    uint32_t local_4 = rotl(0xdeadbeef, argc);
-    scale((uint64_t)(uint32_t)argc);
-    average(frame_58, 4);
-    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, muldiv(1000000007, (int64_t)argc, 3), (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
+    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, muldiv(1000000007, (int64_t)argc, 3), average(frame_58, 4), (double)scale(1.25f, argc), (uint64_t)rotl(0xdeadbeef, argc), (uint64_t)popcount(mul128(0x123456789abcdef, (int64_t)argc + 0xffff)), (uint64_t)hash(*argv));
     return add128((int64_t)argc, (uint64_t)((__int128)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
 }
 

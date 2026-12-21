@@ -32,14 +32,22 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
+from ouroboros.emulation import floating
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.c_variables import variable
 from ouroboros.sleigh.types import OPCODES
 
 # A C type as a run needs it: its width in bits, whether it is signed, and for a pointer
-# the size of what it points at (0 for a whole number).
+# the size of what it points at (0 for a whole number, and `REAL` for a floating-point one).
 Kind = tuple[int, bool, int]
 INT: Kind = (32, True, 0)
+# What stands in that last place for a floating-point number.
+REAL = -1
+REAL_OPERATIONS = {
+    "+": "FLOAT_ADD", "-": "FLOAT_SUB", "*": "FLOAT_MULT", "/": "FLOAT_DIV",
+    "==": "FLOAT_EQUAL", "!=": "FLOAT_NOTEQUAL", "<": "FLOAT_LESS", "<=": "FLOAT_LESSEQUAL",
+    ">": "FLOAT_LESS", ">=": "FLOAT_LESSEQUAL",
+}  # fmt: skip
 # Where a run keeps its variables that live in memory, and below the top of it the
 # emulator's stack: a run's own memory, which a call changes only where it is handed a
 # pointer into it.
@@ -97,6 +105,34 @@ def fit(value: int, kind: Kind) -> int:
     return value
 
 
+def converted(value: int, given: Kind, wanted: Kind) -> int | None:
+    """`value` of type `given` converted to `wanted`, as C converts one kind of number to
+    another. A floating-point number is held as the bits it is kept in."""
+    if given[2] != REAL and wanted[2] != REAL:
+        return fit(value, wanted)
+    name = "INT2FLOAT" if given[2] != REAL else "FLOAT2FLOAT" if wanted[2] == REAL else "TRUNC"
+    if name == "INT2FLOAT":
+        # A bit more, so that the top bit of an unsigned number is not taken for a sign.
+        given = (given[0] + 8, True, 0)
+    raw = value & ((1 << given[0]) - 1)
+    made = floating.operate(name, [raw], [given[0] // 8], max(1, wanted[0] // 8))
+    return None if made is None else fit(made, wanted)
+
+
+def real_operated(symbol: str, a: int, ka: Kind, b: int, kb: Kind) -> int | None:
+    """`a symbol b` where either side is a floating-point number: the other is made one,
+    and both the wider of the two."""
+    kind = max((k for k in (ka, kb) if k[2] == REAL), key=lambda k: k[0])
+    sides = [converted(a, ka, kind), converted(b, kb, kind)]
+    name = REAL_OPERATIONS.get(symbol)
+    if name is None or None in sides:
+        return None
+    swapped = symbol in (">", ">=")
+    given = [side for side in (reversed(sides) if swapped else sides) if side is not None]
+    size = kind[0] // 8
+    return floating.operate(name, given, [size, size], size)
+
+
 def promoted(kind: Kind) -> Kind:
     return INT if not kind[2] and kind[0] < 32 else kind
 
@@ -105,6 +141,8 @@ def common(a: Kind, b: Kind) -> Kind:
     """The type C works an operator out in, for sides of types `a` and `b`. Addresses are
     compared as unsigned numbers."""
     a, b = promoted(a), promoted(b)
+    if REAL in (a[2], b[2]):
+        return max((kind for kind in (a, b) if kind[2] == REAL), key=lambda kind: kind[0])
     if a[2] or b[2]:
         return (max(a[0], b[0]), False, 0)
     if a[1] == b[1]:
@@ -174,8 +212,8 @@ def takes(program: ProgramDB, name: str | int) -> int | None:
 
 def typed(program: ProgramDB, name: str | int) -> c.FunctionType | None:
     """A function's type by the signature stored for it, where that gives the size of each
-    value it takes and of the one it gives back: whole numbers of those sizes, unsigned
-    but for a value given back that was found signed."""
+    value it takes and of the one it gives back: numbers of those sizes, the whole ones
+    unsigned but for a value given back that was found signed."""
     found = stored(program, name)
     if found is None or "return_size" not in found:
         return None
@@ -183,8 +221,14 @@ def typed(program: ProgramDB, name: str | int) -> c.FunctionType | None:
     if set(sizes) != {str(index) for index in range(found["params"])}:
         return None
     # ponytail: sizes alone; a parameter's own C type (signed, a pointer) is not stored.
-    params = [c.IntType.of(8 * sizes[str(index)]) for index in range(found["params"])]
-    returned = c.IntType.of(8 * found["return_size"], bool(found.get("return_signed")))
+    reals = found.get("reals", ())
+    params: list[Attribute] = [
+        (c.FloatType if index in reals else c.IntType).of(8 * sizes[str(index)])
+        for index in range(found["params"])
+    ]
+    returned: Attribute = c.IntType.of(8 * found["return_size"], bool(found.get("return_signed")))
+    if found.get("returns_real"):
+        returned = c.FloatType.of(8 * found["return_size"])
     return c.FunctionType(returned, ArrayAttr(params))
 
 
@@ -386,6 +430,8 @@ class Machine:
             return self.kind(kind.canonical)
         if isinstance(kind, c.IntType):
             return (kind.bits.data, bool(kind.signed.data), 0)
+        if isinstance(kind, c.FloatType):
+            return (kind.width.data, False, REAL)
         if isinstance(kind, c.PointerType):
             return (self.word, False, max(1, self.size(kind.pointee)))
         if isinstance(kind, c.ArrayType):
@@ -398,6 +444,8 @@ class Machine:
             return self.size(kind.canonical)
         if isinstance(kind, c.IntType):
             return max(1, (kind.bits.data + 7) // 8)
+        if isinstance(kind, c.FloatType):
+            return kind.width.data // 8
         if isinstance(kind, c.PointerType):
             return self.word // 8
         if isinstance(kind, c.ArrayType):
@@ -423,7 +471,7 @@ class Machine:
             return INT if op.op.data == "!" else promoted(self.kind_of(op.operand))
         if isinstance(op, c.SelectOp):
             then, otherwise = self.kind_of(op.then), self.kind_of(op.otherwise)
-            return then if then[2] else common(then, otherwise)
+            return then if then[2] > 0 else common(then, otherwise)
         if isinstance(op, c.AssignOp | c.StepOp):
             return self.kind(c.held(op.place))
         if isinstance(op, c.StringOp):
@@ -435,6 +483,8 @@ class Machine:
             return INT
         if symbol in ("<<", ">>"):
             return promoted(a)
+        if REAL in (a[2], b[2]):
+            return common(a, b)
         if symbol in ("+", "-") and a[2] and not b[2]:
             return a
         if symbol == "+" and b[2] and not a[2]:
@@ -447,6 +497,8 @@ class Machine:
         """`a symbol b` for sides of types `ka` and `kb`, as C works it out."""
         if a is None or b is None:
             return None
+        if REAL in (ka[2], kb[2]):
+            return real_operated(symbol, a, ka, b, kb)
         kind = self.binary_kind(symbol, ka, kb)
         if symbol in COMPARE:
             shared = common(ka, kb)
@@ -717,11 +769,12 @@ class Machine:
     def assign(self, op: c.AssignOp) -> int | None:
         place, held = self.at[op.place], c.held(op.place)
         kind = self.kind(held)
-        value = self.at[op.value]
+        value, given = self.at[op.value], self.kind_of(op.value)
         if op.op.data:
             old = self.load(place, held, op)
-            value = self.operated(op.op.data, old, kind, value, self.kind_of(op.value))
-        value = None if value is None else fit(value, kind)
+            value = self.operated(op.op.data, old, kind, value, given)
+            given = self.binary_kind(op.op.data, kind, given)
+        value = None if value is None else converted(value, given, kind)
         self.put(place, held, value)
         return value
 
@@ -735,8 +788,6 @@ class Machine:
         return old if op.post.data else new
 
     def binary(self, op: c.BinaryOp) -> int | None:
-        if op.floating is not None:
-            raise Stuck("a comparison of floating-point numbers")
         a, b = self.at[op.lhs], self.at[op.rhs]
         symbol = op.op.data
         if symbol in ("&&", "||"):
@@ -750,22 +801,25 @@ class Machine:
         if op.op.data == "!":
             return int(a == 0)
         kind = promoted(self.kind_of(op.operand))
+        if kind[2] == REAL:
+            return a ^ 1 << (kind[0] - 1)  # Its sign is its top bit.
         return fit(-a if op.op.data == "-" else ~a, kind)
 
     def cast(self, op: c.CastOp) -> int | None:
         a = self.at[op.operand]
-        return None if a is None else fit(a, self.kind(op.result.type))
+        kind = self.kind(op.result.type)
+        return None if a is None else converted(a, self.kind_of(op.operand), kind)
 
     def select(self, op: c.SelectOp) -> int | None:
         test = self.at[op.cond]
         kind = self.kind_of(op.result)
-        then, otherwise = self.at[op.then], self.at[op.otherwise]
+        then, otherwise = (
+            None if self.at[side] is None else converted(self.at[side], self.kind_of(side), kind)
+            for side in (op.then, op.otherwise)
+        )
         if test is None:
-            if then is None or otherwise is None:
-                return None
-            return fit(then, kind) if fit(then, kind) == fit(otherwise, kind) else None
-        chosen = then if test else otherwise
-        return None if chosen is None else fit(chosen, kind)
+            return then if then == otherwise else None
+        return then if test else otherwise
 
     def call(self, op: c.CallOp) -> int | None:
         callee, values = self.callee(op)
@@ -794,7 +848,8 @@ class Machine:
         if param is None:
             return given, self.kind_of(value), text_of(value)
         kind = self.kind(param)
-        return (None if given is None else fit(given, kind)), kind, text_of(value)
+        made = None if given is None else converted(given, self.kind_of(value), kind)
+        return made, kind, text_of(value)
 
     def given_back(
         self, op: c.CallOp, callee: str | int, kind: c.FunctionType | None, arguments: list[Any]
@@ -822,6 +877,9 @@ class Machine:
 
     def intrinsic(self, op: c.IntrinsicOp) -> int | None:
         """An operation of p-code C has no operator for, worked out as the emulator does."""
+        if op.callee.data in ("FROM_BITS", "TO_BITS"):
+            bits = self.at[op.arguments[0]]
+            return None if bits is None else fit(bits, self.kind(op.result.type))
         code = _CODES.get(op.callee.data)
         if code is None:
             raise Stuck(f"the operation {op.callee.data}")

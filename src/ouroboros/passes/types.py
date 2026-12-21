@@ -283,7 +283,11 @@ class Types:
         if changed:
             # The sums the addresses were made of have nothing left to do.
             simplify(region)
-        if narrow_parameters(region, context) | narrow_returns(region, context):
+        narrowed = narrow_parameters(region, context)
+        # The width of a floating-point result was settled when its register was.
+        if not context.notes["signature"].get("returns_real"):
+            narrowed |= narrow_returns(region, context)
+        if narrowed:
             simplify(region)
         function = next(op for op in module.ops if isinstance(op, func.FuncOp))
         # Where the output gives `main` the types C's standard gives it, its parameters

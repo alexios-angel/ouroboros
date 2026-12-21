@@ -61,6 +61,22 @@ class RustSyntax(Printer):
     def kind(self, bits: int, signed: bool = False) -> str:
         return rust_type(bits, signed)
 
+    def real_kind(self, bits: int) -> str:
+        return f"f{bits}"
+
+    def real_number(self, digits: str, bits: int) -> str:
+        return digits
+
+    def from_bits(self, text: str, bits: int) -> str:
+        return f"f{bits}::from_bits({text})"
+
+    def to_bits(self, text: str, bits: int) -> str:
+        return f"f{bits}::to_bits({text})"
+
+    def real_call(self, name: str, bits: int, arguments: list[str]) -> str:
+        method = {"isnan": "is_nan", "fabs": "abs"}.get(name, name)
+        return f"f{bits}::{method}({', '.join(arguments)})"
+
     def array(self, size: int) -> str:
         return f"[u8; {size}]"
 
@@ -149,7 +165,8 @@ class RustSyntax(Printer):
             return f"let mut {name}: {declared} = [0; {declared[5:-1]}];"
         # Every variable starts with a value: Rust will not take the compiler's
         # word that a block machine assigns before it reads.
-        return f"let mut {name}: {declared} = {'false' if declared == 'bool' else '0'};"
+        start = {"bool": "false", "f32": "0.0", "f64": "0.0", "f80": "0.0"}.get(declared, "0")
+        return f"let mut {name}: {declared} = {start};"
 
     def switch(self, op: scf.IndexSwitchOp) -> None:
         self.line(f"match {self.wrap(op.arg, LOOSEST)} {{")
@@ -248,11 +265,13 @@ class RustSyntax(Printer):
         for name, layout in sorted(self.context.notes.get("structures", {}).items()):
             out += ["#[repr(C)]", f"pub struct {name} {{"]
             end = 0
+            reals = self.context.notes.get("real_fields", {}).get(name, ())
             for offset, width in layout:
+                kind = self.real_kind if offset in reals else self.kind
                 if offset > end:
                     # Bytes nothing here reads; they keep the next field in its place.
                     out.append(f"{INDENT}pub pad_{end:x}: [u8; {offset - end}],")
-                out.append(f"{INDENT}pub field_{offset:x}: {self.kind(8 * width)},")
+                out.append(f"{INDENT}pub field_{offset:x}: {kind(8 * width)},")
                 end = offset + width
             out += ["}", ""]
         return out

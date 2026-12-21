@@ -82,13 +82,29 @@ def test_an_array_of_structures_is_read_element_by_element() -> None:
     }
     assert [index for _, index in sums] == [i.result, i.result]
     # The structure ends where an element does, so that it is as long as one.
-    assert structure_lines({"s": [(8, 8), (16, 0)]}) == [
+    assert structure_lines({"structures": {"s": [(8, 8), (16, 0)]}}) == [
         "struct s {",
         "    uint8_t pad_0[8];",
         "    uint64_t field_8;",
         "};",
         "",
     ]
+
+
+def test_a_field_used_as_a_floating_point_number_is_declared_one() -> None:
+    p = _pointer()
+    far = _field(p.result, 8)
+    whole, real = _read(p.result, 8), _read(far.result, 8)
+    twice = compute(OPCODE_NUMBERS["FLOAT_ADD"], [real.result, real.result], 8)
+    region = Region(Block([p, far, whole, real, twice]))
+    context = cast(Any, SimpleNamespace(notes={"parameters": [p.varnode.key]}))
+    assert recover_structures(region, context)
+    assert structure_lines(context.notes)[1:-2] == [
+        "    uint64_t field_0;",
+        "    double field_8;",
+    ]
+    fields = [read.address.owner for read in (whole, real)]
+    assert [isinstance(at, high.MemberOp) and at.real is not None for at in fields] == [False, True]
 
 
 def test_an_array_of_structures_is_refused_where_its_elements_do_not_fit() -> None:

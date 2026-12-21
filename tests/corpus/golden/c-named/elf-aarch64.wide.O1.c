@@ -28,14 +28,100 @@ uint64_t add128(uint64_t a_low, uint64_t a_high, uint64_t b_low)
     return b_low + a_low;
 }
 
-void average(uint64_t values, uint64_t count)
+double average(uint64_t values, uint32_t count)
 {
-    return;
+    uint32_t local_1;
+    double local_2;
+    double local_3;
+    uint64_t local_4;
+    uint64_t local_5;
+    uint64_t local_6;
+    double local_7;
+    uint64_t local_8;
+    uint64_t local_9;
+    double local_10;
+    uint32_t local_11;
+    double local_12;
+    uint64_t local_13;
+    double local_14;
+    uint64_t local_15;
+    uint64_t local_16;
+    double local_17;
+    uint64_t local_18;
+    uint64_t local_19;
+    double local_20;
+    double local_21;
+
+    if ((int32_t)count < 1) {
+        if (count != 0) {
+            local_1 = 0;
+        } else {
+            local_1 = 1;
+        }
+        local_2 = 0.0;
+        local_3 = 0.0;
+    } else {
+        if (4 <= count) {
+            local_4 = (uint64_t)count & 0x7ffffffc;
+            local_5 = values + 16;
+            local_6 = local_4;
+            local_7 = 0.0;
+            while (1) {
+                local_8 = local_6 - 4;
+                local_9 = local_5 + 32;
+                local_10 = local_7 + *(double *)(local_5 - 16) + *(double *)(local_5 - 8) + *(double *)local_5 + *(double *)(local_5 + 8);
+                if (local_6 == 4) break;
+                local_5 = local_9;
+                local_6 = local_8;
+                local_7 = local_10;
+            }
+            if (local_4 == (uint64_t)count) {
+                local_11 = 0;
+            } else {
+                local_11 = 1;
+            }
+            local_12 = local_10;
+            local_13 = local_4;
+            local_14 = local_10;
+        } else {
+            local_13 = 0;
+            local_14 = 0.0;
+            local_11 = 1;
+        }
+        switch (local_11) {
+        case 0:
+            local_2 = local_12;
+            break;
+        default:
+            local_15 = (uint64_t)count - local_13;
+            local_16 = values + (local_13 << 3);
+            local_17 = local_14;
+            while (1) {
+                local_18 = local_16 + 8;
+                local_19 = local_15 - 1;
+                local_20 = local_17 + *(double *)local_16;
+                if (local_15 == 1) break;
+                local_15 = local_19;
+                local_16 = local_18;
+                local_17 = local_20;
+            }
+            local_2 = local_20;
+        }
+        local_1 = 0;
+    }
+    switch (local_1) {
+    case 0:
+        local_21 = local_2 / (double)(int32_t)count;
+        break;
+    default:
+        local_21 = local_3;
+    }
+    return local_21;
 }
 
-void scale(uint64_t param_1)
+float scale(float param_1, int32_t param_2)
 {
-    return;
+    return 0.5f + (float)param_2 * param_1;
 }
 
 /* Rotates a 32-bit value left. */
@@ -88,7 +174,7 @@ uint64_t hash(uint64_t text)
     return local_2;
 }
 
-uint32_t main(int32_t argc, uint64_t argv, uint64_t param_3, uint64_t param_4, uint64_t param_5, uint64_t param_6, uint64_t param_7, uint64_t param_8)
+uint32_t main(int32_t argc, uint64_t argv)
 {
     uint64_t local_1;
     uint8_t local_2;
@@ -137,7 +223,7 @@ uint32_t main(int32_t argc, uint64_t argv, uint64_t param_3, uint64_t param_4, u
         local_15 = local_14 + 1;
     }
     local_16 = -argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((unsigned __int128)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(POPCOUNT(((uint8_t)argc - 1) * 239) + POPCOUNT((uint8_t)(local_13 >> 8)) + POPCOUNT((uint8_t)(local_13 >> 16)) + POPCOUNT((uint8_t)(local_13 >> 24)) + POPCOUNT((uint8_t)(local_13 >> 32)) + POPCOUNT((uint8_t)(local_13 >> 40)) + POPCOUNT((uint8_t)(local_13 >> 48)) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3, param_7, param_8);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((unsigned __int128)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(POPCOUNT(((uint8_t)argc - 1) * 239) + POPCOUNT((uint8_t)(local_13 >> 8)) + POPCOUNT((uint8_t)(local_13 >> 16)) + POPCOUNT((uint8_t)(local_13 >> 24)) + POPCOUNT((uint8_t)(local_13 >> 32)) + POPCOUNT((uint8_t)(local_13 >> 40)) + POPCOUNT((uint8_t)(local_13 >> 48)) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3);
     return argc - 1;
 }
 

@@ -21,6 +21,8 @@ from typing import Any, NamedTuple
 
 import pytest
 from tests.support import (
+    ON_REALS,
+    TRIM,
     corpus_functions,
     every_form,
     heritage_steps,
@@ -29,6 +31,7 @@ from tests.support import (
     shape_of,
     small,
     ssa_steps,
+    works_on_reals,
 )
 from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
@@ -69,11 +72,12 @@ pytestmark = pytest.mark.skipif(
 ADD = OPCODE_NUMBERS["INT_ADD"]
 REG, TMP, RAM = "register", "unique", "ram"
 STEPS = range(1, heritage.EVERY_STEP + 1)
-# The step that ends `into_ssa`, the one that asks where calls go, and the two whose
-# answers say what was found of the function.
-IN_SSA, TRIM, SIGNATURE, FRAME = 6, 7, 9, 12
+# The step that ends `into_ssa`, and the two whose answers say what was found of the
+# function. The step between, `TRIM`, asks where calls go.
+IN_SSA, SIGNATURE, FRAME = 6, 9, 12
 # What the twin says of a function it leaves to the Python.
 RAISED = "left to the Python: the Python raised when it was asked"
+FLOATS = "left to the Python: the function may hold floating-point numbers"
 NOT_HELD = "left to the Python: the Python answered what the twin does not hold"
 
 
@@ -134,6 +138,9 @@ class Stepped(NamedTuple):
     heard: list[tuple[Any, ...]]
     signature: tuple[int, bool]
     frame: list[tuple[int, int]]
+    # The first step the twin left to the Python, for the floating-point numbers of the
+    # function; None when it did every one.
+    left_at: int | None
 
 
 def step_by_step(analysis: Any, module: ModuleOp) -> Stepped:
@@ -155,34 +162,70 @@ def step_by_step(analysis: Any, module: ModuleOp) -> Stepped:
     # Stopped before its first step, the twin gives back what it was given.
     assert by_twin(0) == ((False, written[0], None, None), [])
     by_python = Heard(analysis.program)
-    signature: Any = None
-    frame: Any = None
+    said: dict[int, Any] = {SIGNATURE: None, FRAME: None}
+    left_at: int | None = None
     for upto, step in zip(STEPS, heritage_steps(analysis, region, by_python), strict=True):
         made = step()
         if upto == SIGNATURE:
-            signature = (made["params"], made["returns"])
+            said[upto] = (made["params"], made["returns"])
         elif upto == FRAME:
-            frame = made
+            said[upto] = made
         # Only a `simplify` has such an answer of its own.
         rested.append(made is True)
-        written.append(flat.write(region, told.spaces).numbers)
         answer, heard = by_twin(upto)
-        expected = (rested[-1], written[-1], signature, frame)
+        if left_at is not None or (upto in (TRIM, SIGNATURE) and answer in (FLOATS, RAISED)):
+            assert answer in (FLOATS, RAISED), upto
+            left_at = left_at or upto
+            continue
+        written.append(flat.write(region, told.spaces).numbers)
+        expected = (rested[-1], written[-1], *said.values())
         assert answer == expected, (upto, answer if type(answer) is str else "")
         # The twin asked of the program what the Python asked, in the Python's order.
         assert heard == (by_python.heard if upto >= TRIM else []), upto
-    # What the twin gave last is the function the Python has, made anew.
-    before = shape_of(module)
-    flat.build(region, written[-1], told.spaces)
-    module.verify()
-    assert shape_of(module) == before
-    return Stepped(written, rested, by_python.heard, signature, frame)
+    if left_at is None:
+        # What the twin gave last is the function the Python has, made anew.
+        before = shape_of(module)
+        flat.build(region, written[-1], told.spaces)
+        module.verify()
+        assert shape_of(module) == before
+    return Stepped(written, rested, by_python.heard, *said.values(), left_at)
 
 
 # Each step is held against the Python on at least this many functions of the
 # corpus that it changes. The fewest are changed by taking out the checks of the
 # stack guard, which few functions have.
 CHANGED_BY_AT_LEAST = dict.fromkeys(STEPS, 190) | {10: 10}
+
+
+# The ways of counting arguments that functions of the corpus are witnesses for. The
+# functions built by hand below are for the others: no signature is stored for a
+# function before it is decompiled, and the corpus calls no library by its header.
+WAYS_IN_THE_CORPUS = (prototype.EXACTLY, prototype.FORMATTED, prototype.AS_SET)
+
+# What the functions of the corpus hold between them.
+IN_THE_CORPUS = (
+    "a computed jump",
+    "a computed call",
+    "a branch two ways",
+    "the stack moved by a call",
+    "nothing moved by a call",
+    *(f"step {upto} left it at rest" for upto in (IN_SSA, 8, 11, 13)),
+    # A `simplify` that only dropped what nobody read has not seen the function
+    # as it left it.
+    "step 11 left it unsettled",
+    "a format with its text",
+    *(f"a callee asked {question}" for question in ("at", "through", "nobody")),
+    "a callee with a name",
+    "a callee of no name",
+    *(f"arguments counted the way {way}" for way in WAYS_IN_THE_CORPUS),
+    "a function that hands a value back",
+    "a function that hands nothing back",
+    "a function that reads a parameter",
+    "an object left in memory",
+    "a frame of variables alone",
+    "a call cut down that stays a call",
+    "a slot read as the caller left it",
+)
 
 
 def test_each_step_leaves_the_function_the_python_leaves(tmp_path: Path) -> None:
@@ -194,6 +237,10 @@ def test_each_step_leaves_the_function_the_python_leaves(tmp_path: Path) -> None
         held = {type(op) for op in body_of(module).walk()}
         stepped = step_by_step(analysis, module)
         written = stepped.written
+        assert stepped.left_at == (TRIM if works_on_reals(analysis, entry) else None)
+        if stepped.left_at is not None:
+            met["functions on floating-point numbers"] += 1
+            continue
         met["functions"] += 1
         for upto in STEPS:
             met[f"changed by step {upto}"] += written[upto] != written[upto - 1]
@@ -225,39 +272,14 @@ def test_each_step_leaves_the_function_the_python_leaves(tmp_path: Path) -> None
     # Every step has work on many functions, so none is held against nothing.
     for upto, least in CHANGED_BY_AT_LEAST.items():
         assert met[f"changed by step {upto}"] >= least, (upto, met)
-    for what in (
-        "a computed jump",
-        "a computed call",
-        "a branch two ways",
-        "the stack moved by a call",
-        "nothing moved by a call",
-        *(f"step {upto} left it at rest" for upto in (IN_SSA, 8, 11, 13)),
-        # A `simplify` that only dropped what nobody read has not seen the function
-        # as it left it.
-        "step 11 left it unsettled",
-        "a format with its text",
-        *(f"a callee asked {question}" for question in ("at", "through", "nobody")),
-        "a callee with a name",
-        "a callee of no name",
-        *(f"arguments counted the way {way}" for way in WAYS_IN_THE_CORPUS),
-        "a function that hands a value back",
-        "a function that hands nothing back",
-        "a function that reads a parameter",
-        "an object left in memory",
-        "a frame of variables alone",
-        "a call cut down that stays a call",
-        "a slot read as the caller left it",
-    ):
+    for what in IN_THE_CORPUS:
         assert met[what], (what, met)
-    # The twin did every one of them itself.
-    runs = met["functions"] * (len(STEPS) + 1)
+    # The twin did every one of them itself, but for those that work on floating-point
+    # numbers: from the step that looks for such numbers on, they are the Python's.
+    assert met["functions on floating-point numbers"] == ON_REALS
+    runs = met["functions"] * (len(STEPS) + 1) + ON_REALS * TRIM
+    left += ON_REALS * (len(STEPS) + 1 - TRIM)
     assert compiled.heritage_counts() == (described + runs, left, faults)
-
-
-# The ways of counting arguments that functions of the corpus are witnesses for. The
-# functions built by hand below are for the others: no signature is stored for a
-# function before it is decompiled, and the corpus calls no library by its header.
-WAYS_IN_THE_CORPUS = (prototype.EXACTLY, prototype.FORMATTED, prototype.AS_SET)
 
 
 class Space(NamedTuple):
@@ -955,7 +977,8 @@ def test_the_twin_does_the_whole_pass(tmp_path: Path, monkeypatch: pytest.Monkey
             python = after_apply(theirs, analysis, entry)
         described = compiled.heritage_counts()[0]
         context = after_apply(ours, analysis, entry)
-        assert compiled.heritage_counts()[0] == described + 1
+        described += not works_on_reals(analysis, entry)
+        assert compiled.heritage_counts()[0] == described
         ours.verify()
         assert shape_of(ours) == shape_of(theirs)
         # The twin leaves of the context what the Python leaves, as it would be stored.

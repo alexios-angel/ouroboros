@@ -71,7 +71,7 @@ uint32_t main(int32_t argc, uint64_t argv)
     }
     local_11 = (int64_t)argc * 0x3b9aca07;
     local_12 = (uint8_t)argc & 0x1f;
-    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_11 - ((uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + ((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) >> 1)))) * 0xaaaaaaaaaaaaaaab, (uint64_t)((0xdeadbeef << local_12) | (0xdeadbeef >> (32 - local_12))), (uint64_t)local_6);
+    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_11 - ((uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + ((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) >> 1)))) * 0xaaaaaaaaaaaaaaab, 3.0, (double)((float)argc * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_12) | (0xdeadbeef >> (32 - local_12))), (uint64_t)local_6);
     return argc - 1;
 }
 
@@ -145,11 +145,23 @@ uint64_t add128(uint64_t a_low, uint64_t a_high, uint64_t b_low)
     return b_low + a_low;
 }
 
-uint64_t average(uint64_t values, int32_t count)
+double average(uint64_t values, int32_t count)
 {
     uint32_t local_1;
-    uint64_t local_2;
-    uint64_t local_3;
+    double local_2;
+    double local_3;
+    uint64_t local_4;
+    uint64_t local_5;
+    double local_6;
+    uint32_t local_7;
+    double local_8;
+    uint64_t local_9;
+    double local_10;
+    uint64_t local_11;
+    double local_12;
+    uint64_t local_13;
+    double local_14;
+    double local_15;
 
     if (count <= 0) {
         if (count != 0) {
@@ -157,24 +169,57 @@ uint64_t average(uint64_t values, int32_t count)
         } else {
             local_1 = 1;
         }
-        local_2 = in_RAX;
+        local_2 = 0.0;
+        local_3 = 0.0;
     } else {
-        local_2 = values + (int64_t)count * 8;
+        local_4 = values + (int64_t)count * 8;
+        if ((count & 0x1) == 0) {
+            local_5 = values;
+            local_6 = 0.0;
+            local_7 = 0;
+        } else {
+            local_8 = 0.0 + *(double *)values;
+            local_9 = values + 8;
+            if (local_9 == local_4) {
+                local_7 = 1;
+            } else {
+                local_7 = 0;
+            }
+            local_5 = local_9;
+            local_6 = local_8;
+            local_10 = local_8;
+        }
+        switch (local_7) {
+        case 0:
+            local_11 = local_5;
+            local_12 = local_6;
+            while (1) {
+                local_13 = local_11 + 16;
+                local_14 = local_12 + *(double *)local_11 + *(double *)(local_11 + 8);
+                if (local_13 == local_4) break;
+                local_11 = local_13;
+                local_12 = local_14;
+            }
+            local_2 = local_14;
+            break;
+        default:
+            local_2 = local_10;
+        }
         local_1 = 0;
     }
     switch (local_1) {
     case 0:
-        local_3 = local_2;
+        local_15 = local_2 / (double)count;
         break;
     default:
-        local_3 = in_RAX;
+        local_15 = local_3;
     }
-    return local_3;
+    return local_15;
 }
 
-void scale(uint64_t param_1)
+float scale(float param_1, int32_t param_2)
 {
-    return;
+    return (float)param_2 * param_1 + 0.5f;
 }
 
 /* Rotates a 32-bit value left. */

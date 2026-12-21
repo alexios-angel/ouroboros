@@ -14,7 +14,7 @@ int main(int argc, char **argv)
         } while (local_3);
     }
     uint8_t local_4 = (uint8_t)argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((unsigned __int128)(uint64_t)argc * 1000000007 / 3), (uint64_t)((0xdeadbeef << local_4) | (0xdeadbeef >> (32 - local_4))), popcount(local_1 * 0x123456789abcdef));
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((unsigned __int128)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_4) | (0xdeadbeef >> (32 - local_4))), popcount(local_1 * 0x123456789abcdef));
     return argc - 1;
 }
 
@@ -33,23 +33,46 @@ uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3)
     return param_3 + param_1;
 }
 
-uint64_t average(uint64_t param_1, int32_t param_2)
+double average(double *param_1, int32_t param_2)
 {
     bool local_1;
-    uint64_t local_2;
+    double local_2;
+    double local_3;
 
     if (param_2 <= 0) {
         local_1 = param_2 == 0;
-        local_2 = in_RAX;
+        local_2 = 0.0;
+        local_3 = 0.0;
     } else {
-        local_2 = param_1 + (int64_t)param_2 * 8;
+        double *local_4 = param_1 + (int64_t)param_2;
+        double local_5;
+        bool local_6;
+        if ((param_2 & 0x1) == 0) {
+            local_5 = 0.0;
+            local_6 = false;
+        } else {
+            local_5 = 0.0 + *param_1;
+            param_1++;
+            local_6 = param_1 == local_4;
+            local_2 = local_5;
+        }
+        if (!local_6) {
+            while (1) {
+                double *local_7 = param_1 + 2;
+                local_5 = local_5 + *param_1 + param_1[1];
+                if (local_7 == local_4) break;
+                param_1 = local_7;
+            }
+            local_2 = local_5;
+        }
         local_1 = false;
     }
-    return local_1 ? in_RAX : local_2;
+    return local_1 ? local_3 : local_2 / (double)param_2;
 }
 
-void scale(uint64_t param_1)
+float scale(float param_1, int32_t param_2)
 {
+    return (float)param_2 * param_1 + 0.5f;
 }
 
 uint32_t rotl(uint32_t param_1, uint8_t param_2)

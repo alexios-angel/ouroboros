@@ -30,6 +30,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Region
 from xdsl.rewriter import Rewriter
 
+from ouroboros.abi import printf
 from ouroboros.abi.profiles import Conventions
 from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core import native
@@ -42,7 +43,13 @@ from ouroboros.passes.context import FunctionContext, laid_out
 from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.lift import Facts, module_of, spans_of
-from ouroboros.passes.prototype import Called, Calls, integer_registers, recover_prototypes
+from ouroboros.passes.prototype import (
+    Called,
+    Calls,
+    c_string,
+    integer_registers,
+    recover_prototypes,
+)
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify, twin_repeats
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
@@ -142,6 +149,8 @@ class Told(NamedTuple):
     # one such a result comes back in.
     integers: list[Place]
     integer_result: Place | None
+    # The registers floating-point numbers are passed in.
+    reals: list[Place]
     # The numbers `flat.py` writes the names of `GUARD_FAILURES` as.
     guards: tuple[int, ...]
     # Whether memory holds the highest byte of a number first.
@@ -174,6 +183,7 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         extra_pop,
         places(prototype.integer_arguments),
         result[0] if result else None,
+        places(prototype.float_arguments),
         tuple(flat.text_number(name) for name in sorted(GUARD_FAILURES)),
         language.default_space.bigendian,
     )
@@ -197,11 +207,10 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
 class _NumberedCalls:
     """`Calls` as the twin asks them: a callee's name is the number `flat.py` writes it as."""
 
-    __slots__ = ("_calls", "conversions")
+    __slots__ = ("_calls",)
 
     def __init__(self, calls: Calls) -> None:
         self._calls = calls
-        self.conversions = calls.conversions
 
     def at(self, target: int) -> tuple[int | None, int, int, int]:
         return _numbered(self._calls.at(target))
@@ -212,8 +221,21 @@ class _NumberedCalls:
     def nobody(self) -> tuple[int | None, int, int, int]:
         return _numbered(self._calls.nobody())
 
+    def conversions(self, address: int) -> int | None:
+        text = c_string(self._calls.program, address)
+        if text is not None and printf.REAL in (printf.takes(text, word=8, windows=False) or ()):
+            raise HoldsReals
+        return self._calls.conversions(address)
+
+
+class HoldsReals(Exception):
+    """A call passes floating-point numbers, or hands one back: the function is left to
+    the Python, as with anything raised where the twin asks."""
+
 
 def _numbered(called: Called) -> tuple[int | None, int, int, int]:
+    if called.reals or called.real_result:
+        raise HoldsReals
     name = None if called.name is None else flat.text_number(called.name)
     return name, called.way, called.count, called.format
 

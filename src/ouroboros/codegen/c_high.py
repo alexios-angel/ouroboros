@@ -8,10 +8,20 @@ needs them, indentation, and an abstraction's name in the language and version a
 
 from __future__ import annotations
 
+from typing import Any
+
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
-from ouroboros.codegen.c_printer import c_type, structure_lines
+from ouroboros.codegen.c_printer import (
+    REAL_ENDS,
+    bits_of_real,
+    c_type,
+    math_name,
+    real_from_bits,
+    real_type,
+    structure_lines,
+)
 from ouroboros.codegen.printer import (
     AND,
     EQUALITY,
@@ -19,6 +29,7 @@ from ouroboros.codegen.printer import (
     LEVEL_OF,
     LOGIC_OR,
     LOOSEST,
+    NAMED_REALS,
     OR,
     PRIMARY,
     RELATION,
@@ -26,6 +37,7 @@ from ouroboros.codegen.printer import (
     UNARY,
     UNDEFINED,
     XOR,
+    decimal,
     number,
     quote,
 )
@@ -43,6 +55,8 @@ def spelled(kind: Attribute) -> str:
     """How C writes a type."""
     if isinstance(kind, c.IntType):
         return c_type(kind.bits.data, bool(kind.signed.data))
+    if isinstance(kind, c.FloatType):
+        return real_type(kind.width.data)
     if isinstance(kind, c.PointerType):
         inner = spelled(kind.pointee)
         return f"{inner}*" if inner.endswith("*") else f"{inner} *"
@@ -53,6 +67,27 @@ def spelled(kind: Attribute) -> str:
     if isinstance(kind, c.ArrayType):
         return f"{spelled(kind.element)}[{kind.count.data}]"
     return "void"
+
+
+def real_constant(value: int, bits: int) -> str:
+    """The floating-point number whose bits are `value`."""
+    digits = decimal(value, bits)
+    if digits is None:
+        return real_from_bits(hex(value), bits)
+    return f"{digits}{REAL_ENDS.get(bits, '')}"
+
+
+def intrinsic(op: c.IntrinsicOp, arguments: list[str]) -> str:
+    """An operation C has no operator for: by the name `math.h` has for it, where it is
+    one on floating-point numbers, or else by p-code's."""
+    name, given = op.callee.data, op.arguments[0].type if op.arguments else None
+    if name == "FROM_BITS" and isinstance(op.result.type, c.FloatType):
+        return real_from_bits(arguments[0], op.result.type.width.data)
+    if isinstance(given, c.FloatType):
+        if name == "TO_BITS":
+            return bits_of_real(arguments[0], given.width.data)
+        name = math_name(NAMED_REALS.get(name, name), given.width.data)
+    return f"{name}({', '.join(arguments)})"
 
 
 def declared(kind: Attribute, name: str) -> str:
@@ -120,7 +155,9 @@ class Writer:
         if isinstance(op, c.CastOp):
             return self.cast(op)
         if isinstance(op, c.ConstOp):
-            return self.constant(op), PRIMARY
+            text = self.constant(op)
+            negative = text[0] == "-" and isinstance(op.result.type, c.FloatType)
+            return text, UNARY if negative else PRIMARY
         if isinstance(op, c.CallOp | c.IntrinsicOp):
             return self.call(op), PRIMARY
         if isinstance(op, c.UnaryOp):
@@ -174,6 +211,8 @@ class Writer:
         kind = op.result.type
         if kind == c.BOOL:
             return "true" if value else "false"
+        if isinstance(kind, c.FloatType):
+            return real_constant(value, kind.width.data)
         bits = kind.bits.data if isinstance(kind, c.IntType) else 64
         if value < 0:
             return f"-{rounder(number(-value, bits))}"
@@ -206,6 +245,8 @@ class Writer:
 
     def call(self, op: c.CallOp | c.IntrinsicOp) -> str:
         arguments = list(op.arguments)
+        if isinstance(op, c.IntrinsicOp):
+            return intrinsic(op, [self.wrap(value, LOOSEST) for value in arguments])
         if op.callee is not None:
             name = op.callee.data
         elif isinstance(kind := arguments[0].type, c.PointerType) and isinstance(
@@ -361,7 +402,7 @@ class Writer:
 
     # The whole function
 
-    def text(self, layouts: dict[str, list[tuple[int, int]]]) -> str:
+    def text(self, notes: dict[str, Any]) -> str:
         body = self.function.body.block
         parameters = [
             declared(c.held(op.result), op.sym_name.data)
@@ -380,7 +421,7 @@ class Writer:
             self.lines.append("")
         for op in ops[work:]:
             self.statement(op)
-        return "\n".join([*structure_lines(layouts), heading, "{", *self.lines, "}"]) + "\n"
+        return "\n".join([*structure_lines(notes), heading, "{", *self.lines, "}"]) + "\n"
 
 
 def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
@@ -390,7 +431,7 @@ def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
             "the high-level printer prints what the pass `c` raises; "
             "`ouro decompile --high` runs it"
         )
-    return Writer(function, cplusplus, context.version).text(context.notes.get("structures", {}))
+    return Writer(function, cplusplus, context.version).text(context.notes)
 
 
 @register_emitter

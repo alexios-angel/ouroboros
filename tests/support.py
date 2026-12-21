@@ -49,7 +49,8 @@ from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
-from ouroboros.passes.prototype import Calls, integer_registers, own_signature, trim_calls
+from ouroboros.passes.prototype import Calls, integer_registers, recover_signature, trim_calls
+from ouroboros.passes.reals import reals_of
 from ouroboros.passes.ssa import (
     REGISTER,
     STACK,
@@ -895,6 +896,21 @@ def corpus_functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tupl
                 yield analysis, entry
 
 
+# The step of `heritage` that finds what each call is passed. The compiled twins leave a
+# function that works on floating-point numbers to the Python there.
+TRIM = 7
+# How many functions of the whole corpus those are.
+ON_REALS = 9
+
+
+def works_on_reals(analysis: Analysis, entry: int) -> bool:
+    """Whether a function of the corpus works on floating-point numbers: three of `wide.c` do."""
+    function = analysis.program.function_at(entry)
+    assert function is not None
+    wide = "-wide." in analysis.program.path.parent.name
+    return wide and function.name in ("average", "scale", "main")
+
+
 def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
     """What `into_ssa` of `passes/heritage.py` does to a function, a step at a time.
 
@@ -926,12 +942,13 @@ def heritage_steps(
     """What `Heritage.apply` does to a lifted function, a step at a time.
 
     Each is run after the one before it. A `simplify`, by the Python alone, gives whether
-    the function came to rest; `own_signature` gives the signature, and the step that
+    the function came to rest; `recover_signature` gives the signature, and the step that
     recovers the stack frame gives the frame. `calls` answers where each call goes, in
     place of the program.
     """
     integers, result = integer_registers(analysis.language, analysis.conventions.default)
     asked = Calls(analysis.program) if calls is None else calls
+    how = reals_of(analysis)
     context = FunctionContext(analysis, 0)
 
     def rounds() -> bool:
@@ -943,9 +960,9 @@ def heritage_steps(
 
     return [
         *ssa_steps(analysis, region),
-        lambda: trim_calls(region, asked, integers),
+        lambda: trim_calls(region, asked, integers, how=how),
         rounds,
-        lambda: own_signature(region, integers, result),
+        lambda: recover_signature(region, integers, result, how)[0],
         lambda: heritage_module.drop_stack_checks(region),
         rounds,
         framed,

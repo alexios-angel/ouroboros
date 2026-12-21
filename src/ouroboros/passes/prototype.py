@@ -38,6 +38,21 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.lanes import take_from_lanes
+from ouroboros.passes.reals import (
+    NO_REALS,
+    Reals,
+    cut,
+    find_real_results,
+    holds_reals,
+    marked,
+    passed_width,
+    real_parameters,
+    reals_of,
+    result_width,
+    return_reals,
+    with_real_result,
+)
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.ssa import Key, register_key
 from ouroboros.sleigh.language import Language
@@ -80,6 +95,10 @@ class Called(NamedTuple):
     way: int
     count: int
     format: int
+    # Which arguments are floating-point numbers, each with how many bytes wide it is, and
+    # how wide such a result is: 0 when the result is none.
+    reals: tuple[tuple[int, int], ...] = ()
+    real_result: int = 0
 
 
 def counted_by(
@@ -88,6 +107,9 @@ def counted_by(
     """How the arguments of a call of `name` are counted: the way, its count, its format."""
     if signature is not None:
         return EXACTLY, int(signature["params"]), 0
+    real = prototypes.REALS.get(name or "")
+    if real is not None:
+        return EXACTLY, real.reals + real.others, 0
     known = prototypes.LIBRARY.get(name or "")
     if known is not None:
         if known.format is None:
@@ -104,6 +126,24 @@ def counted_by(
         # comes first, so one more is kept when the caller set one more.
         return MANGLED, len(written.parameters), 0
     return AS_SET, 0, 0
+
+
+def reals_by(
+    program: ProgramDB, name: str | None, signature: dict[str, Any] | None
+) -> tuple[tuple[tuple[int, int], ...], int]:
+    """Which arguments of `name` are floating-point numbers, with the width of each, and
+    the width of such a result, where the program or a table says."""
+    if signature is not None:
+        sizes = signature.get("param_sizes", {})
+        reals = tuple((index, sizes.get(str(index), 8)) for index in signature.get("reals", ()))
+        return reals, signature.get("return_size", 8) if signature.get("returns_real") else 0
+    known = prototypes.REALS.get(name or "")
+    if known is not None:
+        return tuple((index, known.width) for index in range(known.reals)), known.width
+    written = mangled.read(program.meta(f"mangled.{name}") or name or "")
+    stated = written.parameters if written is not None else None
+    widths = {"float": 4, "double": 8}
+    return tuple((i, widths[text]) for i, text in enumerate(stated or ()) if text in widths), 0
 
 
 class Calls:
@@ -139,7 +179,8 @@ class Calls:
         program = self.program
         # A mangled import is written under the identifier chosen for it.
         written = None if name is None else program.meta(f"cname.{name}", name)
-        return Called(written, *counted_by(program, name, signature))
+        counted = counted_by(program, name, signature)
+        return Called(written, *counted, *reals_by(program, name, signature))
 
 
 def callee_of(calls: Calls, op: Operation) -> Called:
@@ -242,40 +283,141 @@ def stack_words(
     return loads
 
 
+def format_reals(calls: Calls, called: Called, whole: list[SSAValue]) -> list[bool] | None:
+    """For each value the format of a call asks for, whether it is a floating-point number;
+    None when the call takes no format, or its text is not known."""
+    known = prototypes.LIBRARY.get(called.name or "")
+    if called.way != FORMATTED or called.format >= len(whole) or known is None:
+        return None
+    where = constant(whole[called.format])
+    text = None if where is None else c_string(calls.program, where)
+    # Only a 64-bit convention passes such numbers in registers of their own.
+    read = None if text is None else printf.takes(text, word=8, windows=False)
+    return None if read is None else [bits == printf.REAL and not known.scans for bits in read]
+
+
+def reals_passed(
+    op: Operation, calls: Calls, called: Called, sides: tuple[list[SSAValue], list[SSAValue]],
+    how: Reals,
+) -> tuple[dict[int, int], int]:  # fmt: skip
+    """Which arguments of a call are floating-point numbers, with how many bytes wide each
+    is, and how many arguments there are in all. `sides` are the values in the registers
+    of whole numbers and in those of floating-point ones."""
+    whole, real = sides
+    reals = dict(called.reals)
+    if called.way == EXACTLY:
+        return reals, called.count
+    asked = format_reals(calls, called, whole)
+    if asked is not None:
+        return {called.count + i: 8 for i, is_real in enumerate(asked) if is_real}, (
+            called.count + len(asked)
+        )
+    widths = [passed_width(value, how.pointer, op) if _is_set(value) else 0 for value in real]
+    if not (reals if called.way == MANGLED else any(widths)):
+        return {}, 0
+    stated = called.count - len(reals)
+    count = argument_count(calls, called._replace(count=stated), whole)
+    if called.way == MANGLED:
+        # The object a member function is called on comes before what its name states.
+        return {index + (count > stated): width for index, width in reals.items()}, (
+            count + len(reals)
+        )
+    if how.by_place:
+        reals = {i: width for i, width in enumerate(widths) if width and not _is_set(whole[i])}
+        return reals, max([count, *(index + 1 for index in reals)])
+    found = max((index + 1 for index, width in enumerate(widths) if width), default=0)
+    # The numbers come first, as in a signature of the program's own functions, but for a
+    # function known to take other arguments before any that vary.
+    first = 0 if called.way == AS_SET else count
+    return {first + index: widths[index] or 8 for index in range(found)}, count + found
+
+
+def pass_reals(
+    op: CallOp | CallIndOp, calls: Calls, called: Called, integers: list[Key], how: Reals
+) -> tuple[list[SSAValue], list[int]] | None:
+    """The arguments a call passes, each floating-point one cut to its width, and which
+    ones those are; None when it passes no such number."""
+    held = [(a.key, value) for a, value in zip(op.inputs or (), op.arguments, strict=True)]
+    whole = [value for key, value in held if key in integers]
+    real = [value for key, value in held if key in how.arguments]
+    if not real:
+        return None
+    reals, count = reals_passed(op, calls, called, (whole, real), how)
+    if not reals:
+        return None
+    # ponytail: what the registers do not hold is left out. Read it off the stack, as
+    # `passed_on_stack` does for whole numbers, when a program passes that many.
+    if how.by_place:
+        given = [(real if i in reals else whole)[i] for i in range(min(count, len(whole)))]
+    else:
+        left, others = iter(real), iter(whole)
+        given = [next(left if i in reals else others, None) for i in range(count)]
+    kept = [(i, value) for i, value in enumerate(given) if value is not None]
+    values = [cut(value, reals[i], op) if i in reals else value for i, value in kept]
+    return values, [place for place, (i, _) in enumerate(kept) if i in reals]
+
+
+def pass_whole(
+    op: CallOp | CallIndOp, calls: Calls, called: Called, integers: list[Key], stack: Stacked | None
+) -> list[SSAValue]:
+    """The arguments a call passes when all are whole numbers: those in registers, then
+    those on the stack."""
+    held = zip(op.inputs or (), op.arguments, strict=True)
+    values = [value for attr, value in held if attr.key in integers]
+    kept = values[: argument_count(calls, called, values)]
+    if stack is not None and len(kept) == len(values):
+        kept += passed_on_stack(op, called, values, calls, stack)
+    return kept
+
+
+def with_arguments(
+    op: CallOp | CallIndOp, called: Called, kept: list[SSAValue], reals: list[int]
+) -> Operation:
+    """Put in the place of a call one that is passed only `kept`, those at the places
+    `reals` as floating-point numbers, and that has its callee's name where one is known."""
+    results = [result.type for result in op.results]
+    made: Operation
+    if called.name is not None:
+        made = high.CallOp.build(
+            operands=[kept],
+            properties={"callee": StringAttr(called.name), **marked(reals)},
+            attributes=dict(op.attributes),
+            result_types=[results],
+        )
+    else:
+        made = type(op).build(
+            operands=[*([op.callee] if isinstance(op, CallIndOp) else []), kept],
+            properties={k: v for k, v in op.properties.items() if k != "inputs"} | marked(reals),
+            attributes=dict(op.attributes),
+            result_types=[results],
+        )
+    block = op.parent
+    assert block is not None
+    block.insert_op_before(made, op)
+    for old, new in zip(op.results, made.results, strict=True):
+        old.replace_all_uses_with(new)
+    block.erase_op(op)
+    return made
+
+
 def trim_calls(
-    region: Region, calls: Calls, integers: list[Key], stack: Stacked | None = None
+    region: Region,
+    calls: Calls,
+    integers: list[Key],
+    stack: Stacked | None = None,
+    how: Reals = NO_REALS,
 ) -> None:
     for op in tuple(region.walk()):
         if not isinstance(op, CallOp | CallIndOp) or op.inputs is None:
             continue
-        keys = [attr.key for attr in op.inputs.data]
-        values = [value for key, value in zip(keys, op.arguments, strict=True) if key in integers]
         called = callee_of(calls, op)
-        kept = values[: argument_count(calls, called, values)]
-        if stack is not None and len(kept) == len(values):
-            kept += passed_on_stack(op, called, values, calls, stack)
-        results = [result.type for result in op.results]
-        made: Operation
-        if called.name is not None:
-            made = high.CallOp.build(
-                operands=[kept],
-                properties={"callee": StringAttr(called.name)},
-                attributes=dict(op.attributes),
-                result_types=[results],
-            )
-        else:
-            made = type(op).build(
-                operands=[*([op.callee] if isinstance(op, CallIndOp) else []), kept],
-                properties={k: v for k, v in op.properties.items() if k != "inputs"},
-                attributes=dict(op.attributes),
-                result_types=[results],
-            )
-        block = op.parent
-        assert block is not None
-        block.insert_op_before(made, op)
-        for old, new in zip(op.results, made.results, strict=True):
-            old.replace_all_uses_with(new)
-        block.erase_op(op)
+        kept, reals = pass_reals(op, calls, called, integers, how) or (
+            pass_whole(op, calls, called, integers, stack),
+            [],
+        )
+        made = with_arguments(op, called, kept, reals)
+        if called.real_result and len(made.results) == 2:
+            with_real_result(made, called.real_result)
 
 
 def own_signature(region: Region, integers: list[Key], result: Key | None) -> dict[str, Any]:
@@ -300,7 +442,9 @@ def own_signature(region: Region, integers: list[Key], result: Key | None) -> di
         block = op.parent
         assert block is not None
         made = ReturnOp.build(
-            operands=[list(op.values[:1]) if returns else []], attributes=dict(op.attributes)
+            operands=[list(op.values[:1]) if returns else []],
+            properties=dict(op.properties),
+            attributes=dict(op.attributes),
         )
         block.insert_op_before(made, op)
         block.erase_op(op)
@@ -334,8 +478,50 @@ def stacked_of(analysis: Analysis) -> Stacked | None:
 def recover_prototypes(region: Region, context: FunctionContext, stack: bool = False) -> None:
     analysis = context.analysis
     integers, result = integer_registers(analysis.language, analysis.conventions.default)
-    trim_calls(region, Calls(analysis.program), integers, stacked_of(analysis) if stack else None)
+    how = reals_of(analysis)
+    words = stacked_of(analysis) if stack else None
+    trim_calls(region, Calls(analysis.program), integers, words, how)
     # Registers only the untrimmed calls read are not parameters.
     simplify(region)
-    context.notes["signature"] = own_signature(region, integers, result)
-    context.notes["parameters"] = integers
+    context.notes["signature"], context.notes["parameters"] = recover_signature(
+        region, integers, result, how
+    )
+    if take_from_lanes(region, analysis.language.default_space.bigendian):
+        simplify(region)
+
+
+def recover_signature(
+    region: Region, integers: list[Key], result: Key | None, how: Reals
+) -> tuple[dict[str, Any], list[Key]]:
+    """The function's own signature, and the register each parameter comes in. Its
+    floating-point parameters come first, but where an argument's place decides its
+    register."""
+    width = result_width(region, result, how)
+    if width:
+        return_reals(region, width)
+        simplify(region)
+    signature = own_signature(region, integers, None if width else result)
+    if width:
+        signature |= {"returns_real": True, "return_size": width}
+    found: dict[int, int] = {}
+    if holds_reals(region, how):
+        # What only the register a result is not in read is no parameter.
+        simplify(region)
+        found = real_parameters(region, how)
+    find_real_results(region)
+    if width or found:
+        simplify(region)
+    if not found:
+        return signature, integers
+    count = max(found) + 1
+    if how.by_place:
+        signature["params"] = max(count, signature["params"])
+        keys = [(how.arguments if i in found else integers)[i] for i in range(len(integers))]
+    else:
+        # A register skipped among those read is a parameter nothing reads.
+        found = {index: found.get(index, 8) for index in range(count)}
+        signature["params"] += count
+        keys = how.arguments[:count] + integers
+    signature["reals"] = sorted(found)
+    signature["param_sizes"] = {str(index): found[index] for index in sorted(found)}
+    return signature, keys

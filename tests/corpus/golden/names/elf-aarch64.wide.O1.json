@@ -24,7 +24,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
    "function": "0x10106d4",
-   "hash": "67dc3526c40088fbf7ac0a48e76fcbdab99d37af65aec217fcb734d6f4609d54",
+   "hash": "ab03543d56c1da003d66923a4d429b37f40ac654d8f07513ea5e3e762a8411ac",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -52,7 +52,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x10107c4",
-   "hash": "2f91f35111edfbb358aa88b395c11e5ad1f594263ea247c70df8a4f3f3b36e29",
+   "hash": "409e660046e398cfa6d2345b08dafcc7dc04e44b1f9d79135c60ef92993c8e69",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

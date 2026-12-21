@@ -8,7 +8,7 @@ their C spelling.
 
 from __future__ import annotations
 
-from xdsl.dialects.builtin import IntAttr, IntegerType, StringAttr
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, IntegerType, StringAttr, UnitAttr
 from xdsl.ir import Dialect
 from xdsl.irdl import (
     IRDLOperation,
@@ -62,6 +62,9 @@ class CallOp(IRDLOperation):
     name = "high.call"
 
     callee = prop_def(StringAttr)
+    # Which arguments are floating-point numbers, and whether the result is one.
+    reals = opt_prop_def(ArrayAttr[IntAttr])
+    returns_real = opt_prop_def(UnitAttr)
     arguments = var_operand_def(IntegerType)
     res = var_result_def(IntegerType)
 
@@ -128,6 +131,7 @@ class MemberOp(IRDLOperation):
 
     `alias` is what reading the field is written as, when C has a name for just
     that, and `target` the structure the field points at; both may be empty.
+    `real` marks a field that holds a floating-point number.
     """
 
     name = "high.member"
@@ -136,6 +140,7 @@ class MemberOp(IRDLOperation):
     size = prop_def(IntAttr)
     alias = prop_def(StringAttr)
     target = prop_def(StringAttr)
+    real = opt_prop_def(UnitAttr)
     base = operand_def(IntegerType)
     result = result_def(IntegerType)
 

@@ -12,11 +12,13 @@ skipped, and the Python is what every other test uses.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tests.support import corpus_functions, shape_of
+from tests.support import corpus_functions, shape_of, works_on_reals
+from tests.unit.test_lift_twin import BASE, by_hand
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Region
 
@@ -103,6 +105,23 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     return seen
 
 
+# `return (unsigned __int128)a * b / 3;` as gcc writes it, which rules of `double_prec` fit.
+THIRD = (
+    "49b8abaaaaaaaaaaaaaa4889f848f7e64889c14889c64801d14883d1004889c849f7e0"
+    "4889d04883e2fe48d1e84801c24889f04829d14829c849f7e0c3"
+)
+
+
+def functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tuple[Analysis, int]]:
+    """`corpus_functions`, but for those on floating-point numbers, which the twins leave to
+    the Python and so do not hold; and a function by hand for the rules of `double_prec`."""
+    for analysis, entry in corpus_functions(scratch, whole_corpus):
+        if not works_on_reals(analysis, entry):
+            yield analysis, entry
+    with by_hand(scratch / "third", THIRD) as analysis:
+        yield analysis, BASE
+
+
 Left = tuple[Any, dict[str, Any], frozenset[str]]
 
 
@@ -158,11 +177,11 @@ def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(
 
     monkeypatch.setattr(known_bits, "simplify_and_look", looked)
     monkeypatch.setattr(known_bits, "simplify_held", looked_at_held)
-    functions = 0
+    met = 0
     still_held: Counter[str] = Counter()
     faults = twin().held_counts()[2]
-    for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
-        functions += 1
+    for analysis, entry in functions(tmp_path, whole_corpus=True):
+        met += 1
         for upto, last in enumerate(HOLDING, 1):
             # The pass that looks comes last, and sees how the passes before it left it.
             passes = (*HOLDING[:upto], "takes")
@@ -182,9 +201,9 @@ def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(
     # The twins lift every function and hold it; few have a rule of `double_prec` that
     # fits, and `simplify` is then asked of what is held; and `mba` lays a function
     # out where a fold has something to look at, and leaves it held where none has.
-    assert still_held["heritage"] == still_held["double_prec"] == functions > 600, still_held
+    assert still_held["heritage"] == still_held["double_prec"] == met > 600, still_held
     assert fits[True] and fits[False] > 600 and not fits[None], fits
-    assert 0 < still_held["mba"] < functions, still_held
+    assert 0 < still_held["mba"] < met, still_held
     assert still_held["known_bits"] == still_held["mba"], still_held
 
 
@@ -198,7 +217,7 @@ def test_the_twin_answers_of_a_function_it_holds_what_it_answers_of_one_written_
     """
     compiled = twin()
     met: Counter[str] = Counter()
-    for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
+    for analysis, entry in functions(tmp_path, whole_corpus=True):
         for stop in BEFORE_A_SIMPLIFY:
             made = heritage.lift_by_twin(analysis, entry, upto=stop, hold=True)
             assert made is not None, hex(entry)
@@ -241,7 +260,7 @@ def test_the_pipeline_lays_a_held_function_out_for_whoever_needs_the_objects(
         pipeline.run_passes(pipeline.begin(context, hold=True), context)
         return list(seen)
 
-    for analysis, entry in corpus_functions(tmp_path):
+    for analysis, entry in functions(tmp_path):
         context = FunctionContext(analysis, entry)
         pipeline = PassPipeline(passes=("heritage",))
         # Asked to, `begin` leaves the function with the twins, and the module empty.
@@ -280,7 +299,7 @@ def test_what_the_twin_leaves_of_a_held_function_the_python_does_on_the_objects(
 ) -> None:
     passes = (*HOLDING, "takes")
     left: list[str] = []
-    for analysis, entry in corpus_functions(tmp_path):
+    for analysis, entry in functions(tmp_path):
         laid = left_by(analysis, entry, passes, hold=False)
         seen.clear()
         with monkeypatch.context() as patch:
@@ -335,7 +354,7 @@ def test_a_held_function_nobody_says_is_at_rest_is_simplified_unasked(
     doubling = registry.get("passes", "double_prec")
     asked: list[Any] = []
     monkeypatch.setattr(double_prec, "held_fits", lambda *_: asked.append(1))
-    for analysis, entry in corpus_functions(tmp_path):
+    for analysis, entry in functions(tmp_path):
         # The function before its first `simplify`: there is much left to do.
         made = heritage.lift_by_twin(analysis, entry, upto=BEFORE_A_SIMPLIFY[0], hold=True)
         assert made is not None

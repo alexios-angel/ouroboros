@@ -50,6 +50,32 @@ LIBRARY: dict[str, Known] = {
 }  # fmt: skip
 
 
+class Real(NamedTuple):
+    """A library function of floating-point numbers, which come first among its arguments."""
+
+    # How many arguments are such numbers, how many are not, and how many bytes wide each
+    # number is, the result among them.
+    reals: int
+    others: int
+    width: int
+
+
+_ONE = [
+    "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+    "asinh", "acosh", "atanh", "exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "ceil",
+    "floor", "trunc", "round", "rint", "nearbyint", "fabs", "erf", "erfc", "tgamma", "lgamma",
+]  # fmt: skip
+_TWO = [
+    "pow", "atan2", "fmod", "remainder", "hypot", "fmin", "fmax", "fdim", "copysign", "nextafter",
+]  # fmt: skip
+REALS: dict[str, Real] = {
+    f"{name}{suffix}": Real(reals, others, width)
+    for names, reals, others in ((_ONE, 1, 0), (_TWO, 2, 0), (["ldexp", "frexp", "modf"], 1, 1))
+    for name in names
+    for suffix, width in (("", 8), ("f", 4))
+} | {"atof": Real(0, 1, 8), "strtod": Real(0, 2, 8), "strtof": Real(0, 2, 4)}
+
+
 def conversions(text: str) -> int:
     """How many arguments a printf-style format asks for."""
     count = 0

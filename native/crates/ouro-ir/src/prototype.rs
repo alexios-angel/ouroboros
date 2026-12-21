@@ -14,6 +14,7 @@ use crate::carried::{Carried, More, Place};
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
 use crate::kinds::{CALL, CALLIND, HIGH_CALL, INPUT, LOAD, RETURN, UNDEF};
 use crate::number::Number;
+use crate::reals;
 use crate::ssa::Conventions;
 
 /// How many blocks a value is followed through, from one that hands it on to
@@ -272,6 +273,7 @@ pub(crate) fn trim_calls(
     conventions: &Conventions,
     calls: &mut dyn Calls,
 ) -> Result<(), Stop> {
+    reals::none_worked_out(function)?;
     for op in walk(function) {
         let kind = function[op].kind;
         if !matches!(kind, CALL | CALLIND) {
@@ -309,6 +311,12 @@ pub(crate) fn trim_calls(
             .map(|(_, value)| *value)
             .collect();
         let called = callee_of(function, calls, target, callee)?;
+        if !matches!(called.count, Count::Exactly(_)) {
+            let real = registers.inputs.iter().zip(arguments);
+            let real = real.filter(|(register, _)| conventions.reals.contains(register));
+            let real: Vec<ValueId> = real.map(|(_, value)| *value).collect();
+            reals::none_passed(function, &real)?;
+        }
         let kept = &values[..argument_count(function, calls, called.count, &values)?];
 
         let (kind, read, more) = if let Some(name) = called.name {
@@ -384,6 +392,7 @@ pub(crate) fn own_signature(
     function: &mut Function,
     conventions: &Conventions,
 ) -> Result<Signature, Stop> {
+    reals::none_returned(function, conventions)?;
     let ops = walk(function);
     let mut params = 0;
     for op in &ops {
@@ -414,6 +423,7 @@ pub(crate) fn own_signature(
         function.insert_before(made, exit)?;
         function.erase_op(exit, true)?;
     }
+    reals::none_read(function, conventions)?;
     Ok(Signature {
         params: params as u32,
         returns,

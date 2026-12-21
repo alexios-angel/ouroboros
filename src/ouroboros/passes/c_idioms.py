@@ -9,6 +9,7 @@ their ideas; none of their code is here.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, Region, SSAValue
@@ -62,8 +63,10 @@ def reads(value: SSAValue, place: SSAValue) -> bool:
 
 
 def number(value: SSAValue) -> int | None:
+    """The whole number a constant is."""
     owner = value.owner
-    return owner.value.data if isinstance(owner, c.ConstOp) else None
+    whole = isinstance(owner, c.ConstOp) and not isinstance(owner.result.type, c.FloatType)
+    return owner.value.data if whole else None
 
 
 def drop(value: SSAValue) -> None:
@@ -111,7 +114,8 @@ def jumps(loop: Operation, kind: type[Operation]) -> list[Operation]:
 
 def compound(assign: c.AssignOp) -> None:
     """`x = x op y` as `x op= y`, and `x = x + y - z` as `x += y - z`, which is the same
-    in the arithmetic of whole numbers that wrap."""
+    in the arithmetic of whole numbers that wrap, and not in that of floating-point ones,
+    where each sum is rounded."""
     top = assign.value.owner
     if assign.op.data or not isinstance(top, c.BinaryOp) or top.op.data not in COMPOUND:
         return
@@ -121,6 +125,8 @@ def compound(assign: c.AssignOp) -> None:
         rest = top.rhs if reads(top.lhs, place) else top.lhs
         assign.set_operands([place, rest])
         drop(top.result)
+    elif isinstance(top.result.type, c.FloatType):
+        return
     else:
         bottom = top
         while bottom.op.data in ("+", "-") and isinstance(bottom.lhs.owner, c.BinaryOp):
@@ -136,8 +142,8 @@ def compound(assign: c.AssignOp) -> None:
 
 def stepped(assign: c.AssignOp) -> None:
     """`x += 1` as `x++`, or as `++x` where the value it gives is read."""
-    one = assign.value.owner
-    if assign.op.data not in ("+", "-") or not isinstance(one, c.ConstOp) or one.value.data != 1:
+    one = cast(Operation, assign.value.owner)
+    if assign.op.data not in ("+", "-") or number(assign.value) != 1:
         return
     users = [use.operation for use in assign.result.uses]
     alone = len(users) == 1 and isinstance(users[0], c.YieldOp)
@@ -147,7 +153,7 @@ def stepped(assign: c.AssignOp) -> None:
         operands=[assign.place], properties=properties, result_types=[assign.result.type]
     )
     Rewriter.replace_op(assign, step)
-    drop(one.result)
+    drop(one.results[0])
 
 
 def logical(select: c.SelectOp) -> None:

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import zlib
 
-from xdsl.dialects.builtin import IntAttr, StringAttr
+from xdsl.dialects.builtin import IntAttr, StringAttr, UnitAttr
 from xdsl.ir import Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
@@ -23,6 +23,7 @@ from ouroboros.dialects import high
 from ouroboros.dialects.pcode import InputOp, LoadOp, StoreOp, constant, size_of
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.rules import match, name_of
+from ouroboros.passes.statements import reals_of
 
 # A parameter that is added to or scaled is walked like an array, not one structure.
 WALKED = {"INT_ADD", "INT_SUB", "INT_MULT", "PTRADD", "PTRSUB"}
@@ -134,7 +135,7 @@ def elements_of(base: SSAValue) -> tuple[int, Fields, list[tuple[Operation, SSAV
     return (size, fields, sums) if end <= size else None
 
 
-def _member(base: SSAValue, offset: int, width: int) -> high.MemberOp:
+def _member(base: SSAValue, offset: int, width: int, real: bool) -> high.MemberOp:
     return high.MemberOp.build(
         operands=[base],
         properties={
@@ -142,6 +143,7 @@ def _member(base: SSAValue, offset: int, width: int) -> high.MemberOp:
             "size": IntAttr(width),
             "alias": StringAttr(""),
             "target": StringAttr(""),
+            **({"real": UnitAttr()} if real else {}),
         },
         result_types=[base.type],
     )
@@ -169,15 +171,41 @@ def _found(base: SSAValue, arrays: bool) -> tuple[Fields, list[tuple[int, int]]]
     return fields, [*layout, (size, 0)]
 
 
-def _made_members(fields: Fields) -> None:
+def _reals(fields: Fields) -> list[int]:
+    """The offsets of the fields some access shows to hold a floating-point number."""
+    return [
+        offset
+        for offset, (_, direct, sums) in fields.items()
+        if any(
+            _moves_real(op)
+            for op, _ in (*direct, *(found for old in sums for found in _reached(old)))
+        )
+    ]
+
+
+def _reached(old: Operation) -> list[Access]:
+    return _accesses(old.results[0])[1]
+
+
+def _moves_real(op: Operation) -> bool:
+    """Whether what a load reads is used as a floating-point number, or what a store
+    writes was worked out as one."""
+    if isinstance(op, LoadOp):
+        return any(op.result in reals_of(use.operation, ()) for use in op.result.uses)
+    assert isinstance(op, StoreOp)
+    maker = op.value.owner
+    return isinstance(maker, Operation) and op.value in reals_of(maker, ())
+
+
+def _made_members(fields: Fields, reals: list[int]) -> None:
     """Each field read, written or added to its base made a `high.member` of that base."""
     for offset, (width, accesses, sums) in fields.items():
         for user, index in accesses:
-            made = _member(user.operands[index], offset, width)
+            made = _member(user.operands[index], offset, width, offset in reals)
             Rewriter.insert_op(made, InsertPoint.before(user))
             user.operands[index] = made.result
         for old in sums:
-            Rewriter.replace_op(old, _member(old.operands[0], offset, width))
+            Rewriter.replace_op(old, _member(old.operands[0], offset, width, offset in reals))
 
 
 def recover_structures(region: Region, context: FunctionContext, arrays: bool = False) -> bool:
@@ -193,9 +221,13 @@ def recover_structures(region: Region, context: FunctionContext, arrays: bool = 
         if found is None:
             continue
         fields, layout = found
+        reals = _reals(fields)
         # The same layout is the same structure, in this function and in any other.
-        name = f"s_{zlib.crc32(repr(layout).encode()) & 0xFFFFFF:06x}"
+        shape = repr((layout, reals) if reals else layout)
+        name = f"s_{zlib.crc32(shape.encode()) & 0xFFFFFF:06x}"
         structures[name] = layout
+        if reals:
+            context.notes.setdefault("real_fields", {})[name] = reals
         pointers[registers.index(op.varnode.key)] = name
-        _made_members(fields)
+        _made_members(fields, reals)
     return bool(pointers)

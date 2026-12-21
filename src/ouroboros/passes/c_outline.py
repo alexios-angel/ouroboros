@@ -55,9 +55,11 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import c, cs
+from ouroboros.emulation import floating
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.emulation.vm import INDIRECT, RETURNED, VM
 from ouroboros.passes.c_eval import (
+    REAL,
     Answer,
     Kind,
     Machine,
@@ -618,6 +620,9 @@ class Inputs:
     def answer(self, test: int) -> Answer:
         def given(key: tuple[Any, ...], kind: Kind) -> int:
             tag = zlib.crc32(repr(key).encode())
+            if kind[2] == REAL:
+                number = self.edges[(test + tag) % len(self.edges)] + test % 4 / 4
+                return floating.encode(number, kind[0] // 8) or 0
             if kind[2]:
                 return 0x10_0000_0000 + test * 0x100_0000 + (tag & 0xFFFF0)
             if test < len(self.edges):

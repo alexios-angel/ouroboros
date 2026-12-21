@@ -17,7 +17,15 @@ from functools import cache, lru_cache
 from types import UnionType
 from typing import Any
 
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, IntegerAttr, IntegerType, StringAttr, i1
+from xdsl.dialects.builtin import (
+    ArrayAttr,
+    IntAttr,
+    IntegerAttr,
+    IntegerType,
+    StringAttr,
+    UnitAttr,
+    i1,
+)
 from xdsl.ir import Block, Dialect, Operation, ParametrizedAttribute, SSAValue
 from xdsl.irdl import (
     IRDLOperation,
@@ -289,6 +297,9 @@ class CallOp(IRDLOperation):
     target = prop_def(IntAttr)
     inputs = opt_prop_def(ArrayAttr[VarnodeAttr])
     outputs = opt_prop_def(ArrayAttr[VarnodeAttr])
+    # Which arguments are floating-point numbers, and whether the result is one.
+    reals = opt_prop_def(ArrayAttr[IntAttr])
+    returns_real = opt_prop_def(UnitAttr)
     arguments = var_operand_def(IntegerType)
     res = var_result_def(IntegerType)
 
@@ -301,6 +312,8 @@ class CallIndOp(IRDLOperation):
 
     inputs = opt_prop_def(ArrayAttr[VarnodeAttr])
     outputs = opt_prop_def(ArrayAttr[VarnodeAttr])
+    reals = opt_prop_def(ArrayAttr[IntAttr])
+    returns_real = opt_prop_def(UnitAttr)
     callee = operand_def(IntegerType)
     arguments = var_operand_def(IntegerType)
     res = var_result_def(IntegerType)
@@ -356,6 +369,8 @@ class ReturnOp(IRDLOperation):
 
     name = "pcode.return"
 
+    # Whether the value handed back is a floating-point number.
+    returns_real = opt_prop_def(UnitAttr)
     values = var_operand_def(IntegerType)
 
     traits = traits_def(IsTerminator())

@@ -16,6 +16,7 @@
 //! | `lift`         | `lift.py`: one function as decoded                  |
 //! | `ssa`          | the steps of `ssa.py`, which `heritage.py` runs     |
 //! | `prototype`    | `prototype.py`: what calls pass and a function takes |
+//! | `reals`        | when `reals.py` and `lanes.py` have something to do |
 //! | `frame`        | `frame.py`: the stack frame                         |
 //! | `heritage`     | `Heritage.apply` of `heritage.py`: those, in order  |
 //! | `number`       | the Python's whole numbers, in 512 bits             |
@@ -89,6 +90,7 @@ mod merge_blocks;
 mod nested;
 mod number;
 mod prototype;
+mod reals;
 mod regions;
 mod rewrite;
 mod rules;
@@ -472,6 +474,7 @@ pub(crate) mod testing {
             extra_pop: 0,
             integers: vec![register(0, 8), register(8, 8)],
             integer_result: Some(register(0, 8)),
+            reals: vec![register(64, 16)],
             guards: vec![GUARD],
             memory_bigendian: false,
         }

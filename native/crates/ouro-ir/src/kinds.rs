@@ -138,6 +138,7 @@ pub mod opcode {
     pub const FLOAT_LESS: u32 = 43;
     pub const FLOAT_LESSEQUAL: u32 = 44;
     pub const FLOAT_NAN: u32 = 46;
+    pub const ROUND: u32 = 59;
     pub const PIECE: u32 = 62;
     pub const SUBPIECE: u32 = 63;
 }
@@ -189,6 +190,7 @@ pub const OPCODE_NAMES: &[(&str, u32)] = &[
     ("FLOAT_LESS", opcode::FLOAT_LESS),
     ("FLOAT_LESSEQUAL", opcode::FLOAT_LESSEQUAL),
     ("FLOAT_NAN", opcode::FLOAT_NAN),
+    ("ROUND", opcode::ROUND),
     ("PIECE", opcode::PIECE),
     ("SUBPIECE", opcode::SUBPIECE),
 ];
