@@ -431,6 +431,77 @@ def test_shifts_joined_otherwise_or_by_other_counts_are_no_rotation(case: str) -
     assert "rot" not in changed(f)[1]
 
 
+CLAMPED = {
+    "": (0, 255, "max", I32, "clamp(x, 0, 255)"),
+    "min first": (0, 255, "min", I32, "clamp(x, 0, 255)"),
+    "negative": (-128, 127, "max", I32, "clamp(x, -128, 127)"),
+    "unsigned": (16, 4096, "max", U32, "clamp(x, 16, 0x1000)"),
+    "one number": (7, 7, "max", I32, "clamp(x, 7, 7)"),
+    "number first": (0, 255, "max", I32, "clamp(x, 0, 255)"),
+}
+# Cases that stay a `min` and a `max`: bounds the wrong way round, a bound that is not a
+# number, and two of `max`.
+UNCLAMPED = {
+    "wrong way round": (255, 0, "max", I32, ""),
+    "unsigned wrong way round": (0xFFFFFFFF, 1, "max", U32, ""),
+    "low not a number": (None, 255, "max", I32, ""),
+    "high not a number": (0, None, "max", I32, ""),
+    "two of max": (255, 0, "max", I32, ""),
+}
+FLIPPED = {"<": ">", ">": "<"}
+
+
+def compared(f: Built, symbol: str, value: SSAValue, bound: SSAValue, flipped: bool) -> SSAValue:
+    """`value < bound`, or the same comparison written with the bound first."""
+    if flipped:
+        return operation(f, FLIPPED[symbol], bound, value)
+    return operation(f, symbol, value, bound)
+
+
+def bounds(f: Built, case: str) -> tuple[SSAValue, SSAValue]:
+    """The bound the inner `min` or `max` keeps to, and the outer one's. A bound that is
+    not a number is a parameter."""
+    low, high, first, kind, _ = {**CLAMPED, **UNCLAMPED}[case]
+    a = param(f, "a", kind) if None in (low, high) else None
+    near, far = (f.read(a) if n is None else number(f, n, kind) for n in (low, high))
+    return (far, near) if first == "min" else (near, far)
+
+
+def kept_between(f: Built, case: str) -> None:
+    """`t = x < lo ? lo : x; return t > hi ? hi : t;`, or the other way round."""
+    first, kind = {**CLAMPED, **UNCLAMPED}[case][2:4]
+    x, t = param(f, "x", kind), f.local("t", kind)
+    near, far = bounds(f, case)
+    flipped = case == "number first"
+    inner = "<" if first == "max" else ">"
+    test = compared(f, inner, f.read(x), near, flipped)
+    f.statement(f.assign(t, choice(f, test, (near, f.read(x)), kind)))
+    outer = inner if case == "two of max" else FLIPPED[inner]
+    test = compared(f, outer, f.read(t), far, flipped)
+    f.returning(choice(f, test, (far, f.read(t)), kind))
+
+
+@pytest.mark.parametrize("case", CLAMPED)
+def test_a_min_of_a_max_of_numbers_is_a_clamp(case: str, basic: Analysis) -> None:
+    f = Built(CLAMPED[case][3])
+    kept_between(f, case)
+    before, text = changed(f)
+    assert f"return {CLAMPED[case][4]};" in text
+    # The `min` or `max` the clamp was made of is taken away, not left unread.
+    left = [op.abstraction.data for op in f.function.walk() if isinstance(op, cs.ApplyOp)]
+    assert left == ["clamp"]
+    runs = [given((x, 0)) for x in (*EDGES, 6, 8, 15, 16, 126, 127, 128, 255, 256, 4097)]
+    assert agrees(before, f.function, basic, runs) == len(runs)
+
+
+@pytest.mark.parametrize("case", UNCLAMPED)
+def test_a_min_and_a_max_that_keep_nothing_between_numbers_stay(case: str) -> None:
+    f = Built(UNCLAMPED[case][3])
+    kept_between(f, case)
+    text = changed(f)[1]
+    assert "clamp(" not in text and "max(" in text
+
+
 def test_a_rotation_of_a_min_is_written_of_the_min() -> None:
     """`((a < b ? a : b) << n) | ((a < b ? a : b) >> (32 - n))`: the two `min` it holds
     are one value."""
@@ -1215,6 +1286,8 @@ def test_abstractions_are_named_as_each_language_and_version_names_them() -> Non
     divisor = cs.ABSTRACTIONS["gcd"]
     targets = (Target.of("c"), Target.of("c++", "c++14"), Target.of("c++", "c++17"))
     assert [divisor.spelled(target, 32) for target in targets] == ["gcd", "gcd", "std::gcd"]
+    kept = cs.ABSTRACTIONS["clamp"]
+    assert [kept.spelled(target, 32) for target in targets] == ["clamp", "clamp", "std::clamp"]
     length, hashed = cs.ABSTRACTIONS["strlen"], cs.ABSTRACTIONS["fnv1a32"]
     assert [length.spelled(target, 64) for target in targets[:2]] == ["strlen", "std::strlen"]
     assert [hashed.spelled(target, 32) for target in targets[:2]] == ["fnv1a32", "fnv1a32"]

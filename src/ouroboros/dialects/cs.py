@@ -7,11 +7,11 @@ pass that finds one puts it where the C that did the work was, and the printer w
 as the language asked for writes it: `max(a, b)` in C, `std::max(a, b)` in C++.
 
 What each abstraction takes, gives and is called is a row of `ABSTRACTIONS`: what it works
-out for numbers, and of memory where it reads some, which the interpreter of `c` runs,
-and its names, by language and version. An abstraction is added as a row, with a pass that
+out for numbers, and of memory where it reads some, which the interpreter of `c` runs, and
+its names, by language and version. An abstraction is added as a row, with a pass that
 finds it. Where C has no name of its own, the name is the one C programmers use most: the
-Linux kernel's `min`, `max`, `abs`, `swap` and `gcd`, and `rotl32`, `popcount64` or
-`fnv1a32` with the width in the name, as C has no overloading; a reader who wants to
+Linux kernel's `min`, `max`, `clamp`, `abs`, `swap` and `gcd`, and `rotl32`, `popcount64`
+or `fnv1a32` with the width in the name, as C has no overloading; a reader who wants to
 compile the output defines them.
 """
 
@@ -125,6 +125,13 @@ ABSTRACTIONS = {
         Abstraction("min", 2, lambda v, bits, load: min(v), (("", "min"),), (("", "std::min"),)),
         Abstraction("max", 2, lambda v, bits, load: max(v), (("", "max"),), (("", "std::max"),)),
         Abstraction("abs", 1, lambda v, bits, load: abs(v[0]), (("", "abs"),), (("", "std::abs"),)),
+        Abstraction(
+            "clamp",
+            3,
+            lambda v, bits, load: min(max(v[0], v[1]), v[2]),
+            (("", "clamp"),),
+            (("", "clamp"), ("c++17", "std::clamp")),
+        ),
         Abstraction(
             "rotl",
             2,

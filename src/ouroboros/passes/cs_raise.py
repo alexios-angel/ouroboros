@@ -1,20 +1,20 @@
 """The pass `cs`: the abstractions of the `cs` dialect, found in a function raised to C.
 
-A choice between two numbers by their order is their `min` or `max`, and one between a
-number and its negation by its sign is its `abs`; a variable given a number only where
-the number is the larger of the two, or the smaller, is given their `max` or `min`; two
-shifts of one number, one each way, whose counts add up to its width, are a rotation;
-and a value kept in a variable while one place takes another's and then is given back is
-a `swap`. The counts of ones and of leading zeros that p-code has and C has not are
-`popcount` and `clz`, and so are a sum of the counts of the ones of each byte of a
-number, and a loop that takes the lowest one off a number and counts it until none is
-left. A loop that walks the bits of a number to its highest one, or to its lowest, as
-x86's `bsr` and `bsf` are lifted, is the number of that bit, from the count of its
-leading zeros, or of its trailing zeros, `ctz`. Each is put where the C that did its
-work was, and nothing it rests on is guessed: a rewrite holds for every input C gives a
-meaning to. A local array given its first values by stores before anything else is done
-with it is declared with them: as text, as zeros, or as a list of the values of its
-first elements.
+A choice between two numbers by their order is their `min` or `max`, a `min` of a `max`
+of numbers is a `clamp`, and a choice between a number and its negation by its sign is
+its `abs`; a variable given a number only where the number is the larger of the two, or
+the smaller, is given their `max` or `min`; two shifts of one number, one each way, whose
+counts add up to its width, are a rotation; and a value kept in a variable while one
+place takes another's and then is given back is a `swap`. The counts of ones and of
+leading zeros that p-code has and C has not are `popcount` and `clz`, and so are a sum of
+the counts of the ones of each byte of a number, and a loop that takes the lowest one off
+a number and counts it until none is left. A loop that walks the bits of a number to its
+highest one, or to its lowest, as x86's `bsr` and `bsf` are lifted, is the number of that
+bit, from the count of its leading zeros, or of its trailing zeros, `ctz`. Each is put
+where the C that did its work was, and nothing it rests on is guessed: a rewrite holds
+for every input C gives a meaning to. A local array given its first values by stores
+before anything else is done with it is declared with them: as text, as zeros, or as a
+list of the values of its first elements.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
-from ouroboros.passes.c_eval import takes, typed
+from ouroboros.passes.c_eval import fit, takes, typed
 from ouroboros.passes.c_idioms import (
     dereferenced,
     drop,
@@ -220,6 +220,43 @@ def chosen(select: c.SelectOp) -> None:
     made = cs.applied(name, arguments, arguments[0].type)
     placed(made, select)
     replaced(select, recast(made.result, casts, select), list(select.operands))
+
+
+# A number kept between two others
+
+# The other of `min` and `max`: a clamp is a `min` of a `max`, or a `max` of a `min`.
+OTHER = {"min": "max", "max": "min"}
+
+
+def with_number(op: cs.ApplyOp) -> tuple[SSAValue, SSAValue] | None:
+    """For a `min` or a `max` of a value and a number, either way round, the value and
+    the number."""
+    first, second = op.arguments
+    if number(second) is not None:
+        return first, second
+    return (second, first) if number(first) is not None else None
+
+
+def clamped(op: cs.ApplyOp) -> None:
+    """`min(max(x, lo), hi)` and `max(min(x, hi), lo)` as `clamp(x, lo, hi)`, where `lo`
+    and `hi` are numbers and `lo` is at most `hi`, for which the two are one: C++'s
+    `std::clamp` asks that, and the Linux kernel's `clamp` is the first."""
+    outer = with_number(op)
+    inner = None if outer is None else outer[0].owner
+    wanted = OTHER[op.abstraction.data]
+    if outer is None or not isinstance(inner, cs.ApplyOp) or inner.abstraction.data != wanted:
+        return
+    kept = with_number(inner)
+    if kept is None:
+        return
+    low, high = (kept[1], outer[1]) if op.abstraction.data == "min" else (outer[1], kept[1])
+    kind = cast(c.IntType, op.result.type)
+    held = (kind.bits.data, bool(kind.signed.data), 0)
+    if fit(cast(int, number(low)), held) > fit(cast(int, number(high)), held):
+        return
+    made = cs.applied("clamp", [kept[0], low, high], kind)
+    placed(made, op)
+    replaced(op, made.result, list(op.operands))
 
 
 def keeps(cast: c.CastOp, bits: int) -> bool:
@@ -1592,7 +1629,7 @@ class Abstractions:
     and a table of numbers in data nothing writes that is read at indices the function
     bounds is declared as a constant array of what the program holds there. Last, such an
     array of functions that is only called through is typed as an array of pointers to the
-    type they have."""
+    type they have, and a `min` of a `max` of numbers is a `clamp`."""
 
     name = "cs"
 
@@ -1641,3 +1678,5 @@ class Abstractions:
         for op in list(module.walk()):
             if isinstance(op, cs.ApplyOp) and op.abstraction.data in TURNED:
                 counted(op)
+            elif isinstance(op, cs.ApplyOp) and op.abstraction.data in OTHER:
+                clamped(op)
