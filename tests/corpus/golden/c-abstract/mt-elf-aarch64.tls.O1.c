@@ -5,7 +5,7 @@ _Thread_local uint64_t mine;
 
 uint64_t FUN_0101065c(void)
 {
-    return abort();
+    abort();
 }
 
 uint64_t step(uint64_t param_1)

@@ -3,7 +3,7 @@
 
 uint64_t FUN_01010744(void)
 {
-    return abort();
+    abort();
 }
 
 uint64_t length(void)
@@ -36,7 +36,7 @@ uint64_t fresh(void)
 uint64_t stops(uint64_t param_1)
 {
     if ((uint32_t)param_1 != 7) return param_1;
-    return exit(1);
+    exit(1);
 }
 
 int main(uint32_t argc, char **argv)

@@ -16,7 +16,9 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
+from ouroboros.analysis.flow import NORETURN_NAMES
 from ouroboros.core.registry import register_pass
+from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_idioms import (
     LOOPS,
@@ -650,11 +652,29 @@ def hoisted(branch: c.IfOp) -> None:
     block.insert_ops_after(rest, branch)
 
 
+def never_returns(op: Operation | None, program: ProgramDB) -> bool:
+    """Whether `op` is a call of a function that never comes back: one of the C library's
+    (`exit`, `abort`) or one of the program's found not to."""
+    if not isinstance(op, c.CallOp) or op.callee is None:
+        return False
+    function = program.function_named(op.callee.data)
+    return op.callee.data in NORETURN_NAMES or (function is not None and function.noreturn)
+
+
+def returned_call(op: Operation, program: ProgramDB) -> None:
+    """`return f(x);` as `f(x);`, where `f` never comes back to give a value."""
+    if isinstance(op, c.ReturnOp) and never_returns(expression(op.value), program):
+        made = c.ExprOp(regions=[Region()])
+        op.value.move_blocks(made.value)
+        Rewriter.replace_op(op, made)
+
+
 @register_pass
 class Returns:
     """Returns a value from each arm that sets it where a variable only carries it to a
     `return`, takes away the `else` after an arm that goes elsewhere, and the `return;`
-    that ends a function."""
+    that ends a function. A call that never comes back is a statement, not a value
+    returned."""
 
     name = "c_returns"
 
@@ -670,6 +690,9 @@ class Returns:
         for op in list(module.walk(region_first=True)):
             if isinstance(op, c.IfOp):
                 hoisted(op)
+        if context is not None:
+            for op in list(module.walk()):
+                returned_call(op, context.analysis.program)
         last = function.body.block.last_op
         if isinstance(last, c.ReturnOp) and not last.value.blocks:
             Rewriter.erase_op(last)

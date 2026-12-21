@@ -10,7 +10,7 @@ int main(void)
     if ((uint32_t)local_1 == 0) {
         /* in the child process */
         execl("/bin/true", "true", 0);
-        return _exit(127);
+        _exit(127);
     }
     /* in the parent process */
     waitpid(local_1, frame_14, 0);

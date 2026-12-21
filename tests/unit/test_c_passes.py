@@ -840,6 +840,29 @@ def test_an_arm_whose_last_if_goes_elsewhere_both_ways_goes_elsewhere() -> None:
     )
 
 
+def test_a_call_that_never_comes_back_is_a_statement_not_a_value_returned() -> None:
+    f = Built(returns=U32)
+    y, z, p = f.local("y"), f.local("z"), f.local("p", c.PointerType(U32))
+    for test, callee in ((y, "exit"), (z, "fail")):
+        with f.branch(f.read(test)):
+            f.returning(f.call(callee, f.const(1)))
+    with f.branch(f.read(y)):
+        # A call by address is of no function known by name.
+        f.returning(f.add(c.CallOp(operands=[[f.read(p)]], result_types=[U32])))
+    f.returning(f.call("g"))
+    found = {"fail": SimpleNamespace(noreturn=True), "g": SimpleNamespace(noreturn=False)}
+    context = SimpleNamespace(
+        analysis=SimpleNamespace(program=SimpleNamespace(function_named=found.get))
+    )
+    # `exit` is the C library's, and `fail` one of the program's found not to come back.
+    assert f.printed("c_returns", context=context).split("\n\n")[1] == (
+        "    if (y) {\n        exit(1);\n    }\n"
+        "    if (z) {\n        fail(1);\n    }\n"
+        "    if (y) return (*p)();\n"
+        "    return g();\n}\n"
+    )
+
+
 def test_a_function_with_a_label_keeps_its_statements() -> None:
     f = Built()
     f.statement(f.call("g"))
