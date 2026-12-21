@@ -46,7 +46,7 @@ int main(int argc, char **argv)
             }
         } while (local_11);
         if (local_4 <= 0) {
-            local_9 = (uint32_t)(uint64_t)((int64_t)(((uint64_t)(uint32_t)((int64_t)local_4 >> 32) << 32) | ((uint64_t)(uint32_t)local_4)) % 8) > 7;
+            local_9 = (uint32_t)(local_4 % 8) > 7;
             local_5 = 0;
             local_7 = 0;
         } else {

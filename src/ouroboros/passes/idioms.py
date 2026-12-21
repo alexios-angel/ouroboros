@@ -466,6 +466,70 @@ def whole_product(op: Compute, b: Builder) -> SSAValue | None:
     return None
 
 
+def sign_word(value: SSAValue, n: int) -> SSAValue | None:
+    """For `zext(sext(x)[n:]) << 8n`, the top half of `x` widened with its sign moved to
+    the top of a number of `2n` bytes, `x`."""
+    moved = match(value, "INT_LEFT")
+    top = match(moved[0], "INT_ZEXT") if moved and constant(moved[1]) == 8 * n else None
+    piece = match(top[0], "SUBPIECE") if top and size_of(top[0]) == n else None
+    if piece is None or constant(piece[1]) != n or size_of(piece[0]) != 2 * n:
+        return None
+    widened = match(piece[0], "INT_SEXT")
+    return widened[0] if widened is not None else None
+
+
+@rule(GROUP, "INT_OR")
+def joined_sign(op: Compute, b: Builder) -> SSAValue | None:
+    """`zext(sext(x)[n:]) << 8n | zext(x)`, for `x` of `n` bytes, is `sext(x)`.
+
+    The top half of `x` widened with its sign is all copies of that sign. It is how
+    x86's `cdq` and `cqo` give `idiv` a number of two words to divide.
+    """
+    for high, low in (op.inputs, op.inputs[::-1]):
+        inner = match(low, "INT_ZEXT")
+        if inner is None or 2 * size_of(inner[0]) != b.size:
+            continue
+        x = sign_word(high, size_of(inner[0]))
+        if x is not None and same(x, inner[0]):
+            return b.op("INT_SEXT", x)
+    return None
+
+
+def narrow_number(value: SSAValue, size: int) -> int | None:
+    """A constant that `size` bytes hold with its sign, as a number of `size` bytes."""
+    number = constant(value)
+    if number is None:
+        return None
+    wide, bits = 8 * size_of(value), 8 * size
+    signed = number - (1 << wide) if number >> (wide - 1) else number
+    return signed % (1 << bits) if -(1 << (bits - 1)) <= signed < 1 << (bits - 1) else None
+
+
+@rule(GROUP, "SUBPIECE")
+def narrow_division(op: Compute, b: Builder) -> SSAValue | None:
+    """The low part of a signed quotient or remainder of numbers widened with their sign
+    is the quotient or remainder of the numbers themselves: `(int32_t)((int64_t)x % 8)`
+    is `x % 8`.
+
+    It holds for every pair: the least number over -1 has a quotient that wraps to the
+    same number both ways, and a division by 0 is one both ways.
+    """
+    whole, offset = op.inputs
+    for name in ("INT_SDIV", "INT_SREM"):
+        sides = match(whole, name)
+        if sides is None or constant(offset) != 0:
+            continue
+        x, y = match(sides[0], "INT_SEXT"), match(sides[1], "INT_SEXT")
+        if x is None or size_of(x[0]) != b.size:
+            continue
+        if y is not None and size_of(y[0]) == b.size:
+            return b.op(name, x[0], y[0])
+        d = narrow_number(sides[1], b.size)
+        if d is not None:
+            return b.op(name, x[0], b.const(d))
+    return None
+
+
 @register_pass
 class Idioms:
     name = "idioms"

@@ -24,7 +24,7 @@ int main(int argc, char **argv)
         local_5 = 0;
         local_6 = 0;
     } else {
-        local_6 = local_4 <= 0 && (uint32_t)(uint64_t)((int64_t)(((uint64_t)(uint32_t)((int64_t)local_4 >> 32) << 32) | ((uint64_t)(uint32_t)local_4)) % 8) > 7;
+        local_6 = local_4 <= 0 && (uint32_t)(local_4 % 8) > 7;
         local_5 = local_4;
     }
     uint32_t local_7 = local_6 ? local_4 : local_5;

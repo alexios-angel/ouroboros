@@ -203,7 +203,9 @@ def is_division(answer: SSAValue, name: str, x: SSAValue, d: int) -> bool:
 def test_the_rules_are_registered_and_the_pass_is_opt_in() -> None:
     assert rules_in(idioms.GROUP) == [
         "exact_quotient",
+        "joined_sign",
         "masked_quotient",
+        "narrow_division",
         "power_division",
         "power_remainder",
         "remainder",
@@ -413,6 +415,108 @@ def test_halves_of_other_products_are_left_apart() -> None:
     ):
         joined = op("PIECE", top, low, size=8)
         assert idioms.whole_product(joined.owner, Builder(8)) is None  # ty: ignore[invalid-argument-type]
+
+
+def sign_joined(
+    x: SSAValue, offset: int = -1, shift: int = -1, widen: str = "INT_SEXT", sizes: str = ""
+) -> SSAValue:
+    """`zext(widen(x)[offset:]) << shift | zext(x)`, which is the number of two words
+    x86's `cdq` makes of `x` where the piece is the top half and the shift its width.
+    `sizes` makes one of the sizes another: `piece` a piece one byte short, `wide` the
+    widened number one and a half times `x`, and `whole` all three times `x`."""
+    n = bytes_of(x)
+    total = 3 * n if sizes == "whole" else 2 * n
+    widened = op(widen, x, size=3 * n // 2 if sizes == "wide" else 2 * n)
+    at = const(n if offset < 0 else offset, 4)
+    piece = op("SUBPIECE", widened, at, size=n - 1 if sizes == "piece" else n)
+    moved = const(8 * n if shift < 0 else shift, 4)
+    high = op("INT_LEFT", op("INT_ZEXT", piece, size=total), moved, size=total)
+    return op("INT_OR", high, op("INT_ZEXT", x, size=total), size=total)
+
+
+@pytest.mark.parametrize("size", [1, 2, 4])
+def test_a_number_joined_to_the_top_of_its_sign_extension_is_that_extension(size: int) -> None:
+    x = unknown(size)
+    joined = sign_joined(x)
+    sides = match(joined, "INT_OR")
+    assert sides is not None
+    for whole in (joined, op("INT_OR", sides[1], sides[0], size=2 * size)):
+        answer = rewritten(idioms.joined_sign, whole)
+        inner = match(answer, "INT_SEXT")
+        assert inner is not None
+        assert inner[0] is x
+        agree(whole, answer)
+
+
+def test_other_joins_of_halves_are_no_sign_extension() -> None:
+    x, y = unknown(4), unknown(4)
+    other = match(sign_joined(y), "INT_OR")
+    assert other is not None
+    for joined in (
+        # The top half moved one bit short, the low half in its place, the top of a zero
+        # extension, and the top of another number's extension.
+        sign_joined(x, shift=31),
+        sign_joined(x, offset=0),
+        sign_joined(x, widen="INT_ZEXT"),
+        op("INT_OR", other[0], op("INT_ZEXT", x, size=8), size=8),
+        # A piece one byte short, of a number widened too little, and a join wider than
+        # the two halves.
+        sign_joined(x, sizes="piece"),
+        sign_joined(x, sizes="wide"),
+        sign_joined(x, sizes="whole"),
+    ):
+        made = joined.owner
+        assert isinstance(made, Compute)
+        assert idioms.joined_sign(made, Builder(bytes_of(joined))) is None
+
+
+def narrowed(name: str, x: SSAValue, d: SSAValue, widen: str = "INT_SEXT", at: int = 0) -> SSAValue:
+    """`(narrow)(widen(x) name d)`: the low part, or the part at `at`, of a quotient or a
+    remainder of `x` widened to eight bytes."""
+    whole = op(name, op(widen, x, size=8), d, size=8)
+    return op("SUBPIECE", whole, const(at, 4), size=4)
+
+
+@pytest.mark.parametrize("name", ["INT_SDIV", "INT_SREM"])
+def test_a_signed_division_of_widened_numbers_narrowed_is_the_division_of_the_numbers(
+    name: str,
+) -> None:
+    for size in (1, 2, 4):
+        x, y = unknown(size), unknown(size)
+        for d in (
+            op("INT_SEXT", y, size=2 * size),
+            const(8, 2 * size),
+            const(-3 % 256 ** (2 * size), 2 * size),
+            # The least number `size` bytes hold, the last one narrowed.
+            const(-(1 << (8 * size - 1)) % 256 ** (2 * size), 2 * size),
+        ):
+            whole = op(name, op("INT_SEXT", x, size=2 * size), d, size=2 * size)
+            low = op("SUBPIECE", whole, const(0, 4), size=size)
+            answer = rewritten(idioms.narrow_division, low)
+            sides = match(answer, name)
+            assert sides is not None
+            assert sides[0] is x
+            agree(low, answer)
+
+
+def test_other_parts_and_divisions_of_widened_numbers_stay_wide() -> None:
+    x, y, z = unknown(4), unknown(4), unknown(2)
+    for low in (
+        # The top half, a number widened without its sign, and an unsigned division.
+        narrowed("INT_SREM", x, const(8, 8), at=4),
+        narrowed("INT_SREM", x, const(8, 8), widen="INT_ZEXT"),
+        narrowed("INT_REM", x, const(3, 8)),
+        # A divisor widened without its sign, or from a narrower number, and one that four
+        # bytes do not hold with its sign.
+        narrowed("INT_SDIV", x, op("INT_ZEXT", y, size=8)),
+        narrowed("INT_SDIV", x, op("INT_SEXT", z, size=8)),
+        narrowed("INT_SDIV", x, const(1 << 31, 8)),
+        # A dividend widened from a narrower number.
+        narrowed("INT_SDIV", z, const(8, 8)),
+    ):
+        made = low.owner
+        assert isinstance(made, Compute)
+        assert idioms.narrow_division(made, Builder(4)) is None
 
 
 def test_a_quotient_kept_wide_is_extended() -> None:
