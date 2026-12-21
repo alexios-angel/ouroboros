@@ -76,8 +76,8 @@ from ouroboros.sleigh.language import DecodeError
 from ouroboros.sleigh.types import OPCODES, Varnode
 
 # The abstractions of `cs` that work is found to be by testing, where the output asks for
-# abstractions: those no pattern finds, as a loop can be written many ways.
-ALGORITHMS = ("gcd", "strlen", "fnv1a32")
+# abstractions: those a loop can be written for in many ways, more than patterns find.
+ALGORITHMS = ("gcd", "strlen", "fnv1a32", "popcount")
 # How many made-up inputs a function is run on, and in how many a value must be known.
 TESTS = 32
 ENOUGH = 12

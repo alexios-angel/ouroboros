@@ -1171,6 +1171,38 @@ def test_a_string_walked_to_its_zero_is_the_algorithm_of_it_where_the_output_ask
         assert all(run.finished for run in runs) and runs[0].value == runs[1].value, seed
 
 
+def counted() -> Built:
+    """`n = 0; i = 0; while (i < 32) { n += (x >> i) & 1; i++; } return n;`, the count of
+    the ones of `x`, taken bit by bit."""
+    f = Built(U32)
+    x = param(f, "x", U32)
+    n, i = f.local("n", U32), f.local("i", U32)
+    f.statement(f.assign(n, number(f, 0, U32)))
+    f.statement(f.assign(i, number(f, 0, U32)))
+    with f.loop(f.binary("<", f.read(i), number(f, 32, U32))):
+        bit = f.binary("&", f.binary(">>", f.read(x), f.read(i)), number(f, 1, U32))
+        f.statement(f.assign(n, bit, "+"))
+        stepped(f, i)
+    f.returning(f.read(n))
+    return f
+
+
+def test_a_loop_that_counts_each_bit_is_the_count_of_ones_where_the_output_asks(
+    data: Analysis,
+) -> None:
+    """A loop that adds up each bit of a number is `return popcount32(x);` where
+    abstractions are asked for, though no pattern of `cs` finds it, and is left where they
+    are not."""
+    entry = named_in(data, "main").entry
+    for options, wanted in (({}, 0), (ABSTRACT, 1)):
+        f = counted()
+        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted), options
+    (made,) = applied_in(f.function)
+    assert made.abstraction.data == "popcount" and given_names(made) == ["x"]
+
+
 STARTS = (0x10_0000_0000, 0x10_0000_1000)
 
 
