@@ -77,6 +77,14 @@ def drop(value: SSAValue) -> None:
         drop(operand)
 
 
+def tree(value: SSAValue) -> list[Operation]:
+    """The operations of an expression that work out `value`."""
+    op = value.owner
+    if not isinstance(op, Operation) or isinstance(op, c.LocalOp | c.ParamOp):
+        return []
+    return [op, *(found for operand in op.operands for found in tree(operand))]
+
+
 def expression(region: Region) -> Operation | None:
     """The operation an expression region ends in."""
     value = c.expression_of(region)

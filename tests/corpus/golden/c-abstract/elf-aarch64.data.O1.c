@@ -15,16 +15,9 @@ uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
 {
     if (param_2 < 1) return 0;
     uint64_t local_1 = 0;
-    uint64_t local_2 = (uint32_t)param_2;
-    uint64_t *local_3 = param_1 + 1;
-    bool local_5;
-    do {
-        uint64_t local_4 = strlen(*local_3);
-        local_5 = local_2 != 1;
-        local_1 += local_4;
-        local_2--;
-        local_3 += 2;
-    } while (local_5);
+    for (uint64_t i = 0; i < (uint32_t)param_2; i++) {
+        local_1 += strlen(param_1[i * 2 + 1]);
+    }
     return local_1;
 }
 
@@ -33,15 +26,9 @@ uint64_t reverse(uint8_t *param_1)
     uint64_t local_1 = strlen(param_1);
     uint64_t local_2 = local_1 >> 1;
     if (local_2 != 0) {
-        uint8_t *local_3 = param_1 + local_1 - 1;
-        bool local_5;
-        do {
-            swap(*param_1, *local_3);
-            local_5 = local_2 != 1;
-            local_2--;
-            local_3--;
-            param_1++;
-        } while (local_5);
+        for (uint64_t i = 0; i < local_2; i++) {
+            swap(param_1[i], param_1[local_1 - i - 1]);
+        }
     }
     return local_1;
 }

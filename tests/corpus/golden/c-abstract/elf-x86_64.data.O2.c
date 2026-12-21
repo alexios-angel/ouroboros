@@ -44,13 +44,9 @@ uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
 {
     if (param_2 <= 0) return 0;
-    uint64_t *local_1 = param_1;
     uint64_t local_2 = 0;
-    while (1) {
-        uint64_t *local_3 = local_1 + 2;
-        local_2 += strlen(local_1[1]);
-        if (local_3 == param_1 + ((int64_t)param_2 << 1)) break;
-        local_1 = local_3;
+    for (int64_t i = 0; i < param_2; i++) {
+        local_2 += strlen(param_1[i * 2 + 1]);
     }
     return local_2;
 }
@@ -61,14 +57,10 @@ uint64_t reverse(uint64_t param_1)
     uint64_t local_2 = local_1 >> 1;
     if (local_2 == 0) return local_1;
     uint64_t local_3 = param_1 - 1 + local_1;
-    uint64_t local_4 = param_1;
-    uint64_t local_6;
-    do {
-        local_6 = local_4 + 1;
-        swap(*(uint8_t *)local_4, *(uint8_t *)local_3);
-        local_3--;
-        local_4 = local_6;
-    } while (local_6 != local_2 + param_1);
+    for (uint64_t i = 0; i < local_2; i++) {
+        swap(*(uint8_t *)(param_1 + i), *(uint8_t *)(local_3 - i));
+    }
+    local_3 -= local_2;
     return local_3;
 }
 

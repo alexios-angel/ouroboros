@@ -26,7 +26,16 @@ from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import takes, typed
-from ouroboros.passes.c_idioms import dereferenced, drop, expression, implied, number, reads, same
+from ouroboros.passes.c_idioms import (
+    dereferenced,
+    drop,
+    expression,
+    implied,
+    number,
+    reads,
+    same,
+    tree,
+)
 from ouroboros.passes.c_pointers import handed_on, size_of
 from ouroboros.passes.c_raise import CODE
 from ouroboros.passes.c_variables import (
@@ -39,6 +48,7 @@ from ouroboros.passes.c_variables import (
     work_of,
 )
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.cs_loops import walks
 
 # The comparisons a choice of the smaller or the larger is made by, and whether each,
 # true, says its left side is the smaller.
@@ -564,14 +574,6 @@ def added_to(n: SSAValue, before: Operation) -> c.AssignOp:
     work = Block([zero, added, c.YieldOp(operands=[added.result])])
     placed(c.ExprOp(regions=[Region(work)]), before)
     return added
-
-
-def tree(value: SSAValue) -> list[Operation]:
-    """The operations of an expression that work out `value`."""
-    op = value.owner
-    if not isinstance(op, Operation) or isinstance(op, c.LocalOp | c.ParamOp):
-        return []
-    return [op, *(found for operand in op.operands for found in tree(operand))]
 
 
 def passed(statement: Operation | None, kept: SSAValue, place: list[Operation]) -> bool:
@@ -1274,7 +1276,9 @@ def tidied(block: Block) -> None:
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max` (of
     a choice, or of a variable given a number only where it is the larger, or the smaller),
-    `abs`, rotations, byte swaps, counts of bits, loops that count ones and `swap`. Then, in
+    `abs`, rotations, byte swaps, counts of bits, loops that count ones and `swap`, and a
+    loop that walks an array by pointers or counts down as the `for` over an index it was
+    (`cs_loops.py`). Then, in
     each block it wrote one in, a value read once is written where it is read, as `c_copies`
     writes it, since the work an abstraction took the place of may have read it more than
     once, and a read through a pointer with a number added to it is an index, as
@@ -1314,9 +1318,11 @@ class Abstractions:
                 byte_swap(op)
         for block in statement_blocks(module):
             swaps(block)
+        fors = [loop for op in module.ops if isinstance(op, c.FuncOp) for loop in walks(op)]
         made = cut | {
             written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)
         }
+        made |= {loop.body.block for loop in fors}
         for block in statement_blocks(module):
             if block in made:
                 tidied(block)

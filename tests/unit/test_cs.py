@@ -19,7 +19,7 @@ import pytest
 from tests.support import CORPUS, analysed
 from tests.unit.test_c_passes import U32, Built
 from xdsl.dialects.builtin import IntAttr, StringAttr
-from xdsl.ir import Attribute, Operation, SSAValue
+from xdsl.ir import Attribute, Operation, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen.c_high import Writer
@@ -1708,6 +1708,805 @@ def test_numbers_are_named_in_a_list_of_addresses_that_are_all_functions_or_zero
     assert f"t[3] = {{{entries['add']:#x}, {entries['sub']:#x}}};" in alone
 
 
+# Loops that walk an array
+
+WORDS = c.PointerType(U64)
+BYTES = c.PointerType(U8)
+
+
+def step(f: Built, place: SSAValue, symbol: str = "+") -> None:
+    """`place++;`, or `place--;` for `symbol` "-"."""
+    properties = {"op": StringAttr(symbol), "post": IntAttr(1)}
+    made = c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)])
+    f.statement(f.add(made))
+
+
+def loaded(f: Built, pointer: SSAValue, kind: Attribute) -> SSAValue:
+    """`*pointer`, read."""
+    return f.read(f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(kind)])))
+
+
+STARTS = {"walks from memory": c.PointerType(WORDS), "walks another type": BYTES}
+# Which of `walking`'s `p`, `n`, `q` and `t` it hands the address of, for each case that
+# hands one.
+ESCAPES = {"base escapes": 0, "walker escapes": 2, "temp escapes": 3}
+
+
+def walking(f: Built, case: str = "") -> None:
+    """`if (n <= 0) return 0; q = p; while (1) { t = q + 2; g(*(q + 1)); if (t == p +
+    ((int64_t)n << 1)) break; q = t; } return n;`: the second word of each of `n` pairs
+    handed to `g` by a pointer walked over them, as a compiler walks one. A `case` changes
+    one thing: `names taken` declares `i`, `j` and `k`, `walks a parameter` walks a
+    parameter `q`, `walks from memory` starts from `*p`, which `g` may change, `walks
+    another type` from a `uint8_t *p`, `count narrowed` counts the low half of an `int64_t
+    n`, `base escapes`, `walker escapes` and `temp escapes` hand `&p`, `&q` and `&t` to `h`
+    first, `walks in a loop` does it all while `k()` holds, with `q = p` before, `two
+    walks` walks again after the loop by `r` and `u`, `temp kept` hands `t` to `h` after
+    the loop, `read after` gives back `*q`, `set after` sets `q = p` after it, and `walk`,
+    `guarded`, `walk_body`, `ended` and `breaking` say the others."""
+    p = param(f, "p", STARTS.get(case, WORDS))
+    n = param(f, "n", I64 if case == "count narrowed" else I32)
+    m = param(f, "m", I32) if case == "guards another" else n
+    q = param(f, "q", WORDS) if case == "walks a parameter" else f.local("q", WORDS)
+    t = f.local("t", WORDS)
+    for name in ("i", "j", "k") if case == "names taken" else ():
+        f.local(name)
+    if case in ESCAPES:
+        escaped(f, (p, n, q, t)[ESCAPES[case]])
+    outer = contextlib.nullcontext()
+    if case == "walks in a loop":
+        f.statement(f.assign(q, f.read(p)))
+        outer = f.loop(f.call("k"))
+    with outer:
+        walk(f, (p, n, q, t), m, case)
+    if case == "two walks":
+        walk(f, (p, n, f.local("r", WORDS), f.local("u", WORDS)), m, case)
+    if case == "temp kept":
+        f.statement(f.call("h", f.read(t)))
+    if case == "set after":
+        f.statement(f.assign(q, f.read(p)))
+    f.returning(loaded(f, f.read(q), U64) if case == "read after" else f.read(n))
+
+
+def walk(f: Built, places: tuple[SSAValue, ...], m: SSAValue, case: str) -> None:
+    """`if (n <= 0) return 0; q = p; while (1) { ... }`, the test of `m`, the start and the
+    loop of `walking`: `walks in a loop` hands `*q` to `g` first, `start stepped` adds 2
+    to `q` before the loop, `read before` hands `*q` to `g` there, `count moved` takes 1
+    from `n` after the `if`, and `not forever` and `never` test `n` and 0 in place of
+    1."""
+    p, n, q, _ = places
+    if case == "walks in a loop":
+        f.statement(f.call("g", loaded(f, f.read(q), U64)))
+    guarded(f, m, case)
+    f.statement(f.assign(q, base(f, p, case)))
+    if case == "start stepped":
+        f.statement(f.assign(q, number(f, 2, I64), "+"))
+    if case == "read before":
+        f.statement(f.call("g", loaded(f, f.read(q), U64)))
+    if case == "count moved":
+        f.statement(f.assign(n, number(f, 1, I32), "-"))
+    forever = number(f, 0 if case == "never" else 1, I32)
+    with f.loop(f.read(n) if case == "not forever" else forever):
+        walk_body(f, places, case)
+
+
+def escaped(f: Built, place: SSAValue) -> None:
+    """`h(&place);`, after which `h` may change what `place` holds at any time."""
+    address = f.add(c.AddrOp(operands=[place], result_types=[c.PointerType(c.held(place))]))
+    f.statement(f.call("h", address))
+
+
+def base(f: Built, p: SSAValue, case: str) -> SSAValue:
+    """Where `walking` starts its walk: `p`, or `*p` for `walks from memory`."""
+    return loaded(f, f.read(p), WORDS) if case == "walks from memory" else f.read(p)
+
+
+def walked_to(f: Built, start: SSAValue, by: SSAValue, case: str) -> SSAValue:
+    """Where `walking`'s walk ends, `start + by`: `end reversed` writes `by + start`, `end
+    below` `start - by`, and `end from another` `start + 2 + by`."""
+    if case == "end reversed":
+        properties = {"op": StringAttr("+")}
+        return f.add(c.BinaryOp(operands=[by, start], properties=properties, result_types=[WORDS]))
+    if case == "end from another":
+        start = operation(f, "+", start, number(f, 2, I64))
+    return operation(f, "-" if case == "end below" else "+", start, by)
+
+
+def guarded(f: Built, n: SSAValue, case: str) -> None:
+    """`if (n <= 0) return 0;`, the test before the loop of `walking`: `unguarded` has
+    none, `guard equal`, `guard below one` and `guard negative` test `n == 0`, `n < 1` and
+    `n < 0`, `guard unsigned` tests `n <= 0u`, `guards another` tests a parameter `m`,
+    `guard without return` calls `g(0)` there, and `guard sets in else` takes 1 from `n`
+    where the test does not hold."""
+    if case == "unguarded":
+        return
+    tests = {"guard equal": ("==", 0), "guard below one": ("<", 1), "guard negative": ("<", 0)}
+    symbol, k = tests.get(case, ("<=", 0))
+    limit = number(f, k, U32 if case == "guard unsigned" else c.held(n))
+    with f.branch(f.binary(symbol, f.read(n), limit)):
+        if case == "guard without return":
+            f.statement(f.call("g", number(f, 0, U64)))
+        else:
+            f.returning(number(f, 0, U64))
+    guard = f.block.last_op
+    assert isinstance(guard, c.IfOp)
+    if case == "guard sets in else":
+        with f.inside(guard.otherwise.block):
+            f.statement(f.assign(n, number(f, 1, I32), "-"))
+
+
+def walk_body(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`t = q + 2; g(*(q + 1)); if (t == p + ((int64_t)n << 1)) break; q = t;`, the body
+    of `walking`'s loop: `labelled` puts a label first, `temp read first` hands `t` to `g`
+    first, `reads ahead` hands `*(t - 1)` to `g` too, `continues`, `breaks twice` and
+    `goes to` add `if (n == 3) continue;`, `break;` or `goto out;`, `end moves` adds
+    `n++;`, `temp set after` sets `q = t` before the test and `t` after it, `works after`
+    adds `g(0);` after the test, `walked twice` sets `q = t` twice, and `ahead` and
+    `ended` say the others."""
+    _, n, q, t = places
+    if case == "labelled":
+        f.block.add_op(c.LabelOp(properties={"label": StringAttr("out")}))
+    if case == "temp read first":
+        f.statement(f.call("g", f.read(t)))
+    if case != "temp set after":
+        ahead(f, places, case)
+    f.statement(f.call("g", loaded(f, operation(f, "+", f.read(q), number(f, 1, I64)), U64)))
+    if case == "reads ahead":
+        f.statement(f.call("g", loaded(f, operation(f, "-", f.read(t), number(f, 1, I64)), U64)))
+    if case in ("continues", "breaks twice", "goes to"):
+        with f.branch(f.binary("==", f.read(n), number(f, 3, I32))):
+            f.block.add_op(jump(case))
+    if case == "end moves":
+        step(f, n)
+    if case == "temp set after":
+        f.statement(f.assign(q, f.read(t)))
+    ended(f, places, case)
+    if case == "works after":
+        f.statement(f.call("g", number(f, 0, U64)))
+    if case == "temp set after":
+        ahead(f, places, case)
+        return
+    for _ in range(2 if case == "walked twice" else 1):
+        f.statement(f.assign(q, f.read(t)))
+
+
+def ahead(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`t = q + 2;`, the walk a step on, in `walk_body`: `set from another` sets `t = p +
+    2`, `by one` and `by zero` `t = q + 1` and `t = q + 0`, and `temp in a store` sets `t`
+    inside `*(t = p) = q + 2;`."""
+    p, _, q, t = places
+    source = p if case == "set from another" else q
+    by = number(f, {"by one": 1, "by zero": 0}.get(case, 2), I64)
+    value = operation(f, "+", f.read(source), by)
+    if case != "temp in a store":
+        f.statement(f.assign(t, value))
+        return
+    stored = c.DerefOp(operands=[f.assign(t, f.read(p))], result_types=[c.LValueType(U64)])
+    f.statement(f.assign(f.add(stored), value))
+
+
+def jump(case: str) -> Operation:
+    """`continue;`, `break;` or `goto out;`, for `continues`, `breaks twice` and `goes
+    to`."""
+    if case == "goes to":
+        return c.GotoOp(properties={"label": StringAttr("out")}, regions=[Region()])
+    return c.ContinueOp() if case == "continues" else c.BreakOp()
+
+
+def ended(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """The test that ends `walking`'s loop, `breaking`: in `if (n != 7) { ... }` for
+    `breaks inside`, and with `g(0);` in an `else` for `breaks or works`."""
+    outer = contextlib.nullcontext()
+    if case == "breaks inside":
+        outer = f.branch(f.binary("!=", f.read(places[1]), number(f, 7, I32)))
+    with outer:
+        breaking(f, places, case)
+    guard = f.block.last_op
+    assert isinstance(guard, c.IfOp)
+    if case == "breaks or works":
+        with f.inside(guard.otherwise.block):
+            f.statement(f.call("g", number(f, 0, U64)))
+
+
+SCALED = {
+    "multiplied": ("*", 2),
+    "multiplied by four": ("*", 4),
+    "shifted by two": ("<<", 2),
+    "shifted back": ("<<", -1),
+    "by zero": ("*", 0),
+}
+
+
+def breaking(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`if (t == p + ((int64_t)n << 1)) break;`: `SCALED` says what other end some cases
+    work out, `by one` works out `(int64_t)n`, `count narrowed` `(int64_t)(int32_t)n <<
+    1`, `tests before step` and `temp set after` test `q`, `breaks unequal` tests `!=`,
+    `tests reversed` tests `end == t`, and `breaks after work` calls `g(0)` before the
+    `break`; `walked_to` says what `end` is."""
+    p, n, q, t = places
+    symbol, k = SCALED.get(case, ("<<", 1))
+    by = cast(f, f.read(n), I32) if case == "count narrowed" else f.read(n)
+    by = cast(f, by, I64)
+    if case != "by one":
+        by = operation(f, symbol, by, number(f, k, I64))
+    side = f.read(q if case in ("tests before step", "temp set after") else t)
+    end = walked_to(f, base(f, p, case), by, case)
+    sides = (end, side) if case == "tests reversed" else (side, end)
+    with f.branch(f.binary("!=" if case == "breaks unequal" else "==", *sides)):
+        if case == "breaks after work":
+            f.statement(f.call("g", number(f, 0, U64)))
+        f.jump(c.BreakOp)
+
+
+def walked_runs() -> list[Answer]:
+    """Runs of `walking` and `counting_down` over a few counts, 0 among them."""
+    return [ran(n) for n in (0, 1, 2, 3, 8, 9)]
+
+
+def ran(n: int) -> Answer:
+    """The parameters `p` and `n`, and a third, for a count `n`; and `k()` true where it
+    is asked before `2 * n + 3` other calls, which in `walks in a loop` is its first two
+    times."""
+    values = (0x5000_0000, n, 0x6000_0000)
+
+    def answer(key: tuple[Any, ...], kind: Any) -> int:
+        if key[0] == "param":
+            return values[key[1]]
+        return int(key[:2] == ("call", "k") and key[2] < 2 * n + 3)
+
+    return answer
+
+
+# What `walking` declares after the pass, and its first statement.
+GUARDED = "    int64_t i;\n\n    if (n <= 0) return 0;\n"
+
+
+@pytest.mark.parametrize(
+    ("case", "written"),
+    [
+        (
+            "",
+            GUARDED + "    for (i = 0; i < n; i++) {\n"
+            "        g(p[i * 2 + 1]);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # The walk is read after the loop, so it is given what the last time round left
+        # it: the step before the test, and not the one after.
+        (
+            "read after",
+            "    uint64_t *q;\n" + GUARDED + "    q = p;\n"
+            "    for (i = 0; i < n; i++) {\n"
+            "        g(q[i * 2 + 1]);\n"
+            "    }\n"
+            "    q += (n - 1) * 2;\n"
+            "    return *q;\n",
+        ),
+        (
+            "multiplied",
+            GUARDED + "    for (i = 0; i < n; i++) {\n"
+            "        g(p[i * 2 + 1]);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # The end written the other way round, tested the other way round, or a walk by 1.
+        *[
+            (
+                case,
+                GUARDED
+                + "    for (i = 0; i < n; i++) {\n        g(p[i * 2 + 1]);\n    }\n    return n;\n",
+            )
+            for case in ("end reversed", "tests reversed")
+        ],
+        (
+            "by one",
+            GUARDED + "    for (i = 0; i < n; i++) {\n        g(p[i + 1]);\n    }\n    return n;\n",
+        ),
+        # A variable set again after the loop is not given what the loop left it.
+        (
+            "set after",
+            "    uint64_t *q;\n" + GUARDED + "    q = p;\n"
+            "    for (i = 0; i < n; i++) {\n"
+            "        g(q[i * 2 + 1]);\n"
+            "    }\n"
+            "    q = p;\n"
+            "    return n;\n",
+        ),
+        (
+            "guard below one",
+            "    int64_t i;\n\n    if (n < 1) return 0;\n"
+            "    for (i = 0; i < n; i++) {\n"
+            "        g(p[i * 2 + 1]);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # A parameter walked keeps its name, and what it starts at.
+        (
+            "walks a parameter",
+            GUARDED + "    q = p;\n"
+            "    for (i = 0; i < n; i++) {\n"
+            "        g(q[i * 2 + 1]);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # What is read a step ahead of the walk is the element after the index's.
+        (
+            "reads ahead",
+            GUARDED + "    for (i = 0; i < n; i++) {\n"
+            "        g(p[i * 2 + 1]);\n"
+            "        g(p[(i + 1) * 2 - 1]);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # A read of the walk before the loop, after where it starts, is of where it starts.
+        (
+            "read before",
+            GUARDED + "    g(*p);\n"
+            "    for (i = 0; i < n; i++) {\n"
+            "        g(p[i * 2 + 1]);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # The first of two loops takes the first name.
+        (
+            "two walks",
+            "    int64_t i;\n    int64_t j;\n\n"
+            "    if (n <= 0) return 0;\n"
+            "    for (i = 0; i < n; i++) {\n"
+            "        g(p[i * 2 + 1]);\n"
+            "    }\n"
+            "    if (n <= 0) return 0;\n"
+            "    for (j = 0; j < n; j++) {\n"
+            "        g(p[j * 2 + 1]);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # A read before the loop in a loop around it is of what the last walk left.
+        (
+            "walks in a loop",
+            "    uint64_t *q;\n    int64_t i;\n\n    q = p;\n    while (k()) {\n"
+            "        g(*q);\n"
+            "        if (n <= 0) return 0;\n"
+            "        q = p;\n"
+            "        for (i = 0; i < n; i++) {\n"
+            "            g(q[i * 2 + 1]);\n"
+            "        }\n"
+            "        q += (n - 1) * 2;\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+    ],
+)
+def test_a_loop_that_walks_an_array_by_a_pointer_is_a_for_over_an_index(
+    case: str, written: str, basic: Analysis
+) -> None:
+    f = Built(U64)
+    walking(f, case)
+    before, text = changed(f)
+    assert text.endswith(written + "}\n")
+    runs = walked_runs()
+    assert agrees(before, f.function, basic, runs) == len(runs)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # Nothing before the loop shows it runs once or more, as a `while` may not.
+        "unguarded",
+        "guard equal",
+        "guard without return",
+        "guards another",
+        "guard unsigned",
+        "guard negative",
+        "guard sets in else",
+        "count moved",
+        # The count is cut to fewer bits than its variable has.
+        "count narrowed",
+        # It goes on or ends otherwise than by its test.
+        "continues",
+        "breaks twice",
+        "end moves",
+        "breaks unequal",
+        "breaks inside",
+        "not forever",
+        "never",
+        "labelled",
+        "goes to",
+        # Work after the test would be done one time fewer than the work before it.
+        "works after",
+        "breaks after work",
+        "breaks or works",
+        # The walk is not one pointer stepped once a time round.
+        "tests before step",
+        "set from another",
+        "walked twice",
+        "by zero",
+        "temp set after",
+        "temp in a store",
+        # What a function is handed the address of may change at any time.
+        "base escapes",
+        "walker escapes",
+        "temp escapes",
+        # The end is not a count of steps away from where the walk starts.
+        "multiplied by four",
+        "shifted by two",
+        "shifted back",
+        "walks another type",
+        # Where it starts is not what the end is worked out from as the loop starts.
+        "end from another",
+        "end below",
+        "start stepped",
+        "walks from memory",
+        # What is a step ahead of the walk is read before it is set, or after the loop.
+        "temp read first",
+        "temp kept",
+        # Each name an index takes is the function's already.
+        "names taken",
+    ],
+)
+def test_a_loop_whose_count_or_walk_cannot_be_said_keeps_its_shape(case: str) -> None:
+    f = Built(U64)
+    walking(f, case)
+    assert "for (" not in changed(f)[1]
+
+
+def counting_down(f: Built, case: str = "") -> None:
+    """`h = n >> 1; if (h != 0) { e = p + n - 1; do { g(*p, *e); x = h != 1; h--; e--;
+    p++; } while (x); } return n;`: each byte of the first half of `p` handed to `g` with
+    the byte as far from the end, as a compiler counts the times left down to 1. A `case`
+    changes one thing: `signed` counts in an `int64_t`, `narrow` and `narrow by one` in a
+    `uint32_t`, `other kind` steps a `uint32_t` `w` too, `end another type` steps a
+    `uint16_t *e`, `read after` hands `*p` to `g` after the loop, and `into_down` and
+    `down` say the others."""
+    p, n = param(f, "p", BYTES), param(f, "n", U64)
+    kind = I64 if case == "signed" else U32 if case.startswith("narrow") else U64
+    ends = c.PointerType(U16) if case == "end another type" else BYTES
+    h, e, x = f.local("h", kind), f.local("e", ends), f.local("x", c.BOOL)
+    more = [f.local("w", U32)] if case == "other kind" else []
+    half = operation(f, ">>", f.read(n), number(f, 1, U64))
+    f.statement(f.assign(h, half if kind == U64 else cast(f, half, kind)))
+    into_down(f, (p, n, h, e, x, *more), case)
+    if case == "read after":
+        f.statement(f.call("g", loaded(f, f.read(p), U8)))
+    f.returning(f.read(n))
+
+
+def into_down(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`if (h != 0) { ... }`, the test `counting_down` makes before its loop: `returns`
+    leaves the function where `h == 0`, `guard above` and `guard at least` test `h > 0`
+    and `h >= 1`, `in else` puts the loop in the `else`, and `read in else` hands `*p` to
+    `g` there."""
+    n, h = places[1], places[2]
+    kind = c.held(h)
+    if case == "returns":
+        with f.branch(f.binary("==", f.read(h), number(f, 0, kind))):
+            f.returning(f.read(n))
+        down(f, places, case)
+        return
+    symbol = {"guard above": ">", "guard at least": ">="}.get(case, "!=")
+    with f.branch(f.binary(symbol, f.read(h), number(f, int(case == "guard at least"), kind))):
+        if case != "in else":
+            down(f, places, case)
+    branch = f.block.last_op
+    assert isinstance(branch, c.IfOp)
+    if case == "in else":
+        with f.inside(branch.otherwise.block):
+            down(f, places, case)
+    if case == "read in else":
+        with f.inside(branch.otherwise.block):
+            f.statement(f.call("g", loaded(f, f.read(places[0]), U8)))
+
+
+def down(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`e = p + n - 1; do { g(*p, *e); x = h != 1; h--; e--; p++; } while (x);`, the loop
+    of `counting_down`: `moves start` sets `n = 0` before the loop and `start changes`
+    `n = k()` in it, `reads after step` hands `*p` to `g` after the steps, `flag kept`
+    and `end read after` hand `x` and `*e` to `g` after the loop, and `handed_on`,
+    `flagged` and `stepped_down` say the others."""
+    p, n, h, e, x, *more = places
+    end = operation(f, "-", operation(f, "+", f.read(p), f.read(n)), number(f, 1, U64))
+    f.statement(f.assign(e, end))
+    if case == "moves start":
+        f.statement(f.assign(n, number(f, 0, U64)))
+    for w in more:
+        f.statement(f.assign(w, number(f, 0, U32)))
+    with f.repeat(f.read(x)):
+        f.statement(f.call("g", *handed_on(f, places, case)))
+        if case == "start changes":
+            f.statement(f.assign(n, f.call("k")))
+        if case != "tests after":
+            flagged(f, (h, x), case)
+        stepped_down(f, places, case)
+        if case == "tests after":
+            flagged(f, (h, x), case)
+        if case == "reads after step":
+            f.statement(f.call("g", loaded(f, f.read(p), U8)))
+    if case == "flag kept":
+        f.statement(f.call("g", f.read(x)))
+    if case == "end read after":
+        f.statement(f.call("g", loaded(f, f.read(e), U8)))
+
+
+def handed_on(f: Built, places: tuple[SSAValue, ...], case: str) -> list[SSAValue]:
+    """What `down` hands to `g` each time round: `*p`, `*e` and each `w`; `*e` twice for
+    `end read twice`, and as a `uint16_t` for `end another type`."""
+    p, _, _, e, _, *more = places
+    first = loaded(f, f.read(p), U8)
+    kind = U16 if case == "end another type" else U8
+    ends = [loaded(f, f.read(e), kind) for _ in range(2 if case == "end read twice" else 1)]
+    return [first, *ends, *map(f.read, more)]
+
+
+def flagged(f: Built, places: tuple[SSAValue, SSAValue], case: str) -> None:
+    """`x = h != 1;`, which ends `counting_down`'s loop: `to two` tests `h != 2`, `tests
+    after` `h != 0` after the steps, `tests equal` `h == 1`, `breaks` adds `if (h == 5)
+    break;` before it, and `kept across the test` sets `y = k();` before it and hands `y`
+    to `g` after it."""
+    h, x = places
+    kind = c.held(h)
+    if case == "breaks":
+        with f.branch(f.binary("==", f.read(h), number(f, 5, kind))):
+            f.jump(c.BreakOp)
+    kept = f.local("y", U32) if case == "kept across the test" else None
+    if kept is not None:
+        f.statement(f.assign(kept, f.call("k")))
+    last = number(f, {"to two": 2, "tests after": 0}.get(case, 1), kind)
+    f.statement(f.assign(x, f.binary("==" if case == "tests equal" else "!=", f.read(h), last)))
+    if kept is not None:
+        f.statement(f.call("g", f.read(kept)))
+
+
+COUNTS_DOWN = {"counts by two": ("-", 2), "halves": (">>", 1)}
+
+
+def stepped_down(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`h--; e--; p++;`, the steps of `counting_down`'s loop, and `w++;` where there is a
+    `w`: `counts up` steps `h++`, `counts by two` and `halves` `h -= 2` and `h >>= 1`,
+    `steps by assign`, `steps by compound` and `steps down by two` write `e = e - 1`, `e
+    -= 1` and `e -= 2`, and `narrow` and `by two` step `p += 2`."""
+    p, _, h, e, _, *more = places
+    if case in COUNTS_DOWN:
+        symbol, k = COUNTS_DOWN[case]
+        f.statement(f.assign(h, number(f, k, c.held(h)), symbol))
+    else:
+        step(f, h, "+" if case == "counts up" else "-")
+    if case == "steps by assign":
+        f.statement(f.assign(e, operation(f, "-", f.read(e), number(f, 1, I64))))
+    elif case in ("steps by compound", "steps down by two"):
+        f.statement(f.assign(e, number(f, 2 if case == "steps down by two" else 1, I64), "-"))
+    else:
+        step(f, e, "-")
+    if case in ("narrow", "by two"):
+        f.statement(f.assign(p, number(f, 2, I64), "+"))
+    else:
+        step(f, p)
+    for w in more:
+        step(f, w)
+
+
+# The test before `counting_down`'s loop and the loop, as the pass writes them.
+GUARD = "    if (h != 0) {\n"
+LOOP = "        for (i = 0; i < h; i++) {\n            g(p[i], p[n - i - 1]);\n        }\n    }\n"
+
+# Cases written as the first: the flag tested after the steps, and `e` stepped by an
+# assignment or a compound one.
+SAME = ("tests after", "steps by assign", "steps by compound")
+
+
+def counted_down(guard: str, loop: str) -> str:
+    """The C `counting_down` is written as, with `guard` and `loop` its two ways to be."""
+    declared = "    uint64_t h;\n    uint64_t i;\n\n"
+    return declared + "    h = n >> 1;\n" + guard + loop + "    return n;\n"
+
+
+@pytest.mark.parametrize(
+    ("case", "written"),
+    [
+        ("", counted_down(GUARD, LOOP)),
+        (
+            "returns",
+            counted_down(
+                "    if (h == 0) return n;\n",
+                "    for (i = 0; i < h; i++) {\n        g(p[i], p[n - i - 1]);\n    }\n",
+            ),
+        ),
+        *[(case, counted_down(GUARD, LOOP)) for case in SAME],
+        (
+            "guard above",
+            counted_down("    if (h > 0) {\n", LOOP),
+        ),
+        # A step of 2 is the index times 2, a step up or down.
+        (
+            "by two",
+            counted_down(
+                GUARD,
+                "        for (i = 0; i < h; i++) {\n"
+                "            g(p[i * 2], p[n - i - 1]);\n"
+                "        }\n"
+                "    }\n",
+            ),
+        ),
+        (
+            "steps down by two",
+            counted_down(
+                GUARD,
+                "        for (i = 0; i < h; i++) {\n"
+                "            g(p[i], p[n - i * 2 - 1]);\n"
+                "        }\n"
+                "    }\n",
+            ),
+        ),
+        (
+            "guard at least",
+            counted_down("    if (h >= 1) {\n", LOOP),
+        ),
+        # Where the start is changed before or in the loop, the end is read from `e`.
+        (
+            "moves start",
+            "    uint64_t h;\n    uint8_t *e;\n    uint64_t i;\n\n    h = n >> 1;\n"
+            + GUARD
+            + "        e = p + n - 1;\n"
+            "        n = 0;\n"
+            "        for (i = 0; i < h; i++) {\n"
+            "            g(p[i], *(e - i));\n"
+            "        }\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        (
+            "start changes",
+            "    uint64_t h;\n    uint8_t *e;\n    uint64_t i;\n\n    h = n >> 1;\n"
+            + GUARD
+            + "        e = p + n - 1;\n"
+            "        for (i = 0; i < h; i++) {\n"
+            "            g(p[i], *(e - i));\n"
+            "            n = k();\n"
+            "        }\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # What the other arm of the `if` reads is never read after the loop.
+        (
+            "read in else",
+            counted_down(
+                GUARD,
+                "        for (i = 0; i < h; i++) {\n"
+                "            g(p[i], p[n - i - 1]);\n"
+                "        }\n"
+                "    } else {\n"
+                "        g(*p);\n"
+                "    }\n",
+            ),
+        ),
+        # A variable stepped down and read after the loop is taken down by the count.
+        (
+            "end read after",
+            "    uint64_t h;\n    uint8_t *e;\n    uint64_t i;\n\n    h = n >> 1;\n"
+            + GUARD
+            + "        e = p + n - 1;\n"
+            "        for (i = 0; i < h; i++) {\n"
+            "            g(p[i], *(e - i));\n"
+            "        }\n"
+            "        e -= h;\n"
+            "        g(*e);\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # A read after a step is of the element after the index's; a read after the loop
+        # is of what the last time round left.
+        (
+            "reads after step",
+            counted_down(
+                GUARD,
+                "        for (i = 0; i < h; i++) {\n"
+                "            g(p[i], p[n - i - 1]);\n"
+                "            g(p[i + 1]);\n"
+                "        }\n"
+                "    }\n",
+            ),
+        ),
+        (
+            "read after",
+            counted_down(
+                GUARD,
+                "        for (i = 0; i < h; i++) {\n"
+                "            g(p[i], p[n - i - 1]);\n"
+                "        }\n"
+                "        p += h;\n"
+                "    }\n"
+                "    g(*p);\n",
+            ),
+        ),
+        # A variable stepped from where another kind of pointer starts, or read twice
+        # where it starts from a sum, is read from where it is.
+        (
+            "end another type",
+            "    uint64_t h;\n    uint16_t *e;\n    uint64_t i;\n\n    h = n >> 1;\n"
+            + GUARD
+            + "        e = p + n - 1;\n"
+            "        for (i = 0; i < h; i++) {\n"
+            "            g(p[i], *(e - i));\n"
+            "        }\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        (
+            "end read twice",
+            "    uint64_t h;\n    uint8_t *e;\n    uint64_t i;\n\n    h = n >> 1;\n"
+            + GUARD
+            + "        e = p + n - 1;\n"
+            "        for (i = 0; i < h; i++) {\n"
+            "            g(p[i], *(e - i), *(e - i));\n"
+            "        }\n"
+            "    }\n"
+            "    return n;\n",
+        ),
+        # With the test gone, a value set before it and read once after it is written
+        # where it is read.
+        (
+            "kept across the test",
+            counted_down(
+                GUARD,
+                "        for (i = 0; i < h; i++) {\n"
+                "            g(p[i], p[n - i - 1]);\n"
+                "            g(k());\n"
+                "        }\n"
+                "    }\n",
+            ),
+        ),
+    ],
+)
+def test_a_loop_that_counts_the_times_left_down_to_one_is_a_for_over_an_index(
+    case: str, written: str, basic: Analysis
+) -> None:
+    f = Built(U64)
+    counting_down(f, case)
+    before, text = changed(f)
+    assert text.endswith(written + "}\n")
+    runs = walked_runs()
+    assert agrees(before, f.function, basic, runs) == len(runs)
+
+
+def test_a_count_narrower_than_a_pointer_walks_it_by_one_and_is_not_added_to_its_end(
+    basic: Analysis,
+) -> None:
+    # The index of `*(p + n - 1 - i)` would be worked out in a `uint32_t` as `n - 1 - i`.
+    f = Built(U64)
+    counting_down(f, "narrow by one")
+    before, text = changed(f)
+    assert "    uint32_t i;\n" in text
+    assert "g(p[i], *(p + n - 1 - i));" in text
+    runs = walked_runs()
+    assert agrees(before, f.function, basic, runs) == len(runs)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # The count is signed, so `h != 0` leaves it below 1 too.
+        "signed",
+        # Nothing before the loop shows it runs once or more.
+        "in else",
+        # It ends a time early or never, or is read after the loop.
+        "to two",
+        "counts up",
+        "counts by two",
+        "halves",
+        "tests equal",
+        "breaks",
+        "flag kept",
+        # The index would be worked out in a type that wraps where what it stands for
+        # does not.
+        "narrow",
+        "other kind",
+    ],
+)
+def test_a_loop_counted_down_otherwise_keeps_its_shape(case: str) -> None:
+    f = Built(U64)
+    counting_down(f, case)
+    assert "for (" not in changed(f)[1]
+
+
 # The corpus
 
 # What the pass finds in each program, every one of which a test of `basic.c`, `data.c`
@@ -1720,11 +2519,13 @@ def test_numbers_are_named_in_a_list_of_addresses_that_are_all_functions_or_zero
 # lowest byte the compiler worked out from `argc`. The four counts of leading zeros are
 # in the division of 128-bit numbers that zig's runtime links in. For AArch64, `main`'s
 # copy of `reverse` is put back as a call of it, and its swap goes with it. At -O0,
-# `max_of` keeps the larger in its variable by an `if`.
+# `max_of` keeps the larger in its variable by an `if`. In `total_name_length` and
+# `reverse` the compiler walked the arrays by pointers or counted the times left down,
+# and each loop is the `for` over an index it was; at -O0 they keep their index.
 FOUND = {
     "elf-x86_64/data.O0": {"max": 1, "swap": 1},
-    "elf-x86_64/data.O2": {"max": 3, "swap": 1},
-    "elf-aarch64/data.O1": {"max": 1, "swap": 1},
+    "elf-x86_64/data.O2": {"max": 3, "swap": 1, "for": 2},
+    "elf-aarch64/data.O1": {"max": 1, "swap": 1, "for": 2},
     "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1, "fnv1a32": 1},
     "elf-x86_64/wide.O2": {"rotl": 2, "popcount": 1, "fnv1a32": 1},
     "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4, "fnv1a32": 1},
@@ -1772,6 +2573,10 @@ def found_in(function: c.FuncOp) -> Counter[str]:
     )
 
 
+def fors(function: c.FuncOp) -> int:
+    return sum(isinstance(op, c.ForOp) for op in function.walk())
+
+
 def checked(analysis: Analysis) -> tuple[Counter[str], int]:
     """What the pass `cs` finds in a program's functions, raised callee first as
     `ouro decompile` raises them, and how many runs of them end the same before it
@@ -1783,7 +2588,7 @@ def checked(analysis: Analysis) -> tuple[Counter[str], int]:
         if function is None or function.thunk is not None:
             continue
         before, after = raised(analysis, entry)
-        found += found_in(after)
+        found += found_in(after) + Counter({"for": fors(after) - fors(before)})
         told += agrees(before, after, analysis, map(answers, range(12)))
     return found, told
 
