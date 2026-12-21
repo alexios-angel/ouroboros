@@ -490,7 +490,7 @@ class Machine:
                 self.worked(op.regions[0])
             case c.IfOp():
                 self.branch(op)
-            case c.WhileOp() | c.DoOp():
+            case c.WhileOp() | c.DoOp() | c.ForOp():
                 self.loop(op)
             case c.SwitchOp():
                 self.switch(op)
@@ -536,16 +536,35 @@ class Machine:
         elif op.otherwise.blocks:
             self.block(op.otherwise.block)
 
-    def loop(self, op: c.WhileOp | c.DoOp) -> None:
+    def loop(self, op: c.WhileOp | c.DoOp | c.ForOp) -> None:
+        """The body for as long as the test holds, or for ever where a `for` has none: a
+        `do`'s once before the first test, and a `for`'s after its start."""
         first = isinstance(op, c.DoOp)
+        if isinstance(op, c.ForOp) and c.expression_of(op.init) is not None:
+            self.worked(op.init)
         with contextlib.suppress(_Break):
-            while first or self.truth(op.cond):
+            while first or self.holds(op.cond):
                 first = False
-                self.iteration(op.body.block)
+                self.iteration(op)
 
-    def iteration(self, body: Block) -> None:
+    def holds(self, test: Region) -> bool:
+        """Whether a loop's test holds: always where it has none, which spends the step a
+        test of a number would."""
+        if c.expression_of(test) is not None:
+            return self.truth(test)
+        self.left -= 1
+        return True
+
+    def iteration(self, op: c.WhileOp | c.DoOp | c.ForOp) -> None:
+        """A loop's body once, as far as a `continue`, then a `for`'s step. The budget is
+        asked after each time round, so that a loop with no statement in it spends it
+        too."""
         with contextlib.suppress(_Continue):
-            self.block(body)
+            self.block(op.body.block)
+        if isinstance(op, c.ForOp) and c.expression_of(op.step) is not None:
+            self.worked(op.step)
+        if self.left < 0:
+            raise Stuck("its step budget is spent")
 
     def switch(self, op: c.SwitchOp) -> None:
         """The case whose number the value is, and those after it, then the default, as

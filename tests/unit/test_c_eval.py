@@ -186,6 +186,41 @@ def test_a_do_loop_runs_once_before_its_test_and_goes_on_from_a_continue(
     assert counted == (5, 4), "each statement is counted"
 
 
+def test_a_for_loop_starts_then_steps_after_each_time_round_and_after_a_continue(
+    basic: Analysis,
+) -> None:
+    """`s = 0; for (i = 0; i < 5; i += 1) { if (i == 2) continue; s += i; } return s;`"""
+    f = Built(U32)
+    i, s = f.local("i"), f.local("s")
+    f.statement(f.assign(s, number(f, 0)))
+    start = f.region(f.assign(i, number(f, 0)))
+    test = f.region(operation(f, "<", f.read(i), number(f, 5)))
+    step = f.region(f.assign(i, operation(f, "+", f.read(i), number(f, 1))))
+    body = Block()
+    with f.inside(body):
+        with f.branch(operation(f, "==", f.read(i), number(f, 2))):
+            f.jump(c.ContinueOp)
+        f.statement(f.assign(s, operation(f, "+", f.read(s), f.read(i))))
+    f.block.add_op(c.ForOp(regions=[start, test, step, Region(body)]))
+    f.returning(f.read(s))
+    assert ran(f, basic).value == 1 + 3 + 4
+
+
+@pytest.mark.parametrize("tested", [True, False], ids=["while", "for"])
+def test_a_loop_with_nothing_in_it_goes_round_until_its_budget_is_spent(
+    tested: bool, basic: Analysis
+) -> None:
+    """`while (1) {}`, and `for (;;) {}`, which has no test to spend a step on."""
+    f = Built(U32)
+    if tested:
+        with f.loop(number(f, 1)):
+            pass
+    else:
+        f.block.add_op(c.ForOp(regions=[Region(), Region(), Region(), Region(Block())]))
+    f.returning(number(f, 0))
+    assert ran(f, basic).why == "its step budget is spent"
+
+
 def test_assignments_and_steps_keep_to_their_variables_type(basic: Analysis) -> None:
     """`x = 300; x += 3; return x++ * 1000 + x;` for an 8-bit `x`."""
     f = Built(I32)
