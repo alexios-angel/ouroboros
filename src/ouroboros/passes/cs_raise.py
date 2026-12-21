@@ -1119,8 +1119,8 @@ def taken_by_all(program: ProgramDB, listed: c.ListOp) -> int | None:
 
 def table_call_cut(call: c.CallOp, program: ProgramDB) -> Block | None:
     """A call through a table of the program's functions given only as many values as
-    they take, which is all they read; the block of statements it is written in, where
-    it was cut."""
+    they take, which is all they read, with a variable only what was cut read taken away
+    by `unread`; the block of statements it is written in, where it was cut."""
     listed = None if call.callee is not None else table_of(call.arguments[0])
     count = None if listed is None else taken_by_all(program, listed)
     if count is None or len(call.arguments) <= 1 + count:
@@ -1128,10 +1128,28 @@ def table_call_cut(call: c.CallOp, program: ProgramDB) -> Block | None:
     extra = call.arguments[1 + count :]
     if any(effects(tree(value)) for value in extra):
         return None
+    read = [op.place for value in extra for op in tree(value) if isinstance(op, c.ReadOp)]
     call.set_operands(call.operands[: 1 + count])
     for value in dict.fromkeys(extra):
         drop(value)
+    for place in dict.fromkeys(read):
+        unread(place)
     return written_in(call)
+
+
+def unread(place: SSAValue) -> None:
+    """Take away the statements that set a variable nothing reads, where working out what
+    they set it to changes nothing, and the variable too where it is a local one."""
+    users = [use.operation for use in place.uses]
+    sets = [op for op in users if assignment(op.parent_op()) is op]
+    if len(sets) != len(users) or any(effects(work_of(op)) for op in sets):
+        return
+    for op in sets:
+        statement = op.parent_op()
+        assert statement is not None
+        Rewriter.erase_op(statement)
+    if isinstance(place.owner, c.LocalOp):
+        Rewriter.erase_op(place.owner)
 
 
 def kind_listed(program: ProgramDB, listed: c.ListOp) -> c.FunctionType | None:

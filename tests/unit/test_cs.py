@@ -1451,31 +1451,73 @@ def table_called(case: str = "", entries: dict[str, int] | None = None) -> Built
     direct = case in ("read directly", "given one")
     table_filled(f, t, case, entries or {})
     table_touched(f, t, v, case)
+    w = set_before(f, b, case)
     index = [decayed(f, t), f.binary("%", f.read(i), f.const(3))]
     chosen = f.add(c.SubscriptOp(operands=index, result_types=[c.LValueType(U64)]))
     if not direct:
         f.statement(f.assign(v, f.read(chosen), "+" if case == "added to" else ""))
     if case == "written after":
         f.statement(f.assign(element(f, t, 0), f.read(v)))
-    table_call(f, chosen if direct else v, (a, b), case)
+    table_call(f, chosen if direct else v, (a, b, w), case)
     return f
 
 
-def table_call(f: Built, source: SSAValue, values: tuple[SSAValue, SSAValue], case: str) -> None:
+VARIABLE = (
+    "a variable given",
+    "read again",
+    "set by a call",
+    "w set twice",
+    "tested",
+    "a parameter",
+)
+
+
+def set_before(f: Built, b: SSAValue, case: str) -> SSAValue | None:
+    """`w = b / 3;`, from which the call through the table is given `w + w * 2` ("a
+    variable given"), with `g(w);` ("read again"), `w = b * 5;` ("w set twice") or `if (w >
+    1) g();` ("tested") after it, or `w = g();` in its place ("set by a call"), or `w` a
+    parameter ("a parameter"); `w`, or None for another case."""
+    if case not in VARIABLE:
+        return None
+    w = param(f, "w", U32) if case == "a parameter" else f.local("w")
+    value = f.call("g") if case == "set by a call" else f.binary("/", f.read(b), f.const(3))
+    f.statement(f.assign(w, value))
+    if case == "read again":
+        f.statement(f.call("g", f.read(w)))
+    if case == "w set twice":
+        f.statement(f.assign(w, f.binary("*", f.read(b), f.const(5))))
+    if case == "tested":
+        with f.branch(f.binary(">", f.read(w), f.const(1))):
+            f.statement(f.call("g"))
+    return w
+
+
+def handed_third(f: Built, b: SSAValue, w: SSAValue | None, case: str) -> SSAValue:
+    """What the call through the table is given third: `g()` ("a call given"), `w + w *
+    2` where `w` is set before it, else `b`, as a `uint64_t`."""
+    if case == "a call given":
+        return f.call("g")
+    if w is None:
+        return cast(f, f.read(b), U64)
+    return cast(f, f.binary("+", f.read(w), f.binary("*", f.read(w), f.const(2))), U64)
+
+
+def table_call(
+    f: Built, source: SSAValue, values: tuple[SSAValue, SSAValue, SSAValue | None], case: str
+) -> None:
     """`return (*(code *)source)((uint64_t)a, (uint64_t)b, (uint64_t)b, source);`, as a
-    call through a pointer is raised, with `g()` in place of the second `b` ("a call
-    given"), with only `a` and `b` ("given what they take") or only `a` ("given one"),
+    call through a pointer is raised, with what `handed_third` makes in place of the
+    second `b`, with only `a` and `b` ("given what they take") or only `a` ("given one"),
     with `a` cast to a byte instead ("narrowed"), the first `b` cast to a pointer ("a
     pointer made"), or times 3 ("worked on"); what it gives is handed to `g` where the
     table's functions give back a signed number ("signed")."""
-    a, b = values
+    a, b, w = values
     target = cast(f, f.read(source), CODE)
     given = [cast(f, f.read(a), U8 if case == "narrowed" else U64)]
     if case != "given one":
         given.append(cast(f, f.read(b), POINTER if case == "a pointer made" else U64))
     if case not in ("given what they take", "given one"):
-        more = f.call("g") if case == "a call given" else cast(f, f.read(b), U64)
-        given += [more, f.read(source)]
+        given += [handed_third(f, b, w, case), f.read(source)]
     made = f.add(c.CallOp(operands=[[target, *given]], result_types=[U64]))
     if case == "signed":
         made = f.call("g", made)
@@ -1574,6 +1616,34 @@ def test_a_table_of_functions_only_called_through_is_typed_as_pointers_to_them(
     assert line in f.printed("cs", context=SimpleNamespace(analysis=tabled))
     # Sixteen runs, so that a function found signed gives back a negative number in some.
     assert agrees(before, f.function, tabled, map(answers, range(16))) > 0
+
+
+@pytest.mark.parametrize(
+    ("case", "kept"),
+    [
+        ("a variable given", []),
+        ("read again", ["    g(b / 3);\n"]),
+        ("set by a call", ["    uint32_t w;\n", "    w = g();\n"]),
+        ("w set twice", []),
+        ("tested", ["    if (b / 3 > 1) {\n", "        g();\n", "    }\n"]),
+        ("a parameter", []),
+    ],
+)
+def test_a_variable_only_what_a_call_through_a_table_is_not_given_read_goes(
+    case: str, kept: list[str], tabled: Analysis
+) -> None:
+    """`w`, set from what changes nothing and read only by what the call is no longer
+    given, goes with each statement that sets it, a parameter staying one; and stays
+    where it is read again, there written where it is read, or set by a call."""
+    f = table_called(case)
+    before = f.function.clone()
+    lines = f.printed("cs", context=SimpleNamespace(analysis=tabled)).splitlines(keepends=True)
+    assert ("uint32_t w)" in lines[0]) == (case == "a parameter")
+    assert lines[2] == "    uint32_t (*t[3])(uint32_t, uint32_t) = {add, sub, mul};\n"
+    assert lines[-2] == "    return t[i % 3](a, b);\n"
+    assert [line for line in lines[3:-2] if line.strip()] == kept
+    if case == "a variable given":
+        assert agrees(before, f.function, tabled, map(answers, range(8))) > 0
 
 
 # Numbers where functions start

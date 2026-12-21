@@ -77,7 +77,6 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     uint64_t frame_28[3] = {add, sub, mul};
 
     counter++;
-    uint32_t local_1 = param_1 / 3;
     return (*(code *)frame_28[param_1 % 3])((uint64_t)param_2, (uint64_t)param_3);
 }
 
