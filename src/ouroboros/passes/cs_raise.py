@@ -28,6 +28,7 @@ from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import takes, typed
 from ouroboros.passes.c_idioms import dereferenced, drop, expression, implied, number, reads, same
 from ouroboros.passes.c_pointers import handed_on, size_of
+from ouroboros.passes.c_raise import CODE
 from ouroboros.passes.c_variables import (
     assignment,
     effects,
@@ -1054,12 +1055,56 @@ def table_of(value: SSAValue) -> c.ListOp | None:
     if not isinstance(owner, c.ReadOp) or not isinstance(owner.place.owner, c.SubscriptOp):
         return None
     array = array_of(owner.place.owner.base)
-    if array is None or not only_read(array):
-        return None
-    start = cast(c.LocalOp, array.owner).init
-    last = start.block.last_op if start.blocks else None
+    return None if array is None or not only_read(array) else list_declared(array.owner)
+
+
+def list_declared(local: Operation | Block) -> c.ListOp | None:
+    """The list a local array is declared with."""
+    start = local.init if isinstance(local, c.LocalOp) and local.init.blocks else None
+    last = None if start is None else start.block.last_op
     listed = last.operands[0].owner if isinstance(last, c.YieldOp) else None
     return listed if isinstance(listed, c.ListOp) else None
+
+
+def function_of(value: SSAValue, program: ProgramDB) -> str | None:
+    """The name of the function of the program a value is: by its name, or by a number
+    where the function starts."""
+    owner, known = value.owner, number(value)
+    if isinstance(owner, c.NameOp):
+        found = program.function_named(owner.text.data)
+    else:
+        found = None if known is None else program.function_at(known)
+    return None if found is None else found.name
+
+
+def entries_named(listed: c.ListOp, program: ProgramDB, address: int) -> None:
+    """A list of whole numbers as wide as an address, two or more of which are functions of
+    the program and the rest zeros, with each number where a function starts written as
+    its name, as a store of several at once loses them."""
+    values = list(listed.elements)
+    names = [function_of(value, program) for value in values]
+    kept = [name for name, value in zip(names, values, strict=True) if number(value) != 0]
+    width = size_of(cast(c.ArrayType, listed.result.type).element)
+    if width != address or len(kept) < 2 or None in kept:
+        return
+    for index, (value, name) in enumerate(zip(values, names, strict=True)):
+        if name is not None and number(value) is not None:
+            made = c.NameOp(properties={"text": StringAttr(name)}, result_types=[CODE])
+            placed(made, listed)
+            listed.operands[index] = made.result
+            drop(value)
+
+
+def lists_named(function: c.FuncOp, context: FunctionContext | None) -> None:
+    """Each list a local array of `function` is declared with, with the functions it holds
+    named by `entries_named`."""
+    program = None if context is None else context.analysis.program
+    if context is None or program is None:
+        return
+    for op in function.body.block.ops:
+        listed = list_declared(op)
+        if listed is not None:
+            entries_named(listed, program, context.analysis.pointer_size)
 
 
 def taken_by_all(program: ProgramDB, listed: c.ListOp) -> int | None:
@@ -1229,6 +1274,7 @@ class Abstractions:
         for op in module.ops:
             if isinstance(op, c.FuncOp):
                 arrays_started(op, bigendian)
+                lists_named(op, context)
         program = None if context is None else context.analysis.program
         calls = [op for op in module.walk() if isinstance(op, c.CallOp)]
         cut = set() if program is None else {table_call_cut(op, program) for op in calls}

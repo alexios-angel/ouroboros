@@ -1383,13 +1383,17 @@ def named(f: Built, text: str) -> SSAValue:
     return f.add(c.NameOp(properties={"text": StringAttr(text)}, result_types=[CODE]))
 
 
-def table_filled(f: Built, t: SSAValue, case: str) -> None:
-    """`t[0] = add; t[1] = sub; t[2] = mul;`, or what `case` puts in their place."""
+def table_filled(f: Built, t: SSAValue, case: str, entries: dict[str, int]) -> None:
+    """`t[0] = add; t[1] = sub; t[2] = mul;`, or what `case` puts in their place; a
+    function `entries` has is stored as the number where it starts."""
     others = {"a global": "counter", "takes one": "reverse", "of two types": "max_of"}
     last = {**others, "of two kinds": "dot", "a number": ""}.get(case, "mul")
     alike = {"a library's": ("printf",) * 3, "signed": ("dot",) * 3}
     for index, name in enumerate(alike.get(case, ("add", "sub", last))):
-        value = named(f, name) if name else number(f, 16, U64)
+        if name in entries:
+            value = number(f, entries[name], U64)
+        else:
+            value = named(f, name) if name else number(f, 16, U64)
         f.statement(f.assign(element(f, t, index), value))
 
 
@@ -1424,7 +1428,7 @@ def table_touched(f: Built, t: SSAValue, v: SSAValue, case: str) -> None:
         f.statement(f.call("g", f.read(kept.result)))
 
 
-def table_called(case: str = "") -> Built:
+def table_called(case: str = "", entries: dict[str, int] | None = None) -> Built:
     """`t[0] = add; t[1] = sub; t[2] = mul; v = t[i % 3];` and the call `table_call`
     makes through `v`. `case` reads `t[i % 3]` where `v` is read ("read directly"); sets
     `v` twice ("set twice") or adds to it ("added to"); takes the address of `v` or `t`
@@ -1445,7 +1449,7 @@ def table_called(case: str = "") -> Built:
     a = param(f, "a", POINTER if case == "a pointer given" else U32)
     b = param(f, "b", U32)
     direct = case in ("read directly", "given one")
-    table_filled(f, t, case)
+    table_filled(f, t, case, entries or {})
     table_touched(f, t, v, case)
     index = [decayed(f, t), f.binary("%", f.read(i), f.const(3))]
     chosen = f.add(c.SubscriptOp(operands=index, result_types=[c.LValueType(U64)]))
@@ -1570,6 +1574,68 @@ def test_a_table_of_functions_only_called_through_is_typed_as_pointers_to_them(
     assert line in f.printed("cs", context=SimpleNamespace(analysis=tabled))
     # Sixteen runs, so that a function found signed gives back a negative number in some.
     assert agrees(before, f.function, tabled, map(answers, range(16))) > 0
+
+
+# Numbers where functions start
+
+
+def entries_of(analysis: Analysis, *names: str) -> dict[str, int]:
+    """Where each of the program's functions `names` starts."""
+    found = {name: analysis.program.function_named(name) for name in names}
+    return {name: function.entry for name, function in found.items() if function is not None}
+
+
+def test_a_table_of_numbers_where_functions_start_is_one_of_the_functions(
+    tabled: Analysis,
+) -> None:
+    entries = entries_of(tabled, "add", "sub")
+    f = table_called(entries=entries)
+    before = f.function.clone()
+    text = f.printed("cs", context=SimpleNamespace(analysis=tabled))
+    assert "    uint32_t (*t[3])(uint32_t, uint32_t) = {add, sub, mul};\n" in text
+    assert "    return t[i % 3](a, b);\n" in text
+    assert agrees(before, f.function, tabled, map(answers, range(8))) > 0
+
+
+def functions_listed(values: list[str | int], entries: dict[str, int], kind: c.IntType) -> Built:
+    """`t[k] = v;` for each value, a function `entries` has as the number where it starts
+    and another name as it is, then `g(t);`."""
+    f = Built()
+    t = f.local("t", c.ArrayType(kind, IntAttr(3)))
+    for index, value in enumerate(values):
+        if isinstance(value, int) or value in entries:
+            given = number(f, value if isinstance(value, int) else entries[value], kind)
+        else:
+            given = named(f, value)
+        f.statement(f.assign(element(f, t, index), given))
+    f.statement(f.call("g", decayed(f, t)))
+    return f
+
+
+@pytest.mark.parametrize(
+    ("values", "kind", "listed"),
+    [
+        (["add", 0, "mul"], U64, "{add, 0, mul}"),
+        (["add", "sub", 16], U64, "{ADD, SUB, 16}"),
+        (["add", "counter"], U64, "{ADD, counter}"),
+        (["add", 0, 0], U64, "{ADD}"),
+        (["add", "sub"], U32, "{ADD, SUB}"),
+    ],
+)
+def test_numbers_are_named_in_a_list_of_addresses_that_are_all_functions_or_zeros(
+    values: list[str | int], kind: c.IntType, listed: str, tabled: Analysis
+) -> None:
+    """Where two or more elements, as wide as an address, are functions and the rest are
+    zeros: not where one is another number or a global, nor where one is a function."""
+    entries = entries_of(tabled, "add", "sub")
+    text = functions_listed(values, entries, kind).printed(
+        "cs", context=SimpleNamespace(analysis=tabled)
+    )
+    for name, entry in entries.items():
+        listed = listed.replace(name.upper(), f"{entry:#x}")
+    assert f"_t t[3] = {listed};" in text
+    alone = functions_listed(["add", "sub"], entries, U64).printed("cs")
+    assert f"t[3] = {{{entries['add']:#x}, {entries['sub']:#x}}};" in alone
 
 
 # The corpus
