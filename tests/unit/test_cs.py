@@ -19,7 +19,7 @@ import pytest
 from tests.support import CORPUS, analysed
 from tests.unit.test_c_passes import U32, Built
 from xdsl.dialects.builtin import IntAttr, StringAttr
-from xdsl.ir import Attribute, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen.c_high import Writer
@@ -827,6 +827,249 @@ def test_a_count_reads_a_signed_number_as_the_bits_of_its_width() -> None:
     none = {}.get
     assert (ones([-1], 64, none), ones([-2], 32, none), ones([5], 8, none)) == (64, 31, 2)
     assert (zeros([-1], 64, none), zeros([1], 32, none), zeros([0], 16, none)) == (0, 31, 16)
+    trailing = cs.ABSTRACTIONS["ctz"].work
+    assert (trailing([-1], 64, none), trailing([-2], 32, none), trailing([0], 16, none)) == (
+        0,
+        1,
+        16,
+    )
+    assert (trailing([1 << 63], 64, none), trailing([-(1 << 31)], 32, none)) == (63, 31)
+
+
+# Bits found by a loop
+
+# Cases of `scanning` whose loop is the number of a bit of `x`, and what it is written as.
+SCANNED = [
+    ("", "r = 63 - clz64(x);"),
+    ("up", "r = ctz64(x);"),
+    ("masked down", "r = 63 - clz64(x);"),
+    ("32 bits", "r = 31 - clz32(x);"),
+    ("signed", "r = 63 - clz64((uint64_t)x);"),
+    ("not zero", "r = 63 - clz64(x);"),
+    ("no cast", "r = 63 - clz64(x);"),
+]
+# Cases of `scanning` whose loop walks from bit 0 up.
+UP = ("up", "unmasked up", "steps by shifting", "masks two bits", "ors one")
+# Cases of `scanning` whose test takes the bit it walks to from `x >> i`, by an operator
+# and a number.
+BIT_MASKS = {
+    "up": ("&", 1),
+    "masked down": ("&", 1),
+    "steps by shifting": ("&", 1),
+    "masks two bits": ("&", 3),
+    "ors one": ("|", 1),
+}
+
+
+def scanning(f: Built, case: str = "") -> None:
+    """`if (x == 0) r = 63; else { i = 63; do { t = x >> i != 0; if (!t) n = i - 1;
+    r = i; i = n; } while (!t); } return r;`, as x86's `bsr` is lifted, with `x` and `y`
+    of 64 bits, `p` a pointer, `r` of 32 bits, `t` a `bool` and the others of 64 bits. A
+    `case` changes one thing: `up` walks from 0 up, with `(x >> i & 1) != 0` and
+    `n = i + 1`, as `bsf` is lifted; `32 bits`, `signed` and `of pointers` change the
+    type of `x`, `no cast` makes `r` of 64 bits, each of `index`, `test` and `step read
+    after` returns the variable it names, and each of `x`, `t`, `n` and `r in memory`
+    puts the variable it names at `*p`; `walk_guarded`, `bits_walked`, `bit_test`,
+    `step_of` and `index_kept` say what the others change."""
+    kind = {"32 bits": U32, "signed": I64, "of pointers": POINTER}.get(case, U64)
+    x, y, p = param(f, "x", kind), param(f, "y", U64), param(f, "p", POINTER)
+    r = f.local("r", U64 if case == "no cast" else U32)
+    i, t, n = f.local("i", U64), f.local("t", c.BOOL), f.local("n", U64)
+    places = (x, y, p, r, i, t, n)
+    walk_guarded(f, places, case)
+    later = {"index read after": i, "test read after": t, "step read after": n}
+    f.returning(f.read(later.get(case, r)))
+
+
+def two_way(
+    f: Built, test: SSAValue, then: Callable[[], None], otherwise: Callable[[], None]
+) -> None:
+    """`if (test) then else otherwise`, each arm the statements its function makes."""
+    cond = f.region(test)
+    arms = [Block(), Block()]
+    for arm, made in zip(arms, (then, otherwise), strict=True):
+        with f.inside(arm):
+            made()
+    f.block.add_op(c.IfOp(regions=[cond, *(Region(arm) for arm in arms)]))
+
+
+def held_in(f: Built, places: tuple[SSAValue, ...], case: str, name: str) -> SSAValue:
+    """The variable `name` of `scanning`, or `*p` for the case `<name> in memory`."""
+    if case == f"{name} in memory":
+        return f.deref(places[2])
+    return dict(zip(("x", "y", "p", "r", "i", "t", "n"), places, strict=True))[name]
+
+
+def walk_guarded(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`if (x == 0) r = 63; else` the walk of `bits_walked`, `r = 0` for a walk up: `not
+    zero` makes it `if (x != 0)` the walk `else r = 63;`, and `wrong arm` `if (x == 0)`
+    the walk `else r = 63;`; `guard tests another` tests `y`, `guard tests one` whether
+    `x` is 1, and `unguarded` leaves the walk alone."""
+    y, r = places[1], places[3]
+    if case == "unguarded":
+        bits_walked(f, places, case)
+        return
+    tested = y if case == "guard tests another" else held_in(f, places, case, "x")
+    one = 1 if case == "guard tests one" else 0
+    test = f.binary("!=" if case == "not zero" else "==", f.read(tested), number(f, one, U64))
+    found = 0 if case in UP else 63
+    arms = [
+        lambda: f.statement(f.assign(r, number(f, found, c.held(r)))),
+        lambda: bits_walked(f, places, case),
+    ]
+    if case in ("not zero", "wrong arm"):
+        arms = arms[::-1]
+    two_way(f, test, *arms)
+
+
+def bits_walked(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`i = 63; do { t = x >> i != 0; if (!t) n = i - 1; r = i; i = n; } while (!t);`,
+    from 63 or as many bits as `x` has less one, and from 0 for a walk up: `sets x first`
+    puts `x = y;` before it, `no start` leaves out `i = 63;`, `starts elsewhere` makes it
+    `i = 62;` and `starts another` `n = 63;`; `moves on from another` makes the last
+    statement `i = y;` and `moves another on` `y = n;`, `loop tests another` makes the
+    loop's test `!n`, and `more work` adds `y = 0;` to its body."""
+    x, y, i, n = places[0], places[1], places[4], places[6]
+    kind = U32 if case == "x in memory" else c.held(x)
+    width = kind.bits.data if isinstance(kind, c.IntType) else 64
+    if case == "sets x first":
+        f.statement(f.assign(x, f.read(y)))
+    if case != "no start":
+        start = 0 if case in UP else width - (2 if case == "starts elsewhere" else 1)
+        f.statement(f.assign(n if case == "starts another" else i, number(f, start, U64)))
+    tested = n if case == "loop tests another" else held_in(f, places, case, "t")
+    with f.repeat(f.unary("!", f.read(tested))):
+        f.statement(f.assign(held_in(f, places, case, "t"), bit_test(f, places, case)))
+        step_of(f, places, case)
+        index_kept(f, places, case)
+        moved = y if case == "moves on from another" else held_in(f, places, case, "n")
+        f.statement(f.assign(y if case == "moves another on" else i, f.read(moved)))
+        if case == "more work":
+            f.statement(f.assign(y, number(f, 0, U64)))
+
+
+def bit_test(f: Built, places: tuple[SSAValue, ...], case: str) -> SSAValue:
+    """`x >> i != 0`, the test of `bits_walked`, `(x >> i & 1) != 0` for the cases of
+    `BIT_MASKS`, by their operator and number: `shifts left` makes it `x << i`, `tests one
+    bit` `!= 1` and `tests equal` `== 0`."""
+    x = held_in(f, places, case, "x")
+    kind = c.held(x) if isinstance(c.held(x), c.IntType) else U64
+    shift = "<<" if case == "shifts left" else ">>"
+    shifted = operation(f, shift, f.read(x), f.read(places[4]))
+    if case in BIT_MASKS:
+        symbol, by = BIT_MASKS[case]
+        shifted = operation(f, symbol, shifted, number(f, by, kind))
+    test = "==" if case == "tests equal" else "!="
+    return f.binary(test, shifted, number(f, 1 if case == "tests one bit" else 0, kind))
+
+
+def step_of(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`if (!t) n = i - 1;`, the step of `bits_walked`, `n = i + 1` for a walk up: `step
+    tests t` makes it `if (t)` and `step tests not of bits` `if (~t)`, `step has an else`
+    adds `else n = 0;`, `two steps` adds `y = 0;` to its arm, `steps by two` makes it
+    `n = i - 2`, `steps from another` `n = y - 1`, and `steps by shifting` `n = i >> 1`."""
+    y, i = places[1], places[4]
+
+    def then() -> None:
+        stepped = f.read(y if case == "steps from another" else i)
+        by = number(f, 2 if case == "steps by two" else 1, U64)
+        symbol = ">>" if case == "steps by shifting" else ("+" if case in UP else "-")
+        f.statement(f.assign(held_in(f, places, case, "n"), operation(f, symbol, stepped, by)))
+        if case == "two steps":
+            f.statement(f.assign(y, number(f, 0, U64)))
+
+    def otherwise() -> None:
+        if case == "step has an else":
+            f.statement(f.assign(places[6], number(f, 0, U64)))
+
+    test = f.read(held_in(f, places, case, "t"))
+    if case != "step tests t":
+        test = f.unary("~" if case == "step tests not of bits" else "!", test)
+    two_way(f, test, then, otherwise)
+
+
+def index_kept(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`r = i;`, the third statement of `bits_walked`, with C's cast of `i` to the type of
+    `r`: `keeps another` makes it `r = y;` and `keeps in the step` `n = i;`."""
+    y, i, n = places[1], places[4], places[6]
+    place = n if case == "keeps in the step" else held_in(f, places, case, "r")
+    value = f.read(y if case == "keeps another" else i)
+    if c.held(place) != c.held(i):
+        value = cast(f, value, c.held(place), implicit=True)
+    f.statement(f.assign(place, value))
+
+
+@pytest.mark.parametrize(("case", "found"), SCANNED, ids=[case for case, _ in SCANNED])
+def test_a_loop_that_walks_the_bits_of_a_number_to_its_highest_or_lowest_one_is_its_number(
+    case: str, found: str, basic: Analysis
+) -> None:
+    f = Built(U32)
+    scanning(f, case)
+    before, text = changed(f)
+    assert f" {found}\n" in text
+    assert "do {" not in text
+    assert " i = " not in text
+    values = [0, 1, 2, 3, 0x80, 1 << 31, 1 << 63, (1 << 64) - 1, 0x0123_4567_89AB_CDEF, -1]
+    runs = map(given, [(v, 0, 0) for v in values])
+    assert agrees(before, f.function, basic, runs) == len(values)
+
+
+def test_the_lowest_one_found_by_a_loop_is_named_as_each_language_and_version_names_it() -> None:
+    f = Built(U32)
+    scanning(f, "up")
+    changed(f)
+    assert " r = stdc_trailing_zeros(x);\n" in Writer(f.function, False, "c23").text({})
+    assert " r = std::countr_zero(x);\n" in Writer(f.function, True, "c++20").text({})
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # Nothing keeps the loop from being run where `x` is 0, where it would not end.
+        "unguarded",
+        "guard tests another",
+        "guard tests one",
+        "wrong arm",
+        "sets x first",
+        "x in memory",
+        # What is left in the index, the test or the step may be read later.
+        "index read after",
+        "test read after",
+        "step read after",
+        # It works out something else than the number of the highest or the lowest one.
+        "unmasked up",
+        "no start",
+        "starts elsewhere",
+        "starts another",
+        "shifts left",
+        "tests one bit",
+        "tests equal",
+        "masks two bits",
+        "ors one",
+        "step tests t",
+        "step tests not of bits",
+        "step has an else",
+        "two steps",
+        "steps by two",
+        "steps from another",
+        "steps by shifting",
+        "keeps another",
+        "keeps in the step",
+        "moves on from another",
+        "moves another on",
+        "loop tests another",
+        "more work",
+        "of pointers",
+        # It sets memory, which a later reader may see.
+        "t in memory",
+        "n in memory",
+        "r in memory",
+    ],
+)
+def test_a_loop_that_walks_bits_otherwise_or_where_it_may_not_end_stays(case: str) -> None:
+    f = Built(U32)
+    scanning(f, case)
+    assert "do {" in changed(f)[1]
 
 
 # Swaps
@@ -2634,21 +2877,23 @@ def test_a_table_is_named_by_its_address_where_its_name_is_no_c_name(name: str) 
 # copy of one into `main`. For AArch64 a count of ones is a sum of the counts of each
 # byte: one count in `popcount`, and eight counts of a byte in the copy in `main`, whose
 # lowest byte the compiler worked out from `argc`. The four counts of leading zeros are
-# in the division of 128-bit numbers that zig's runtime links in. For AArch64, `main`'s
-# copy of `reverse` is put back as a call of it, and its swap goes with it. At -O0,
-# `max_of` keeps the larger in its variable by an `if`. In `total_name_length` and
-# `reverse` the compiler walked the arrays by pointers or counted the times left down,
-# and each loop is the `for` over an index it was; at -O0 they keep their index. At -O2
-# on x86 and at -O1 on AArch64, `classify` reads what its `switch` gives from a table
-# where its number is at most 7, and the table is declared.
+# in the division of 128-bit numbers that zig's runtime links in; on x86 the one that
+# libgcc links in finds the highest one of the divisor's top word with `bsr`, whose loop
+# is a count of leading zeros taken from 63. For AArch64, `main`'s copy of `reverse` is
+# put back as a call of it, and its swap goes with it. At -O0, `max_of` keeps the larger
+# in its variable by an `if`. In `total_name_length` and `reverse` the compiler walked
+# the arrays by pointers or counted the times left down, and each loop is the `for` over
+# an index it was; at -O0 they keep their index. At -O2 on x86 and at -O1 on AArch64,
+# `classify` reads what its `switch` gives from a table where its number is at most 7,
+# and the table is declared.
 FOUND = {
     "elf-x86_64/basic.O2": {"table": 1},
     "elf-aarch64/basic.O1": {"table": 1},
     "elf-x86_64/data.O0": {"max": 1, "swap": 1},
     "elf-x86_64/data.O2": {"max": 3, "swap": 1, "for": 2},
     "elf-aarch64/data.O1": {"max": 1, "swap": 1, "for": 2},
-    "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1, "fnv1a32": 1},
-    "elf-x86_64/wide.O2": {"rotl": 2, "popcount": 1, "fnv1a32": 1},
+    "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1, "clz": 1, "fnv1a32": 1},
+    "elf-x86_64/wide.O2": {"rotl": 2, "popcount": 1, "clz": 1, "fnv1a32": 1},
     "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4, "fnv1a32": 1},
 }
 

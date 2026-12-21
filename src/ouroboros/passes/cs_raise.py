@@ -8,15 +8,18 @@ and a value kept in a variable while one place takes another's and then is given
 a `swap`. The counts of ones and of leading zeros that p-code has and C has not are
 `popcount` and `clz`, and so are a sum of the counts of the ones of each byte of a
 number, and a loop that takes the lowest one off a number and counts it until none is
-left. Each is put where the C that did its work was, and nothing it rests on is guessed:
-a rewrite holds for every input C gives a meaning to. A local array given its first
-values by stores before anything else is done with it is declared with them: as text,
-as zeros, or as a list of the values of its first elements.
+left. A loop that walks the bits of a number to its highest one, or to its lowest, as
+x86's `bsr` and `bsf` are lifted, is the number of that bit, from the count of its
+leading zeros, or of its trailing zeros, `ctz`. Each is put where the C that did its
+work was, and nothing it rests on is guessed: a rewrite holds for every input C gives a
+meaning to. A local array given its first values by stores before anything else is done
+with it is declared with them: as text, as zeros, or as a list of the values of its
+first elements.
 """
 
 from __future__ import annotations
 
-from typing import TypeGuard, cast
+from typing import NamedTuple, TypeGuard, cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
@@ -48,7 +51,7 @@ from ouroboros.passes.c_variables import (
     work_of,
 )
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.cs_loops import walks
+from ouroboros.passes.cs_loops import binary, load, put, read_later, walks
 
 # The comparisons a choice of the smaller or the larger is made by, and whether each,
 # true, says its left side is the smaller.
@@ -574,6 +577,175 @@ def added_to(n: SSAValue, before: Operation) -> c.AssignOp:
     work = Block([zero, added, c.YieldOp(operands=[added.result])])
     placed(c.ExprOp(regions=[Region(work)]), before)
     return added
+
+
+# The highest and the lowest one of a number, found by a loop
+
+# How x86's `bsr` and `bsf` are lifted, by the way their index `i` steps: down from the top
+# bit while `x >> i` is 0, to the highest one of `x`, whose number is its width less one
+# less its leading zeros; or up from bit 0 while `x >> i & 1` is 0, to the lowest, whose
+# number is its trailing zeros. Stepping down, the test may mask the bit or not, as both
+# find the highest one; stepping up it must, as `x >> i` is not 0 from the start.
+SCANS = {"-": "clz", "+": "ctz"}
+
+
+def read_variable(value: SSAValue) -> SSAValue | None:
+    """The variable `value` reads, if it is a read of one."""
+    read = value.owner
+    return read.place if isinstance(read, c.ReadOp) and variable(read.place) else None
+
+
+def bit_of(value: SSAValue) -> tuple[SSAValue, bool]:
+    """`v & 1` as `v` and True, and anything else as itself and False."""
+    mask = value.owner
+    if isinstance(mask, c.BinaryOp) and mask.op.data == "&" and number(mask.rhs) == 1:
+        return mask.lhs, True
+    return value, False
+
+
+def bit_tested(statement: Operation) -> tuple[SSAValue, SSAValue, SSAValue, bool] | None:
+    """For `t = x >> i != 0;`, the variables `t`, `x` and `i`, `x` a whole number, and
+    False; for `t = (x >> i & 1) != 0;` the same and True."""
+    assign = assignment(statement)
+    test = None if assign is None else assign.value.owner
+    if assign is None or not isinstance(test, c.BinaryOp) or test.op.data != "!=":
+        return None
+    shifted, masked = bit_of(test.lhs)
+    shift = shifted.owner
+    if number(test.rhs) != 0 or not isinstance(shift, c.BinaryOp) or shift.op.data != ">>":
+        return None
+    t, x, i = assign.place, read_variable(shift.lhs), read_variable(shift.rhs)
+    if x is None or i is None or not variable(t):
+        return None
+    return (t, x, i, masked) if isinstance(c.held(x), c.IntType) else None
+
+
+def negates(op: Operation | None, t: SSAValue) -> bool:
+    """Whether `op` is `!t`."""
+    return isinstance(op, c.UnaryOp) and op.op.data == "!" and reads(op.operand, t)
+
+
+def stepped_by_one(statement: Operation, t: SSAValue, i: SSAValue) -> tuple[SSAValue, str] | None:
+    """For `if (!t) n = i - 1;`, with no `else`, the variable `n` and "-"; for `n = i + 1`
+    in its place, `n` and "+"."""
+    if not isinstance(statement, c.IfOp) or statement.otherwise.block.first_op is not None:
+        return None
+    body = list(statement.then.block.ops)
+    step = assignment(body[0]) if len(body) == 1 else None
+    by = None if step is None else step.value.owner
+    if step is None or not isinstance(by, c.BinaryOp) or by.op.data not in SCANS:
+        return None
+    if not negates(expression(statement.cond), t) or number(by.rhs) != 1:
+        return None
+    return (step.place, by.op.data) if reads(by.lhs, i) and variable(step.place) else None
+
+
+def index_read(keep: c.AssignOp, i: SSAValue) -> c.ReadOp | None:
+    """For `r = i;`, where C may cast `i` to the type of `r`, the read of `i`."""
+    value = keep.value
+    if isinstance(value.owner, c.CastOp):
+        value = value.owner.operand
+    read = value.owner
+    return read if isinstance(read, c.ReadOp) and same(read.place, i) else None
+
+
+def moved_on(statement: Operation, i: SSAValue, n: SSAValue) -> bool:
+    """Whether a statement is `i = n;`."""
+    step = assignment(statement)
+    return step is not None and same(step.place, i) and reads(step.value, n)
+
+
+class Scan(NamedTuple):
+    """A loop that finds a bit of `x`: the variables it sets that nothing reads after it,
+    its index `i` first, the way the index steps, and the statement `r = i;`."""
+
+    x: SSAValue
+    temporaries: tuple[SSAValue, SSAValue, SSAValue]
+    way: str
+    keep: Operation
+
+
+def scan_of(loop: c.DoOp) -> Scan | None:
+    """For `do { t = x >> i != 0; if (!t) n = i - 1; r = i; i = n; } while (!t);`, or the
+    same with `(x >> i & 1) != 0` and `n = i + 1`, what the loop is made of: five
+    variables `t`, `x`, `i`, `n` and `r`."""
+    statements = list(loop.body.block.ops)
+    found = bit_tested(statements[0]) if len(statements) == 4 else None
+    if found is None or not negates(expression(loop.cond), found[0]):
+        return None
+    t, x, i, masked = found
+    stepped = stepped_by_one(statements[1], t, i)
+    keep = assignment(statements[2])
+    if stepped is None or keep is None or (stepped[1] == "+" and not masked):
+        return None
+    n, way = stepped
+    if len({t, x, i, n, keep.place}) != 5 or not variable(keep.place):
+        return None
+    if index_read(keep, i) is None or not moved_on(statements[3], i, n):
+        return None
+    return Scan(x, (i, t, n), way, statements[2])
+
+
+def nonzero_in(block: Block, x: SSAValue) -> bool:
+    """Whether `block` runs only where `x` is not 0: it is the `else` of `if (x == 0)`, or
+    what `if (x != 0)` runs."""
+    guard = block.parent_op()
+    test = expression(guard.cond) if isinstance(guard, c.IfOp) else None
+    if not isinstance(test, c.BinaryOp) or number(test.rhs) != 0 or not reads(test.lhs, x):
+        return False
+    assert isinstance(guard, c.IfOp)
+    arms = {"==": guard.otherwise, "!=": guard.then}
+    return arms.get(test.op.data) is block.parent_region()
+
+
+def bit_found(loop: c.DoOp) -> None:
+    """The loop of `scan_of` as `r = 63 - clz64(x);`, the number of the highest one of an
+    `x` of 64 bits, where its index steps down, and as `r = ctz64(x);`, the number of the
+    lowest, where it steps up: how x86's `bsr` and `bsf` find them. The loop must not be
+    run where `x` is 0, where it would not end, so it is the second statement of a block
+    that runs only where `x` is not 0, right after its index is set to where it starts,
+    63 or 0; and none of `t`, `i` and `n` is read after it."""
+    scan = scan_of(loop)
+    begin = loop.prev_op
+    start = assignment(begin)
+    block = loop.parent_block()
+    if scan is None or begin is None or start is None or block is None:
+        return
+    kind = c.held(scan.x)
+    assert isinstance(kind, c.IntType)
+    top = kind.bits.data - 1
+    first = top if scan.way == "-" else 0
+    if block.first_op is not begin or not same(start.place, scan.temporaries[0]):
+        return
+    if number(start.value) != first or not nonzero_in(block, scan.x):
+        return
+    if not any(read_later(place, loop) for place in scan.temporaries):
+        scanned(scan, begin, loop, top)
+
+
+def scanned(scan: Scan, begin: Operation, loop: c.DoOp, top: int) -> None:
+    """`r = i;` of a loop that finds a bit, with the bit `i` ends at worked out with no
+    loop, put where the loop and the statement that starts `i` were."""
+    keep = assignment(scan.keep)
+    read = None if keep is None else index_read(keep, scan.temporaries[0])
+    assert read is not None
+    ops: list[Operation] = []
+    x = load(scan.x, ops)
+    put(ops, read)
+    count = cs.applied(SCANS[scan.way], [unsigned(x, read)], read.result.type)
+    ops = [count]
+    found = count.result
+    if scan.way == "-":
+        highest = c.ConstOp(properties={"value": IntAttr(top)}, result_types=[found.type])
+        ops.append(highest)
+        found = binary("-", highest.result, found, ops)
+    put(ops, read)
+    read.result.replace_all_uses_with(found)
+    Rewriter.erase_op(read)
+    scan.keep.detach()
+    placed(scan.keep, begin)
+    Rewriter.erase_op(begin)
+    Rewriter.erase_op(loop)
 
 
 def passed(statement: Operation | None, kept: SSAValue, place: list[Operation]) -> bool:
@@ -1408,19 +1580,19 @@ def tidied(block: Block) -> None:
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max` (of
     a choice, or of a variable given a number only where it is the larger, or the smaller),
-    `abs`, rotations, byte swaps, counts of bits, loops that count ones and `swap`, and a
-    loop that walks an array by pointers or counts down as the `for` over an index it was
-    (`cs_loops.py`). Then, in
-    each block it wrote one in, a value read once is written where it is read, as `c_copies`
-    writes it, since the work an abstraction took the place of may have read it more than
-    once, and a read through a pointer with a number added to it is an index, as
-    `c_operators` writes it; and a rotation's count is read through to what it was masked or
-    negated from. First, a local array given its first values by stores is declared with
-    them, and a call through such an array of the program's functions is given only as many
-    values as they take, and a table of numbers in data nothing writes that is read at
-    indices the function bounds is declared as a constant array of what the program holds
-    there. Last, such an array of functions that is only called through is typed as an
-    array of pointers to the type they have."""
+    `abs`, rotations, byte swaps, counts of bits, loops that count ones or find the highest
+    or the lowest one, and `swap`, and a loop that walks an array by pointers or counts
+    down as the `for` over an index it was (`cs_loops.py`). Then, in each block it wrote
+    one in, a value read once is written where it is read, as `c_copies` writes it, since
+    the work an abstraction took the place of may have read it more than once, and a read
+    through a pointer with a number added to it is an index, as `c_operators` writes it;
+    and a rotation's count is read through to what it was masked or negated from. First, a
+    local array given its first values by stores is declared with them, and a call through
+    such an array of the program's functions is given only as many values as they take,
+    and a table of numbers in data nothing writes that is read at indices the function
+    bounds is declared as a constant array of what the program holds there. Last, such an
+    array of functions that is only called through is typed as an array of pointers to the
+    type they have."""
 
     name = "cs"
 
@@ -1438,6 +1610,8 @@ class Abstractions:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 ones_counted(op)
+            elif isinstance(op, c.DoOp):
+                bit_found(op)
         for op in list(module.walk()):
             if op.parent_block() is None:
                 continue  # taken away by the rewrite of an expression it was in

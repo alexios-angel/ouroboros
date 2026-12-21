@@ -55,6 +55,12 @@ def _rotated(values: list[int], bits: int, left: bool) -> int:
     return (value << count | value >> (bits - count)) & ((1 << bits) - 1)
 
 
+def _trailing_zeros(value: int, bits: int) -> int:
+    """The zeros below the lowest one of `value`, negative or not, which are all `bits`
+    of them where it is 0: `value & -value` is its lowest one either way."""
+    return (value & -value).bit_length() - 1 if value else bits
+
+
 def _byteswapped(value: int, bits: int) -> int:
     """`value`, of `bits` bits, with its bytes in the other order."""
     return int.from_bytes(value.to_bytes(bits // 8, "little"), "big")
@@ -153,6 +159,13 @@ ABSTRACTIONS = {
             lambda v, bits, load: bits - (v[0] % (1 << bits)).bit_length(),
             (("", "clz{bits}"), ("c23", "stdc_leading_zeros")),
             (("", "clz{bits}"), ("c++20", "std::countl_zero")),
+        ),
+        Abstraction(
+            "ctz",
+            1,
+            lambda v, bits, load: _trailing_zeros(v[0], bits),
+            (("", "ctz{bits}"), ("c23", "stdc_trailing_zeros")),
+            (("", "ctz{bits}"), ("c++20", "std::countr_zero")),
         ),
         Abstraction(
             "bswap",

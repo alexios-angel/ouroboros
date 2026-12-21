@@ -78,17 +78,7 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
             if (param_4 == 0) {
                 local_1 = 63;
             } else {
-                uint64_t local_2 = 63;
-                bool local_3;
-                uint64_t local_4;
-                do {
-                    local_3 = param_4 >> local_2 != 0;
-                    if (!local_3) {
-                        local_4 = local_2 - 1;
-                    }
-                    local_1 = local_2;
-                    local_2 = local_4;
-                } while (!local_3);
+                local_1 = 63 - clz64(param_4);
             }
             if (local_1 != 63) {
                 uint8_t local_5 = (uint8_t)local_1 ^ 0x3f;
