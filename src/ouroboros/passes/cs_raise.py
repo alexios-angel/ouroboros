@@ -269,6 +269,125 @@ def rotation(op: c.BinaryOp) -> None:
     replaced(op, made.result, list(op.operands))
 
 
+# For each bit of a number, lowest first, the bit of another number it is, or None
+# for a bit that is always 0.
+Moved = list[int | None]
+
+
+def moved(value: SSAValue) -> tuple[SSAValue, Moved] | None:
+    """Where each bit of a whole number comes from: where it is one number moved by
+    shifts and masks by numbers, casts between whole numbers, and `|`, `^` or `+` of
+    parts that have no bit set in common, that number, and its bits as `Moved` says;
+    otherwise the value itself, a number of its own. None for an operator C works out in
+    another type than the one it gives, whose value its bits do not say."""
+    kind, op = value.type, value.owner
+    assert isinstance(kind, c.IntType)
+    found = None
+    if isinstance(op, c.CastOp) and isinstance(inner := op.operand.type, c.IntType):
+        inside = moved(op.operand)
+        found = None if inside is None else (inside[0], widened(inside[1], inner, kind))
+    elif isinstance(op, c.BinaryOp) and exact(op):
+        found = parts(op, kind)
+    elif isinstance(op, c.BinaryOp | c.UnaryOp | c.SelectOp):
+        return None
+    return found or (value, list(range(kind.bits.data)))
+
+
+def exact(op: c.BinaryOp) -> bool:
+    """Whether C works a whole-number operator out in the type it gives, as it does where
+    that type is an `int`'s width or more and its sides have it, but for a shift's count."""
+    kind = op.result.type
+    if not isinstance(kind, c.IntType) or kind.bits.data < 32 or op.lhs.type != kind:
+        return False
+    return op.op.data in ("<<", ">>") or op.rhs.type == kind
+
+
+def parts(op: c.BinaryOp, kind: c.IntType) -> tuple[SSAValue, Moved] | None:
+    """The bits of `|`, `^` or `+` of two numbers moved from one, or of one number moved
+    by a mask or a shift by a number."""
+    symbol = op.op.data
+    if symbol in ("|", "^", "+"):
+        return joined(moved(op.lhs), moved(op.rhs))
+    found, by = moved(op.lhs), number(op.rhs)
+    if symbol not in ("&", "<<", ">>") or found is None or by is None:
+        return None
+    bits = shifted(symbol, by, found[1], kind)
+    return None if bits is None else (found[0], bits)
+
+
+def joined(
+    a: tuple[SSAValue, Moved] | None, b: tuple[SSAValue, Moved] | None
+) -> tuple[SSAValue, Moved] | None:
+    """The bits of `|`, `^` or `+` of two numbers moved from one, where no bit is set in
+    both, as then each of the three gives the bits of either."""
+    if a is None or b is None or not same(a[0], b[0]):
+        return None
+    pairs = list(zip(a[1], b[1], strict=True))
+    if any(p is not None and q is not None for p, q in pairs):
+        return None
+    return a[0], [q if p is None else p for p, q in pairs]
+
+
+def shifted(symbol: str, by: int, bits: Moved, kind: c.IntType) -> Moved | None:
+    """`bits` after `& by`, `<< by` or `>> by` in `kind`; None for a shift by more than
+    the width, which C gives no meaning."""
+    width = kind.bits.data
+    if symbol == "&":
+        return [bit if by >> at & 1 else None for at, bit in enumerate(bits)]
+    if not 0 <= by < width:
+        return None
+    if symbol == "<<":
+        return ([None] * by + bits)[:width]
+    return bits[by:] + [bits[-1] if kind.signed.data else None] * by
+
+
+def widened(bits: Moved, inner: c.IntType, kind: c.IntType) -> Moved:
+    """`bits`, of a number of type `inner`, converted to `kind`: cut, or widened with
+    copies of the sign where `inner` is signed and zeros where it is not."""
+    width = kind.bits.data
+    if width <= len(bits):
+        return bits[:width]
+    return bits + [bits[-1] if inner.signed.data else None] * (width - len(bits))
+
+
+def byte_swap(op: c.BinaryOp | c.CastOp) -> bool:
+    """`(x >> 24) | ((x >> 8) & 0xff00) | ((x << 8) & 0xff0000) | (x << 24)` as
+    `bswap32(x)`: each byte of an unsigned number of 16, 32 or 64 bits moved to the
+    other end, by any shifts and masks, as people write it and as x86's `bswap` and
+    AArch64's `rev` are lifted. One of 16 bits is worked out in an `int`, and so is
+    found at the cast back to 16 bits. A wider number with the bytes of its low part
+    swapped is cast to the swap's type first."""
+    kind = op.result.type
+    if not isinstance(kind, c.IntType) or kind.signed.data:
+        return False
+    width = kind.bits.data
+    found = moved(op.result)
+    if width not in (16, 32, 64) or found is None:
+        return False
+    x, bits = found
+    if bits != [(width // 8 - 1 - at // 8) * 8 + at % 8 for at in range(width)]:
+        return False
+    if x.type != kind:
+        cast = c.CastOp(operands=[x], result_types=[kind])
+        placed(cast, op)
+        x = cast.result
+    made = cs.applied("bswap", [x], kind)
+    placed(made, op)
+    replaced(op, made.result, list(op.operands))
+    return True
+
+
+def operated(op: c.BinaryOp) -> None:
+    """The abstraction an operator may be the top of: a byte swap, a count of the ones of
+    each byte of a number, or a rotation."""
+    if byte_swap(op):
+        return
+    if op.op.data == "+":
+        bytes_counted(op)
+    else:
+        rotation(op)
+
+
 def counted(op: cs.ApplyOp) -> None:
     """A rotation by its count with what `residue` takes off taken off, and turned the
     other way where that was a negation: `rotr32(x, -n & 31)` is `rotl32(x, n)`."""
@@ -928,17 +1047,17 @@ def tidied(block: Block) -> None:
 
 @register_pass
 class Abstractions:
-    """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max`
-    (of a choice, or of a variable given a number only where it is the larger, or the
-    smaller), `abs`, rotations, counts of bits, loops that count ones and `swap`. Then, in
-    each block it wrote one in, a value read once is written where it is read, as
-    `c_copies` writes it, since the work an abstraction took the place of may have read
-    it more than once, and a read through a pointer with a number added to it is an
-    index, as `c_operators` writes it; and a rotation's count is read through to what it
-    was masked or negated from. First, a local array given its first values by stores is
-    declared with them, and a call through such an array of the program's functions is
-    given only as many values as they take. Last, such an array that is only called
-    through is typed as an array of pointers to the type the functions have."""
+    """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max` (of
+    a choice, or of a variable given a number only where it is the larger, or the smaller),
+    `abs`, rotations, byte swaps, counts of bits, loops that count ones and `swap`. Then, in
+    each block it wrote one in, a value read once is written where it is read, as `c_copies`
+    writes it, since the work an abstraction took the place of may have read it more than
+    once, and a read through a pointer with a number added to it is an index, as
+    `c_operators` writes it; and a rotation's count is read through to what it was masked or
+    negated from. First, a local array given its first values by stores is declared with
+    them, and a call through such an array of the program's functions is given only as many
+    values as they take. Last, such an array that is only called through is typed as an
+    array of pointers to the type the functions have."""
 
     name = "cs"
 
@@ -963,10 +1082,10 @@ class Abstractions:
                 extreme_kept(op)
             elif isinstance(op, c.IntrinsicOp):
                 count(op)
-            elif isinstance(op, c.BinaryOp) and op.op.data == "+":
-                bytes_counted(op)
             elif isinstance(op, c.BinaryOp):
-                rotation(op)
+                operated(op)
+            elif isinstance(op, c.CastOp):
+                byte_swap(op)
         for block in statement_blocks(module):
             swaps(block)
         made = cut | {

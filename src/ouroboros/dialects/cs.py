@@ -55,6 +55,11 @@ def _rotated(values: list[int], bits: int, left: bool) -> int:
     return (value << count | value >> (bits - count)) & ((1 << bits) - 1)
 
 
+def _byteswapped(value: int, bits: int) -> int:
+    """`value`, of `bits` bits, with its bytes in the other order."""
+    return int.from_bytes(value.to_bytes(bits // 8, "little"), "big")
+
+
 def _string(address: int, bits: int, load: Load) -> bytes | None:
     """The bytes of the string at `address`, to its zero byte; None where one of them is
     not known, or no zero comes within `LONGEST` bytes. An address wraps at `bits`, as
@@ -148,6 +153,13 @@ ABSTRACTIONS = {
             lambda v, bits, load: bits - (v[0] % (1 << bits)).bit_length(),
             (("", "clz{bits}"), ("c23", "stdc_leading_zeros")),
             (("", "clz{bits}"), ("c++20", "std::countl_zero")),
+        ),
+        Abstraction(
+            "bswap",
+            1,
+            lambda v, bits, load: _byteswapped(v[0], bits),
+            (("", "bswap{bits}"),),
+            (("", "bswap{bits}"), ("c++23", "std::byteswap")),
         ),
         Abstraction(
             "strlen", 1, _of_string(len), (("", "strlen"),), (("", "std::strlen"),), reads=True

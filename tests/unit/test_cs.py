@@ -431,6 +431,156 @@ def test_a_rotation_by_a_masked_or_negated_count_is_by_the_count_itself() -> Non
 # Counts of bits
 
 
+# Byte swaps
+
+
+def wide(f: Built, x: SSAValue, kind: c.IntType) -> SSAValue:
+    """`x`, of type `kind`, read and widened to 32 bits where it is narrower, as C and a
+    machine of 32-bit registers work on it."""
+    return f.read(x) if kind.bits.data >= 32 else cast(f, f.read(x), U32)
+
+
+def moved_byte(f: Built, value: SSAValue, at: int, form: str, kind: c.IntType) -> SSAValue:
+    """The byte of `value`, a number of type `kind`, at bit `at` moved to the other end of
+    it: masked and then shifted, as x86's `bswap` is lifted, or shifted and then masked,
+    as people write it."""
+    to = kind.bits.data - 8 - at
+    symbol, by = ("<<", to - at) if to > at else (">>", at - to)
+    if form == "masks first":
+        return operation(f, symbol, masked(f, value, 0xFF << at), number(f, by, U32))
+    return masked(f, operation(f, symbol, value, number(f, by, U32)), 0xFF << to)
+
+
+def halves_swapped(f: Built, x: SSAValue, step: int, kind: c.IntType) -> SSAValue:
+    """`x` with its bytes in the other order as AArch64's `rev` is lifted: each two bytes
+    swapped, then each two of those, up to the two halves, of `step` bits each."""
+    bits = kind.bits.data
+    first = wide(f, x, kind) if step == 8 else halves_swapped(f, x, step // 2, kind)
+    second = wide(f, x, kind) if step == 8 else halves_swapped(f, x, step // 2, kind)
+    if step * 2 != bits:
+        high = sum(((1 << step) - 1) << at for at in range(step, bits, 2 * step))
+        first, second = masked(f, first, high), masked(f, second, high >> step)
+    right = operation(f, ">>", first, number(f, step, U32))
+    return operation(f, "|", right, operation(f, "<<", second, number(f, step, U32)))
+
+
+@pytest.mark.parametrize("bits", [16, 32, 64])
+@pytest.mark.parametrize("form", ["masks first", "shifts first", "pairs", "added"])
+def test_each_byte_of_a_number_moved_to_the_other_end_is_a_byte_swap(
+    form: str, bits: int, basic: Analysis
+) -> None:
+    kind = c.IntType.of(bits)
+    f = Built(kind)
+    x = param(f, "x", kind)
+    if form == "pairs":
+        swapped = halves_swapped(f, x, bits // 2, kind)
+    else:
+        moves = [moved_byte(f, wide(f, x, kind), at, form, kind) for at in range(0, bits, 8)]
+        joined = "+" if form == "added" else "|"
+        swapped = reduce(lambda a, b: operation(f, joined, a, b), moves)
+    f.returning(swapped if bits > 16 else cast(f, swapped, kind))
+    before, text = changed(f)
+    assert f"return bswap{bits}(x);" in text
+    assert "return std::byteswap(x);" in Writer(f.function, True, "c++23").text({})
+    values = [0, 1, 0x80, 0x1234, 0xDEAD_BEEF, 0x0123_4567_89AB_CDEF, -1]
+    inputs = [(value % (1 << bits),) for value in values]
+    assert agrees(before, f.function, basic, map(given, inputs)) == len(inputs)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["kept", "twice", "doubled", "missing", "two numbers", "signed", "halves", "subtracted", "far"],
+)
+def test_bytes_moved_otherwise_are_no_byte_swap(case: str) -> None:
+    """The four moves of a byte swap of 32 bits, but for what `case` changes: the second
+    byte left where it is, moved where the first goes, moved there as well, or not there;
+    a byte of another number; a signed number; the two halves swapped, which is a
+    rotation; or the last byte moved by a subtraction or by a shift past the width."""
+    kind = I32 if case == "signed" else U32
+    f = Built(kind)
+    x, y = param(f, "x", kind), param(f, "y", kind)
+    form = "shifts first" if case == "signed" else "masks first"
+    if case == "halves":
+        moves = [operation(f, symbol, f.read(x), number(f, 16, U32)) for symbol in (">>", "<<")]
+    else:
+        moves = [moved_byte(f, f.read(x), at, form, kind) for at in range(0, 32, 8)]
+    if case == "kept":
+        moves[1] = masked(f, f.read(x), 0xFF00)
+    elif case in ("twice", "doubled"):
+        first = operation(f, "<<", masked(f, f.read(x), 0xFF00), number(f, 16, U32))
+        moves[1:2] = [first] if case == "twice" else [moves[1], first]
+    elif case == "missing":
+        del moves[1]
+    elif case == "two numbers":
+        moves[1] = moved_byte(f, f.read(y), 8, form, kind)
+    elif case in ("subtracted", "far"):
+        symbol, by = ("-", 24) if case == "subtracted" else (">>", 56)
+        moves[3] = operation(f, symbol, masked(f, f.read(x), 0xFF00_0000), number(f, by, U32))
+    f.returning(reduce(lambda a, b: operation(f, "|", a, b), moves))
+    assert "bswap" not in changed(f)[1]
+
+
+def test_a_swap_of_what_is_no_move_of_one_number_is_of_that_value(basic: Analysis) -> None:
+    """The bytes of the low half of a sum of 64 bits swapped: the sum is moved from no one
+    number, so it is the number swapped, cast to the 32 bits swapped."""
+    f = Built(U32)
+    a, b = param(f, "a", U64), param(f, "b", U64)
+    low = [cast(f, operation(f, "+", f.read(a), f.read(b)), U32) for _ in range(4)]
+    moves = [moved_byte(f, low[at // 8], at, "masks first", U32) for at in range(0, 32, 8)]
+    f.returning(reduce(lambda x, y: operation(f, "|", x, y), moves))
+    before, text = changed(f)
+    assert "return bswap32((uint32_t)(a + b));" in text
+    inputs = [(0x1_2345_6789, 0xFFFF_FFFF_0000_0001), (0, 0), (2**64 - 1, 2)]
+    assert agrees(before, f.function, basic, map(given, inputs)) == len(inputs)
+
+
+@pytest.mark.parametrize("case", ["narrow", "narrow sum", "sign widened"])
+def test_two_bytes_swapped_as_c_works_them_out_otherwise_are_no_byte_swap(case: str) -> None:
+    """The two bytes of 16 bits swapped, but for what C does that `case` changes: the
+    shifts worked out in 16 bits, which C works out in an `int` that keeps the bits moved
+    past the sixteenth; a sum of two numbers of 16 bits widened, which C works out in an
+    `int` with its carry; or a signed number widened, which C fills with copies of its
+    sign."""
+    f = Built(U32 if case == "narrow" else U16)
+    x, y = param(f, "x", I16 if case == "sign widened" else U16), param(f, "y", U16)
+
+    def side() -> SSAValue:
+        if case == "narrow":
+            return f.read(x)
+        sum_ = operation(f, "+", f.read(x), f.read(y)) if case == "narrow sum" else f.read(x)
+        return cast(f, sum_, U32)
+
+    right = operation(f, ">>", side(), number(f, 8, U32))
+    swapped = operation(f, "|", right, operation(f, "<<", side(), number(f, 8, U32)))
+    f.returning(cast(f, swapped, U32 if case == "narrow" else U16))
+    assert "bswap" not in changed(f)[1]
+
+
+@pytest.mark.parametrize("case", ["signed side", "signed shift", "wide mask"])
+def test_bytes_moved_where_c_works_in_another_type_are_no_byte_swap(case: str) -> None:
+    """A byte swap of 32 bits but for the type C works an operator out in: a right shift
+    of the number cast to a signed one, given an unsigned type or a signed one, which C
+    fills with copies of its sign; or a mask of 64 bits, with which C keeps the bits
+    moved past the 32nd."""
+    f = Built(U32)
+    x = param(f, "x", U32)
+    ats = range(8, 32, 8) if case == "wide mask" else range(0, 24, 8)
+    moves = [moved_byte(f, f.read(x), at, "masks first", U32) for at in ats]
+    if case == "wide mask":
+        low = operation(f, "&", f.read(x), number(f, 0xFFFF, U64))
+        moves.insert(0, operation(f, "<<", low, number(f, 24, U32)))
+    else:
+        signed = cast(f, masked(f, f.read(x), 0xFF00_0000), I32)
+        kind = U32 if case == "signed side" else I32
+        shift = {"op": StringAttr(">>")}
+        made = c.BinaryOp(
+            operands=[signed, number(f, 24, U32)], properties=shift, result_types=[kind]
+        )
+        moves.append(f.add(made) if kind == U32 else cast(f, f.add(made), U32))
+    f.returning(reduce(lambda a, b: operation(f, "|", a, b), moves))
+    assert "bswap" not in changed(f)[1]
+
+
 def intrinsic(f: Built, name: str, value: SSAValue, kind: Attribute) -> SSAValue:
     """p-code's operation `name` of `value`, which C has no operator for."""
     properties = {"callee": StringAttr(name)}
