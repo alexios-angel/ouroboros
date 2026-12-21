@@ -37,12 +37,7 @@ uint32_t rotl(uint32_t param_1, uint32_t param_2)
 
 uint32_t popcount(uint64_t param_1)
 {
-    uint32_t local_1 = 0;
-    while (param_1 != 0) {
-        param_1 &= param_1 - 1;
-        local_1++;
-    }
-    return local_1;
+    return popcount64(param_1);
 }
 
 uint32_t hash(uint8_t *param_1)

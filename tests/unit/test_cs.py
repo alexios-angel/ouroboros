@@ -433,6 +433,118 @@ def test_a_count_of_what_is_not_a_number_is_left() -> None:
     assert "return POPCOUNT(p);" in changed(f)[1]
 
 
+def counting_ones(f: Built, case: str = "") -> None:
+    """`n = 0; while (x != 0) { x &= x - 1; n++; } return n;`: the ones of `x` counted
+    by taking the lowest off until none is left. A `case` changes one thing: `signed`
+    counts a signed `x`, `from one` starts `n` at 1, `boolean count` counts in a `bool`,
+    `address taken` hands `&x` to `g` first, `starts another` sets `y = 0` right before
+    the loop, `tests equal` and `tests y` test `x == 0` and `y != 0`, `to one` tests
+    `x != 1`, `read after` gives back `n + x`, and `ones_body` says the others."""
+    kind = I32 if case == "signed" else U64
+    x = param(f, "x", kind)
+    y = param(f, "y", POINTER if case == "counts in memory" else kind)
+    n = f.local("n", c.BOOL if case == "boolean count" else U32)
+    if case == "address taken":
+        f.statement(f.call("g", f.add(c.AddrOp(operands=[x], result_types=[c.PointerType(kind)]))))
+    f.statement(f.assign(n, f.const(1 if case == "from one" else 0)))
+    if case == "starts another":
+        f.statement(f.assign(y, number(f, 0, kind)))
+    test = f.read(y if case == "tests y" else x)
+    symbol = "==" if case == "tests equal" else "!="
+    with f.loop(f.binary(symbol, test, number(f, int(case == "to one"), kind))):
+        ones_body(f, (x, y, n), kind, case)
+    f.returning(operation(f, "+", f.read(n), f.read(x)) if case == "read after" else f.read(n))
+
+
+def ones_body(f: Built, places: tuple[SSAValue, ...], kind: Attribute, case: str) -> None:
+    """`x &= x - 1; n++;`, the body of the loop of `counting_ones`: `turned` puts its two
+    statements the other way round, `more work` adds `y = x;`, `clears another` makes the
+    first `x &= y - 1;`, `counts down` makes it `x = x - 1;`, `and plus` `x &= x + 1;`
+    and `minus two` `x &= x - 2;`, and `counted_by` says the others."""
+    x, y, _ = places
+    cleared = y if case == "clears another" else x
+    symbol = "+" if case == "and plus" else "-"
+    by = 2 if case == "minus two" else 1
+    minus = operation(f, symbol, f.read(cleared), number(f, by, kind))
+    f.statement(f.add(compound(x, "" if case == "counts down" else "&", minus)))
+    f.statement(f.add(counted_by(f, places, case)))
+    first = f.block.first_op
+    if case == "turned" and first is not None:
+        first.detach()
+        f.block.add_op(first)
+    if case == "more work":
+        f.statement(f.assign(y, f.read(x)))
+
+
+def counted_by(f: Built, places: tuple[SSAValue, ...], case: str) -> c.AssignOp | c.StepOp:
+    """`n++`, the count in the loop of `counting_ones`: `n += 2` for `by two`, `n--` for
+    `steps down`, `x++` for `counts itself`, and `(*y)++` for `counts in memory`."""
+    x, y, n = places
+    if case == "by two":
+        return compound(n, "+", f.const(2))
+    place = f.deref(y) if case == "counts in memory" else (x if case == "counts itself" else n)
+    properties = {"op": StringAttr("-" if case == "steps down" else "+"), "post": IntAttr(1)}
+    return c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)])
+
+
+def compound(place: SSAValue, symbol: str, value: SSAValue) -> c.AssignOp:
+    """`place symbol= value`."""
+    properties = {"op": StringAttr(symbol)}
+    return c.AssignOp(operands=[place, value], properties=properties, result_types=[c.held(place)])
+
+
+@pytest.mark.parametrize(
+    ("case", "counted"),
+    [
+        ("", "    return popcount64(x);\n"),
+        ("turned", "    return popcount64(x);\n"),
+        ("signed", "    return popcount32((uint32_t)x);\n"),
+        ("from one", "    n = 1;\n    n += popcount64(x);\n    return n;\n"),
+        # What is set right before the loop is not the count, so the count is added to.
+        ("starts another", "    n = 0;\n    y = 0;\n    n += popcount64(x);\n    return n;\n"),
+    ],
+)
+def test_a_loop_that_takes_the_lowest_one_off_and_counts_it_is_a_count_of_ones(
+    case: str, counted: str, basic: Analysis
+) -> None:
+    f = Built(U32)
+    counting_ones(f, case)
+    before, text = changed(f)
+    assert text.endswith(counted + "}\n")
+    values = [0, 1, 0x80, -1, 1 << 31, 1 << 63 | 1, (1 << 64) - 1, 0x0123_4567_89AB_CDEF]
+    assert agrees(before, f.function, basic, map(given, [(v, 0) for v in values])) == len(values)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # What is left in `x` is read, or `&x` is handed on, so it may be read later.
+        "read after",
+        "address taken",
+        # The loop tests something else than whether `x` has a one left.
+        "to one",
+        "tests equal",
+        "tests y",
+        # It takes something else off than the lowest one of `x`.
+        "clears another",
+        "counts down",
+        "and plus",
+        "minus two",
+        # It counts otherwise, in memory, in `x` itself, or in a `bool`.
+        "by two",
+        "steps down",
+        "counts in memory",
+        "counts itself",
+        "boolean count",
+        "more work",
+    ],
+)
+def test_a_loop_that_counts_otherwise_or_leaves_its_number_to_be_read_stays(case: str) -> None:
+    f = Built(U32)
+    counting_ones(f, case)
+    assert "popcount" not in changed(f)[1]
+
+
 def test_a_count_reads_a_signed_number_as_the_bits_of_its_width() -> None:
     # The interpreter hands a value over as its type holds it, so a signed one may be
     # negative; C converts it to the unsigned number of its width first.
@@ -576,8 +688,8 @@ def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() ->
 FOUND = {
     "elf-x86_64/data.O2": {"max": 3, "swap": 1},
     "elf-aarch64/data.O1": {"max": 1, "swap": 1},
-    "elf-x86_64/wide.O0": {"rotl": 1},
-    "elf-x86_64/wide.O2": {"rotl": 2},
+    "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1},
+    "elf-x86_64/wide.O2": {"rotl": 2, "popcount": 1},
     "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4},
 }
 

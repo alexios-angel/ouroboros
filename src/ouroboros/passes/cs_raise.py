@@ -4,21 +4,21 @@ A choice between two numbers by their order is their `min` or `max`, and one bet
 number and its negation by its sign is its `abs`; two shifts of one number, one each way,
 whose counts add up to its width, are a rotation; and a value kept in a variable while one
 place takes another's and then is given back is a `swap`. The counts of ones and of
-leading zeros that p-code has and C has not are `popcount` and `clz`, and so is a sum of
-the counts of the ones of each byte of a number. Each is put where the C that did its
-work was, and nothing it rests on is guessed: a rewrite holds for every input C gives a
-meaning to.
+leading zeros that p-code has and C has not are `popcount` and `clz`, and so are a sum of
+the counts of the ones of each byte of a number, and a loop that takes the lowest one off
+a number and counts it until none is left. Each is put where the C that did its work was,
+and nothing it rests on is guessed: a rewrite holds for every input C gives a meaning to.
 """
 
 from __future__ import annotations
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Block, Operation, SSAValue
+from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, cs
-from ouroboros.passes.c_idioms import drop, number, same
+from ouroboros.passes.c_idioms import drop, expression, number, reads, same
 from ouroboros.passes.c_variables import (
     assignment,
     effects,
@@ -291,6 +291,78 @@ def bytes_counted(op: c.BinaryOp) -> None:
     replaced(op, made.result, list(op.operands))
 
 
+def cleared(statement: Operation) -> SSAValue | None:
+    """For `x &= x - 1;`, which takes the lowest one off `x`, the variable `x`."""
+    assign = expression(statement.value) if isinstance(statement, c.ExprOp) else None
+    if not isinstance(assign, c.AssignOp) or assign.op.data != "&" or not variable(assign.place):
+        return None
+    minus = assign.value.owner
+    if not isinstance(minus, c.BinaryOp) or minus.op.data != "-" or number(minus.rhs) != 1:
+        return None
+    return assign.place if reads(minus.lhs, assign.place) else None
+
+
+def stepped_up(statement: Operation) -> SSAValue | None:
+    """For `n++;`, `++n;` or `n += 1;`, the variable `n`."""
+    found = expression(statement.value) if isinstance(statement, c.ExprOp) else None
+    if not isinstance(found, c.StepOp | c.AssignOp) or found.op.data != "+":
+        return None
+    if isinstance(found, c.AssignOp) and number(found.value) != 1:
+        return None
+    return found.place if variable(found.place) else None
+
+
+def ones_of(loop: c.WhileOp) -> tuple[SSAValue, SSAValue] | None:
+    """For `while (x != 0) { x &= x - 1; n++; }`, its two statements either way round,
+    `x` and `n`: a whole number read nowhere after the loop, and a count of a type of a
+    byte or wider, which holds the 64 ones a number has at most."""
+    statements = list(loop.body.block.ops)
+    if len(statements) != 2:
+        return None
+    pairs = [(cleared(a), stepped_up(b)) for a, b in (statements, statements[::-1])]
+    x, n = next(((x, n) for x, n in pairs if x is not None and n is not None), (None, None))
+    test = expression(loop.cond)
+    if x is None or n is None or x is n or not isinstance(test, c.BinaryOp):
+        return None
+    if test.op.data != "!=" or number(test.rhs) != 0 or not reads(test.lhs, x):
+        return None
+    kinds = (c.held(x), c.held(n))
+    if not all(isinstance(kind, c.IntType) and kind.bits.data >= 8 for kind in kinds):
+        return None
+    after = (use.operation for use in x.uses if isinstance(use.operation, c.ReadOp))
+    return (x, n) if all(loop.is_ancestor(read) for read in after) else None
+
+
+def ones_counted(loop: c.WhileOp) -> None:
+    """`while (x != 0) { x &= x - 1; n++; }` as `n += popcount64(x);`, and right after
+    `n = 0;` as `n = popcount64(x);`."""
+    found = ones_of(loop)
+    if found is None:
+        return
+    x, n = found
+    start = assignment(loop.prev_op)
+    if start is None or start.place is not n or number(start.value) != 0:
+        start = added_to(n, loop)
+    read = c.ReadOp(operands=[x], result_types=[c.held(x)])
+    placed(read, start)
+    made = cs.applied("popcount", [unsigned(read.result, start)], c.held(n))
+    placed(made, start)
+    old = start.value
+    start.set_operands([n, made.result])
+    drop(old)
+    Rewriter.erase_op(loop)
+
+
+def added_to(n: SSAValue, before: Operation) -> c.AssignOp:
+    """`n += 0;`, put right before `before`, for a count to be added to `n`."""
+    zero = c.ConstOp(properties={"value": IntAttr(0)}, result_types=[c.held(n)])
+    properties = {"op": StringAttr("+")}
+    added = c.AssignOp(operands=[n, zero.result], properties=properties, result_types=[c.held(n)])
+    work = Block([zero, added, c.YieldOp(operands=[added.result])])
+    placed(c.ExprOp(regions=[Region(work)]), before)
+    return added
+
+
 def tree(value: SSAValue) -> list[Operation]:
     """The operations of an expression that work out `value`."""
     op = value.owner
@@ -402,14 +474,18 @@ def written_in(op: Operation) -> Block | None:
 @register_pass
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min`, `max`,
-    `abs`, rotations, counts of bits and `swap`. Then, in each block it wrote one in, a
-    value read once is written where it is read, as `c_copies` writes it, since the work
-    an abstraction took the place of may have read it more than once; and a rotation's
-    count is read through to what it was masked or negated from."""
+    `abs`, rotations, counts of bits, loops that count ones and `swap`. Then, in each
+    block it wrote one in, a value read once is written where it is read, as `c_copies`
+    writes it, since the work an abstraction took the place of may have read it more
+    than once; and a rotation's count is read through to what it was masked or negated
+    from."""
 
     name = "cs"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for op in list(module.walk()):
+            if isinstance(op, c.WhileOp):
+                ones_counted(op)
         for op in list(module.walk()):
             if op.parent_block() is None:
                 continue  # taken away by the rewrite of an expression it was in
