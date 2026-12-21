@@ -5,6 +5,7 @@ version names them."""
 from __future__ import annotations
 
 import itertools
+import json
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -25,7 +26,7 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import Machine, Memory
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.pipeline import PassPipeline, callee_first
 
 I64 = c.IntType.of(64, signed=True)
 I32 = c.IntType.of(32, signed=True)
@@ -573,7 +574,7 @@ def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() ->
 # in the division of 128-bit numbers that zig's runtime links in. For AArch64, `main`'s
 # copy of `reverse` is put back as a call of it, and its swap goes with it.
 FOUND = {
-    "elf-x86_64/data.O2": {"max": 5, "swap": 1},
+    "elf-x86_64/data.O2": {"max": 3, "swap": 1},
     "elf-aarch64/data.O1": {"max": 1, "swap": 1},
     "elf-x86_64/wide.O0": {"rotl": 1},
     "elf-x86_64/wide.O2": {"rotl": 2},
@@ -596,13 +597,17 @@ def answers(seed: int) -> Answer:
 
 
 def raised(analysis: Analysis, entry: int) -> tuple[c.FuncOp, c.FuncOp]:
-    """A function raised to C as far as the pass `cs`, and a copy of it after `cs`."""
+    """A function raised to C as far as the pass `cs`, and a copy of it after `cs`. The
+    signature it was found to have is stored for its callers, as `ouro decompile`
+    stores it."""
     pipeline = PassPipeline(emitter="c-abstract")
     steps = pipeline.steps()
     context = FunctionContext(analysis, entry, pipeline.given())
     module = pipeline.begin(context)
     for step in steps[: steps.index("cs")]:
         registry.get("passes", step).apply(module, context)
+    if (signature := context.notes.get("signature")) is not None:
+        analysis.program.set_function(entry, signature=json.dumps(signature))
     after = module.clone()
     registry.get("passes", "cs").apply(after, context)
     after.verify()
@@ -619,14 +624,16 @@ def found_in(function: c.FuncOp) -> Counter[str]:
 
 
 def checked(analysis: Analysis) -> tuple[Counter[str], int]:
-    """What the pass `cs` finds in a program's functions, and how many runs of them end
-    the same before it and after."""
+    """What the pass `cs` finds in a program's functions, raised callee first as
+    `ouro decompile` raises them, and how many runs of them end the same before it
+    and after."""
     found: Counter[str] = Counter()
     told = 0
-    for function in analysis.program.functions():
-        if function.thunk is not None:
+    for entry in callee_first(analysis):
+        function = analysis.program.function_at(entry)
+        if function is None or function.thunk is not None:
             continue
-        before, after = raised(analysis, function.entry)
+        before, after = raised(analysis, entry)
         found += found_in(after)
         told += agrees(before, after, analysis, map(answers, range(12)))
     return found, told
