@@ -91,31 +91,31 @@ uint64_t max_of(uint32_t *param_1, int32_t param_2)
 {
     int32_t local_1 = *param_1;
     uint64_t local_2;
-    uint32_t local_3;
+    bool local_3;
     uint64_t local_9;
     if (param_2 <= 1) {
         local_2 = (uint32_t)local_1;
-        local_3 = 0;
+        local_3 = false;
     } else {
         uint32_t *local_4 = param_1 + 2;
         uint32_t *local_5 = local_4 + (uint64_t)(param_2 - 2);
         uint32_t local_6;
-        uint32_t local_7;
+        bool local_7;
         if (((param_2 * 4 - 4) & 0x4) == 0) {
             local_6 = local_1;
             local_4 = param_1 + 1;
-            local_7 = 0;
+            local_7 = false;
         } else {
             local_9 = (uint64_t)(uint32_t)max((int32_t)param_1[1], local_1);
             if (local_4 == local_5) {
-                local_7 = 1;
+                local_7 = true;
             } else {
                 local_6 = local_9;
-                local_7 = 0;
+                local_7 = false;
             }
         }
         if (local_7) {
-            local_3 = 1;
+            local_3 = true;
         } else {
             int32_t local_10 = local_6;
             while (1) {
@@ -125,7 +125,7 @@ uint64_t max_of(uint32_t *param_1, int32_t param_2)
                 if (local_4 == local_5) break;
                 local_10 = local_14;
             }
-            local_3 = 0;
+            local_3 = false;
         }
     }
     return local_3 ? local_9 : local_2;

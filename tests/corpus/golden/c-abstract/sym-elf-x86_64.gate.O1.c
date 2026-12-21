@@ -4,18 +4,18 @@
 
 uint8_t gate(uint32_t param_1, uint32_t param_2)
 {
-    uint32_t local_1;
-    uint8_t local_2;
+    bool local_1;
+    bool local_2;
 
     if (param_1 * 3 + param_2 != 1000) {
-        local_1 = 0;
+        local_1 = false;
     } else if (param_2 < param_1) {
         local_2 = (param_1 ^ param_2) == 328;
-        local_1 = 1;
+        local_1 = true;
     } else {
-        local_1 = 0;
+        local_1 = false;
     }
-    return local_1 ? local_2 : 0;
+    return local_1 && local_2;
 }
 
 uint32_t low_bits(uint32_t param_1)

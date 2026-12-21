@@ -76,7 +76,7 @@ int main(int argc, char **argv)
 uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
     uint64_t local_11;
-    uint32_t local_12;
+    bool local_12;
     uint64_t local_13;
 
     if (param_4 != 0) {
@@ -86,7 +86,7 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
                 local_1 = 63;
             } else {
                 uint64_t local_2 = 63;
-                uint8_t local_3;
+                bool local_3;
                 uint64_t local_4;
                 do {
                     local_3 = param_4 >> local_2 != 0;
@@ -110,25 +110,25 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
                     local_10 = (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * local_8 > param_1 << local_6 && (uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) == (uint64_t)(((unsigned __int128)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (unsigned __int128)local_8) >> 64) ? 0 : 1;
                 }
                 local_11 = local_10 ? (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) : (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) - 1;
-                local_12 = 0;
+                local_12 = false;
             } else if (param_4 >= param_2 && param_1 < param_3) {
-                local_12 = 1;
+                local_12 = true;
             } else {
                 local_11 = 1;
-                local_12 = 0;
+                local_12 = false;
             }
         } else {
             local_11 = 0;
-            local_12 = 0;
+            local_12 = false;
         }
         local_13 = 0;
     } else if (param_3 <= param_2) {
         uint64_t local_14 = param_3 != 0 ? param_3 : (uint64_t)(1 / (unsigned __int128)param_3);
         local_11 = (((unsigned __int128)(param_2 % local_14) << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)local_14;
-        local_12 = 0;
+        local_12 = false;
     } else {
         local_13 = (((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3;
-        local_12 = 1;
+        local_12 = true;
     }
     return local_12 ? local_13 : local_11;
 }

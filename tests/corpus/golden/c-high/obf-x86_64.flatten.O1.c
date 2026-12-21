@@ -16,7 +16,7 @@ uint64_t flat_gcd(uint32_t param_1, uint32_t param_2)
 {
     uint64_t local_1 = param_1;
     uint32_t local_2 = 0;
-    uint8_t local_3;
+    bool local_3;
     uint64_t local_4;
     uint32_t local_5;
     uint64_t local_6;

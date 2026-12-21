@@ -2139,6 +2139,69 @@ def test_a_checked_printf_given_a_flag_alone_stays() -> None:
     assert "__printf_chk(1);" in f.printed("c_library")
 
 
+def flag_set(*values: str, op: str = "", kind: Attribute = U32, step: bool = False) -> str:
+    """A variable `x` of `kind` set, a statement each, to each of `values` (a number,
+    `t` for a truth, `y` for a number that is no truth), stepped where `step` says, and
+    given back, after `c_narrow`."""
+    f = Built(returns=U32)
+    x, y = f.local("x", kind), f.local("y")
+    for value in values:
+        if value == "t":
+            made = f.binary("<", f.read(y), f.const(3))
+        elif value == "y":
+            made = f.read(y)
+        else:
+            made = f.const(int(value))
+        f.statement(f.assign(x, made, op))
+    if step:
+        f.statement(f.add(c.StepOp(operands=[x], properties=STEP, result_types=[U32])))
+    f.returning(f.read(x))
+    return f.printed("c_narrow")
+
+
+def test_a_variable_set_only_to_truths_is_a_bool() -> None:
+    assert "bool x;" in flag_set("0", "t")
+    assert "x = false;" in flag_set("1", "0")
+    assert "x = true;" in flag_set("t", "1")
+    assert "bool x;" in flag_set("1", kind=INT)
+    f = Built()
+    x = f.local("x")
+    local = cast(c.LocalOp, x.owner)
+    f.statement(f.assign(x, f.const(1)))
+    f.returning(f.read(x))
+    f.printed("c_narrow")
+    reads = [use.operation for use in local.result.uses if isinstance(use.operation, c.ReadOp)]
+    assert reads and all(op.result.type == c.BOOL for op in reads)
+
+
+def test_a_variable_set_to_anything_else_stays() -> None:
+    for text in (
+        # A number of another value, one that is no truth, and a truth worked out with x.
+        flag_set("0", "2"),
+        flag_set("t", "y"),
+        flag_set("1", op="|"),
+        # A variable stepped, one only ever 0, and a pointer.
+        flag_set("1", step=True),
+        flag_set("0", "0"),
+        flag_set("1", kind=c.PointerType(U32)),
+    ):
+        assert "bool x;" not in text
+
+
+def test_a_parameter_a_started_variable_and_a_set_in_an_expression_stay() -> None:
+    f = Built(returns=U32)
+    x, y, z, w = param(f, "x"), f.local("y"), f.local("z"), f.local("w")
+    # Each is set to 1 alone, but `x` is a parameter, `y` starts as 5, and `z` is set to 1
+    # in an expression `w` is set to.
+    start = c.ConstOp(properties={"value": IntAttr(5)}, result_types=[U32])
+    cast(c.LocalOp, y.owner).init.add_block(Block([start, c.YieldOp(operands=[start.result])]))
+    f.statement(f.assign(x, f.const(1)))
+    f.statement(f.assign(y, f.const(1)))
+    f.statement(f.assign(w, f.assign(z, f.const(1))))
+    f.returning(f.binary("+", f.read(x), f.binary("+", f.read(y), f.read(w))))
+    assert "bool" not in f.printed("c_narrow")
+
+
 def test_glibc_checks_only_n_and_numbered_arguments_in_a_template() -> None:
     for template in ("plain", "%d %s\n", "100%%", "%-*.*f", "%'lld", "%%n", "%I64d", "%m", ""):
         assert printf.unchecked(template), template

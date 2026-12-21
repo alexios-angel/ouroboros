@@ -11,7 +11,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
     frame_28[2] = 0;
     frame_28[3] = 0;
     uint32_t local_1;
-    uint32_t local_2;
+    bool local_2;
     uint64_t local_3;
     uint64_t local_9;
     do {
@@ -20,13 +20,13 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
             frame_28[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = *(uint8_t *)(param_1 + 2);
             local_3 = param_1 + 3;
             local_1 = 0;
-            local_2 = 1;
+            local_2 = true;
             break;
         case 1:
             frame_28[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] = frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
             local_3 = param_1 + 3;
             local_1 = 0;
-            local_2 = 1;
+            local_2 = true;
             break;
         case 2:
             {
@@ -34,7 +34,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
                 frame_28[(uint32_t)local_4 & 0x3] += frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
-                local_2 = 1;
+                local_2 = true;
                 break;
             }
         case 3:
@@ -43,7 +43,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
                 frame_28[(uint32_t)local_5 & 0x3] -= frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
-                local_2 = 1;
+                local_2 = true;
                 break;
             }
         case 4:
@@ -52,7 +52,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
                 frame_28[(uint32_t)local_6 & 0x3] *= frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
-                local_2 = 1;
+                local_2 = true;
                 break;
             }
         case 5:
@@ -61,7 +61,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
                 frame_28[(uint32_t)local_7 & 0x3] %= frame_28[(uint32_t)*(uint8_t *)(param_1 + 2) & 0x3];
                 local_3 = param_1 + 3;
                 local_1 = 0;
-                local_2 = 1;
+                local_2 = true;
                 break;
             }
         case 6:
@@ -69,21 +69,21 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
                 uint64_t local_8 = param_1 + 3;
                 local_3 = frame_28[(uint32_t)*(uint8_t *)(param_1 + 1) & 0x3] != 0 ? local_8 : (int64_t)(int8_t)*(uint8_t *)(param_1 + 2) + local_8;
                 local_1 = 0;
-                local_2 = 1;
+                local_2 = true;
                 break;
             }
         case 7:
             local_3 = param_1 + 2 + (int64_t)(int8_t)*(uint8_t *)(param_1 + 1);
             local_1 = 0;
-            local_2 = 1;
+            local_2 = true;
             break;
         case 8:
             local_1 = 2;
-            local_2 = 0;
+            local_2 = false;
             break;
         default:
             local_1 = 1;
-            local_2 = 0;
+            local_2 = false;
         }
         local_9 = param_1;
         param_1 = local_3;

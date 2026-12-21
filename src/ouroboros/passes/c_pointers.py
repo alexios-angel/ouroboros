@@ -11,7 +11,7 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
-from ouroboros.passes.c_idioms import drop
+from ouroboros.passes.c_idioms import drop, number
 from ouroboros.passes.context import FunctionContext
 
 COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
@@ -371,18 +371,55 @@ def narrow(place: SSAValue, kind: Attribute) -> None:
         Rewriter.erase_op(cut)
 
 
+def truth(value: SSAValue) -> bool:
+    """A value that is 0 or 1: a truth, or one of those two numbers."""
+    return value.type == c.BOOL or number(value) in (0, 1)
+
+
+def flag(place: SSAValue) -> bool:
+    """A variable of a whole number that is set to truths alone, by statements of their
+    own, and is otherwise only read: a `bool` holds all it holds. One only ever set to
+    0 is taken for a number that stays 0."""
+    owner = place.owner
+    held = c.bare(c.held(place))
+    if not isinstance(owner, c.LocalOp) or owner.init.blocks or not isinstance(held, c.IntType):
+        return False
+    uses = [use.operation for use in place.uses]
+    sets = [op for op in uses if isinstance(op, c.AssignOp)]
+    if not all(isinstance(op, c.ReadOp | c.AssignOp) for op in uses):
+        return False
+    if any(op.op.data or not statement(op) or not truth(op.value) for op in sets):
+        return False
+    return any(number(op.value) != 0 for op in sets)
+
+
+def flagged(place: SSAValue) -> None:
+    """A variable made a `bool`, and what reads it and what is set to it truths."""
+    made = Rewriter.replace_value_with_new_type(place, c.LValueType(c.BOOL))
+    for op in [use.operation for use in list(made.uses)]:
+        if isinstance(op, c.ReadOp):
+            Rewriter.replace_value_with_new_type(op.result, c.BOOL)
+        elif isinstance(op, c.AssignOp):
+            Rewriter.replace_value_with_new_type(op.value, c.BOOL)
+
+
 @register_pass
 class Narrow:
     """Makes a variable whose every read is cast at once to one whole number, no wider
     than it, that number, so that `x = f(); g((uint32_t)x);` reads `x = f(); g(x);` with
-    `x` of 32 bits: C casts what is set to it as each read did."""
+    `x` of 32 bits: C casts what is set to it as each read did. A variable set to
+    nothing but truths, 0 and 1 is made a `bool`, the flag it is."""
 
     name = "c_narrow"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         for op in list(module.walk()):
-            if isinstance(op, c.ParamOp | c.LocalOp) and (kind := narrowed(op.result)):
+            if not isinstance(op, c.ParamOp | c.LocalOp):
+                continue
+            if kind := narrowed(op.result):
                 narrow(op.result, kind)
+            elif flag(op.result):
+                flagged(op.result)
 
 
 # What C's standard gives `main`: `int main(int argc, char **argv)`, and `envp` after

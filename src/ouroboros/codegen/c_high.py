@@ -161,6 +161,8 @@ class Writer:
     def constant(op: c.ConstOp, hexadecimal: bool = False) -> str:
         value = op.value.data
         kind = op.result.type
+        if kind == c.BOOL:
+            return "true" if value else "false"
         bits = kind.bits.data if isinstance(kind, c.IntType) else 64
         if value < 0:
             return f"-{rounder(number(-value, bits))}"

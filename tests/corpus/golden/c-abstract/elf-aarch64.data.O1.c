@@ -73,7 +73,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
     uint32_t local_1 = *(uint32_t *)param_1;
     if ((int32_t)param_2 < 2) return local_1;
     uint32_t local_11;
-    uint32_t local_12;
+    bool local_12;
     uint64_t local_13;
     if (param_2 >= 9) {
         unsigned __int128 local_2 = ((unsigned __int128)local_1 << 96) | (((unsigned __int128)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
@@ -98,7 +98,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
         local_13 = local_4 | 0x1;
     } else {
         local_13 = 1;
-        local_12 = 1;
+        local_12 = true;
     }
     if (!local_12) return local_11;
     int32_t local_14 = local_1;

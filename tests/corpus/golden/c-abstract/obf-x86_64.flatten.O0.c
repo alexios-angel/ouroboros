@@ -14,7 +14,7 @@ uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 
 uint32_t flat_gcd(uint32_t param_1, uint32_t param_2)
 {
-    uint8_t local_1;
+    bool local_1;
     uint32_t local_2;
     uint32_t local_3;
 
