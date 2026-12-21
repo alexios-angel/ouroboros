@@ -51,12 +51,11 @@ uint32_t sum_to(int32_t param_1)
 
 uint32_t collatz(uint64_t param_1)
 {
-    if (param_1 == 1) return 0;
     uint32_t local_1 = 0;
-    do {
+    while (param_1 != 1) {
         local_1++;
         param_1 = (param_1 & 0x1) == 0 ? param_1 >> 1 : param_1 * 3 + 1;
-    } while (param_1 != 1);
+    }
     return local_1;
 }
 

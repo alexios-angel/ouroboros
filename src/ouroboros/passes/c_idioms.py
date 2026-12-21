@@ -8,6 +8,8 @@ their ideas; none of their code is here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
@@ -38,9 +40,10 @@ _PURE = (
 LOOPS = (c.WhileOp, c.DoOp, c.ForOp)
 
 
-def same(a: SSAValue, b: SSAValue) -> bool:
-    """Whether two values of one expression are one value: the same, or worked out alike."""
-    if a is b:
+def same(a: SSAValue, b: SSAValue, alias: Mapping[SSAValue, SSAValue] | None = None) -> bool:
+    """Whether two values of one expression are one value: the same, or worked out alike,
+    with a place `alias` maps taken for the place it maps to."""
+    if a is b or (alias and alias.get(a) is b):
         return True
     x, y = a.owner, b.owner
     if not isinstance(x, _PURE) or type(x) is not type(y) or a.type != b.type:
@@ -49,7 +52,7 @@ def same(a: SSAValue, b: SSAValue) -> bool:
     return (
         x.properties == y.properties
         and len(x.operands) == len(y.operands)
-        and all(same(p, q) for p, q in zip(x.operands, y.operands, strict=True))
+        and all(same(p, q, alias) for p, q in zip(x.operands, y.operands, strict=True))
     )
 
 
@@ -398,6 +401,99 @@ def promoted(loop: c.WhileOp) -> None:
     Rewriter.replace_op(loop, made)
 
 
+def variable(place: SSAValue) -> bool:
+    """Whether a place is a variable whose address is never taken, so that only the
+    function's own statements read and write it."""
+    return (
+        isinstance(place.owner, c.LocalOp | c.ParamOp)
+        and not isinstance(c.held(place), c.ArrayType)
+        and not any(isinstance(use.operation, c.AddrOp) for use in place.uses)
+    )
+
+
+def started(op: Operation | None) -> c.AssignOp | None:
+    """The `x = k` of a statement that sets a variable to a number of its own type."""
+    assign = expression(op.value) if isinstance(op, c.ExprOp) else None
+    if not isinstance(assign, c.AssignOp) or assign.op.data:
+        return None
+    if not variable(assign.place) or number(assign.value) is None:
+        return None
+    return assign if assign.value.type == c.held(assign.place) else None
+
+
+def copied(loop: c.DoOp) -> dict[SSAValue, SSAValue]:
+    """The place a `do` ends by copying another to, by that other, where nothing goes on
+    to the test past the copy. Only a variable is one value in every expression, and
+    reads of two types are never alike, so only a variable copied to one of its own type
+    ever makes two tests alike."""
+    last = loop.body.block.last_op
+    assign = expression(last.value) if isinstance(last, c.ExprOp) else None
+    if not isinstance(assign, c.AssignOp) or assign.op.data or jumps(loop, c.ContinueOp):
+        return {}
+    read = assign.value.owner
+    return {read.place: assign.place} if isinstance(read, c.ReadOp) else {}
+
+
+def opposite(test: SSAValue, tested: SSAValue, alias: Mapping[SSAValue, SSAValue]) -> bool:
+    """Whether `test` asks the opposite of what `tested` asks, of the same values."""
+    t, g = test.owner, tested.owner
+    if not isinstance(t, c.BinaryOp) or not isinstance(g, c.BinaryOp) or t.floating or g.floating:
+        return False
+    sides = same(t.lhs, g.lhs, alias) and same(t.rhs, g.rhs, alias)
+    return sides and OPPOSITE.get(g.op.data) == t.op.data
+
+
+def given_back(late: c.ReturnOp, early: c.ReturnOp, starts: dict[SSAValue, c.AssignOp]) -> bool:
+    """Whether `late` gives back what `early` does once each variable `starts` sets
+    holds its number."""
+    value, wanted = c.expression_of(late.value), c.expression_of(early.value)
+    if value is None or wanted is None:
+        return value is None and wanted is None
+    read = value.owner
+    if isinstance(read, c.ReadOp) and read.place in starts:
+        return number(wanted) == number(starts[read.place].value)
+    kept = not any(isinstance(op, c.ReadOp) and op.place in starts for op in late.value.walk())
+    return kept and same(value, wanted)
+
+
+def uninverted(loop: c.DoOp) -> None:
+    """`if (!t) return v; x = k; ... do { ... } while (t); return w;` as
+    `x = k; ... while (t) { ... } return w;`: the `while` a compiler tests once before
+    it goes in, where `w`, with each such `x` at its `k`, is `v`."""
+    starts: dict[SSAValue, c.AssignOp] = {}
+    guard = loop.prev_op
+    while guard is not None and (start := started(guard)) is not None:
+        starts.setdefault(start.place, start)
+        guard = guard.prev_op
+    if not isinstance(guard, c.IfOp) or guard.otherwise.block.first_op is not None:
+        return
+    early, late = c.lone(guard.then.block), loop.next_op
+    if not isinstance(early, c.ReturnOp) or not isinstance(late, c.ReturnOp):
+        return
+    test, tested = c.expression_of(loop.cond), c.expression_of(guard.cond)
+    alias = copied(loop)
+    if test is None or tested is None or not opposite(test, tested, alias):
+        return
+    read = {alias.get(op.place, op.place) for op in loop.cond.walk() if isinstance(op, c.ReadOp)}
+    if read & starts.keys():
+        return
+    if given_back(late, early, starts):
+        as_while(loop, guard, alias)
+
+
+def as_while(loop: c.DoOp, guard: c.IfOp, alias: Mapping[SSAValue, SSAValue]) -> None:
+    """Takes `guard` away and makes `loop` a `while`, whose test reads each place `alias`
+    maps as the place it maps to."""
+    for op in list(loop.cond.walk()):
+        if isinstance(op, c.ReadOp) and op.place in alias:
+            op.set_operands([alias[op.place]])
+    Rewriter.erase_op(guard)
+    cond, body = Region(), Region()
+    loop.cond.move_blocks(cond)
+    loop.body.move_blocks(body)
+    Rewriter.replace_op(loop, c.WhileOp(regions=[cond, body]))
+
+
 @register_pass
 class Loops:
     """Writes loops as `for`, `while (t)` and `do ... while (t)` where their shape allows."""
@@ -408,6 +504,9 @@ class Loops:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 promoted(op)
+        for op in list(module.walk()):
+            if isinstance(op, c.DoOp):
+                uninverted(op)
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 counted(op)

@@ -83,10 +83,11 @@ class Built:
     def select(self, test: SSAValue, then: SSAValue, otherwise: SSAValue) -> SSAValue:
         return self.add(c.SelectOp(operands=[test, then, otherwise], result_types=[U32]))
 
-    def assign(self, place: SSAValue, value: SSAValue) -> SSAValue:
+    def assign(self, place: SSAValue, value: SSAValue, op: str = "") -> SSAValue:
+        """`place = value`, or `place op= value`."""
         return self.add(
             c.AssignOp(
-                operands=[place, value], properties={"op": StringAttr("")}, result_types=[U32]
+                operands=[place, value], properties={"op": StringAttr(op)}, result_types=[U32]
             )
         )
 
@@ -121,6 +122,15 @@ class Built:
         with self.inside(body):
             yield
         self.block.add_op(c.WhileOp(regions=[cond, Region(body)]))
+
+    @contextmanager
+    def repeat(self, test: SSAValue) -> Generator[None]:
+        """`do ... while (test)`, whose body is what is made inside the `with`."""
+        cond = self.region(test)
+        body = Block()
+        with self.inside(body):
+            yield
+        self.block.add_op(c.DoOp(regions=[Region(body), cond]))
 
     @contextmanager
     def branch(self, test: SSAValue) -> Generator[None]:
@@ -278,6 +288,176 @@ def test_a_loop_that_begins_or_ends_by_leaving_tests_there() -> None:
     # the loop as it was.
     for f in (leaving(True, c.BreakOp), leaving(False, c.BreakOp), leaving(False, c.ContinueOp)):
         assert "while (1)" in f.printed("c_loops")
+
+
+def compared(
+    f: Built, symbol: str, place: SSAValue, floating: bool = False, number: int = 0
+) -> SSAValue:
+    """`place symbol number`, of floating-point numbers where `floating` says so."""
+    properties = {"op": StringAttr(symbol)} | ({"floating": IntAttr(1)} if floating else {})
+    sides = [f.read(place), f.const(number)]
+    return f.add(c.BinaryOp(operands=sides, properties=properties, result_types=[c.BOOL]))
+
+
+def counted_ones(
+    guard: str = "==", test: str = "!=", start: int = 0, given: int = 0, case: str = ""
+) -> Built:
+    """`if (x == 0) return 0; n = 0; do { x = x & (x - 1); n = n + 1; } while (x != 0);
+    return n;`: a count of ones whose loop is tested once before it goes in, with the two
+    comparisons, the number `n` starts at and the number the guard gives back changeable.
+    A `case` changes one thing more: `tests n` tests `n` both times, `floating` compares
+    floating-point numbers, `to one` has the loop compare `x` with 1, `narrow n` makes `n`
+    a byte, `address taken` sets `y = &n` first, and `else` calls `g()` where the `if` is
+    not taken; `ones_guard`, `ones_started` and `ones_ended` say the others."""
+    f = Built(U32)
+    x, n = f.local("x"), f.local("n", c.IntType.of(8) if case == "narrow n" else U32)
+    y = f.local("y", c.PointerType(U32) if case in ("stores", "address taken") else U32)
+    if case == "address taken":
+        f.statement(f.assign(y, f.add(c.AddrOp(operands=[n], result_types=[y.type]))))
+    tested = n if case == "tests n" else x
+    with f.branch(compared(f, guard, tested, case == "floating")):
+        ones_guard(f, (x, n, y), given, case)
+    if case == "else":
+        with f.inside(cast(c.IfOp, f.block.last_op).otherwise.block):
+            f.statement(f.call("g"))
+    ones_started(f, (n, y), start, case)
+    with f.repeat(compared(f, test, tested, case == "floating", int(case == "to one"))):
+        f.statement(f.assign(x, f.binary("&", f.read(x), f.binary("-", f.read(x), f.const(1)))))
+        f.statement(f.assign(n, f.binary("+", f.read(n), f.const(1))))
+    ones_ended(f, (n, y), case)
+    return f
+
+
+def ones_given(f: Built, n: SSAValue, y: SSAValue, case: str) -> SSAValue | None:
+    """What both returns of `counted_ones` give back where its `case` gives back one
+    expression from both: `n + 1` for `sums`, and `*y` for `address taken`."""
+    if case == "sums":
+        return f.binary("+", f.read(n), f.const(1))
+    return f.read(f.deref(y)) if case == "address taken" else None
+
+
+def ones_guard(f: Built, places: tuple[SSAValue, ...], given: int, case: str) -> None:
+    """The arm of the `if` before the loop of `counted_ones`: `return given;`, or `return
+    x;` for `starts from y`. `calls first` calls `g()` before it, and `not a return` makes
+    it the statement `given;`."""
+    x, n, y = places
+    if case == "calls first":
+        f.statement(f.call("g"))
+    value = ones_given(f, n, y, case)
+    if value is None:
+        value = f.read(x) if case == "starts from y" else f.const(given)
+    if case == "not a return":
+        f.statement(value)
+    else:
+        f.returning(value)
+
+
+def ones_started(f: Built, places: tuple[SSAValue, ...], start: int, case: str) -> None:
+    """`n = start;` between the `if` and the loop of `counted_ones`: `n = y;` for `starts
+    from y`, and `n += start;` for `adds`. `set twice` sets `n = 1;` before it, and
+    `stores` sets `*y = 0;` before it."""
+    n, y = places
+    if case == "set twice":
+        f.statement(f.assign(n, f.const(1)))
+    if case == "stores":
+        f.statement(f.assign(f.deref(y), f.const(0)))
+    value = f.read(y) if case == "starts from y" else f.const(start)
+    f.statement(f.assign(n, value, "+" if case == "adds" else ""))
+
+
+def ones_ended(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`return n;` after the loop of `counted_ones`, or what `ones_given` says; `goes on`
+    makes it `n; return 7;`."""
+    n, y = places
+    if case == "goes on":
+        f.statement(f.read(n))
+        f.returning(f.const(7))
+        return
+    value = ones_given(f, n, y, case)
+    f.returning(f.read(n) if value is None else value)
+
+
+def euclid(case: str = "") -> Built:
+    """`if (b == 0) return a; do { t = a % b; a = b; b = t; } while (t != 0); return a;`,
+    with `case` one thing changed: `copies to a` ends the loop `b = a; a = t;`, and `adds
+    the copy` ends it `b += t;`."""
+    f = Built(U32)
+    a, b, t = f.local("a"), f.local("b"), f.local("t")
+    copy = f.local("w", c.IntType.of(64)) if case == "wide" else b
+    with f.branch(f.binary("==", f.read(copy), f.const(0))):
+        f.returning(f.read(a))
+    if case == "starts b":
+        f.statement(f.assign(b, f.const(5)))
+    with f.repeat(f.binary("!=", f.read(t), f.const(0))):
+        f.statement(f.assign(t, f.binary("%", f.read(a), f.read(b))))
+        first, then = (b, a) if case == "copies to a" else (a, copy)
+        f.statement(f.assign(first, f.read(b if first is a else a)))
+        if case == "continue":
+            jumping(f, a, c.ContinueOp)
+        f.statement(f.assign(then, f.read(t), "+" if case == "adds the copy" else ""))
+    f.returning(f.read(b if case == "other" else a))
+    return f
+
+
+def test_a_loop_tested_once_before_it_goes_in_is_a_while() -> None:
+    body = " {\n        x = x & (x - 1);\n        n = n + 1;\n    }\n    return n;\n}\n"
+    for f, start, test in (
+        (counted_ones(), 0, "x != 0"),
+        (counted_ones(start=1, given=1), 1, "x != 0"),
+        (counted_ones(guard="<", test=">="), 0, "x >= 0"),
+    ):
+        text = f.printed("c_loops")
+        assert text.endswith(f"    uint32_t y;\n\n    n = {start};\n    while ({test})" + body)
+    # Of two numbers a variable is set to before the loop, the later is the one it starts at.
+    text = counted_ones(case="set twice").printed("c_loops")
+    assert "    n = 1;\n    n = 0;\n    while (x != 0) {" in text
+    # The copy that ends the loop is what the test reads.
+    assert (
+        euclid()
+        .printed("c_loops")
+        .endswith(
+            "    uint32_t t;\n\n    while (b != 0) {\n        t = a % b;\n        a = b;\n"
+            "        b = t;\n    }\n    return a;\n}\n"
+        )
+    )
+
+
+def test_a_loop_whose_guard_asks_or_gives_back_otherwise_stays() -> None:
+    for f in (
+        # Another test, of floating-point numbers or of the variable set before the
+        # loop, and another number given back.
+        counted_ones(guard="<"),
+        counted_ones(guard="<", test=">=", case="floating"),
+        counted_ones(case="tests n"),
+        counted_ones(given=1),
+        # What the variable set before the loop starts as is no number, or is read by
+        # what is given back, and another variable is given back.
+        counted_ones(case="starts from y"),
+        counted_ones(case="sums"),
+        euclid("other"),
+        # A copy a `continue` can skip, a copy to a variable of another type, a copy to
+        # a variable set before the loop, a copy to another variable than the guard
+        # tests, and no copy but a sum.
+        euclid("continue"),
+        euclid("wide"),
+        euclid("starts b"),
+        euclid("copies to a"),
+        euclid("adds the copy"),
+        # The loop tests another number; what is set before it is another type's number,
+        # a place in memory, a sum, or a variable whose address is taken.
+        counted_ones(case="to one"),
+        counted_ones(start=300, given=300, case="narrow n"),
+        counted_ones(case="stores"),
+        counted_ones(case="adds"),
+        counted_ones(case="address taken"),
+        # The `if` does something more, or something else than give back, and something
+        # more follows the loop than a return.
+        counted_ones(case="else"),
+        counted_ones(case="calls first"),
+        counted_ones(case="not a return"),
+        counted_ones(case="goes on"),
+    ):
+        assert "do {" in f.printed("c_loops")
 
 
 def test_a_value_read_once_by_the_next_statement_is_written_there() -> None:

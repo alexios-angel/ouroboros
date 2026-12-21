@@ -26,21 +26,12 @@ from ouroboros.passes.c_idioms import (
     negated,
     number,
     turned_test,
+    variable,
 )
 from ouroboros.passes.context import FunctionContext
 
 # What does something when an expression is worked out.
 _EFFECTS = (c.CallOp, c.AssignOp, c.StepOp, cs.SwapOp)
-
-
-def variable(place: SSAValue) -> bool:
-    """Whether a place is a variable whose address is never taken, so that only the
-    function's own statements read and write it."""
-    return (
-        isinstance(place.owner, c.LocalOp | c.ParamOp)
-        and not isinstance(c.held(place), c.ArrayType)
-        and not any(isinstance(use.operation, c.AddrOp) for use in place.uses)
-    )
 
 
 def assignment(statement: Operation | None) -> c.AssignOp | None:
