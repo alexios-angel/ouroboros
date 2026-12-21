@@ -148,6 +148,8 @@ class Writer:
             return text, OR if " | " in text else PRIMARY
         if isinstance(op, c.StringOp):
             return quote(op.text.data), PRIMARY
+        if isinstance(op, c.ListOp):
+            return f"{{{', '.join(self.wrap(value, LOOSEST) for value in op.elements)}}}", PRIMARY
         if isinstance(op, c.UndefinedOp):
             return UNDEFINED, PRIMARY
         if isinstance(op, cs.ApplyOp):

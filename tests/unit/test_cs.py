@@ -914,7 +914,6 @@ NOT_TEXT = {
     "a gap": [(0, U16, 0x6261), (3, U8, 0)],
     "past the end": [(0, U64, 0x636261), (8, U8, 0)],
     "no zero": [(0, U32, 0x64636261)],
-    "only zeros": [(0, U32, 0)],
     "text after the zero": [(0, U32, 0x63006261)],
     "numbers": [(0, U32, 0x030201)],
     "a byte below a space": [(0, U16, 0x1F)],
@@ -931,6 +930,73 @@ def test_an_array_whose_stores_do_not_give_text_then_zeros_is_left_as_it_is(case
     for offset, kind, value in NOT_TEXT[case]:
         f.statement(f.assign(through(f, t, offset, kind), number(f, value, kind)))
     f.statement(f.call("g", decayed(f, t)))
+    before, after = changed(f)
+    assert after == Writer(before, False).text({})
+
+
+def test_an_array_whose_stores_give_it_only_zeros_starts_as_zeros() -> None:
+    f = Built()
+    t = f.local("t", c.ArrayType(U8, IntAttr(8)))
+    f.statement(f.assign(through(f, t, 0, U32), number(f, 0, U32)))
+    f.statement(f.call("g", decayed(f, t)))
+    assert changed(f)[1].split("{\n")[1] == "    uint8_t t[8] = {0};\n\n    g(t);\n}\n"
+
+
+def test_an_array_given_a_value_an_element_starts_as_their_list(basic: Analysis) -> None:
+    f = Built(U32)
+    x = param(f, "x", U32)
+    a = f.local("a", c.ArrayType(U32, IntAttr(8)))
+    for index, value in enumerate((number(f, 3, U32), f.read(x), number(f, 2, U32))):
+        f.statement(f.assign(element(f, a, index), value))
+    f.statement(f.assign(element(f, a, 3), number(f, 0, U32)))
+    f.statement(f.call("g", f.read(element(f, a, 0)), f.read(element(f, a, 3))))
+    f.returning(f.read(element(f, a, 1)))
+    before, after = changed(f)
+    # The zero at the end goes: the elements after those listed start as zeros.
+    assert "uint32_t a[8] = {3, x, 2};" in after
+    assert agrees(before, f.function, basic, [given((7,))]) == 1
+
+
+def test_a_value_that_may_change_ends_the_values_an_array_starts_as() -> None:
+    f = Built()
+    x, y = param(f, "x", U64), param(f, "y", U64)
+    t, u = f.local("t", c.ArrayType(U64, IntAttr(4))), f.local("u", c.ArrayType(U64, IntAttr(2)))
+    z, v = f.local("z", U64), f.local("v", c.ArrayType(U64, IntAttr(2)))
+    add = f.add(c.NameOp(properties={"text": StringAttr("add")}, result_types=[U64]))
+    f.statement(f.assign(element(f, t, 0), add))
+    f.statement(f.assign(element(f, t, 1), f.read(x)))
+    # `y` is set, `counter` is a place that may change, and `z` is declared among the
+    # arrays, so none may be read where an array is declared.
+    f.statement(f.assign(element(f, t, 2), f.read(y)))
+    counter = c.NameOp(properties={"text": StringAttr("counter")}, result_types=[c.LValueType(U64)])
+    f.statement(f.assign(element(f, u, 0), f.read(f.add(counter))))
+    f.statement(f.assign(element(f, v, 0), f.read(z)))
+    f.statement(f.assign(y, number(f, 5, U64)))
+    f.statement(f.call("g", decayed(f, t), decayed(f, u), decayed(f, v)))
+    assert changed(f)[1].split("{\n")[1] == (
+        "    uint64_t t[4] = {add, x};\n    uint64_t u[2];\n    uint64_t z;\n    uint64_t v[2];\n\n"
+        "    t[2] = y;\n    u[0] = counter;\n    v[0] = z;\n    y = 5;\n    g(t, u, v);\n}\n"
+    )
+
+
+# Stores of numbers into `a`, an array of four `uint32_t`, that do not give each element
+# from the first once: (the element the store starts at, its type, the number).
+NOT_LISTED = {
+    "two elements at once": [(0, U64, 0x900000003)],
+    "part of an element": [(0, U16, 1)],
+    "an element twice": [(0, U32, 1), (0, U32, 2)],
+    "a gap": [(0, U32, 1), (2, U32, 2)],
+    "past the end": [(index, U32, index + 1) for index in range(5)],
+}
+
+
+@pytest.mark.parametrize("case", NOT_LISTED)
+def test_an_array_whose_stores_do_not_give_each_element_once_is_left_as_it_is(case: str) -> None:
+    f = Built()
+    a = f.local("a", c.ArrayType(U32, IntAttr(4)))
+    for index, kind, value in NOT_LISTED[case]:
+        f.statement(f.assign(through(f, a, index, kind), number(f, value, kind)))
+    f.statement(f.call("g", decayed(f, a)))
     before, after = changed(f)
     assert after == Writer(before, False).text({})
 

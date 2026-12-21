@@ -4,16 +4,12 @@
 
 uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint32_t frame_28[6];
-
-    frame_28[0] = param_2;
-    frame_28[1] = param_3;
-    frame_28[2] = 0;
-    frame_28[3] = 0;
+    uint32_t frame_28[6] = {param_2, param_3};
     uint32_t local_1;
     bool local_2;
     uint64_t local_3;
     uint64_t local_9;
+
     do {
         switch (*(uint8_t *)param_1) {
         case 0:

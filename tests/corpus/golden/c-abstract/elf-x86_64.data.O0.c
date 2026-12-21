@@ -55,11 +55,8 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint64_t frame_28[3];
+    uint64_t frame_28[3] = {add, sub, mul};
 
-    frame_28[0] = add;
-    frame_28[1] = sub;
-    frame_28[2] = mul;
     counter++;
     uint64_t local_1 = frame_28[(int64_t)(int32_t)(uint32_t)(param_1 % 3)];
     return (*(code *)local_1)((uint64_t)param_2, (uint64_t)param_3, (uint64_t)param_3, local_1);
@@ -77,14 +74,8 @@ uint32_t max_of(uint32_t *param_1, int32_t param_2)
 int main(uint32_t argc, char **argv)
 {
     uint8_t frame_58[40] = "ouroboros";
-    uint32_t frame_78[8];
+    uint32_t frame_78[8] = {3, 9, 2, 7, 11, 4};
 
-    frame_78[0] = 3;
-    frame_78[1] = 9;
-    frame_78[2] = 2;
-    frame_78[3] = 7;
-    frame_78[4] = 11;
-    frame_78[5] = 4;
     reverse(frame_58);
     uint32_t local_1 = counter;
     uint32_t local_2 = max_of(frame_78, 6);

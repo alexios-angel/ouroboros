@@ -477,15 +477,26 @@ class Machine:
                 raise Stuck(f"a {op.name} statement")
 
     def started(self, op: c.LocalOp) -> None:
-        """An array declared with text: its bytes, then zeros to its end."""
+        """An array declared with text or a list of values: its bytes, or its elements, then
+        zeros to its end."""
         given = c.expression_of(op.init)
         literal = None if given is None else given.owner
+        held = c.held(op.result)
         home = self.homes.get(op.result)
-        if not isinstance(literal, c.StringOp) or home is None:
+        if not isinstance(literal, c.StringOp | c.ListOp) or home is None:
             raise Stuck("a declaration that gives a value")
+        if not isinstance(held, c.ArrayType):
+            raise Stuck("a declaration of a value that is no array")
         start, size = home
-        data = literal.text.data.encode("latin-1").ljust(size, b"\0")
-        self.memory.update(zip(range(start, start + size), data, strict=False))
+        self.memory.update(dict.fromkeys(range(start, start + size), 0))
+        if isinstance(literal, c.StringOp):
+            data = literal.text.data.encode("latin-1")
+            self.memory.update(zip(range(start, start + size), data, strict=False))
+            return
+        self.worked(op.init)
+        width = self.size(held.element)
+        for index, value in enumerate(literal.elements):
+            self.put((start + index * width, held.element), held.element, self.at[value])
 
     def branch(self, op: c.IfOp) -> None:
         if self.truth(op.cond):
@@ -769,8 +780,8 @@ class Machine:
         self.put(second, held, a)
 
     OPS: ClassVar[dict[type[Operation], Callable[[Any, Any], Any]]] = {
-        c.ConstOp: const, c.StringOp: unknown, c.UndefinedOp: unknown, c.NameOp: name,
-        c.ReadOp: read, c.AddrOp: addr, c.DerefOp: deref, c.MemberOp: member,
+        c.ConstOp: const, c.StringOp: unknown, c.ListOp: unknown, c.UndefinedOp: unknown,
+        c.NameOp: name, c.ReadOp: read, c.AddrOp: addr, c.DerefOp: deref, c.MemberOp: member,
         c.SubscriptOp: subscript, c.AssignOp: assign, c.StepOp: step, c.BinaryOp: binary,
         c.UnaryOp: unary, c.CastOp: cast, c.SelectOp: select, c.CallOp: call,
         c.IntrinsicOp: intrinsic, c.CompoundOp: compound, cs.ApplyOp: apply, cs.SwapOp: swap,

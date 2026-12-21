@@ -342,6 +342,19 @@ class StringOp(IRDLOperation):
 
 
 @irdl_op_definition
+class ListOp(IRDLOperation):
+    """The values an array starts as, first to last: `{3, 9, 2}`. The elements after them
+    start as zeros."""
+
+    name = "c.list"
+
+    elements = var_operand_def()
+    result = result_def()
+
+    traits = traits_def(Pure())
+
+
+@irdl_op_definition
 class NameOp(IRDLOperation):
     """A thing C knows by its name: a global, a function, a named constant, or a value
     from outside the function (`in_RAX`). A global is a place."""
@@ -562,7 +575,7 @@ C = Dialect(
     "c",
     [
         FuncOp, ParamOp, LocalOp, ExprOp, ReturnOp, IfOp, WhileOp, DoOp, ForOp, SwitchOp,
-        BreakOp, ContinueOp, GotoOp, LabelOp, CommentOp, YieldOp, ConstOp, StringOp, NameOp,
+        BreakOp, ContinueOp, GotoOp, LabelOp, CommentOp, YieldOp, ConstOp, StringOp, ListOp, NameOp,
         UndefinedOp, ReadOp, AddrOp, DerefOp, MemberOp, SubscriptOp, CompoundOp, AssignOp,
         StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, CallOp, IntrinsicOp,
     ],

@@ -3,9 +3,8 @@
 
 int main(void)
 {
-    uint8_t frame_14[4];
+    uint8_t frame_14[4] = {0};
 
-    *(uint32_t *)frame_14 = 0;
     uint64_t local_1 = fork();
     if ((uint32_t)local_1 == 0) {
         /* in the child process */

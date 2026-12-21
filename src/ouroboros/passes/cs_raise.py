@@ -9,7 +9,9 @@ a `swap`. The counts of ones and of leading zeros that p-code has and C has not 
 `popcount` and `clz`, and so are a sum of the counts of the ones of each byte of a
 number, and a loop that takes the lowest one off a number and counts it until none is
 left. Each is put where the C that did its work was, and nothing it rests on is guessed:
-a rewrite holds for every input C gives a meaning to.
+a rewrite holds for every input C gives a meaning to. A local array given its first
+values by stores before anything else is done with it is declared with them: as text,
+as zeros, or as a list of the values of its first elements.
 """
 
 from __future__ import annotations
@@ -533,9 +535,9 @@ def written_in(op: Operation) -> Block | None:
 # Bytes text may hold, where a local array is found to start as a string.
 TEXT = frozenset(range(32, 127)) | {9, 10}
 BYTE = c.IntType.of(8)
-# A store of a number into a local array: the statement, the byte it starts at, how many
-# bytes it has, and the number.
-Store = tuple[Operation, int, int, int]
+# A store into a local array: the statement, the byte it starts at, how many bytes it
+# has, and the value it stores.
+Store = tuple[Operation, int, int, SSAValue]
 
 
 def array_of(value: SSAValue) -> SSAValue | None:
@@ -576,15 +578,23 @@ def spot(place: SSAValue) -> tuple[SSAValue, int, int] | None:
     return within(pointer, None, place)
 
 
+def steady(value: SSAValue) -> bool:
+    """Whether a value is the same wherever in the function it is worked out: a number, a
+    name (a value is never a place: a global is read), or a parameter nothing sets."""
+    owner = value.owner
+    if isinstance(owner, c.ReadOp) and isinstance(owner.place.owner, c.ParamOp):
+        return all(isinstance(use.operation, c.ReadOp) for use in owner.place.uses)
+    return isinstance(owner, c.ConstOp | c.NameOp)
+
+
 def stored(statement: Operation) -> tuple[SSAValue, Store] | None:
-    """For a statement `p = k;`, `k` a number and `p` in a local array, the array and the store."""
+    """For a statement `p = v;`, `v` steady and `p` in a local array, the array and the store."""
     assign = assignment(statement)
     found = None if assign is None else spot(assign.place)
-    value = None if assign is None else number(assign.value)
-    if found is None or value is None:
+    if assign is None or found is None or not steady(assign.value):
         return None
     array, offset, size = found
-    return array, (statement, offset, size, value)
+    return array, (statement, offset, size, assign.value)
 
 
 def stores_into(array: SSAValue, block: Block) -> list[Store]:
@@ -612,19 +622,40 @@ def first_stores(function: c.FuncOp) -> dict[SSAValue, list[Store]]:
     }
 
 
-def text_of(stores: list[Store], total: int, bigendian: bool) -> str | None:
-    """The text the stores give the first bytes of an array of `total` bytes, where they
-    give it every byte from the first to a zero, text, then zeros only."""
+def image(stores: list[Store], total: int, bigendian: bool) -> bytes | None:
+    """The bytes stores of numbers give the first bytes of an array of `total` bytes, where
+    they give every one from the first."""
     data: dict[int, int] = {}
     for _, offset, size, value in stores:
-        made = (value % (1 << 8 * size)).to_bytes(size, "big" if bigendian else "little")
+        known = number(value)
+        if known is None:
+            return None
+        made = (known % (1 << 8 * size)).to_bytes(size, "big" if bigendian else "little")
         data.update(zip(range(offset, offset + size), made, strict=True))
     if sorted(data) != list(range(len(data))) or len(data) > total:
         return None
-    text, zero, rest = bytes(data[index] for index in range(len(data))).partition(b"\0")
+    return bytes(data[index] for index in range(len(data)))
+
+
+def text_of(data: bytes) -> str | None:
+    """The text bytes are, where they are text and then zeros only."""
+    text, zero, rest = data.partition(b"\0")
     if not text or not zero or rest.strip(b"\0") or not set(text) <= TEXT:
         return None
     return text.decode("ascii")
+
+
+def listed(stores: list[Store], held: c.ArrayType) -> list[SSAValue] | None:
+    """The values an array's first elements are given, where each store gives one whole
+    element and together they give each from the first once; zeros at the end left off."""
+    width = size_of(held.element)
+    given = {offset // width: value for _, offset, size, value in stores if width and size == width}
+    if len(given) != len(stores) or sorted(given) != list(range(len(given))):
+        return None
+    values = [given[index] for index in range(len(given))]
+    while len(values) > 1 and number(values[-1]) == 0:
+        values.pop()
+    return values if len(given) <= held.count.data else None
 
 
 def handed(array: SSAValue, stores: list[Store]) -> bool:
@@ -640,10 +671,21 @@ def handed(array: SSAValue, stores: list[Store]) -> bool:
     return all(isinstance(op, c.ReadOp) and handed_on(op.result) for op in others)
 
 
-def started_as(array: SSAValue, stores: list[Store], text: str) -> None:
-    """The stores taken away, and the array made one of bytes that starts as `text`."""
+def declared_with(array: SSAValue, stores: list[Store], start: list[Operation]) -> None:
+    """The stores taken away, and the array declared with what the last of `start` works
+    out; a value taken from a store is moved."""
+    for op in start:
+        if op.parent_block() is not None:
+            op.detach()
     for statement, *_ in stores:
         Rewriter.erase_op(statement)
+    local = array.owner
+    assert isinstance(local, c.LocalOp)
+    local.init.add_block(Block([*start, c.YieldOp(operands=[start[-1].results[0]])]))
+
+
+def as_bytes(array: SSAValue) -> None:
+    """An array of wider numbers made one of bytes, and what reads it a pointer to bytes."""
     held = cast(c.ArrayType, c.held(array))
     element = size_of(held.element) or 1
     if element != 1:
@@ -651,24 +693,45 @@ def started_as(array: SSAValue, stores: list[Store], text: str) -> None:
         array = Rewriter.replace_value_with_new_type(array, c.LValueType(made))
         for use in list(array.uses):
             Rewriter.replace_value_with_new_type(use.operation.results[0], c.PointerType(BYTE))
-    literal = c.StringOp(properties={"text": StringAttr(text)}, result_types=[c.PointerType(BYTE)])
-    local = array.owner
-    assert isinstance(local, c.LocalOp)
-    local.init.add_block(Block([literal, c.YieldOp(operands=[literal.result])]))
 
 
-def texts_started(function: c.FuncOp, bigendian: bool) -> None:
-    """A local array whose first bytes are given text and then zeros, by stores of numbers
-    before anything else is done with it, starts as that text: `char s[32] = "abc";`. The
-    bytes after those stored start as zeros, where nothing gave them a value."""
+def started(array: SSAValue, stores: list[Store], bigendian: bool) -> None:
+    """The array declared with text, with zeros or with a list of the values its stores
+    give it, where they give it one."""
+    held = cast(c.ArrayType, c.held(array))
+    data = image(stores, held.count.data * (size_of(held.element) or 0), bigendian)
+    text = None if data is None else text_of(data)
+    values = listed(stores, held)
+    if text is not None and handed(array, stores):
+        literal = c.StringOp(
+            properties={"text": StringAttr(text)}, result_types=[c.PointerType(BYTE)]
+        )
+        declared_with(array, stores, [literal])
+        as_bytes(array)
+    elif data is not None and not any(data):
+        zero = c.ConstOp(properties={"value": IntAttr(0)}, result_types=[held.element])
+        declared_with(
+            array, stores, [zero, c.ListOp(operands=[[zero.result]], result_types=[held])]
+        )
+    elif values is not None:
+        made = c.ListOp(operands=[values], result_types=[held])
+        # A steady value is worked out by an operation, never given as a block's argument.
+        moved = [cast(Operation, value.owner) for value in values]
+        declared_with(array, stores, [*moved, made])
+
+
+def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
+    """A local array whose first elements are given steady values, by stores before anything
+    else is done with it, is declared with them: with text where its bytes are text and
+    then zeros (`char s[32] = "abc";`), with zeros (`= {0}`) where they are all zero, and
+    else with the values that stores of whole elements give each element from the first
+    (`= {3, 9, add}`). The elements after those stored start as zeros, where nothing gave
+    them a value."""
     if any(isinstance(op, c.LabelOp | c.GotoOp) for op in function.walk()):
         return
     for array, stores in first_stores(function).items():
-        held = cast(c.ArrayType, c.held(array))
-        total = held.count.data * (size_of(held.element) or 0)
-        text = text_of(stores, total, bigendian)
-        if text is not None and handed(array, stores):
-            started_as(array, stores, text)
+        if stores:
+            started(array, stores, bigendian)
 
 
 @register_pass
@@ -679,7 +742,8 @@ class Abstractions:
     each block it wrote one in, a value read once is written where it is read, as
     `c_copies` writes it, since the work an abstraction took the place of may have read
     it more than once; and a rotation's count is read through to what it was masked or
-    negated from."""
+    negated from. First, a local array given its first values by stores is declared with
+    them."""
 
     name = "cs"
 
@@ -688,7 +752,7 @@ class Abstractions:
         bigendian = context is not None and context.analysis.language.bigendian
         for op in module.ops:
             if isinstance(op, c.FuncOp):
-                texts_started(op, bigendian)
+                arrays_started(op, bigendian)
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 ones_counted(op)
