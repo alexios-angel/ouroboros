@@ -258,6 +258,60 @@ def test_a_loop_with_a_start_a_test_and_a_step_is_a_for() -> None:
         assert "for (" not in f.printed("c_operators", "c_loops")
 
 
+def summing(case: str = "") -> Built:
+    """`x = 0; y = 0; while (x < 10) { t = g(x); x = x + 1; y = y + t; }`: the step of
+    `x` a statement before the end, and its start one before the loop. `case` puts in what
+    keeps either where it is: a read of `x` after the step ("read after"), a `break`
+    after it ("leaves after"), a step from or by `y`, which is set after it ("steps from
+    y", "steps by y"), the address of `x` taken ("address taken"), a start that is no
+    number ("starts from y") or a read of `x` after the start ("read between"); or else
+    a step of a variable the test does not read after the step of `x` ("two steps"), or a
+    step down ("counts down")."""
+    f = Built()
+    x, y, t, z = f.local("x"), f.local("y"), f.local("t"), f.local("z")
+    f.statement(f.assign(x, f.read(y) if case == "starts from y" else f.const(0)))
+    f.statement(f.assign(y, f.read(x) if case == "read between" else f.const(0)))
+    with f.loop(f.binary("<", f.read(x), f.const(10))):
+        if case == "address taken":
+            given = f.add(c.AddrOp(operands=[x], result_types=[c.PointerType(U32)]))
+        else:
+            given = f.read(x)
+        f.statement(f.assign(t, f.call("g", given)))
+        by = f.read(y) if case == "steps by y" else f.const(1)
+        step = "-" if case == "counts down" else "+"
+        f.statement(f.assign(x, f.binary(step, f.read(y if case == "steps from y" else x), by)))
+        if case == "two steps":
+            f.statement(f.assign(z, f.binary("+", f.read(z), f.const(1))))
+        added = f.read(x if case == "read after" else t)
+        f.statement(f.assign(y, f.binary("+", f.read(y), added)))
+        if case == "leaves after":
+            jumping(f, y, c.BreakOp)
+    return f
+
+
+def test_a_step_and_a_start_nothing_else_touches_move_to_where_a_for_has_them() -> None:
+    """The step goes last, so that what was worked out before it is written where it is
+    read; and a start that is a number goes just before the loop."""
+    passes = ("c_copies", "c_operators", "c_loops")
+    loop = "    for (x = 0; x < 10; x++) {\n        "
+    assert summing().printed(*passes).endswith("    y = 0;\n" + loop + "y += g(x);\n    }\n}\n")
+    assert loop in summing("two steps").printed(*passes)
+    assert "    for (x = 0; x < 10; x--) {\n" in summing("counts down").printed(*passes)
+    kept = {
+        "read after": "x++;\n        y += x;\n",
+        "leaves after": "x++;\n        y += t;\n",
+        "steps from y": "x = y + 1;\n        y += t;\n",
+        "steps by y": "x += y;\n        y += t;\n",
+        "address taken": "x++;\n        y += t;\n",
+    }
+    for case, order in kept.items():
+        assert order in summing(case).printed(*passes), case
+    for case in ("starts from y", "read between"):
+        assert "for (" not in summing(case).printed(*passes), case
+    # The step went last all the same: only the start keeps the loop a `while`.
+    assert "        y += g(x);\n        x++;\n" in summing("starts from y").printed(*passes)
+
+
 def leaving(first: bool, extra: type[c.BreakOp | c.ContinueOp] | None = None) -> Built:
     """`while (1)` that begins (or ends) with `if (x >= 10) { y = 1; break; }`."""
     f = Built()

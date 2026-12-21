@@ -8,7 +8,7 @@ their ideas; none of their code is here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, Region, SSAValue
@@ -291,24 +291,85 @@ class Operators:
 # Loops
 
 
+def untouched(statements: Sequence[Operation], place: SSAValue) -> bool:
+    """Whether statements are expressions that neither read nor set `place`, so that one
+    that only sets it from itself and numbers may move past them."""
+    return all(
+        isinstance(statement, c.ExprOp) and not any(place in op.operands for op in statement.walk())
+        for statement in statements
+    )
+
+
+def step_of(statement: Operation) -> SSAValue | None:
+    """The variable `x` of a statement `x = x + k;`, for `k` a number and `+` any
+    operator a `for` steps by."""
+    made = expression(statement.value) if isinstance(statement, c.ExprOp) else None
+    if not isinstance(made, c.AssignOp):
+        return None
+    sum_ = made.value.owner
+    if isinstance(sum_, c.BinaryOp) and sum_.op.data in STEPS and number(sum_.rhs) is not None:
+        return made.place if reads(sum_.lhs, made.place) else None
+    return None
+
+
+def sunk(loop: c.WhileOp) -> None:
+    """`while (t) { ...; x++; s; }` as `while (t) { ...; s; x++; }`, where `x` is a
+    variable the test reads and `s` expressions that neither read nor set it: the step
+    goes last, where a `for` has it."""
+    block = loop.body.block
+    tested = {op.place for op in loop.cond.walk() if isinstance(op, c.ReadOp)}
+    statements = list(block.ops)
+    steps = [
+        (at, place)
+        for at, op in enumerate(statements)
+        if (place := step_of(op)) is not None and place in tested
+    ]
+    if not steps:
+        return
+    at, counter = steps[-1]
+    if variable(counter) and untouched(statements[at + 1 :], counter):
+        statements[at].detach()
+        block.add_op(statements[at])
+
+
+def starts(statement: Operation, counter: SSAValue) -> bool:
+    """Whether a statement is `x = a;`, for `x` the variable `counter`."""
+    made = expression(statement.value) if isinstance(statement, c.ExprOp) else None
+    return isinstance(made, c.AssignOp) and not made.op.data and made.place is counter
+
+
+def start_of(loop: c.WhileOp, counter: SSAValue) -> c.ExprOp | None:
+    """The statement `x = a;` that starts a loop's counter `x`, for a `for` to take in:
+    the one just before the loop, or an earlier `x = k;`, `k` a number, where the
+    statements between neither read nor set `x`."""
+    before: list[c.ExprOp] = []
+    statement = loop.prev_op
+    while isinstance(statement, c.ExprOp):
+        before.append(statement)
+        statement = statement.prev_op
+    at = next((at for at, op in enumerate(before) if starts(op, counter)), None)
+    if at is None or (at and (started(before[at]) is None or not untouched(before[:at], counter))):
+        return None
+    return before[at]
+
+
 def counted(loop: c.WhileOp) -> None:
     """`x = a; while (t) { ...; x++; }` as `for (x = a; t; x++) { ... }`, where the test
     reads `x` and no `continue` would leave out the step."""
-    start = loop.prev_op
     step = loop.body.block.last_op
-    if not isinstance(start, c.ExprOp) or not isinstance(step, c.ExprOp):
+    if not isinstance(step, c.ExprOp):
         return
-    first = expression(start.value)
     last = expression(step.value)
-    if not isinstance(first, c.AssignOp) or first.op.data:
-        return
-    counter = first.place
-    if not isinstance(last, c.StepOp | c.AssignOp) or last.place is not counter:
+    if not isinstance(last, c.StepOp | c.AssignOp):
         return
     if isinstance(last, c.AssignOp) and last.op.data not in STEPS:
         return
+    counter = last.place
     tested = any(isinstance(op, c.ReadOp) and op.place is counter for op in loop.cond.walk())
     if not tested or jumps(loop, c.ContinueOp):
+        return
+    start = start_of(loop, counter)
+    if start is None:
         return
     regions = [Region(), Region(), Region(), Region()]
     start.value.move_blocks(regions[0])

@@ -27,6 +27,7 @@ from ouroboros.passes.c_idioms import (
     jumps,
     negated,
     number,
+    sunk,
     turned_test,
     variable,
 )
@@ -268,7 +269,9 @@ def statement_blocks(module: ModuleOp) -> list[Block]:
 
 @register_pass
 class Copies:
-    """Writes a value where it is read, and two arms that set one variable as one `?:`."""
+    """Writes a value where it is read, and two arms that set one variable as one `?:`.
+    A loop's step goes last first, where nothing after it reads or sets its variable, so
+    that what was worked out before the step is written where it is read after it."""
 
     name = "c_copies"
 
@@ -280,6 +283,8 @@ class Copies:
         for op in reversed(list(module.walk())):
             if isinstance(op, c.IfOp):
                 chosen(op)
+            elif isinstance(op, c.WhileOp):
+                sunk(op)
         for block in statement_blocks(module):
             fold(block)
 

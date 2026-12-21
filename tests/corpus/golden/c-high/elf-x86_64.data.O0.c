@@ -14,12 +14,9 @@ uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 
 uint64_t total_name_length(uint64_t param_1, int32_t param_2)
 {
-    int32_t local_1 = 0;
     uint64_t local_2 = 0;
-    while (local_1 < param_2) {
-        uint64_t local_3 = strlen(*(uint64_t *)(param_1 + ((int64_t)local_1 << 4) + 8));
-        local_1++;
-        local_2 += local_3;
+    for (int32_t local_1 = 0; local_1 < param_2; local_1++) {
+        local_2 += strlen(*(uint64_t *)(param_1 + ((int64_t)local_1 << 4) + 8));
     }
     return local_2;
 }
