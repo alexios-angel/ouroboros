@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
-from xdsl.dialects.builtin import IntAttr
+from pathlib import Path
 
+from xdsl.dialects.builtin import IntAttr
+from xdsl.ir import Block, Region
+
+from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
-from ouroboros.dialects.pcode import InputOp, LoadOp, VarnodeAttr, int_type
+from ouroboros.dialects.pcode import (
+    CallOp,
+    ConstOp,
+    InputOp,
+    LoadOp,
+    StoreOp,
+    VarnodeAttr,
+    int_type,
+)
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.structures import layout_of
+from ouroboros.passes.types import readable, recover_types
 
 
 def _pointer() -> InputOp:
@@ -43,12 +56,34 @@ def test_one_field_is_not_a_structure() -> None:
 
 def test_the_high_output_asks_for_structures_unless_told_not_to() -> None:
     assert PassPipeline().given() == {}
-    types = {"structures": True, "standard_main": True}
+    types = {"structures": True, "standard_main": True, "text_lines": True}
     high = {"types": types, "heritage": {"stack_arguments": True, "whole_objects": True}}
     assert PassPipeline(emitter="c-high").given() == high
-    types = {"structures": False, "standard_main": False}
+    types = {"structures": False, "standard_main": False, "text_lines": False}
     told = {"types": types, "heritage": {"stack_arguments": False, "whole_objects": False}}
     assert PassPipeline(options=told, emitter="c++-high").given() == told
+
+
+def test_text_of_several_lines_reads_as_text_only_where_the_output_allows_it() -> None:
+    assert readable("%d\n", lines=True) and readable("a\tb", lines=True)
+    assert readable("%d", lines=False) and not readable("%d\n", lines=False)
+    assert not readable("a\x01b", lines=True) and not readable("\r", lines=True)
+
+
+def test_unnamed_text_of_several_lines_is_a_string_where_the_output_asks(tmp_path: Path) -> None:
+    """A pointer to read-only text that breaks a line, stored and handed to a call."""
+    with ProgramDB(tmp_path / "text.ouro") as program:
+        program.add_segment(".rodata", 0x2000, 8, 0, 0, data=b"a\nb\0")
+        for lines in (False, True):
+            text, place = ConstOp.of(0x2000, 8), ConstOp.of(0x3000, 8)
+            passed = ConstOp.of(0x2000, 8)
+            store = StoreOp.of(place.result, text.result)
+            target = {"target": IntAttr(0x1000)}
+            call = CallOp(properties=target, operands=[[passed.result]], result_types=[[]])
+            region = Region(Block([text, place, store, passed, call]))
+            recover_types(region, program, lines)
+            found = [op.text for op in region.walk() if isinstance(op, high.SymbolOp)]
+            assert [text.data for text in found if text] == (["a\nb"] * 2 if lines else [])
 
 
 def test_fields_that_overlap_or_change_width_are_refused() -> None:

@@ -44,8 +44,17 @@ from ouroboros.sleigh.types import OPCODE_NUMBERS
 FARTHEST_FIELD = 1 << 16
 
 
-def _symbol(program: ProgramDB, value: SSAValue, with_text: bool) -> Operation | None:
-    """A `high.symbol` for a constant that is an address in the program."""
+def readable(text: str, lines: bool) -> bool:
+    """Whether `text` reads as text: all of it printable, but for line breaks and tabs
+    where `lines` allows them."""
+    return all(char.isprintable() or (lines and char in "\n\t") for char in text)
+
+
+def _symbol(
+    program: ProgramDB, value: SSAValue, with_text: bool, lines: bool = False
+) -> Operation | None:
+    """A `high.symbol` for a constant that is an address in the program. With `lines`,
+    unnamed text that breaks lines or holds tabs is taken for a string as well."""
     address = constant(value)
     if address is None or program.segment_at(address) is None:
         return None
@@ -56,7 +65,7 @@ def _symbol(program: ProgramDB, value: SSAValue, with_text: bool) -> Operation |
         assert segment is not None
         found = c_string(program, address)
         # Unnamed read-only bytes that read as text are taken for a string.
-        if found and found.isprintable() and not segment.writable and not segment.executable:
+        if found and readable(found, lines) and not segment.writable and not segment.executable:
             text = found
     if name is None and text is None and not with_text:
         name = f"DAT_{address:08x}"
@@ -116,7 +125,7 @@ def _replace(op: Operation, index: int, made: Operation | None) -> bool:
 _TAKES_AN_ADDRESS = fits(LoadOp, StoreOp, CallOp, CallIndOp, high.CallOp)
 
 
-def recover_types(region: Region, program: ProgramDB) -> bool:
+def recover_types(region: Region, program: ProgramDB, lines: bool = False) -> bool:
     changed = False
     for op in ops_of(region):
         if not _TAKES_AN_ADDRESS(type(op)):
@@ -125,10 +134,10 @@ def recover_types(region: Region, program: ProgramDB) -> bool:
             changed |= _replace(op, 0, _address(program, op.address, size_of(op.result)))
         elif isinstance(op, StoreOp):
             changed |= _replace(op, 0, _address(program, op.address, size_of(op.value)))
-            changed |= _replace(op, 1, _symbol(program, op.value, True))
+            changed |= _replace(op, 1, _symbol(program, op.value, True, lines))
         elif isinstance(op, CallOp | CallIndOp | high.CallOp):
             for index, value in enumerate(op.operands):
-                changed |= _replace(op, index, _symbol(program, value, True))
+                changed |= _replace(op, index, _symbol(program, value, True, lines))
     return changed
 
 
@@ -279,7 +288,8 @@ class Types:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         region = body_of(module)
         program = context.analysis.program
-        changed = recover_types(region, program)
+        told = context.options.get("types", {})
+        changed = recover_types(region, program, bool(told.get("text_lines")))
         changed |= narrow_calls(region, program)
         if changed:
             # The sums the addresses were made of have nothing left to do.
@@ -287,7 +297,6 @@ class Types:
         if narrow_parameters(region, context) | narrow_returns(region, context):
             simplify(region)
         function = next(op for op in module.ops if isinstance(op, func.FuncOp))
-        told = context.options.get("types", {})
         # Where the output gives `main` the types C's standard gives it, its parameters
         # are no structures.
         standard = told.get("standard_main") and function.sym_name.data == "main"
