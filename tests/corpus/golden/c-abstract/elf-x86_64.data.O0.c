@@ -55,8 +55,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     uint64_t frame_28[3] = {add, sub, mul};
 
     counter++;
-    uint64_t local_1 = frame_28[(int64_t)(int32_t)(uint32_t)(param_1 % 3)];
-    return (*(code *)local_1)((uint64_t)param_2, (uint64_t)param_3, (uint64_t)param_3, local_1);
+    return (*(code *)frame_28[(int64_t)(int32_t)(uint32_t)(param_1 % 3)])((uint64_t)param_2, (uint64_t)param_3);
 }
 
 uint32_t max_of(uint32_t *param_1, int32_t param_2)

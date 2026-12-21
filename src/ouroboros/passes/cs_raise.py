@@ -23,7 +23,9 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
+from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
+from ouroboros.passes.c_eval import takes
 from ouroboros.passes.c_idioms import drop, expression, number, reads, same
 from ouroboros.passes.c_pointers import handed_on, size_of
 from ouroboros.passes.c_variables import (
@@ -734,6 +736,78 @@ def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
             started(array, stores, bigendian)
 
 
+# Calls through a table of the program's functions
+
+
+def set_once(place: SSAValue) -> SSAValue | None:
+    """What a local variable is set to by the one statement that sets it, where all else
+    reads it: a read before it reads what was never given a value."""
+    sets = [use.operation for use in place.uses if not isinstance(use.operation, c.ReadOp)]
+    assign = sets[0] if len(sets) == 1 else None
+    if not isinstance(assign, c.AssignOp) or assign.op.data:
+        return None
+    return assign.value
+
+
+def only_read(array: SSAValue) -> bool:
+    """Whether a local array's address goes only to subscripts whose elements are read."""
+    decayed = [use.operation for use in array.uses]
+    if not all(isinstance(op, c.ReadOp) for op in decayed):
+        return False
+    uses = [use for op in decayed for use in op.results[0].uses]
+    if not all(isinstance(use.operation, c.SubscriptOp) for use in uses):
+        return False
+    elements = [use.operation.results[0] for use in uses]
+    return all(isinstance(use.operation, c.ReadOp) for value in elements for use in value.uses)
+
+
+def table_of(value: SSAValue) -> c.ListOp | None:
+    """The list a local array that is only read is declared with, where `value` is one
+    of its elements, read through casts and a local variable set once."""
+    while isinstance(value.owner, c.CastOp):
+        value = value.owner.operand
+    owner = value.owner
+    if isinstance(owner, c.ReadOp) and isinstance(owner.place.owner, c.LocalOp):
+        given = set_once(owner.place)
+        owner = None if given is None else given.owner
+    if not isinstance(owner, c.ReadOp) or not isinstance(owner.place.owner, c.SubscriptOp):
+        return None
+    array = array_of(owner.place.owner.base)
+    if array is None or not only_read(array):
+        return None
+    start = cast(c.LocalOp, array.owner).init
+    last = start.block.last_op if start.blocks else None
+    listed = last.operands[0].owner if isinstance(last, c.YieldOp) else None
+    return listed if isinstance(listed, c.ListOp) else None
+
+
+def taken_by_all(program: ProgramDB, listed: c.ListOp) -> int | None:
+    """How many values each function a table lists takes, where it lists only functions
+    of the program and they all take as many."""
+    named = [value.owner for value in listed.elements]
+    counts = {takes(program, op.text.data) for op in named if isinstance(op, c.NameOp)}
+    if len(counts) != 1 or not all(isinstance(op, c.NameOp) for op in named):
+        return None
+    return counts.pop()
+
+
+def table_call_cut(call: c.CallOp, program: ProgramDB) -> Block | None:
+    """A call through a table of the program's functions given only as many values as
+    they take, which is all they read; the block of statements it is written in, where
+    it was cut."""
+    listed = None if call.callee is not None else table_of(call.arguments[0])
+    count = None if listed is None else taken_by_all(program, listed)
+    if count is None or len(call.arguments) <= 1 + count:
+        return None
+    extra = call.arguments[1 + count :]
+    if any(effects(tree(value)) for value in extra):
+        return None
+    call.set_operands(call.operands[: 1 + count])
+    for value in dict.fromkeys(extra):
+        drop(value)
+    return written_in(call)
+
+
 @register_pass
 class Abstractions:
     """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max`
@@ -743,7 +817,8 @@ class Abstractions:
     `c_copies` writes it, since the work an abstraction took the place of may have read
     it more than once; and a rotation's count is read through to what it was masked or
     negated from. First, a local array given its first values by stores is declared with
-    them."""
+    them, and a call through such an array of the program's functions is given only as
+    many values as they take."""
 
     name = "cs"
 
@@ -753,6 +828,9 @@ class Abstractions:
         for op in module.ops:
             if isinstance(op, c.FuncOp):
                 arrays_started(op, bigendian)
+        program = None if context is None else context.analysis.program
+        calls = [op for op in module.walk() if isinstance(op, c.CallOp)]
+        cut = set() if program is None else {table_call_cut(op, program) for op in calls}
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 ones_counted(op)
@@ -771,7 +849,9 @@ class Abstractions:
                 rotation(op)
         for block in statement_blocks(module):
             swaps(block)
-        made = {written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)}
+        made = cut | {
+            written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)
+        }
         for block in statement_blocks(module):
             if block in made:
                 fold(block)

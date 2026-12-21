@@ -904,7 +904,8 @@ def test_a_stores_bytes_are_taken_in_the_order_the_target_keeps_them() -> None:
     t = f.local("t", c.ArrayType(U8, IntAttr(4)))
     f.statement(f.assign(through(f, t, 0, U32), number(f, 0x61626300, U32)))
     f.statement(f.call("g", decayed(f, t)))
-    big = SimpleNamespace(analysis=SimpleNamespace(language=SimpleNamespace(bigendian=True)))
+    language = SimpleNamespace(bigendian=True)
+    big = SimpleNamespace(analysis=SimpleNamespace(language=language, program=None))
     assert 'uint8_t t[4] = "abc";' in f.printed("cs", context=big)
 
 
@@ -1031,6 +1032,123 @@ def test_an_array_given_text_after_or_beside_other_work_is_left_as_it_is(case: s
     g = Built()
     text_given(g, "")
     assert '[8] = "abc";' in changed(g)[1]
+
+
+# Calls through a table of functions
+
+CODE = c.PointerType(c.NamedType(StringAttr("code"), c.VoidType()))
+
+
+@pytest.fixture(scope="module")
+def tabled(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
+    """The x86 data program at -O0, with the signatures of the functions tables list,
+    the C library's `printf` among them."""
+    with analysed(tmp_path_factory.mktemp("cs"), CORPUS / "elf-x86_64" / "data.O0") as found:
+        for name in ("add", "sub", "mul", "reverse", "printf"):
+            function = found.program.function_named(name)
+            assert function is not None
+            raised(found, function.entry)
+        yield found
+
+
+def named(f: Built, text: str) -> SSAValue:
+    """A function's name, which C reads as where the function is."""
+    return f.add(c.NameOp(properties={"text": StringAttr(text)}, result_types=[CODE]))
+
+
+def table_filled(f: Built, t: SSAValue, case: str) -> None:
+    """`t[0] = add; t[1] = sub; t[2] = mul;`, or what `case` puts in their place."""
+    last = {"a global": "counter", "takes one": "reverse", "a number": ""}.get(case, "mul")
+    names = ("printf",) * 3 if case == "a library's" else ("add", "sub", last)
+    for index, name in enumerate(names):
+        value = named(f, name) if name else number(f, 16, U64)
+        f.statement(f.assign(element(f, t, index), value))
+
+
+def table_touched(f: Built, t: SSAValue, v: SSAValue, case: str) -> None:
+    """What `case` does with `t` or `v` before `v` is set from the table."""
+    if case == "set twice":
+        f.statement(f.assign(v, f.read(element(f, t, 0))))
+    if case in ("address taken", "its address taken"):
+        taken = c.AddrOp(operands=[v if case == "address taken" else t], result_types=[POINTER])
+        f.statement(f.call("g", f.add(taken)))
+    if case == "handed on":
+        f.statement(f.call("g", decayed(f, t)))
+    if case == "handed on through its address":
+        whole = c.ArrayType(U64, IntAttr(3))
+        taken = f.add(c.AddrOp(operands=[t], result_types=[c.PointerType(whole)]))
+        first = c.SubscriptOp(
+            operands=[taken, number(f, 0, U32)], result_types=[c.LValueType(whole)]
+        )
+        f.statement(f.call("g", decayed(f, f.add(first))))
+    if case == "kept":
+        kept = c.LocalOp(
+            properties={"sym_name": StringAttr("p")},
+            regions=[f.region(decayed(f, t))],
+            result_types=[c.LValueType(c.PointerType(U64))],
+        )
+        f.block.add_op(kept)
+        f.statement(f.call("g", f.read(kept.result)))
+
+
+def table_called(case: str = "") -> Built:
+    """`t[0] = add; t[1] = sub; t[2] = mul; v = t[i % 3]; return (*(code *)v)(a, b, b, v);`.
+    `case` reads `t[i % 3]` where `v` is read ("read directly"); sets `v` twice ("set
+    twice") or adds to it ("added to"); takes the address of `v` or `t` ("address
+    taken", "its address taken"), hands `t` on ("handed on"), as `(&t)[0]` ("handed on
+    through its address") or through a pointer it starts (`uint64_t *p = t;`, "kept"),
+    or writes it after ("written after"); puts a global, a function that takes one
+    value, a number or the C library's functions in the table ("a global", "takes one",
+    "a number", "a library's"); or gives a call past the values taken ("a call given"),
+    or only the values taken ("given what they take")."""
+    f = Built(U32)
+    t = f.local("t", c.ArrayType(U64, IntAttr(3)))
+    v = f.local("v", U64)
+    i, a, b = (param(f, name, U32) for name in "iab")
+    table_filled(f, t, case)
+    table_touched(f, t, v, case)
+    index = [decayed(f, t), f.binary("%", f.read(i), f.const(3))]
+    chosen = f.add(c.SubscriptOp(operands=index, result_types=[c.LValueType(U64)]))
+    if case != "read directly":
+        f.statement(f.assign(v, f.read(chosen), "+" if case == "added to" else ""))
+    if case == "written after":
+        f.statement(f.assign(element(f, t, 0), f.read(v)))
+    table_call(f, chosen if case == "read directly" else v, (a, b), case)
+    return f
+
+
+def table_call(f: Built, source: SSAValue, values: tuple[SSAValue, SSAValue], case: str) -> None:
+    """`return (*(code *)source)(a, b, b, source);`, with `g()` in place of the second `b`
+    ("a call given"), or with only `a` and `b` ("given what they take")."""
+    a, b = values
+    target = cast(f, f.read(source), CODE)
+    given = [f.read(a), f.read(b)]
+    if case != "given what they take":
+        given += [f.call("g") if case == "a call given" else f.read(b), f.read(source)]
+    f.returning(f.add(c.CallOp(operands=[[target, *given]], result_types=[U32])))
+
+
+REFUSED = [
+    "set twice", "added to", "address taken", "its address taken", "handed on",
+    "handed on through its address", "kept", "written after", "a global", "takes one",
+    "a number", "a library's", "a call given",
+]  # fmt: skip
+
+
+def test_a_call_through_a_table_of_functions_is_given_as_many_values_as_they_take(
+    tabled: Analysis,
+) -> None:
+    context = SimpleNamespace(analysis=tabled)
+    f = table_called()
+    before = f.function.clone()
+    assert "    return (*(code *)t[i % 3])(a, b);\n" in f.printed("cs", context=context)
+    assert agrees(before, f.function, tabled, map(answers, range(8))) > 0
+    directly = table_called("read directly").printed("cs", context=context)
+    assert "    return (*(code *)t[i % 3])(a, b);\n" in directly
+    for case in REFUSED:
+        assert ", v);\n" in table_called(case).printed("cs", context=context), case
+    exact = table_called("given what they take").printed("cs", context=context)
+    assert "    return (*(code *)v)(a, b);\n" in exact
 
 
 # The corpus

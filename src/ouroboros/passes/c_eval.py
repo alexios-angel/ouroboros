@@ -21,6 +21,7 @@ the run's own, as a variable nobody set is.
 from __future__ import annotations
 
 import contextlib
+import json
 import operator
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -154,6 +155,14 @@ def callee_named(program: ProgramDB, target: int) -> str | int:
         return target
     final = program.function_at(program.call_target(target))
     return (final or function).name
+
+
+def takes(program: ProgramDB, name: str | int) -> int | None:
+    """How many values a function of the program takes, by the signature stored for it."""
+    function = program.function_named(name) if isinstance(name, str) else None
+    if function is None or function.thunk is not None or not function.signature:
+        return None
+    return int(json.loads(function.signature)["params"])
 
 
 def clobber(memory: Memory, homes: Iterable[tuple[int, int]], values: Iterable[int | None]) -> None:
@@ -734,13 +743,15 @@ class Machine:
         return given
 
     def callee(self, op: c.CallOp) -> tuple[str | int, Sequence[SSAValue]]:
-        """What a call is of, and the values it is given."""
+        """What a call is of, and the values it is given: through a pointer, as many as
+        the function it reaches takes, where the program knows, since it reads no more."""
         if op.callee is not None:
             return op.callee.data, op.arguments
         target = self.at[op.arguments[0]]
         if target is None:
             raise Stuck("a call through a pointer nothing gave")
-        return callee_named(self.program, target), op.arguments[1:]
+        callee = callee_named(self.program, target)
+        return callee, op.arguments[1:][: takes(self.program, callee)]
 
     def intrinsic(self, op: c.IntrinsicOp) -> int | None:
         """An operation of p-code C has no operator for, worked out as the emulator does."""
