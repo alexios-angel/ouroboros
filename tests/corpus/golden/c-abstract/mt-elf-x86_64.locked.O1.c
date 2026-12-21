@@ -21,6 +21,6 @@ int main(void)
     pthread_create(&frame_18, 0, deposit, 7);
     pthread_join(frame_20, 0);
     pthread_join(frame_18, 0);
-    __printf_chk(2, "%ld\n", balance);
+    printf("%ld\n", balance);
     return 0;
 }

@@ -27,6 +27,6 @@ int main(void)
     pthread_create(&frame_18, 0, worker, 2000);
     pthread_join(frame_20, 0);
     pthread_join(frame_18, 0);
-    __printf_chk(2, "%ld\n", total);
+    printf("%ld\n", total);
     return 0;
 }

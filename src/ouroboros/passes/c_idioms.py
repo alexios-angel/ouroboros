@@ -201,7 +201,7 @@ def implied(op: c.CastOp, returns: Attribute) -> None:
     a function that returns its type, which C converts as the cast does; and of one side
     of an operator, widened to at least an `int` of the type of a variable on the other
     side, which C widens in the same way before it works the operator out."""
-    inner, kind = op.operand.type, op.result.type
+    inner, kind = c.bare(op.operand.type), op.result.type
     if not isinstance(inner, c.IntType) or not isinstance(kind, c.IntType):
         return
     user = next((use.operation for use in op.result.uses), None)

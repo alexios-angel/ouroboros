@@ -4,7 +4,7 @@
 
 uint64_t say(uint64_t param_1, uint32_t param_2)
 {
-    return __printf_chk(2, "%s %u\n", param_1, param_2);
+    return printf("%s %u\n", param_1, param_2);
 }
 
 uint64_t masked(uint32_t param_1)
@@ -34,7 +34,7 @@ int main(int argc, char **argv)
     uint32_t local_1;
 
     if (argc > 1) {
-        local_1 = strtol(argv[1], 0, 10);
+        local_1 = atoi(argv[1]);
     } else {
         local_1 = 0;
     }

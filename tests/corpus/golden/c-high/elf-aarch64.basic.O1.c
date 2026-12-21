@@ -66,7 +66,7 @@ int main(int argc, char **argv)
     if (argc < 2) {
         local_1 = 10;
     } else {
-        local_1 = (uint32_t)strtol(argv[1], 0, 10);
+        local_1 = (uint32_t)atoi(argv[1]);
     }
     uint64_t local_2 = fib(local_1);
     int32_t local_3 = 0 - local_1;

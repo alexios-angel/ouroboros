@@ -136,7 +136,7 @@ int main(int argc, char **argv)
     uint32_t local_1;
 
     if (argc > 1) {
-        local_1 = strtol(argv[1], 0, 10);
+        local_1 = atoi(argv[1]);
     } else {
         local_1 = 48;
     }
@@ -146,6 +146,6 @@ int main(int argc, char **argv)
     uint32_t local_5 = virt_steps(local_1);
     uint32_t local_6 = plain_steps(local_1);
     uint32_t local_7 = virt_gcd(local_1, local_2);
-    __printf_chk(2, "%u %u %u %u %u %u\n", plain_gcd(local_1, local_2), local_7, local_6, local_5, local_4, local_3);
+    printf("%u %u %u %u %u %u\n", plain_gcd(local_1, local_2), local_7, local_6, local_5, local_4, local_3);
     return 0;
 }

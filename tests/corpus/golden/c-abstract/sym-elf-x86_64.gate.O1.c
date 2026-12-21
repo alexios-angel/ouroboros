@@ -43,17 +43,17 @@ int main(int argc, char **argv)
     uint32_t local_3;
 
     if (argc > 1) {
-        uint32_t local_1 = strtol(argv[1], 0, 10);
+        uint32_t local_1 = atoi(argv[1]);
         if (argc <= 2) {
             local_2 = 0;
         } else {
-            local_2 = strtol(argv[2], 0, 10);
+            local_2 = atoi(argv[2]);
         }
         local_3 = local_1;
     } else {
         local_3 = 0;
         local_2 = 0;
     }
-    __printf_chk(2, "%d %d %d\n", gate(local_3, local_2), low_bits(local_3), (uint32_t)never(local_3));
+    printf("%d %d %d\n", gate(local_3, local_2), low_bits(local_3), (uint32_t)never(local_3));
     return 0;
 }

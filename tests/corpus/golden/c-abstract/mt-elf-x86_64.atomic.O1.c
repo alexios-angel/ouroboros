@@ -35,6 +35,6 @@ int main(void)
     worker(1);
     pthread_join(frame_18, 0);
     uint64_t local_1 = swap_owner(0);
-    __printf_chk(2, "%ld %ld\n", hits, local_1);
+    printf("%ld %ld\n", hits, local_1);
     return 0;
 }

@@ -24,6 +24,6 @@ int main(void)
     pthread_create(&frame_20, 0, worker, 10);
     pthread_join(frame_20, &frame_18);
     uint64_t local_1 = frame_18;
-    __printf_chk(2, "%ld %ld\n", step(1), local_1);
+    printf("%ld %ld\n", step(1), local_1);
     return 0;
 }

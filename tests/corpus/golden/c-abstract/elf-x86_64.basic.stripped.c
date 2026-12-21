@@ -9,7 +9,7 @@ int main(int argc, char **argv)
     int32_t local_4;
 
     if (argc > 1) {
-        uint32_t local_1 = strtol(argv[1], 0, 10);
+        uint32_t local_1 = atoi(argv[1]);
         local_2 = local_1 == 0;
         local_3 = (int64_t)(int32_t)(local_1 + 1);
         local_4 = local_1;
@@ -97,7 +97,7 @@ int main(int argc, char **argv)
         local_18 = local_19;
         local_19 = local_21;
     }
-    __printf_chk(2, "gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_20, local_17, local_16, local_7, local_15);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_20, local_17, local_16, local_7, local_15);
     return 0;
 }
 

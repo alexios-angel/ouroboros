@@ -122,6 +122,11 @@ def held(value: SSAValue) -> Attribute:
     return kind.of if isinstance(kind, LValueType) else kind
 
 
+def bare(kind: Attribute) -> Attribute:
+    """A type without the name it is written by: `int` is a signed number of 32 bits."""
+    return kind.canonical if isinstance(kind, NamedType) else kind
+
+
 # The function and its variables
 
 

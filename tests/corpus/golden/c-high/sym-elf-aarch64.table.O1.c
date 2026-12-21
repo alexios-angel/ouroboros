@@ -27,7 +27,7 @@ int main(int argc, char **argv)
     if (argc < 2) {
         local_1 = 0;
     } else {
-        local_1 = strtol(argv[1], 0, 10);
+        local_1 = atoi(argv[1]);
     }
     masked(local_1);
     return 0;

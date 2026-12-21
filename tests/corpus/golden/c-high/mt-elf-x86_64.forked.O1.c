@@ -15,6 +15,6 @@ int main(void)
     }
     /* in the parent process */
     waitpid((uint64_t)local_1, frame_14, 0);
-    __printf_chk(2, "child %d\n", *(uint8_t *)(frame_14 + 1));
+    printf("child %d\n", *(uint8_t *)(frame_14 + 1));
     return 0;
 }

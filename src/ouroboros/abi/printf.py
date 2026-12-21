@@ -51,6 +51,30 @@ GRAMMAR = r"""
 
 _parse: Callable[[str], Tree[Token]] = lru_cache(maxsize=512)(Grammar(GRAMMAR).parse)
 
+# A template glibc's checked printf (`__printf_chk`, which `_FORTIFY_SOURCE` puts in
+# printf's place) passes as printf does. It checks two things printf does not: a `%n`,
+# and conversions that take their argument by its number (`%1$d`), so neither is here.
+# A conversion ends in any letter after its flags, width, precision and size; glibc's
+# `'` and `I` are flags.
+UNCHECKED = r"""
+    start: (PLAIN | "%%" | conversion)*
+    conversion: "%" MODIFIER* LETTER
+    MODIFIER: /[-+ #'I0-9.*hlLqjzt]/
+    LETTER: /[^-+ #'I0-9.*hlLqjzt%$n]/
+    PLAIN: /[^%]+/
+"""
+
+_unchecked = Grammar(UNCHECKED)
+
+
+def unchecked(template: str) -> bool:
+    """Whether glibc's checked printf does with `template` what printf does."""
+    try:
+        _unchecked.parse(template)
+    except LarkError:
+        return False
+    return True
+
 
 def number_bits(size: str, word: int, windows: bool) -> int:
     """How many bits a whole number of this size is read at, on a machine whose word

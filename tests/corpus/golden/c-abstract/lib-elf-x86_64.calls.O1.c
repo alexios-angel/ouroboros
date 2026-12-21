@@ -34,6 +34,6 @@ int main(uint32_t argc, char **argv)
     uint32_t local_1 = stops(argc);
     uint32_t local_2 = fresh();
     uint32_t local_3 = copied(argc);
-    __printf_chk(2, "%d %d %d %d\n", (uint32_t)length(), local_3, local_2, local_1);
+    printf("%d %d %d %d\n", (uint32_t)length(), local_3, local_2, local_1);
     return *argv == 0;
 }

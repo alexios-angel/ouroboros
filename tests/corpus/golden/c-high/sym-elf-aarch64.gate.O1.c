@@ -28,9 +28,9 @@ int main(int argc, char **argv)
         local_1 = 0;
         local_2 = 0;
     } else {
-        uint32_t local_3 = strtol(argv[1], 0, 10);
+        uint32_t local_3 = atoi(argv[1]);
         if (argc != 2) {
-            uint32_t local_4 = strtol(argv[2], 0, 10);
+            uint32_t local_4 = atoi(argv[2]);
             local_1 = local_3;
             local_2 = local_4;
         } else {

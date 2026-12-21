@@ -21,11 +21,13 @@ from xdsl.dialects.builtin import (
 )
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
+import ouroboros.abi.printf as printf
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute
 from ouroboros.dialects.upstream import IndexCastUIOp
+from ouroboros.passes.c_pointers import INT
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
@@ -2035,3 +2037,110 @@ def test_main_s_unused_parameters_are_c_s_and_a_name_it_reads_is_kept() -> None:
     g = Built(returns=U64)
     param(g, "param_1", U64)
     assert g.printed("c_main", context=WORD) == "uint64_t f(uint64_t param_1)\n{\n}\n"
+
+
+I64 = c.IntType.of(64, True)
+
+
+def library_call(f: Built, callee: str, *arguments: SSAValue, kind: Attribute = I64) -> SSAValue:
+    properties = {"callee": StringAttr(callee)}
+    return f.add(c.CallOp(operands=[arguments], properties=properties, result_types=[kind]))
+
+
+def strtol_read(
+    kind: Attribute = U32,
+    *,
+    end: int = 0,
+    base: int = 10,
+    op: str = "",
+    cast: Attribute | None = None,
+    passes: tuple[str, ...] = ("c_library",),
+) -> tuple[str, Built]:
+    """`x op= strtol(s, end, base)` for `x` holding `kind`, the call cast to `cast`
+    first where one is given, after `passes`."""
+    f = Built()
+    x, s = f.local("x", kind), f.local("s", CHARS)
+    value = library_call(f, "strtol", f.read(s), f.const(end), f.const(base))
+    if cast is not None:
+        value = f.add(c.CastOp(operands=[value], result_types=[cast]))
+    f.statement(f.assign(x, value, op))
+    return f.printed(*passes), f
+
+
+def test_a_strtol_in_base_ten_read_as_an_int_is_atoi() -> None:
+    for kind in (U32, INT, U8):
+        text, f = strtol_read(kind)
+        assert "x = atoi(s);" in text
+        call = next(op for op in f.function.walk() if isinstance(op, c.CallOp))
+        assert call.result.type == INT
+        assert not any(isinstance(op, c.ConstOp) for op in f.function.walk())
+    assert "x = (uint32_t)atoi(s);" in strtol_read(U64, cast=U32)[0]
+    # The cast of an `int` to what the variable holds is one C makes anyway.
+    assert "x = atoi(s);" in strtol_read(cast=U32, passes=("c_library", "c_operators"))[0]
+
+
+def test_other_strtol_calls_stay() -> None:
+    for text in (
+        # Another base, an end that is asked for, and the whole of a long read.
+        strtol_read(base=16)[0],
+        strtol_read(end=8)[0],
+        strtol_read(U64)[0],
+        # A truth asks whether the whole of the long is 0, and `+=` is no plain read.
+        strtol_read(U64, cast=c.BOOL)[0],
+        strtol_read(op="+")[0],
+    ):
+        assert "strtol(" in text and "atoi" not in text
+
+
+def test_a_call_of_strtol_with_other_arguments_stays() -> None:
+    f = Built()
+    x, s = f.local("x"), f.local("s", CHARS)
+    f.statement(f.assign(x, library_call(f, "strtol", f.read(s), f.const(0))))
+    assert "x = strtol(s, 0);" in f.printed("c_library")
+
+
+def checked(template: str | None, flag: int | None = 1, *more: int) -> tuple[str, Built]:
+    """`__printf_chk(flag, template, more...)` as a statement, after `c_library`; a
+    template or a flag of None is a variable's."""
+    f = Built()
+    y, p = f.local("y"), f.local("p", CHARS)
+    first = f.read(y) if flag is None else f.const(flag)
+    if template is None:
+        text = f.read(p)
+    else:
+        made = c.StringOp(properties={"text": StringAttr(template)}, result_types=[CHARS])
+        text = f.add(made)
+    rest = (f.const(number) for number in more)
+    f.statement(library_call(f, "__printf_chk", first, text, *rest, kind=U32))
+    return f.printed("c_library"), f
+
+
+def test_a_checked_printf_that_checks_nothing_is_printf() -> None:
+    text, f = checked("%d of %s\n", 2, 7, 8)
+    assert 'printf("%d of %s\\n", 7, 8);' in text
+    assert "__printf_chk" not in text
+    assert sum(isinstance(op, c.ConstOp) for op in f.function.walk()) == 2
+
+
+def test_a_checked_printf_that_checks_something_stays() -> None:
+    for text in (
+        # A `%n`, an argument taken by its number, a flag and a template not known.
+        checked("%n")[0],
+        checked("%1$d", 1, 3)[0],
+        checked("%d", None, 3)[0],
+        checked(None, 1, 3)[0],
+    ):
+        assert "__printf_chk(" in text
+
+
+def test_a_checked_printf_given_a_flag_alone_stays() -> None:
+    f = Built()
+    f.statement(library_call(f, "__printf_chk", f.const(1), kind=U32))
+    assert "__printf_chk(1);" in f.printed("c_library")
+
+
+def test_glibc_checks_only_n_and_numbered_arguments_in_a_template() -> None:
+    for template in ("plain", "%d %s\n", "100%%", "%-*.*f", "%'lld", "%%n", "%I64d", "%m", ""):
+        assert printf.unchecked(template), template
+    for template in ("%n", "%hhn", "%'n", "%-5n", "%1$d", "%*2$d", "%.*3$f", "ends in %", "%5%"):
+        assert not printf.unchecked(template), template

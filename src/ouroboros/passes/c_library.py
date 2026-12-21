@@ -1,0 +1,88 @@
+"""Calls a C library's headers make of the call a program wrote, written back as that call.
+
+When a program is optimised, glibc's headers put one call in another's place:
+`atoi(s)` is `(int)strtol(s, NULL, 10)`, and under `_FORTIFY_SOURCE`
+`printf(format, ...)` is `__printf_chk(flag, format, ...)`, which checks what printf
+does not. Each is written back only where the two do the same for every input.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from xdsl.dialects.builtin import ModuleOp, StringAttr
+from xdsl.ir import Use
+from xdsl.rewriter import Rewriter
+
+import ouroboros.abi.printf as printf
+from ouroboros.core.registry import register_pass
+from ouroboros.dialects import c
+from ouroboros.passes.c_idioms import drop, number
+from ouroboros.passes.c_pointers import INT
+from ouroboros.passes.context import FunctionContext
+
+
+def narrowed(use: Use) -> bool:
+    """`use` reads no more of a number than its low 32 bits, and at least 8 of them: a
+    cast to such a number, or a plain assignment to a place that holds one. A truth is
+    not such a number, since `(bool)x` asks whether the whole of `x` is 0."""
+    user = use.operation
+    if isinstance(user, c.CastOp):
+        kind = user.result.type
+    elif isinstance(user, c.AssignOp) and not user.op.data:
+        kind = c.held(user.place)
+    else:
+        return False
+    kind = c.bare(kind)
+    return isinstance(kind, c.IntType) and 8 <= kind.bits.data <= 32
+
+
+def atoi(call: c.CallOp) -> None:
+    """`strtol(s, 0, 10)` read as a number of 32 bits is `atoi(s)`, which glibc makes
+    `(int)strtol(s, NULL, 10)`: the same value, and `errno` set the same way."""
+    if len(call.arguments) != 3 or not all(narrowed(use) for use in call.result.uses):
+        return
+    text, end, base = call.arguments
+    if number(end) != 0 or number(base) != 10:
+        return
+    call.properties["callee"] = StringAttr("atoi")
+    call.set_operands([text])
+    Rewriter.replace_value_with_new_type(call.result, INT)
+    drop(end)
+    drop(base)
+
+
+def checked_printf(call: c.CallOp) -> None:
+    """`__printf_chk(flag, format, ...)` is `printf(format, ...)` where it checks
+    nothing in `format`, a string the program holds."""
+    if len(call.arguments) < 2 or number(call.arguments[0]) is None:
+        return
+    template = call.arguments[1].owner
+    if isinstance(template, c.StringOp) and printf.unchecked(template.text.data):
+        flag = call.arguments[0]
+        call.properties["callee"] = StringAttr("printf")
+        call.set_operands(call.operands[1:])
+        drop(flag)
+
+
+WRITTEN_BACK: dict[str, Callable[[c.CallOp], None]] = {
+    "strtol": atoi,
+    "__printf_chk": checked_printf,
+}
+
+
+@register_pass
+class Library:
+    """Writes back the calls glibc's headers make of others: `atoi(s)` where a program
+    reads `strtol(s, 0, 10)` as an `int`, and `printf` where the checked printf of
+    `_FORTIFY_SOURCE` checks nothing. It runs after `c_outline`, which holds runs of
+    statements to the calls the binary makes by the names it gives them, and after
+    `c_narrow`, which gives a variable the width its reads take of it."""
+
+    name = "c_library"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for call in [op for op in module.walk() if isinstance(op, c.CallOp)]:
+            rewrite = WRITTEN_BACK.get(call.callee.data if call.callee else "")
+            if rewrite is not None:
+                rewrite(call)
