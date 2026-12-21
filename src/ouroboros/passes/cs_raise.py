@@ -245,13 +245,14 @@ def keeps_mask(mask: int, bits: int) -> bool:
 
 def rotation(op: c.BinaryOp) -> None:
     """`(x << n) | (x >> (32 - n))` as `rotl32(x, n)`, and the other ways compilers and
-    people write it: each count plus or minus one number modulo the width. Where a count
-    is the width or more, or less than 0, C gives the shifts no meaning, so a rotation is
-    a meaning they may take; a count masked into range makes them one."""
+    people write it, which `turn` names. Where a count is the width or more, or less
+    than 0, C gives the shifts no meaning, so a rotation is a meaning they may take; a
+    count masked into range makes them one."""
     left, right = op.lhs.owner, op.rhs.owner
     if op.op.data != "|" or not isinstance(left, c.BinaryOp) or not isinstance(right, c.BinaryOp):
         return
-    if left.op.data == ">>":
+    first = left.op.data
+    if first == ">>":
         left, right = right, left
     if (left.op.data, right.op.data) != ("<<", ">>"):
         return
@@ -260,13 +261,32 @@ def rotation(op: c.BinaryOp) -> None:
         return
     if not same(x, right.lhs) or {left.result.type, right.result.type, op.result.type} != {kind}:
         return
-    n, sign = residue(left.rhs, kind.bits.data)
-    m, other = residue(right.rhs, kind.bits.data)
-    if sign != -other or not same(n, m):
+    found = turn(left, right, first, kind.bits.data)
+    if found is None:
         return
-    made = cs.applied("rotl" if sign == 1 else "rotr", [x, n], kind)
+    made = cs.applied(found[0], [x, found[1]], kind)
     placed(made, op)
     replaced(op, made.result, list(op.operands))
+
+
+def turn(
+    left: c.BinaryOp, right: c.BinaryOp, first: str, width: int
+) -> tuple[str, SSAValue] | None:
+    """The way and the count of the rotation that `left`, a `<<`, and `right`, a `>>`,
+    of one number of `width` bits make, where `first` is the one written first: counts
+    that are numbers adding up to the width, turning the way the first shift does, by
+    its count; or each count plus or minus one number modulo the width, turning the way
+    the shift by that number goes."""
+    a, b = number(left.rhs), number(right.rhs)
+    if a is not None and b is not None:
+        if (a + b) % width:
+            return None
+        return ("rotl", left.rhs) if first == "<<" else ("rotr", right.rhs)
+    n, sign = residue(left.rhs, width)
+    m, other = residue(right.rhs, width)
+    if sign != -other or not same(n, m):
+        return None
+    return ("rotl" if sign == 1 else "rotr"), n
 
 
 # For each bit of a number, lowest first, the bit of another number it is, or None

@@ -362,6 +362,30 @@ def test_two_shifts_of_one_number_each_way_by_counts_that_add_to_its_width_are_a
     assert agrees(before, f.function, basic, map(given, inputs)) >= 5 * 31
 
 
+@pytest.mark.parametrize("bits", [32, 64])
+@pytest.mark.parametrize("right", [False, True])
+def test_two_shifts_of_one_number_each_way_by_numbers_adding_to_its_width_are_a_rotation(
+    right: bool, bits: int, basic: Analysis
+) -> None:
+    """`(x << 13) | (x >> 19)`, as x86's `rol` and AArch64's `ror` by a number are lifted:
+    a rotation the way the first shift goes, by its count."""
+    kind = c.IntType.of(bits)
+    f = Built(kind)
+    x = param(f, "x", kind)
+    rotated(f, x, (number(f, 13, U32), number(f, bits - 13, U32)), right)
+    before, text = changed(f)
+    assert f"return {'rotr' if right else 'rotl'}{bits}(x, 13);" in text
+    inputs = [(value % (1 << bits),) for value in (0, 1, 0x8000_0001, 0xDEAD_BEEF, -1)]
+    assert agrees(before, f.function, basic, map(given, inputs)) == len(inputs)
+
+
+def test_two_shifts_by_numbers_short_of_the_width_are_no_rotation() -> None:
+    f = Built(U32)
+    x = param(f, "x", U32)
+    rotated(f, x, (number(f, 13, U32), number(f, 18, U32)))
+    assert "rot" not in changed(f)[1]
+
+
 @pytest.mark.parametrize(
     "case", ["signed", "short", "off by one", "added", "two numbers", "small mask"]
 )
