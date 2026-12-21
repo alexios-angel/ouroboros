@@ -1790,6 +1790,76 @@ def test_an_index_into_what_a_pointer_reaches_counts_elements() -> None:
     )
 
 
+def test_a_pointer_to_bytes_is_indexed_by_any_whole_number_on_either_side() -> None:
+    f = Built()
+    p, s = param(f, "p"), param(f, "s")
+    i, j, q = f.local("i"), f.local("j"), f.local("q")
+    x = f.local("x", U8)
+    # `i` and `j` are numbers by what else is done with them, so the others hold addresses.
+    f.statement(f.assign(i, f.binary(">>", f.read(j), f.const(1))))
+    f.statement(f.assign(j, f.binary("*", f.read(i), f.const(3))))
+    loaded(f, x, U8, f.binary("+", f.read(i), f.read(p)))
+    loaded(f, x, U8, f.binary("+", f.read(p), f.binary("-", f.read(i), f.read(j))))
+    f.statement(f.assign(q, f.binary("+", f.binary("+", f.read(s), f.const(2)), f.read(i))))
+    loaded(f, x, U8, f.read(q))
+    loaded(f, x, U8, f.binary("+", f.binary("+", f.read(s), f.const(2)), f.read(i)))
+    declared, body = f.printed("c_pointers").split("\n\n")
+    assert declared.startswith("void f(uint8_t *s, uint8_t *p)\n")
+    assert "    uint8_t *q;\n" in declared
+    assert body == (
+        "    i = j >> 1;\n"
+        "    j = i * 3;\n"
+        "    x = p[i];\n"
+        "    x = p[i - j];\n"
+        "    q = s + 2 + i;\n"
+        "    x = *q;\n"
+        "    x = *(s + 2 + i);\n"
+        "}\n"
+    )
+
+
+def test_a_copy_of_a_number_or_the_right_of_a_difference_holds_no_address() -> None:
+    f = Built()
+    e, i, k, m, n, u = (f.local(name) for name in "eikmnu")
+    x = f.local("x", U8)
+    # `i`, and `k` as a copy of it, are numbers, and of a difference only the left may
+    # hold an address, so `u` and `e` are the addresses.
+    f.statement(f.call("g", f.binary("*", f.read(i), f.const(3))))
+    f.statement(f.assign(k, f.read(i)))
+    loaded(f, x, U8, f.binary("+", f.read(u), f.read(k)))
+    moved = f.binary("-", f.read(i), f.binary("+", f.read(m), f.read(n)))
+    loaded(f, x, U8, f.binary("+", f.read(e), moved))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    g(i * 3);\n    k = i;\n    x = u[k];\n    x = e[i - (m + n)];\n}\n"
+    )
+
+
+def test_a_sum_of_two_variables_either_of_which_may_be_an_address_is_left() -> None:
+    f = Built()
+    a, b, h, k, m, n, r = (f.local(name) for name in "abhkmnr")
+    x = f.local("x", U8)
+    # Nothing else says which of `a` and `b` is the address, and `m` may hold one too,
+    # so `n + (m + 1)` is no step of `n`; nor, though `k` is a number, are `h + (k + m)`
+    # of `h` and `r + k + m` of `r`.
+    loaded(f, x, U8, f.binary("+", f.read(a), f.read(b)))
+    loaded(f, x, U8, f.read(n))
+    loaded(f, x, U8, f.binary("+", f.read(n), f.binary("+", f.read(m), f.const(1))))
+    f.statement(f.call("g", f.binary("*", f.read(k), f.const(2))))
+    loaded(f, x, U8, f.binary("+", f.read(h), f.binary("+", f.read(k), f.read(m))))
+    loaded(f, x, U8, f.binary("+", f.binary("+", f.read(r), f.read(k)), f.read(m)))
+    f.statement(f.call("g", f.read(m)))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    x = *(uint8_t *)(a + b);\n"
+        "    x = *(uint8_t *)n;\n"
+        "    x = *(uint8_t *)(n + (m + 1));\n"
+        "    g(k * 2);\n"
+        "    x = *(uint8_t *)(h + (k + m));\n"
+        "    x = *(uint8_t *)(r + k + m);\n"
+        "    g(m);\n"
+        "}\n"
+    )
+
+
 def test_a_variable_worked_on_as_a_number_stays_one() -> None:
     f = Built()
     a, h, i = (f.local(name) for name in "ahi")
@@ -1809,6 +1879,25 @@ def test_a_variable_worked_on_as_a_number_stays_one() -> None:
         "    x = *(uint8_t *)i;\n"
         "    g(&i);\n"
         "    x = *(uint8_t *)s;\n"
+        "}\n"
+    )
+
+
+def test_a_variable_moved_by_no_whole_step_stays_a_number() -> None:
+    f = Built()
+    a, v, w, z = (f.local(name) for name in "avwz")
+    x, y = f.local("x", U8), f.local("y")
+    # A number too far to be a step, an address, and two steps of which one is no whole
+    # number of elements.
+    loaded(f, x, U8, f.binary("+", f.read(w), f.const(0x404000)))
+    address = f.add(c.AddrOp(operands=[v], result_types=[c.PointerType(U8)]))
+    loaded(f, x, U8, f.binary("+", f.read(z), address))
+    moved = f.binary("+", f.read(a), f.const(2))
+    loaded(f, y, U32, f.binary("+", moved, f.binary("*", f.read(y), f.const(4))))
+    assert f.printed("c_pointers").split("\n\n")[1] == (
+        "    x = *(uint8_t *)(w + 0x404000);\n"
+        "    x = *(uint8_t *)(z + &v);\n"
+        "    y = *(uint32_t *)(a + 2 + y * 4);\n"
         "}\n"
     )
 

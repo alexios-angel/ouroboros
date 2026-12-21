@@ -26,7 +26,7 @@ uint64_t total_name_length(struct s_ababa3 *param_1, int32_t param_2)
     return local_2;
 }
 
-uint64_t reverse(uint64_t param_1)
+uint64_t reverse(uint8_t *param_1)
 {
     uint64_t local_1 = strlen(param_1);
     uint64_t local_2 = 0;
@@ -34,7 +34,7 @@ uint64_t reverse(uint64_t param_1)
     while (1) {
         local_3 = local_1 >> 1;
         if (local_2 >= local_3) break;
-        swap(*(uint8_t *)(local_2 + param_1), *(uint8_t *)(param_1 + (local_1 - local_2 - 1)));
+        swap(*(param_1 + local_2), *(param_1 + (local_1 - local_2 - 1)));
         local_2++;
     }
     return local_3;

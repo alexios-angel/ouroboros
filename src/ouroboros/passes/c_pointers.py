@@ -66,6 +66,19 @@ def signed(value: SSAValue) -> int | None:
     return number - (1 << bits) if number >= 0 and number >> (bits - 1) else number
 
 
+def scale(value: SSAValue) -> int | None:
+    """The bytes each step of `i` adds in `i * k` or `i << k`."""
+    op = value.owner
+    if not isinstance(op, c.BinaryOp):
+        return None
+    factor = signed(op.rhs)
+    if op.op.data == "*" and factor is not None and factor > 0:
+        return factor
+    if op.op.data == "<<" and factor is not None and 0 <= factor < 8:
+        return 1 << factor
+    return None
+
+
 def stride(op: Operation | None) -> int | None:
     """The bytes `p + k` or `p - k` adds to `p`, where `k` is a number, or the bytes
     each step of `i` adds in `p + i * k` or `p + (i << k)`."""
@@ -74,15 +87,33 @@ def stride(op: Operation | None) -> int | None:
     number = signed(op.rhs)
     if number is not None:
         return None if abs(number) >= FIELDS else number if op.op.data == "+" else -number
-    scale = op.rhs.owner
-    if op.op.data == "-" or not isinstance(scale, c.BinaryOp):
+    return None if op.op.data == "-" else scale(op.rhs)
+
+
+def step(op: Operation | None, value: SSAValue) -> int | None:
+    """The bytes a sum moves an address `value` by: its `stride` where `value` is on the
+    left, and else, for a whole number `i` that is no number on the other side of `+`,
+    the bytes each step of `i` adds, one where it is not scaled."""
+    if not isinstance(op, c.BinaryOp):
         return None
-    factor = signed(scale.rhs)
-    if scale.op.data == "*" and factor is not None and factor > 0:
-        return factor
-    if scale.op.data == "<<" and factor is not None and 0 <= factor < 8:
-        return 1 << factor
-    return None
+    if op.lhs is value and (moved := stride(op)) is not None:
+        return moved
+    other = op.rhs if op.lhs is value else op.lhs
+    if op.op.data != "+" or not isinstance(other.type, c.IntType) or signed(other) is not None:
+        return None
+    return scale(other) or 1
+
+
+def holders(value: SSAValue) -> set[SSAValue]:
+    """The variables an address `value` may be worked out from: one that is read, added
+    to another or has a number taken from it."""
+    owner = value.owner
+    if isinstance(owner, c.ReadOp):
+        return {owner.place} if variable(owner.place) else set()
+    if not isinstance(owner, c.BinaryOp) or owner.op.data not in ("+", "-"):
+        return set()
+    found = holders(owner.lhs)
+    return found | holders(owner.rhs) if owner.op.data == "+" else found
 
 
 def variable(value: SSAValue) -> bool:
@@ -121,6 +152,9 @@ class Evidence:
         self.kinds: dict[SSAValue, set[Attribute]] = {}
         self.strides: dict[SSAValue, set[int]] = {}
         self.refused: set[SSAValue] = set()
+        # A sum whose other side may hold an address too, kept until what that side is
+        # is known: the variable, the variables of the other side, the sum and its steps.
+        self.deferred: list[tuple[SSAValue, set[SSAValue], SSAValue, list[int]]] = []
 
     def find(self, place: SSAValue) -> SSAValue:
         while (above := self.parent.get(place, place)) is not place:
@@ -138,15 +172,30 @@ class Evidence:
 
     def read(self, place: SSAValue, read: c.ReadOp) -> None:
         """What one read of a variable, or an address worked out from it, says of it."""
-        value = read.result
+        self.walked(place, read.result, [0], None)
+
+    def walked(
+        self, place: SSAValue, value: SSAValue, moves: list[int], numbers: set[SSAValue] | None
+    ) -> None:
+        """What an address worked out from a variable says of it, from `value` on. A sum
+        whose other side may hold an address waits while `numbers` is not known, and
+        goes on where every variable of that side is one of them."""
         reader = user(value)
-        moved = 0
-        if isinstance(reader, c.BinaryOp) and reader.lhs is value and stride(reader) is not None:
-            moved = stride(reader) or 0
+        while (moved := step(reader, value)) is not None:
+            assert isinstance(reader, c.BinaryOp)
+            others = holders(reader.rhs if reader.lhs is value else reader.lhs)
+            moves = [*moves, moved]
             value = reader.result
+            if others and numbers is None:
+                self.deferred.append((place, others, value, moves))
+                return
+            if others - (numbers or set()):
+                self.refused.add(place)
+                return
             reader = user(value)
         kind = pointee(reader) or string(reader)
-        self.note(place, kind, moved)
+        for moved in moves:
+            self.note(place, kind, moved)
         if kind:
             return
         if isinstance(reader, c.BinaryOp) and reader.op.data in COMPARISONS:
@@ -212,6 +261,15 @@ def gathered(function: c.FuncOp) -> Evidence:
             evidence.refused.add(place)
         for use in list(place.uses):
             evidence.used(place, use.operation, use.index)
+    # Of two variables added one to the other, the address is the one whose other side
+    # is a number by all else that is done with it, decided before what that adds.
+    refused = {evidence.find(place) for place in evidence.refused}
+    numbers = {place for place in evidence.parent if evidence.find(place) in refused}
+    for place, others, value, moves in evidence.deferred:
+        if others <= numbers:
+            evidence.walked(place, value, moves, numbers)
+        else:
+            evidence.refused.add(place)
     return evidence
 
 
@@ -224,33 +282,43 @@ def rescaled(sum_: c.BinaryOp, size: int) -> None:
         number_of(sum_.rhs).properties["value"] = IntAttr(abs(moved) // size)
         sum_.properties["op"] = StringAttr("-" if moved < 0 else "+")
         return
-    scale = sum_.rhs.owner
-    assert isinstance(scale, c.BinaryOp)
-    factor = signed(scale.rhs) or 0
-    multiplied = scale.op.data == "*"
+    if scale(sum_.rhs) is None:
+        # An index not scaled counts bytes, and only a pointer to bytes is stepped by one.
+        return
+    scaled = sum_.rhs.owner
+    assert isinstance(scaled, c.BinaryOp)
+    factor = signed(scaled.rhs) or 0
+    multiplied = scaled.op.data == "*"
     left = factor // size if multiplied else factor - size.bit_length() + 1
     if left == int(multiplied):
-        sum_.set_operands([sum_.lhs, scale.lhs])
-        drop(scale.result)
+        sum_.set_operands([sum_.lhs, scaled.lhs])
+        drop(scaled.result)
     else:
-        number_of(scale.rhs).properties["value"] = IntAttr(left)
+        number_of(scaled.rhs).properties["value"] = IntAttr(left)
 
 
 def reached(read: SSAValue, pointer: c.PointerType) -> None:
-    """What reads a read of a variable made a pointer, written for one."""
+    """What reads a read of a variable made a pointer, written for one: each sum that
+    moves it, the pointer first (`i + p` as `p + i`), and a read through the first sum
+    as a subscript."""
+    first = read
     reader = user(read)
-    if isinstance(reader, c.BinaryOp) and stride(reader) is not None and reader.lhs is read:
+    while isinstance(reader, c.BinaryOp) and step(reader, read) is not None:
+        if reader.lhs is not read:
+            reader.set_operands([read, reader.lhs])
         rescaled(reader, size_of(pointer.pointee) or 1)
         read = Rewriter.replace_value_with_new_type(reader.result, pointer)
         reader = user(read)
-        through = user(reader.results[0]) if pointee(reader) and reader else None
-        if isinstance(through, c.DerefOp) and isinstance(read.owner, c.BinaryOp):
-            subscript(read.owner, through)
-            return
-    if pointee(reader):
-        assert reader is not None
-        reader.results[0].replace_all_uses_with(read)
-        Rewriter.erase_op(reader)
+    if not pointee(reader):
+        return
+    assert reader is not None
+    through = user(reader.results[0])
+    sum_ = read.owner
+    if isinstance(through, c.DerefOp) and isinstance(sum_, c.BinaryOp) and sum_.lhs is first:
+        subscript(sum_, through)
+        return
+    reader.results[0].replace_all_uses_with(read)
+    Rewriter.erase_op(reader)
 
 
 def subscript(sum_: c.BinaryOp, deref: c.DerefOp) -> None:

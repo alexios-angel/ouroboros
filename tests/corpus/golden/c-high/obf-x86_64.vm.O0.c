@@ -2,15 +2,15 @@
    FUN_00101030, FUN_00101040, FUN_00101050, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
-uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint64_t param_3)
+uint64_t vm_run(uint8_t *param_1, uint32_t param_2, uint64_t param_3)
 {
     uint32_t frame_28;
-    uint64_t local_1;
+    uint8_t *local_1;
     uint8_t local_2;
-    uint64_t local_3;
+    uint8_t *local_3;
     int8_t local_4;
-    uint64_t local_5;
-    uint64_t local_6;
+    uint8_t *local_5;
+    uint8_t *local_6;
     uint64_t local_7;
 
     /* not structured: a computed jump is not resolved */
@@ -20,7 +20,7 @@ L1:
     local_1 = param_1;
     goto L2;
 L2:
-    local_2 = *(uint8_t *)local_1;
+    local_2 = *local_1;
     if ((uint32_t)local_2 > 8) {
         goto L3;
     } else {
@@ -47,33 +47,33 @@ L19:
 L21:
     goto L22;
 L22:
-    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = *(uint8_t *)(local_1 + 2);
+    ((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3] = local_1[2];
     local_3 = local_1 + 3;
     goto L23;
 L20:
-    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+    ((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3] = ((uint32_t *)&frame_28)[(uint32_t)local_1[2] & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L18:
-    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] += ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+    ((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3] += ((uint32_t *)&frame_28)[(uint32_t)local_1[2] & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L16:
-    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] -= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+    ((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3] -= ((uint32_t *)&frame_28)[(uint32_t)local_1[2] & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L14:
-    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] *= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+    ((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3] *= ((uint32_t *)&frame_28)[(uint32_t)local_1[2] & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L12:
-    ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] %= ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+    ((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3] %= ((uint32_t *)&frame_28)[(uint32_t)local_1[2] & 0x3];
     local_3 = local_1 + 3;
     goto L23;
 L10:
-    local_4 = *(uint8_t *)(local_1 + 2);
+    local_4 = local_1[2];
     local_5 = local_1 + 3;
-    if (((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] != 0) {
+    if (((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3] != 0) {
         local_6 = local_5;
         goto L24;
     } else {
@@ -83,10 +83,10 @@ L25:
     local_6 = local_5 + (int64_t)local_4;
     goto L24;
 L8:
-    local_3 = local_1 + 1 + (int64_t)(int32_t)((int32_t)(int8_t)*(uint8_t *)(local_1 + 1) + 1);
+    local_3 = local_1 + 1 + (int64_t)(int32_t)((int32_t)(int8_t)local_1[1] + 1);
     goto L23;
 L6:
-    local_7 = ((uint32_t *)&frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3];
+    local_7 = ((uint32_t *)&frame_28)[(uint32_t)local_1[1] & 0x3];
     goto L26;
 L3:
     local_7 = 0;
