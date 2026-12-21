@@ -94,12 +94,17 @@ def agree(before: SSAValue, after: SSAValue) -> None:
 
 
 def magic(bits: int, d: int, signed: bool) -> tuple[int, int]:
-    """The multiplier and shift a compiler picks to divide a `bits` wide value by `d`."""
+    """The multiplier and shift a compiler picks to divide a `bits` wide value by `d`.
+
+    For a negative `d` the multiplier is negative too.
+    """
     for shift in range(bits, 2 * bits + 1):
-        multiplier = -(-(1 << shift) // d)
-        error = multiplier * d - (1 << shift)
-        if signed and error > 0 and error << (bits - 1) <= 1 << shift:
-            return multiplier, shift
+        multiplier = -(-(1 << shift) // abs(d))
+        error = multiplier * abs(d) - (1 << shift)
+        # `-x` reaches one further than `x` does.
+        reach = (error << (bits - 1)) + (d < 0)
+        if signed and error > 0 and reach <= 1 << shift:
+            return (multiplier if d > 0 else -multiplier), shift
         if not signed and error * ((1 << bits) - 1) < 1 << shift:
             return multiplier, shift
     raise AssertionError((bits, d))
@@ -152,6 +157,30 @@ def signed_quotient(x: SSAValue, d: int, form: str) -> SSAValue:
     return op("INT_SUB", down, spread, size=size)
 
 
+def quotient_signed_by_itself(x: SSAValue, d: int) -> SSAValue:
+    """`x / d` the way LLVM writes it: the one it adds back is the quotient's own sign."""
+    size = bytes_of(x)
+    bits = 8 * size
+    multiplier, shift = magic(bits, d, True)
+    # What a register holds of the multiplier; the rest is `x` added to or taken from the top.
+    held = (multiplier + (1 << (bits - 1))) % (1 << bits) - (1 << (bits - 1))
+    wide = op("INT_SEXT", x, size=2 * size)
+    product = op("INT_MULT", wide, const(held, 2 * size), size=2 * size)
+    top = op("SUBPIECE", product, const(size, 4), size=size)
+    if multiplier != held:
+        top = op("INT_ADD" if multiplier > held else "INT_SUB", top, x, size=size)
+    if shift > bits:
+        top = op("INT_SRIGHT", top, const(shift - bits, 4), size=size)
+    return op("INT_ADD", top, op("INT_RIGHT", top, const(bits - 1, 4), size=size), size=size)
+
+
+def bias(x: SSAValue, k: int) -> SSAValue:
+    """`2**k - 1` for a negative `x` and zero otherwise, as gcc makes it."""
+    size = bytes_of(x)
+    spread = op("INT_SRIGHT", x, const(8 * size - 1, 4), size=size)
+    return op("INT_RIGHT", spread, const(8 * size - k, 4), size=size)
+
+
 def is_division(answer: SSAValue, name: str, x: SSAValue, d: int) -> bool:
     sides = match(answer, name)
     mask = (1 << (8 * bytes_of(x))) - 1
@@ -159,7 +188,14 @@ def is_division(answer: SSAValue, name: str, x: SSAValue, d: int) -> bool:
 
 
 def test_the_rules_are_registered_and_the_pass_is_opt_in() -> None:
-    assert rules_in(idioms.GROUP) == ["remainder", "signed_division", "unsigned_division"]
+    assert rules_in(idioms.GROUP) == [
+        "masked_quotient",
+        "power_division",
+        "power_remainder",
+        "remainder",
+        "signed_division",
+        "unsigned_division",
+    ]
     assert registry.get("passes", "idioms").name == "idioms"
     assert "idioms" not in DEFAULT_PASSES
     assert PassPipeline().steps() == DEFAULT_PASSES
@@ -205,6 +241,62 @@ def test_signed_division_with_the_sign_taken_from_the_product(size: int) -> None
     after = rewritten(idioms.signed_division, before)
     assert is_division(after, "INT_SDIV", x, 3)
     agree(before, after)
+
+
+@pytest.mark.parametrize("size", WIDTHS)
+@pytest.mark.parametrize("d", [*DIVISORS, *(-d for d in DIVISORS)])
+def test_signed_division_with_the_sign_taken_from_the_quotient(size: int, d: int) -> None:
+    x = unknown(size)
+    before = quotient_signed_by_itself(x, d)
+    after = rewritten(idioms.signed_division, before)
+    assert is_division(after, "INT_SDIV", x, d)
+    agree(before, after)
+
+
+@pytest.mark.parametrize("size", WIDTHS)
+def test_signed_division_and_remainder_by_a_power_of_two(size: int) -> None:
+    x = unknown(size)
+    for k in (1, 3, 8 * size - 2):
+        raised = bias(x, k)
+        # Each order of the operands of the sum is met.
+        total = op("INT_ADD", *((x, raised) if k % 2 else (raised, x)), size=size)
+        before = op("INT_SRIGHT", total, const(k, 4), size=size)
+        after = rewritten(idioms.power_division, before)
+        assert is_division(after, "INT_SDIV", x, 1 << k)
+        agree(before, after)
+        masked = op("INT_AND", total, const((1 << k) - 1, size), size=size)
+        before = op("INT_SUB", masked, raised, size=size)
+        after = rewritten(idioms.power_remainder, before)
+        assert is_division(after, "INT_SREM", x, 1 << k)
+        agree(before, after)
+
+
+def unsigned_top(x: SSAValue, d: int, k: int) -> SSAValue:
+    """The top of `x` times the unsigned multiplier for `d`, with `k` bits more than `x / d`."""
+    size = bytes_of(x)
+    multiplier, shift = magic(8 * size, d, False)
+    product = op(
+        "INT_MULT", op("INT_ZEXT", x, size=2 * size), const(multiplier, 2 * size), size=2 * size
+    )
+    shifted = op("INT_RIGHT", product, const(shift - k, 4), size=2 * size)
+    return op("SUBPIECE", shifted, const(0, 4), size=size)
+
+
+@pytest.mark.parametrize("size", WIDTHS)
+@pytest.mark.parametrize("d", [3, 5])
+def test_a_remainder_through_a_quotient_with_its_low_bits_cleared(size: int, d: int) -> None:
+    # gcc's `x % d` for a `d` one more than `2**k`: `d` times the quotient is the top
+    # half the quotient is shifted from, with its low `k` bits cleared, plus the quotient.
+    x = unknown(size)
+    k = (d - 1).bit_length() - 1
+    cleared = op("INT_AND", unsigned_top(x, d, k), const(-(1 << k), size), size=size)
+    after = rewritten(idioms.masked_quotient, cleared)
+    inner = match(after, "INT_LEFT")
+    assert inner is not None and constant(inner[1]) == k and is_division(inner[0], "INT_DIV", x, d)
+    agree(cleared, after)
+    times = op("INT_ADD", after, inner[0], size=size)
+    answer = rewritten(idioms.remainder, op("INT_SUB", x, times, size=size))
+    assert is_division(answer, "INT_REM", x, d)
 
 
 def test_a_quotient_kept_wide_is_extended() -> None:
@@ -266,6 +358,135 @@ def test_what_is_not_a_division_is_left_alone() -> None:
     assert idioms.remainder(other.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
 
 
+def top_bit(value: SSAValue) -> SSAValue:
+    return op("INT_RIGHT", value, const(8 * bytes_of(value) - 1, 4), size=bytes_of(value))
+
+
+def by_five(x: SSAValue, multiplier: int) -> SSAValue:
+    """The top half of a signed product, shifted right by one more."""
+    product = op("INT_MULT", op("INT_SEXT", x, size=8), const(multiplier, 8), size=8)
+    return op("INT_SRIGHT", op("SUBPIECE", product, const(4, 4), size=4), const(1, 4), size=4)
+
+
+def test_a_sign_that_is_not_the_products_is_left_alone() -> None:
+    # Each sum is a quotient by five or minus five, rounded down, and a one that is not
+    # where `x * m` is negative.
+    x = unknown(4)
+    down = by_five(x, 0x66666667)
+    unsigned = op("INT_MULT", op("INT_ZEXT", x, size=8), const(0x66666667, 8), size=8)
+    signed = op("INT_MULT", op("INT_SEXT", x, size=8), const(0x66666667, 8), size=8)
+    too_big = op("INT_MULT", op("INT_SEXT", x, size=8), const(1 << 62, 8), size=8)
+    by_zero = op("INT_MULT", op("INT_SEXT", x, size=8), const(0, 8), size=8)
+    for top, sign in (
+        # The sign of `x` for a negative multiplier: one too many for every positive `x`.
+        (by_five(x, magic(32, -5, True)[0]), top_bit(x)),
+        # The sign of another number's quotient.
+        (down, top_bit(by_five(unknown(4), 0x66666667))),
+        # The top bit of an unsigned product, and of one too big for its width.
+        (down, op("SUBPIECE", top_bit(unsigned), const(0, 4), size=4)),
+        (down, op("SUBPIECE", top_bit(too_big), const(0, 4), size=4)),
+        # The top bit of a product by zero, and the top half of a product's top bit.
+        (down, op("SUBPIECE", top_bit(by_zero), const(0, 4), size=4)),
+        (down, op("SUBPIECE", top_bit(signed), const(4, 4), size=4)),
+        # The quotient's top bit once a logical shift has cleared it.
+        (down, top_bit(op("INT_RIGHT", down, const(1, 4), size=4))),
+    ):
+        total = op("INT_ADD", top, sign, size=4)
+        assert idioms.signed_division(total.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+
+
+def piece_of_product(x: SSAValue, held: int, offset: int, widen: str = "INT_SEXT") -> SSAValue:
+    """The four bytes at `offset` of `x`, widened to eight by `widen`, times `held`."""
+    product = op("INT_MULT", op(widen, x, size=8), const(held, 8), size=8)
+    return op("SUBPIECE", product, const(offset, 4), size=4)
+
+
+def test_only_x_added_back_to_the_top_half_of_its_own_signed_product_is_read() -> None:
+    # LLVM's `x / 7` adds `x` back to the top half of `x` times its multiplier less
+    # 2**32, and its `x / -7` takes `x` away from that of the multiplier plus 2**32.
+    x, y = unknown(4), unknown(4)
+    seven = magic(32, 7, True)[0] - (1 << 32)
+    top = piece_of_product(x, seven, 4)
+    for why, name, half, added in (
+        ("another value added back", "INT_ADD", top, y),
+        (
+            "x taken from the top half of an unsigned product",
+            "INT_SUB",
+            piece_of_product(x, magic(32, -7, True)[0] + (1 << 32), 4, "INT_ZEXT"),
+            x,
+        ),
+        (
+            "x added to a top half shifted already",
+            "INT_ADD",
+            op("INT_SRIGHT", top, const(1, 4), size=4),
+            x,
+        ),
+        (
+            "x added to a top half whose top bits a logical shift cleared",
+            "INT_ADD",
+            op("INT_RIGHT", piece_of_product(x, seven, 3), const(8, 4), size=4),
+            x,
+        ),
+    ):
+        down = op("INT_SRIGHT", op(name, half, added, size=4), const(2, 4), size=4)
+        total = op("INT_ADD", down, top_bit(down), size=4)
+        assert idioms.signed_division(total.owner, Builder(4)) is None, why  # ty: ignore[invalid-argument-type]
+
+
+def test_what_is_not_a_division_by_a_power_of_two_is_left_alone() -> None:
+    x = unknown(4)
+    raised = bias(x, 3)
+    # A sum with the wrong power, a bias that is not the sign spread, and two to the
+    # width less one, which no positive number of the width is.
+    # The sign as one, shifted as the bias would be, is no bias either.
+    for added, k in (
+        (raised, 2),
+        (op("INT_RIGHT", x, const(29, 4), size=4), 3),
+        (bias(x, 31), 31),
+        (op("INT_RIGHT", top_bit(x), const(29, 4), size=4), 3),
+    ):
+        shifted = op("INT_SRIGHT", op("INT_ADD", x, added, size=4), const(k, 4), size=4)
+        assert idioms.power_division(shifted.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+    # A mask that is not the bias's, one that is no power of two less one, and a sum
+    # that is not with the bias.
+    for total, mask in (
+        (op("INT_ADD", x, raised, size=4), 15),
+        (op("INT_ADD", x, raised, size=4), 6),
+        (op("INT_ADD", x, const(7, 4), size=4), 7),
+    ):
+        masked = op("INT_AND", total, const(mask, 4), size=4)
+        other = op("INT_SUB", masked, raised, size=4)
+        assert idioms.power_remainder(other.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+
+
+def test_low_bits_cleared_of_what_is_no_whole_quotient_are_left() -> None:
+    x = unknown(4)
+    top = op(
+        "SUBPIECE",
+        op("INT_MULT", op("INT_ZEXT", x, size=8), const(0xAAAAAAAB, 8), size=8),
+        const(4, 4),
+        size=4,
+    )
+    signed = op(
+        "SUBPIECE",
+        op("INT_MULT", op("INT_SEXT", x, size=8), const(0xCCCCCCCD, 8), size=8),
+        const(4, 4),
+        size=4,
+    )
+    wide = op("INT_MULT", op("INT_ZEXT", x, size=16), const(0xAAAAAAAB, 16), size=16)
+    for value, mask, size in (
+        # A mask that is not of the high bits.
+        (top, 0xFFFFFFFD, 4),
+        # A signed top half, and one whose top bit an arithmetic shift made up.
+        (signed, 0xFFFFFFFC, 4),
+        (op("INT_SRIGHT", top, const(1, 4), size=4), 0xFFFFFFFE, 4),
+        # The quotient of a narrower number.
+        (op("SUBPIECE", op("INT_RIGHT", wide, const(32, 4), size=16), const(0, 4), size=8), -2, 8),
+    ):
+        cleared = op("INT_AND", value, const(mask, size), size=size)
+        assert idioms.masked_quotient(cleared.owner, Builder(size)) is None  # ty: ignore[invalid-argument-type]
+
+
 def test_the_proof_refuses_a_wrong_answer() -> None:
     # The check the other tests lean on must be able to fail.
     x = unknown(1)
@@ -277,21 +498,25 @@ def test_the_proof_refuses_a_wrong_answer() -> None:
 
 @pytest.mark.parametrize("signed", [False, True])
 def test_a_divisor_is_given_only_when_it_is_right_for_every_value(signed: bool) -> None:
-    # Every multiplier and shift a one-byte value could meet, against every value.
+    # Every multiplier and shift a one-byte value could meet, against every value. A
+    # negative multiplier divides a signed value by a negative number.
     x = unknown(1)
     values = range(-128, 128) if signed else range(256)
-    given = 0
+    multipliers = range(-(1 << 10), 1 << 10) if signed else range(1 << 10)
+    given = {False: 0, True: 0}
     for shift in range(8, 18):
-        for multiplier in range(2, 1 << 10):
+        for multiplier in multipliers:
             d = idioms.divisor(idioms.Scaled(x, signed, multiplier, shift, 8))
             if d is None:
                 continue
-            given += 1
+            given[d < 0] += 1
+            # A divisor is a number of the width, read with its sign.
+            assert abs(d) < (1 << 7 if signed else 1 << 8), (multiplier, shift, d)
             for value in values:
                 down = (value * multiplier) >> shift
-                want = abs(value) // d * (-1 if value < 0 else 1)
-                assert down + (value < 0) == want, (multiplier, shift, d, value)
-    assert given > 100
+                want = abs(value) // abs(d) * (-1 if (value < 0) != (d < 0) else 1)
+                assert down + (value * multiplier < 0) == want, (multiplier, shift, d, value)
+    assert given[False] > 100 and (given[True] > 100) == signed
 
 
 def test_the_corpus_reads_as_divisions(tmp_path: Path) -> None:

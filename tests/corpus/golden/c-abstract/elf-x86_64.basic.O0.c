@@ -68,9 +68,6 @@ int main(int argc, char **argv)
     } else {
         local_1 = (uint32_t)atoi(argv[1]);
     }
-    uint32_t local_2 = collatz((int64_t)(int32_t)(local_1 + 1));
-    uint32_t local_3 = sum_to(local_1);
-    uint32_t local_4 = (uint32_t)(local_1 >> 31) >> 29;
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), fib(local_1), (uint32_t)classify(((local_1 + local_4) & 0x7) - local_4), local_3, local_2);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), fib(local_1), (uint32_t)classify((uint32_t)(local_1 % 8)), sum_to(local_1), collatz((int64_t)(int32_t)(local_1 + 1)));
     return 0;
 }

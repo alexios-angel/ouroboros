@@ -16,6 +16,12 @@ rest on one fact. Write the value as `floor(x * m / 2**s)`, take
 magic numbers: it works the divisor out of the multiplier and the shift, and
 answers only when that inequality holds for every `x` of the width.
 
+C's signed division rounds toward zero, so where `x * m` is negative it is
+one more than that floor, and a compiler adds the one back: from the sign of
+`x`, of the product, or of the quotient itself. A negative `m` divides by a
+negative number. A power of two needs no multiplier: a negative `x` is raised
+by one less than the power before the shift.
+
 The pass is not in the default list, because it changes the C of committed
 goldens. Name it after `known_bits` in a pipeline file to use it.
 """
@@ -112,6 +118,8 @@ def scaled(value: SSAValue) -> Scaled | None:
         return _keep(inner, inner.shift + by, bits if exact else inner.live - by)
     if name == "INT_ADD":
         return _sum(inputs[0], inputs[1]) or _sum(inputs[1], inputs[0])
+    if name == "INT_SUB":
+        return _added_back(inputs[0], inputs[1], -1)
     return None
 
 
@@ -139,36 +147,47 @@ def _sum(first: SSAValue, second: SSAValue) -> Scaled | None:
             and top.multiplier < 1 << bits
         ):
             return Scaled(top.x, False, top.multiplier + (1 << bits), bits + 1, bits)
+    return _added_back(first, second, 1)
+
+
+def _added_back(first: SSAValue, second: SSAValue, sign: int) -> Scaled | None:
+    """The top half of `x * m`, plus or minus `x`, is the top half of `x * (m ± 2**bits)`."""
     top = scaled(first)
-    if top is not None and top.signed and second is top.x:
-        # The top half of x * (m - 2**bits), plus x, is the top half of x * m.
-        bits = 8 * size_of(top.x)
-        if top.shift == bits <= top.live:
-            return Scaled(top.x, True, top.multiplier + (1 << bits), bits, bits)
-    return None
+    if top is None or not top.signed or second is not top.x:
+        return None
+    bits = 8 * size_of(top.x)
+    if top.shift != bits or top.live < bits:
+        return None
+    return Scaled(top.x, True, top.multiplier + sign * (1 << bits), bits, bits)
 
 
 def divisor(found: Scaled) -> int | None:
     """The constant a scaled value divides its `x` by, when it is a division for every `x`.
 
     For an unsigned `x` the value is the quotient itself. For a signed one it
-    is one less than C's quotient for every negative `x`, and the caller adds
-    that one back.
+    is one less than C's quotient wherever `x * multiplier` is negative, and
+    the caller adds that one back; a negative multiplier divides by a negative
+    number.
     """
     bits = 8 * size_of(found.x)
-    if found.multiplier < 2:
+    size = abs(found.multiplier)
+    if size < 2:
         return None
     whole = 1 << found.shift
-    d = -(-whole // found.multiplier)
-    error = found.multiplier * d - whole
+    d = -(-whole // size)
+    error = size * d - whole
     # A power of two is a plain shift, and was never a multiplication.
     if d < 3 or d & (d - 1) == 0:
         return None
-    if found.signed:
-        fine = d < 1 << (bits - 1) and error > 0 and error << (bits - 1) <= whole
-    else:
+    if not found.signed:
         fine = d < 1 << bits and error * ((1 << bits) - 1) < whole
-    return d if fine else None
+        return d if fine else None
+    # A negative multiplier meets `-x`, which reaches one further than `x` does.
+    reach = error << (bits - 1)
+    fine = reach < whole if found.multiplier < 0 else reach <= whole
+    if d >= 1 << (bits - 1) or not fine:
+        return None
+    return -d if found.multiplier < 0 else d
 
 
 def _quotient(value: SSAValue) -> tuple[SSAValue, int] | None:
@@ -192,34 +211,34 @@ def unsigned_division(op: Compute, b: Builder) -> SSAValue | None:
     return quotient if size == b.size else b.op("INT_ZEXT", quotient)
 
 
-def sign_of(value: SSAValue, x: SSAValue) -> int:
-    """How `value` holds the sign of `x` in its low bits.
+def sign_of(value: SSAValue, found: Scaled) -> int:
+    """How `value` holds, in its low bits, whether `x * multiplier` of `found` is negative.
 
-    One when it is one for a negative `x` and zero otherwise, minus one when
-    it is all ones for a negative `x` and zero otherwise, zero when it is
-    neither.
+    One when it is one for a negative product and zero otherwise, minus one
+    when it is all ones then and zero otherwise, zero when it is neither.
     """
     piece = match(value, "SUBPIECE")
     if piece is not None:
-        whole = constant(piece[1]) == 0 and size_of(value) >= size_of(x)
-        return sign_of(piece[0], x) if whole else 0
+        whole = constant(piece[1]) == 0 and size_of(value) >= size_of(found.x)
+        return sign_of(piece[0], found) if whole else 0
     for name, kind in (("INT_RIGHT", 1), ("INT_SRIGHT", -1)):
         sides = match(value, name)
         if sides is None:
             continue
         source = sides[0]
-        if constant(sides[1]) != 8 * size_of(source) - 1:
+        bits = 8 * size_of(source)
+        if constant(sides[1]) != bits - 1:
             return 0
-        if source is x:
-            return kind
-        # A product by a positive number that fits has the sign of its `x`.
-        product = scaled(source) if name_of(source) == "INT_MULT" else None
+        # `x` scaled by a number of the multiplier's sign, whole and fitting, has the
+        # sign of the product: `x` itself, a product of it, or a quotient.
+        other = Scaled(source, True, 1, 0, bits) if source is found.x else scaled(source)
         if (
-            product is not None
-            and product.x is x
-            and product.signed
-            and product.multiplier > 0
-            and _fits(product, 8 * size_of(source))
+            other is not None
+            and other.x is found.x
+            and other.signed
+            and other.live >= bits
+            and other.multiplier * found.multiplier > 0
+            and _fits(other, bits)
         ):
             return kind
     return 0
@@ -249,7 +268,7 @@ def signed_division(op: Compute, b: Builder) -> SSAValue | None:
         ):
             continue
         d = divisor(found)
-        kind = sign_of(sign, found.x)
+        kind = sign_of(sign, found)
         if d is None:
             continue
         # The sign as a number, zero or one, is added.
@@ -260,6 +279,69 @@ def signed_division(op: Compute, b: Builder) -> SSAValue | None:
         if name == "INT_SUB" and kind == -1:
             return b.op("INT_SDIV", found.x, b.const(-d if swapped else d))
     return None
+
+
+def biased(value: SSAValue, x: SSAValue) -> int | None:
+    """The `k` of `value` when it is `2**k - 1` for a negative `x` and zero otherwise."""
+    sides = match(value, "INT_RIGHT")
+    by = constant(sides[1]) if sides is not None else None
+    bits = 8 * size_of(x)
+    # Two to the width less one is no positive number of the width.
+    if sides is None or by is None or by < 2:
+        return None
+    return bits - by if sign_of(sides[0], Scaled(x, True, 1, 0, bits)) == -1 else None
+
+
+@rule(GROUP, "INT_SRIGHT")
+def power_division(op: Compute, b: Builder) -> SSAValue | None:
+    """`(x + b) >> k`, `b` being `2**k - 1` for a negative `x` and zero otherwise, is `x / 2**k`."""
+    total = match(op.inputs[0], "INT_ADD")
+    k = constant(op.inputs[1])
+    if total is None or k is None:
+        return None
+    for x, bias in ((total[0], total[1]), (total[1], total[0])):
+        if biased(bias, x) == k:
+            return b.op("INT_SDIV", x, b.const(1 << k))
+    return None
+
+
+@rule(GROUP, "INT_SUB")
+def power_remainder(op: Compute, b: Builder) -> SSAValue | None:
+    """`((x + b) & (2**k - 1)) - b`, with `b` as `power_division` has it, is `x % 2**k`."""
+    masked, bias = op.inputs
+    sides = match(masked, "INT_AND")
+    # The mask is a constant, which `simplify` keeps on the right.
+    low = constant(sides[1]) if sides is not None else None
+    added = match(sides[0], "INT_ADD") if sides is not None else None
+    if low is None or added is None or low & (low + 1):
+        return None
+    for x, other in ((added[0], added[1]), (added[1], added[0])):
+        if same(other, bias) and biased(bias, x) == low.bit_length():
+            return b.op("INT_SREM", x, b.const(low + 1))
+    return None
+
+
+@rule(GROUP, "INT_AND")
+def masked_quotient(op: Compute, b: Builder) -> SSAValue | None:
+    """A quotient's top half with its low `k` bits cleared is `(x / d) << k`.
+
+    It is, when the same top half shifted right by `k` is `x / d`: how a
+    compiler makes three times a quotient by three, as twice it plus it.
+    """
+    value, mask = op.inputs
+    high = constant(mask)
+    found = scaled(value)
+    bits = 8 * b.size
+    if high is None or found is None or found.signed or found.live < bits:
+        return None
+    low = (1 << bits) - high
+    if size_of(found.x) != b.size or low & (low - 1):
+        return None
+    k = low.bit_length() - 1
+    d = divisor(Scaled(found.x, False, found.multiplier, found.shift + k, bits))
+    return (
+        None if d is None else b.op("INT_LEFT", b.op("INT_DIV", found.x, b.const(d)), b.const(k, 4))
+    )
 
 
 def multiple(value: SSAValue, x: SSAValue) -> tuple[int, str, int] | None:
