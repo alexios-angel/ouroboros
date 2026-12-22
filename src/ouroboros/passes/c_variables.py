@@ -9,7 +9,7 @@ initializers and terminal branches), read for their ideas; none of their code is
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Set
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -549,8 +549,13 @@ class Coalesce:
 
 # Returns
 
-# A statement after which none that follows it in its block runs.
 _AWAY = (c.ReturnOp, c.BreakOp, c.ContinueOp)
+
+
+def away(op: Operation | None, ends: Set[Operation]) -> bool:
+    """Whether none of the statements after `op` in its block runs: it goes elsewhere, or
+    is one of `ends`, the calls of functions that never come back."""
+    return isinstance(op, _AWAY) or op in ends
 
 
 def closing(block: Block) -> Operation | None:
@@ -561,32 +566,34 @@ def closing(block: Block) -> Operation | None:
     return last
 
 
-def closed(switch: c.SwitchOp) -> bool:
+def closed(switch: c.SwitchOp, ends: Set[Operation]) -> bool:
     """Whether every case of `switch` ends by going elsewhere, so that none goes on into
     the next, and every `break` that leaves it ends a case."""
-    if not all(isinstance(case.block.last_op, _AWAY) for case in switch.cases):
+    if not all(away(case.block.last_op, ends) for case in switch.cases):
         return False
     return all(
         jump.parent_op() is switch and jump.next_op is None for jump in jumps(switch, c.BreakOp)
     )
 
 
-def settings(statement: Operation | None, place: SSAValue) -> list[Operation] | None:
+def settings(
+    statement: Operation | None, place: SSAValue, ends: Set[Operation]
+) -> list[Operation] | None:
     """The assignments of `place` that each way through `statement` to its end does
     last, or None where a way gets there without one."""
     found = assignment(statement)
     if found is not None and found.place is place:
         assert statement is not None
         return [statement]
-    if isinstance(statement, _AWAY):
-        return []  # a way that goes elsewhere
+    if away(statement, ends):
+        return []
     if isinstance(statement, c.IfOp):
         arms = [statement.then.block, statement.otherwise.block]
-    elif isinstance(statement, c.SwitchOp) and closed(statement):
+    elif isinstance(statement, c.SwitchOp) and closed(statement, ends):
         arms = [*(case.block for case in statement.cases), statement.default.block]
     else:
         return None
-    each = [settings(closing(arm), place) for arm in arms]
+    each = [settings(closing(arm), place, ends) for arm in arms]
     if any(arm is None for arm in each):
         return None
     return [setting for arm in each for setting in arm or ()]
@@ -613,7 +620,7 @@ def to_return(statement: Operation, returns: Attribute) -> None:
     Rewriter.replace_op(statement, made)
 
 
-def returned(ret: c.ReturnOp, returns: Attribute) -> None:
+def returned(ret: c.ReturnOp, returns: Attribute, ends: Set[Operation]) -> None:
     """`if (t) { x = a; } else { x = b; } return x;` as `if (t) { return a; } else {
     return b; }`, where `x` has the function's type or both are whole numbers. Nothing
     runs between where each way sets `x` last and the `return`, so no other read of `x`
@@ -623,7 +630,7 @@ def returned(ret: c.ReturnOp, returns: Attribute) -> None:
     if not isinstance(read, c.ReadOp) or not isinstance(ret.prev_op, c.IfOp | c.SwitchOp):
         return
     place = read.place
-    found = settings(ret.prev_op, place)
+    found = settings(ret.prev_op, place, ends)
     kinds = {c.held(place), returns}
     if not found or (len(kinds) > 1 and not all(isinstance(kind, c.IntType) for kind in kinds)):
         return
@@ -647,15 +654,17 @@ def swapped(branch: c.IfOp) -> None:
     held.move_blocks(branch.otherwise)
 
 
-def hoisted(branch: c.IfOp) -> None:
+def hoisted(branch: c.IfOp, ends: Set[Operation]) -> None:
     """`if (t) { a; return; } else { b; }` as `if (t) { a; return; } b;`: an arm that
     goes elsewhere needs no `else` after it. The arms are turned round where only the
-    second goes elsewhere, or both do and the second is the shorter."""
+    second goes elsewhere, or both do and only the second never comes back, or else is
+    the shorter."""
     then, otherwise = branch.then.block, branch.otherwise.block
-    first, second = (isinstance(block.last_op, _AWAY) for block in (then, otherwise))
+    first, second = (away(block.last_op, ends) for block in (then, otherwise))
     if otherwise.first_op is None or not (first or second):
         return
-    if not first or (second and size(otherwise) < size(then)):
+    ranks = [(block.last_op not in ends, size(block)) for block in (then, otherwise)]
+    if not first or (second and ranks[1] < ranks[0]):
         swapped(branch)
     rest = list(branch.otherwise.block.ops)
     for op in rest:
@@ -695,17 +704,24 @@ class Returns:
         if any(isinstance(op, c.LabelOp | c.GotoOp) for op in module.walk()):
             return  # a jump could reach a statement these move
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
+        ends: set[Operation] = set()
+        if context is not None:
+            program = context.analysis.program
+            for op in list(module.walk()):
+                returned_call(op, program)
+            ends.update(
+                op
+                for op in module.walk()
+                if isinstance(op, c.ExprOp) and never_returns(expression(op.value), program)
+            )
         for op in list(module.walk()):
             if isinstance(op, c.ReturnOp):
-                returned(op, function.returns)
+                returned(op, function.returns, ends)
         # Inner first, so that an arm ending in an `if` whose arms both go elsewhere
         # ends in a statement that does by the time its own `if` is seen.
         for op in list(module.walk(region_first=True)):
             if isinstance(op, c.IfOp):
-                hoisted(op)
-        if context is not None:
-            for op in list(module.walk()):
-                returned_call(op, context.analysis.program)
+                hoisted(op, ends)
         last = function.body.block.last_op
         if isinstance(last, c.ReturnOp) and not last.value.blocks:
             Rewriter.erase_op(last)

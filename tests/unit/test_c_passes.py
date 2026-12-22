@@ -949,6 +949,47 @@ def test_a_call_that_never_comes_back_is_a_statement_not_a_value_returned() -> N
     )
 
 
+def test_a_way_that_ends_in_a_call_that_never_comes_back_goes_elsewhere() -> None:
+    """It sets nothing for a `return` after it, in an `if` or a `switch`; and it comes first,
+    with no `else` after it, however short the other way is. One that ends in any other call
+    goes on."""
+
+    def printed(
+        build: Callable[[Built, SSAValue, SSAValue, Callable[[], None]], None], last: str = "exit"
+    ) -> str:
+        f = Built(returns=U32)
+        build(f, f.local("x"), f.local("y"), lambda: f.statement(f.call(last, f.const(1))))
+        program = SimpleNamespace(function_named=lambda name: None)
+        context = SimpleNamespace(analysis=SimpleNamespace(program=program))
+        return f.printed("c_returns", context=context).split("\n\n", 1)[1]
+
+    def carried(f: Built, x: SSAValue, y: SSAValue, leave: Callable[[], None]) -> None:
+        either(f, f.read(y), leave, lambda: f.statement(f.assign(x, f.const(2))))
+        f.returning(f.read(x))
+
+    def chosen(f: Built, x: SSAValue, y: SSAValue, leave: Callable[[], None]) -> None:
+        case, default = Block(), Block()
+        with f.inside(case):
+            leave()
+        with f.inside(default):
+            f.statement(f.assign(x, f.const(2)))
+        regions = [f.region(f.read(y)), Region(default), [Region(case)]]
+        numbers = ArrayAttr([IntAttr(0)])
+        f.body.add_op(c.SwitchOp(properties={"values": numbers}, regions=regions))
+        f.returning(f.read(x))
+
+    def shorter(f: Built, x: SSAValue, y: SSAValue, leave: Callable[[], None]) -> None:
+        either(f, f.unary("!", f.read(y)), lambda: f.returning(f.const(2)), leave)
+
+    first = "    if (y) {\n        exit(1);\n    }\n    return 2;\n}\n"
+    assert printed(carried) == printed(shorter) == first
+    assert "    } else {\n        x = 2;\n    }\n    return x;\n" in printed(carried, "work")
+    assert printed(chosen) == (
+        "    switch (y) {\n    case 0:\n        exit(1);\n"
+        "    default:\n        return 2;\n    }\n}\n"
+    )
+
+
 def test_a_function_with_a_label_keeps_its_statements() -> None:
     f = Built()
     f.statement(f.call("g"))
