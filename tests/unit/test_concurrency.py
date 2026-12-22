@@ -73,7 +73,7 @@ def test_shared_globals_say_how_they_are_guarded(tmp_path: Path, capsys) -> None
 def test_thread_local_variables_are_named(tmp_path: Path, capsys) -> None:
     for folder in FOLDERS:
         text, _ = built(tmp_path, folder, "tls", capsys)
-        assert "\n_Thread_local uint64_t mine;\n" in text, folder
+        assert "\n_Thread_local uint64_t mine = 3;\n" in text, folder
         assert "volatile" not in text, "one copy per thread is not shared"
 
 

@@ -61,8 +61,10 @@ class Unit:
     called: dict[str, set[int]] = field(default_factory=dict)
     # What they name of C++'s own library.
     standard: set[str] = field(default_factory=set)
-    # The global objects, by the name they are printed under.
+    # The global objects, by the name they are printed under, and which of them each thread
+    # has its own copy of.
     objects: dict[str, Object] = field(default_factory=dict)
+    copies: set[str] = field(default_factory=set)
     # The addresses each holds when the program starts, as C writes them, by how far into the
     # object they are.
     held: dict[str, dict[int, str]] = field(default_factory=dict)
@@ -74,11 +76,11 @@ class Unit:
         pieces = {entry: tokens(text) for entry, text in self.texts.items()}
         for listed in pieces.values():
             self.mention(listed)
-        self.find_objects()
         shared = shared_globals(self.analysis.program)
+        self.find_objects(shared)
         guards = self.guards(shared)
         kinds = self.kinds(pieces.values(), guards)
-        data = [*self.thread_copies(shared), *self.definitions(kinds, guards)]
+        data = self.definitions(kinds, guards)
         texts = {entry: elements.rewritten(listed, kinds) for entry, listed in pieces.items()}
         called = self.called.keys() - self.own.keys()
         parts = [self.headers(), *helpers(called, self.mentioned), *self.structures]
@@ -110,22 +112,36 @@ class Unit:
                 # A cast is how the address of a function is written.
                 self.called.setdefault(piece, set())
 
-    def find_objects(self) -> None:
+    def find_objects(self, shared: list[Global]) -> None:
         """The global objects the texts mention, and those that these point at."""
+        program = self.analysis.program
         places = [
             int(name[4:], 16)
             for name in self.mentioned
             if name[:4] == "DAT_" and name[4:] and not name[4:].strip("0123456789abcdef")
         ]
-        for symbol in self.analysis.program.symbols():
+        for symbol in program.symbols():
             if symbol.kind != "function" and identifier(symbol.name) in self.mentioned:
                 places.append(symbol.address)
-        while places:
-            whole = object_at(self.analysis, places.pop())
+        copies = list(self.own_copies(shared))
+        while copies or places:
+            whole = copies.pop(0) if copies else object_at(self.analysis, places.pop())
             if whole is not None and (name := identifier(whole.name)) not in self.objects:
                 self.objects[name] = whole
                 self.held[name] = dict(self.addresses_in(whole, places))
         self.objects = dict(sorted(self.objects.items(), key=lambda item: item[1].address))
+
+    def own_copies(self, shared: list[Global]) -> Iterator[Object]:
+        """What the texts mention that each thread has its own copy of, placed where the
+        program keeps its first value."""
+        program = self.analysis.program
+        start, held = program.meta("tls_start"), program.meta("tls_held", 0)
+        for place in shared:
+            if place.guard == THREAD and identifier(place.name) in self.mentioned:
+                self.copies.add(identifier(place.name))
+                # One that starts as zero is kept nowhere.
+                kept = place.address + place.size <= held
+                yield Object(start + place.address if kept else -1, place.size, place.name)
 
     def addresses_in(self, whole: Object, places: list[int]) -> Iterator[tuple[int, str]]:
         """The addresses in an object, each with how far into the object it is. The objects
@@ -179,7 +195,7 @@ class Unit:
         """The type of what each object holds, and how many of them there are: 0 for one
         that is no array."""
         sizes = {name: whole.size for name, whole in self.objects.items()}
-        numbers = {name for name, size in sizes.items() if size in SCALARS}
+        numbers = {name for name, size in sizes.items() if size in SCALARS} | self.copies
         settled = elements.settle(texts, sizes, numbers)
         kinds = {name: self.fitting(name, *kind) for name, kind in settled.items()}
         for name, guard in guards.items():
@@ -223,7 +239,9 @@ class Unit:
         declared = {}
         for name, (kind, count) in kinds.items():
             qualifier = guards[name].qualifier if name in guards else ""
-            if kind[-1] == "*":
+            if name in self.copies:
+                declared[name] = f"{thread_local(self.target)} {kind} {name}"
+            elif kind[-1] == "*":
                 # It is the pointer that is shared, not what it points at.
                 declared[name] = f"{kind}{qualifier}{name}"
             else:
@@ -270,13 +288,6 @@ class Unit:
         while len(written) > 1 and written[-1] in ("0", "0.0"):
             written.pop()
         return written
-
-    def thread_copies(self, shared: list[Global]) -> Iterator[str]:
-        """The lines that make the variables each thread has its own copy of."""
-        word = thread_local(self.target)
-        for place in shared:
-            if place.guard == THREAD:
-                yield f"{word} uint{8 * place.size}_t {identifier(place.name)};"
 
     # What else the texts take for granted
 

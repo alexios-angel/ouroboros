@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 from collections.abc import Iterator
+from itertools import accumulate
 from pathlib import Path
 
 import pytest
@@ -410,7 +411,8 @@ def test_a_number_has_a_type_its_first_value_can_be_written_in(
 SHARED = """\
 uint64_t f(void)
 {
-    return total + ((uint32_t *)numbers)[1] + greeting[0] + ((uint64_t *)steps)[1] + tiny_0;
+    own_1 = greeting[0] + ((uint64_t *)steps)[1] + tiny_0;
+    return total + ((uint32_t *)numbers)[1];
 }
 """
 GUARDED = f"""\
@@ -441,3 +443,48 @@ def test_what_threads_share_is_defined_with_who_shares_it(
     ]
     monkeypatch.setattr("ouroboros.codegen.unit.shared_globals", lambda _: shared)
     assert f"\n\n{GUARDED}\nuint64_t f(" in written(program, SHARED)
+
+
+OWN = """\
+uint64_t f(void)
+{
+    *(uint128_t *)&both = step + tail;
+    seen_1 = last + ((uint64_t (*)(void))how)();
+    return (uint64_t)*(double *)&share + *(uint8_t *)at;
+}
+"""
+COPIES = """\
+_Thread_local uint64_t seen_1;
+_Thread_local uint64_t last;
+uint8_t numbers[12] = {1, 0, 0, 0, 2, 0, 0, 0, 3};
+_Thread_local uint64_t at = (uint64_t)numbers + 4;
+_Thread_local double share = 1.5;
+_Thread_local uint64_t how = (uint64_t)f;
+_Thread_local uint32_t step = 0xfffffffe;
+_Thread_local uint32_t tail = 9;
+_Thread_local uint128_t both = ((uint128_t)2 << 64 | 1);
+"""
+
+
+@pytest.mark.parametrize("language", ["c", "c++"])
+def test_each_threads_own_copy_starts_with_what_the_program_keeps_for_it(
+    language: str, linked: ProgramDB, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = struct.pack("<Qd", 0x2004, 1.5) + struct.pack("<QiI2Q", 0x1000, -2, 9, 1, 2)
+    linked.set_meta("tls_start", 0x3140)
+    linked.set_meta("tls_held", len(kept))
+    # What is there after them has nothing to do with the threads.
+    linked.write(0x3140, kept + b"\xcc" * 24)
+    sizes = {"at": 8, "share": 8, "how": 8, "step": 4, "tail": 4, "both": 16}
+    sizes |= {"seen.1": 8, "last": 8, "unseen": 8}
+    shared = [
+        Global(at, name, size, "thread local", [], [])
+        for at, (name, size) in zip(accumulate([0, *sizes.values()]), sizes.items(), strict=False)
+    ]
+    monkeypatch.setattr("ouroboros.codegen.unit.shared_globals", lambda _: shared)
+    text = written(linked, OWN, language=language)
+    copies = COPIES if language == "c" else COPIES.replace("_Thread_local", "thread_local")
+    assert (
+        f"\n\nuint64_t f(void);\n\n{copies}\nuint64_t f(void)\n{{\n    both = step + tail;" in text
+    )
+    assert accepted(text, language, tmp_path)

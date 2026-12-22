@@ -8,6 +8,14 @@ from ouroboros.core.events import FUNCTION_CREATED
 from ouroboros.db.program import ProgramDB
 from ouroboros.db.schema import VERSION, SchemaError
 from ouroboros.loaders.common import LoaderError, load_binary
+from ouroboros.loaders.elf import (
+    SHF_ALLOC,
+    SHF_TLS,
+    SHF_WRITE,
+    SHT_NOBITS,
+    Section,
+    _note_thread_data,
+)
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus"
 
@@ -202,6 +210,24 @@ def test_elf_loader(tmp_path: Path) -> None:
         assert points is not None
         pointer = program.read_int(points.address + 8, 8)
         assert pointer is not None and program.read(pointer, 2) == b"a\0"
+
+
+def test_where_an_elf_file_keeps_what_each_thread_starts_with(tmp_path: Path) -> None:
+    own = SHF_ALLOC | SHF_WRITE | SHF_TLS
+    data = Section(".tdata", 1, own, 0x3D94, 0x2D94, 12, 0, 0, 4)
+    # What starts as zero takes no room, so what follows has the same address.
+    zeros = Section(".tbss", SHT_NOBITS, own, 0x3DA0, 0x2DA0, 8, 0, 0, 8)
+    after = Section(".init_array", 14, SHF_ALLOC | SHF_WRITE, 0x3DA0, 0x2DA0, 8, 0, 8, 16)
+    names = [f"tls_{name}" for name in ("start", "held", "size", "align")]
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        for sections, noted in (
+            ([after], [None] * 4),
+            ([after, zeros, data], [0x103D94, 12, 20, 8]),
+            ([data, zeros, after], [0x103D94, 12, 20, 8]),
+            ([zeros, after], [0x103DA0, 0, 8, 8]),
+        ):
+            _note_thread_data(program, sections, 0x100000)
+            assert [program.meta(name) for name in names] == noted
 
 
 def test_pe_loader(tmp_path: Path) -> None:

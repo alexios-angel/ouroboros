@@ -96,7 +96,7 @@ def test_thread_local_follows_the_version_in_a_whole_listing(tmp_path: Path) -> 
         ("c++20", "thread_local"),
     ):  # fmt: skip
         text = decompiled(tmp_path, binary, "--to", version)
-        assert f"\n{word} uint64_t mine;\n" in text, version
+        assert f"\n{word} uint64_t mine = 3;\n" in text, version
 
 
 def test_cxx_reaches_memory_through_named_casts(tmp_path: Path) -> None:

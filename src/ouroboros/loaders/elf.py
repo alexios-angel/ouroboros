@@ -216,6 +216,21 @@ class Elf:
         return found
 
 
+def _note_thread_data(program: ProgramDB, sections: list[Section], base: int) -> None:
+    """Notes how long each thread's own copy of its variables is, and where the file keeps
+    their first values."""
+    template = [section for section in sections if section.flags & SHF_TLS]
+    if not template:
+        return
+    start = min(section.address for section in template)
+    held = [s.address + s.size for s in template if s.type != SHT_NOBITS]
+    program.set_meta("tls_start", base + start)
+    # What starts as zero comes last and is not kept: something else is at its addresses.
+    program.set_meta("tls_held", max(held, default=start) - start)
+    program.set_meta("tls_size", max(s.address + s.size for s in template) - start)
+    program.set_meta("tls_align", max(section.align for section in template) or 1)
+
+
 @register_loader
 class ElfLoader:
     name = "elf"
@@ -270,11 +285,7 @@ class ElfLoader:
                 writable=bool(part.flags & PF_W),
                 executable=bool(part.flags & PF_X),
             )
-        template = [section for section in allocated if section.flags & SHF_TLS]
-        if template:
-            start = min(section.address for section in template)
-            program.set_meta("tls_size", max(s.address + s.size for s in template) - start)
-            program.set_meta("tls_align", max(section.align for section in template) or 1)
+        _note_thread_data(program, allocated, base)
         if elf.entry:
             program.set_meta("entry", base + elf.entry)
             program.add_entry(base + elf.entry, "entry")

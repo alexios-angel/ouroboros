@@ -8,7 +8,7 @@
 
 extern int __printf_chk(int flag, const char *format, ...);
 
-_Thread_local uint64_t mine;
+_Thread_local uint64_t mine = 3;
 
 /* Adds to this thread's own count. */
 uint64_t step(uint64_t by)

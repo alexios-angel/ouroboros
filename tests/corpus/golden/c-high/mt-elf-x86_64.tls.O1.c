@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-_Thread_local uint64_t mine;
+_Thread_local uint64_t mine = 3;
 
 uint64_t step(uint64_t param_1)
 {
