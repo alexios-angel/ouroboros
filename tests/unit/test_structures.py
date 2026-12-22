@@ -142,34 +142,36 @@ def test_a_parameter_walked_as_an_array_of_structures_points_at_one() -> None:
 
 def test_the_high_output_asks_for_structures_unless_told_not_to() -> None:
     assert PassPipeline().given() == {}
-    types = {"structures": True, "structure_arrays": True, "text_lines": True}
+    types = {"structures": True, "structure_arrays": True}
     high = {"types": types}
     assert PassPipeline(emitter="c-high").given() == high
     assert PassPipeline(emitter="c-abstract").given() == {**high, "c_outline": ABSTRACT}
-    told = {"types": {"structures": False, "structure_arrays": False, "text_lines": False}}
+    told = {"types": {"structures": False, "structure_arrays": False}}
     assert PassPipeline(options=told, emitter="c++-high").given() == told
 
 
-def test_text_of_several_lines_reads_as_text_only_where_the_output_allows_it() -> None:
-    assert readable("%d\n", lines=True) and readable("a\tb", lines=True)
-    assert readable("%d", lines=False) and not readable("%d\n", lines=False)
-    assert not readable("a\x01b", lines=True) and not readable("\r", lines=True)
+def test_text_of_several_lines_reads_as_text() -> None:
+    assert readable("%d\n") and readable("a\tb") and readable("%d")
+    assert not readable("a\x01b") and not readable("\r")
 
 
-def test_unnamed_text_of_several_lines_is_a_string_where_the_output_asks(tmp_path: Path) -> None:
+def _strings(program: ProgramDB) -> list[str]:
+    """The string constants found where the address 0x2000 is stored and handed to a call."""
+    text, place, passed = (ConstOp.of(address, 8) for address in (0x2000, 0x3000, 0x2000))
+    store = StoreOp.of(place.result, text.result)
+    target = {"target": IntAttr(0x1000)}
+    call = CallOp(properties=target, operands=[[passed.result]], result_types=[[]])
+    region = Region(Block([text, place, store, passed, call]))
+    recover_types(region, program)
+    found = [op.text for op in region.walk() if isinstance(op, high.SymbolOp)]
+    return [text.data for text in found if text]
+
+
+def test_unnamed_text_of_several_lines_is_a_string(tmp_path: Path) -> None:
     """A pointer to read-only text that breaks a line, stored and handed to a call."""
     with ProgramDB(tmp_path / "text.ouro") as program:
         program.add_segment(".rodata", 0x2000, 8, 0, 0, data=b"a\nb\0")
-        for lines in (False, True):
-            text, place = ConstOp.of(0x2000, 8), ConstOp.of(0x3000, 8)
-            passed = ConstOp.of(0x2000, 8)
-            store = StoreOp.of(place.result, text.result)
-            target = {"target": IntAttr(0x1000)}
-            call = CallOp(properties=target, operands=[[passed.result]], result_types=[[]])
-            region = Region(Block([text, place, store, passed, call]))
-            recover_types(region, program, lines)
-            found = [op.text for op in region.walk() if isinstance(op, high.SymbolOp)]
-            assert [text.data for text in found if text] == (["a\nb"] * 2 if lines else [])
+        assert _strings(program) == ["a\nb"] * 2
 
 
 def test_fields_that_overlap_or_change_width_are_refused() -> None:

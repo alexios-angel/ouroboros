@@ -94,7 +94,7 @@ int main(int param_1)
     uint32_t local_1;
 
     local_1 = apply((uint64_t)twice, param_1);
-    __printf_chk(2, (char *)0x402004, (uint64_t)local_1);
+    __printf_chk(2, "%d\n", (uint64_t)local_1);
     return 0;
 }
 

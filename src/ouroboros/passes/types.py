@@ -46,17 +46,13 @@ from ouroboros.sleigh.types import OPCODE_NUMBERS
 FARTHEST_FIELD = 1 << 16
 
 
-def readable(text: str, lines: bool) -> bool:
-    """Whether `text` reads as text: all of it printable, but for line breaks and tabs
-    where `lines` allows them."""
-    return all(char.isprintable() or (lines and char in "\n\t") for char in text)
+def readable(text: str) -> bool:
+    """Whether `text` reads as text: all of it printable, but for line breaks and tabs."""
+    return all(char.isprintable() or char in "\n\t" for char in text)
 
 
-def _symbol(
-    program: ProgramDB, value: SSAValue, with_text: bool, lines: bool = False
-) -> Operation | None:
-    """A `high.symbol` for a constant that is an address in the program. With `lines`,
-    unnamed text that breaks lines or holds tabs is taken for a string as well."""
+def _symbol(program: ProgramDB, value: SSAValue, with_text: bool) -> Operation | None:
+    """A `high.symbol` for a constant that is an address in the program."""
     address = constant(value)
     if address is None or program.segment_at(address) is None:
         return None
@@ -67,7 +63,7 @@ def _symbol(
         assert segment is not None
         found = c_string(program, address)
         # Unnamed read-only bytes that read as text are taken for a string.
-        if found and readable(found, lines) and not segment.writable and not segment.executable:
+        if found and readable(found) and not segment.writable and not segment.executable:
             text = found
     if name is None and text is None and not with_text:
         name = f"DAT_{address:08x}"
@@ -131,7 +127,7 @@ def through_pointers(region: Region, pointer: int) -> None:
             Rewriter.replace_op(op, [target, made], list(made.results))
 
 
-def recover_types(region: Region, program: ProgramDB, lines: bool = False) -> bool:
+def recover_types(region: Region, program: ProgramDB) -> bool:
     changed = False
     for op in ops_of(region):
         if not _TAKES_AN_ADDRESS(type(op)):
@@ -140,10 +136,10 @@ def recover_types(region: Region, program: ProgramDB, lines: bool = False) -> bo
             changed |= _replace(op, 0, _address(program, op.address, size_of(op.result)))
         elif isinstance(op, StoreOp):
             changed |= _replace(op, 0, _address(program, op.address, size_of(op.value)))
-            changed |= _replace(op, 1, _symbol(program, op.value, True, lines))
+            changed |= _replace(op, 1, _symbol(program, op.value, True))
         elif isinstance(op, CallOp | CallIndOp | high.CallOp):
             for index, value in enumerate(op.operands):
-                changed |= _replace(op, index, _symbol(program, value, True, lines))
+                changed |= _replace(op, index, _symbol(program, value, True))
     return changed
 
 
@@ -305,7 +301,7 @@ class Types:
         program = context.analysis.program
         told = context.options.get("types", {})
         through_pointers(region, context.analysis.pointer_size)
-        changed = recover_types(region, program, bool(told.get("text_lines")))
+        changed = recover_types(region, program)
         changed |= narrow_calls(region, program)
         if changed:
             # The sums the addresses were made of have nothing left to do.

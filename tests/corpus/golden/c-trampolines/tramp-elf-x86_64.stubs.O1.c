@@ -163,7 +163,7 @@ int main(int param_1)
     } else {
         local_11 = local_7;
     }
-    __printf_chk(2, (char *)0x402004, (uint64_t)local_11);
+    __printf_chk(2, "%d\n", (uint64_t)local_11);
     return 0;
 }
 
