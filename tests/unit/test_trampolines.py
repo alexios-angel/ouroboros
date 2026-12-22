@@ -184,11 +184,23 @@ def test_a_call_of_a_retpoline_prints_as_a_call_through_the_pointer(tmp_path: Pa
 
 def test_thunks_are_printed_one_line_each_when_asked(tmp_path: Path) -> None:
     text = decompiled(STUBS, tmp_path, "--thunks")
-    assert "void mov_stub(void) { triple(); } /* computed trampoline at " in text
-    assert "void push_stub(void) { triple(); } /* pushed trampoline at " in text
-    assert "extern __printf_chk(); /* import trampoline at " in text
-    text = decompiled(RETPOLINE, tmp_path, "--thunks")
-    assert "void __x86_indirect_thunk_rax(void) { (*RAX)(); } /* retpoline trampoline at " in text
+    lines = [line for line in text.splitlines() if " trampoline at " in line]
+    lines += [
+        line
+        for line in decompiled(RETPOLINE, tmp_path, "--thunks").splitlines()
+        if " trampoline at " in line
+    ]
+    # Each is a comment: what is called is where they go.
+    assert all(line.startswith("/* ") and line.endswith(" */") for line in lines)
+    said = {
+        line[3:-3].partition(" trampoline at ")[0] + line[3:-3].partition(":")[2] for line in lines
+    }
+    assert {
+        "computed void mov_stub(void) { triple(); }",
+        "pushed void push_stub(void) { triple(); }",
+        "import extern __printf_chk();",
+        "retpoline void __x86_indirect_thunk_rax(void) { (*RAX)(); }",
+    } <= said
 
 
 def test_a_plain_program_hides_nothing_new(tmp_path: Path) -> None:

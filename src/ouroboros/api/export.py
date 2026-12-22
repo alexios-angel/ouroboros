@@ -84,8 +84,9 @@ TABLES = {
 Part = str | tuple[int, str]
 
 
-def thunk_text(program: ProgramDB, function: Function, emitter: str) -> str:
-    """One line for a function that only passes control on: what it is and where it goes."""
+def thunk_text(program: ProgramDB, function: Function) -> str:
+    """One line for a function that only passes control on: what it is and where it goes. It
+    is a comment, as every call of the function is written as a call of where it goes."""
     hop = program.trampoline_at(function.entry)
     kind = "import" if hop is None else hop.kind
     if hop is not None and hop.final is None and hop.register:
@@ -94,9 +95,7 @@ def thunk_text(program: ProgramDB, function: Function, emitter: str) -> str:
         body = f"extern {function.thunk}();"
     else:
         body = f"void {function.name}(void) {{ {function.thunk}(); }}"
-    said = f"{kind} trampoline at {function.entry:#x}"
-    # Python has no comment that opens and closes.
-    return f"# {said}: {body}\n" if emitter == "python" else f"{body} /* {said} */\n"
+    return f"/* {kind} trampoline at {function.entry:#x}: {body} */\n"
 
 
 def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> dict[int, str]:
@@ -112,7 +111,7 @@ def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> di
     for function in program.functions():
         if function.thunk:
             if thunks:
-                texts[function.entry] = thunk_text(program, function, emitter)
+                texts[function.entry] = thunk_text(program, function)
             continue
         text = program.output(function.entry, emitter)
         if function.entry in failures:
