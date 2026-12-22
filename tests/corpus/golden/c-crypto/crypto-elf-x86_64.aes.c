@@ -1,6 +1,7 @@
 uint64_t aes(uint64_t param_1, uint64_t param_2)
 {
     uint64_t local_1;
+    uint64_t in_RAX;
     uint64_t local_2;
     uint64_t local_3;
 

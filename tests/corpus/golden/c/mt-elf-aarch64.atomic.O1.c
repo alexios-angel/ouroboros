@@ -4,6 +4,7 @@ _Atomic uint64_t owner; /* shared by main, worker */
 uint64_t entry(void)
 {
     uint64_t local_1;
+    uint64_t stack_0;
     uint8_t stack_8[2147483640];
 
     local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);

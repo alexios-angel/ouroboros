@@ -99,6 +99,8 @@ void entry(void)
     uint8_t stack_8[2147483640];
     uint64_t local_1;
     uint64_t local_2;
+    uint64_t in_RAX;
+    uint64_t stack_0;
 
     local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
@@ -120,6 +122,7 @@ uint64_t register_tm_clones(void)
 uint64_t __do_global_dtors_aux(void)
 {
     uint64_t local_1;
+    uint64_t in_RAX;
     uint64_t local_2;
 
     if (completed.0 != 0) {

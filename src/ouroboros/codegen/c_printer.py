@@ -26,6 +26,9 @@ from ouroboros.dialects import high
 from ouroboros.dialects.pcode import InputOp, constant
 from ouroboros.passes.context import FunctionContext
 
+# How the names begin of what was in a register or on the stack when the function was
+# entered and is no parameter: a variable nothing was put in.
+UNSET = ("in_", "stack_", "uninit_")
 # The types C's standard gives what `main` is passed. A compiler takes no others.
 OF_MAIN = {"param_1": "int", "param_2": "char **", "param_3": "char **"}
 
@@ -264,6 +267,9 @@ class CSyntax(Printer):
 
     def input_name(self, op: InputOp) -> tuple[str, int]:
         name, level = super().input_name(op)
+        if name.startswith(UNSET):
+            kind = self.real_kind if self.gives_real(op) else self.kind
+            self.declared.setdefault(name, kind(8 * op.varnode.key[2]))
         pointer = self.is_main and OF_MAIN.get(name, "").endswith("*")
         return Pointer(name) if pointer and level == PRIMARY else name, level
 
