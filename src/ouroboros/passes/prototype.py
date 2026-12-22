@@ -142,7 +142,7 @@ def counted_by(
     """How the arguments of a call of `name` are counted: the way, its count, its format."""
     if signature is not None:
         return EXACTLY, int(signature["params"]), 0
-    known = prototypes.LIBRARY.get(name or "")
+    known = prototypes.known(name)
     if known is not None:
         if known.format is None:
             return EXACTLY, known.arguments, 0
@@ -296,7 +296,7 @@ def asked(
     """How many bits each value is read at that the format of a call asks for, with
     `printf.REAL` for a floating-point number; None when the call takes no format, or its
     text is not known. The scanf family has conversions of its own, each a pointer."""
-    known = prototypes.LIBRARY.get(called.name or "")
+    known = prototypes.known(called.name)
     if called.way != FORMATTED or called.format >= len(whole) or known is None:
         return None
     where = constant(whole[called.format])

@@ -1,5 +1,5 @@
-"""What the headers of the libraries (`abi/libraries`) do not say of the functions in them:
-which take a text that says what follows it, and those no header here declares.
+"""What is known of the functions of libraries beyond what their headers (`abi/libraries`)
+declare: which take a text that says what follows it, and those no header here has.
 
 ponytail: a short list for Windows. A function that is missing has its arguments
 guessed from what the caller sets up; harvest its headers for more.
@@ -8,6 +8,8 @@ guessed from what the caller sets up; harvest its headers for more.
 from __future__ import annotations
 
 from typing import NamedTuple
+
+from ouroboros.abi.libraries import interfaces
 
 
 class Known(NamedTuple):
@@ -20,13 +22,8 @@ class Known(NamedTuple):
     scans: bool = False
 
 
+# The functions no header here has.
 LIBRARY: dict[str, Known] = {
-    "printf": Known(1, format=0), "__printf_chk": Known(2, format=1),
-    "fprintf": Known(2, format=1), "__fprintf_chk": Known(3, format=2),
-    "sprintf": Known(2, format=1), "snprintf": Known(3, format=2),
-    "__sprintf_chk": Known(4, format=3), "__snprintf_chk": Known(5, format=4),
-    "scanf": Known(1, format=0, scans=True), "__isoc99_scanf": Known(1, format=0, scans=True),
-    "sscanf": Known(2, format=1, scans=True), "__isoc99_sscanf": Known(2, format=1, scans=True),
     "__stack_chk_fail": Known(0), "__cxa_finalize": Known(1), "__libc_start_main": Known(5),
     "__assert_fail": Known(4), "GetStdHandle": Known(1), "ExitProcess": Known(1),
     "Sleep": Known(1), "GetLastError": Known(0), "CloseHandle": Known(1),
@@ -34,6 +31,21 @@ LIBRARY: dict[str, Known] = {
     "GetModuleHandleA": Known(1), "GetProcAddress": Known(2), "LoadLibraryA": Known(1),
     "WriteFile": Known(5),
 }  # fmt: skip
+
+
+# The last argument a header names of a function that takes a format.
+FORMATS = {("const char *", name) for name in ("format", "fmt", "zFormat")}
+
+
+def known(name: str | None) -> Known | None:
+    """What is known of a library function besides what its header declares."""
+    described = interfaces().functions.get(name or "")
+    if described is None:
+        return LIBRARY.get(name or "")
+    fixed = len(described.parameters)
+    if not described.variadic or not FORMATS.intersection(described.parameters[-1:]):
+        return None
+    return Known(fixed, fixed - 1, described.name.endswith("scanf"))
 
 
 def conversions(text: str) -> int:

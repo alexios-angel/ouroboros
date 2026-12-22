@@ -20,6 +20,7 @@ from ouroboros.abi import prototypes
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, cs
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.prototype import library_function
 from ouroboros.passes.statements import OPPOSITE
 
 # Operators C has a compound assignment for, and those whose sides can change places.
@@ -330,14 +331,14 @@ def read_of(op: c.CallOp, context: FunctionContext) -> dict[int, int]:
     """How many bits a function of the printf family reads of each argument after its
     format, by where that is, as the format's text says: `printf.REAL` of a floating-point
     number. Nothing for any other call, or where the text is not known."""
-    known = prototypes.LIBRARY.get(op.callee.data if op.callee else "")
+    name = op.callee.data if op.callee else ""
+    known = prototypes.known(name)
     if known is None or known.format is None or known.scans:
         return {}
-    arguments = op.arguments
+    analysis, arguments = context.analysis, op.arguments
     template = arguments[known.format].owner if known.format < len(arguments) else None
-    if not isinstance(template, c.StringOp):
+    if not isinstance(template, c.StringOp) or not library_function(analysis.program, name):
         return {}
-    analysis = context.analysis
     windows = analysis.program.meta("os") == "windows"
     read = printf.takes(template.text.data, word=analysis.pointer_size, windows=windows)
     return dict(enumerate(read or (), known.format + 1))

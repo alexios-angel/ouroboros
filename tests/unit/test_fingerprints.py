@@ -10,6 +10,7 @@ import pytest
 from tests.support import CORPUS, analysed
 
 from ouroboros.__main__ import main
+from ouroboros.abi import prototypes
 from ouroboros.abi.libraries import interfaces
 from ouroboros.analysis.fingerprints import (
     LIBRARY_FUNCTION,
@@ -134,6 +135,23 @@ def test_the_c_library_says_what_a_call_takes_and_which_header_shows_it() -> Non
     # Two functions go by this name, by how the program that calls it was compiled.
     text, number = libc["strerror_r"], libc["__xpg_strerror_r"]
     assert (text.gives, text.needs, number.gives, number.needs) == ("p8", "gnu", "i4", "checked")
+
+
+# What is known of functions besides what a header declares: how many arguments are named, which
+# of them is a format, and whether what follows is where to store what is read.
+KNOWN = {
+    "printf": (1, 0, False), "snprintf": (3, 2, False), "__snprintf_chk": (5, 4, False),
+    "err": (2, 1, False), "syslog": (2, 1, False), "gzprintf": (2, 1, False),
+    "sqlite3_log": (2, 1, False), "sscanf": (2, 1, True), "__isoc23_fscanf": (2, 1, True),
+    "__stack_chk_fail": (0, None, False), "GetProcAddress": (2, None, False),
+    "vprintf": None, "wprintf": None, "execl": None, "open": None, "strlen": None, "abort": None,
+    "no_such_function": None, None: None,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", KNOWN)
+def test_a_header_says_which_functions_take_a_format(name: str | None) -> None:
+    assert prototypes.known(name) == KNOWN[name]
 
 
 def test_a_library_is_called_as_its_header_says_and_the_program_as_was_found(

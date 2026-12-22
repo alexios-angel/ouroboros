@@ -2231,7 +2231,8 @@ def printed_calls(f: Built) -> None:
     # A floating-point conversion is read from other registers than the rest.
     f.statement(f.call("printf", string(f, "%f %d"), widened(f, x, u64)))
     f.statement(f.call("printf", string(f, "%d %s"), widened(f, p, u64), widened(f, y, U8_P)))
-    for callee in ("scanf", "g"):
+    # The program has a function of its own by the last name.
+    for callee in ("warnx", "scanf", "g", "warn"):
         f.statement(f.call(callee, string(f, "%d"), widened(f, x, u64)))
     f.statement(f.call("puts", widened(f, x, u64)))
     f.statement(f.call("printf", f.read(x), widened(f, x, u64)))
@@ -2242,7 +2243,9 @@ def printing(system: str) -> str:
     """`printed_calls` after the operators pass, in a 64-bit program of `system`."""
     f = Built()
     printed_calls(f)
-    analysis = SimpleNamespace(pointer_size=8, program=SimpleNamespace(meta={"os": system}.get))
+    own = {"warn": SimpleNamespace(thunk=None)}
+    program = SimpleNamespace(meta={"os": system}.get, function_named=own.get)
+    analysis = SimpleNamespace(pointer_size=8, program=program)
     text = f.printed("c_operators", context=SimpleNamespace(analysis=analysis))
     return text.split("\n\n")[1]
 
@@ -2253,8 +2256,10 @@ def test_an_argument_of_the_printf_family_is_not_cast_where_it_is_read_the_same(
         '    printf("%d", x, (uint64_t)x);\n'
         '    printf("%f %d", (uint64_t)x);\n'
         '    printf("%d %s", (uint64_t)p, (uint8_t *)y);\n'
+        '    warnx("%d", x);\n'
         '    scanf("%d", (uint64_t)x);\n'
         '    g("%d", (uint64_t)x);\n'
+        '    warn("%d", (uint64_t)x);\n'
         "    puts((uint64_t)x);\n"
         "    printf(x, (uint64_t)x);\n"
         "    __printf_chk(2);\n"
