@@ -14,10 +14,10 @@ pip-wheel-metadata/
 MANIFEST
 
 # Virtual environments
-.venv/
-venv/
-env/
-ENV/
+/.venv/
+/venv/
+/env/
+/ENV/
 
 # Tool caches
 .pytest_cache/
