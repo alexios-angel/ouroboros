@@ -75,7 +75,9 @@ class Addresses:
 
     # The object of the program that holds an address.
     object_at: Callable[[int], Object | None] = lambda _: None
-
+    # Whether a number in the program's memory is always an address there. C source is laid
+    # out where no program counts to.
+    surely: bool = False
     # The addresses of data the function's instructions make or reach, and the pages an
     # instruction makes the address of for another to add to.
     made: set[int] = field(default_factory=set)
@@ -85,7 +87,8 @@ class Addresses:
     def of(cls, analysis: Analysis, entry: int) -> Addresses:
         """Those of the function at `entry`."""
         program = analysis.program
-        found = cls(program, lambda address: object_at(analysis, address))
+        surely = analysis.frontend == "c"
+        found = cls(program, lambda address: object_at(analysis, address), surely)
         moves = bool(program.meta("base")) and program.meta("format") == "elf"
         for source, target in program.execute(
             "SELECT x.source, x.target FROM blocks b JOIN xrefs x ON x.source >= b.start"
@@ -106,7 +109,13 @@ class Addresses:
 
     def is_made(self, address: int) -> bool:
         """Whether a number is an address because the function's code makes it as one."""
-        return address in self.made or address & ~PAGE in self.pages
+        return self.surely or address in self.made or address & ~PAGE in self.pages
+
+    def is_inside(self, address: int) -> bool:
+        """Whether the program has memory at an address, or an object the address is beside."""
+        if self.program.segment_at(address) is not None:
+            return True
+        return self.surely and self.object_at(address) is not None
 
     def text(self, address: int, named: bool, surely: bool = False) -> str | None:
         """The string constant at `address`: what a call may be handed, or memory made to
@@ -142,7 +151,7 @@ class Addresses:
         """A `high.symbol` for a constant that is an address in the program. A number that is
         not known to be one is taken for it only where it is read or written through."""
         address = constant(value)
-        if address is None or self.program.segment_at(address) is None:
+        if address is None or not self.is_inside(address):
             return None
         name = self.program.name_at(address)
         text = self.text(address, name is not None, surely) if with_text else None

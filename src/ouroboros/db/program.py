@@ -25,7 +25,8 @@ FETCH = 100
 # How far back `read` looks for a patch that reaches what is read: no loader
 # writes a longer one.
 LONGEST_PATCH = 16
-# The `source` of a symbol for a variable of a library's that the program holds a copy of.
+# The `source` of a symbol for what a library has, and the program only names or holds a
+# copy of.
 LIBRARY = "library"
 
 

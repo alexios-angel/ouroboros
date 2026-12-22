@@ -14,6 +14,9 @@ from ouroboros.sleigh.types import RawPcodeOp
 WINDOW = 16
 # How many decoded instructions an analysis keeps; past that it begins again.
 KEPT_DECODES = 4096
+# The front ends whose programs are laid out for a processor: its own code, and C source,
+# which says how wide its numbers are only once it is compiled for one.
+FOR_A_PROCESSOR = ("machine", "c")
 
 
 class Analysis:
@@ -26,8 +29,8 @@ class Analysis:
 
     def __init__(self, program: ProgramDB) -> None:
         self.program = program
-        # Which kind of code this is. Only machine code has a processor
-        # language, a decoder and a calling convention; a bytecode program
+        # Which kind of code this is. Only what is laid out for a processor has
+        # its language, a decoder and a calling convention; a bytecode program
         # has none of them, and nothing that runs for it may ask.
         self.frontend = str(program.meta("frontend", "machine"))
         self.pointer_size = int(program.meta("pointer_size"))
@@ -38,7 +41,7 @@ class Analysis:
         # Where the global objects begin, by the stretch of memory no symbol describes that
         # they are in (`analysis/objects.py`). Emptied before functions are decompiled.
         self.laid_out: dict[tuple[int, int], list[int]] = {}
-        if self.frontend != "machine":
+        if self.frontend not in FOR_A_PROCESSOR:
             return
         self.language = Language(program.meta("language"))
         self.decoder = Decoder(self.language)
@@ -56,7 +59,7 @@ class Analysis:
         )
 
     def close(self) -> None:
-        if self.frontend == "machine":
+        if self.frontend in FOR_A_PROCESSOR:
             self.language.close()
 
     def schedule(self, analyzer: str, address: int, priority: int | None = None) -> None:

@@ -18,6 +18,7 @@ from bisect import bisect_right
 from typing import NamedTuple
 
 from ouroboros.analysis.session import Analysis
+from ouroboros.loaders.clang import GAP
 from ouroboros.sleigh.decoder import DecodeError
 
 # AArch64 makes an address in two steps, the first of which names the page it is in.
@@ -35,11 +36,12 @@ class Object(NamedTuple):
 
 
 def object_at(analysis: Analysis, address: int) -> Object | None:
-    """The object that holds the byte at `address`; None where the program has no memory."""
+    """The object that holds the byte at `address`, or in C source the one it lies beside;
+    None where the program has no memory."""
     program = analysis.program
     segment = program.segment_at(address)
     if segment is None:
-        return None
+        return _beside(analysis, address) if analysis.frontend == "c" else None
     low, high = segment.start, segment.stop
     # A name that starts with `$` is a marker the assembler left.
     # ponytail: a symbol inside another's bytes ends it. Look further back for one that
@@ -64,6 +66,22 @@ def object_at(analysis: Analysis, address: int) -> Object | None:
     at = bisect_right(starts, address) - 1
     start = starts[at]
     return Object(start, starts[at + 1] - start, program.name_at(start) or f"DAT_{start:08x}")
+
+
+def _beside(analysis: Analysis, address: int) -> Object | None:
+    """The object an address that C source works out lies beside: the nearer of the two around
+    it, of those it is no further from than the room the loader leaves around each."""
+    if address >> 63:
+        return None  # A small number below zero: past what the project can look up.
+    rows = analysis.program.execute(
+        "SELECT address, size, name FROM symbols WHERE address IN ("
+        "(SELECT max(address) FROM symbols WHERE address <= ?),"
+        " (SELECT min(address) FROM symbols WHERE address > ?))",
+        (address, address),
+    )
+    far = {Object(*row): max(row[0] - address, address - row[0] - row[1]) for row in rows}
+    near = [whole for whole in far if far[whole] <= max(GAP, whole.size)]
+    return min(near, key=far.__getitem__, default=None)
 
 
 def _starts(analysis: Analysis, low: int, high: int) -> list[int]:
