@@ -7,6 +7,13 @@
 #include <stdio.h>
 #include <string.h>
 
+uint8_t points[64] = {
+    1, 0, 0, 0, 2, 0, 0, 0, 4, 32, 16, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 6, 32, 16, 0, 0,
+    0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 9, 32, 16, 0, 0, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 13, 32,
+    16
+};
+uint32_t counter;
+
 uint32_t dot(uint64_t param_1, uint64_t param_2)
 {
     return *(uint32_t *)(param_2 + 4) * *(uint32_t *)(param_1 + 4) + *(uint32_t *)param_1 * *(uint32_t *)param_2;

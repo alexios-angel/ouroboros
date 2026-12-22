@@ -11,6 +11,8 @@ static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a
 
 uint64_t FUN_001012e0(int32_t param_1);
 
+uint32_t DAT_00102040[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 int main(int argc, char **argv)
 {
     bool local_2;
@@ -92,7 +94,7 @@ int main(int argc, char **argv)
         local_7 = 0;
         local_8 = local_4;
     } else {
-        local_16 = ((uint32_t *)DAT_00102040)[local_5];
+        local_16 = DAT_00102040[local_5];
         local_15 = local_6;
     }
     uint64_t local_17 = FUN_001012e0(local_8);

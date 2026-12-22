@@ -2,21 +2,30 @@
 
 A function's text says what the function does and takes everything around it for granted.
 This writes what has to come before the functions: the headers of the library functions they
-call, the operations C has no sign for, the structures, and a declaration of each function
-named before it is defined. What is written depends on what the texts mention, and on nothing
-else.
+call, the operations C has no sign for, the structures, a declaration of each function named
+before it is defined, and the global objects with what is in them when the program starts.
+What is written depends on what the texts mention, and on nothing else.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 from ouroboros.abi.libraries import Function, interfaces
-from ouroboros.codegen.helpers import helpers, is_defined
+from ouroboros.analysis.objects import Object, object_at
+from ouroboros.analysis.session import Analysis
+from ouroboros.codegen import elements
+from ouroboros.codegen.c_printer import c_literal, identifier, thread_local
+from ouroboros.codegen.helpers import REALS, helpers, is_defined
 from ouroboros.codegen.names import RESERVED, defined_name, tokens
+from ouroboros.codegen.printer import INDENT, decimal, quote
 from ouroboros.core.languages import Target
+from ouroboros.passes.shared import ATOMIC, THREAD, Global, shared_globals
+from ouroboros.passes.statements import SCALARS
+from ouroboros.passes.types import readable
 
+WIDTH = 96
 # The headers of what C defines for numbers of any type, by how the names begin.
 GENERIC = {"atomic_": "stdatomic.h", "stdc_": "stdbit.h"}
 # The headers of what the listing calls of C++'s own library, by its name after `std::`.
@@ -35,6 +44,7 @@ Piece = tuple[str, str]
 class Unit:
     """One program's functions, and what is known of what they mention."""
 
+    analysis: Analysis
     # Each function's text by its entry, without the structures it declares.
     texts: dict[int, str]
     # The language, C or C++, and its version.
@@ -48,17 +58,27 @@ class Unit:
     called: dict[str, set[int]] = field(default_factory=dict)
     # What they name of C++'s own library.
     standard: set[str] = field(default_factory=set)
+    # The global objects, by the name they are printed under.
+    objects: dict[str, Object] = field(default_factory=dict)
 
     def write(self) -> tuple[list[str], dict[int, str]]:
-        """What comes before the functions, part by part, and the functions' texts."""
+        """What comes before the functions, part by part, and the functions' texts with the
+        casts taken off that the declarations make needless."""
         self.lift_structures()
         pieces = {entry: tokens(text) for entry, text in self.texts.items()}
         for listed in pieces.values():
             self.mention(listed)
+        self.find_objects()
+        shared = shared_globals(self.analysis.program)
+        guards = self.guards(shared)
+        kinds = self.kinds(pieces.values(), guards)
+        data = [*self.thread_copies(shared), *self.definitions(kinds, guards)]
+        arrays = {name: (kind, count) for name, (kind, count) in kinds.items() if count}
+        texts = {entry: elements.rewritten(listed, arrays) for entry, listed in pieces.items()}
         called = self.called.keys() - self.own.keys()
         parts = [self.headers(), *helpers(called, self.mentioned), *self.structures]
-        parts.append("\n".join(self.declarations(pieces)))
-        return [f"{part.rstrip()}\n" for part in parts if part], self.texts
+        parts += ["\n".join(self.declarations(pieces)), "\n".join(data)]
+        return [f"{part.rstrip()}\n" for part in parts if part], texts
 
     # What the texts mention
 
@@ -84,6 +104,109 @@ class Unit:
             elif at and pieces[at - 1][1] == ")":
                 # A cast is how the address of a function is written.
                 self.called.setdefault(piece, set())
+
+    def find_objects(self) -> None:
+        """The global objects the texts mention."""
+        places = [
+            int(name[4:], 16)
+            for name in self.mentioned
+            if name[:4] == "DAT_" and name[4:] and not name[4:].strip("0123456789abcdef")
+        ]
+        for symbol in self.analysis.program.symbols():
+            if symbol.kind != "function" and identifier(symbol.name) in self.mentioned:
+                places.append(symbol.address)
+        for place in sorted(places):
+            whole = object_at(self.analysis, place)
+            if whole is not None:
+                self.objects.setdefault(identifier(whole.name), whole)
+
+    # The global objects
+
+    def number(self, data: bytes) -> int:
+        bigendian = self.analysis.language.default_space.bigendian
+        return int.from_bytes(data, "big" if bigendian else "little")
+
+    def kinds(
+        self, texts: Iterable[list[Piece]], guards: dict[str, Global]
+    ) -> dict[str, tuple[str, int]]:
+        """The type of what each object holds, and how many of them there are: 0 for one
+        that is no array."""
+        sizes = {name: whole.size for name, whole in self.objects.items()}
+        arrays = {name: size for name, size in sizes.items() if size not in SCALARS}
+        settled = elements.settle(texts, arrays)
+        kinds = {
+            name: self.fitting(name, *settled[name]) if name in arrays else (f"uint{8 * size}_t", 0)
+            for name, size in sizes.items()
+        }
+        for name, guard in guards.items():
+            if guard.guard == ATOMIC and name in kinds and name not in arrays:
+                kinds[name] = f"_Atomic {kinds[name][0]}", 0
+        return kinds
+
+    def fitting(self, name: str, kind: str, count: int) -> tuple[str, int]:
+        """The type of an array's elements and how many there are, once more: what it holds
+        when the program starts has to be written as numbers of that type too."""
+        whole = self.objects[name]
+        if self.writable(kind, self.analysis.program.read(whole.address, whole.size)):
+            return kind, count
+        return elements.settle((), {name: whole.size})[name]
+
+    def writable(self, kind: str, data: bytes) -> bool:
+        """Whether C has a constant for every number in `data`: it has none for an infinity."""
+        bits = REALS.get(kind, 0)
+        parts = range(0, len(data) if bits else 0, bits // 8 or 1)
+        return all(decimal(self.number(data[at : at + bits // 8]), bits) for at in parts)
+
+    def guards(self, shared: list[Global]) -> dict[str, Global]:
+        """What more than one thread shares of the global objects, by their names."""
+        found: dict[str, Global] = {}
+        for place in shared:
+            whole = object_at(self.analysis, place.address) if place.guard != THREAD else None
+            if whole is not None:
+                found.setdefault(identifier(whole.name), place)
+        return found
+
+    def definitions(
+        self, kinds: dict[str, tuple[str, int]], guards: dict[str, Global]
+    ) -> Iterator[str]:
+        """The lines that make the global objects, with what is in them at the start."""
+        for name, (kind, count) in kinds.items():
+            guard = guards.get(name)
+            declared = f"{'' if guard is None else guard.qualifier}{kind} {name}"
+            if count:
+                declared += f"[{count}]"
+            values = self.contents(name, kind.removeprefix("_Atomic "), count)
+            line = _wrapped(declared, values, bool(count))
+            yield line if guard is None else f"{line} /* {guard.note} */"
+
+    def contents(self, name: str, kind: str, count: int) -> list[str]:
+        """What an object holds when the program starts, as C writes each number of it, or
+        the text it is. Nothing for zeros."""
+        whole = self.objects[name]
+        data = self.analysis.program.read(whole.address, whole.size)
+        if not any(data):
+            return []
+        width = elements.WIDTH_OF[kind]
+        text = data.rstrip(b"\0").decode("latin-1")
+        if width == 1 and count and text.isascii() and readable(text):
+            return [quote(text)]
+        written = []
+        for at in range(0, len(data), width):
+            value = self.number(data[at : at + width])
+            if kind in REALS:
+                written.append(decimal(value, REALS[kind]) or "0.0")
+            else:
+                written.append(c_literal(value, 8 * width, signed=kind[0] not in "ub"))
+        while len(written) > 1 and written[-1] in ("0", "0.0"):
+            written.pop()
+        return written
+
+    def thread_copies(self, shared: list[Global]) -> Iterator[str]:
+        """The lines that make the variables each thread has its own copy of."""
+        word = thread_local(self.target)
+        for place in shared:
+            if place.guard == THREAD:
+                yield f"{word} uint{8 * place.size}_t {identifier(place.name)};"
 
     # What else the texts take for granted
 
@@ -172,3 +295,21 @@ def _heading(pieces: list[Piece]) -> str:
             break
         out.append("" if kind == "COMMENT" else piece)
     return "".join(out).strip()
+
+
+def _wrapped(declared: str, values: list[str], listed: bool) -> str:
+    """The definition of an object, over several lines where one would be too long."""
+    if not values:
+        return f"{declared};"
+    if not listed or values[0][0] == '"':
+        return f"{declared} = {values[0]};"
+    whole = f"{declared} = {{{', '.join(values)}}};"
+    if len(whole) <= WIDTH:
+        return whole
+    lines = [INDENT]
+    for value in values:
+        if len(lines[-1]) + len(value) + 1 > WIDTH:
+            lines.append(INDENT)
+        lines[-1] += f"{value}, "
+    inner = "\n".join(line.rstrip() for line in lines)
+    return f"{declared} = {{\n{inner.removesuffix(',')}\n}};"

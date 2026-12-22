@@ -11,6 +11,8 @@ static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a
 extern int __printf_chk(int flag, const char *format, ...);
 uint64_t FUN_001012e0(int32_t param_1);
 
+uint32_t DAT_00102040[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 int main(int param_1, char **param_2)
 {
     uint64_t local_1;
@@ -159,7 +161,7 @@ int main(int param_1, char **param_2)
     }
     switch (local_17) {
     case 0:
-        local_32 = ((uint32_t *)DAT_00102040)[local_18];
+        local_32 = DAT_00102040[local_18];
         local_33 = local_29;
         local_34 = local_19;
         local_35 = local_30;

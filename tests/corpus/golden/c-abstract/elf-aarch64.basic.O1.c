@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+uint8_t DAT_0100046c[32] = {
+    10, 0, 0, 0, 21, 0, 0, 0, 32, 0, 0, 0, 43, 0, 0, 0, 54, 0, 0, 0, 65, 0, 0, 0, 255, 255, 255,
+    255, 87
+};
+
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     if (param_2 == 0) return param_1;

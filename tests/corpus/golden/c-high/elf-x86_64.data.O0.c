@@ -17,6 +17,13 @@ struct s_ababa3 {
     uint64_t field_8;
 };
 
+uint8_t points[64] = {
+    1, 0, 0, 0, 2, 0, 0, 0, 4, 32, 16, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 6, 32, 16, 0, 0,
+    0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 9, 32, 16, 0, 0, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 13, 32,
+    16
+};
+uint32_t counter;
+
 uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 {
     return param_2->field_4 * param_1->field_4 + param_1->field_0 * param_2->field_0;

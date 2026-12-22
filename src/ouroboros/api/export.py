@@ -32,12 +32,11 @@ from ouroboros.abi import mangled
 from ouroboros.analysis.session import Analysis
 from ouroboros.analysis.signatures import KNOWN_FUNCTIONS
 from ouroboros.codegen import names
-from ouroboros.codegen.c_printer import thread_local
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.shared import report_unguarded, shared_globals
+from ouroboros.passes.shared import report_unguarded
 
 FORMATS = ("c", "ascii", "html", "json", "sarif", "ihex")
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -212,15 +211,10 @@ def listing(
     parts = []
     if not only and language in ("c", "c++"):
         parts = left_out(analysis.program, texts)
-        needed, texts = Unit(texts, Target.of(language, version)).write()
+        needed, texts = Unit(analysis, texts, Target.of(language, version)).write()
         if naming is not None:
             needed = [names.rename(part, naming.globals) for part in needed]
         parts += needed
-        # What several threads share, and what each has its own copy of, is declared.
-        word = thread_local(Target.of(language, version))
-        declared = [place.declaration(word) for place in shared_globals(analysis.program)]
-        if declared:
-            parts.append("\n".join(declared) + "\n")
     declared: set[str] = set()
     for entry, text in texts.items():
         function = analysis.program.function_at(entry)

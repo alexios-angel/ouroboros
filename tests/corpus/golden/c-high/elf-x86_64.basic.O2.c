@@ -15,6 +15,8 @@ uint64_t classify(uint32_t param_1);
 uint32_t sum_to(int32_t param_1);
 uint64_t collatz(uint64_t param_1);
 
+uint32_t CSWTCH_6[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 int main(int argc, char **argv)
 {
     bool local_2;
@@ -358,7 +360,7 @@ uint64_t fib(int32_t param_1)
 
 uint64_t classify(uint32_t param_1)
 {
-    return param_1 > 7 ? 0xffffffff : (uint64_t)((uint32_t *)CSWTCH_6)[param_1];
+    return param_1 > 7 ? 0xffffffff : (uint64_t)CSWTCH_6[param_1];
 }
 
 uint32_t sum_to(int32_t param_1)

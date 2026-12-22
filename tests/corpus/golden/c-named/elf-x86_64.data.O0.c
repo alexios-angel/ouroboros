@@ -7,6 +7,13 @@
 #include <stdio.h>
 #include <string.h>
 
+uint8_t points[64] = {
+    1, 0, 0, 0, 2, 0, 0, 0, 4, 32, 16, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 6, 32, 16, 0, 0,
+    0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 9, 32, 16, 0, 0, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 13, 32,
+    16
+};
+uint32_t counter;
+
 /* Dot product of two points. */
 uint32_t dot(uint64_t p, uint64_t q)
 {

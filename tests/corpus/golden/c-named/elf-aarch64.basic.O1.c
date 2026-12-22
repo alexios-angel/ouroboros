@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+uint32_t DAT_0100046c[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 /* Greatest common divisor, by Euclid's remainders. */
 uint64_t gcd(uint64_t a, uint32_t b)
 {
@@ -76,7 +78,7 @@ uint32_t classify(uint32_t c)
     if (7 < c) {
         local_1 = 0xffffffff;
     } else {
-        local_1 = ((uint32_t *)DAT_0100046c)[c];
+        local_1 = DAT_0100046c[c];
     }
     return local_1;
 }
@@ -194,7 +196,7 @@ int main(int argc, char **argv)
         local_14 = local_1 - 1;
         local_15 = 0xffffffff;
     } else {
-        local_16 = ((uint32_t *)DAT_0100046c)[local_11];
+        local_16 = DAT_0100046c[local_11];
         if (local_1 < 1) {
             local_12 = 1;
         } else {

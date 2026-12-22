@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+uint8_t balance_lock[40];
 uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
 
 uint64_t deposit(uint64_t param_1)

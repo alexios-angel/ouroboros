@@ -11,6 +11,8 @@ static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a
 extern int __printf_chk(int flag, const char *format, ...);
 uint64_t fib(int32_t param_1);
 
+uint32_t CSWTCH_6[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 int main(int argc, char **argv)
 {
     uint64_t local_1;
@@ -159,7 +161,7 @@ int main(int argc, char **argv)
     }
     switch (local_17) {
     case 0:
-        local_32 = ((uint32_t *)CSWTCH_6)[local_18];
+        local_32 = CSWTCH_6[local_18];
         local_33 = local_29;
         local_34 = local_19;
         local_35 = local_30;
@@ -870,7 +872,7 @@ uint64_t classify(uint32_t c)
     if (7 < c) {
         local_1 = 0xffffffff;
     } else {
-        local_1 = (uint64_t)((uint32_t *)CSWTCH_6)[c];
+        local_1 = (uint64_t)CSWTCH_6[c];
     }
     return local_1;
 }

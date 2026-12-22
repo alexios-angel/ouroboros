@@ -21,6 +21,8 @@ static inline uint64_t gcd(uint64_t a, uint64_t b)
 
 uint64_t FUN_001012e0(int32_t param_1);
 
+uint32_t DAT_00102040[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 int main(int argc, char **argv)
 {
     bool local_2;
@@ -102,7 +104,7 @@ int main(int argc, char **argv)
         local_7 = 0;
         local_8 = local_4;
     } else {
-        local_16 = ((uint32_t *)DAT_00102040)[local_5];
+        local_16 = DAT_00102040[local_5];
         local_15 = local_6;
     }
     printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint32_t)gcd(local_8 * 12, 18), FUN_001012e0(local_8), local_16, local_7, local_15);

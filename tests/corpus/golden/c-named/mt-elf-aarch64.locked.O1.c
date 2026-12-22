@@ -8,6 +8,7 @@
 
 uint64_t deposit(uint64_t param_1);
 
+uint8_t balance_lock[48];
 uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
 
 int main(void)

@@ -206,6 +206,7 @@ def test_calls_of_an_imported_library_are_written_as_its_header_would(
     text = capsys.readouterr().out
     given = "(Bytef *)param_2, (uLongf *)param_3, (Bytef *)param_1, (uLong)local_1"
     assert f"compress2({given}, Z_BEST_COMPRESSION);" in text
+    assert "\n#include <zlib.h>\n" in text
     assert "deflate((z_streamp)param_1, Z_FINISH);" in text
     assert 'deflateInit_((z_streamp)frame_188, Z_BEST_SPEED, "1.3", 112);' in text
     assert "deflateEnd((z_streamp)param_1);" in text

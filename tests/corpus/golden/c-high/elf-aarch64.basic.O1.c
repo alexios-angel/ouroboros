@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+uint32_t DAT_0100046c[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     if (param_2 == 0) return param_1;
@@ -46,7 +48,7 @@ uint64_t fib(int32_t param_1)
 
 uint32_t classify(uint32_t param_1)
 {
-    return param_1 > 7 ? 0xffffffff : ((uint32_t *)DAT_0100046c)[param_1];
+    return param_1 > 7 ? 0xffffffff : DAT_0100046c[param_1];
 }
 
 uint32_t sum_to(int32_t param_1)

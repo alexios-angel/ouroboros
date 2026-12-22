@@ -15,6 +15,11 @@ uint64_t classify(uint32_t param_1);
 uint32_t sum_to(int32_t param_1);
 uint64_t collatz(uint64_t param_1);
 
+uint8_t CSWTCH_6[32] = {
+    10, 0, 0, 0, 21, 0, 0, 0, 32, 0, 0, 0, 43, 0, 0, 0, 54, 0, 0, 0, 65, 0, 0, 0, 255, 255, 255,
+    255, 87
+};
+
 int main(int argc, char **argv)
 {
     bool local_2;

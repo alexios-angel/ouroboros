@@ -155,13 +155,14 @@ def test_the_code_after_a_call_of_a_retpoline_is_kept(tmp_path: Path) -> None:
         (inside,) = [xref.target for xref in program.xrefs_from(entry) if xref.kind == "call"]
         assert program.function_at(inside) is None
         assert function_containing(analysis, inside) == entry
-    assert " + 1" in decompiled(RETPOLINE, tmp_path)
+    assert "(uint32_t)local_1 + 1" in decompiled(RETPOLINE, tmp_path)
 
 
 def test_a_call_of_memory_nobody_took_for_a_function_goes_through_its_address(
     tmp_path: Path,
 ) -> None:
     text = decompiled(STUBS, tmp_path)
+    assert "uint8_t landing[16];" in text
     assert "((uint64_t (*)(void))landing)();" in text
 
 

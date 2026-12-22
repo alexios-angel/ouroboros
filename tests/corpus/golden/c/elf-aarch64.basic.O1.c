@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+uint32_t DAT_0100046c[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
+
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     uint64_t local_1;
@@ -73,7 +75,7 @@ uint32_t classify(uint32_t param_1)
     if (7 < param_1) {
         local_1 = 0xffffffff;
     } else {
-        local_1 = ((uint32_t *)DAT_0100046c)[param_1];
+        local_1 = DAT_0100046c[param_1];
     }
     return local_1;
 }
@@ -189,7 +191,7 @@ int main(int param_1, char **param_2)
         local_14 = local_1 - 1;
         local_15 = 0xffffffff;
     } else {
-        local_16 = ((uint32_t *)DAT_0100046c)[local_11];
+        local_16 = DAT_0100046c[local_11];
         if (local_1 < 1) {
             local_12 = 1;
         } else {

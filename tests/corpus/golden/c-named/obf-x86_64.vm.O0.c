@@ -7,6 +7,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+uint8_t code_gcd[19] = {6, 1, 14, 1, 2, 0, 5, 2, 1, 1, 0, 1, 1, 1, 2, 7, 239, 8};
+uint8_t code_steps[20] = {0, 1, 1, 2, 0, 1, 0, 1, 3, 4, 0, 1, 0, 1, 7, 3, 0, 1, 8};
+uint8_t code_triple[22] = {0, 1, 0, 0, 2, 3, 0, 3, 1, 6, 2, 8, 2, 1, 0, 3, 2, 3, 7, 245, 8, 1};
+
 uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
 {
     uint32_t frame_28[6];

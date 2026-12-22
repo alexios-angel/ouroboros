@@ -9,6 +9,8 @@ extern int __printf_chk(int flag, const char *format, ...);
 uint64_t ring_b(void);
 uint32_t triple(uint32_t param_1);
 
+uint8_t landing[16];
+
 uint32_t slot_triple(uint32_t param_1)
 {
     uint32_t local_1;

@@ -56,11 +56,13 @@ def test_high_c_matches_golden(binary: Path, level: str, tmp_path: Path) -> None
 
 
 def in_order(program: ProgramDB, texts: dict[int, str], plain: str) -> bool:
-    """Whether a listing ends with the functions `texts`, one after the other, but for those
+    """Whether the functions `texts` are in a listing, one after the other, but for those
     that are left out."""
     printed = dict(texts)
     left_out(program, printed)
-    return plain.endswith("\n".join(printed.values()))
+    headings = [text.partition("\n{\n")[0].rpartition("\n")[2] for text in printed.values()]
+    places = [plain.index(f"\n{heading}\n{{\n") for heading in headings]
+    return bool(places) and places == sorted(places)
 
 
 @pytest.mark.parametrize("binary", decompile_binaries(), ids=lambda p: f"{p.parent.name}/{p.name}")
@@ -83,8 +85,8 @@ def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     # Taking the names off again gives back the unnamed text, byte for byte.
     with opened(argparse.Namespace(target=binary, project=project, loader=None)) as analysis:
         texts = function_texts(analysis, "c")
-        # The whole text is the declarations of what threads share, then the functions.
         plain = listing(analysis, "c")
+        # What the functions need comes first.
         assert in_order(analysis.program, texts, plain)
     naming = names.decide(texts, names.read_sidecar(sidecar))
     assert naming.dropped == []
@@ -92,5 +94,4 @@ def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     assert not names.read_sidecar(sidecar) or naming.locals or naming.globals
     for entry, text in texts.items():
         assert naming.strip(entry, naming.apply(entry, text)) == text
-
     assert plain == golden_c(binary).read_text()

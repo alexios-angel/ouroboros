@@ -113,18 +113,22 @@ class Global:
     # Functions that read it without the lock its writers hold.
     loose: list[str]
 
-    def declaration(self, thread_local: str = "_Thread_local") -> str:
-        """How C declares it; `thread_local` is that word as the asked-for version spells it."""
-        kind = f"uint{8 * self.size}_t"
-        if self.guard == THREAD:
-            return f"{thread_local} {kind} {self.name};"
+    @property
+    def qualifier(self) -> str:
+        """What its declaration says before its type, which says by itself that it is atomic."""
+        guarded = self.guard == ATOMIC or self.guard.startswith(LOCK)
+        return "" if guarded else "volatile "
+
+    @property
+    def note(self) -> str:
+        """Who shares it, and what guards it."""
         shared = f"shared by {', '.join(self.roots)}"
         if self.guard == ATOMIC:
-            return f"_Atomic {kind} {self.name}; /* {shared} */"
+            return shared
         if self.guard.startswith(LOCK):
-            note = f"; read without it in {', '.join(self.loose)}" if self.loose else ""
-            return f"{kind} {self.name}; /* {shared}; guarded by {self.guard[len(LOCK) :]}{note} */"
-        return f"volatile {kind} {self.name}; /* {shared}; written without a lock */"
+            loose = f"; read without it in {', '.join(self.loose)}" if self.loose else ""
+            return f"{shared}; guarded by {self.guard[len(LOCK) :]}{loose}"
+        return f"{shared}; written without a lock"
 
 
 def _reach(program: ProgramDB, entry: int) -> set[int]:

@@ -59,6 +59,14 @@ struct s_5a9427 {
     uint32_t field_4;
 };
 
+uint64_t DAT_01020a20[3] = {0x10107b4, 0x10107bc, 0x10107c4};
+uint8_t points[64] = {
+    1, 0, 0, 0, 2, 0, 0, 0, 164, 4, 0, 1, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 161, 4, 0, 1, 0,
+    0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 157, 4, 0, 1, 0, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 152, 4,
+    0, 1
+};
+uint32_t counter;
+
 uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 {
     return param_2->field_0 * param_1->field_0 + param_2->field_4 * param_1->field_4;
@@ -127,7 +135,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint64_t param_3)
     uint64_t local_3;
 
     local_1 = (uint64_t)param_1 * 0x55555556;
-    local_2 = ((uint64_t *)DAT_01020a20)[(uint64_t)(int32_t)(param_1 - (uint32_t)((local_1 >> 32) + (local_1 >> 63)) * 3)];
+    local_2 = DAT_01020a20[(uint64_t)(int32_t)(param_1 - (uint32_t)((local_1 >> 32) + (local_1 >> 63)) * 3)];
     counter = counter + 1;
     local_3 = ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))local_2)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_2);
     return local_3;
@@ -286,7 +294,7 @@ int main(int param_1)
     local_10 = *(uint32_t *)(local_9 + (uint64_t)points);
     local_11 = *(uint32_t *)(local_9 + ((uint64_t)points + 4));
     counter = counter + 1;
-    local_12 = ((uint64_t (*)(uint64_t, uint64_t))((uint64_t *)DAT_01020a20)[(uint64_t)(int32_t)(param_1 - (uint32_t)((local_8 >> 32) + (local_8 >> 63)) * 3)])(6, 7);
+    local_12 = ((uint64_t (*)(uint64_t, uint64_t))DAT_01020a20[(uint64_t)(int32_t)(param_1 - (uint32_t)((local_8 >> 32) + (local_8 >> 63)) * 3)])(6, 7);
     printf("%s %d %zu %d %d %d\n", frame_50, (uint64_t)(local_10 + (local_11 << 1)), 10, (uint64_t)(uint32_t)local_12, 11, (uint64_t)counter);
     return 0;
 }
