@@ -1296,8 +1296,10 @@ def entries_named(listed: c.ListOp, program: ProgramDB, address: int) -> None:
     if width != address or len(kept) < 2 or None in kept:
         return
     for index, (value, name) in enumerate(zip(values, names, strict=True)):
-        if name is not None and number(value) is not None:
-            made = c.NameOp(properties={"text": StringAttr(name)}, result_types=[CODE])
+        entry = number(value)
+        if name is not None and entry is not None:
+            properties = {"text": StringAttr(name), "address": IntAttr(entry)}
+            made = c.NameOp(properties=properties, result_types=[CODE])
             placed(made, listed)
             listed.operands[index] = made.result
             drop(value)

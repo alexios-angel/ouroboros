@@ -19,6 +19,7 @@ from ouroboros.codegen.c_printer import (
     REAL_ENDS,
     bits_of_real,
     c_type,
+    identifier,
     math_name,
     real_from_bits,
     real_type,
@@ -72,6 +73,11 @@ def spelled(kind: Attribute) -> str:
     if isinstance(kind, c.ArrayType):
         return f"{spelled(kind.element)}[{kind.count.data}]"
     return "void"
+
+
+def named(op: c.NameOp) -> str:
+    """A name, as C can write it where the program gave it."""
+    return op.text.data if op.address is None else identifier(op.text.data)
 
 
 def real_constant(value: int, bits: int) -> str:
@@ -190,7 +196,7 @@ class Writer:
             return f"{self.wrap(op.cond, SELECT - 1)} ? {then} : {otherwise}", SELECT
         if isinstance(op, c.NameOp):
             # A named constant may be several joined with `|`.
-            text = op.text.data
+            text = named(op)
             return text, OR if " | " in text else PRIMARY
         if isinstance(op, c.StringOp):
             return quote(op.text.data), PRIMARY
@@ -251,7 +257,7 @@ class Writer:
         if isinstance(op, c.IntrinsicOp):
             return intrinsic(op, [self.wrap(value, LOOSEST) for value in arguments])
         if op.callee is not None:
-            name = op.callee.data
+            name = identifier(op.callee.data)
         elif isinstance(kind := arguments[0].type, c.PointerType) and isinstance(
             kind.pointee, c.FunctionType
         ):
@@ -267,7 +273,7 @@ class Writer:
         if isinstance(op, c.ParamOp | c.LocalOp):
             return op.sym_name.data, PRIMARY
         if isinstance(op, c.NameOp):
-            return op.text.data, PRIMARY
+            return named(op), PRIMARY
         if isinstance(op, c.DerefOp):
             return f"*{self.wrap(op.pointer, UNARY)}", UNARY
         if isinstance(op, c.MemberOp):
@@ -413,7 +419,7 @@ class Writer:
             if isinstance(op, c.ParamOp)
         ]
         returns = spelled(self.function.returns)
-        name = self.function.sym_name.data
+        name = identifier(self.function.sym_name.data)
         heading = f"{returns} {name}({', '.join(parameters) or 'void'})"
         ops = list(body.ops)
         work = next((i for i, op in enumerate(ops) if not declares(op)), len(ops))

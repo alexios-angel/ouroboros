@@ -26,10 +26,10 @@ from xdsl.dialects.builtin import (
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 import ouroboros.abi.printf as printf
-from ouroboros.codegen.c_high import Writer
+from ouroboros.codegen.c_high import Writer, named
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c, high
-from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute
+from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute, int_type
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.c_eval import fit
 from ouroboros.passes.c_idioms import keeps_every, straight
@@ -1295,7 +1295,7 @@ def raised_tree(ops: list[Operation], *given: SSAValue) -> c.FuncOp:
     """A function of `ops`, then a return of what is given, raised to C."""
     body = Block([*ops, ReturnOp.build(operands=[given])])
     module = ModuleOp([func.FuncOp("f", ((), ()), Region(body))])
-    program = SimpleNamespace(function_at={}.get)
+    program = SimpleNamespace(function_at={}.get, function_named={}.get)
     analysis = SimpleNamespace(language=None, abi=None, program=program)
     registry.get("passes", "c").apply(module, FunctionContext(cast(Any, analysis), 0))
     return cast(c.FuncOp, module.body.block.first_op)
@@ -1318,6 +1318,25 @@ def test_the_tree_counts_what_lies_in_a_global_from_its_start(
     made = turned_over()
     raised = raised_tree(made, made[-1].results[0])
     assert "-*(double *)&table" in Writer(raised, cplusplus=False).text({})
+
+
+def test_a_name_the_program_gave_is_written_as_c_can_write_it() -> None:
+    """The function's own name, that of one it calls and that of a global."""
+    table = {"symbol": StringAttr("table.3"), "address": IntAttr(0x2000)}
+    whole = {"offset": IntAttr(0), "size": IntAttr(64)}
+    place = high.SymbolOp.build(properties=table | whole, result_types=[int_type(8)])
+    called = high.CallOp.build(
+        operands=[[place.results[0]]],
+        properties={"callee": StringAttr("g.part.0")},
+        result_types=[[]],
+    )
+    raised = raised_tree([place, called])
+    raised.sym_name = StringAttr("f.cold")
+    text = Writer(raised, cplusplus=False).text({})
+    assert text == "void f_cold(void)\n{\n    g_part_0(table_3);\n    return;\n}\n"
+    # What is no name of the program's is C as it stands.
+    field = {"text": StringAttr("NtCurrentTeb()->Self")}
+    assert named(c.NameOp(properties=field, result_types=[INT])) == field["text"].data
 
 
 def switched(case: list[Operation], default: list[Operation]) -> str:

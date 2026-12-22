@@ -123,7 +123,7 @@ struct s_983fff {
     uint64_t field_8;
 };
 
-uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, struct s_983fff *param_5)
+uint64_t compiler_rt_udivmod_udivmod__func_187(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, struct s_983fff *param_5)
 {
     uint64_t local_1 = ~param_4;
     uint64_t local_24;
@@ -356,7 +356,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
     }
 }
 
-uint64_t compiler_rt.udivmod.__udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
+uint64_t compiler_rt_udivmod___udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return compiler_rt.udivmod.udivmod__func_187(param_1, param_2, param_3, param_4, 0);
+    return compiler_rt_udivmod_udivmod__func_187(param_1, param_2, param_3, param_4, 0);
 }

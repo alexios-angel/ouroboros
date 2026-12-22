@@ -29,7 +29,7 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import Machine, Memory
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.cs_raise import table_name
+from ouroboros.passes.cs_raise import entries_named, table_name
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 
 I64 = c.IntType.of(64, signed=True)
@@ -2074,6 +2074,17 @@ def test_numbers_are_named_in_a_list_of_addresses_that_are_all_functions_or_zero
     assert f"_t t[3] = {listed};" in text
     alone = functions_listed(["add", "sub"], entries, U64).printed("cs")
     assert f"t[3] = {{{entries['add']:#x}, {entries['sub']:#x}}};" in alone
+
+
+def test_a_function_in_a_list_is_named_as_c_can_write_it() -> None:
+    entries = {0x1000: SimpleNamespace(name="add.part.0"), 0x2000: SimpleNamespace(name="sub")}
+    program: Any = SimpleNamespace(function_at=entries.get)
+    f = Built()
+    numbers = [number(f, entry, U64) for entry in entries]
+    listed = c.ListOp(operands=[numbers], result_types=[c.ArrayType(U64, IntAttr(2))])
+    f.add(listed)
+    entries_named(listed, program, 8)
+    assert Writer(f.function, False).expression(listed.results[0])[0] == "{add_part_0, sub}"
 
 
 # Loops that walk an array
