@@ -10,6 +10,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import Function
+from ouroboros.codegen.names import RESERVED
 from ouroboros.codegen.printer import (
     INDENT,
     LOOSEST,
@@ -55,6 +56,13 @@ def c_literal(value: int, bits: int, signed: bool = False) -> str:
         high, low = number(value >> 64, 64), number(value & (1 << 64) - 1, 64)
         return f"(({c_type(bits)}){high} << 64 | {low})"
     return number(value, bits)
+
+
+def identifier(name: str) -> str:
+    """A name as C can write it: the one the program gives, with what C has no letter for
+    left out."""
+    made = "".join(char if char.isalnum() or char == "_" else "_" for char in name)
+    return f"{made}_" if made in RESERVED else f"_{made}" if made[:1].isdigit() else made
 
 
 REAL_TYPES = {32: "float", 64: "double", 80: "long double"}
@@ -172,8 +180,11 @@ class CSyntax(Printer):
     def array_start(self, name: str) -> str:
         return Pointer(name)
 
+    def spelled(self, name: str) -> str:
+        return identifier(name)
+
     def function_name(self, name: str) -> str:
-        return Pointer(name)
+        return Pointer(identifier(name))
 
     def literal(self, value: int, bits: int, signed: bool = False) -> str:
         return c_literal(value, bits, signed)
@@ -285,6 +296,7 @@ class CSyntax(Printer):
 
     def heading(self, returned: str | None, name: str, parameters: list[str]) -> list[str]:
         """The lines that open the function."""
+        name = identifier(name)
         returned = "int" if self.is_main else returned or "void"
         return [f"{returned} {name}({', '.join(parameters) or 'void'})", "{"]
 

@@ -180,6 +180,17 @@ def test_an_address_is_called_as_a_function_of_the_types_it_is_given(
     assert used in text and unused in text
 
 
+@pytest.mark.parametrize(
+    ("given", "written"),
+    [("rt.divmod.func_18", "rt_divmod_func_18"), ("2nd", "_2nd"), ("switch", "switch_")],
+)
+def test_a_name_c_has_no_letters_for_is_written_as_near_as_it_can(given: str, written: str) -> None:
+    named = {"callee": StringAttr(given)}
+    called = high.CallOp.build(operands=[[]], properties=named, result_types=[[int_type(8)]])
+    text = printed(given, [called])
+    assert text.startswith(f"uint64_t {written}(") and f" = {written}();\n" in text
+
+
 def test_what_nobody_set_before_the_function_reads_it_is_declared() -> None:
     place = VarnodeAttr.of("stack", 16, 4)
     unset = InputOp.build(properties={"varnode": place}, result_types=[int_type(4)])

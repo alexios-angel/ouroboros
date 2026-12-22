@@ -243,8 +243,12 @@ class Printer(Statements, ABC):
     def atomic(self, kind: str, text: str) -> str:
         """The address `text` as that of a `kind` that threads share."""
 
+    def spelled(self, name: str) -> str:
+        """A name the program gives something, as the language can write it."""
+        return name
+
     def function_name(self, name: str) -> str:
-        """The name of a function, which stands for its address."""
+        """The same for a function, whose name stands for its address."""
         return name
 
     @abstractmethod
@@ -490,7 +494,7 @@ class Printer(Statements, ABC):
                 return Pointer(self.string(op.text.data)), PRIMARY
             if self.context.analysis.program.function_at(op.address.data) is not None:
                 return self.function_name(op.symbol.data), PRIMARY
-            return self.address(op.symbol.data)
+            return self.address(self.spelled(op.symbol.data))
         if isinstance(op, BoolOp | arith.TruncIOp | arith.XOrIOp):
             return self.condition(value)
         if isinstance(op, IndexCastUIOp):
@@ -640,7 +644,7 @@ class Printer(Statements, ABC):
             return self.member(self.located(owner.base, PRIMARY), owner.field.data), PRIMARY
         if isinstance(owner, high.SymbolOp) and owner.text is None:
             # A global is written by its name, taken to have the width it is read with.
-            return owner.symbol.data, PRIMARY
+            return self.spelled(owner.symbol.data), PRIMARY
         if isinstance(owner, high.ArrayIndexOp) and 8 * owner.scale.data == bits:
             return self.element(kind, self.located(owner.base), self.index(owner.index))
         sides = match(address, "INT_ADD") if address in self.inline else None
@@ -701,7 +705,7 @@ class Printer(Statements, ABC):
             # C wants the expected value in a place it can write what it found to.
             written[1] = self.expected(self.kind(bits_of(arguments[1])), written[1])
         if described is None:
-            return f"{callee}({', '.join(written)})"
+            return f"{self.function_name(callee)}({', '.join(written)})"
         self.name_constants(described, arguments, written)
         return self.given_back(f"{described.name}({', '.join(written)})", described)
 
