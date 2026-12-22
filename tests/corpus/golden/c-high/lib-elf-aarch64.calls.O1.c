@@ -1,10 +1,5 @@
-/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
-   __libc_csu_fini, FUN_01010924. */
-
-void FUN_01010744(void)
-{
-    abort();
-}
+/* Left out as start-up code the C library and the linker add: entry, FUN_01010744,
+   __libc_csu_init, __libc_csu_fini, FUN_01010924. */
 
 uint64_t length(void)
 {

@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import shutil
+from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -226,6 +227,27 @@ def test_start_up_code_is_known_by_its_section_its_name_and_the_entry(tmp_path: 
         program.rename_function(0x1230, "go")
         entry = program.function_at(0x1200)
         assert entry is not None and not startup(program, entry)
+
+
+def test_what_the_entry_point_does_after_its_last_call_is_part_of_it(tmp_path: Path) -> None:
+    """The call that starts `main` does not come back, so what stands after it is found as
+    a function of its own, unless it has a name or something else goes there too."""
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.add_segment(".text", 0x1200, 0x100, 0, 0, executable=True)
+        program.set_meta("entry", 0x1200)
+        names = {0x1200: "entry", 0x1220: "main", 0x1240: "_dl_relocate_static_pie"}
+        for entry in (0x1200, 0x1208, 0x1220, 0x1230, 0x1240):
+            program.add_function(entry, names.get(entry))
+        # The function after `main` is no part of the entry point.
+        for start, stop in ((0x1200, 0x1208), (0x1220, 0x1230)):
+            program.execute("INSERT INTO blocks VALUES (?, ?, ?)", (start, stop, start))
+        program.add_xref(0x1208, 0x1208, "data")
+        found = {function.entry: function for function in program.functions()}
+        starting = [entry for entry, function in found.items() if startup(program, function)]
+        assert starting == [0x1200, 0x1208, 0x1240]
+        assert not startup(program, replace(found[0x1208], name="stop"))
+        program.add_xref(0x1220, 0x1208, "call")
+        assert not startup(program, found[0x1208])
 
 
 def test_start_up_code_is_left_out_of_both_high_languages_unless_asked_for(tmp_path: Path) -> None:

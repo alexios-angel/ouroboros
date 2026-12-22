@@ -47,7 +47,7 @@ SHOWN_BYTES = 8
 # their bytes where the file names none.
 # ponytail: ELF only; the start-up code of PE and Mach-O files is printed.
 RUNTIME = {name for known in KNOWN_FUNCTIONS.values() for name, _ in known}
-RUNTIME |= {"__libc_csu_init", "__libc_csu_fini"}
+RUNTIME |= {"__libc_csu_init", "__libc_csu_fini", "_dl_relocate_static_pie"}
 
 # What the JSON holds, table by table, each in an order that does not change.
 TABLES = {
@@ -116,15 +116,24 @@ def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> di
 def startup(program: ProgramDB, function: Function) -> bool:
     """Whether a function is code the C library or the linker adds to a program: one in
     a section they make, one the compiler's runtime names, or the entry point of a
-    program whose `main` is another function."""
+    program whose `main` is another function, with what that does after its last call."""
     segment = program.segment_at(function.entry)
     section = "" if segment is None else segment.name
-    if section in (".init", ".fini") or section.startswith(".plt"):
+    if section in (".init", ".fini") or section.startswith(".plt") or function.name in RUNTIME:
         return True
-    if function.entry != program.meta("entry"):
-        return function.name in RUNTIME
     main = program.function_named("main")
-    return main is not None and main.entry != function.entry
+    if main is None or main.entry == function.entry:
+        return False
+    start = program.meta("entry")
+    if function.entry == start:
+        return True
+    follows = program.execute(
+        "SELECT 1 FROM blocks WHERE function = ? AND stop = ?", (start, function.entry)
+    ).fetchone()
+    unnamed = function.name == f"FUN_{function.entry:08x}"
+    return (follows is not None and unnamed) and all(
+        xref.source == function.entry for xref in program.xrefs_to(function.entry)
+    )
 
 
 def left_out(program: ProgramDB, texts: dict[int, str]) -> list[str]:
