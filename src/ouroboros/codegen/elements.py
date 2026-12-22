@@ -30,6 +30,9 @@ SINGLE = {
     "pthread_mutex_t", "pthread_cond_t", "pthread_rwlock_t", "pthread_attr_t", "sem_t", "sigset_t",
 }  # fmt: skip
 
+# The signs that change what they come after.
+CHANGES = ("++", "--", "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", "=")
+
 Piece = tuple[str, str]
 
 
@@ -146,6 +149,50 @@ def rewritten(pieces: list[Piece], kinds: Mapping[str, tuple[str, int]]) -> str:
             text = use.name if use.form == "at" else f"&{use.name}"
         out[use.start : use.stop] = [text, *[""] * (use.stop - use.start - 1)]
     return "".join(out)
+
+
+def borrowed(pieces: list[Piece], kinds: Mapping[str, tuple[str, int]]) -> str:
+    """The text with the variables of a library used as its header declares them. `kinds` has
+    the type of each and how many bytes it is. The code around one takes it for a number of
+    that width without a sign, so a read says so with a cast. Assigning to a number leaves the
+    same bits whatever its sign, and a pointer is assigned to by its address."""
+    out = [piece for _, piece in pieces]
+    for use in uses(pieces, kinds):
+        if text := _as_declared(pieces, use, *kinds[use.name]):
+            out[use.start : use.stop] = [text, *[""] * (use.stop - use.start - 1)]
+    return "".join(out)
+
+
+def _as_declared(pieces: list[Piece], use: Use, kind: str, size: int) -> str:
+    """What one use of a variable declared as a `kind` becomes; "" where it can stay."""
+    if use.form == "address" and f"{use.kind}*".replace(" ", "") == kind.replace(" ", ""):
+        return use.name
+    if use.addressed or use.kind or _is_cut(pieces, use, size):
+        return ""
+    sign = _changed_by(pieces, use)
+    if not sign:
+        return f"(uint{8 * size}_t){use.name}"
+    if "*" in kind or sign in ("/=", "%=", ">>="):
+        return f"(*(uint{8 * size}_t *)&{use.name})"
+    return ""
+
+
+def _is_cut(pieces: list[Piece], use: Use, size: int) -> bool:
+    """Whether a name is right after a cast to a whole number no wider than it is: the sign
+    it is declared with then makes no difference."""
+    kind = _text(pieces, use.start - 2) if _text(pieces, use.start - 1) == ")" else ""
+    return "int" in kind and WIDTH_OF.get(kind, size + 1) <= size
+
+
+def _changed_by(pieces: list[Piece], use: Use) -> str:
+    """The sign that assigns to a name that stands alone or steps it; "" where it is read."""
+    before = "".join(text for _, text in pieces[max(0, use.start - 2) : use.start])
+    if before in ("++", "--"):
+        return before
+    after = "".join(text for _, text in pieces[use.stop : use.stop + 4]).lstrip()
+    if after.startswith("=="):
+        return ""
+    return next((sign for sign in CHANGES if after.startswith(sign)), "")
 
 
 def settled(text: str, sizes: Mapping[str, int]) -> tuple[str, dict[str, tuple[str, int]]]:

@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
-from ouroboros.abi.libraries import Function, interfaces
+from ouroboros.abi.libraries import Function, Variable, interfaces
 from ouroboros.analysis.objects import Object, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen import elements
@@ -24,6 +24,7 @@ from ouroboros.codegen.helpers import REALS, helpers, is_defined
 from ouroboros.codegen.names import RESERVED, defined_name, rename, tokens
 from ouroboros.codegen.printer import INDENT, decimal, quote
 from ouroboros.core.languages import Target
+from ouroboros.db.program import LIBRARY
 from ouroboros.passes.shared import ATOMIC, THREAD, Global, shared_globals
 from ouroboros.passes.statements import SCALARS
 from ouroboros.passes.types import Addresses, readable
@@ -78,6 +79,9 @@ class Unit:
     # has its own copy of.
     objects: dict[str, Object] = field(default_factory=dict)
     copies: set[str] = field(default_factory=set)
+    # Those a library has, which are only named here, and what its headers say of them.
+    borrowed: dict[str, Object] = field(default_factory=dict)
+    declared: dict[str, Variable] = field(default_factory=dict)
     # The addresses each holds when the program starts, as C writes them, by how far into the
     # object they are.
     held: dict[str, dict[int, str]] = field(default_factory=dict)
@@ -91,6 +95,7 @@ class Unit:
             self.mention(listed)
         shared = shared_globals(self.analysis.program)
         self.find_objects(shared)
+        pieces = {entry: self.as_borrowed(listed) for entry, listed in pieces.items()}
         guards = self.guards(shared)
         kinds = self.kinds(pieces.values(), guards)
         data = self.definitions(kinds, guards)
@@ -103,7 +108,7 @@ class Unit:
     def named(self, parts: list[str], texts: dict[int, str]) -> tuple[list[str], dict[int, str]]:
         """Both with other names for the program's own functions and objects where a header or
         the language has a use for the name."""
-        taken = self.taken_names()
+        taken = self.taken_names() | self.declared_names()
         main = self.own.get("main")
         heading = "int main(void)" if main is None else _heading(tokens(texts[main]))
         if not _is_allowed(heading):
@@ -122,12 +127,22 @@ class Unit:
         shown = {*self.included(), "sys/select.h"}
         while more := {other for name in shown for other in SHOWS.get(name, ())} - shown:
             shown |= more
-        known = interfaces().functions
+        known = {**interfaces().variables, **interfaces().functions}
         return {
             name: f"own_{name}"
             for name in [*self.own, *self.objects]
             if name in known and shown.issuperset(known[name].headers)
         }
+
+    def declared_names(self) -> dict[str, str]:
+        """What a library's variables are written as: by the name a header has for each, with
+        `&` before a structure's, which is no address by itself as an array's is."""
+        plain = {
+            name
+            for name, one in self.declared.items()
+            if self.borrowed[name].size in SCALARS or "[" in one.type
+        }
+        return {n: one.name if n in plain else f"&{one.name}" for n, one in self.declared.items()}
 
     # What the texts mention
 
@@ -168,10 +183,24 @@ class Unit:
         copies = list(self.own_copies(shared))
         while copies or places:
             whole = copies.pop(0) if copies else object_at(self.analysis, places.pop())
-            if whole is not None and (name := identifier(whole.name)) not in self.objects:
+            if whole is None or (name := identifier(whole.name)) in self.objects:
+                continue
+            if not self.is_borrowed(name, whole):
                 self.objects[name] = whole
                 self.held[name] = dict(self.addresses_in(whole, places))
         self.objects = dict(sorted(self.objects.items(), key=lambda item: item[1].address))
+
+    def is_borrowed(self, name: str, whole: Object) -> bool:
+        """Whether an object is a library's, which is noted with what a header says of it."""
+        symbols = self.analysis.program.symbols_at(whole.address)
+        if all(symbol.source != LIBRARY for symbol in symbols):
+            return False
+        self.borrowed[name] = whole
+        known = interfaces().variables
+        if shown := [known[one.name] for one in symbols if one.name in known]:
+            # A library has some of them under several names, one for its own use.
+            self.declared[name] = min(shown, key=lambda one: one.name.startswith("_"))
+        return True
 
     def own_copies(self, shared: list[Global]) -> Iterator[Object]:
         """What the texts mention that each thread has its own copy of, placed where the
@@ -226,6 +255,15 @@ class Unit:
         return start if target == whole.address else f"{start} + {target - whole.address}"
 
     # The global objects
+
+    def as_borrowed(self, pieces: list[Piece]) -> list[Piece]:
+        """A text with the numbers a library has used as its headers declare them."""
+        numbers = {
+            name: (one.type, size)
+            for name, one in self.declared.items()
+            if (size := self.borrowed[name].size) in SCALARS
+        }
+        return tokens(elements.borrowed(pieces, numbers)) if numbers else pieces
 
     def number(self, data: bytes) -> int:
         bigendian = self.analysis.language.default_space.bigendian
@@ -349,6 +387,7 @@ class Unit:
             for start, header in GENERIC.items()
             if name.startswith(start)
         }
+        named |= {header for variable in self.declared.values() for header in variable.headers}
         others: dict[str, None] = {}
         for described in self.library():
             if described.library != "libc":
@@ -359,10 +398,17 @@ class Unit:
 
     def headers(self) -> str:
         lines = [f"#include <{name}>" for name in self.included()]
+        needs = {one.needs for one in (*self.library(), *self.declared.values())}
         # A C++ compiler defines it by itself.
-        if self.target.language == "c" and any(one.needs == "gnu" for one in self.library()):
+        if self.target.language == "c" and "gnu" in needs:
             lines.insert(0, "#define _GNU_SOURCE")
         return "\n".join(lines)
+
+    def unknown_variables(self) -> Iterator[str]:
+        """The variables of a library that no known header has, by how many bytes each is."""
+        for name in sorted(self.borrowed.keys() - self.declared.keys()):
+            size = self.borrowed[name].size
+            yield f"uint{8 * size}_t {name}" if size in SCALARS else f"uint8_t {name}[{size}]"
 
     def declarations(self, pieces: dict[int, list[Piece]]) -> Iterator[str]:
         """A declaration of each function that no header shows, of each that nothing is known
@@ -372,6 +418,7 @@ class Unit:
         for described in self.library():
             if described.needs == "checked":
                 yield f"{outside} {described.declaration};"
+        yield from (f"{outside} {variable};" for variable in self.unknown_variables())
         for name in sorted(self.called.keys() - self.own.keys() - known.keys()):
             counts = self.called[name]
             if not counts or is_defined(name) or name.startswith(BUILT_IN):

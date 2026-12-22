@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ouroboros.codegen.elements import rewritten, settle, settled, uses
+from ouroboros.codegen.elements import borrowed, rewritten, settle, settled, uses
 from ouroboros.codegen.names import tokens
 
 # The types arrays are given: what a function's text says, how many bytes the array has, the
@@ -83,6 +83,36 @@ def test_a_number_has_the_type_all_its_uses_name(text: str) -> None:
     pieces = tokens(text)
     kinds = settle([pieces], {"n": 8}, {"n"})
     assert (rewritten(pieces, kinds), kinds["n"][0]) == NUMBERS[text]
+
+
+# What is made of texts that use a library's variables `in`, a `FILE *`, `env`, a `char **`,
+# and `at`, an `int`.
+BORROWED = {
+    "f((FILE *)in); g((char *)in);": "f(in); g((char *)in);",
+    "for ((char **)env; at < 3; at++)": "for (env; (uint32_t)at < 3; at++)",
+    "x = in; y = (uint32_t)in;": "x = (uint64_t)in; y = (uint32_t)in;",
+    # A cast to a wider number, or to no whole one, would see the sign.
+    "x = (int32_t)at; y = (uint64_t)at;": "x = (int32_t)at; y = (uint64_t)(uint32_t)at;",
+    "x = (double)at;": "x = (double)(uint32_t)at;",
+    "x = at == 1; y = at >= 2; z = at != 3;": (
+        "x = (uint32_t)at == 1; y = (uint32_t)at >= 2; z = (uint32_t)at != 3;"
+    ),
+    "at = 0; at += at; ++at; at <<= 2;": "at = 0; at += (uint32_t)at; ++at; at <<= 2;",
+    "at /= 2; at %= 3; at >>= 4;": (
+        "(*(uint32_t *)&at) /= 2; (*(uint32_t *)&at) %= 3; (*(uint32_t *)&at) >>= 4;"
+    ),
+    "in = 0; in += 8; in++; --in;": (
+        "(*(uint64_t *)&in) = 0; (*(uint64_t *)&in) += 8; (*(uint64_t *)&in)++;"
+        " --(*(uint64_t *)&in);"
+    ),
+    "f(&in, (uint8_t *)&at);": "f(&in, (uint8_t *)&at);",
+}
+
+
+@pytest.mark.parametrize("text", BORROWED)
+def test_a_variable_of_a_library_has_the_type_its_header_gives_it(text: str) -> None:
+    kinds = {"in": ("FILE *", 8), "env": ("char **", 8), "at": ("int", 4)}
+    assert borrowed(tokens(text), kinds) == BORROWED[text]
 
 
 def test_a_cast_to_a_number_says_nothing_of_what_an_array_holds() -> None:

@@ -16,7 +16,7 @@ import pytest
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.passes.shared import Global
 
 # What the made program has in its data: each object's name and the bytes in it.
@@ -157,6 +157,64 @@ def test_a_name_that_a_header_takes_is_given_up(
     ):
         assert f"    {kept}\n" in text
     assert text.count("own_time(uint64_t param_1)") == text.count("regcomp(uint64_t param_1)") == 2
+    assert accepted(text, language, tmp_path)
+
+
+# Where the program has its copies of a library's variables, with how many bytes each is.
+VARIABLES = {
+    "stdin": (0x3000, 8), "optind": (0x3010, 4), "__environ": (0x3018, 8), "environ": (0x3018, 8),
+    "in6addr_any": (0x3020, 16), "tzname": (0x3030, 16), "own": (0x3040, 8), "far": (0x3050, 3),
+    "stdout": (0x3058, 8),
+}  # fmt: skip
+READING = """\
+uint64_t f(void)
+{
+    optind = 0;
+    __environ = (uint64_t)far;
+    puts(*(char **)tzname);
+    memcpy((void *)optarg, in6addr_any, 16);
+    return getc((FILE *)stdin) + optind + own + *(uint64_t *)out;
+}
+"""
+BORROWING = """\
+#define _GNU_SOURCE
+#include <netinet/in.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+extern uint8_t far[3];
+extern uint64_t own;
+
+uint64_t out = (uint64_t)&stdout;
+uint64_t own_optarg;
+
+uint64_t f(void)
+{
+    optind = 0;
+    (*(uint64_t *)&environ) = (uint64_t)far;
+    puts(*(char **)tzname);
+    memcpy((void *)own_optarg, &in6addr_any, 16);
+    return getc(stdin) + (uint32_t)optind + own + *(uint64_t *)out;
+}
+"""
+
+
+@pytest.mark.parametrize("language", ["c", "c++"])
+def test_a_variable_of_a_library_is_the_one_its_header_declares(
+    language: str, program: ProgramDB, tmp_path: Path
+) -> None:
+    for name, (address, size) in VARIABLES.items():
+        program.add_symbol(address, name, "object", size, LIBRARY)
+    add_object(program, "out", 0x3060, struct.pack("<Q", 0x3058))
+    # The program's own, though a header has a variable of that name.
+    add_object(program, "optarg", 0x3068, bytes(8))
+    text = written(program, READING, language=language)
+    if language == "c":
+        assert text == BORROWING
     assert accepted(text, language, tmp_path)
 
 

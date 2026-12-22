@@ -33,6 +33,7 @@ from ouroboros.api.objects import (
 )
 from ouroboros.core.registry import registry
 from ouroboros.db import schema
+from ouroboros.db.program import LIBRARY
 from ouroboros.loaders.common import load_binary
 
 # At 0, a call of 0x10; at 5, an instruction of 11 bytes (`mov qword ptr [rip], 0`); at
@@ -503,10 +504,12 @@ def test_a_name_kept_twice_at_a_place_is_one_symbol(tmp_path: Path):
         assert names(table(api).getSymbols(at(api, CALLEE))) == ["renamed", "other"]
         assert twin.delete()
         assert names(table(api).getSymbols(at(api, CALLEE))) == ["other"]
-        # A name read from debugging records is imported too.
-        api.program.add_symbol(STORE, "debugged", "function", 0, "dwarf")
-        debugged = table(api).getPrimarySymbol(STORE)
-        assert debugged is not None and str(debugged.getSource()) == "IMPORTED"
+        # A name read from debugging records is imported too, and so is that of a library's
+        # variable.
+        for place, kept in ((STORE, "dwarf"), (STORE + 1, LIBRARY)):
+            api.program.add_symbol(place, "read", "object", 0, kept)
+            read = table(api).getPrimarySymbol(place)
+            assert read is not None and str(read.getSource()) == "IMPORTED"
         # A name the analysis gave a function, with no label to have it from, is its own.
         api.program.add_function(CALL, "found")
         found = table(api).getPrimarySymbol(CALL)

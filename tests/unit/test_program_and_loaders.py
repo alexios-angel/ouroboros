@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from ouroboros.core.events import FUNCTION_CREATED
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.db.schema import VERSION, SchemaError
 from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.loaders.elf import (
@@ -210,6 +210,12 @@ def test_elf_loader(tmp_path: Path) -> None:
         assert points is not None
         pointer = program.read_int(points.address + 8, 8)
         assert pointer is not None and program.read(pointer, 2) == b"a\0"
+
+
+def test_a_librarys_variable_is_told_from_the_programs_own(tmp_path: Path) -> None:
+    with load(tmp_path, "lang-elf-x86_64/shapes.cpp.O1") as program:
+        copied = {symbol.name for symbol in program.symbols() if symbol.source == LIBRARY}
+    assert copied == {"_ZTISt12out_of_range"}
 
 
 def test_where_an_elf_file_keeps_what_each_thread_starts_with(tmp_path: Path) -> None:

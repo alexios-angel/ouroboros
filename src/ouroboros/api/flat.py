@@ -44,6 +44,7 @@ from ouroboros.api.java import (
     UnsupportedOperationException,
 )
 from ouroboros.db.program import (
+    LIBRARY,
     Bookmark,
     Function,
     InstructionRow,
@@ -332,7 +333,7 @@ class Equate:
 KEPT_AS = {"IMPORTED": "loader", "USER_DEFINED": "user"}
 # Ghidra's names of the sources `ouro` keeps under its own: what the loader reads, from a
 # file's symbols or its debugging records, and what a script gave.
-SOURCES = {"loader": "IMPORTED", "dwarf": "IMPORTED", "user": "USER_DEFINED"}
+SOURCES = {"loader": "IMPORTED", "dwarf": "IMPORTED", LIBRARY: "IMPORTED", "user": "USER_DEFINED"}
 # How strongly each kind of reference names the place it goes to, by the levels Ghidra gives
 # the types of reference (a tail call is a jump), and what a name Ghidra makes for a place
 # starts with at each level.

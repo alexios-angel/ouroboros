@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.loaders.common import LoaderError, made_by
 from ouroboros.loaders.dwarf import read_dwarf
 
@@ -374,7 +374,7 @@ class ElfLoader:
                 elif symbol is None:
                     continue
                 elif action == "copy":
-                    program.add_symbol(slot, symbol.name, "object", symbol.size)
+                    program.add_symbol(slot, symbol.name, "object", symbol.size, LIBRARY)
                     continue
                 elif not symbol.section:
                     program.add_import(slot, symbol.name)
