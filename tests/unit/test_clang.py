@@ -221,6 +221,8 @@ def test_the_characters_of_a_text(quoted: str, held: list[int]) -> None:
         ("int x[2] = {1, 2}; extern int x[];", whole(4, 1, 2)),
         ('char x[2] = "xyz";', b"xy"),
         ('char x[8] = ("abc");', b"abc\0\0\0\0\0"),
+        ('char x[8] = {"abc"};', b"abc\0\0\0\0\0"),
+        ('char x[2][3] = {{"p"}, "qr"};', b"p\0\0qr\0"),
         ("struct s { int a, b; } x = (struct s){1, 2};", whole(4, 1, 2)),
         ("int x[] = (int[]){1, 2};", whole(4, 1, 2)),
         ("int x = {3};", whole(4, 3)),

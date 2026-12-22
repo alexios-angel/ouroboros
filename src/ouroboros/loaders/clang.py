@@ -446,7 +446,8 @@ class Unit:
             return self.contents(children(node)[0], kind)
         if isinstance(kind, Array) and kind.count is None:
             raise NotConstant("values for an array whose length its type does not say")
-        if node["kind"] == "StringLiteral" and isinstance(kind, Array):
+        if node["kind"] == "StringLiteral":
+            # One in braces, `char s[] = {"ab"}`, is not for the first letter alone.
             return self.letters(node)
         if node["kind"] != "InitListExpr":
             return packed(self.constant(node), kind, size)
