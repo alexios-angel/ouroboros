@@ -560,6 +560,19 @@ class SelectOp(IRDLOperation):
 
 
 @irdl_op_definition
+class ChooseOp(IRDLOperation):
+    """`cond ? then : otherwise` where only the side chosen is worked out, each in a region of
+    its own, so that it may have effects. `&&` and `||` over such a side are this as well."""
+
+    name = "c.choose"
+
+    cond = operand_def()
+    then = region_def()
+    otherwise = region_def()
+    result = result_def()
+
+
+@irdl_op_definition
 class CallOp(IRDLOperation):
     """A call of the function `callee` names, or, with no `callee`, of the address its
     first argument works out. A `pure` call changes nothing its caller could see but
@@ -608,7 +621,7 @@ C = Dialect(
         FuncOp, ParamOp, LocalOp, ExprOp, ReturnOp, IfOp, WhileOp, DoOp, ForOp, SwitchOp,
         BreakOp, ContinueOp, GotoOp, LabelOp, CommentOp, YieldOp, ConstOp, StringOp, ListOp, NameOp,
         UndefinedOp, ReadOp, AddrOp, DerefOp, MemberOp, SubscriptOp, CompoundOp, AssignOp,
-        StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, CallOp, IntrinsicOp,
+        StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, ChooseOp, CallOp, IntrinsicOp,
     ],
     [
         IntType, FloatType, VoidType, PointerType, ArrayType, FunctionType, StructType,
