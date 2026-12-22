@@ -36,7 +36,7 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
-from ouroboros.passes.prototype import c_string
+from ouroboros.passes.prototype import by_header, c_string
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.structures import recover_structures, scaled
@@ -247,9 +247,13 @@ def narrow_parameters(region: Region, context: FunctionContext) -> bool:
 
 
 def called_as(program: ProgramDB, name: str) -> dict[str, Any]:
-    """What is known of how the function `name` is called."""
+    """What is known of how the function `name` is called: what was found of one of the
+    program's own, or what its header says of a library's."""
     function = program.function_named(name)
-    return json.loads(function.signature) if function and function.signature else {}
+    if function is not None and not function.thunk:
+        return json.loads(function.signature) if function.signature else {}
+    described = by_header(name)
+    return {} if described is None else described.signature
 
 
 def narrow_calls(region: Region, program: ProgramDB) -> bool:

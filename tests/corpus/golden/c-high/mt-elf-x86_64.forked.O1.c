@@ -15,7 +15,7 @@ int main(void)
         _exit(127);
     } else {
         /* in the parent process */
-        waitpid((uint64_t)local_1, frame_14, 0);
+        waitpid(local_1, frame_14, 0);
         printf("child %d\n", *(uint8_t *)(frame_14 + 1));
         local_2 = 0;
     }

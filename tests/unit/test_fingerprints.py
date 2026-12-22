@@ -18,6 +18,8 @@ from ouroboros.analysis.fingerprints import (
     consistent,
     likeness,
 )
+from ouroboros.db.program import ProgramDB
+from ouroboros.passes.types import called_as
 
 ROOT = Path(__file__).resolve().parents[2]
 STRIPPED = CORPUS / "libs-elf-x86_64" / "packs.O1"
@@ -100,6 +102,23 @@ def test_the_c_library_says_what_a_call_takes_and_which_header_shows_it() -> Non
     }  # fmt: skip
     # A name the linker knows a function by leads to the function.
     assert libc["scanf"].name == "scanf" and libc["__isoc99_scanf"] is libc["scanf"]
+
+
+def test_a_library_is_called_as_its_header_says_and_the_program_as_was_found(
+    tmp_path: Path,
+) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        for entry, name in enumerate(("fork", "read", "strlen"), start=1):
+            program.add_function(entry, name)
+        program.set_function(1, thunk=0x100)
+        program.set_function(2, signature='{"params": 1}')
+        # `read` and `strlen` are the program's own here, though a library has them too.
+        assert called_as(program, "fork")["return_size"] == 4
+        assert called_as(program, "read") == {"params": 1}
+        assert called_as(program, "strlen") == {}
+        # One that is only a name, as a system call is, is the library's.
+        assert called_as(program, "waitpid")["param_sizes"] == {"0": 4, "1": 8, "2": 4}
+        assert called_as(program, "no_such_function") == {}
 
 
 def test_the_committed_interface_says_what_the_header_says() -> None:

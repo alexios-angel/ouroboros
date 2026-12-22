@@ -91,9 +91,9 @@ uint64_t frame_dummy(void)
 }
 
 /* Prints a word and a number. */
-uint64_t say(uint64_t what, uint32_t n)
+int32_t say(uint64_t what, uint32_t n)
 {
-    uint64_t local_1;
+    uint32_t local_1;
 
     local_1 = __printf_chk(2, "%s %u\n", what, (uint64_t)n);
     return local_1;
@@ -102,48 +102,48 @@ uint64_t say(uint64_t what, uint32_t n)
 /* Prints a different thing for each value of the low three bits of x. */
 uint64_t masked(uint32_t x)
 {
-    uint64_t local_1;
+    int32_t local_1;
     uint64_t local_2;
-    uint64_t local_3;
-    uint64_t local_4;
-    uint64_t local_5;
-    uint64_t local_6;
-    uint64_t local_7;
-    uint64_t local_8;
-    uint64_t local_9;
+    int32_t local_3;
+    int32_t local_4;
+    int32_t local_5;
+    int32_t local_6;
+    int32_t local_7;
+    int32_t local_8;
+    int32_t local_9;
 
     switch (x & 0x7) {
     case 0:
         local_1 = say((uint64_t)"zero", x);
-        local_2 = local_1;
+        local_2 = (uint64_t)local_1;
         break;
     case 1:
         local_3 = say((uint64_t)"one", x + 1);
-        local_2 = local_3;
+        local_2 = (uint64_t)local_3;
         break;
     case 2:
         local_4 = say((uint64_t)"two", x + x);
-        local_2 = local_4;
+        local_2 = (uint64_t)local_4;
         break;
     case 3:
         local_5 = say((uint64_t)"three", x - 3);
-        local_2 = local_5;
+        local_2 = (uint64_t)local_5;
         break;
     case 4:
         local_6 = say((uint64_t)"four", x ^ 0x4);
-        local_2 = local_6;
+        local_2 = (uint64_t)local_6;
         break;
     case 5:
         local_7 = say((uint64_t)"five", (uint32_t)(((uint64_t)x * 0xcccccccd) >> 34));
-        local_2 = local_7;
+        local_2 = (uint64_t)local_7;
         break;
     case 6:
         local_8 = say((uint64_t)"six", x << 6);
-        local_2 = local_8;
+        local_2 = (uint64_t)local_8;
         break;
     default:
         local_9 = say((uint64_t)"seven", x - ((((x - (uint32_t)(((uint64_t)x * 0x24924925) >> 32)) >> 1) + (uint32_t)(((uint64_t)x * 0x24924925) >> 32)) >> 2) * 7);
-        local_2 = local_9;
+        local_2 = (uint64_t)local_9;
     }
     return local_2;
 }

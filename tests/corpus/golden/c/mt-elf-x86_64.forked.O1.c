@@ -125,18 +125,18 @@ uint64_t frame_dummy(void)
 int main(void)
 {
     uint32_t frame_14;
-    uint64_t local_1;
+    uint32_t local_1;
     uint64_t local_2;
 
     frame_14 = 0;
     local_1 = fork();
-    if ((uint32_t)local_1 == 0) {
+    if (local_1 == 0) {
         /* in the child process */
         execl("/bin/true", "true", 0);
         _exit(127);
     } else {
         /* in the parent process */
-        waitpid((uint64_t)(uint32_t)local_1, (int *)&frame_14, 0);
+        waitpid(local_1, (int *)&frame_14, 0);
         __printf_chk(2, "child %d\n", (uint64_t)*(uint8_t *)((uint64_t)&frame_14 + 1));
         local_2 = 0;
     }

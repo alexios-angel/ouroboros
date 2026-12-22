@@ -9,27 +9,27 @@ uint64_t entry(void)
 }
 
 /* Prints a word and a number. */
-uint64_t say(uint64_t what, uint32_t n)
+int32_t say(uint64_t what, uint32_t n)
 {
-    uint64_t local_1;
+    uint32_t local_1;
 
     local_1 = printf("%s %u\n", what, (uint64_t)n);
     return local_1;
 }
 
 /* Prints a different thing for each value of the low three bits of x. */
-uint64_t masked(uint32_t x)
+int32_t masked(uint32_t x)
 {
     int32_t local_1;
-    uint64_t local_2;
-    uint64_t local_3;
-    uint64_t local_4;
-    uint64_t local_5;
-    uint64_t local_6;
-    uint64_t local_7;
-    uint64_t local_8;
-    uint64_t local_9;
-    uint64_t local_10;
+    uint32_t local_2;
+    uint32_t local_3;
+    uint32_t local_4;
+    uint32_t local_5;
+    uint32_t local_6;
+    uint32_t local_7;
+    uint32_t local_8;
+    uint32_t local_9;
+    uint32_t local_10;
 
     local_1 = x & 0x7;
     if (3 < local_1) {

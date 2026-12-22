@@ -253,7 +253,7 @@ uint64_t virt_triple(uint32_t param_1)
 int main(int param_1, char **param_2)
 {
     uint32_t local_1;
-    uint64_t local_2;
+    uint32_t local_2;
     uint32_t local_3;
     uint64_t local_4;
     uint32_t local_5;
@@ -266,7 +266,7 @@ int main(int param_1, char **param_2)
         local_1 = 48;
     } else {
         local_2 = atoi((char *)*(uint64_t *)((uint64_t)param_2 + 8));
-        local_1 = (uint32_t)local_2;
+        local_1 = local_2;
     }
     local_3 = param_1 * 36;
     local_4 = virt_triple(local_1);

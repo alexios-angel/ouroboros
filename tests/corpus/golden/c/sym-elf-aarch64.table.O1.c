@@ -8,26 +8,26 @@ uint64_t entry(void)
     return local_1;
 }
 
-uint64_t say(uint64_t param_1, uint32_t param_2)
+int32_t say(uint64_t param_1, uint32_t param_2)
 {
-    uint64_t local_1;
+    uint32_t local_1;
 
     local_1 = printf("%s %u\n", param_1, (uint64_t)param_2);
     return local_1;
 }
 
-uint64_t masked(uint32_t param_1)
+int32_t masked(uint32_t param_1)
 {
     int32_t local_1;
-    uint64_t local_2;
-    uint64_t local_3;
-    uint64_t local_4;
-    uint64_t local_5;
-    uint64_t local_6;
-    uint64_t local_7;
-    uint64_t local_8;
-    uint64_t local_9;
-    uint64_t local_10;
+    uint32_t local_2;
+    uint32_t local_3;
+    uint32_t local_4;
+    uint32_t local_5;
+    uint32_t local_6;
+    uint32_t local_7;
+    uint32_t local_8;
+    uint32_t local_9;
+    uint32_t local_10;
 
     local_1 = param_1 & 0x7;
     if (3 < local_1) {

@@ -674,7 +674,7 @@ def test_a_function_that_sets_memory_or_calls_another_changes_what_its_caller_se
 def raised_call(signature: str | None, entry: int = 64) -> c.CallOp:
     """The call in `return g();` raised to C, where the program keeps `signature` for the
     function `g` at `entry`; the function raised is at 0."""
-    kept = SimpleNamespace(entry=entry, signature=signature)
+    kept = SimpleNamespace(entry=entry, signature=signature, thunk=None)
     program = SimpleNamespace(function_named=lambda name: kept if name == "g" else None)
     call = high.CallOp(properties={"callee": StringAttr("g")}, operands=[[]], result_types=[[i32]])
     body = Block([call, ReturnOp.build(operands=[[call.res[0]]])])

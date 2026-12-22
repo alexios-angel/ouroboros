@@ -3,14 +3,14 @@
   {
    "answer": "{\"comment\": \"Prints a word and a number.\", \"names\": {\"param_1\": \"what\", \"param_2\": \"n\"}}",
    "function": "0x101169",
-   "hash": "eb7fb0f2a0faf7b37fcd18841faadbd0a4566895532a94c59bc785d8eeeff871",
+   "hash": "a2f823168d6caa1454f79891d6e13c7637d3c1a26d988eaa9b5510b62697db44",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Prints a different thing for each value of the low three bits of x.\", \"names\": {\"param_1\": \"x\"}}",
    "function": "0x101191",
-   "hash": "c40cb454418cfbb4a25960fc115e9b99e896f9d7353c2ef7af2570fc0882a909",
+   "hash": "24ecbd5a0e99a0f94ac7d83c662ec41f685285f455b02f03f130227a52695c71",
    "model": "claude-fable-5-2",
    "prompt": 1
   }
