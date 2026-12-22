@@ -7,14 +7,14 @@
 #include <stdint.h>
 #include <stdio.h>
 
-uint8_t balance_lock[40];
+pthread_mutex_t balance_lock;
 uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
 
 uint64_t deposit(uint64_t param_1)
 {
-    pthread_mutex_lock((pthread_mutex_t *)balance_lock);
+    pthread_mutex_lock(&balance_lock);
     balance += param_1;
-    pthread_mutex_unlock((pthread_mutex_t *)balance_lock);
+    pthread_mutex_unlock(&balance_lock);
     return 0;
 }
 

@@ -8,7 +8,7 @@
 
 uint64_t deposit(uint64_t param_1);
 
-uint8_t balance_lock[48];
+pthread_mutex_t balance_lock;
 uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
 
 int main(void)
@@ -26,8 +26,8 @@ int main(void)
 
 uint64_t deposit(uint64_t param_1)
 {
-    pthread_mutex_lock((pthread_mutex_t *)balance_lock);
+    pthread_mutex_lock(&balance_lock);
     balance = balance + param_1;
-    pthread_mutex_unlock((pthread_mutex_t *)balance_lock);
+    pthread_mutex_unlock(&balance_lock);
     return 0;
 }

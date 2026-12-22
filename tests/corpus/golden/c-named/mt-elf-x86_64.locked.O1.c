@@ -8,15 +8,15 @@
 
 extern int __printf_chk(int flag, const char *format, ...);
 
-uint8_t balance_lock[40];
+pthread_mutex_t balance_lock;
 uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
 
 /* Adds to the balance while holding its lock. */
 uint64_t deposit(uint64_t amount)
 {
-    pthread_mutex_lock((pthread_mutex_t *)balance_lock);
+    pthread_mutex_lock(&balance_lock);
     balance = balance + amount;
-    pthread_mutex_unlock((pthread_mutex_t *)balance_lock);
+    pthread_mutex_unlock(&balance_lock);
     return 0;
 }
 

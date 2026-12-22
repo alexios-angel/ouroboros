@@ -272,6 +272,15 @@ def test_what_is_read_so_far_into_an_array_is_one_of_its_elements() -> None:
         assert f"return {shown}" in text and f"    {held}\n" in text
 
 
+def test_a_local_array_that_is_only_used_as_a_lock_is_one() -> None:
+    place = {"offset": IntAttr(-40), "size": IntAttr(40)}
+    frame = high.VarOp.build(properties=place, result_types=[int_type(8)])
+    named = {"callee": StringAttr("pthread_mutex_lock")}
+    called = high.CallOp.build(operands=[[frame.result]], properties=named, result_types=[[]])
+    text = printed("f", [frame, called])
+    assert "{\n    pthread_mutex_t frame_28;\n\n    pthread_mutex_lock(&frame_28);\n" in text
+
+
 # How far into a global of how many bytes an address is, how many bytes are read there (none
 # where the address itself is given back), and how that is written. Where nothing says how
 # long the global is, it is as long as what is read.

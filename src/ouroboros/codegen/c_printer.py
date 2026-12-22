@@ -179,7 +179,8 @@ class CSyntax(Printer):
             return
         text, kinds = settled("\n".join(self.lines), sizes)
         self.lines = text.split("\n")
-        self.declared |= {name: f"{kind}[{count}]" for name, (kind, count) in kinds.items()}
+        for name, (kind, count) in kinds.items():
+            self.declared[name] = f"{kind}[{count}]" if count else kind
 
     def cast(self, kind: str, text: str) -> tuple[str, int]:
         """`text`, which binds at least as tightly as a unary operator, read as `kind`."""

@@ -360,6 +360,8 @@ double f(uint64_t param_1)
     pthread_create((pthread_t *)&worker, 0, (void *(*)(void *))param_1, 0);
     pthread_create((pthread_t *)&other, 0, (void *(*)(void *))param_1, 0);
     atomic_fetch_add((_Atomic uint64_t *)&total, 1);
+    pthread_mutex_lock((pthread_mutex_t *)gate);
+    pthread_mutex_lock((pthread_mutex_t *)strict);
     return *(double *)&ratio + *(double *)&endless;
 }
 """
@@ -372,6 +374,8 @@ pthread_t worker;
 uint64_t other = 5;
 double ratio = 1.5;
 uint64_t endless = 0x7ff0000000000000;
+pthread_mutex_t gate;
+uint8_t strict[40] = {{0, 0, 0, 0, 2}};
 
 double f(uint64_t param_1)
 {{
@@ -379,6 +383,8 @@ double f(uint64_t param_1)
     pthread_create(&worker, 0, (void *(*)(void *))param_1, 0);
     pthread_create((pthread_t *)&other, 0, (void *(*)(void *))param_1, 0);
     atomic_fetch_add(&total, 1);
+    pthread_mutex_lock(&gate);
+    pthread_mutex_lock((pthread_mutex_t *)strict);
     return ratio + *(double *)&endless;
 }}
 """
@@ -392,6 +398,8 @@ def test_a_number_has_a_type_its_first_value_can_be_written_in(
     data |= {"ratio": struct.pack("<d", 1.5), "endless": struct.pack("<d", math.inf)}
     for at, (name, value) in enumerate(data.items()):
         add_object(program, name, 0x3000 + 8 * at, value)
+    add_object(program, "gate", 0x3080, bytes(40))
+    add_object(program, "strict", 0x30C0, struct.pack("<2I", 0, 2).ljust(40, b"\0"))
     shared = [Global(0x3000, "name", 8, "", ["main", "work"], [])]
     monkeypatch.setattr("ouroboros.codegen.unit.shared_globals", lambda _: shared)
     text = written(program, TYPED)

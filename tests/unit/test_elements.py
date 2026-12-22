@@ -29,6 +29,18 @@ SETTLED = {
     "a type whose size is not known": (
         "poll((struct pollfd *)a, 2);", 16, "poll((struct pollfd *)a, 2);", ("uint8_t", 16)
     ),
+    "a lock": (
+        "pthread_mutex_lock((pthread_mutex_t *)a); f((pthread_mutex_t *)a);", 40,
+        "pthread_mutex_lock(&a); f(&a);", ("pthread_mutex_t", 0),
+    ),
+    "a lock and what follows it": (
+        "sem_wait((sem_t *)a); x = (uint64_t)a + 32;", 64,
+        "sem_wait((sem_t *)a); x = (uint64_t)a + 32;", ("uint8_t", 64),
+    ),
+    "a lock with a word in it that is read": (
+        "sem_wait((sem_t *)a); x = *(uint32_t *)a;", 32,
+        "sem_wait((sem_t *)a); x = a[0];", ("uint32_t", 8),
+    ),
     "a pointer to pointers": ("x = *(char **)a;", 8, "x = *(char **)a;", ("uint8_t", 8)),
     "what the array's name is cast to": (
         "x = (uint64_t)a + *(uint16_t *)((uint64_t)a + y);", 4,

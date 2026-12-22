@@ -6,7 +6,8 @@ the elements are. The type most of them name becomes the array's, and those cast
 `frame_58[2]`. A use at another type keeps its cast.
 
 A global that is one number has the type of all its uses, if there is one: `*(double *)&ratio`
-is `ratio` where nothing takes it for anything else.
+is `ratio` where nothing takes it for anything else. An array that is only ever handed to a
+library as a lock is that lock.
 """
 
 from __future__ import annotations
@@ -22,6 +23,11 @@ WIDTH_OF = {
     "char": 1, "unsigned char": 1, "bool": 1, "int8_t": 1, "uint8_t": 1, "int16_t": 2,
     "uint16_t": 2, "int": 4, "unsigned int": 4, "int32_t": 4, "uint32_t": 4, "float": 4,
     "int64_t": 8, "uint64_t": 8, "double": 8, "int128_t": 16, "uint128_t": 16,
+}  # fmt: skip
+# Types of the C library that its functions take one of and never several in a row. How long
+# one is does not matter then.
+SINGLE = {
+    "pthread_mutex_t", "pthread_cond_t", "pthread_rwlock_t", "pthread_attr_t", "sem_t", "sigset_t",
 }  # fmt: skip
 
 Piece = tuple[str, str]
@@ -90,8 +96,8 @@ def _cast_before(pieces: list[Piece], at: int) -> tuple[int, str] | None:
 def settle(
     texts: Iterable[list[Piece]], sizes: Mapping[str, int], numbers: Collection[str] = ()
 ) -> dict[str, tuple[str, int]]:
-    """The type of what each name holds, and how many of them there are: 0 for those among
-    `numbers`, which are no arrays. `sizes` says how many bytes each has."""
+    """The type of what each name holds, and how many of them there are: 0 for one that is no
+    array, as those among `numbers` are. `sizes` says how many bytes each has."""
     seen: dict[str, list[Use]] = {}
     for pieces in texts:
         for use in uses(pieces, sizes):
@@ -112,6 +118,9 @@ def _number(found: list[Use], size: int) -> tuple[str, int]:
 
 
 def _array(found: list[Use], size: int) -> tuple[str, int]:
+    kinds = {use.kind for use in found}
+    if len(kinds) == 1 and kinds <= SINGLE:
+        return kinds.pop(), 0
     # What is read and written says more than what a pointer is handed on as.
     weights = Counter[str]()
     for use in found:
@@ -126,7 +135,8 @@ def rewritten(pieces: list[Piece], kinds: Mapping[str, tuple[str, int]]) -> str:
     out = [piece for _, piece in pieces]
     for use in uses(pieces, kinds):
         kind, count = kinds[use.name]
-        if use.kind != kind or use.addressed == bool(count):
+        # What was printed as an array goes by its name, and a number by its address.
+        if use.kind != kind or use.addressed != (not count and kind not in SINGLE):
             continue
         if count:
             text = f"{use.name}[0]" if use.form == "at" else use.name

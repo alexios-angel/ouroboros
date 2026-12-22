@@ -192,10 +192,11 @@ class Unit:
         when the program starts has to be written as numbers of that type too."""
         whole, word = self.objects[name], self.analysis.pointer_size
         if self.held[name]:
-            return f"uint{8 * word}_t", -(-whole.size // word) if count else 0
+            return f"uint{8 * word}_t", 0 if whole.size == word else -(-whole.size // word)
         if self.writable(kind, self.analysis.program.read(whole.address, whole.size)):
             return kind, count
-        return elements.settle((), {name: whole.size}, () if count else (name,))[name]
+        numbers = {name} if whole.size in SCALARS else ()
+        return elements.settle((), {name: whole.size}, numbers)[name]
 
     def writable(self, kind: str, data: bytes) -> bool:
         """Whether C has a constant for every number in `data`: it has none for an infinity,
