@@ -359,7 +359,8 @@ class Unit:
 
     def headers(self) -> str:
         lines = [f"#include <{name}>" for name in self.included()]
-        if any(one.needs == "gnu" for one in self.library()):
+        # A C++ compiler defines it by itself.
+        if self.target.language == "c" and any(one.needs == "gnu" for one in self.library()):
             lines.insert(0, "#define _GNU_SOURCE")
         return "\n".join(lines)
 

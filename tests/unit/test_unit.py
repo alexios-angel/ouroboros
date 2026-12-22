@@ -260,9 +260,9 @@ def test_the_headers_of_other_libraries_come_last_in_the_order_they_are_needed(
 
 
 CPLUSPLUS = """\
-uint32_t f(void)
+uint32_t f(int *param_1)
 {
-    return std::popcount(1u) + std::max(1u, 2u);
+    return std::popcount(1u) + std::max(1u, 2u) + (uint32_t)pipe2(param_1, 0);
 }
 """
 
