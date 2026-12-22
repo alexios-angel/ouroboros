@@ -78,25 +78,21 @@ uint32_t twice(uint64_t param_1)
     return (uint32_t)(param_1 + param_1);
 }
 
-uint64_t apply(uint64_t param_1, uint32_t param_2)
+uint32_t apply(uint64_t param_1, uint32_t param_2)
 {
     uint64_t local_1;
 
     local_1 = (*(code *)param_1)((uint64_t)param_2);
-    return local_1;
+    return (uint32_t)local_1 + 1;
 }
 
 uint64_t main(uint32_t param_1)
 {
-    uint64_t local_1;
+    uint32_t local_1;
 
     local_1 = apply(twice, param_1);
-    return local_1;
-}
-
-void FUN_00401180(void)
-{
-    return;
+    __printf_chk(2, 0x402004, (uint64_t)local_1);
+    return 0;
 }
 
 void _fini(void)

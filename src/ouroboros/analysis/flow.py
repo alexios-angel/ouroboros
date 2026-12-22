@@ -138,6 +138,8 @@ class FunctionAnalyzer:
             if function.name != shown:
                 program.rename_function(entry, shown)
 
+        hop = program.trampoline_at(entry)
+        retpoline = hop is not None and hop.kind == "retpoline"
         # Each instruction of the body, by its address.
         body: dict[int, InstructionRow] = {}
         leaders = {entry}
@@ -175,6 +177,11 @@ class FunctionAnalyzer:
                     returns = True
                 stops = not row.fallthrough
                 if "c" in row.flow and "call" in targets:
+                    if retpoline:
+                        # What it calls is a piece of its own, which returns for it.
+                        program.remove_function(targets["call"])
+                        leaders.add(targets["call"])
+                        work.append(targets["call"])
                     callee = program.function_at(targets["call"])
                     stops = stops or (callee is not None and callee.noreturn)
                 if "C" in row.flow and "slot" in targets:
@@ -189,21 +196,7 @@ class FunctionAnalyzer:
                 if jumps:
                     leaders.add(address)
 
-        program.execute("DELETE FROM blocks WHERE function = ?", (entry,))
-        start = None
-        previous = None
-        for address, row in sorted(body.items()):
-            if start is None or address in leaders or address != previous:
-                if start is not None:
-                    self._block(analysis, start, previous, entry)
-                start = address
-            previous = address + row.length
-            if not row.fallthrough or "b" in row.flow or "j" in row.flow:
-                self._block(analysis, start, previous, entry)
-                start = None
-        if start is not None:
-            self._block(analysis, start, previous, entry)
-
+        self._blocks(analysis, entry, body, leaders)
         analysis.schedule("sweep", 0)
         analysis.schedule("trampolines", entry)
         # A runtime's own panic and throw helpers are known by name.
@@ -216,6 +209,26 @@ class FunctionAnalyzer:
                 caller = function_containing(analysis, xref.source)
                 if caller is not None and caller != entry:
                     analysis.schedule(self.name, caller)
+
+    def _blocks(
+        self, analysis: Analysis, entry: int, body: dict[int, InstructionRow], leaders: set[int]
+    ) -> None:
+        """Stores the runs of instructions of a body that are entered at their first alone."""
+        analysis.program.execute("DELETE FROM blocks WHERE function = ?", (entry,))
+        start = None
+        previous = None
+        for address, row in sorted(body.items()):
+            enters = address in leaders or address != previous
+            if start is not None and enters:
+                self._block(analysis, start, previous, entry)
+            if start is None or enters:
+                start = address
+            previous = address + row.length
+            if not row.fallthrough or "b" in row.flow or "j" in row.flow:
+                self._block(analysis, start, previous, entry)
+                start = None
+        if start is not None:
+            self._block(analysis, start, previous, entry)
 
     def _block(self, analysis: Analysis, start: int, stop: int | None, function: int) -> None:
         analysis.program.execute(

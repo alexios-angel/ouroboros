@@ -14,6 +14,7 @@ import pytest
 from tests.support import CORPUS, analysed
 
 from ouroboros.__main__ import main
+from ouroboros.analysis.flow import function_containing
 from ouroboros.analysis.session import Analysis
 from ouroboros.analysis.trampolines import DETOUR, RING, TRAMPOLINE, Hop, classify
 from ouroboros.db.schema import MIGRATIONS
@@ -141,6 +142,20 @@ def test_a_retpoline_is_a_jump_through_the_callers_register(tmp_path: Path) -> N
         hop = program.trampoline_at(entry)
         assert hop is not None and (hop.final, hop.register) == (None, "RAX")
         assert findings(analysis, TRAMPOLINE)[entry] == "retpoline: passes control on through RAX"
+
+
+def test_the_code_after_a_call_of_a_retpoline_is_kept(tmp_path: Path) -> None:
+    with analysed(tmp_path, RETPOLINE) as analysis:
+        program = analysis.program
+        entry = entry_of(analysis, "__x86_indirect_thunk_rax")
+        for name in ("__x86_indirect_thunk_rax", "apply", "main"):
+            function = program.function_named(name)
+            assert function is not None and not function.noreturn, name
+        # The piece of itself a retpoline calls is no function.
+        (inside,) = [xref.target for xref in program.xrefs_from(entry) if xref.kind == "call"]
+        assert program.function_at(inside) is None
+        assert function_containing(analysis, inside) == entry
+    assert " + 1" in decompiled(RETPOLINE, tmp_path)
 
 
 def test_a_call_of_a_trampoline_prints_as_a_call_of_its_target(tmp_path: Path) -> None:

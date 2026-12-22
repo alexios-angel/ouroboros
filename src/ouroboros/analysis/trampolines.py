@@ -238,7 +238,8 @@ class Trampolines:
     """Decides whether one function is a trampoline, after its body is known."""
 
     name = "trampolines"
-    priority = 26
+    # Before the sweep, which removes the code after a call that does not come back.
+    priority = 24
 
     def seed(self, analysis: Analysis) -> None:
         pass
@@ -270,4 +271,7 @@ class Trampolines:
                 " VALUES (?, ?, ?, ?)",
                 (entry, hop.kind, hop.target, hop.register),
             )
+            if hop.kind == "retpoline" and function is not None and function.noreturn:
+                # All its body showed is the loop that holds a processor which guesses wrong.
+                analysis.schedule("function", entry)
         link(analysis)
