@@ -33,7 +33,7 @@ int main(int argc, char **argv)
             local_2 &= local_2 - 1;
         } while (local_2 != 0);
     }
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (uint64_t)rotl32(0xdeadbeef, argc), (uint64_t)local_9, local_5);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), rotl32(0xdeadbeef, argc), local_9, local_5);
     return argc - 1;
 }
 
@@ -121,7 +121,7 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
             if (param_4 == 0) {
                 local_1 = 63;
             } else {
-                local_1 = 63 - clz64(param_4);
+                local_1 = 63 - (uint64_t)clz64(param_4);
             }
             if (local_1 != 63) {
                 uint8_t local_5 = (uint8_t)local_1 ^ 0x3f;

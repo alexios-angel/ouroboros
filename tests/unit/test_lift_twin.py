@@ -821,13 +821,13 @@ TOP = "4889e0" + RET
 def test_what_lies_above_the_return_address_is_named_and_not_declared(tmp_path: Path) -> None:
     with by_hand(tmp_path / "p", TOP) as analysis:
         text = PassPipeline(emitter="c-high").compute(analysis, BASE).text
-    assert text == "uint64_t FUN_00001000(void)\n{\n    return stack_0;\n}\n"
+    assert text == "uint64_t FUN_00001000(void)\n{\n    return (uint64_t)stack_0;\n}\n"
 
 
 def test_an_object_whose_address_is_only_masked_is_a_number(tmp_path: Path) -> None:
     with by_hand(tmp_path / "p", MASKED) as analysis:
         text = PassPipeline(emitter="c-high").compute(analysis, BASE).text
-    assert "    uint64_t frame_10;\n" in text and "return &frame_10 & 0x7;" in text
+    assert "    uint64_t frame_10;\n" in text and "return (uint64_t)&frame_10 & 0x7;" in text
 
 
 # What lifting makes of a copy from one register to another.

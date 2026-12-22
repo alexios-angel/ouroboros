@@ -20,8 +20,8 @@ int main(void)
     uint64_t frame_18;
     uint64_t frame_20;
 
-    pthread_create(&frame_18, 0, worker, 10);
-    pthread_join(frame_18, &frame_20);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))worker, (void *)10);
+    pthread_join(frame_18, (void **)&frame_20);
     uint64_t local_1 = step(1);
     printf("%ld %ld\n", local_1, frame_20);
     return 0;

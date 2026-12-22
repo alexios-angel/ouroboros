@@ -19,7 +19,7 @@ uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
     uint64_t *local_3 = param_1 + 1;
     bool local_5;
     do {
-        uint64_t local_4 = strlen(*local_3);
+        uint64_t local_4 = strlen((const char *)*local_3);
         local_5 = local_2 != 1;
         local_1 += local_4;
         local_2--;
@@ -52,7 +52,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint64_t param_3)
 {
     uint64_t local_1 = ((uint64_t *)0x1020a20)[param_1 % 3];
     counter++;
-    return (*(code *)local_1)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_1);
+    return ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))local_1)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_1);
 }
 
 uint32_t add(uint32_t param_1, uint32_t param_2)
@@ -124,13 +124,13 @@ int main(int argc)
 {
     uint128_t frame_50[2];
 
-    frame_50[0] = 0x736f726f626f72756f;
+    frame_50[0] = ((uint128_t)0x73 << 64 | 0x6f726f626f72756f);
     frame_50[1] = 0;
-    reverse(frame_50);
+    reverse((uint8_t *)frame_50);
     uint64_t local_1 = (uint64_t)(argc & 0x3) << 4;
     uint32_t local_2 = *(uint32_t *)(local_1 + 0x1020a38);
     uint32_t local_3 = *(uint32_t *)(local_1 + 0x1020a3c);
     uint32_t local_4 = apply(argc, 6, 7);
-    printf("%s %d %zu %d %d %d\n", frame_50, local_2 + (local_3 << 1), 10, local_4, 11, counter);
+    printf("%s %d %zu %d %d %d\n", frame_50, local_2 + (local_3 << 1), (uint64_t)10, local_4, 11, counter);
     return 0;
 }

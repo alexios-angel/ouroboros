@@ -67,6 +67,7 @@ HIGH_PASSES = (
     "c_loops",
     "c_declare",
     "c_main",
+    "c_convert",
 )
 # With the abstractions programmers name found as well (`ouro decompile --abstract`):
 # before the declarations are placed, so that a variable a `swap` or a rotation takes
@@ -74,7 +75,7 @@ HIGH_PASSES = (
 _DECLARE = HIGH_PASSES.index("c_declare")
 ABSTRACT_PASSES = (*HIGH_PASSES[:_DECLARE], "cs", *HIGH_PASSES[_DECLARE:])
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 27
+PASS_SET_VERSION = 28
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -181,9 +182,10 @@ class PassPipeline:
 
     def given(self) -> dict[str, dict[str, Any]]:
         """The options the passes are given: those named and, for output printed from C's
-        syntax tree, pointers to structures and to arrays of them recovered, and for the
-        abstract output, work written out in place tried against the algorithms programmers
-        name, unless the options say otherwise."""
+        syntax tree, pointers to structures and to arrays of them recovered and casts by the
+        rules of the language asked for, and for the abstract output, work written out in
+        place tried against the algorithms programmers name, unless the options say
+        otherwise."""
         if not self.emitter.endswith(("-high", "-abstract")):
             return self.options
         types = {
@@ -192,6 +194,7 @@ class PassPipeline:
             **self.options.get("types", {}),
         }
         given = {**self.options, "types": types}
+        given["c_convert"] = {"cplusplus": self.emitter.startswith("c++")}
         if self.emitter.endswith("-abstract"):
             outline = {"abstractions": True, **self.options.get("c_outline", {})}
             given["c_outline"] = outline

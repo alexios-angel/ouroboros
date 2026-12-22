@@ -7,11 +7,11 @@ int main(uint32_t argc)
     uint8_t frame_68[40] = "ouroboros";
     uint32_t frame_88[8] = {3, 9, 2, 7, 11, 4};
 
-    reverse(frame_68);
+    reverse((uint64_t)frame_68);
     uint32_t local_1 = counter;
     uint32_t local_2 = apply(argc, 6, 7);
     uint64_t local_3 = (uint64_t)(argc & 0x3) << 4;
-    uint64_t local_4 = total_name_length(&points, 4);
+    uint64_t local_4 = total_name_length((uint64_t *)&points, 4);
     printf("%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_3 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_3 + 0x104024), local_4, local_2, max_of(frame_88, 6), local_1);
     return 0;
 }
@@ -46,14 +46,14 @@ uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
     if (param_2 <= 0) return 0;
     uint64_t local_2 = 0;
     for (int64_t i = 0; i < param_2; i++) {
-        local_2 += strlen(param_1[i * 2 + 1]);
+        local_2 += strlen((const char *)param_1[i * 2 + 1]);
     }
     return local_2;
 }
 
 uint64_t reverse(uint64_t param_1)
 {
-    uint64_t local_1 = strlen(param_1);
+    uint64_t local_1 = strlen((const char *)param_1);
     uint64_t local_2 = local_1 >> 1;
     if (local_2 == 0) return local_1;
     uint64_t local_3 = param_1 - 1 + local_1;
@@ -66,10 +66,10 @@ uint64_t reverse(uint64_t param_1)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint64_t frame_28[3] = {add, sub, mul};
+    uint64_t frame_28[3] = {(uint64_t)add, (uint64_t)sub, (uint64_t)mul};
 
     counter++;
-    return (*(code *)frame_28[param_1 % 3])((uint64_t)param_2, (uint64_t)param_3);
+    return ((uint64_t (*)(uint64_t, uint64_t))frame_28[param_1 % 3])((uint64_t)param_2, (uint64_t)param_3);
 }
 
 uint64_t max_of(uint32_t *param_1, int32_t param_2)
@@ -83,7 +83,7 @@ uint64_t max_of(uint32_t *param_1, int32_t param_2)
         local_3 = false;
     } else {
         uint32_t *local_4 = param_1 + 2;
-        uint32_t *local_5 = local_4 + (uint64_t)(param_2 - 2);
+        uint32_t *local_5 = local_4 + (uint64_t)(uint32_t)(param_2 - 2);
         uint32_t local_6;
         bool local_7;
         if (((param_2 * 4 - 4) & 0x4) == 0) {

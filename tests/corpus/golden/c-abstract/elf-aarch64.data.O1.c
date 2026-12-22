@@ -16,7 +16,7 @@ uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
     if (param_2 < 1) return 0;
     uint64_t local_1 = 0;
     for (uint64_t i = 0; i < (uint32_t)param_2; i++) {
-        local_1 += strlen(param_1[i * 2 + 1]);
+        local_1 += strlen((const char *)param_1[i * 2 + 1]);
     }
     return local_1;
 }
@@ -37,7 +37,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint64_t param_3)
 {
     uint64_t local_1 = ((uint64_t *)0x1020a20)[param_1 % 3];
     counter++;
-    return (*(code *)local_1)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_1);
+    return ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))local_1)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_1);
 }
 
 uint32_t add(uint32_t param_1, uint32_t param_2)
@@ -113,6 +113,6 @@ int main(int argc)
     uint32_t local_2 = *(uint32_t *)(local_1 + 0x1020a38);
     uint32_t local_3 = *(uint32_t *)(local_1 + 0x1020a3c);
     uint32_t local_4 = apply(argc, 6, 7);
-    printf("%s %d %zu %d %d %d\n", frame_50, local_2 + (local_3 << 1), 10, local_4, 11, counter);
+    printf("%s %d %zu %d %d %d\n", frame_50, local_2 + (local_3 << 1), (uint64_t)10, local_4, 11, counter);
     return 0;
 }

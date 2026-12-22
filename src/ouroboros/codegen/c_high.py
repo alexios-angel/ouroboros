@@ -39,12 +39,12 @@ from ouroboros.codegen.printer import (
     UNDEFINED,
     XOR,
     decimal,
-    number,
     quote,
 )
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects import c, cs
+from ouroboros.passes.c_convert import is_mask, literal
 from ouroboros.passes.context import FunctionContext
 
 SELECT = LOGIC_OR + 1
@@ -59,6 +59,8 @@ def spelled(kind: Attribute) -> str:
     if isinstance(kind, c.FloatType):
         return real_type(kind.width.data)
     if isinstance(kind, c.PointerType):
+        if isinstance(kind.pointee, c.FunctionType):
+            return declared(kind, "")
         inner = spelled(kind.pointee)
         return f"{inner}*" if inner.endswith("*") else f"{inner} *"
     if isinstance(kind, c.StructType):
@@ -113,18 +115,6 @@ def declares(op: Operation) -> bool:
     if not isinstance(op, c.LocalOp):
         return isinstance(op, c.ParamOp)
     return not op.init.blocks or isinstance(c.held(op.result), c.ArrayType)
-
-
-def rounder(text: str) -> str:
-    """A number written in hexadecimal written in decimal instead where no more of its
-    decimal digits are other than 0 than of its hexadecimal digits are other than 0
-    and f, as 1000000007, 86400 or 1200 read best, and not 0x400, 0xffff or an address.
-    After rev.ng's choice of base by the digits."""
-    if not text.startswith("0x"):
-        return text
-    digits = str(int(text, 16))
-    uneven = sum(digit != "0" for digit in digits)
-    return digits if uneven <= sum(digit not in "0f" for digit in text[2:]) else text
 
 
 class Writer:
@@ -209,17 +199,15 @@ class Writer:
         raise PluginError(f"the high-level printer cannot write {getattr(op, 'name', op)}")
 
     @staticmethod
-    def constant(op: c.ConstOp, hexadecimal: bool = False) -> str:
+    def constant(op: c.ConstOp) -> str:
         value = op.value.data
         kind = op.result.type
         if kind == c.BOOL:
             return "true" if value else "false"
         if isinstance(kind, c.FloatType):
             return real_constant(value, kind.width.data)
-        bits = kind.bits.data if isinstance(kind, c.IntType) else 64
-        if value < 0:
-            return f"-{rounder(number(-value, bits))}"
-        return hex(value) if hexadecimal else rounder(number(value, bits))
+        # A mask reads best in hexadecimal.
+        return literal(value, kind, is_mask(op))
 
     def binary(self, op: c.BinaryOp) -> tuple[str, int]:
         symbol = op.op.data
@@ -232,10 +220,6 @@ class Writer:
         # Bitwise operators and shifts bind in ways people misread, so their
         # operands are bracketed unless they are simple.
         inner = UNARY if level in BITWISE else level
-        right = op.rhs.owner
-        if symbol in ("&", "|", "^") and isinstance(right, c.ConstOp):
-            # A mask reads best in hexadecimal.
-            return f"{self.wrap(op.lhs, inner)} {symbol} {self.constant(right, True)}", level
         return f"{self.wrap(op.lhs, inner)} {symbol} {self.wrap(op.rhs, inner - 1)}", level
 
     def cast(self, op: c.CastOp) -> tuple[str, int]:

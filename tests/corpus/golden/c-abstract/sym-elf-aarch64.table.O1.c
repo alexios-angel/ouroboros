@@ -11,18 +11,18 @@ int32_t masked(uint32_t param_1)
     int32_t local_1 = param_1 & 0x7;
     if (local_1 <= 3) {
         if (local_1 <= 1) {
-            if (local_1 == 0) return say("zero", param_1);
-            return say("one", param_1 + 1);
+            if (local_1 == 0) return say((uint64_t)"zero", param_1);
+            return say((uint64_t)"one", param_1 + 1);
         }
-        if (local_1 != 2) return say("three", param_1 - 3);
-        return say("two", param_1 << 1);
+        if (local_1 != 2) return say((uint64_t)"three", param_1 - 3);
+        return say((uint64_t)"two", param_1 << 1);
     }
     if (local_1 > 5) {
-        if (local_1 != 6) return say("seven", param_1 % 7);
-        return say("six", param_1 << 6);
+        if (local_1 != 6) return say((uint64_t)"seven", param_1 % 7);
+        return say((uint64_t)"six", param_1 << 6);
     }
-    if (local_1 != 4) return say("five", param_1 / 5);
-    return say("four", param_1 ^ 0x4);
+    if (local_1 != 4) return say((uint64_t)"five", param_1 / 5);
+    return say((uint64_t)"four", param_1 ^ 0x4);
 }
 
 int main(int argc, char **argv)

@@ -86,7 +86,7 @@ int main(int argc, char **argv)
         local_16 = ((uint32_t *)0x102040)[local_5];
         local_15 = local_6;
     }
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_8 * 12, 18), FUN_001012e0(local_8), local_16, local_7, local_15);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint32_t)gcd(local_8 * 12, 18), FUN_001012e0(local_8), local_16, local_7, local_15);
     return 0;
 }
 
@@ -102,7 +102,7 @@ uint64_t FUN_001012e0(int32_t param_1)
         local_3 = 0;
     } else {
         uint32_t local_4 = param_1;
-        uint64_t local_5 = frame_b8;
+        uint64_t local_5 = (uint64_t)frame_b8;
         local_3 = 0;
         uint64_t local_10;
         bool local_11;

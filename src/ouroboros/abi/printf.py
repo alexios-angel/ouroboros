@@ -210,13 +210,6 @@ def takes(template: str, *, word: int, windows: bool) -> list[int] | None:
         return None
 
 
-def widths(template: str, *, word: int, windows: bool) -> list[int] | None:
-    """What `takes` gives of a template that takes whole numbers only, and nothing for
-    any other."""
-    read = takes(template, word=word, windows=windows)
-    return None if read is None or REAL in read else read
-
-
 def render(
     template: str,
     argument: Callable[[], int | None],

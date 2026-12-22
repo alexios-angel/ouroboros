@@ -21,7 +21,7 @@ uint64_t total_name_length(struct s_ababa3 *param_1, int32_t param_2)
 {
     uint64_t local_2 = 0;
     for (int32_t local_1 = 0; local_1 < param_2; local_1++) {
-        local_2 += strlen(param_1[local_1].field_8);
+        local_2 += strlen((const char *)param_1[local_1].field_8);
     }
     return local_2;
 }
@@ -81,7 +81,7 @@ int main(uint32_t argc, char **argv)
     uint32_t local_1 = counter;
     uint32_t local_2 = max_of(frame_78, 6);
     uint32_t local_3 = apply(argc, 6, 7);
-    uint64_t local_4 = total_name_length(&points, 4);
-    printf("%s %d %zu %d %d %d\n", frame_58, dot(&points, ((int64_t)(int32_t)(argc & 0x3) << 4) + 0x104020), local_4, local_3, local_2, local_1);
+    uint64_t local_4 = total_name_length((struct s_ababa3 *)&points, 4);
+    printf("%s %d %zu %d %d %d\n", frame_58, dot((struct s_5a9427 *)&points, (struct s_5a9427 *)(((int64_t)(int32_t)(argc & 0x3) << 4) + 0x104020)), local_4, local_3, local_2, local_1);
     return 0;
 }

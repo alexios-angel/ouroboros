@@ -29,7 +29,7 @@ int main(int argc, char **argv)
     }
     uint32_t local_7 = local_6 ? local_4 : local_5;
     uint64_t local_8 = fib(local_7);
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_7 * 12, 18), local_8, classify(local_4 % 8), sum_to(local_4), collatz(local_3));
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint32_t)gcd(local_7 * 12, 18), local_8, (uint32_t)classify(local_4 % 8), (uint32_t)sum_to(local_4), collatz(local_3));
     return 0;
 }
 
@@ -55,7 +55,7 @@ uint64_t fib(int32_t param_1)
         local_3 = 0;
     } else {
         uint32_t local_4 = param_1;
-        uint64_t local_5 = frame_b8;
+        uint64_t local_5 = (uint64_t)frame_b8;
         local_3 = 0;
         uint64_t local_10;
         bool local_11;

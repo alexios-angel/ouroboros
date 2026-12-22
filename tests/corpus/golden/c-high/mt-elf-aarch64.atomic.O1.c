@@ -23,7 +23,7 @@ int main(void)
 {
     uint64_t frame_8;
 
-    pthread_create(&frame_8, 0, worker, 2);
+    pthread_create((pthread_t *)&frame_8, 0, (void *(*)(void *))worker, (void *)2);
     worker(1);
     pthread_join(frame_8, 0);
     uint64_t local_1 = hits;

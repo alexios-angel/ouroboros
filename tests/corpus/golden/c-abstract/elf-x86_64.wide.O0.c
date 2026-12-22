@@ -51,7 +51,7 @@ int main(int argc, char **argv)
     uint64_t frame_58[5] = {0x3ff8000000000000, 0x4004000000000000, 0x400c000000000000, 0x4012000000000000};
 
     uint128_t local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), muldiv(1000000007, (int64_t)argc, 3), average(frame_58, 4), (double)scale(1.25f, argc), (uint64_t)rotl(0xdeadbeef, argc), (uint64_t)popcount((uint64_t)local_1), (uint64_t)hash(*argv));
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), muldiv(1000000007, (int64_t)argc, 3), average((double *)frame_58, 4), (double)scale(1.25f, argc), rotl(0xdeadbeef, argc), popcount((uint64_t)local_1), hash(*argv));
     return add128((int64_t)argc, (uint64_t)((int128_t)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
 }
 
@@ -67,7 +67,7 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
             if (param_4 == 0) {
                 local_1 = 63;
             } else {
-                local_1 = 63 - clz64(param_4);
+                local_1 = 63 - (uint64_t)clz64(param_4);
             }
             if (local_1 != 63) {
                 uint8_t local_5 = (uint8_t)local_1 ^ 0x3f;

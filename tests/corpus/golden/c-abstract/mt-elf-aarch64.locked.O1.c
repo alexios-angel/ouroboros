@@ -8,8 +8,8 @@ int main(void)
     uint64_t frame_8;
     uint64_t frame_28;
 
-    pthread_create(&frame_8, 0, deposit, 5);
-    pthread_create(&frame_28, 0, deposit, 7);
+    pthread_create((pthread_t *)&frame_8, 0, (void *(*)(void *))deposit, (void *)5);
+    pthread_create((pthread_t *)&frame_28, 0, (void *(*)(void *))deposit, (void *)7);
     pthread_join(frame_8, 0);
     pthread_join(frame_28, 0);
     printf("%ld\n", balance);
@@ -18,8 +18,8 @@ int main(void)
 
 uint64_t deposit(uint64_t param_1)
 {
-    pthread_mutex_lock(&balance_lock);
+    pthread_mutex_lock((pthread_mutex_t *)&balance_lock);
     balance += param_1;
-    pthread_mutex_unlock(&balance_lock);
+    pthread_mutex_unlock((pthread_mutex_t *)&balance_lock);
     return 0;
 }

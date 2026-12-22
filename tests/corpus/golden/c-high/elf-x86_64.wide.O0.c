@@ -65,7 +65,7 @@ int main(int argc, char **argv)
     frame_58[2] = 0x400c000000000000;
     frame_58[3] = 0x4012000000000000;
     uint128_t local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), muldiv(1000000007, (int64_t)argc, 3), average(frame_58, 4), (double)scale(1.25f, argc), (uint64_t)rotl(0xdeadbeef, argc), (uint64_t)popcount((uint64_t)local_1), (uint64_t)hash(*argv));
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), muldiv(1000000007, (int64_t)argc, 3), average((double *)frame_58, 4), (double)scale(1.25f, argc), rotl(0xdeadbeef, argc), popcount((uint64_t)local_1), hash(*argv));
     return add128((int64_t)argc, (uint64_t)((int128_t)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
 }
 

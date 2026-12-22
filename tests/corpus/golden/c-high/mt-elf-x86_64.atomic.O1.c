@@ -31,7 +31,7 @@ int main(void)
 {
     uint64_t frame_18;
 
-    pthread_create(&frame_18, 0, worker, 2);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))worker, (void *)2);
     worker(1);
     pthread_join(frame_18, 0);
     uint64_t local_1 = swap_owner(0);

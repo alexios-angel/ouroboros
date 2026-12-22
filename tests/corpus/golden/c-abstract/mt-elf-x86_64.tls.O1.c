@@ -21,8 +21,8 @@ int main(void)
     uint64_t frame_20;
     uint64_t frame_18;
 
-    pthread_create(&frame_20, 0, worker, 10);
-    pthread_join(frame_20, &frame_18);
+    pthread_create((pthread_t *)&frame_20, 0, (void *(*)(void *))worker, (void *)10);
+    pthread_join(frame_20, (void **)&frame_18);
     uint64_t local_1 = frame_18;
     printf("%ld %ld\n", step(1), local_1);
     return 0;

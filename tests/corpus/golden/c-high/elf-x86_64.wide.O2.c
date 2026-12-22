@@ -34,7 +34,7 @@ int main(int argc, char **argv)
         } while (local_2 != 0);
     }
     uint8_t local_10 = (uint8_t)argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_10) | (0xdeadbeef >> (32 - local_10))), (uint64_t)local_9, local_5);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (0xdeadbeef << local_10) | (0xdeadbeef >> (32 - local_10)), local_9, local_5);
     return argc - 1;
 }
 

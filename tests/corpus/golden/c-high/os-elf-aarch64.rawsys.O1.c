@@ -3,7 +3,7 @@
 
 uint64_t say(uint64_t param_1, uint64_t param_2)
 {
-    return write(1, param_1, param_2);
+    return write(1, (const void *)param_1, param_2);
 }
 
 uint64_t my_pid(void)
@@ -18,12 +18,12 @@ uint64_t no_such_service(void)
 
 uint64_t thread_block(void)
 {
-    return __builtin_thread_pointer();
+    return (uint64_t)__builtin_thread_pointer();
 }
 
 int main(void)
 {
-    say("hello\n", 6);
+    say((uint64_t)"hello\n", 6);
     int64_t local_1 = my_pid();
     uint64_t local_2 = no_such_service();
     uint32_t local_3 = local_1 <= 0 ? (uint32_t)(local_2 >> 63) : (uint32_t)(local_2 >> 63) + 1;

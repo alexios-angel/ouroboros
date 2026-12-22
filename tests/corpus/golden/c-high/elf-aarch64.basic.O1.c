@@ -46,7 +46,7 @@ uint32_t classify(uint32_t param_1)
 
 uint32_t sum_to(int32_t param_1)
 {
-    return param_1 < 1 ? 0 : (param_1 << 1) + (uint32_t)(((uint64_t)(param_1 - 1) * (uint64_t)(param_1 - 2)) >> 1) - 1;
+    return param_1 < 1 ? 0 : (param_1 << 1) + (uint32_t)(((uint64_t)(uint32_t)(param_1 - 1) * (uint64_t)(uint32_t)(param_1 - 2)) >> 1) - 1;
 }
 
 uint32_t collatz(uint64_t param_1)
@@ -70,6 +70,6 @@ int main(int argc, char **argv)
     }
     uint64_t local_2 = fib(local_1);
     int32_t local_3 = 0 - local_1;
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), local_2, classify(local_3 < 0 ? local_1 & 0x7 : -(local_3 & 0x7)), sum_to(local_1), collatz(local_1 + 1));
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint32_t)gcd(local_1 * 12, 18), local_2, classify(local_3 < 0 ? local_1 & 0x7 : -(local_3 & 0x7)), sum_to(local_1), collatz(local_1 + 1));
     return 0;
 }

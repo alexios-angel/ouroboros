@@ -11,21 +11,21 @@ uint64_t masked(uint32_t param_1)
 {
     switch (param_1 & 0x7) {
     case 0:
-        return say("zero", param_1);
+        return say((uint64_t)"zero", param_1);
     case 1:
-        return say("one", param_1 + 1);
+        return say((uint64_t)"one", param_1 + 1);
     case 2:
-        return say("two", param_1 + param_1);
+        return say((uint64_t)"two", param_1 + param_1);
     case 3:
-        return say("three", param_1 - 3);
+        return say((uint64_t)"three", param_1 - 3);
     case 4:
-        return say("four", param_1 ^ 0x4);
+        return say((uint64_t)"four", param_1 ^ 0x4);
     case 5:
-        return say("five", param_1 / 5);
+        return say((uint64_t)"five", param_1 / 5);
     case 6:
-        return say("six", param_1 << 6);
+        return say((uint64_t)"six", param_1 << 6);
     default:
-        return say("seven", param_1 % 7);
+        return say((uint64_t)"seven", param_1 % 7);
     }
 }
 

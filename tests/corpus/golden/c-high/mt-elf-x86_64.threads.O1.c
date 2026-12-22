@@ -23,8 +23,8 @@ int main(void)
     uint64_t frame_20;
     uint64_t frame_18;
 
-    pthread_create(&frame_20, 0, worker, 1000);
-    pthread_create(&frame_18, 0, worker, 2000);
+    pthread_create((pthread_t *)&frame_20, 0, (void *(*)(void *))worker, (void *)1000);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))worker, (void *)2000);
     pthread_join(frame_20, 0);
     pthread_join(frame_18, 0);
     printf("%ld\n", total);

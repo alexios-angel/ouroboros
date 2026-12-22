@@ -8,8 +8,8 @@ int main(void)
     uint64_t frame_8;
     uint64_t frame_28;
 
-    pthread_create(&frame_8, 0, worker, 1000);
-    pthread_create(&frame_28, 0, worker, 2000);
+    pthread_create((pthread_t *)&frame_8, 0, (void *(*)(void *))worker, (void *)1000);
+    pthread_create((pthread_t *)&frame_28, 0, (void *(*)(void *))worker, (void *)2000);
     pthread_join(frame_8, 0);
     pthread_join(frame_28, 0);
     printf("%ld\n", total);

@@ -98,7 +98,7 @@ uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 
 uint64_t virt_gcd(uint32_t param_1, uint32_t param_2)
 {
-    return vm_run(&code_gcd, param_1, param_2);
+    return vm_run((uint64_t)&code_gcd, param_1, param_2);
 }
 
 uint32_t plain_steps(uint32_t param_1)
@@ -108,7 +108,7 @@ uint32_t plain_steps(uint32_t param_1)
 
 uint64_t virt_steps(uint32_t param_1)
 {
-    return vm_run(&code_steps, param_1, 0);
+    return vm_run((uint64_t)&code_steps, param_1, 0);
 }
 
 uint32_t plain_triple(uint32_t param_1)
@@ -122,7 +122,7 @@ uint32_t plain_triple(uint32_t param_1)
 
 uint64_t virt_triple(uint32_t param_1)
 {
-    return vm_run(&code_triple, param_1, 0);
+    return vm_run((uint64_t)&code_triple, param_1, 0);
 }
 
 int main(int argc, char **argv)

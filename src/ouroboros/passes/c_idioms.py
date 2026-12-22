@@ -326,21 +326,30 @@ def beside(user: c.BinaryOp, side: SSAValue) -> Attribute | None:
     return c.held(other.place) if isinstance(other, c.ReadOp) else None
 
 
-def formatted(op: c.CallOp, context: FunctionContext) -> None:
-    """No cast on an argument that a function of the printf family reads at as many
-    bits without it, as the format's text says how many bits that is."""
+def read_of(op: c.CallOp, context: FunctionContext) -> dict[int, int]:
+    """How many bits a function of the printf family reads of each argument after its
+    format, by where that is, as the format's text says: `printf.REAL` of a floating-point
+    number. Nothing for any other call, or where the text is not known."""
     known = prototypes.LIBRARY.get(op.callee.data if op.callee else "")
     if known is None or known.format is None or known.scans:
-        return
+        return {}
     arguments = op.arguments
     template = arguments[known.format].owner if known.format < len(arguments) else None
     if not isinstance(template, c.StringOp):
-        return
+        return {}
     analysis = context.analysis
     windows = analysis.program.meta("os") == "windows"
-    read = printf.widths(template.text.data, word=analysis.pointer_size, windows=windows)
+    read = printf.takes(template.text.data, word=analysis.pointer_size, windows=windows)
+    return dict(enumerate(read or (), known.format + 1))
+
+
+def formatted(op: c.CallOp, context: FunctionContext) -> None:
+    """No cast on an argument that a function of the printf family reads at as many
+    bits without it."""
+    read = read_of(op, context)
     # A call may be given fewer arguments than its format asks for, or more.
-    for value, bits in zip(arguments[known.format + 1 :], read or (), strict=False):
+    for index, value in enumerate(op.arguments):
+        bits = read.get(index, printf.REAL)
         while isinstance(cast := value.owner, c.CastOp) and unneeded(cast, bits):
             value = cast.operand
             cast.result.replace_all_uses_with(value)

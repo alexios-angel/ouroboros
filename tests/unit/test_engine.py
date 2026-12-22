@@ -686,15 +686,15 @@ def test_a_printf_template_is_written_by_its_grammar() -> None:
 
 
 def test_a_printf_template_says_how_wide_each_argument_is_read() -> None:
-    from ouroboros.abi.printf import widths
+    from ouroboros.abi.printf import REAL, takes
 
     # A star is an int, text and a pointer a word, and a long 32 bits on Windows.
     template = "%*.*s|%c|%%|%p|%ld|%zu|%-*d"
-    assert widths(template, word=8, windows=False) == [32, 32, 64, 32, 64, 64, 64, 32, 32]
-    assert widths(template, word=8, windows=True) == [32, 32, 64, 32, 64, 32, 64, 32, 32]
+    assert takes(template, word=8, windows=False) == [32, 32, 64, 32, 64, 64, 64, 32, 32]
+    assert takes(template, word=8, windows=True) == [32, 32, 64, 32, 64, 32, 64, 32, 32]
     # A 64-bit number is two arguments on a 32-bit machine, and a long one.
-    assert widths("%lld|%lu|%hhd", word=4, windows=False) == [32, 32, 32, 32]
-    assert widths("%f", word=8, windows=False) is None
+    assert takes("%lld|%lu|%hhd", word=4, windows=False) == [32, 32, 32, 32]
+    assert takes("%f", word=8, windows=False) == [REAL]
 
 
 def test_quoted_text_and_addresses_are_read_out_of_an_event_line() -> None:

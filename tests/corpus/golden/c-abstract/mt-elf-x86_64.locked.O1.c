@@ -6,9 +6,9 @@ uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read with
 
 uint64_t deposit(uint64_t param_1)
 {
-    pthread_mutex_lock(&balance_lock);
+    pthread_mutex_lock((pthread_mutex_t *)&balance_lock);
     balance += param_1;
-    pthread_mutex_unlock(&balance_lock);
+    pthread_mutex_unlock((pthread_mutex_t *)&balance_lock);
     return 0;
 }
 
@@ -17,8 +17,8 @@ int main(void)
     uint64_t frame_20;
     uint64_t frame_18;
 
-    pthread_create(&frame_20, 0, deposit, 5);
-    pthread_create(&frame_18, 0, deposit, 7);
+    pthread_create((pthread_t *)&frame_20, 0, (void *(*)(void *))deposit, (void *)5);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))deposit, (void *)7);
     pthread_join(frame_20, 0);
     pthread_join(frame_18, 0);
     printf("%ld\n", balance);
