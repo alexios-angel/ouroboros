@@ -60,10 +60,20 @@ def imported_name(analysis: Analysis, value: int | None) -> str | None:
 
 
 def thunk_target(analysis: Analysis, entry: int) -> str | None:
-    """The import a function jumps straight to, for a stub that does nothing else."""
+    """The import a function jumps straight to, for a stub that does nothing else. One that
+    sets an argument or stores something first is a function that ends in a call."""
     vm = import_vm(analysis)
     vm.budget = 64
-    if vm.run(entry) != INDIRECT:
+    prototype = analysis.conventions.default
+    passed = (*prototype.integer_arguments, *prototype.float_arguments)
+    given = {name: mark for mark, name in enumerate(passed, 1) if analysis.language.register(name)}
+    for name, mark in given.items():
+        vm.set_register(name, mark)
+    stored: list[int] = []
+    vm.on_store = lambda _, address, length: stored.append(address)
+    if vm.run(entry) != INDIRECT or stored:
+        return None
+    if any(vm.get_register(name) != mark for name, mark in given.items()):
         return None
     return imported_name(analysis, vm.target)
 

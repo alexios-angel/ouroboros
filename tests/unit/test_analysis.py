@@ -318,6 +318,32 @@ def test_calling_conventions_come_from_the_compiler_spec() -> None:
         language.close()
 
 
+@pytest.mark.parametrize(
+    ("first", "wanted"),
+    [
+        ("", "abort"),
+        ("bf 05000000", None),  # mov edi, 5
+        ("31ff", None),  # xor edi, edi
+        ("b8 05000000", "abort"),  # mov eax, 5: no argument
+        ("48893d 00200000", None),  # mov [rip + 0x2000], rdi
+    ],
+)
+def test_a_stub_that_sets_an_argument_first_is_a_function(
+    tmp_path: Path, first: str, wanted: str | None
+) -> None:
+    options: dict[str, str | int] = {"language": X64, "base": 0x1000, "compiler": "gcc"}
+    data = bytes.fromhex(first) + bytes.fromhex("ff25 f2ff0000")  # jmp qword ptr [rip + 0xfff2]
+    binary = code(tmp_path, data)
+    load_binary(binary, tmp_path / "stub.ouro", options=options).close()
+    with ProgramDB(tmp_path / "stub.ouro", binary) as program:
+        program.add_import(0x1000 + len(data) + 0xFFF2, "abort")
+        analysis = Analysis(program)
+        try:
+            assert flow.thunk_target(analysis, 0x1000) == wanted
+        finally:
+            analysis.close()
+
+
 def test_profile_follows_the_target_not_the_host() -> None:
     linux = profile_for(X64, "linux")
     windows = profile_for(X64, "windows")
