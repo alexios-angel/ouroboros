@@ -10,7 +10,9 @@ Copied from ctcompile (compile-time-browser, ctcompile/python/ctcompile/analysis
 with the parts for its JavaScript dialect taken out.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from functools import reduce
+from itertools import count
 
 from xdsl.ir import Block, Operation, Region
 
@@ -20,95 +22,114 @@ def successors(block: Block) -> tuple[Block, ...]:
     return tuple(last.successors) if last is not None else ()
 
 
-class DominatorTree:
-    def __init__(self, region: Region) -> None:
-        entry = region.first_block
-        assert entry is not None
-        # Depth-first preorder, and the postorder the fixpoint below wants.
-        preorder: dict[Block, int] = {}
-        postorder: list[Block] = []
-        stack: list[tuple[Block, Iterator[Block]]] = []
+def _walked[Node: Hashable](
+    entry: Node, following_of: Callable[[Node], Iterable[Node]]
+) -> tuple[list[Node], list[Node]]:
+    """What can be reached from `entry`, in the order in which a depth-first walk comes to
+    it, and in the order in which the walk is done with it."""
+    preorder = {entry: None}
+    postorder: list[Node] = []
+    stack = [(entry, iter(following_of(entry)))]
+    while stack:
+        node, following = stack[-1]
+        new = next((to for to in following if to not in preorder), None)
+        if new is None:
+            postorder.append(node)
+            stack.pop()
+        else:
+            preorder[new] = None
+            stack.append((new, iter(following_of(new))))
+    return list(preorder), postorder
 
-        def visit(block: Block) -> None:
-            preorder[block] = len(preorder)
-            stack.append((block, iter(successors(block))))
 
-        visit(entry)
-        while stack:
-            block, following = stack[-1]
-            for successor in following:
-                if successor not in preorder:
-                    visit(successor)
-                    break
-            else:
-                postorder.append(block)
-                stack.pop()
+def _parents[Node: Hashable](
+    postorder: Sequence[Node], following_of: Callable[[Node], Iterable[Node]]
+) -> dict[Node, Node]:
+    """The nearest node that every way to a node goes through, by Cooper, Harvey and
+    Kennedy's "A Simple, Fast Dominance Algorithm"."""
+    rank = {node: index for index, node in enumerate(postorder)}
+    before: dict[Node, list[Node]] = {node: [] for node in postorder}
+    for node in postorder:
+        for to in following_of(node):
+            before[to].append(node)
+    entry = postorder[-1]
+    parents = {entry: entry}
 
-        # Cooper, Harvey and Kennedy, "A Simple, Fast Dominance Algorithm".
-        rank = {block: index for index, block in enumerate(postorder)}
-        predecessors: dict[Block, list[Block]] = {block: [] for block in preorder}
-        for block in preorder:
-            for successor in successors(block):
-                predecessors[successor].append(block)
-        idom: dict[Block, Block] = {entry: entry}
-        changed = True
-        while changed:
-            changed = False
-            for block in reversed(postorder[:-1]):
-                new: Block | None = None
-                for predecessor in predecessors[block]:
-                    if predecessor not in idom:
-                        continue
-                    if new is None:
-                        new = predecessor
-                        continue
-                    other = predecessor
-                    while new is not other:
-                        while rank[new] < rank[other]:
-                            new = idom[new]
-                        while rank[other] < rank[new]:
-                            other = idom[other]
-                assert new is not None
-                if idom.get(block) is not new:
-                    idom[block] = new
-                    changed = True
+    def meet(one: Node, other: Node) -> Node:
+        while one is not other:
+            while rank[one] < rank[other]:
+                one = parents[one]
+            while rank[other] < rank[one]:
+                other = parents[other]
+        return one
 
-        self.children: dict[Block, list[Block]] = {block: [] for block in preorder}
-        for block in preorder:  # in preorder, which is the order LLVM attaches nodes
-            if block is not entry:
-                self.children[idom[block]].append(block)
+    changed = True
+    while changed:
+        changed = False
+        for node in reversed(postorder[:-1]):
+            new = reduce(meet, (at for at in before[node] if at in parents))
+            changed |= parents.get(node) is not new
+            parents[node] = new
+    return parents
+
+
+class Dominators[Node: Hashable]:
+    """The dominator tree of a graph: of what can be reached from `entry`, by the ways on
+    that `following_of` gives of each node."""
+
+    def __init__(self, entry: Node, following_of: Callable[[Node], Iterable[Node]]) -> None:
+        preorder, postorder = _walked(entry, following_of)
+        parents = _parents(postorder, following_of)
+        # Every node before those it leads to, but for the ways back of a loop.
+        self.order = postorder[::-1]
+        self.children: dict[Node, list[Node]] = {node: [] for node in preorder}
+        for node in preorder:  # in preorder, which is the order LLVM attaches nodes
+            if node is not entry:
+                self.children[parents[node]].append(node)
         # Entry and exit times of a walk of the tree answer dominance in O(1).
-        self._enter: dict[Block, int] = {}
-        self._leave: dict[Block, int] = {}
-        clock = 0
-        walk: list[tuple[Block, bool]] = [(entry, False)]
-        while walk:
-            block, done = walk.pop()
-            clock += 1
+        self._enter: dict[Node, int] = {}
+        self._leave: dict[Node, int] = {}
+        self._keep_times(entry)
+
+    def _keep_times(self, entry: Node) -> None:
+        walk = [(entry, False)]
+        for clock in count():
+            if not walk:
+                break
+            node, done = walk.pop()
             if done:
-                self._leave[block] = clock
+                self._leave[node] = clock
                 continue
-            self._enter[block] = clock
-            walk.append((block, True))
-            walk.extend((child, False) for child in reversed(self.children[block]))
+            self._enter[node] = clock
+            walk.append((node, True))
+            walk += [(child, False) for child in self.children[node]]
 
-    def __contains__(self, block: Block) -> bool:
-        return block in self._enter
+    def __contains__(self, node: Node) -> bool:
+        return node in self._enter
 
-    def properly_dominates(self, a: Block, b: Block) -> bool:
+    def properly_dominates(self, a: Node, b: Node) -> bool:
         if b not in self:
             return True
         if a not in self:
             return False
         return self._enter[a] < self._enter[b] and self._leave[b] < self._leave[a]
 
-    def subtree(self, block: Block) -> Iterator[Block]:
-        """`block` and every block it dominates, depth first."""
-        stack = [block]
+    def subtree(self, node: Node) -> Iterator[Node]:
+        """`node` and every node it dominates, depth first."""
+        stack = [node]
         while stack:
-            block = stack.pop()
-            yield block
-            stack.extend(reversed(self.children[block]))
+            node = stack.pop()
+            yield node
+            stack.extend(reversed(self.children[node]))
+
+
+class DominatorTree(Dominators[Block]):
+    """The dominator tree of a region's blocks."""
+
+    def __init__(self, region: Region) -> None:
+        entry = region.first_block
+        assert entry is not None
+        super().__init__(entry, successors)
 
 
 def block_in(region: Region, block: Block | None) -> Block | None:
