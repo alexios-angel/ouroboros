@@ -20,7 +20,7 @@ from xdsl.ir import BlockArgument, Operation, Region, SSAValue
 
 import ouroboros.abi.printf as printf
 from ouroboros.abi import mangled, prototypes
-from ouroboros.abi.libraries import interfaces
+from ouroboros.abi.libraries import Function, interfaces
 from ouroboros.abi.profiles import Prototype
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
@@ -59,6 +59,8 @@ from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import INT_ADD
 
 LONGEST_FORMAT = 512
+# What the libraries' interfaces call a `long double` and a complex number of them.
+WIDE_REALS = ("f12", "f16", "f32")
 # The ways the number of arguments a call passes is found. The compiled twin knows them
 # by these numbers.
 #
@@ -101,21 +103,27 @@ class Called(NamedTuple):
     real_result: int = 0
 
 
+def by_header(name: str | None) -> Function | None:
+    """The library function `name` as its header declares it. None for one of numbers wider
+    than a `double`, which no register of the usual kind is passed or given in."""
+    described = interfaces().functions.get(name or "")
+    if described is None or any(kind in WIDE_REALS for kind in (*described.takes, described.gives)):
+        return None
+    return described
+
+
 def counted_by(
     program: ProgramDB, name: str | None, signature: dict[str, Any] | None
 ) -> tuple[int, int, int]:
     """How the arguments of a call of `name` are counted: the way, its count, its format."""
     if signature is not None:
         return EXACTLY, int(signature["params"]), 0
-    real = prototypes.REALS.get(name or "")
-    if real is not None:
-        return EXACTLY, real.reals + real.others, 0
     known = prototypes.LIBRARY.get(name or "")
     if known is not None:
         if known.format is None:
             return EXACTLY, known.arguments, 0
         return FORMATTED, known.arguments, known.format
-    described = interfaces().functions.get(name or "")
+    described = by_header(name)
     if described is not None:
         # A library's header says how many arguments there are; more may
         # follow the fixed ones of a variadic function.
@@ -133,13 +141,14 @@ def reals_by(
 ) -> tuple[tuple[tuple[int, int], ...], int]:
     """Which arguments of `name` are floating-point numbers, with the width of each, and
     the width of such a result, where the program or a table says."""
+    described = by_header(name) if signature is None else None
+    if described is not None:
+        signature = described.signature
     if signature is not None:
         sizes = signature.get("param_sizes", {})
         reals = tuple((index, sizes.get(str(index), 8)) for index in signature.get("reals", ()))
         return reals, signature.get("return_size", 8) if signature.get("returns_real") else 0
-    known = prototypes.REALS.get(name or "")
-    if known is not None:
-        return tuple((index, known.width) for index in range(known.reals)), known.width
+
     written = mangled.read(program.meta(f"mangled.{name}") or name or "")
     stated = written.parameters if written is not None else None
     widths = {"float": 4, "double": 8}

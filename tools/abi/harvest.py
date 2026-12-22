@@ -40,6 +40,7 @@ GRAMMAR = r"""
     bracketed: "(" WORD ")"
     parameters: parameter ("," parameter)* [VARIADIC]
     parameter: piece+ ARRAY?
+        | piece+ "(" STAR WORD? ")" "(" [parameters] ")" -> callback
     piece: WORD | STAR
 
     VARIADIC: "," WS? "..."
@@ -95,6 +96,14 @@ class _Read(Transformer[Token, dict[str, object]]):
         name = words.pop() if named else ""
         return _spell([*words, *(["*"] if array else [])]), name.lstrip("_")
 
+    def callback(self, items: list[Any]) -> tuple[str, str]:
+        star = next(at for at, item in enumerate(items) if isinstance(item, Token))
+        name = items[star + 1] if isinstance(items[star + 1], Token) else ""
+        taken, variadic = items[-1] or ([], False)
+        types = [kind for kind, _ in taken] + ["..."] * variadic
+        returned = _spell([*items[:star], "(*)"]).replace("* (", "*(")
+        return f"{returned}({', '.join(types) or 'void'})", name.lstrip("_")
+
     def parameters(self, items: list[object]) -> tuple[list[tuple[str, str]], bool]:
         variadic = isinstance(items[-1], Token)
         found = [item for item in items if isinstance(item, tuple)]
@@ -127,6 +136,13 @@ NOISE = frozenset(
     {"__extension__", "__restrict", "__restrict__", "restrict", "__inline", "__inline__", "inline"}
     | {"_Noreturn", "__const", "__signed__", "__volatile__"}
 )
+
+
+def symbol_of(text: str) -> str:
+    """The symbol a declaration gives its function where it is not the function's name:
+    `scanf` is `__asm__("" "__isoc99_scanf")`."""
+    _, marker, rest = text.partition("__asm__")
+    return "".join(rest.partition(")")[0].split('"')[1::2]) if marker else ""
 
 
 def without_annotations(text: str) -> str:
@@ -167,8 +183,40 @@ def statements(preprocessed: str, own: list[str]) -> list[str]:
             ours = any(piece in path for piece in own)
         elif ours:
             kept.append(line)
+    return split_up(" ".join(kept))
+
+
+def by_header(preprocessed: str, headers: list[str]) -> dict[str, list[str]]:
+    """The top-level statements each of `headers` brings: its own, and those of the private
+    files it includes."""
+    texts: dict[str, list[str]] = {header: [] for header in headers}
+    # The files being read, each included by the one before it.
+    stack: list[str] = []
+    for line in preprocessed.splitlines():
+        inner = next((header for header in reversed(stack) if header in texts), None)
+        if line.startswith("#"):
+            follow(line, stack, headers)
+        elif inner is not None:
+            texts[inner].append(line)
+    return {header: split_up(" ".join(lines)) for header, lines in texts.items()}
+
+
+def follow(marker: str, stack: list[str], headers: list[str]) -> None:
+    """Keeps `stack` up to the line that says which file the text after it is from. One of
+    `headers` goes by its name, a private file by its path."""
+    _, path, flags = [*marker.split('"'), "", ""][:3]
+    named = [header for header in headers if path.endswith(f"/{header}")]
+    private = not named or "/bits/" in path
+    if "2" in flags.split():
+        stack.pop()
+    elif "1" in flags.split():
+        stack.append(path if private else max(named, key=len))
+
+
+def split_up(text: str) -> list[str]:
+    """The top-level statements of a piece of preprocessed C."""
     found, depth, current = [], 0, ""
-    for character in " ".join(kept):
+    for character in text:
         depth += character in "({"
         depth -= character in ")}"
         if character == ";" and depth == 0:
@@ -214,6 +262,54 @@ class Compiler:
             return {**self.values(names[:half], scratch), **self.values(names[half:], scratch)}
         printed = subprocess.run([str(program)], capture_output=True, text=True, check=True).stdout
         return {name: int(value) for name, value in (line.split() for line in printed.splitlines())}
+
+
+def functions_of(statements: list[str]) -> tuple[dict[str, dict[str, Any]], int]:
+    """The functions some statements declare, by name, and how many this does not read."""
+    functions, skipped = {}, 0
+    for statement in statements:
+        statement = statement.removeprefix("__extension__ ")
+        plain = not statement.startswith(("extern", "typedef", "static", "struct", "union", "enum"))
+        if plain and "(" in statement and "{" not in statement:
+            # Many headers leave `extern` out; a declaration is one all the same.
+            statement = f"extern {statement}"
+        if not statement.startswith("extern") or "(" not in statement:
+            continue
+        read = declaration(statement)
+        if read is None:
+            skipped += 1
+            continue
+        if symbol := symbol_of(statement):
+            read["symbols"] = [symbol]
+        functions[str(read.pop("name"))] = read
+    return functions, skipped
+
+
+def kinds_of(compiler: Compiler, functions: dict[str, Any], scratch: Path) -> dict[str, str]:
+    """What the machine takes each type of `functions` for, the pointers written with a star
+    left out: a letter (`i` and `u` a whole number, `f` a floating-point number, `p` an
+    address, `s` anything else) and how many bytes."""
+    types = {one["returns"] for one in functions.values()}
+    types |= {kind for one in functions.values() for kind, _ in one["parameters"]}
+    signed = ", ".join(
+        f"{kind}: 'i'" for kind in ("char", "signed char", "short", "int", "long", "long long")
+    )
+    lines = "".join(
+        f'    printf("{kind}\\t%c%zu\\n", LETTER({kind}), sizeof({kind}));\n'
+        for kind in sorted(types)
+        if "*" not in kind and kind != "void"
+    )
+    source = (
+        f"{compiler.includes}#include <stdio.h>\n"
+        "#define LETTER(T) (__builtin_classify_type(*(T *)0) == 1 ? _Generic(*(T *)0, "
+        f"{signed}, default: 'u') : __builtin_classify_type(*(T *)0) == 5 ? 'p' : "
+        "__builtin_classify_type(*(T *)0) == 8 ? 'f' : 's')\n"
+        f"int main(void) {{\n{lines}    return 0;\n}}\n"
+    )
+    program = scratch / "kinds"
+    compiler.run("-w", "-x", "c", "-o", str(program), "-", stdin=source)
+    printed = subprocess.run([str(program)], capture_output=True, text=True, check=True).stdout
+    return dict(line.split("\t") for line in printed.splitlines())
 
 
 def words_of(text: str) -> list[str]:
@@ -285,18 +381,45 @@ def profiles_of(compiler: Compiler, link: list[str], scratch: Path) -> dict[str,
     return dict(sorted(profiles.items()))
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("hints", type=Path, nargs="+", help="hints files, tools/abi/hints/*.toml")
-    parser.add_argument("--prefix", type=Path, help="where the library is, if not the system's")
-    parser.add_argument("--no-profiles", action="store_true", help="read the headers only")
-    args = parser.parse_args()
-    for path in args.hints:
-        harvest(tomllib.loads(path.read_text()), args.prefix, args.no_profiles)
-    return 0
+# The flags under which a library's headers declare more functions, by what is said of a
+# function that only they bring.
+MORE = {"": [], "gnu": ["-D_GNU_SOURCE"], "checked": ["-O2", "-D_FORTIFY_SOURCE=3"]}
 
 
-def harvest(hints: dict[str, object], prefix: Path | None, headers_only: bool) -> None:
+def whole_library(
+    compiler: Compiler, headers: list[str], without: tuple[str, ...]
+) -> tuple[dict[str, Any], int]:
+    """The functions of a library of many headers, each with the header a program includes
+    for it. One whose name ends in one of `without` is left out."""
+    functions: dict[str, Any] = {}
+    skipped = 0
+    for needs, flags in MORE.items():
+        text = compiler.run(*flags, "-E", "-", stdin=compiler.includes)
+        for header, declared in by_header(text, headers).items():
+            found, unread = functions_of(declared)
+            skipped += unread
+            said = {"header": header} | ({"needs": needs} if needs else {})
+            keep(
+                functions, {n: read | said for n, read in found.items() if not n.endswith(without)}
+            )
+    return functions, skipped
+
+
+def keep(functions: dict[str, Any], found: dict[str, Any]) -> None:
+    """Adds what a header declares to `functions`: one of them that is new, or only the
+    symbols it goes by. A second name the headers use themselves, such as `__sqrt` or
+    `__fgets_alias`, is left out."""
+    known = found | functions
+    for name, read in found.items():
+        plain = name.removeprefix("__")
+        if plain != name and ("symbols" in read or plain in known):
+            continue
+        kept = functions.setdefault(name, read)
+        if new := [one for one in read.get("symbols", ()) if one != name]:
+            kept["symbols"] = sorted({*kept.get("symbols", ()), *new})
+
+
+def harvest(hints: dict[str, Any], prefix: Path | None, headers_only: bool) -> None:
     headers = hints["headers"]
     assert isinstance(headers, list)
     own = hints.get("own") or [f"/{header}" for header in headers]
@@ -310,20 +433,14 @@ def harvest(hints: dict[str, object], prefix: Path | None, headers_only: bool) -
     # rewritten must not be among them.
     out.unlink(missing_ok=True)
 
-    functions, skipped = {}, 0
-    for statement in statements(compiler.run("-E", "-", stdin=compiler.includes), own):
-        plain = not statement.startswith(("extern", "typedef", "static", "struct", "union", "enum"))
-        if plain and "(" in statement and "{" not in statement:
-            # Many headers leave `extern` out; a declaration is one all the same.
-            statement = f"extern {statement}"
-        if not statement.startswith("extern") or "(" not in statement:
-            continue
-        read = declaration(statement)
-        if read is None:
-            skipped += 1
-            continue
-        functions[str(read.pop("name"))] = read
+    functions, skipped = functions_of(
+        statements(compiler.run("-E", "-", stdin=compiler.includes), own)
+    )
+    if hints.get("by_header"):
+        functions, skipped = whole_library(compiler, headers, tuple(hints.get("without", ())))
+        compiler.flags.append("-D_GNU_SOURCE")
     with tempfile.TemporaryDirectory() as scratch:
+        kinds = kinds_of(compiler, functions, Path(scratch)) if hints.get("by_header") else {}
         groups = hints.get("constants", {})
         assert isinstance(groups, dict)
         valued = constants(compiler, groups, own, Path(scratch))
@@ -339,6 +456,7 @@ def harvest(hints: dict[str, object], prefix: Path | None, headers_only: bool) -
         "constants": valued,
         "parameters": hints.get("parameters", {}),
         "types": hints.get("types", {}),
+        **({"kinds": kinds} if kinds else {}),
         "profiles": shapes,
     }
     out.write_text(json.dumps(described, indent=1) + "\n")
@@ -347,6 +465,17 @@ def harvest(hints: dict[str, object], prefix: Path | None, headers_only: bool) -
         f"{sum(len(group['values']) for group in valued.values())} constants, "
         f"{len(shapes)} function profiles"
     )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("hints", type=Path, nargs="+", help="hints files, tools/abi/hints/*.toml")
+    parser.add_argument("--prefix", type=Path, help="where the library is, if not the system's")
+    parser.add_argument("--no-profiles", action="store_true", help="read the headers only")
+    args = parser.parse_args()
+    for path in args.hints:
+        harvest(tomllib.loads(path.read_text()), args.prefix, args.no_profiles)
+    return 0
 
 
 if __name__ == "__main__":

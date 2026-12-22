@@ -57,6 +57,49 @@ def test_a_header_declaration_is_read_into_types_and_names() -> None:
     )
     assert libc is not None and libc["parameters"][1] == ["void *", "buf"]
     assert read("extern int (*signal(int, int (*)(int)))(int)") is None, "not read, not guessed"
+    called = read(
+        "extern int walk (const char *at, int (*__each) (const char *, ...), void (*) (void))"
+    )
+    assert called is not None and called["parameters"][1:] == [
+        ["int (*)(const char *, ...)", "each"], ["void (*)(void)", ""]
+    ]  # fmt: skip
+
+
+def test_a_function_is_in_the_header_a_program_includes_for_it() -> None:
+    """What the C preprocessor says of three files: a public header, a private one it
+    includes, and another public one inside the first."""
+    harvest = _harvest()
+    text = "\n".join((
+        '# 1 "/usr/include/time.h" 1 3', "extern int one (void);",
+        '# 1 "/usr/include/bits/types.h" 1 3', "extern int two (int);",
+        '# 2 "/usr/include/time.h" 2 3', '# 1 "/usr/include/sys/time.h" 1 3',
+        'int three (void) __asm__ ("" "__three");', '# 3 "/usr/include/time.h" 2 3',
+        "extern int f (int (*[2]) (void));", "struct s { int a; };",
+    ))  # fmt: skip
+    found = harvest.by_header(text, ["time.h", "sys/time.h"])
+    functions, unread = harvest.functions_of(found["time.h"])
+    assert (list(functions), unread) == (["one", "two"], 1)
+    functions, unread = harvest.functions_of(found["sys/time.h"])
+    assert (functions["three"]["symbols"], unread) == (["__three"], 0)
+
+
+def test_the_c_library_says_what_a_call_takes_and_which_header_shows_it() -> None:
+    libc = interfaces().functions
+    read = libc["read"]
+    assert (read.library, read.headers, read.needs) == ("libc", ("unistd.h",), "")
+    assert (read.takes, read.gives) == (("i4", "p8", "u8"), "i8")
+    assert libc["__printf_chk"].needs == "checked" and libc["pipe2"].needs == "gnu"
+    assert libc["pthread_create"].declaration == (
+        "int pthread_create(pthread_t *newthread, const pthread_attr_t *attr,"
+        " void *(*start_routine)(void *), void *arg)"
+    )
+    # What the project file would keep of such a function of the program's own.
+    assert libc["ldexp"].signature == {
+        "params": 2, "returns": True, "param_sizes": {"0": 8, "1": 4}, "reals": [0],
+        "return_size": 8, "return_signed": False, "returns_real": True,
+    }  # fmt: skip
+    # A name the linker knows a function by leads to the function.
+    assert libc["scanf"].name == "scanf" and libc["__isoc99_scanf"] is libc["scanf"]
 
 
 def test_the_committed_interface_says_what_the_header_says() -> None:

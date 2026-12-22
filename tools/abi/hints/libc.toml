@@ -1,0 +1,24 @@
+# The C library, as the headers of a Linux machine declare it: the types of its functions,
+# and which header a program that calls one has to include.
+library = "libc"
+by_header = true
+profiles = false
+# The same functions again for the `_FloatN` types, which no program calls by these names.
+without = ["f32", "f64", "f128", "f32x", "f64x"]
+own = ["/usr/include/"]
+headers = [
+    "stdio.h", "stdlib.h", "string.h", "strings.h", "ctype.h", "math.h", "time.h", "signal.h",
+    "setjmp.h", "locale.h", "wchar.h", "wctype.h", "errno.h", "fenv.h", "inttypes.h",
+    "unistd.h", "fcntl.h", "pthread.h", "semaphore.h", "sched.h", "dirent.h", "dlfcn.h",
+    "poll.h", "termios.h", "pwd.h", "grp.h", "shadow.h", "netdb.h", "ifaddrs.h", "getopt.h",
+    "glob.h", "fnmatch.h", "regex.h", "syslog.h", "libgen.h", "mqueue.h", "aio.h", "spawn.h",
+    "search.h", "ucontext.h", "iconv.h", "nl_types.h", "langinfo.h", "err.h", "error.h",
+    "arpa/inet.h", "netinet/in.h", "net/if.h",
+    "sys/types.h", "sys/stat.h", "sys/socket.h", "sys/wait.h", "sys/time.h", "sys/times.h",
+    "sys/mman.h", "sys/select.h", "sys/ioctl.h", "sys/resource.h", "sys/uio.h", "sys/un.h",
+    "sys/utsname.h", "sys/statvfs.h", "sys/file.h", "sys/ipc.h", "sys/shm.h", "sys/sem.h",
+    "sys/msg.h", "sys/epoll.h", "sys/eventfd.h", "sys/inotify.h", "sys/signalfd.h",
+    "sys/timerfd.h", "sys/ptrace.h", "sys/prctl.h", "sys/random.h", "sys/sendfile.h",
+    "sys/mount.h", "sys/reboot.h", "sys/klog.h", "sys/sysinfo.h", "sys/auxv.h",
+    "sys/personality.h",
+]
