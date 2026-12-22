@@ -176,6 +176,14 @@ def load(tmp_path: Path, name: str, **options: str | int) -> ProgramDB:
     return load_binary(CORPUS / name, tmp_path / "p.ouro", options=options or None)
 
 
+def test_a_marker_the_assembler_left_names_nothing(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.add_symbol(0x10, "$d", "label")
+        program.add_symbol(0x20, "$d", "label")
+        program.add_symbol(0x20, "table", "object")
+        assert [program.name_at(address) for address in (0x10, 0x20)] == [None, "table"]
+
+
 def test_elf_loader(tmp_path: Path) -> None:
     with load(tmp_path, "elf-x86_64/data.O0") as program:
         assert program.meta("loader") == "elf"

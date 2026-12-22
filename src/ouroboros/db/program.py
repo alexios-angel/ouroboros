@@ -577,7 +577,8 @@ class ProgramDB:
         row = self._db.execute("SELECT name FROM functions WHERE entry = ?", (address,)).fetchone()
         if row is None:
             row = self.label_at(address)
-        return None if row is None else row[0]
+        # A marker the assembler left says what kind of bytes follow, and names nothing.
+        return None if row is None or row[0].startswith("$") else row[0]
 
     def label_at(self, address: int) -> tuple[str, str] | None:
         """The name of the primary label at `address`, and where it came from."""
