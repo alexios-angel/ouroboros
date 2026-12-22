@@ -91,6 +91,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.c_outline",
     "ouroboros.passes.c_pointers",
     "ouroboros.passes.c_library",
+    "ouroboros.passes.c_convert",
     "ouroboros.passes.cs_raise",
     "ouroboros.codegen.c_printer",
     "ouroboros.codegen.c_high",
