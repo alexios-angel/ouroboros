@@ -325,6 +325,36 @@ def test_a_watched_statement_or_block_is_marked_where_it_is_first_come_to(
     assert (found.marks[step].variables, found.marks[body].variables) == ({x: 0}, {x: 1})
 
 
+def test_a_run_notes_which_ways_each_comparison_came_out(basic: Analysis) -> None:
+    """`x = 0; while (x < 2) x = x + 1; z = x == 2;`: the loop's test came out both ways, and
+    the other comparison is noted though nothing asks for its truth."""
+    f = Built(U32)
+    x = f.local("x")
+    f.statement(f.assign(x, number(f, 0, U32)))
+    below = operation(f, "<", f.read(x), number(f, 2, U32))
+    with f.loop(below):
+        f.statement(f.assign(x, operation(f, "+", f.read(x), number(f, 1, U32))))
+    same = operation(f, "==", f.read(x), number(f, 2, U32))
+    f.statement(f.assign(f.local("z", same.type), same))
+    f.returning(f.read(x))
+    assert ran(f, basic).ways == {below: {True, False}, same: {True}}
+
+
+def test_a_run_notes_which_way_each_value_asked_for_its_truth_came_out(basic: Analysis) -> None:
+    """`x = 2; if (3) return !x ? x : x && y || x;` with nothing known of `y`: each is noted
+    where it is known, and one that only counts is not."""
+    f = Built(U32)
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(x, number(f, 2, U32)))
+    first, second, last = (f.read(x) for _ in range(3))
+    denied, three = negated(f, first), number(f, 3, U32)
+    either = operation(f, "||", operation(f, "&&", second, f.read(y)), last)
+    with f.branch(three):
+        f.returning(f.select(denied, f.read(x), either))
+    true = {value: {True} for value in (three, first, second, last)}
+    assert ran(f, basic).ways == true | {denied: {False}}
+
+
 def element(f: Built, array: SSAValue, index: int) -> SSAValue:
     """`array[index]`, as a place."""
     operands = [f.read(array), number(f, index)]

@@ -316,8 +316,9 @@ class Memory(dict[int, int | None]):
 class Ran:
     """What one run did: whether it reached its end, or why it stopped; what it gave
     back; how many times each statement ran; the calls it made and what it stored outside
-    its own memory, in order; each read of memory, by the operation that made it; and
-    what each watched operation worked out, with the variables and the memory then.
+    its own memory, in order; each read of memory, by the operation that made it; what
+    each watched operation worked out, with the variables and the memory then; and which
+    ways each comparison, and each value asked for its truth, came out.
 
     An event is `("store", address, size, value)` or `("call", callee, arguments, given,
     changes)`: an argument is its value, its type and the text of a string literal it
@@ -334,6 +335,7 @@ class Ran:
         default_factory=dict
     )
     marks: dict[Operation | Block, Mark] = field(default_factory=dict)
+    ways: dict[SSAValue, set[bool]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,9 +640,17 @@ class Machine:
 
     def truth(self, region: Region) -> bool:
         value = self.worked(region)
-        if value is None:
+        test = c.expression_of(region)
+        assert test is not None
+        if self.asked(test, value) is None:
             raise Stuck("a test of an unknown value")
         return value != 0
+
+    def asked(self, test: SSAValue, value: int | None) -> int | None:
+        """The value of `test`, with which way it came out noted where it is known."""
+        if value is not None:
+            self.ran.ways.setdefault(test, set()).add(value != 0)
+        return value
 
     def worked(self, region: Region) -> int | None:
         """What an expression region works out, its operations worked out in order."""
@@ -791,15 +801,16 @@ class Machine:
         a, b = self.at[op.lhs], self.at[op.rhs]
         symbol = op.op.data
         if symbol in ("&&", "||"):
-            return joined(symbol, a, b)
-        return self.operated(symbol, a, self.kind_of(op.lhs), b, self.kind_of(op.rhs))
+            return joined(symbol, self.asked(op.lhs, a), self.asked(op.rhs, b))
+        value = self.operated(symbol, a, self.kind_of(op.lhs), b, self.kind_of(op.rhs))
+        return self.asked(op.result, value) if symbol in COMPARE else value
 
     def unary(self, op: c.UnaryOp) -> int | None:
         a = self.at[op.operand]
         if a is None:
             return None
         if op.op.data == "!":
-            return int(a == 0)
+            return int(self.asked(op.operand, a) == 0)
         kind = promoted(self.kind_of(op.operand))
         if kind[2] == REAL:
             return a ^ 1 << (kind[0] - 1)  # Its sign is its top bit.
@@ -811,7 +822,7 @@ class Machine:
         return None if a is None else converted(a, self.kind_of(op.operand), kind)
 
     def select(self, op: c.SelectOp) -> int | None:
-        test = self.at[op.cond]
+        test = self.asked(op.cond, self.at[op.cond])
         kind = self.kind_of(op.result)
         then, otherwise = (
             None if self.at[side] is None else converted(self.at[side], self.kind_of(side), kind)

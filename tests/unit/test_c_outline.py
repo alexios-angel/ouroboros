@@ -895,23 +895,29 @@ def test_a_function_stands_for_statements_of_a_larger_caller_where_it_saves_enou
     arm: Analysis, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The copy of `apply` in `main` is written as the call, but not were `main` no larger
-    than `apply`, nor were a call to save more than the copy holds."""
+    than `apply`, nor were a call to save more than the copy holds. Where something in it
+    came out one way in every run it is run more often, and is the call still."""
     function = raised(arm, "main", "c_copies")
     span = max((span for span in spans(function) if span.calls == {"*"}), key=lambda s: s.size)
     machine = Machine(function, arm.program, arm.pointer_size, {})
     needs = Needs(function)
     before = needs.needed(set())
 
-    def stands(caller: str) -> bool:
-        outliner = Outliner(function, FunctionContext(arm, named_in(arm, caller).entry, {}))
-        runs = outliner.tested(machine, frozenset([span.statements[0], span.end]))
-        return outliner.stood_for(span, runs, machine, needs, before)
+    value = next(op for op in span.ops() if op.results and not isinstance(op, c.ConstOp)).results[0]
 
-    assert not stands("apply")
+    def stands(caller: str) -> tuple[bool, int]:
+        outliner = Outliner(function, FunctionContext(arm, named_in(arm, caller).entry, {}))
+        outliner.watched = frozenset([span.statements[0], span.end])
+        runs = outliner.tested(machine, outliner.watched)
+        for run in runs:
+            run.ways[value] = {True}
+        return outliner.stood_for(span, runs, machine, needs, before), len(runs)
+
+    assert stands("apply") == (False, 32)
     with monkeypatch.context() as patched:
         patched.setattr(c_outline, "GAIN", span.size)
-        assert not stands("main")
-    assert stands("main")
+        assert stands("main") == (False, 32)
+    assert stands("main") == (True, 256)
 
 
 # Algorithms
@@ -1171,9 +1177,10 @@ def test_a_string_walked_to_its_zero_is_the_algorithm_of_it_where_the_output_ask
         assert all(run.finished for run in runs) and runs[0].value == runs[1].value, seed
 
 
-def counted() -> Built:
+def counted(asking: Callable[[Built, SSAValue], SSAValue] | None = None) -> Built:
     """`n = 0; i = 0; while (i < 32) { n += (x >> i) & 1; i++; } return n;`, the count of
-    the ones of `x`, taken bit by bit."""
+    the ones of `x`, taken bit by bit; with `asking`, `if (asking) n = 0;` before the end,
+    or `n = lost;` of a variable nothing sets where `asking` is `odd`."""
     f = Built(U32)
     x = param(f, "x", U32)
     n, i = f.local("n", U32), f.local("i", U32)
@@ -1183,8 +1190,52 @@ def counted() -> Built:
         bit = f.binary("&", f.binary(">>", f.read(x), f.read(i)), number(f, 1, U32))
         f.statement(f.assign(n, bit, "+"))
         stepped(f, i)
+    if asking is not None:
+        lost = f.read(f.local("lost", U32)) if asking is odd else number(f, 0, U32)
+        with f.branch(asking(f, x)):
+            f.statement(f.assign(n, lost))
     f.returning(f.read(n))
     return f
+
+
+def zeros(f: Built, x: SSAValue) -> SSAValue:
+    """`x == 0 && y == 0`, for a second parameter `y`."""
+    y = param(f, "y", U32)
+    return f.binary("&&", *(f.binary("==", f.read(p), number(f, 0, U32)) for p in (x, y)))
+
+
+def hidden(f: Built, x: SSAValue) -> SSAValue:
+    """`x * 3 == 123456789`."""
+    tripled = f.binary("*", f.read(x), number(f, 3, U32))
+    return f.binary("==", tripled, number(f, 123456789, U32))
+
+
+def odd(f: Built, x: SSAValue) -> SSAValue:
+    """`x & 1`."""
+    return f.binary("&", f.read(x), number(f, 1, U32))
+
+
+def test_an_algorithm_stands_for_work_only_where_all_it_asks_came_out_both_ways(
+    data: Analysis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`if (x == 0 && y == 0) n = 0;` after a count of the ones of `x` changes nothing,
+    which more tests show; what `if (x * 3 == 123456789) n = 0;` does no test shows, nor
+    what `if (x & 1) n = lost;` does, as none knows `lost`, and the count does not stand
+    for work that holds either."""
+    more, asked = Outliner.further, []
+
+    def further(self: Outliner, machine: Machine, runs: list[Ran]) -> bool:
+        asked.append(more(self, machine, runs))
+        return asked[-1]
+
+    monkeypatch.setattr(Outliner, "further", further)
+    entry = named_in(data, "main").entry
+    for asking, wanted in ((zeros, 1), (hidden, 0), (odd, 0)):
+        asked.clear()
+        f = counted(asking)
+        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, ABSTRACT))
+        assert len(applied_in(f.function)) == wanted and asked[0], asking
+        assert wanted or asked == [True, True, True, False], "32 runs, doubled up to 256"
 
 
 def test_a_loop_that_counts_each_bit_is_the_count_of_ones_where_the_output_asks(

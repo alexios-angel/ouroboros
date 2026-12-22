@@ -80,9 +80,11 @@ from ouroboros.sleigh.types import OPCODES, Varnode
 # The abstractions of `cs` that work is found to be by testing, where the output asks for
 # abstractions: those a loop can be written for in many ways, more than patterns find.
 ALGORITHMS = ("gcd", "strlen", "fnv1a32", "popcount")
-# How many made-up inputs a function is run on, and in how many a value must be known.
+# How many made-up inputs a function is run on, and in how many a value must be known;
+# and how many at the most, where something came out one way in every one of them.
 TESTS = 32
 ENOUGH = 12
+MANY = 256
 # How many operations a call must save, at the least.
 GAIN = 4
 # The most statements a run of statements that acts holds.
@@ -607,8 +609,8 @@ class Seen:
 
 class Inputs:
     """Made-up inputs, test by test: numbers at the edges and the function's own
-    constants first, then small numbers drawn from a seeded generator. An address points
-    at memory nobody wrote."""
+    constants first, then those again and small numbers, the smallest the most, drawn from
+    a seeded generator. An address points at memory nobody wrote."""
 
     def __init__(self, function: c.FuncOp) -> None:
         constants = sorted(
@@ -628,7 +630,9 @@ class Inputs:
             if test < len(self.edges):
                 return fit(self.edges[(test + tag) % len(self.edges)], kind)
             drawn = random.Random(f"{test}:{tag}")
-            bits = drawn.choice((6, 12, 20))
+            bits = drawn.choice((0, 1, 6, 12, 20, None))
+            if bits is None:
+                return fit(drawn.choice(self.edges), kind)
             return fit(drawn.randrange(-(1 << bits), 1 << bits), kind)
 
         return given
@@ -670,6 +674,8 @@ class Outliner:
         asked = context.options.get("c_outline", {}).get("abstractions")
         own = function.sym_name.data
         self.algorithms = [name for name in ALGORITHMS if name != own] if asked else []
+        # What the runs note the value of, and where.
+        self.watched: frozenset[Operation | Block] = frozenset()
         # What a call made here gave back where it read nothing a test makes up.
         self.kept: dict[tuple[int, tuple[int, ...]], int | None] = {}
 
@@ -691,12 +697,23 @@ class Outliner:
         program = self.analysis.program
         machine = Machine(self.function, program, self.analysis.pointer_size, self.layouts)
         watched = {work.top for work in works} | {span.statements[0] for span in acted}
-        runs = self.tested(machine, frozenset(watched | {span.end for span in acted}))
+        self.watched = frozenset(watched | {span.end for span in acted})
+        runs = self.tested(machine, self.watched)
         return any(self.outlined(work, runs, machine, needs) for work in works) or any(
             self.stood_for(span, runs, machine, needs, before) for span in acted
         )
 
-    def tested(self, machine: Machine, watched: frozenset[Operation | Block]) -> list[Ran]:
+    def further(self, machine: Machine, runs: list[Ran]) -> bool:
+        """Twice the runs, for a match in which something came out one way in them all;
+        whether there were fewer than `MANY`."""
+        if len(runs) >= MANY:
+            return False
+        runs += self.tested(machine, self.watched, range(len(runs), 2 * len(runs)))
+        return True
+
+    def tested(
+        self, machine: Machine, watched: frozenset[Operation | Block], tests: range = range(TESTS)
+    ) -> list[Ran]:
         inputs = Inputs(self.function)
         program = self.analysis.program
         bigendian = self.analysis.language.bigendian
@@ -707,7 +724,7 @@ class Outliner:
                 RUN,
                 watched,
             )
-            for test in range(TESTS)
+            for test in tests
         ]
 
     def answer(self, machine: Machine, made: Answer) -> Answer:
@@ -758,7 +775,7 @@ class Outliner:
             found.spent.append(1 + sum(run.counts.get(op, 0) for op in statements))
         return found if len(found.tests) >= ENOUGH else None
 
-    def outlined(self, work: Work, runs: Sequence[Ran], machine: Machine, needs: Needs) -> bool:
+    def outlined(self, work: Work, runs: list[Ran], machine: Machine, needs: Needs) -> bool:
         seen = self.seen(work, runs)
         if seen is None or (len(set(seen.values)) < 2 and not any(seen.reads)):
             return False
@@ -772,14 +789,26 @@ class Outliner:
             (row.name, self.tried(row.arity, atoms, partial(works_out, row, seen, kind)))
             for row in rows
         )
-        for callee, chosen in chain(found, tried):
-            if chosen is not None and self.saves(work, chosen, needs):
-                self.replace(work, callee, chosen)
-                # All a function does goes, though the call reads what it set: the call is of
-                # the parameters as they were given.
-                Needs(self.function).sweep(work.dead, work.whole)
-                return True
-        return False
+        matches = (
+            (callee, chosen)
+            for callee, chosen in chain(found, tried)
+            if chosen is not None and self.saves(work, chosen, needs)
+        )
+        callee, chosen = next(matches, (None, ()))
+        if callee is None:
+            return False
+        if not settled(work.ops(), seen, runs):
+            if self.further(machine, runs):
+                return self.outlined(work, runs, machine, needs)
+            # A function of the program is like the work in its code as well, and may ask
+            # what never comes out another way; an algorithm has the tests alone.
+            if isinstance(callee, str):
+                return False
+        self.replace(work, callee, chosen)
+        # All a function does goes, though the call reads what it set: the call is of the
+        # parameters as they were given.
+        Needs(self.function).sweep(work.dead, work.whole)
+        return True
 
     def search(
         self, function: Function, atoms: list[Atom], seen: Seen, kind: Kind
@@ -860,7 +889,7 @@ class Outliner:
     def stood_for(
         self,
         span: Span,
-        runs: Sequence[Ran],
+        runs: list[Ran],
         machine: Machine,
         needs: Needs,
         before: set[Operation],
@@ -875,10 +904,13 @@ class Outliner:
         replayed = Replayed(self, span, seen, machine)
         for function in self.acting.nearest(c_words(span.ops()), NEAREST, self.size, span.calls):
             chosen = self.tried(self.arity(function), atoms, partial(replayed.agrees, function))
-            if chosen is not None and spares(span, chosen):
-                stand_in(span, call_statement(function, chosen, span.live))
-                swept(self.function, before)
-                return True
+            if chosen is None or not spares(span, chosen):
+                continue
+            if not settled(span.ops(), seen, runs) and self.further(machine, runs):
+                return self.stood_for(span, runs, machine, needs, before)
+            stand_in(span, call_statement(function, chosen, span.live))
+            swept(self.function, before)
+            return True
         return False
 
     def arity(self, function: Function) -> int:
@@ -1290,6 +1322,18 @@ def span_seen(span: Span, runs: Sequence[Ran], program: ProgramDB) -> Seen | Non
         found.events.append(run.events[start.events : end.events])
         found.after.append(own_bytes(end.memory))
     return found if len(found.tests) >= ENOUGH else None
+
+
+def settled(ops: Iterable[Operation], seen: Seen, runs: Sequence[Ran]) -> bool:
+    """Whether everything the operations `ops` ask, but a constant, came out both ways in
+    the tests that knew what they gave: what they do the way none took, none has shown."""
+    # ponytail: a case of a `switch` that no test took is not asked about.
+    ways: dict[SSAValue, set[bool]] = {}
+    for test in seen.tests:
+        for value, came in runs[test].ways.items():
+            ways.setdefault(value, set()).update(came)
+    asked = (result for op in ops for result in op.results if not isinstance(op, c.ConstOp))
+    return all(len(ways.get(value, (0, 1))) == 2 for value in asked)
 
 
 def read_in(run: Ran, ops: set[Operation], program: ProgramDB) -> set[int]:

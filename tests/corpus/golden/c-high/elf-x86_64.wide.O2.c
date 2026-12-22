@@ -5,36 +5,10 @@
 int main(int argc, char **argv)
 {
     uint64_t local_1 = (int64_t)argc + 0xffff;
-    uint64_t local_2 = local_1 * 0x123456789abcdef;
-    uint8_t *local_3 = (uint8_t *)*argv;
-    uint8_t local_4 = *local_3;
-    uint32_t local_5;
-    if (local_4 == 0) {
-        local_5 = 0x811c9dc5;
-    } else {
-        uint32_t local_6 = local_4;
-        local_5 = 0x811c9dc5;
-        while (1) {
-            uint8_t *local_7 = local_3 + 1;
-            local_5 = (local_6 ^ local_5) * 0x1000193;
-            uint8_t local_8 = local_3[1];
-            local_6 = local_8;
-            if (local_8 == 0) break;
-            local_3 = local_7;
-        }
-    }
-    uint32_t local_9;
-    if (local_2 == 0) {
-        local_9 = 0;
-    } else {
-        local_9 = 0;
-        do {
-            local_9++;
-            local_2 &= local_2 - 1;
-        } while (local_2 != 0);
-    }
-    uint8_t local_10 = (uint8_t)argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (0xdeadbeef << local_10) | (0xdeadbeef >> (32 - local_10)), local_9, local_5);
+    uint8_t *local_2 = (uint8_t *)*argv;
+    uint32_t local_3 = *local_2 == 0 ? 0x811c9dc5 : hash(local_2);
+    uint8_t local_4 = (uint8_t)argc & 0x1f;
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (0xdeadbeef << local_4) | (0xdeadbeef >> (32 - local_4)), (uint32_t)popcount(local_1 * 0x123456789abcdef), local_3);
     return argc - 1;
 }
 
