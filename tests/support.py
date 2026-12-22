@@ -3,6 +3,8 @@ and how to hold two functions of the decompiler against each other."""
 
 from __future__ import annotations
 
+import gzip
+import json
 import shutil
 import struct
 import sys
@@ -91,6 +93,11 @@ def analysed(scratch: Path, binary: Path) -> Iterator[Analysis]:
             yield analysis
         finally:
             analysis.close()
+
+
+def clang_tree(name: str) -> dict[str, Any]:
+    """The tree clang made of a C fixture (`tools/corpus/make_csource.py`)."""
+    return json.loads(gzip.decompress((CORPUS / "csource" / f"{name}.json.gz").read_bytes()))
 
 
 def decompile_binaries() -> list[Path]:

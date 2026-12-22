@@ -262,7 +262,7 @@ class Types:
         """Where the members of a structure or a union lie."""
         if record.name not in self._layouts:
             if record.name not in self.records:
-                raise CTypeError(f"nothing says what `{record.name}` holds")
+                raise CTypeError(f"where the members of `{record.name}` lie is not known")
             self._layouts[record.name] = self._laid_out(record.name)
         return self._layouts[record.name]
 
