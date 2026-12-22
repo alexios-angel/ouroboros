@@ -103,7 +103,8 @@ class Abstraction:
     """A piece of work as programmers name it: how many values it takes, what it gives,
     its names in C and in C++, each with the first version that has it, and whether it
     reads memory, as `strlen` reads a string. A name may hold `{bits}`, the width of the
-    first value."""
+    first value, and `{long}`, an `ll` where that is more than an `int` has: a `long` is no
+    wider than one on Windows."""
 
     name: str
     arity: int
@@ -116,7 +117,7 @@ class Abstraction:
         """Its name in `target`: the one of the latest version not after the target's."""
         names = self.cxx if target.language == "c++" else self.c
         found = [name for since, name in names if not since or target.at_least(since)]
-        return found[-1].format(bits=bits)
+        return found[-1].format(bits=bits, long="ll" if bits > 32 else "")
 
 
 ABSTRACTIONS = {
@@ -124,7 +125,9 @@ ABSTRACTIONS = {
     for row in (
         Abstraction("min", 2, lambda v, bits, load: min(v), (("", "min"),), (("", "std::min"),)),
         Abstraction("max", 2, lambda v, bits, load: max(v), (("", "max"),), (("", "std::max"),)),
-        Abstraction("abs", 1, lambda v, bits, load: abs(v[0]), (("", "abs"),), (("", "std::abs"),)),
+        Abstraction(
+            "abs", 1, lambda v, bits, load: abs(v[0]), (("", "{long}abs"),), (("", "std::abs"),)
+        ),
         Abstraction(
             "clamp",
             3,
@@ -156,7 +159,8 @@ ABSTRACTIONS = {
         Abstraction(
             "gcd",
             2,
-            lambda v, bits, load: math.gcd(*v),
+            # The function the listing defines for it takes no negative numbers.
+            lambda v, bits, load: math.gcd(*v) if min(v) >= 0 else None,
             (("", "gcd"),),
             (("", "gcd"), ("c++17", "std::gcd")),
         ),

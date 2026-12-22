@@ -1317,6 +1317,8 @@ def test_abstractions_are_named_as_each_language_and_version_names_them() -> Non
     assert rotl.spelled(Target.of("c"), 32) == "rotl32"
     assert rotl.spelled(Target.of("c++", "c++17"), 64) == "rotl64"
     assert rotl.spelled(Target.of("c++", "c++20"), 32) == "std::rotl"
+    size = cs.ABSTRACTIONS["abs"]
+    assert [size.spelled(Target.of("c"), bits) for bits in (32, 64)] == ["abs", "llabs"]
     assert (largest.spelled(Target.of("c"), 8), largest.spelled(Target.of("c++"), 8)) == (
         "max",
         "std::max",
@@ -1324,6 +1326,8 @@ def test_abstractions_are_named_as_each_language_and_version_names_them() -> Non
     divisor = cs.ABSTRACTIONS["gcd"]
     targets = (Target.of("c"), Target.of("c++", "c++14"), Target.of("c++", "c++17"))
     assert [divisor.spelled(target, 32) for target in targets] == ["gcd", "gcd", "std::gcd"]
+    given = [divisor.work(pair, 32, lambda *place: None) for pair in ((4, 6), (-4, 6))]
+    assert given == [2, None], "the function takes no negative number"
     kept = cs.ABSTRACTIONS["clamp"]
     assert [kept.spelled(target, 32) for target in targets] == ["clamp", "clamp", "std::clamp"]
     length, hashed = cs.ABSTRACTIONS["strlen"], cs.ABSTRACTIONS["fnv1a32"]
