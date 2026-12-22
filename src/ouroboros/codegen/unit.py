@@ -48,6 +48,11 @@ SHOWS = {
     "sys/timerfd.h": ["time.h"], "sys/wait.h": ["signal.h"],
 }  # fmt: skip
 
+# What `main` takes from the system, and what the program's own is called where it is not one
+# the language allows.
+GIVEN = {"argc": "int", "argv": "char **", "envp": "char **"}
+OWN_MAIN = "own_main"
+
 Piece = tuple[str, str]
 
 
@@ -93,10 +98,21 @@ class Unit:
         called = self.called.keys() - self.own.keys()
         parts = [*helpers(called, self.mentioned), *self.structures]
         parts += ["\n".join(self.declarations(pieces)), "\n".join(data)]
+        return self.named(parts, texts)
+
+    def named(self, parts: list[str], texts: dict[int, str]) -> tuple[list[str], dict[int, str]]:
+        """Both with other names for the program's own functions and objects where a header or
+        the language has a use for the name."""
         taken = self.taken_names()
+        main = self.own.get("main")
+        heading = "int main(void)" if main is None else _heading(tokens(texts[main]))
+        if not _is_allowed(heading):
+            taken["main"] = OWN_MAIN
         # A header may be called what a function is, as that of `time` is.
         parts = [self.headers(), *(rename(part, taken) for part in parts)]
         texts = {entry: rename(text, taken) for entry, text in texts.items()}
+        if main is not None and "main" in taken:
+            texts[main] += f"\n{_caller(heading)}"
         return [f"{part.rstrip()}\n" for part in parts if part], texts
 
     def taken_names(self) -> dict[str, str]:
@@ -406,6 +422,34 @@ def _heading(pieces: list[Piece]) -> str:
             break
         out.append("" if kind == "COMMENT" else piece)
     return "".join(out).strip()
+
+
+def _taken(heading: str) -> list[str]:
+    """The types of what a function takes, by its first line."""
+    listed = heading.partition("(")[2].removesuffix(")").split(",")
+    named = [(one.strip(), one.split()[-1].lstrip("*")) for one in listed]
+    return [kind for one, name in named if (kind := one.removesuffix(name).strip())]
+
+
+def _is_allowed(heading: str) -> bool:
+    """Whether the first line of `main` is one the language has."""
+    kinds = _taken(heading)
+    return heading.startswith("int ") and kinds == [*GIVEN.values()][: len(kinds)]
+
+
+def _caller(heading: str) -> str:
+    """The `main` the language asks for. It hands what the system gives it to the program's
+    own, whose first line is `heading`."""
+    given, passed = [*GIVEN], []
+    for kind in _taken(heading):
+        # The system puts none of the three where a floating-point number is looked for.
+        passed.append("0" if kind in REALS or not given else f"({kind}){given.pop(0)}")
+    used = [
+        f"{kind} {name}".replace("* ", "*") for name, kind in GIVEN.items() if name not in given
+    ]
+    call = f"{OWN_MAIN}({', '.join(passed)});"
+    body = f"{call}\n{INDENT}return 0;" if heading.startswith("void ") else f"return {call}"
+    return f"int main({', '.join(used) or 'void'})\n{{\n{INDENT}{body}\n}}\n"
 
 
 def _wrapped(declared: str, values: list[str], listed: bool) -> str:

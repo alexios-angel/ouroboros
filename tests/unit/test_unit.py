@@ -169,6 +169,49 @@ def test_a_header_shows_what_other_headers_say(program: ProgramDB, tmp_path: Pat
         assert accepted(text, "c", tmp_path), called
 
 
+# First lines `main` may have of its own, and the lines that then call it.
+STARTS = {
+    "int main(int argc, char **argv)": None,
+    "int main(int param_1)": None,
+    "int main(void)": None,
+    "uint32_t main(void)": ("int main(void)", "return own_main();"),
+    "int main(int a, uint64_t b)": (
+        "int main(int argc, char **argv)", "return own_main((int)argc, (uint64_t)argv);"
+    ),
+    "void main(double x, uint64_t a, uint8_t *b, char **c, int d)": (
+        "int main(int argc, char **argv, char **envp)",
+        "own_main(0, (uint64_t)argc, (uint8_t *)argv, (char **)envp, 0);\n    return 0;",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("language", ["c", "c++"])
+@pytest.mark.parametrize("first", STARTS)
+def test_main_is_called_by_one_the_language_allows(
+    first: str, language: str, program: ProgramDB, tmp_path: Path
+) -> None:
+    returned = "" if first.startswith("void") else "    return 1;\n"
+    # A function of the program's own may come before the call or after it.
+    user = "void f(void)\n{\n    g((uint64_t)main);\n}\n"
+    text = written(
+        program,
+        user,
+        f"{first}\n{{\n    f();\n{returned}}}\n",
+        user.replace("f(", "h("),
+        language=language,
+    )
+    if STARTS[first] is None:
+        assert text.endswith(
+            f"\n{first}\n{{\n    f();\n    return 1;\n}}\n\n{user.replace('f(', 'h(')}"
+        )
+        return
+    heading, call = STARTS[first]
+    own = first.replace("main", "own_main")
+    assert f"{own}\n{{\n    f();\n{returned}}}\n\n{heading}\n{{\n    {call}\n}}\n" in text
+    assert f"\n{own};\n" in text and text.count("g((uint64_t)own_main);") == 2
+    assert accepted(text, language, tmp_path)
+
+
 CALLS = """\
 uint64_t f(uint64_t param_1)
 {
