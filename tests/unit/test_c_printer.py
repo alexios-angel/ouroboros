@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 from xdsl.dialects import func
-from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region
 
 from ouroboros.codegen.c_printer import CSyntax, CxxSyntax
@@ -20,6 +20,7 @@ from ouroboros.codegen.printer import Printer, quote
 from ouroboros.codegen.rust_printer import RustSyntax
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
+    BranchIndOp,
     CallIndOp,
     ConstOp,
     InputOp,
@@ -87,7 +88,7 @@ OWN = {
 
 def printed(name: str, made: list[Operation], syntax: type[Printer] = CSyntax) -> str:
     """A function that gives what the last operation does, or nothing where there is none."""
-    given = [made[-1].results[0]] if made else []
+    given = made[-1].results[:1] if made else []
     body = Block([*made, ReturnOp.build(operands=[given])])
     module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
     program = SimpleNamespace(function_named=OWN.get)
@@ -184,6 +185,14 @@ def test_an_address_is_called_as_a_function_of_the_types_it_is_given(
     alone = CallIndOp.build(operands=[target, []], result_types=[[int_type(4)]])
     text = printed("f", [*address, *first, second, alone, called], syntax)
     assert used in text and unused in text
+
+
+def test_a_jump_to_an_address_worked_out_goes_through_a_pointer() -> None:
+    address = [*operations(0, 8)]
+    jump = BranchIndOp.build(
+        operands=[address[0].results[0]], properties={"targets": ArrayAttr([])}, successors=[[]]
+    )
+    assert "    goto *(void *)param_1;\n" in printed("f", [*address, jump])
 
 
 @pytest.mark.parametrize(

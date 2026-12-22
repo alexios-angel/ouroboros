@@ -264,7 +264,7 @@ class CSyntax(Printer):
         return [f"}} while ({test});"]
 
     def computed_jump(self, text: str) -> str:
-        return f"goto *{text};"
+        return f"goto *(void *){text};"
 
     @property
     def is_main(self) -> bool:
