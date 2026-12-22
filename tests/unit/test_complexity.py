@@ -175,6 +175,26 @@ def test_every_function_of_a_file_is_scored() -> None:
     assert summary("") == "structure of 0 functions"
 
 
+def test_what_stands_beside_the_functions_of_a_file_is_read() -> None:
+    text = """\
+#define TWICE(name, made) \\
+int name(int x) \\
+{ \\
+    return 2 * (made); \\
+}
+TWICE(both, x + 1)
+
+const uint8_t steps[2][2] = {{1, 2}, {3, 4}};
+static struct pair { int a, b; } pair = {.a = 1, .b = 2};
+
+int pick(int n, int m)
+{
+    return n < m ? (int)(char)n : m;
+}
+"""
+    assert [(score.name, score.cyclomatic) for score in functions(text)] == [("pick", 2)]
+
+
 def test_the_printed_c_of_the_corpus_is_read() -> None:
     goldens = sorted((CORPUS / "golden" / "c").glob("*.c"))
     assert goldens

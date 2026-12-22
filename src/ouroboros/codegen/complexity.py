@@ -46,7 +46,7 @@ from ouroboros.core.grammar import compiled
 _GRAMMAR = r"""
 start: (definition | declaration)*
 definition: head? block
-declaration: head? ";"
+declaration: head? (EQUAL soup)? ";"
 block: "{" _statement* "}"
 _statement: block | if_ | while_ | do_ | for_ | switch_ | case_ | default_
     | label | goto_ | jump | simple
@@ -64,16 +64,20 @@ simple: soup? ";"
 paren: "(" (soup | ";")* ")"
 index: "[" soup? "]"
 braces: "{" soup "}"
-soup: (_atom | braces | ":")+
+soup: _part (_part | LABEL)*
+_part: _atom | EQUAL | braces | ":"
 plain: _atom+
 head: _atom+
 _atom: paren | index | NAME | NUMBER | STRING | CHAR | OP | QUESTION
 
 LABEL.2: /(?!(?:default|case)\b)[A-Za-z_]\w*(?=\s*:(?!:))/
+// A line for the preprocessor, with the lines it goes on to.
+DIRECTIVE.3: /#(?:\\\n|[^\n])*/
 QUESTION: "?"
+EQUAL: "="
 OP: "->" | "++" | "--" | "<<=" | ">>=" | "<<" | ">>" | "<=" | ">=" | "==" | "!=" | "&&" | "||"
     | "-=" | "+=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
-    | "-" | "+" | "*" | "/" | "%" | "&" | "|" | "^" | "~" | "!" | "<" | ">" | "=" | "." | ","
+    | "-" | "+" | "*" | "/" | "%" | "&" | "|" | "^" | "~" | "!" | "<" | ">" | "." | ","
 %import ouro.NAME
 %import ouro.C_NUMBER -> NUMBER
 %import ouro.DOUBLE_QUOTED -> STRING
@@ -81,6 +85,7 @@ OP: "->" | "++" | "--" | "<<=" | ">>=" | "<<" | ">>" | "<=" | ">=" | "==" | "!="
 %import ouro.ANY_COMMENT -> COMMENT
 %import common.WS
 %ignore WS
+%ignore DIRECTIVE
 %ignore COMMENT
 """
 
@@ -191,11 +196,9 @@ def _score(definition: Tree) -> Score | None:
     # A definition with no brackets before its body is a structure, not a function.
     if not isinstance(head, Tree) or head is body or not any(head.find_data("paren")):
         return None
-    name = ""
-    for child in head.children:
-        if isinstance(child, Tree):
-            break
-        name = str(child)
+    # The name before the last brackets: a macro written before the function has some too.
+    named = [str(one) for one, after in pairwise(head.children) if isinstance(after, Tree)]
+    name = named[-1] if named else ""
     tokens = _tokens(definition)
     words = [str(token) for token in tokens]
     reader = _Reader(body)
