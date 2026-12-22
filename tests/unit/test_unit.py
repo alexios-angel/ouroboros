@@ -232,6 +232,34 @@ def test_a_variable_of_a_library_is_the_one_its_header_declares(
     assert accepted(text, language, tmp_path)
 
 
+SYMBOLS = """\
+uint64_t f(void)
+{
+    __isoc99_scanf("%lu", &total);
+    return __isoc23_strtol((char *)numbers, 0, 10) + scanf(hook) + __isoc99_fscanf(1);
+}
+"""
+
+
+@pytest.mark.parametrize("language", ["c", "c++"])
+def test_a_library_function_has_the_name_its_header_gives_it(
+    language: str, program: ProgramDB, tmp_path: Path
+) -> None:
+    add_object(program, "hook", 0x3000, bytes(8))
+    program.add_import(0x3000, "__isoc23_sscanf", "libc.so.6")
+    own = [
+        f"uint64_t {name}(uint64_t param_1)\n{{\n    return param_1;\n}}\n"
+        for name in ("scanf", "__isoc99_fscanf")
+    ]
+    text = written(program, SYMBOLS, *own, language=language)
+    assert "\nuint64_t hook = (uint64_t)sscanf;\n" in text
+    assert '    scanf("%lu", &total);\n' in text
+    # What the program has of its own is not the library's, by whatever name it goes.
+    own_calls = "own_scanf(hook) + own___isoc99_fscanf(1)"
+    assert f"    return strtol(numbers, 0, 10) + {own_calls};\n" in text
+    assert accepted(text, language, tmp_path)
+
+
 def test_a_header_shows_what_other_headers_say(program: ProgramDB, tmp_path: Path) -> None:
     for called, *names in SHOWN:
         own = [f"uint64_t {name}(void)\n{{\n    return 1;\n}}\n" for name in names]

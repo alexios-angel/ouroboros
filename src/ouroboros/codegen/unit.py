@@ -108,7 +108,7 @@ class Unit:
     def named(self, parts: list[str], texts: dict[int, str]) -> tuple[list[str], dict[int, str]]:
         """Both with other names for the program's own functions and objects where a header or
         the language has a use for the name."""
-        taken = self.taken_names() | self.declared_names()
+        taken = self.taken_names() | self.declared_names() | self.plain_names()
         main = self.own.get("main")
         heading = "int main(void)" if main is None else _heading(tokens(texts[main]))
         if not _is_allowed(heading):
@@ -133,6 +133,13 @@ class Unit:
             for name in [*self.own, *self.objects]
             if name in known and shown.issuperset(known[name].headers)
         }
+
+    def plain_names(self) -> dict[str, str]:
+        """What a library's functions are written as that the linker knows by another name than
+        a header does, as it knows `scanf` by `__isoc99_scanf`."""
+        known = interfaces().functions
+        named = self.called.keys() - self.own.keys() & known.keys()
+        return {symbol: known[symbol].name for symbol in named if known[symbol].name != symbol}
 
     def declared_names(self) -> dict[str, str]:
         """What a library's variables are written as: by the name a header has for each, with
