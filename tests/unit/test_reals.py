@@ -15,9 +15,9 @@ from xdsl.parser import Parser
 
 from ouroboros.abi.printf import REAL, takes
 from ouroboros.codegen.printer import decimal
+from ouroboros.core.floating import encode
 from ouroboros.dialects.high import High
 from ouroboros.dialects.pcode import CallOp, Pcode, ReturnOp, size_of
-from ouroboros.emulation.floating import encode
 from ouroboros.passes.c_eval import REAL as REAL_KIND
 from ouroboros.passes.c_eval import converted, real_operated
 from ouroboros.passes.lanes import take_from_lanes

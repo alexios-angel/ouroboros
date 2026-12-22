@@ -30,9 +30,9 @@ from typing import Any, ClassVar
 from xdsl.dialects.builtin import ArrayAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
+from ouroboros.core import floating
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
-from ouroboros.emulation import floating
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.c_variables import variable
 from ouroboros.sleigh.types import OPCODES

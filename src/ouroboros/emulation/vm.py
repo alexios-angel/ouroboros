@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
-from ouroboros.emulation import floating
+from ouroboros.core import floating
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import (
     BRANCH,

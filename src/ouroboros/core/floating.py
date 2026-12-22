@@ -62,7 +62,7 @@ def encode(value: float, size: int) -> int | None:
     return sign | (exponent - 1 + _EXTENDED_BIAS) << 64 | int(fraction * (1 << 64))
 
 
-def _divide(a: float, b: float) -> float:
+def divide(a: float, b: float) -> float:
     if b != 0:
         return a / b
     if a == 0 or math.isnan(a):
@@ -102,7 +102,7 @@ def operate(name: str, values: list[int], sizes: list[int], out: int) -> int | N
     elif name == "FLOAT_MULT":
         result = a * b
     elif name == "FLOAT_DIV":
-        result = _divide(a, b)
+        result = divide(a, b)
     elif name == "FLOAT_NEG":
         result = -a
     elif name == "FLOAT_ABS":

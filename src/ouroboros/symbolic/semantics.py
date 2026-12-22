@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ouroboros.emulation import floating
+from ouroboros.core import floating
 from ouroboros.sleigh.types import OPCODE_NUMBERS as OP
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr

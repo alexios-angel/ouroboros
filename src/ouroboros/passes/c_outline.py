@@ -52,10 +52,10 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.analysis.session import Analysis
+from ouroboros.core import floating
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import c, cs
-from ouroboros.emulation import floating
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.emulation.vm import INDIRECT, RETURNED, VM
 from ouroboros.passes.c_eval import (

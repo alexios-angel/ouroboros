@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation import floating
+from ouroboros.core import floating
 from ouroboros.emulation.engine import FAULT, Engine
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault
 from ouroboros.emulation.os.process import (

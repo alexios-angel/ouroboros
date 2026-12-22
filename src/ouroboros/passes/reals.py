@@ -24,6 +24,7 @@ from xdsl.dialects.builtin import ArrayAttr, IntAttr, UnitAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
+from ouroboros.core import floating
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     CallIndOp,
@@ -40,7 +41,6 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
-from ouroboros.emulation import floating
 from ouroboros.passes.cfg_to_scf import predecessors, successor_edges
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.ssa import Key, register_key

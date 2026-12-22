@@ -28,6 +28,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import Function
+from ouroboros.core import floating
 from ouroboros.core.languages import Target
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -49,7 +50,6 @@ from ouroboros.dialects.pcode import (
     opcode_of,
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
-from ouroboros.emulation import floating
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.merge import identity_loop
 from ouroboros.passes.prototype import library_function

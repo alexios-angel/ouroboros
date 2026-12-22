@@ -1073,7 +1073,7 @@ def test_the_old_cpp_string_grows_is_assigned_and_is_destroyed(tmp_path: Path) -
 
 def test_floating_point_is_computed_and_ftol_cuts_toward_zero(tmp_path: Path) -> None:
     # Wine: msvcrt/tests/misc.c style expectations for `_ftol`; IEEE for the arithmetic.
-    from ouroboros.emulation import floating
+    from ouroboros.core import floating
 
     def run(name: str, *numbers: float, size: int = 8, out: int = 8) -> int | None:
         bits = [floating.encode(n, size) or 0 for n in numbers]
