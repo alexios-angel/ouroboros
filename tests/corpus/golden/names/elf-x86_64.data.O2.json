@@ -3,7 +3,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\"}}",
    "function": "0x1010a0",
-   "hash": "60be8833a7e1ddfe0ede33f01e10eea976def4f99c7b79041c746d6913bd9634",
+   "hash": "57a52c1921483f915f7757bfba1b254611be635f94157b7a8500d0e74ab08b45",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -52,7 +52,7 @@
   {
    "answer": "{\"comment\": \"Calls one of three operations picked from a table of function pointers.\", \"names\": {\"param_1\": \"which\", \"param_2\": \"a\", \"param_3\": \"b\"}}",
    "function": "0x1013a0",
-   "hash": "9c89c15dd2b2194805bcfe0998b3e8eec2e5e1a73902dc20cd37b8bfcf6496f1",
+   "hash": "c640c4b0e2bdea8df5221949424c3178696a95b079bec849b3843d1a151af42c",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

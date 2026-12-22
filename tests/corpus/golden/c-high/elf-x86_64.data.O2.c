@@ -4,13 +4,16 @@
 
 int main(int argc)
 {
-    uint8_t frame_68[40];
-    uint8_t frame_88[32];
+    uint64_t frame_68[5];
+    uint64_t frame_88[4];
 
-    *(uint128_t *)frame_68 = ((uint128_t)0x73 << 64 | 0x6f726f626f72756f);
-    *(uint128_t *)((uint64_t)frame_68 + 16) = 0;
-    *(uint64_t *)((uint64_t)frame_88 + 16) = 0x40000000b;
-    *(uint128_t *)frame_88 = ((uint128_t)0x700000002 << 64 | 0x900000003);
+    frame_68[0] = 0x6f726f626f72756f;
+    frame_68[1] = 115;
+    frame_68[2] = 0;
+    frame_68[3] = 0;
+    frame_88[2] = 0x40000000b;
+    frame_88[0] = 0x900000003;
+    frame_88[1] = 0x700000002;
     reverse((uint64_t)frame_68);
     uint32_t local_1 = counter;
     uint32_t local_2 = apply(argc, 6, 7);
@@ -80,13 +83,14 @@ uint64_t reverse(uint64_t param_1)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint8_t frame_28[24];
+    uint64_t frame_28[3];
 
     counter++;
-    *(uint64_t *)((uint64_t)frame_28 + 16) = (uint64_t)mul;
-    *(uint128_t *)frame_28 = ((uint128_t)0x1012d0 << 64 | 0x1012c0);
+    frame_28[2] = (uint64_t)mul;
+    frame_28[0] = (uint64_t)add;
+    frame_28[1] = (uint64_t)sub;
     uint32_t local_1 = param_1 / 3;
-    return ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))((uint64_t *)frame_28)[param_1 % 3])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
+    return ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))frame_28[param_1 % 3])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
 }
 
 uint64_t max_of(uint32_t *param_1, int32_t param_2)

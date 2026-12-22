@@ -122,10 +122,12 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
 
 int main(int argc)
 {
-    uint128_t frame_50[2];
+    uint64_t frame_50[4];
 
-    frame_50[0] = ((uint128_t)0x73 << 64 | 0x6f726f626f72756f);
-    frame_50[1] = 0;
+    frame_50[0] = 0x6f726f626f72756f;
+    frame_50[1] = 115;
+    frame_50[2] = 0;
+    frame_50[3] = 0;
     reverse((uint8_t *)frame_50);
     uint64_t local_1 = (uint64_t)(argc & 0x3) << 4;
     uint32_t local_2 = *(uint32_t *)(local_1 + 0x1020a38);

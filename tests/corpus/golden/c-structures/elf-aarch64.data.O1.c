@@ -215,8 +215,10 @@ int main(int param_1)
     uint32_t local_11;
     uint64_t local_12;
 
-    *(uint128_t *)frame_50 = ((uint128_t)115 << 64 | 0x6f726f626f72756f);
-    ((uint128_t *)frame_50)[1] = 0;
+    *(uint64_t *)frame_50 = 0x6f726f626f72756f;
+    ((uint64_t *)frame_50)[1] = 115;
+    ((uint64_t *)frame_50)[2] = 0;
+    ((uint64_t *)frame_50)[3] = 0;
     local_1 = strlen((char *)frame_50);
     local_2 = local_1 >> 1;
     if (local_2 != 0) {

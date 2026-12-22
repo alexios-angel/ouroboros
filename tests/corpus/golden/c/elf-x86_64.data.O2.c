@@ -65,10 +65,13 @@ int main(int param_1)
     uint64_t local_13;
     uint64_t local_14;
 
-    *(uint128_t *)frame_68 = ((uint128_t)115 << 64 | 0x6f726f626f72756f);
-    ((uint128_t *)frame_68)[1] = 0;
+    *(uint64_t *)frame_68 = 0x6f726f626f72756f;
+    ((uint64_t *)frame_68)[1] = 115;
+    ((uint64_t *)frame_68)[2] = 0;
+    ((uint64_t *)frame_68)[3] = 0;
     ((uint64_t *)frame_88)[2] = 0x40000000b;
-    *(uint128_t *)frame_88 = ((uint128_t)0x700000002 << 64 | 0x900000003);
+    *(uint64_t *)frame_88 = 0x900000003;
+    ((uint64_t *)frame_88)[1] = 0x700000002;
     reverse((uint64_t)frame_68);
     local_1 = ((uint32_t *)frame_88)[1];
     local_2 = counter;
@@ -243,7 +246,8 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 
     counter = counter + 1;
     ((uint64_t *)frame_28)[2] = (uint64_t)mul;
-    *(uint128_t *)frame_28 = ((uint128_t)0x1012d0 << 64 | 0x1012c0);
+    *(uint64_t *)frame_28 = (uint64_t)add;
+    ((uint64_t *)frame_28)[1] = (uint64_t)sub;
     local_1 = param_1 >> 31;
     local_2 = (uint32_t)(((uint64_t)param_1 * 0x55555556) >> 32) - local_1;
     local_3 = local_2 + local_2 * 2;

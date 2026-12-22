@@ -7,7 +7,9 @@ and a base plus a constant a `high.field_access`, so that the printer can
 write `p[i]` and a field where the machine did sums.
 
 An address of data is counted from the start of the object it is in, as
-`analysis/objects.py` lays them out.
+`analysis/objects.py` lays them out, and what is read or written across the end
+of one object is read or written in pieces, one from each: nothing is then left
+that only works while the objects lie in memory as they did in the program.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.prototype import by_header, c_string
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.simplify import simplify
+from ouroboros.passes.ssa import INT_ADD, PIECE, SUBPIECE
 from ouroboros.passes.structures import recover_structures, scaled
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
@@ -184,6 +187,72 @@ def recover_types(region: Region, known: Addresses) -> bool:
     return changed
 
 
+def split_accesses(region: Region, known: Addresses, bigendian: bool) -> bool:
+    """Read and write in halves what lies across the end of an object, and write a number of
+    more than 64 bits that way too, for which C has no constant."""
+    changed = False
+    work: list[Operation] = ops_of(region)
+    while work:
+        op = work.pop()
+        if not isinstance(op, LoadOp | StoreOp):
+            continue
+        value = op.result if isinstance(op, LoadOp) else op.value
+        width, address = size_of(value), constant(op.address)
+        whole = None if address is None else known.object_at(address)
+        across = whole is not None and address is not None and address + width > whole.stop
+        wide = width > 8 and constant(value) is not None
+        if width > 1 and width & (width - 1) == 0 and (across or wide):
+            work += _in_halves(op, width // 2, bigendian)
+            changed = True
+    return changed
+
+
+def _in_halves(op: LoadOp | StoreOp, half: int, bigendian: bool) -> list[Operation]:
+    """Put two reads or writes of `half` bytes in the place of `op`, and give them."""
+    block = op.parent_block()
+    assert block is not None
+    made = _moved(op.address, half)
+    places = [op.address, made[-1].results[0]]
+    if bigendian:
+        places.reverse()
+    halves: list[Operation] = []
+    if isinstance(op, LoadOp):
+        halves += [LoadOp.of(place, half) for place in places]
+        joined = compute(PIECE, [halves[1].results[0], halves[0].results[0]], 2 * half)
+        op.result.replace_all_uses_with(joined.result)
+        made += [*halves, joined]
+    else:
+        for place, start in zip(places, (0, half), strict=True):
+            made += _part(op.value, start, half)
+            halves.append(StoreOp.of(place, made[-1].results[0]))
+            made.append(halves[-1])
+    block.insert_ops_before(made, op)
+    block.erase_op(op)
+    return halves
+
+
+def _moved(address: SSAValue, by: int) -> list[Operation]:
+    """The operations that work out an address `by` bytes past another; the last gives it."""
+    known = constant(address)
+    if known is not None:
+        return [ConstOp.of(known + by, size_of(address))]
+    sides = match(address, "INT_ADD")
+    if sides is not None and (moved := constant(sides[1])) is not None:
+        address, by = sides[0], moved + by
+    step = ConstOp.of(by, size_of(address))
+    return [step, compute(INT_ADD, [address, step.result], size_of(address))]
+
+
+def _part(value: SSAValue, start: int, width: int) -> list[Operation]:
+    """The operations that cut `width` bytes out of a number from its byte `start` on; the
+    last gives them."""
+    number = constant(value)
+    if number is not None:
+        return [ConstOp.of(number >> (8 * start), width)]
+    skipped = ConstOp.of(start, 4)
+    return [skipped, compute(SUBPIECE, [value, skipped.result], width)]
+
+
 def narrow_returns(region: Region, context: FunctionContext) -> bool:
     """Hand back the narrow value when every way out widens one of the same width.
 
@@ -309,7 +378,7 @@ def narrow_calls(region: Region, program: ProgramDB) -> bool:
             if size_of(value) <= wanted:
                 continue
             zero = ConstOp.of(0, 4)
-            cut = compute(OPCODE_NUMBERS["SUBPIECE"], [value, zero.result], wanted)
+            cut = compute(SUBPIECE, [value, zero.result], wanted)
             block.insert_ops_before([zero, cut], op)
             op.operands[int(index)] = cut.result
             changed = True
@@ -338,12 +407,13 @@ class Types:
     name = "types"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        region = body_of(module)
-        program = context.analysis.program
+        region, analysis = body_of(module), context.analysis
         told = context.options.get("types", {})
-        through_pointers(region, context.analysis.pointer_size)
-        changed = recover_types(region, Addresses.of(context.analysis))
-        changed |= narrow_calls(region, program)
+        known = Addresses.of(analysis)
+        through_pointers(region, analysis.pointer_size)
+        changed = split_accesses(region, known, analysis.language.default_space.bigendian)
+        changed |= recover_types(region, known)
+        changed |= narrow_calls(region, analysis.program)
         if changed:
             # The sums the addresses were made of have nothing left to do.
             simplify(region)
