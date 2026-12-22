@@ -14,11 +14,12 @@ import platform
 import shutil
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
 from tests.decompile import test_structures_golden, test_trampolines_golden
-from tests.support import CORPUS, decompile_binaries, golden_c, golden_named
+from tests.support import CORPUS, decompile_binaries, golden_c, golden_high, golden_named
 
 pytestmark = pytest.mark.skipif(
     shutil.which("gcc") is None or platform.machine() != "x86_64" or sys.platform != "linux",
@@ -45,7 +46,7 @@ RACES = {"threads.O1": 10}
 # Each program that has a whole listing for a golden, and where that is.
 LISTINGS = [
     (binary, golden(binary))
-    for golden in (golden_c, golden_named)
+    for golden in (golden_c, golden_named, golden_high, partial(golden_high, level="abstract"))
     for binary in decompile_binaries()
 ] + [
     (CORPUS / name, CORPUS / "golden" / folder / f"{name.replace('/', '.')}.c")
