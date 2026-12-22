@@ -91,10 +91,12 @@ def test_the_asked_for_version_changes_only_what_it_must(tmp_path: Path) -> None
 
 def test_thread_local_follows_the_version_in_a_whole_listing(tmp_path: Path) -> None:
     binary = CORPUS / "mt-elf-x86_64" / "tls.O1"
-    assert "_Thread_local uint64_t mine;" in decompiled(tmp_path, binary)
-    assert decompiled(tmp_path, binary, "--to", "c23").startswith("thread_local uint64_t mine;")
-    assert "__thread uint64_t mine;" in decompiled(tmp_path, binary, "--to", "c99")
-    assert decompiled(tmp_path, binary, "--to", "c++20").startswith("thread_local uint64_t mine;")
+    for version, word in (
+        ("c", "_Thread_local"), ("c23", "thread_local"), ("c99", "__thread"),
+        ("c++20", "thread_local"),
+    ):  # fmt: skip
+        text = decompiled(tmp_path, binary, "--to", version)
+        assert f"\n{word} uint64_t mine;\n" in text, version
 
 
 def test_cxx_reaches_memory_through_named_casts(tmp_path: Path) -> None:

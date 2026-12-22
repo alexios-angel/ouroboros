@@ -1,12 +1,5 @@
-uint64_t entry(void)
-{
-    uint64_t local_1;
-    uint64_t stack_0;
-    uint8_t stack_8[2147483640];
-
-    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
-    return local_1;
-}
+/* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
+   __libc_csu_fini, FUN_01010ca0, FUN_01010ca4. */
 
 /* 64 by 64 bit multiply with a 128-bit result. */
 uint128_t mul128(uint64_t a, uint64_t b)
@@ -223,16 +216,6 @@ int main(int argc, char **argv)
     local_16 = -argc & 0x1f;
     printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((uint128_t)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (uint64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)(popcount8((uint8_t)((uint8_t)((uint8_t)argc - 1) * 239)) + popcount8((uint8_t)(local_13 >> 8))) + popcount8((uint8_t)(local_13 >> 16))) + popcount8((uint8_t)(local_13 >> 24))) + popcount8((uint8_t)(local_13 >> 32))) + popcount8((uint8_t)(local_13 >> 40))) + popcount8((uint8_t)(local_13 >> 48))) + popcount8((uint8_t)(local_13 >> 56))), local_3);
     return argc - 1;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-    return;
 }
 
 uint64_t compiler_rt_udivmod_udivmod__func_187(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4, uint64_t param_5)
@@ -750,18 +733,5 @@ uint64_t compiler_rt_udivmod___udivti3(uint64_t param_1, uint64_t param_2, uint6
     uint64_t local_1;
 
     local_1 = compiler_rt_udivmod_udivmod__func_187(param_1, param_2, param_3, param_4, 0);
-    return local_1;
-}
-
-void FUN_01010ca0(uint64_t param_1)
-{
-    return;
-}
-
-uint64_t FUN_01010ca4(void)
-{
-    uint64_t local_1;
-
-    local_1 = ((uint64_t (*)(void))((uint64_t *)DAT_01020e28)[2])();
     return local_1;
 }

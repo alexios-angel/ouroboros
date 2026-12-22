@@ -1,42 +1,6 @@
-uint64_t _init(void)
-{
-    uint64_t local_1;
-    uint64_t local_2;
-    uint64_t local_3;
-
-    local_1 = DAT_00103fe8;
-    if (local_1 == 0) {
-        local_2 = local_1;
-    } else {
-        local_3 = __gmon_start__();
-        local_2 = local_3;
-    }
-    return local_2;
-}
-
-uint64_t FUN_00101020(void)
-{
-    uint64_t local_1;
-
-    local_1 = ((uint64_t (*)(void))DAT_00103fc0)();
-    return local_1;
-}
-
-uint64_t FUN_00101030(void)
-{
-    uint64_t local_1;
-
-    local_1 = FUN_00101020();
-    return local_1;
-}
-
-uint64_t FUN_00101040(void)
-{
-    uint64_t local_1;
-
-    local_1 = FUN_00101020();
-    return local_1;
-}
+/* Left out as start-up code the C library and the linker add: _init, FUN_00101020,
+   FUN_00101030, FUN_00101040, entry, deregister_tm_clones, __do_global_dtors_aux, frame_dummy,
+   _fini. */
 
 int main(int argc, char **argv)
 {
@@ -208,50 +172,6 @@ int main(int argc, char **argv)
         local_38 = local_40;
     }
     __printf_chk(2, "gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_39, local_36, (uint64_t)local_32, (uint64_t)local_34, local_33);
-    return 0;
-}
-
-void entry(void)
-{
-    uint8_t stack_8[2147483640];
-    uint64_t local_1;
-    uint64_t local_2;
-    uint64_t in_RAX;
-    uint64_t stack_0;
-
-    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
-    local_2 = local_1 - 8;
-    *(uint64_t *)local_2 = in_RAX;
-    *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
-}
-
-uint64_t deregister_tm_clones(void)
-{
-    return (uint64_t)&DAT_00104010;
-}
-
-uint64_t __do_global_dtors_aux(void)
-{
-    uint64_t local_1;
-    uint64_t in_RAX;
-    uint64_t local_2;
-
-    if (*(uint8_t *)&DAT_00104010 != 0) {
-        local_1 = in_RAX;
-    } else {
-        if (DAT_00103ff8 != 0) {
-            __cxa_finalize(DAT_00104008);
-        }
-        local_2 = deregister_tm_clones();
-        *(uint8_t *)&DAT_00104010 = 1;
-        local_1 = local_2;
-    }
-    return local_1;
-}
-
-uint64_t frame_dummy(void)
-{
     return 0;
 }
 
@@ -908,9 +828,4 @@ uint64_t fib(int32_t n)
         local_2 = local_4 + 1;
     }
     return local_2;
-}
-
-void _fini(void)
-{
-    return;
 }

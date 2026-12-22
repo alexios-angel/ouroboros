@@ -1,18 +1,5 @@
-uint64_t entry(void)
-{
-    uint64_t local_1;
-    uint64_t stack_0;
-    uint8_t stack_8[2147483640];
-
-    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
-    return local_1;
-}
-
-void FUN_01010744(void)
-{
-    abort();
-    return;
-}
+/* Left out as start-up code the C library and the linker add: entry, FUN_01010744,
+   __libc_csu_init, __libc_csu_fini, FUN_01010924. */
 
 /* Gives the length of the word hello. */
 uint64_t length(void)
@@ -71,22 +58,4 @@ int main(int param_1, char **param_2)
     stops(param_1);
     printf("%d %d %d %d\n", (uint64_t)(uint32_t)local_1, (uint64_t)local_2, (uint64_t)(uint32_t)local_3, (uint64_t)(uint32_t)param_1);
     return *(uint64_t *)param_2 == 0;
-}
-
-uint64_t __libc_csu_init(uint64_t param_1)
-{
-    return param_1;
-}
-
-void __libc_csu_fini(uint64_t param_1)
-{
-    return;
-}
-
-uint64_t FUN_01010924(void)
-{
-    uint64_t local_1;
-
-    local_1 = ((uint64_t (*)(void))((uint64_t *)DAT_01020b08)[2])();
-    return local_1;
 }

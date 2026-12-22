@@ -142,7 +142,8 @@ def left_out(program: ProgramDB, texts: dict[int, str]) -> list[str]:
     names = []
     for entry in list(texts):
         function = program.function_at(entry)
-        if function is not None and startup(program, function):
+        # What only passes control on is among them where it was asked for.
+        if function is not None and not function.thunk and startup(program, function):
             names.append(function.name)
             del texts[entry]
     if not names:
@@ -182,12 +183,13 @@ def listing(
     thunks: bool = False,
 ) -> str:
     """Every function's text in address order, under suggested names when some are given.
-    High C leaves out the start-up code the C library and the linker add, and says so."""
+    A whole program in C leaves out the start-up code the C library and the linker add, and
+    says so."""
     texts = function_texts(analysis, emitter, thunks)
     language = emitter.removesuffix("-high").removesuffix("-abstract")
-    high = language != emitter and not only and language in ("c", "c++")
-    parts = left_out(analysis.program, texts) if high else []
+    parts = []
     if not only and language in ("c", "c++"):
+        parts = left_out(analysis.program, texts)
         # What several threads share, and what each has its own copy of, is declared first.
         word = thread_local(Target.of(language, version))
         declared = [place.declaration(word) for place in shared_globals(analysis.program)]

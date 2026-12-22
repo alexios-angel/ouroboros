@@ -250,16 +250,19 @@ def test_what_the_entry_point_does_after_its_last_call_is_part_of_it(tmp_path: P
         assert not startup(program, found[0x1208])
 
 
-def test_start_up_code_is_left_out_of_both_high_languages_unless_asked_for(tmp_path: Path) -> None:
+@pytest.mark.parametrize("emitter", ["c", "c-high", "c++", "c++-high", "rust"])
+def test_start_up_code_is_left_out_of_every_c_listing_unless_asked_for(
+    tmp_path: Path, emitter: str
+) -> None:
     with ProgramDB(tmp_path / "p.ouro") as program:
         program.add_segment(".init", 0x1000, 0x100, 0, 0, executable=True)
         program.add_segment(".text", 0x1200, 0x100, 0, 0, executable=True)
         program.set_meta("entry", 0x1200)
         for entry, name in ((0x1000, "_init"), (0x1200, "main")):
             program.add_function(entry, name)
-            program.store_output(entry, "c-high", f"int {name}(void) {{ }}\n")
-            program.store_output(entry, "c++-high", f"int {name}(void) {{ }}\n")
+            program.store_output(entry, emitter, f"int {name}(void) {{ }}\n")
         analysis = cast(Analysis, SimpleNamespace(program=program))
         said = "/* Left out as start-up code the C library and the linker add: _init. */\n"
-        assert listing(analysis, "c++-high") == said + "\nint main(void) { }\n"
-        assert listing(analysis, "c-high", only="_init") == "int _init(void) { }\n"
+        first = "int _init(void) { }\n" if emitter == "rust" else said
+        assert listing(analysis, emitter) == first + "\nint main(void) { }\n"
+        assert listing(analysis, emitter, only="_init") == "int _init(void) { }\n"

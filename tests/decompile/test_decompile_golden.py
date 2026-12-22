@@ -12,7 +12,9 @@ import pytest
 from tests.support import decompile_binaries, golden_c, golden_high, golden_named, golden_names
 
 from ouroboros.__main__ import function_texts, listing, main, opened
+from ouroboros.api.export import left_out
 from ouroboros.codegen import names
+from ouroboros.db.program import ProgramDB
 
 
 def ouro(*arguments: str) -> int:
@@ -53,6 +55,14 @@ def test_high_c_matches_golden(binary: Path, level: str, tmp_path: Path) -> None
     assert "not decompiled" not in out.read_text()
 
 
+def in_order(program: ProgramDB, texts: dict[int, str], plain: str) -> bool:
+    """Whether a listing ends with the functions `texts`, one after the other, but for those
+    that are left out."""
+    printed = dict(texts)
+    left_out(program, printed)
+    return plain.endswith("\n".join(printed.values()))
+
+
 @pytest.mark.parametrize("binary", decompile_binaries(), ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     """The stored suggestions, replayed, give the committed named C; no model is asked."""
@@ -75,11 +85,12 @@ def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
         texts = function_texts(analysis, "c")
         # The whole text is the declarations of what threads share, then the functions.
         plain = listing(analysis, "c")
+        assert in_order(analysis.program, texts, plain)
     naming = names.decide(texts, names.read_sidecar(sidecar))
     assert naming.dropped == []
     # No suggestions for a symbol-keeping binary; otherwise some were applied.
     assert not names.read_sidecar(sidecar) or naming.locals or naming.globals
     for entry, text in texts.items():
         assert naming.strip(entry, naming.apply(entry, text)) == text
-    assert plain.endswith("\n".join(texts.values()))
+
     assert plain == golden_c(binary).read_text()
