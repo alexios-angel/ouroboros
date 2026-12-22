@@ -837,12 +837,33 @@ def set_both_ways(f: Built, x: SSAValue, y: SSAValue) -> None:
 
 def test_a_value_read_or_set_elsewhere_is_still_returned_from_its_variable() -> None:
     for shape in (read_between, set_on_one_way, left_before_set, set_through, set_both_ways):
-        # Where both ways set it, `x` has another type than the function.
-        f = Built(returns=c.IntType.of(32, True) if shape is set_both_ways else U32)
+        # Where both ways set it, `x` is another kind of number than the function gives.
+        f = Built(returns=c.FloatType.of(32) if shape is set_both_ways else U32)
         x, y = f.local("x"), f.local("y")
         shape(f, x, y)
         f.returning(f.read(x))
         assert f.printed("c_returns").endswith("    return x;\n}\n"), shape.__name__
+
+
+def test_a_value_returned_where_it_is_set_is_what_its_variable_would_have_held() -> None:
+    f = Built(returns=c.IntType.of(64, True))
+    y, near, far = f.local("y"), f.local("near", U8), f.local("far", c.IntType.of(64))
+    for x in (near, far):
+        with f.branch(f.read(y)):
+            arms(f, f.read(y), x, partial(f.read, y), partial(f.call, "g"))
+            f.returning(f.read(x))
+    # Kept in 8 bits it loses the others, and in 64 nothing the `return` does not see.
+    assert f.printed("c_returns", "c_operators").split("\n\n")[1] == (
+        "    if (y) {\n"
+        "        if (y) return (uint8_t)y;\n"
+        "        return (uint8_t)g();\n"
+        "    }\n"
+        "    if (y) {\n"
+        "        if (y) return y;\n"
+        "        return g();\n"
+        "    }\n"
+        "}\n"
+    )
 
 
 def test_no_else_follows_an_arm_that_goes_elsewhere() -> None:

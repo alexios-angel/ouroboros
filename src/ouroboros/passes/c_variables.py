@@ -592,13 +592,19 @@ def settings(statement: Operation | None, place: SSAValue) -> list[Operation] | 
     return [setting for arm in each for setting in arm or ()]
 
 
-def to_return(statement: Operation) -> None:
+def to_return(statement: Operation, returns: Attribute) -> None:
     """`x = e;` as `return e;`, and without the `break` after it in a case."""
     assert isinstance(statement, c.ExprOp)
     assign = expression(statement.value)
     yielded = statement.value.block.last_op
     assert isinstance(assign, c.AssignOp) and yielded is not None
-    yielded.set_operands([assign.value])
+    value, kind = assign.value, c.held(assign.place)
+    if kind != returns:
+        # `x` held the value as its own type, which the `return` then converts.
+        cast = c.CastOp(operands=[value], result_types=[kind])
+        statement.value.block.insert_op_before(cast, yielded)
+        value = cast.result
+    yielded.set_operands([value])
     Rewriter.erase_op(assign)
     made = c.ReturnOp(regions=[Region()])
     statement.value.move_blocks(made.value)
@@ -609,18 +615,20 @@ def to_return(statement: Operation) -> None:
 
 def returned(ret: c.ReturnOp, returns: Attribute) -> None:
     """`if (t) { x = a; } else { x = b; } return x;` as `if (t) { return a; } else {
-    return b; }`, where `x` has the function's type. Nothing runs between where each
-    way sets `x` last and the `return`, so no other read of `x` can tell."""
+    return b; }`, where `x` has the function's type or both are whole numbers. Nothing
+    runs between where each way sets `x` last and the `return`, so no other read of `x`
+    can tell."""
     value = c.expression_of(ret.value) if ret.value.blocks else None
     read = None if value is None else value.owner
     if not isinstance(read, c.ReadOp) or not isinstance(ret.prev_op, c.IfOp | c.SwitchOp):
         return
     place = read.place
     found = settings(ret.prev_op, place)
-    if not found or c.held(place) != returns:
+    kinds = {c.held(place), returns}
+    if not found or (len(kinds) > 1 and not all(isinstance(kind, c.IntType) for kind in kinds)):
         return
     for statement in found:
-        to_return(statement)
+        to_return(statement, returns)
     Rewriter.erase_op(ret)
     if isinstance(place.owner, c.LocalOp) and not place.uses:
         Rewriter.erase_op(place.owner)
