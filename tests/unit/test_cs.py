@@ -1581,6 +1581,16 @@ def test_a_store_of_a_number_of_several_elements_gives_each_its_part(basic: Anal
     assert "uint32_t b[4] = {3, 9};" in g.printed("cs", context=big)
 
 
+def test_an_array_of_floating_point_numbers_given_two_at_once_holds_them() -> None:
+    f = Built()
+    t = f.local("t", c.ArrayType(c.FloatType.of(32), IntAttr(4)))
+    # The bits of 1.5 and of -2.5.
+    given_at_once = number(f, several([0x3FC00000, 0xC0200000], 4), U64)
+    f.statement(f.assign(through(f, t, 0, U64), given_at_once))
+    f.statement(f.call("g", decayed(f, t)))
+    assert "float t[4] = {1.5f, -2.5f};" in changed(f)[1]
+
+
 @pytest.mark.parametrize(
     ("width", "values", "declared"),
     [

@@ -1032,10 +1032,10 @@ def made_of(value: SSAValue | int, kind: Attribute) -> SSAValue:
     where `kind` is signed."""
     if not isinstance(value, int):
         return value
-    assert isinstance(kind, c.IntType)
-    bits = kind.bits.data
-    signed = value - (1 << bits) if kind.signed.data and value >> (bits - 1) else value
-    return c.ConstOp(properties={"value": IntAttr(signed)}, result_types=[kind]).result
+    bits = 8 * (size_of(kind) or 0)
+    if isinstance(kind, c.IntType) and kind.signed.data and value >> (bits - 1):
+        value -= 1 << bits
+    return c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]).result
 
 
 def listed(stores: list[Store], held: c.ArrayType, bigendian: bool) -> list[SSAValue] | None:
