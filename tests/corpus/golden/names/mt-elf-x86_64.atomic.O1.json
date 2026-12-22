@@ -3,14 +3,14 @@
   {
    "answer": "{\"comment\": \"Adds to the shared counter atomically and gives what it held before.\", \"names\": {\"local_1\": \"before\", \"param_1\": \"by\"}}",
    "function": "0x1011a9",
-   "hash": "49e7f6e77560dbfb59130a14c1c83b0c8c17f51565ea4ba7c0448dad57e8dda4",
+   "hash": "320411f93b4da69745dfd1633b6ea4e055f5c5ec2c3aaecd67ef3144d053bd0e",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Takes ownership if nobody has it yet.\", \"names\": {\"param_1\": \"me\"}}",
    "function": "0x1011ba",
-   "hash": "d4eb0137a2f95862b7a8dfeb3a2734a8bb72d9fb6086a2390f205e7214455ff9",
+   "hash": "739781478fa969aa7a86df639f28b8c612856e3e2e0ceeefef5b8774a1fed592",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -24,7 +24,7 @@
   {
    "answer": "{\"comment\": \"Sets the owner and gives the previous one.\", \"names\": {\"local_1\": \"previous\", \"param_1\": \"me\"}}",
    "function": "0x1011f4",
-   "hash": "769abaf21f0e2da926fedc0211a28adaa9886294c27d768a465fb8653a6f4002",
+   "hash": "1f2977ca812a51164a74babb9739bdab1e5fd63f5dd4b3c856f713bbc82db537",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

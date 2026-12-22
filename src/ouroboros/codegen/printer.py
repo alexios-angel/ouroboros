@@ -742,9 +742,7 @@ class Printer(Statements, ABC):
                 text = self.located(arguments[int(index)])
                 written[int(index)] = self.cast(self.structure_pointer(shape), text)[0]
         if callee.startswith("atomic_"):
-            place = self.located(arguments[0])
-            kind = self.kind(bits_of(arguments[-1]))
-            written[0] = place if isinstance(place, Pointer) else self.atomic(kind, place)
+            written[0] = self.atomic(self.kind(bits_of(arguments[-1])), self.located(arguments[0]))
         if callee == "atomic_compare_exchange_strong":
             # C wants the expected value in a place it can write what it found to.
             written[1] = self.expected(self.kind(bits_of(arguments[1])), written[1])

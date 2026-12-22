@@ -4,12 +4,15 @@ The printer knows how many bytes an array has and not what they hold, so it writ
 at every use: `((uint32_t *)frame_58)[2]`. Once all the uses are printed the casts say what
 the elements are. The type most of them name becomes the array's, and those casts go:
 `frame_58[2]`. A use at another type keeps its cast.
+
+A global that is one number has the type of all its uses, if there is one: `*(double *)&ratio`
+is `ratio` where nothing takes it for anything else.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Collection, Container, Iterable, Mapping
 from typing import NamedTuple
 
 from ouroboros.codegen.names import tokens
@@ -33,6 +36,9 @@ class Use(NamedTuple):
     # `at`: what is there is read or written; `element`: it is counted from; `address`:
     # the pointer itself is handed on; `plain`: the name stands alone.
     form: str
+    # Whether it is the address of what has the name, as it is for one number. An array's
+    # name is its address by itself.
+    addressed: bool
     # Which pieces of the text it is, from the first to past the last.
     start: int
     stop: int
@@ -50,17 +56,18 @@ def uses(pieces: list[Piece], names: Container[str]) -> list[Use]:
 def _use(pieces: list[Piece], at: int) -> Use:
     """How the name at one place of a text is used."""
     name = pieces[at][1]
-    cast = _cast_before(pieces, at)
+    addressed = _text(pieces, at - 1) == "&"
+    cast = _cast_before(pieces, at - addressed)
     if cast is None:
-        return Use(name, "", "plain", at, at + 1)
+        return Use(name, "", "plain", addressed, at - addressed, at + 1)
     begin, named = cast
     before, after = _text(pieces, begin - 1), _text(pieces, at + 1)
     if before == "*":
         # It reads: nothing multiplies a pointer.
-        return Use(name, named, "at", begin - 1, at + 1)
+        return Use(name, named, "at", addressed, begin - 1, at + 1)
     if before == "(" and after == ")" and _text(pieces, at + 2) == "[":
-        return Use(name, named, "element", begin - 1, at + 2)
-    return Use(name, named, "address", begin, at + 1)
+        return Use(name, named, "element", addressed, begin - 1, at + 2)
+    return Use(name, named, "address", addressed, begin, at + 1)
 
 
 def _text(pieces: list[Piece], at: int) -> str:
@@ -80,14 +87,28 @@ def _cast_before(pieces: list[Piece], at: int) -> tuple[int, str] | None:
     return begin, "".join(text for _, text in pieces[begin + 1 : at - 2]).strip()
 
 
-def settle(texts: Iterable[list[Piece]], sizes: Mapping[str, int]) -> dict[str, tuple[str, int]]:
-    """The type of what each array holds, and how many of them there are. `sizes` says how
-    many bytes each has."""
+def settle(
+    texts: Iterable[list[Piece]], sizes: Mapping[str, int], numbers: Collection[str] = ()
+) -> dict[str, tuple[str, int]]:
+    """The type of what each name holds, and how many of them there are: 0 for those among
+    `numbers`, which are no arrays. `sizes` says how many bytes each has."""
     seen: dict[str, list[Use]] = {}
     for pieces in texts:
         for use in uses(pieces, sizes):
             seen.setdefault(use.name, []).append(use)
-    return {name: _array(seen.get(name, []), size) for name, size in sizes.items()}
+    return {
+        name: (_number if name in numbers else _array)(seen.get(name, []), size)
+        for name, size in sizes.items()
+    }
+
+
+def _number(found: list[Use], size: int) -> tuple[str, int]:
+    # What the number itself is cast to says where it points, and nothing of what it is.
+    kinds = {use.kind if use.addressed else "" for use in found}
+    kind = kinds.pop() if len(kinds) == 1 else ""
+    if kind in ("", "void") or WIDTH_OF.get(kind, size) != size:
+        kind = f"uint{8 * size}_t"
+    return kind, 0
 
 
 def _array(found: list[Use], size: int) -> tuple[str, int]:
@@ -104,9 +125,16 @@ def rewritten(pieces: list[Piece], kinds: Mapping[str, tuple[str, int]]) -> str:
     """The text with each cast to the type a name was settled on taken off."""
     out = [piece for _, piece in pieces]
     for use in uses(pieces, kinds):
-        if use.kind == kinds[use.name][0]:
+        kind, count = kinds[use.name]
+        if use.kind != kind or use.addressed == bool(count):
+            continue
+        if count:
             text = f"{use.name}[0]" if use.form == "at" else use.name
-            out[use.start : use.stop] = [text, *[""] * (use.stop - use.start - 1)]
+        elif use.form == "element":
+            continue
+        else:
+            text = use.name if use.form == "at" else f"&{use.name}"
+        out[use.start : use.stop] = [text, *[""] * (use.stop - use.start - 1)]
     return "".join(out)
 
 

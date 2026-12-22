@@ -79,8 +79,7 @@ class Unit:
         guards = self.guards(shared)
         kinds = self.kinds(pieces.values(), guards)
         data = [*self.thread_copies(shared), *self.definitions(kinds, guards)]
-        arrays = {name: (kind, count) for name, (kind, count) in kinds.items() if count}
-        texts = {entry: elements.rewritten(listed, arrays) for entry, listed in pieces.items()}
+        texts = {entry: elements.rewritten(listed, kinds) for entry, listed in pieces.items()}
         called = self.called.keys() - self.own.keys()
         parts = [self.headers(), *helpers(called, self.mentioned), *self.structures]
         parts += ["\n".join(self.declarations(pieces)), "\n".join(data)]
@@ -180,29 +179,29 @@ class Unit:
         """The type of what each object holds, and how many of them there are: 0 for one
         that is no array."""
         sizes = {name: whole.size for name, whole in self.objects.items()}
-        arrays = {name: size for name, size in sizes.items() if size not in SCALARS}
-        settled = elements.settle(texts, arrays)
-        kinds = {
-            name: self.fitting(name, *settled[name]) if name in arrays else (f"uint{8 * size}_t", 0)
-            for name, size in sizes.items()
-        }
+        numbers = {name for name, size in sizes.items() if size in SCALARS}
+        settled = elements.settle(texts, sizes, numbers)
+        kinds = {name: self.fitting(name, *kind) for name, kind in settled.items()}
         for name, guard in guards.items():
-            if guard.guard == ATOMIC and name in kinds and name not in arrays:
-                kinds[name] = f"_Atomic {kinds[name][0]}", 0
+            if guard.guard == ATOMIC and name in numbers:
+                kinds[name] = f"_Atomic uint{8 * sizes[name]}_t", 0
         return kinds
 
     def fitting(self, name: str, kind: str, count: int) -> tuple[str, int]:
-        """The type of an array's elements and how many there are, once more: what it holds
+        """The type of an object's elements and how many there are, once more: what it holds
         when the program starts has to be written as numbers of that type too."""
         whole, word = self.objects[name], self.analysis.pointer_size
         if self.held[name]:
-            return f"uint{8 * word}_t", -(-whole.size // word)
+            return f"uint{8 * word}_t", -(-whole.size // word) if count else 0
         if self.writable(kind, self.analysis.program.read(whole.address, whole.size)):
             return kind, count
-        return elements.settle((), {name: whole.size})[name]
+        return elements.settle((), {name: whole.size}, () if count else (name,))[name]
 
     def writable(self, kind: str, data: bytes) -> bool:
-        """Whether C has a constant for every number in `data`: it has none for an infinity."""
+        """Whether C has a constant for every number in `data`: it has none for an infinity,
+        and what one of a library's own types looks like is not known."""
+        if kind.removeprefix("_Atomic ") not in elements.WIDTH_OF:
+            return not any(data)
         bits = REALS.get(kind, 0)
         parts = range(0, len(data) if bits else 0, bits // 8 or 1)
         return all(decimal(self.number(data[at : at + bits // 8]), bits) for at in parts)
@@ -220,11 +219,14 @@ class Unit:
         self, kinds: dict[str, tuple[str, int]], guards: dict[str, Global]
     ) -> Iterator[str]:
         """The lines that make the global objects, with what is in them at the start."""
-        declared = {
-            name: (guards[name].qualifier if name in guards else "")
-            + (f"{kind} {name}[{count}]" if count else f"{kind} {name}")
-            for name, (kind, count) in kinds.items()
-        }
+        declared = {}
+        for name, (kind, count) in kinds.items():
+            qualifier = guards[name].qualifier if name in guards else ""
+            if kind[-1] == "*":
+                # It is the pointer that is shared, not what it points at.
+                declared[name] = f"{kind}{qualifier}{name}"
+            else:
+                declared[name] = f"{qualifier}{kind} {name}" + (f"[{count}]" if count else "")
         # What an object points at has to be known before it.
         made: set[str] = set()
         later: set[str] = set()

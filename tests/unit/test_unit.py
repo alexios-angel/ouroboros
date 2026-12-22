@@ -31,6 +31,9 @@ OBJECTS = {
 }
 
 
+WHO = "shared by main, work"
+
+
 @pytest.fixture
 def program(tmp_path: Path) -> Iterator[ProgramDB]:
     """A program with some data, whose functions each test writes."""
@@ -350,13 +353,58 @@ def test_what_follows_the_last_address_keeps_its_place(
     assert f"uint64_t half[2] = {{(uint64_t)numbers, {last}}};\n" in text
 
 
+TYPED = """\
+double f(uint64_t param_1)
+{
+    strcpy(*(char **)&name, *(char **)&title);
+    pthread_create((pthread_t *)&worker, 0, (void *(*)(void *))param_1, 0);
+    pthread_create((pthread_t *)&other, 0, (void *(*)(void *))param_1, 0);
+    atomic_fetch_add((_Atomic uint64_t *)&total, 1);
+    return *(double *)&ratio + *(double *)&endless;
+}
+"""
+TYPES = f"""\
+uint8_t numbers[12] = {{1, 0, 0, 0, 2, 0, 0, 0, 3}};
+_Atomic uint64_t total = 7;
+char *volatile name; /* {WHO}; written without a lock */
+uint64_t title = (uint64_t)numbers;
+pthread_t worker;
+uint64_t other = 5;
+double ratio = 1.5;
+uint64_t endless = 0x7ff0000000000000;
+
+double f(uint64_t param_1)
+{{
+    strcpy(name, *(char **)&title);
+    pthread_create(&worker, 0, (void *(*)(void *))param_1, 0);
+    pthread_create((pthread_t *)&other, 0, (void *(*)(void *))param_1, 0);
+    atomic_fetch_add(&total, 1);
+    return ratio + *(double *)&endless;
+}}
+"""
+
+
+def test_a_number_has_a_type_its_first_value_can_be_written_in(
+    program: ProgramDB, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = {"name": 0, "title": 0x2000, "worker": 0, "other": 5}
+    data = {name: struct.pack("<Q", value) for name, value in held.items()}
+    data |= {"ratio": struct.pack("<d", 1.5), "endless": struct.pack("<d", math.inf)}
+    for at, (name, value) in enumerate(data.items()):
+        add_object(program, name, 0x3000 + 8 * at, value)
+    shared = [Global(0x3000, "name", 8, "", ["main", "work"], [])]
+    monkeypatch.setattr("ouroboros.codegen.unit.shared_globals", lambda _: shared)
+    text = written(program, TYPED)
+    assert text.endswith(f"\n\n{TYPES}")
+    assert accepted(text, "c", tmp_path)
+
+
 SHARED = """\
 uint64_t f(void)
 {
     return total + ((uint32_t *)numbers)[1] + greeting[0] + ((uint64_t *)steps)[1] + tiny_0;
 }
 """
-WHO = "shared by main, work"
 GUARDED = f"""\
 _Thread_local uint32_t own_1;
 volatile uint32_t numbers[3] = {{1, 2, 3}}; /* {WHO}; written without a lock */

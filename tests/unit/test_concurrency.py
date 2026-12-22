@@ -46,8 +46,13 @@ def test_thread_starts_are_roots(tmp_path: Path) -> None:
 
 def test_atomic_operations_are_c11_calls(tmp_path: Path, capsys) -> None:
     for folder in FOLDERS:
-        text, _ = built(tmp_path, folder, "atomic", capsys)
+        text, binary = built(tmp_path, folder, "atomic", capsys)
         assert "atomic_fetch_add(&hits, param_1);" in text, folder
+        # A function by itself does not have the declaration that says so.
+        with ProgramDB(binary.with_name(binary.name + ".ouro")) as program:
+            texts = [program.output(function.entry, "c") for function in program.functions()]
+        call = "atomic_fetch_add((_Atomic uint64_t *)&hits, param_1);"
+        assert any(call in text for text in texts if text), folder
         assert "atomic_compare_exchange_strong(&owner, &(uint64_t){0}, param_1);" in text, folder
         assert "atomic_exchange(&owner, param_1);" in text, folder
         assert "_Atomic uint64_t hits; /* shared by main, worker */" in text, folder

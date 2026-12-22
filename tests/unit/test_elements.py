@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ouroboros.codegen.elements import settled, uses
+from ouroboros.codegen.elements import rewritten, settle, settled, uses
 from ouroboros.codegen.names import tokens
 
 # The types arrays are given: what a function's text says, how many bytes the array has, the
@@ -45,6 +45,32 @@ SETTLED = {
 def test_an_array_has_the_type_its_uses_name(case: tuple[str, int, str, tuple[str, int]]) -> None:
     text, size, wanted, kind = case
     assert settled(text, {"a": size}) == (wanted, {"a": kind})
+
+
+# The types global numbers of 8 bytes are given, and the text that is made of each.
+NUMBERS = {
+    "x = *(double *)&n; *(double *)&n = 0; f((double *)&n);": (
+        "x = n; n = 0; f(&n);", "double"
+    ),
+    "strcpy(*(char **)&n, x);": ("strcpy(n, x);", "char *"),
+    "f((pthread_t *)&n);": ("f(&n);", "pthread_t"),
+    # What the number itself is cast to says where it points.
+    "x = *(double *)n; *(double *)&n = 0;": ("x = *(double *)n; *(double *)&n = 0;", "uint64_t"),
+    "x = *(uint64_t *)n; f((uint64_t *)&n);": ("x = *(uint64_t *)n; f(&n);", "uint64_t"),
+    # What is past the number is no part of it.
+    "x = ((uint64_t *)&n)[1] + *(uint64_t *)&n;": ("x = ((uint64_t *)&n)[1] + n;", "uint64_t"),
+    "x = n; *(double *)&n = 0;": ("x = n; *(double *)&n = 0;", "uint64_t"),
+    "x = *(uint32_t *)&n;": ("x = *(uint32_t *)&n;", "uint64_t"),
+    "memset((void *)&n, 0, 8);": ("memset((void *)&n, 0, 8);", "uint64_t"),
+    "f();": ("f();", "uint64_t"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("text", NUMBERS)
+def test_a_number_has_the_type_all_its_uses_name(text: str) -> None:
+    pieces = tokens(text)
+    kinds = settle([pieces], {"n": 8}, {"n"})
+    assert (rewritten(pieces, kinds), kinds["n"][0]) == NUMBERS[text]
 
 
 def test_a_cast_to_a_number_says_nothing_of_what_an_array_holds() -> None:
