@@ -186,7 +186,7 @@ int main(int argc, char **argv)
     }
     switch (local_17) {
     case 0:
-        local_32 = ((uint32_t *)0x102040)[local_18];
+        local_32 = ((uint32_t *)DAT_00102040)[local_18];
         local_33 = local_29;
         local_34 = local_19;
         local_35 = local_30;
@@ -228,7 +228,7 @@ void entry(void)
 
 uint64_t deregister_tm_clones(void)
 {
-    return 0x104010;
+    return (uint64_t)&DAT_00104010;
 }
 
 uint64_t __do_global_dtors_aux(void)

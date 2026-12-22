@@ -50,7 +50,7 @@ uint64_t reverse(uint8_t *param_1)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint64_t param_3)
 {
-    uint64_t local_1 = ((uint64_t *)0x1020a20)[param_1 % 3];
+    uint64_t local_1 = ((uint64_t *)DAT_01020a20)[param_1 % 3];
     counter++;
     return ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))local_1)((uint64_t)param_2, (uint64_t)(uint32_t)param_3, param_3, local_1);
 }
@@ -130,8 +130,8 @@ int main(int argc)
     frame_50[3] = 0;
     reverse((uint8_t *)frame_50);
     uint64_t local_1 = (uint64_t)(argc & 0x3) << 4;
-    uint32_t local_2 = *(uint32_t *)(local_1 + 0x1020a38);
-    uint32_t local_3 = *(uint32_t *)(local_1 + 0x1020a3c);
+    uint32_t local_2 = *(uint32_t *)(local_1 + (uint64_t)points);
+    uint32_t local_3 = *(uint32_t *)(local_1 + ((uint64_t)points + 4));
     uint32_t local_4 = apply(argc, 6, 7);
     printf("%s %d %zu %d %d %d\n", frame_50, local_2 + (local_3 << 1), (uint64_t)10, local_4, 11, counter);
     return 0;

@@ -44,7 +44,7 @@ void _dl_relocate_static_pie(void)
 
 uint64_t deregister_tm_clones(void)
 {
-    return 0x404018;
+    return (uint64_t)&completed_0;
 }
 
 uint64_t register_tm_clones(void)

@@ -102,6 +102,6 @@ int main(int argc, char **argv)
     uint32_t local_2 = max_of(frame_78, 6);
     uint32_t local_3 = apply(argc, 6, 7);
     uint64_t local_4 = total_name_length((struct s_ababa3 *)points, 4);
-    printf("%s %d %zu %d %d %d\n", frame_58, dot((struct s_5a9427 *)points, (struct s_5a9427 *)(((int64_t)(int32_t)(argc & 0x3) << 4) + 0x104020)), local_4, local_3, local_2, local_1);
+    printf("%s %d %zu %d %d %d\n", frame_58, dot((struct s_5a9427 *)points, (struct s_5a9427 *)(((int64_t)(int32_t)(argc & 0x3) << 4) + (uint64_t)points)), local_4, local_3, local_2, local_1);
     return 0;
 }

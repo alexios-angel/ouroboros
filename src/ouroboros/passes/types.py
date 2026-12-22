@@ -16,15 +16,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from xdsl.dialects import func
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Operation, Region, SSAValue
+from xdsl.ir import Attribute, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.analysis.objects import Object, object_at
+from ouroboros.analysis.objects import PAGE, Object, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
@@ -32,6 +32,7 @@ from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     CallIndOp,
     CallOp,
+    Compute,
     ConstOp,
     InputOp,
     LoadOp,
@@ -44,6 +45,7 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
+from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.prototype import by_header, c_string
 from ouroboros.passes.rules import match, name_of
@@ -63,16 +65,44 @@ def readable(text: str) -> bool:
 
 @dataclass(slots=True)
 class Addresses:
-    """What the addresses in a program's functions are addresses of."""
+    """What the addresses in one function are addresses of."""
 
     program: ProgramDB
 
     # The object of the program that holds an address.
     object_at: Callable[[int], Object | None] = lambda _: None
 
+    # The addresses of data the function's instructions make or reach, and the pages an
+    # instruction makes the address of for another to add to.
+    made: set[int] = field(default_factory=set)
+    pages: set[int] = field(default_factory=set)
+
     @classmethod
-    def of(cls, analysis: Analysis) -> Addresses:
-        return cls(analysis.program, lambda address: object_at(analysis, address))
+    def of(cls, analysis: Analysis, entry: int) -> Addresses:
+        """Those of the function at `entry`."""
+        program = analysis.program
+        found = cls(program, lambda address: object_at(analysis, address))
+        moves = bool(program.meta("base")) and program.meta("format") == "elf"
+        for source, target in program.execute(
+            "SELECT x.source, x.target FROM blocks b JOIN xrefs x ON x.source >= b.start"
+            " AND x.source < b.stop WHERE b.function = ? AND x.kind = 'data'",
+            (entry,),
+        ).fetchall():
+            # A program that can be put anywhere works its addresses out from where it is.
+            # One written in the instruction itself is a number that happens to be one.
+            if not moves or not _is_written(program, source, target):
+                found.made.add(target)
+        for (source,) in program.execute(
+            "SELECT i.address FROM blocks b JOIN instructions i ON i.address >= b.start"
+            " AND i.address < b.stop WHERE b.function = ? AND i.text LIKE 'adrp %'",
+            (entry,),
+        ).fetchall():
+            found.pages |= {inputs[0].offset for _, _, inputs in analysis.pcode(source)[1]}
+        return found
+
+    def is_made(self, address: int) -> bool:
+        """Whether a number is an address because the function's code makes it as one."""
+        return address in self.made or address & ~PAGE in self.pages
 
     def text(self, address: int, named: bool) -> str | None:
         """The string constant at `address`: what a call may be handed, or memory made to
@@ -95,7 +125,7 @@ class Addresses:
             return None
         name = self.program.name_at(address)
         text = self.text(address, name is not None) if with_text else None
-        if name is None and text is None and with_text:
+        if name is None and text is None and with_text and not self.is_made(address):
             return None
         if text is not None:
             given = StringAttr(name or f"s_{address:08x}")
@@ -111,7 +141,7 @@ class Addresses:
 
     @staticmethod
     def part(whole: Object, address: int) -> dict[str, Attribute]:
-        """What a `high.symbol` says of an address in the object `whole`."""
+        """What a `high.symbol` says of an address in the object `whole`, or at its end."""
         return {
             "symbol": StringAttr(whole.name),
             "offset": IntAttr(address - whole.address),
@@ -140,6 +170,13 @@ class Addresses:
         return high.FieldAccessOp.build(
             operands=[sides[0]], properties={"offset": IntAttr(offset)}, result_types=[value.type]
         )
+
+
+def _is_written(program: ProgramDB, source: int, target: int) -> bool:
+    """Whether the instruction at `source` holds the number `target` itself."""
+    row = program.instruction_at(source)
+    held = b"" if row is None else program.read(source, row.length)
+    return (target & 0xFFFFFFFF).to_bytes(4, "little") in held
 
 
 def _replace(op: Operation, index: int, made: Operation | None) -> bool:
@@ -251,6 +288,79 @@ def _part(value: SSAValue, start: int, width: int) -> list[Operation]:
         return [ConstOp.of(number >> (8 * start), width)]
     skipped = ConstOp.of(start, 4)
     return [skipped, compute(SUBPIECE, [value, skipped.result], width)]
+
+
+_COMPARES = frozenset({"INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL"})
+
+
+def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
+    """Name the addresses of data that are kept, compared or counted from. An address that
+    ends a walk over an object is counted from that object, whose end it is, and not from
+    whatever lies after it."""
+    changed = False
+    ends: list[tuple[Operation, int]] = []
+    for op in ops_of(region):
+        held = [
+            (index, value, address)
+            for index, value in enumerate(op.operands)
+            if (address := constant(value)) is not None and size_of(value) == pointer
+        ]
+        name = name_of(op.result) if isinstance(op, Compute) else None
+        if name in _COMPARES:
+            ends += [(op, index) for index, *_ in held]
+            continue
+        summed = isinstance(op, high.ArrayIndexOp | LoadOp | StoreOp)
+        named = [one for one in held if (summed and one[0] == 0) or known.is_made(one[2])]
+        for index, value, _ in named:
+            changed |= _replace(op, index, known.symbol(value, not summed and name != "INT_ADD"))
+    for op, index in ends:
+        changed |= _replace(op, index, _end(op, index, known))
+    return changed
+
+
+def _end(op: Operation, index: int, known: Addresses) -> Operation | None:
+    """The name of an address something is compared with: as the end of the object the other
+    side is counted from, where it is that."""
+    value = op.operands[index]
+    address = constant(value)
+    assert address is not None
+    made = known.symbol(value, True) if known.is_made(address) else None
+    whole = known.object_at(address - 1)
+    if whole is None:
+        return made
+    for other in _walked(op.operands[1 - index]):
+        if known.object_at(other.address.data) != whole:
+            continue
+        # The start and the end are of one thing, so neither is a string of its own.
+        for attr in ("text", "symbol", "offset", "size"):
+            other.properties.pop(attr, None)
+        other.properties |= known.part(whole, other.address.data)
+        made = high.SymbolOp.build(
+            properties={"address": IntAttr(address), **known.part(whole, address)},
+            result_types=[value.type],
+        )
+    return made
+
+
+def _walked(value: SSAValue) -> list[high.SymbolOp]:
+    """The objects an address may have been counted from, back through what works it out and
+    through loops."""
+    found: list[high.SymbolOp] = []
+    seen: set[SSAValue] = set()
+    work = [value]
+    while work:
+        value = work.pop()
+        if value in seen:
+            continue
+        seen.add(value)
+        owner = value.owner
+        if isinstance(value, BlockArgument):
+            work += [edge.operands[value.index] for edge in predecessors(value.block)]
+        elif isinstance(owner, high.SymbolOp):
+            found.append(owner)
+        elif isinstance(owner, Compute | high.ArrayIndexOp | high.FieldAccessOp):
+            work += owner.operands
+    return found
 
 
 def narrow_returns(region: Region, context: FunctionContext) -> bool:
@@ -409,10 +519,11 @@ class Types:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         region, analysis = body_of(module), context.analysis
         told = context.options.get("types", {})
-        known = Addresses.of(analysis)
+        known = Addresses.of(analysis, context.entry)
         through_pointers(region, analysis.pointer_size)
         changed = split_accesses(region, known, analysis.language.default_space.bigendian)
         changed |= recover_types(region, known)
+        changed |= name_addresses(region, known, analysis.pointer_size)
         changed |= narrow_calls(region, analysis.program)
         if changed:
             # The sums the addresses were made of have nothing left to do.

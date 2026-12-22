@@ -55,7 +55,7 @@ void entry(void)
 
 uint64_t deregister_tm_clones(void)
 {
-    return 0x104010;
+    return (uint64_t)&completed_0;
 }
 
 uint64_t register_tm_clones(void)

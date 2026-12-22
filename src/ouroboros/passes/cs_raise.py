@@ -1482,13 +1482,29 @@ GUARDS = {("<", True): 0, ("<=", True): 1, (">", False): 1, (">=", False): 0}
 LONGEST_TABLE = 1024
 
 
+def address_of(value: SSAValue) -> int | None:
+    """The address in the program an expression is, whatever is in memory: a number, or how
+    far past the start of a global."""
+    op = value.owner
+    if isinstance(op, c.CastOp):
+        return address_of(op.operand)
+    if isinstance(op, c.ReadOp | c.AddrOp) and isinstance(op.operands[0].owner, c.NameOp):
+        known = op.operands[0].owner.address
+        starts = isinstance(op, c.AddrOp) or isinstance(c.held(op.place), c.ArrayType)
+        return known.data if known is not None and starts else None
+    if isinstance(op, c.BinaryOp) and op.op.data == "+" and isinstance(value.type, c.IntType):
+        start, far = address_of(op.lhs), number(op.rhs)
+        return None if start is None or far is None else start + far
+    return number(value)
+
+
 def table_address(subscript: c.SubscriptOp, program: ProgramDB) -> int | None:
-    """Where a subscript of a number cast to a pointer to whole numbers reads, where that
+    """Where a subscript of an address cast to a pointer to whole numbers reads, where that
     is in a segment of the program nothing writes."""
     base = subscript.base.owner
     if not isinstance(base, c.CastOp) or not isinstance(base.result.type, c.PointerType):
         return None
-    address = number(base.operand)
+    address = address_of(base.operand)
     segment = None if address is None else program.segment_at(address)
     if segment is None or segment.writable:
         return None

@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from itertools import product
 from pathlib import Path
-from typing import Literal
+from types import SimpleNamespace
+from typing import Any, Literal
 
 import pytest
+from xdsl.dialects import cf
 from xdsl.dialects.builtin import IntAttr
-from xdsl.ir import Block, Region, SSAValue
+from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.objects import Object
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
+    BoolOp,
     Compute,
     ConstOp,
     LoadOp,
+    ReturnOp,
     StoreOp,
     compute,
     constant,
@@ -31,8 +36,8 @@ from ouroboros.passes.context import ops_of
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.rules import match
 from ouroboros.passes.statements import Statements
-from ouroboros.passes.types import Addresses, split_accesses
-from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS
+from ouroboros.passes.types import Addresses, name_addresses, recover_types, split_accesses
+from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS, Varnode
 
 type Order = Literal["little", "big"]
 
@@ -203,3 +208,174 @@ def test_a_wide_store_into_the_frame_is_two_at_addresses_written_where_they_are_
     statements = Statements()
     statements.classify(ops_of(region))
     assert {op.address for op in stores} <= statements.inline and load.address is into
+
+
+# How a loop comes from one address to the next, given where it is and the number 4.
+STEPS: dict[str, Callable[[SSAValue, SSAValue], Operation]] = {
+    "a sum": lambda at, by: compute(INT_ADD, [at, by], 8),
+    "a difference": lambda at, by: compute(OPCODE_NUMBERS["INT_SUB"], [at, by], 8),
+    "a copy": lambda at, by: compute(OPCODE_NUMBERS["COPY"], [at], 8),
+    "an element": lambda at, by: high.ArrayIndexOp.build(
+        operands=[at, by], properties={"scale": IntAttr(4)}, result_types=[at.type]
+    ),
+    "a field": lambda at, by: high.FieldAccessOp.build(
+        operands=[at], properties={"offset": IntAttr(4)}, result_types=[at.type]
+    ),
+}
+
+
+def walk(start: int, stop: int, step: str) -> Region:
+    """A loop that goes on from one address by a step until it comes to another."""
+    first, by, last = ConstOp.of(start, 8), ConstOp.of(4, 8), ConstOp.of(stop, 8)
+    loop, out = Block(arg_types=[int_type(8)]), Block([ReturnOp.build(operands=[[]])])
+    moved = STEPS[step](loop.args[0], by.result)
+    test = compute(OPCODE_NUMBERS["INT_NOTEQUAL"], [moved.results[0], last.result], 1)
+    more = BoolOp.build(operands=[test.result], result_types=[1])
+    back = cf.ConditionalBranchOp(more.results[0], loop, [moved.results[0]], out, [])
+    loop.add_ops([by, moved, last, test, more, back])
+    return Region([Block([first, cf.BranchOp(loop, first.result)]), loop, out])
+
+
+# The objects of the programs below, the second with text in it.
+TWO = (Object(0x2000, 0x10, "table"), Object(0x2010, 0x30, "text"))
+
+
+@pytest.fixture
+def known(tmp_path: Path) -> Any:
+    """What is known of the addresses of a program with those objects, none made by code."""
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.add_segment(".rodata", 0x2000, 0x40, 0, 0, data=b"\1\2\3\4" * 4 + b"text\0" * 8)
+        yield Addresses(
+            program, lambda at: next((o for o in TWO if o.address <= at < o.stop), None)
+        )
+
+
+def named(region: Region) -> list[tuple[str, int | None, str | None]]:
+    """What is said of each address in a function."""
+    return [said(op) for op in ops_of(region) if isinstance(op, high.SymbolOp)]
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_what_a_walk_ends_at_is_the_end_of_what_it_walks(step: str, known: Addresses) -> None:
+    """Another object may lie there, and has nothing to do with it."""
+    known.made |= {0x2000, 0x2010, 0x2014}
+    region = walk(0x2000, 0x2010, step)
+    assert name_addresses(region, known, 8)
+    assert named(region) == [("table", 0, None), ("table", 0x10, None)]
+    # What is walked is no text of its own, even where it reads as some.
+    region = walk(0x2010, 0x2014, step)
+    assert name_addresses(region, known, 8)
+    assert named(region) == [("text", 0, None), ("text", 4, None)]
+
+
+def test_an_address_compared_with_what_was_counted_from_nothing_is_its_own(
+    known: Addresses,
+) -> None:
+    for stop, start, wanted in (
+        (0x2004, 0x9000, []),
+        (0x2010, 0x9000, [("s_00002010", None, "text")]),
+        # A number that is an address with text as well, which no code makes.
+        (0x2015, 0x9000, []),
+        # A walk that ends before it begins, or past the end, is of something else.
+        (0x2010, 0x2014, [("text", 4, None), ("s_00002010", None, "text")]),
+        (0x2014, 0x2000, [("table", 0, None), ("text", 4, None)]),
+    ):
+        known.made = {0x2000, 0x2010, 0x2014}
+        region = walk(start, stop, "a sum")
+        name_addresses(region, known, 8)
+        assert named(region) == wanted
+
+
+# What may be done with an address beside reading and writing through it, given another
+# number and the address.
+KEPT: dict[str, Callable[[SSAValue, SSAValue], Operation]] = {
+    "stored": StoreOp.of,
+    "added to": lambda other, at: compute(INT_ADD, [other, at], 8),
+    "given back": lambda other, at: ReturnOp.build(operands=[[at]]),
+}
+
+
+def used(how: str, address: int, width: int = 8) -> Region:
+    """An address, as a number so many bytes wide, and what is done with it."""
+    other, at = ConstOp.of(0x9000, 8), ConstOp.of(address, width)
+    return Region(Block([other, at, KEPT[how](other.result, at.result)]))
+
+
+@pytest.mark.parametrize("how", KEPT)
+def test_an_address_the_code_makes_is_named_where_it_is_kept(how: str, known: Addresses) -> None:
+    known.made = {0x2004, 0x2010}
+    region = used(how, 0x2004)
+    assert name_addresses(region, known, 8) and named(region) == [("table", 4, None)]
+    # Any other number that is an address as well may be no more than a number, and one of
+    # four bytes is no address here.
+    for region in (used(how, 0x2008), used(how, 0x2004, 4)):
+        assert not name_addresses(region, known, 8) and not named(region)
+    # What a number is added to is no text, but memory that is read further on.
+    region = used(how, 0x2010)
+    recover_types(region, known)
+    name_addresses(region, known, 8)
+    text = ("text", 0, None) if how == "added to" else ("s_00002010", None, "text")
+    assert named(region) == [text]
+
+
+# The ways to go through an address, given it and a number.
+THROUGH: dict[str, Callable[[SSAValue, SSAValue], Operation]] = {
+    "read": lambda at, by: LoadOp.of(at, 4),
+    "written": StoreOp.of,
+    "an element": STEPS["an element"],
+}
+
+
+@pytest.mark.parametrize("how", THROUGH)
+def test_what_is_gone_through_is_an_address_whether_the_code_makes_it_or_not(
+    how: str, known: Addresses
+) -> None:
+    at, by = ConstOp.of(0x2010, 8), ConstOp.of(0x2004, 8)
+    region = Region(Block([at, by, THROUGH[how](at.result, by.result)]))
+    assert name_addresses(region, known, 8) and named(region) == [("text", 0, None)]
+
+
+def program_of(folder: Path, *instructions: tuple[str, str, int]) -> ProgramDB:
+    """A program of one function at 0x1000: of each instruction its bytes, its text and the
+    address of data it refers to."""
+    program = ProgramDB(folder / "p.ouro")
+    code = b"".join(bytes.fromhex(held) for held, *_ in instructions)
+    program.add_segment(".text", 0x1000, len(code), 0, 0, data=code)
+    program.execute("INSERT INTO blocks VALUES (?, ?, ?)", (0x1000, 0x1000 + len(code), 0x1000))
+    at = 0x1000
+    for held, text, target in instructions:
+        program.add_instruction(at, len(held) // 2, text, "", True)
+        program.add_xref(at, target, "data")
+        at += len(held) // 2
+    return program
+
+
+def test_a_number_written_out_is_no_address_where_the_program_may_be_put_anywhere(
+    tmp_path: Path,
+) -> None:
+    lea, mov = ("488d3d09100000", "lea rdi, [rip + 0x1009]"), ("bf20200000", "mov edi, 0x2020")
+    with program_of(tmp_path, (*lea, 0x2010), (*mov, 0x2020)) as program:
+        analysis: Any = SimpleNamespace(program=program, frontend="machine", laid_out={})
+        # What is called is reached by the call itself, and by no number.
+        program.add_xref(0x1000, 0x1007, "call")
+        for form, base, made in (
+            ("elf", 0x1000, {0x2010}),
+            ("elf", 0, {0x2010, 0x2020}),
+            ("pe", 0x1000, {0x2010, 0x2020}),
+        ):
+            program.set_meta("format", form)
+            program.set_meta("base", base)
+            assert Addresses.of(analysis, 0x1000).made == made
+        assert not any(Addresses.of(analysis, at).made for at in (0xFFF, 0x1007)), "another's"
+
+
+def test_an_address_made_in_two_steps_is_in_the_page_the_first_names(tmp_path: Path) -> None:
+    with program_of(tmp_path, ("000000b0", "adrp x0,0x2000", 0x2000)) as program:
+        page = [(1, None, (Varnode(0, 0x2000, 8),))]
+        analysis: Any = SimpleNamespace(
+            program=program, frontend="machine", laid_out={}, pcode=lambda _: (4, page)
+        )
+        known = Addresses.of(analysis, 0x1000)
+        assert [known.is_made(at) for at in (0x1FFF, 0x2001, 0x2FFF, 0x3000)] == [
+            False, True, True, False,
+        ]  # fmt: skip

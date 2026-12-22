@@ -78,7 +78,7 @@ uint32_t classify(uint32_t c)
     if (7 < c) {
         local_1 = 0xffffffff;
     } else {
-        local_1 = ((uint32_t *)0x100046c)[c];
+        local_1 = ((uint32_t *)DAT_0100046c)[c];
     }
     return local_1;
 }
@@ -196,7 +196,7 @@ int main(int argc, char **argv)
         local_14 = local_1 - 1;
         local_15 = 0xffffffff;
     } else {
-        local_16 = ((uint32_t *)0x100046c)[local_11];
+        local_16 = ((uint32_t *)DAT_0100046c)[local_11];
         if (local_1 < 1) {
             local_12 = 1;
         } else {

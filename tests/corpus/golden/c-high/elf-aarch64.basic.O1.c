@@ -41,7 +41,7 @@ uint64_t fib(int32_t param_1)
 
 uint32_t classify(uint32_t param_1)
 {
-    return param_1 > 7 ? 0xffffffff : ((uint32_t *)0x100046c)[param_1];
+    return param_1 > 7 ? 0xffffffff : ((uint32_t *)DAT_0100046c)[param_1];
 }
 
 uint32_t sum_to(int32_t param_1)

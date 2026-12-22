@@ -12,7 +12,7 @@ uint32_t crc32(uint64_t param_1, uint64_t param_2)
         local_3 = param_1;
         do {
             local_4 = local_3 + 1;
-            local_2 = (local_2 >> 8) ^ ((uint32_t *)0x102120)[(uint8_t)local_2 ^ (*(uint8_t *)local_3)];
+            local_2 = (local_2 >> 8) ^ ((uint32_t *)DAT_00102120)[(uint8_t)local_2 ^ (*(uint8_t *)local_3)];
             local_3 = local_4;
         } while (local_4 != param_1 + param_2);
         local_1 = local_2;

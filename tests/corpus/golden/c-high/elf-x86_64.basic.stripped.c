@@ -83,7 +83,7 @@ int main(int argc, char **argv)
         local_7 = 0;
         local_8 = local_4;
     } else {
-        local_16 = ((uint32_t *)0x102040)[local_5];
+        local_16 = ((uint32_t *)DAT_00102040)[local_5];
         local_15 = local_6;
     }
     uint64_t local_17 = FUN_001012e0(local_8);

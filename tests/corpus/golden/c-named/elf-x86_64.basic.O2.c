@@ -186,7 +186,7 @@ int main(int argc, char **argv)
     }
     switch (local_17) {
     case 0:
-        local_32 = ((uint32_t *)0x102040)[local_18];
+        local_32 = ((uint32_t *)CSWTCH_6)[local_18];
         local_33 = local_29;
         local_34 = local_19;
         local_35 = local_30;
@@ -228,7 +228,7 @@ void entry(void)
 
 uint64_t deregister_tm_clones(void)
 {
-    return 0x104010;
+    return (uint64_t)&completed_0;
 }
 
 uint64_t register_tm_clones(void)
@@ -949,7 +949,7 @@ uint64_t classify(uint32_t c)
     if (7 < c) {
         local_1 = 0xffffffff;
     } else {
-        local_1 = (uint64_t)((uint32_t *)0x102040)[c];
+        local_1 = (uint64_t)((uint32_t *)CSWTCH_6)[c];
     }
     return local_1;
 }

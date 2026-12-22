@@ -103,7 +103,7 @@ int main(int argc)
     local_12 = apply(argc, 6, 7);
     local_13 = (uint64_t)(argc & 0x3) << 4;
     local_14 = total_name_length((uint64_t)points, 4);
-    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_13 + 0x104020) * *(uint32_t *)points + ((uint32_t *)points)[1] * *(uint32_t *)(local_13 + 0x104024)), local_14, (uint64_t)(uint32_t)local_12, local_6, local_2);
+    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_13 + (uint64_t)points) * *(uint32_t *)points + ((uint32_t *)points)[1] * *(uint32_t *)(local_13 + ((uint64_t)points + 4))), local_14, (uint64_t)(uint32_t)local_12, local_6, local_2);
     return 0;
 }
 
@@ -124,7 +124,7 @@ void entry(void)
 
 uint64_t deregister_tm_clones(void)
 {
-    return 0x104060;
+    return (uint64_t)&completed_0;
 }
 
 uint64_t register_tm_clones(void)

@@ -29,7 +29,7 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import Machine, Memory
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.cs_raise import entries_named, table_name
+from ouroboros.passes.cs_raise import address_of, entries_named, table_name
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 
 I64 = c.IntType.of(64, signed=True)
@@ -2892,6 +2892,7 @@ def test_a_loop_counted_down_otherwise_keeps_its_shape(case: str) -> None:
 # named `CSWTCH.6`: what each case gives, and -1 for the one the default covers.
 CSWTCH = "{10, 21, 32, 43, 54, 65, 0xffffffff, 87}"
 TABLE = 0x102040
+TABLE_BYTES = c.ArrayType(U8, IntAttr(32))
 # Where each case reads a table instead: in data a program may write (`.dynamic`, whose
 # bytes the file holds), after the table's first element, which has no name, in code,
 # which nothing writes and whose bytes are more than the longest table, and where the C
@@ -2993,6 +2994,58 @@ def test_a_table_in_read_only_data_read_at_bounded_indices_is_declared_with_its_
         assert table not in numbers, "the number the table was read through is taken away"
         runs = [given((x, 0)) for x in range(12)]
         assert agrees(before, f.function, basic, runs) == len(runs)
+
+
+def global_at(f: Built, address: int | None = TABLE, kind: Attribute = TABLE_BYTES) -> SSAValue:
+    """A global of the program, or, with no address, a name that is none of its."""
+    properties: dict[str, Attribute] = {"text": StringAttr("CSWTCH.6")}
+    if address is not None:
+        properties["address"] = IntAttr(address)
+    return f.add(c.NameOp(properties=properties, result_types=[c.LValueType(kind)]))
+
+
+def start_of(f: Built, place: SSAValue) -> SSAValue:
+    """What a name stands for, as a number: an array's name is where it begins."""
+    return cast(f, f.read(place), U64)
+
+
+# The ways to write where a table is, and the address each is where that is sure.
+WRITTEN: dict[str, tuple[Callable[[Built], SSAValue], int | None]] = {
+    "a number": (lambda f: number(f, TABLE, U64), TABLE),
+    "an array's name": (lambda f: start_of(f, global_at(f)), TABLE),
+    "the address of a number": (
+        lambda f: f.add(
+            c.AddrOp(operands=[global_at(f, kind=U32)], result_types=[c.PointerType(U32)])
+        ),
+        TABLE,
+    ),
+    "past the start": (
+        lambda f: operation(f, "+", start_of(f, global_at(f)), number(f, 4, U64)),
+        TABLE + 4,
+    ),
+    "before the start": (
+        lambda f: operation(f, "-", start_of(f, global_at(f)), number(f, 4, U64)),
+        None,
+    ),
+    "past it by any number": (
+        lambda f: operation(f, "+", start_of(f, global_at(f)), f.read(param(f, "y", U64))),
+        None,
+    ),
+    "elements past it": (
+        lambda f: operation(
+            f, "+", cast(f, number(f, TABLE, U64), c.PointerType(U32)), number(f, 1, U64)
+        ),
+        None,
+    ),
+    "what a global holds": (lambda f: start_of(f, global_at(f, kind=U64)), None),
+    "what is no global": (lambda f: start_of(f, global_at(f, None)), None),
+}
+
+
+@pytest.mark.parametrize("how", WRITTEN)
+def test_where_a_table_is_may_be_written_in_several_ways(how: str) -> None:
+    write, address = WRITTEN[how]
+    assert address_of(write(Built())) == address
 
 
 @pytest.mark.parametrize("name", ["$d", "2nd.table", ""])

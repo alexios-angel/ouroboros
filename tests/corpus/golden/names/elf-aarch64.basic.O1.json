@@ -17,7 +17,7 @@
   {
    "answer": "{\"comment\": \"Sorts a small code into one of a few classes through a switch.\", \"names\": {\"param_1\": \"c\"}}",
    "function": "0x1010690",
-   "hash": "d679c1d693933989d0564726bab43fc10e13e5aa01af4e31575ffae00bbcb399",
+   "hash": "51cc617f17bcf67a2728c3c308e44e775c925f256e13d71bdd251c8c15ce942f",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -38,7 +38,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x1010710",
-   "hash": "e50a8d9b0e3a1045f2914c04146c9d46b1846f17912a2f8d0070afea3b47e48a",
+   "hash": "af04be31e4e5e8b07677cec21d09c1255ff1e1ae758fbfe69585c72e501a239c",
    "model": "claude-fable-5-2",
    "prompt": 1
   }
