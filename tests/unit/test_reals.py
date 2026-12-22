@@ -257,6 +257,8 @@ def test_numbers_are_converted_and_worked_out_as_c_does() -> None:
     assert converted((1 << 64) - 1, unsigned, double) == encode(2.0**64, 8)
     assert converted(half, single, double) == encode(0.5, 8)
     assert converted(cast(int, encode(-2.75, 8)), double, whole) == -2
+    truths = [converted(cast(int, encode(one, 8)), double, (1, False, 0)) for one in (0.25, -0.0)]
+    assert truths == [1, 0]
     assert real_operated("+", half, single, two, double) == encode(2.5, 8)
     assert real_operated(">", two, double, 1, whole) == 1
     nan = 0x7FF8000000000000

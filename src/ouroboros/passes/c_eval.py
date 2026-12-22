@@ -110,6 +110,9 @@ def converted(value: int, given: Kind, wanted: Kind) -> int | None:
     another. A floating-point number is held as the bits it is kept in."""
     if given[2] != REAL and wanted[2] != REAL:
         return fit(value, wanted)
+    if wanted[0] == 1:
+        # Any number but zero is true, and so is one that is nothing when cut to a whole one.
+        return real_operated("!=", value, given, 0, INT)
     name = "INT2FLOAT" if given[2] != REAL else "FLOAT2FLOAT" if wanted[2] == REAL else "TRUNC"
     if name == "INT2FLOAT":
         # A bit more, so that the top bit of an unsigned number is not taken for a sign.
