@@ -59,7 +59,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x1012d2",
-   "hash": "d404d740a5cfe0621ff57ac7677b53674a9620a1569ee516c1c1ceefe70e7324",
+   "hash": "982bf659cded6e516f7c7b599d80527bbda82819a1da02f7e5a339034d1b7747",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

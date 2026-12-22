@@ -27,7 +27,7 @@ from xdsl.dialects import arith, cf, func, scf, ub
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.abi.libraries import interfaces
+from ouroboros.abi.libraries import Function
 from ouroboros.core.languages import Target
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -52,6 +52,7 @@ from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.emulation import floating
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.merge import identity_loop
+from ouroboros.passes.prototype import library_function
 from ouroboros.passes.rules import match
 from ouroboros.passes.statements import (
     CALLS,
@@ -94,6 +95,13 @@ NAMED_REALS = {
     "CEIL": "ceil", "FLOOR": "floor", "ROUND": "round",
 }  # fmt: skip
 _ENDS_A_BODY = fits(scf.YieldOp, scf.ConditionOp, func.ReturnOp)
+
+
+class Pointer(str):
+    """Text the language reads as a pointer, and not as the number an address is. It binds
+    at least as tightly as a unary operator."""
+
+    __slots__ = ()
 
 
 def number(value: int, bits: int, signed: bool = False) -> str:
@@ -207,6 +215,10 @@ class Printer(Statements, ABC):
         """The address of the place `text`."""
 
     @abstractmethod
+    def array_start(self, name: str) -> str:
+        """The address of the first of the bytes kept together under `name`."""
+
+    @abstractmethod
     def invert(self, text: str) -> str:
         """Every bit of `text` flipped."""
 
@@ -226,6 +238,14 @@ class Printer(Statements, ABC):
     @abstractmethod
     def expected(self, kind: str, text: str) -> str:
         """A place holding `text` that a compare-and-exchange can write to."""
+
+    @abstractmethod
+    def atomic(self, kind: str, text: str) -> str:
+        """The address `text` as that of a `kind` that threads share."""
+
+    def function_name(self, name: str) -> str:
+        """The name of a function, which stands for its address."""
+        return name
 
     @abstractmethod
     def truth(self, value: SSAValue, text: str, level: int, negate: bool) -> tuple[str, int]:
@@ -342,7 +362,16 @@ class Printer(Statements, ABC):
         text, own = self.expression(value)
         if self.is_real(value):
             return self.to_bits(text, bits_of(value))
+        if isinstance(text, Pointer):
+            text, own = self.cast(self.kind(bits_of(value)), text)
         return f"({text})" if own > level else text
+
+    def located(self, value: SSAValue, level: int = UNARY) -> str:
+        """A value read as the address of something: a pointer where it is one already."""
+        text, own = self.expression(value)
+        if not isinstance(text, Pointer):
+            return self.wrap(value, level)
+        return Pointer(f"({text})") if own > level else text
 
     def real(self, value: SSAValue, level: int) -> str:
         """A value read as a floating-point number."""
@@ -455,12 +484,12 @@ class Printer(Statements, ABC):
             return self.given(op, bits)
         if isinstance(op, high.VarOp):
             name = self.local(op)
-            return (name, PRIMARY) if self.is_array(op) else self.address(name)
+            return (self.array_start(name), PRIMARY) if self.is_array(op) else self.address(name)
         if isinstance(op, high.SymbolOp):
             if op.text is not None:
-                return self.string(op.text.data), PRIMARY
+                return Pointer(self.string(op.text.data)), PRIMARY
             if self.context.analysis.program.function_at(op.address.data) is not None:
-                return op.symbol.data, PRIMARY
+                return self.function_name(op.symbol.data), PRIMARY
             return self.address(op.symbol.data)
         if isinstance(op, BoolOp | arith.TruncIOp | arith.XOrIOp):
             return self.condition(value)
@@ -469,7 +498,7 @@ class Printer(Statements, ABC):
         if isinstance(op, LoadOp):
             return self.place(op.address, bits, self.gives_real(op))
         if isinstance(op, high.NamedOp):
-            return op.text.data, PRIMARY
+            return Pointer(op.text.data), PRIMARY
         if isinstance(op, high.MemberOp):
             return self.address(self.member(self.wrap(op.base, PRIMARY), op.field.data))
         if isinstance(op, high.FieldAccessOp):
@@ -602,15 +631,21 @@ class Printer(Statements, ABC):
                 return name, PRIMARY
         if isinstance(owner, high.MemberOp) and 8 * owner.size.data == bits:
             if owner.alias.data:
-                return owner.alias.data, PRIMARY
-            return self.member(self.wrap(owner.base, PRIMARY), owner.field.data), PRIMARY
+                pointer = bits == 8 * self.context.analysis.pointer_size
+                return Pointer(owner.alias.data) if pointer else owner.alias.data, PRIMARY
+            return self.member(self.located(owner.base, PRIMARY), owner.field.data), PRIMARY
         if isinstance(owner, high.SymbolOp) and owner.text is None:
             # A global is written by its name, taken to have the width it is read with.
             return owner.symbol.data, PRIMARY
         if isinstance(owner, high.ArrayIndexOp) and 8 * owner.scale.data == bits:
-            base = self.wrap(owner.base, UNARY)
-            return self.element(kind, base, self.index(owner.index))
-        return self.deref(kind, self.wrap(address, UNARY))
+            return self.element(kind, self.located(owner.base), self.index(owner.index))
+        sides = match(address, "INT_ADD") if address in self.inline else None
+        array = sides[0].owner if sides is not None else None
+        if sides is not None and isinstance(array, high.VarOp) and self.is_array(array):
+            index, over = divmod(constant(sides[1]) or 0, bits // 8)
+            if index and not over and 8 * array.size.data > index * bits:
+                return self.element(kind, self.located(sides[0]), str(index))
+        return self.deref(kind, self.located(address))
 
     def index(self, value: SSAValue) -> str:
         """An array index, without the widening C does to it anyway."""
@@ -642,25 +677,43 @@ class Printer(Statements, ABC):
                 for i, value in enumerate(arguments)
             ]
             returned = None if used is None else kind(bits_of(used))
-            callee = self.indirect(self.wrap(op.callee, UNARY), returned, taken)
+            callee = self.indirect(self.located(op.callee), returned, taken)
         written = [self.read(value, i in reals) for i, value in enumerate(arguments)]
         return f"{callee}({', '.join(written)})"
 
     def named_call(self, callee: str, arguments: Sequence[SSAValue], reals: set[int]) -> str:
-        """A call of a function that has a name: the program's own, or a library's."""
-        written = [self.read(value, i in reals) for i, value in enumerate(arguments)]
-        self.name_constants(callee, arguments, written)
+        """A call of a function that has a name: the program's own, or a library's. What
+        the kernel is asked for is written as the library's function that asks for it."""
+        described = library_function(self.context.analysis.program, callee)
+        written = [
+            self.real(value, LOOSEST) if i in reals else self.passed(value, i, described)
+            for i, value in enumerate(arguments)
+        ]
+        if callee.startswith("atomic_"):
+            place = self.located(arguments[0])
+            kind = self.kind(bits_of(arguments[-1]))
+            written[0] = place if isinstance(place, Pointer) else self.atomic(kind, place)
         if callee == "atomic_compare_exchange_strong":
             # C wants the expected value in a place it can write what it found to.
             written[1] = self.expected(self.kind(bits_of(arguments[1])), written[1])
-        return f"{callee}({', '.join(written)})"
+        if described is None:
+            return f"{callee}({', '.join(written)})"
+        self.name_constants(described, arguments, written)
+        return self.given_back(f"{described.name}({', '.join(written)})", described)
+
+    def passed(self, value: SSAValue, index: int, described: Function | None) -> str:
+        """A whole number or an address as the `index`th argument of a call."""
+        return self.wrap(value, LOOSEST)
+
+    def given_back(self, text: str, described: Function) -> str:
+        """A call of a library's function, `text`, as what the function gives."""
+        return text
 
     def name_constants(
-        self, callee: str, arguments: Sequence[SSAValue], written: list[str]
+        self, described: Function, arguments: Sequence[SSAValue], written: list[str]
     ) -> None:
         """Write a constant passed where the library's header names constants by that name."""
-        described = interfaces().functions.get(callee)
-        for index, names in described.constants.items() if described is not None else ():
+        for index, names in described.constants.items():
             number = constant(arguments[index]) if index < len(arguments) else None
             if number is not None:
                 bits = bits_of(arguments[index])
@@ -746,6 +799,8 @@ class Printer(Statements, ABC):
         """`text`, which works out the result of `op`, as the kind of number the variable
         it is kept in holds."""
         bits = bits_of(op.results[0])
+        if isinstance(text, Pointer):
+            text = self.cast(self.kind(bits), text)[0]
         wanted, given = self.is_real(op.results[0]), self.gives_real(op)
         if wanted == given:
             return text if wanted else self.bare(text, bits)

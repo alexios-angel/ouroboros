@@ -3,7 +3,7 @@ uint64_t entry(void)
     uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
     return local_1;
 }
 
@@ -56,9 +56,9 @@ uint64_t main(int32_t param_1, uint64_t param_2)
         local_1 = 0;
         local_2 = 0;
     } else {
-        local_3 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_3 = strtol((char *)*(uint64_t *)(param_2 + 8), 0, 10);
         if (param_1 != 2) {
-            local_4 = strtol(*(uint64_t *)(param_2 + 16), 0, 10);
+            local_4 = strtol((char *)*(uint64_t *)(param_2 + 16), 0, 10);
             local_1 = (uint32_t)local_3;
             local_2 = (uint32_t)local_4;
         } else {

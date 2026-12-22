@@ -3,7 +3,7 @@ uint64_t entry(void)
     uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
     return local_1;
 }
 
@@ -32,36 +32,36 @@ uint64_t masked(uint32_t param_1)
     if (3 < local_1) {
         if (5 < local_1) {
             if (local_1 != 6) {
-                local_2 = say("seven", param_1 - (((uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32) + ((param_1 - (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 1)) >> 2) * 7);
+                local_2 = say((uint64_t)"seven", param_1 - (((uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32) + ((param_1 - (uint32_t)(((uint64_t)param_1 * 0x24924925) >> 32)) >> 1)) >> 2) * 7);
                 local_3 = local_2;
             } else {
-                local_4 = say("six", param_1 << 6);
+                local_4 = say((uint64_t)"six", param_1 << 6);
                 local_3 = local_4;
             }
         } else {
             if (local_1 != 4) {
-                local_5 = say("five", (uint32_t)(((uint64_t)param_1 * 0xcccccccd) >> 34));
+                local_5 = say((uint64_t)"five", (uint32_t)(((uint64_t)param_1 * 0xcccccccd) >> 34));
                 local_3 = local_5;
             } else {
-                local_6 = say("four", param_1 ^ 0x4);
+                local_6 = say((uint64_t)"four", param_1 ^ 0x4);
                 local_3 = local_6;
             }
         }
     } else {
         if (1 < local_1) {
             if (local_1 != 2) {
-                local_7 = say("three", param_1 - 3);
+                local_7 = say((uint64_t)"three", param_1 - 3);
                 local_3 = local_7;
             } else {
-                local_8 = say("two", param_1 << 1);
+                local_8 = say((uint64_t)"two", param_1 << 1);
                 local_3 = local_8;
             }
         } else {
             if (local_1 != 0) {
-                local_9 = say("one", param_1 + 1);
+                local_9 = say((uint64_t)"one", param_1 + 1);
                 local_3 = local_9;
             } else {
-                local_10 = say("zero", param_1);
+                local_10 = say((uint64_t)"zero", param_1);
                 local_3 = local_10;
             }
         }
@@ -77,7 +77,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     if (param_1 < 2) {
         local_1 = 0;
     } else {
-        local_2 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_2 = strtol((char *)*(uint64_t *)(param_2 + 8), 0, 10);
         local_1 = (uint32_t)local_2;
     }
     masked(local_1);

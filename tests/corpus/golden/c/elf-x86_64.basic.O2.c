@@ -82,7 +82,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_40;
 
     if (1 < param_1) {
-        local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_1 = strtol((char *)*(uint64_t *)(param_2 + 8), 0, 10);
         if ((uint32_t)local_1 != 0) {
             local_2 = 0;
         } else {
@@ -217,11 +217,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -492,7 +492,7 @@ uint64_t fib(int32_t param_1)
         } else {
             local_5 = param_1;
             local_6 = local_3;
-            local_7 = frame_b8;
+            local_7 = (uint64_t)frame_b8;
             local_8 = local_1;
             local_9 = 0;
             do {

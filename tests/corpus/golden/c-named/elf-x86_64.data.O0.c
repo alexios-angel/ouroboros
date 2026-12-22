@@ -52,11 +52,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -111,7 +111,7 @@ uint64_t total_name_length(uint64_t items, int32_t count)
     local_1 = 0;
     local_2 = 0;
     while (local_1 < count) {
-        local_3 = strlen(*(uint64_t *)(items + ((uint64_t)local_1 << 4) + 8));
+        local_3 = strlen((char *)*(uint64_t *)(items + ((uint64_t)local_1 << 4) + 8));
         local_1++;
         local_2 += local_3;
     }
@@ -128,7 +128,7 @@ uint64_t reverse(uint64_t text)
     uint8_t local_5;
     uint64_t local_6;
 
-    local_1 = strlen(text);
+    local_1 = strlen((char *)text);
     local_2 = 0;
     while (1) {
         local_3 = local_1 >> 1;
@@ -166,9 +166,9 @@ uint64_t apply(int32_t which, uint32_t a, uint32_t b)
     uint64_t local_2;
     uint64_t local_3;
 
-    *(uint64_t *)frame_28 = add;
-    *(uint64_t *)(frame_28 + 8) = sub;
-    *(uint64_t *)(frame_28 + 16) = mul;
+    *(uint64_t *)frame_28 = (uint64_t)add;
+    ((uint64_t *)frame_28)[1] = (uint64_t)sub;
+    ((uint64_t *)frame_28)[2] = (uint64_t)mul;
     counter = counter + 1;
     local_1 = (uint32_t)(((uint64_t)which * 0x55555556) >> 32) - (uint32_t)(which >> 31);
     local_2 = ((uint64_t *)frame_28)[(uint64_t)(int32_t)(which - (local_1 + local_1 + local_1))];
@@ -202,21 +202,21 @@ uint64_t main(uint32_t argc, uint64_t argv)
     uint32_t local_5;
 
     *(uint64_t *)frame_58 = 0x6f726f626f72756f;
-    *(uint64_t *)(frame_58 + 8) = 115;
-    *(uint64_t *)(frame_58 + 16) = 0;
-    *(uint64_t *)(frame_58 + 24) = 0;
+    ((uint64_t *)frame_58)[1] = 115;
+    ((uint64_t *)frame_58)[2] = 0;
+    ((uint64_t *)frame_58)[3] = 0;
     *(uint32_t *)frame_78 = 3;
-    *(uint32_t *)(frame_78 + 4) = 9;
-    *(uint32_t *)(frame_78 + 8) = 2;
-    *(uint32_t *)(frame_78 + 12) = 7;
-    *(uint32_t *)(frame_78 + 16) = 11;
-    *(uint32_t *)(frame_78 + 20) = 4;
-    reverse(frame_58);
+    ((uint32_t *)frame_78)[1] = 9;
+    ((uint32_t *)frame_78)[2] = 2;
+    ((uint32_t *)frame_78)[3] = 7;
+    ((uint32_t *)frame_78)[4] = 11;
+    ((uint32_t *)frame_78)[5] = 4;
+    reverse((uint64_t)frame_58);
     local_1 = counter;
-    local_2 = max_of(frame_78, 6);
+    local_2 = max_of((uint64_t)frame_78, 6);
     local_3 = apply(argc, 6, 7);
-    local_4 = total_name_length(&points, 4);
-    local_5 = dot(&points, ((uint64_t)(int32_t)(argc & 0x3) << 4) + 0x104020);
+    local_4 = total_name_length((uint64_t)&points, 4);
+    local_5 = dot((uint64_t)&points, ((uint64_t)(int32_t)(argc & 0x3) << 4) + 0x104020);
     printf("%s %d %zu %d %d %d\n", frame_58, (uint64_t)local_5, local_4, (uint64_t)(uint32_t)local_3, (uint64_t)local_2, local_1);
     return 0;
 }

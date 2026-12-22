@@ -36,11 +36,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 void _dl_relocate_static_pie(void)
@@ -160,7 +160,7 @@ uint64_t main(int32_t param_1)
     } else {
         local_11 = local_7;
     }
-    __printf_chk(2, 0x402004, (uint64_t)local_11);
+    __printf_chk(2, (char *)0x402004, (uint64_t)local_11);
     return 0;
 }
 

@@ -90,7 +90,7 @@ uint32_t main(int32_t param_1, uint64_t param_2)
     }
     local_18 = (uint64_t)param_1 * 0x3b9aca07;
     local_19 = (uint8_t)param_1 & 0x1f;
-    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_18 - ((uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + ((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) >> 1)))) * 0xaaaaaaaaaaaaaaab, 3.0, (double)((float)param_1 * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_19) | (0xdeadbeef >> ((uint8_t)(32 - local_19)))), (uint64_t)local_13, local_5);
+    __printf_chk(2, (char *)0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_18 - ((uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + ((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) >> 1)))) * 0xaaaaaaaaaaaaaaab, 3.0, (double)((float)param_1 * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_19) | (0xdeadbeef >> ((uint8_t)(32 - local_19)))), (uint64_t)local_13, local_5);
     return param_1 - 1;
 }
 
@@ -100,11 +100,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)

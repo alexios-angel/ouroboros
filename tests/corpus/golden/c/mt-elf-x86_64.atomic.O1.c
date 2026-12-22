@@ -63,11 +63,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -142,7 +142,7 @@ uint64_t main(void)
     uint64_t frame_18;
     uint64_t local_1;
 
-    pthread_create(&frame_18, 0, worker, 2);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))worker, (void *)2);
     worker(1);
     pthread_join(frame_18, 0);
     local_1 = swap_owner(0);

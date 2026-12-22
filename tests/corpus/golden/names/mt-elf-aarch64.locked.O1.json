@@ -3,7 +3,7 @@
   {
    "answer": "{\"comment\": \"Adds to the balance while holding its lock.\", \"names\": {\"param_1\": \"amount\"}}",
    "function": "0x1010744",
-   "hash": "ccee34dfa8f4c9b6f000456bcef247e6dc810c267fddef1baf0732378f4b5eb1",
+   "hash": "05a562e6d7421d710db4a683c882ebfdf3a905f675ea588f8e2fdb48e534c44d",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

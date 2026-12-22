@@ -44,11 +44,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -173,15 +173,15 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     unsigned __int128 local_8;
 
     *(uint64_t *)frame_58 = 0x3ff8000000000000;
-    *(uint64_t *)(frame_58 + 8) = 0x4004000000000000;
-    *(uint64_t *)(frame_58 + 16) = 0x400c000000000000;
-    *(uint64_t *)(frame_58 + 24) = 0x4012000000000000;
+    ((uint64_t *)frame_58)[1] = 0x4004000000000000;
+    ((uint64_t *)frame_58)[2] = 0x400c000000000000;
+    ((uint64_t *)frame_58)[3] = 0x4012000000000000;
     local_1 = mul128(0x123456789abcdef, (uint64_t)param_1 + 0xffff);
     local_2 = hash(*(uint64_t *)param_2);
     local_3 = popcount((uint64_t)local_1);
     local_4 = rotl(0xdeadbeef, param_1);
     local_5 = scale(1.25f, param_1);
-    local_6 = average(frame_58, 4);
+    local_6 = average((uint64_t)frame_58, 4);
     local_7 = muldiv(0x3b9aca07, (uint64_t)param_1, 3);
     printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), local_7, local_6, (double)local_5, (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
     local_8 = add128((uint64_t)param_1, (uint64_t)((unsigned __int128)param_1 >> 64), 0xffffffffffffffff, 0xffffffffffffffff);

@@ -3,7 +3,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\"}}",
    "function": "0x1010a0",
-   "hash": "881712c9f6069f34edc18b9060165fca735c8c85dd4751790b2a9870fc061769",
+   "hash": "992217bfcfecd9bd646a23631117627abd13d4a4733e654d2154dc6afa11b6be",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -38,21 +38,21 @@
   {
    "answer": "{\"comment\": \"Adds up the lengths of the names in an array of records.\", \"names\": {\"param_1\": \"items\", \"param_2\": \"count\"}}",
    "function": "0x101310",
-   "hash": "4f049ba3dbf6ace5ed1cc60b874badd571d1af5a39a278d8087e134594b851fb",
+   "hash": "efe489dfc91b4753a81c53edf3b9bc5e08052d334a4e2af6283c288dcde2a338",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Reverses a string in place.\", \"names\": {\"param_1\": \"text\"}}",
    "function": "0x101360",
-   "hash": "2e1abfecbe8e596098acc4ffef6aa16ef1249c9487b18cbe2eb6b4a97db6c9c7",
+   "hash": "36b25fd0862b392241b06a95f93310203fa49f8287cc3dcdbf5a3cb840eebfb7",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Calls one of three operations picked from a table of function pointers.\", \"names\": {\"param_1\": \"which\", \"param_2\": \"a\", \"param_3\": \"b\"}}",
    "function": "0x1013a0",
-   "hash": "70c9e58695a62f7fbd869f3569410de0fea3a801d6a77cc94a97fd0d5b2fc67a",
+   "hash": "7ab9a5c9c7baeab2e9761c6861b01c47142470203c5a1ca51148359a75db75c5",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

@@ -10,14 +10,14 @@
   {
    "answer": "{\"comment\": \"Adds up the lengths of the names in an array of records.\", \"names\": {\"param_1\": \"items\", \"param_2\": \"count\"}}",
    "function": "0x10106d4",
-   "hash": "2655193e6da6e085400d1121ee9a369489651e0569813b3fbcfc3fefab95acf9",
+   "hash": "946aae5c9194747d8ac4fd7f3d53592f74ffc8f8e345ef4a9a5835236162edd2",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Reverses a string in place.\", \"names\": {\"param_1\": \"text\"}}",
    "function": "0x1010728",
-   "hash": "bf68c34848915fcd8d94b7d81ee87f9bb686a4489f447cc7186e9da13ffd9520",
+   "hash": "7df0812cfb0acb12de7a57b61ba0d8e2b8633f15724b2eb13ec41523455d18f4",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -59,7 +59,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\"}}",
    "function": "0x1010858",
-   "hash": "602b638bb815bc33fc6d9343a10e00fec6bde08514ccaf6295dda90545a6553d",
+   "hash": "d315289f5216deae0cc4c8331efd9515ae41f96d646ac11f61ff529dcd546cf0",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

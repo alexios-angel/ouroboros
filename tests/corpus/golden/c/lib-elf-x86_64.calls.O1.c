@@ -68,11 +68,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -129,12 +129,12 @@ uint64_t fresh(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = malloc(4);
-    local_2 = malloc(4);
+    local_1 = (uint64_t)malloc(4);
+    local_2 = (uint64_t)malloc(4);
     *(uint32_t *)local_1 = 1;
     *(uint32_t *)local_2 = 2;
-    free(local_1);
-    free(local_2);
+    free((void *)local_1);
+    free((void *)local_2);
     return 3;
 }
 

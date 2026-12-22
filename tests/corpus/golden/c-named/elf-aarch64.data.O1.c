@@ -3,7 +3,7 @@ uint64_t entry(void)
     uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
     return local_1;
 }
 
@@ -30,7 +30,7 @@ uint64_t total_name_length(uint64_t items, int32_t count)
         local_3 = (uint64_t)(uint32_t)count;
         local_4 = items + 8;
         do {
-            local_5 = strlen(*(uint64_t *)local_4);
+            local_5 = strlen((char *)*(uint64_t *)local_4);
             local_6 = local_3 != 1;
             local_2 = local_5 + local_2;
             local_3--;
@@ -52,7 +52,7 @@ uint64_t reverse(uint64_t text)
     uint8_t local_6;
     bool local_7;
 
-    local_1 = strlen(text);
+    local_1 = strlen((char *)text);
     local_2 = local_1 >> 1;
     if (local_2 != 0) {
         local_3 = local_2;
@@ -215,13 +215,13 @@ uint64_t main(int32_t argc)
     uint64_t local_12;
 
     *(unsigned __int128 *)frame_50 = ((unsigned __int128)115 << 64 | 0x6f726f626f72756f);
-    *(unsigned __int128 *)(frame_50 + 16) = 0;
-    local_1 = strlen(frame_50);
+    ((unsigned __int128 *)frame_50)[1] = 0;
+    local_1 = strlen((char *)frame_50);
     local_2 = local_1 >> 1;
     if (local_2 != 0) {
         local_3 = local_2;
-        local_4 = local_1 + frame_50 - 1;
-        local_5 = frame_50;
+        local_4 = local_1 + (uint64_t)frame_50 - 1;
+        local_5 = (uint64_t)frame_50;
         do {
             local_6 = *(uint8_t *)local_5;
             *(uint8_t *)local_5 = *(uint8_t *)local_4;

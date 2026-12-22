@@ -10,7 +10,7 @@
   {
    "answer": "{\"comment\": \"Prints a different thing for each value of the low three bits of x.\", \"names\": {\"param_1\": \"x\"}}",
    "function": "0x10105ac",
-   "hash": "55eb040c69d394920fd54a8f2a368475d0aa4e1b9c2e86bce5de68c3ca6f13a3",
+   "hash": "ca1f082b317ddffc7f8f92cfd3bad83190300f0b94f7ae99b422b372744e1a0f",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

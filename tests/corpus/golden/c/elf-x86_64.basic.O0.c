@@ -44,11 +44,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -195,7 +195,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     if (param_1 <= 1) {
         local_1 = 10;
     } else {
-        local_2 = atoi(*(uint64_t *)(param_2 + 8));
+        local_2 = atoi((char *)*(uint64_t *)(param_2 + 8));
         local_1 = (uint32_t)local_2;
     }
     local_3 = collatz((uint64_t)(int32_t)(local_1 + 1));

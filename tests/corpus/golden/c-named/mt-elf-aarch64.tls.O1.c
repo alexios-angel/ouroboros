@@ -5,7 +5,7 @@ uint64_t entry(void)
     uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
     return local_1;
 }
 
@@ -31,8 +31,8 @@ uint64_t main(void)
     uint64_t frame_20;
     uint64_t local_1;
 
-    pthread_create(&frame_18, 0, worker, 10);
-    pthread_join(frame_18, &frame_20);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))worker, (void *)10);
+    pthread_join(frame_18, (void **)&frame_20);
     local_1 = step(1);
     printf("%ld %ld\n", local_1, frame_20);
     return 0;

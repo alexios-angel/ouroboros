@@ -43,7 +43,7 @@ def body(text: str) -> list[str]:
 def test_raw_system_calls_are_named(tmp_path: Path) -> None:
     for binary in ("os-elf-x86_64/rawsys.O1", "os-elf-aarch64/rawsys.O1"):
         text, findings = decompiled(tmp_path / binary, binary, "say", "my_pid", "no_such_service")
-        assert "local_1 = write(1, param_1, param_2);" in body(text["say"]), binary
+        assert "local_1 = write(1, (void *)param_1, param_2);" in body(text["say"]), binary
         assert "local_1 = getpid();" in body(text["my_pid"]), binary
         # A number nobody knows is asked for as it is, and reported.
         assert "local_1 = syscall(499);" in body(text["no_such_service"]), binary
@@ -55,14 +55,15 @@ def test_raw_system_calls_are_named(tmp_path: Path) -> None:
 def test_thread_pointer_is_named(tmp_path: Path) -> None:
     for binary in ("os-elf-x86_64/rawsys.O1", "os-elf-aarch64/rawsys.O1"):
         text, findings = decompiled(tmp_path / binary, binary, "thread_block")
-        assert body(text["thread_block"]) == ["return __builtin_thread_pointer();"], binary
+        pointer = "return (uint64_t)__builtin_thread_pointer();"
+        assert body(text["thread_block"]) == [pointer], binary
         assert BLOCK in [kind for kind, _ in findings]
 
 
 def test_windows_blocks_and_shared_page(tmp_path: Path) -> None:
     names = ("process_block", "image_base", "my_process_id", "major_version")
     text, findings = decompiled(tmp_path, "os-pe-x86_64/winblock.O1.exe", *names)
-    assert body(text["process_block"]) == ["return NtCurrentPeb();"]
+    assert body(text["process_block"]) == ["return (uint64_t)NtCurrentPeb();"]
     assert body(text["image_base"]) == ["return NtCurrentPeb()->ImageBaseAddress;"]
     assert body(text["my_process_id"]) == ["return NtCurrentTeb()->ClientId.UniqueProcess;"]
     assert body(text["major_version"]) == ["return SharedUserData->NtMajorVersion;"]

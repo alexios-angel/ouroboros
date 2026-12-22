@@ -3,7 +3,7 @@
   {
    "answer": "{\"comment\": \"Writes text to standard output with a raw write system call.\", \"names\": {\"local_1\": \"written\", \"param_1\": \"text\", \"param_2\": \"length\"}}",
    "function": "0x1010528",
-   "hash": "210f55aa7c4b613b855e10d97a36b9fc54899fd6e494919dcdea127ecd40ea12",
+   "hash": "2666fa47df7d9b2a7893a330579418f98835ddc74b7ce7acec7b0c308bb4bcd1",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -24,7 +24,7 @@
   {
    "answer": "{\"names\": {\"local_1\": \"pid\", \"local_2\": \"answer\"}}",
    "function": "0x1010578",
-   "hash": "f6c4a258a1214c9c11962a289979713edba616a66ee943bb072101c03e3b6770",
+   "hash": "ab06fb6c50944591fe7dfc86cb15bdc89ed717b8a36bf378fd908f781d490f7f",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

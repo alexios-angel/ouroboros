@@ -67,11 +67,11 @@ uint64_t main(uint32_t argc)
     uint64_t local_15;
 
     *(unsigned __int128 *)frame_68 = ((unsigned __int128)115 << 64 | 0x6f726f626f72756f);
-    *(unsigned __int128 *)(frame_68 + 16) = 0;
-    *(uint64_t *)(frame_88 + 16) = 0x40000000b;
+    ((unsigned __int128 *)frame_68)[1] = 0;
+    ((uint64_t *)frame_88)[2] = 0x40000000b;
     *(unsigned __int128 *)frame_88 = ((unsigned __int128)0x700000002 << 64 | 0x900000003);
-    reverse(frame_68);
-    local_1 = frame_88 + 4;
+    reverse((uint64_t)frame_68);
+    local_1 = (uint64_t)frame_88 + 4;
     local_2 = *(uint32_t *)local_1;
     local_3 = counter;
     if (local_2 <= 3) {
@@ -98,10 +98,10 @@ uint64_t main(uint32_t argc)
         local_5 = local_10;
         local_6 = local_12;
         local_7 = local_12;
-    } while (frame_88 + 20 != local_10);
+    } while ((uint64_t)frame_88 + 20 != local_10);
     local_13 = apply(argc, 6, 7);
     local_14 = (uint64_t)(argc & 0x3) << 4;
-    local_15 = total_name_length(&points, 4);
+    local_15 = total_name_length((uint64_t)&points, 4);
     __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_14 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_14 + 0x104024)), local_15, (uint64_t)(uint32_t)local_13, local_7, local_3);
     return 0;
 }
@@ -112,11 +112,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -193,7 +193,7 @@ uint64_t total_name_length(uint64_t items, int32_t count)
         local_3 = 0;
         while (1) {
             local_4 = local_2 + 16;
-            local_5 = strlen(*(uint64_t *)(local_2 + 8));
+            local_5 = strlen((char *)*(uint64_t *)(local_2 + 8));
             local_6 = local_3 + local_5;
             if (local_4 == items + ((uint64_t)count << 4)) break;
             local_2 = local_4;
@@ -215,7 +215,7 @@ uint64_t reverse(uint64_t text)
     uint8_t local_6;
     uint64_t local_7;
 
-    local_1 = strlen(text);
+    local_1 = strlen((char *)text);
     local_2 = local_1 >> 1;
     if (local_2 == 0) {
         local_3 = local_1;
@@ -245,7 +245,7 @@ uint64_t apply(int32_t which, uint32_t a, uint32_t b)
     uint64_t local_4;
 
     counter = counter + 1;
-    *(uint64_t *)(frame_28 + 16) = mul;
+    ((uint64_t *)frame_28)[2] = (uint64_t)mul;
     *(unsigned __int128 *)frame_28 = ((unsigned __int128)0x1012d0 << 64 | 0x1012c0);
     local_1 = which >> 31;
     local_2 = (uint32_t)(((uint64_t)which * 0x55555556) >> 32) - local_1;

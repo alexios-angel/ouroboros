@@ -10,14 +10,14 @@
   {
    "answer": "{\"comment\": \"Adds the lowest and the highest byte of x.\", \"names\": {\"param_1\": \"x\"}}",
    "function": "0x1010764",
-   "hash": "b12f4cd1786a1d442056dfb0d11a1eec1ee166a5bb879d359217ebe256dab7dd",
+   "hash": "4bb620e8fbe38c68aaf1f1e89698affbc9205355c206e10eb9e0a7c209df51c7",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Stores 1 and 2 in two new blocks and adds them.\", \"names\": {}}",
    "function": "0x10107b4",
-   "hash": "820fd78ad2bb20e06d90a89c7682ae4814a98e2790e9033e42f25fdaaccf168f",
+   "hash": "b36139d79c3e77e21d32049f62946972bc114d4bf0f3a2d4c5cc8f38e0246fa3",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

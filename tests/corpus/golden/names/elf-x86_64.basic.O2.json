@@ -3,7 +3,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x101080",
-   "hash": "0f2849b2e6cf9c114c54261d33c4a953681013aa8d953570d8393da0fee5a741",
+   "hash": "36459bb21276ad0b7dfeedd8c723dfec3c8a1c173a040086c6bd68a90bd25ac4",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -17,7 +17,7 @@
   {
    "answer": "{\"comment\": \"The n-th Fibonacci number, by plain recursion.\", \"names\": {\"param_1\": \"n\"}}",
    "function": "0x1012e0",
-   "hash": "31aff5389bdff9e536facddbdcae69e86d7216d02f63b55d5095b6ea8e12a888",
+   "hash": "1aad0e716d2b8c37c6c2c9527de960fc8db1fd3c9c34a84fcc400a6137966485",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

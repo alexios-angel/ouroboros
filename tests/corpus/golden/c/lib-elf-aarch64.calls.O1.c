@@ -3,7 +3,7 @@ uint64_t entry(void)
     uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
     return local_1;
 }
 
@@ -29,7 +29,7 @@ uint32_t copied(uint32_t param_1)
     frame_14 = param_1;
     memset(&frame_1c, 0, 8);
     memcpy(&frame_1c, &frame_14, 4);
-    return (uint32_t)*(uint8_t *)(&frame_1c + 3) + (uint32_t)*(uint8_t *)&frame_1c + (uint32_t)*(uint8_t *)(&frame_1c + 7);
+    return (uint32_t)*(uint8_t *)((uint64_t)&frame_1c + 3) + (uint32_t)*(uint8_t *)&frame_1c + (uint32_t)*(uint8_t *)((uint64_t)&frame_1c + 7);
 }
 
 uint64_t fresh(void)
@@ -37,12 +37,12 @@ uint64_t fresh(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = malloc(4);
-    local_2 = malloc(4);
+    local_1 = (uint64_t)malloc(4);
+    local_2 = (uint64_t)malloc(4);
     *(uint32_t *)local_2 = 2;
     *(uint32_t *)local_1 = 1;
-    free(local_1);
-    free(local_2);
+    free((void *)local_1);
+    free((void *)local_2);
     return 3;
 }
 

@@ -9,9 +9,21 @@ from xdsl.dialects import cf, scf
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.codegen.printer import INDENT, LOOSEST, PRIMARY, UNARY, Printer, number, quote
+from ouroboros.abi.libraries import Function
+from ouroboros.codegen.printer import (
+    INDENT,
+    LOOSEST,
+    PRIMARY,
+    UNARY,
+    Pointer,
+    Printer,
+    number,
+    quote,
+)
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import register_emitter
+from ouroboros.dialects import high
+from ouroboros.dialects.pcode import constant
 from ouroboros.passes.context import FunctionContext
 
 
@@ -149,7 +161,13 @@ class CSyntax(Printer):
         return f"{base}->{field}"
 
     def address(self, text: str) -> tuple[str, int]:
-        return f"&{text}", UNARY
+        return Pointer(f"&{text}"), UNARY
+
+    def array_start(self, name: str) -> str:
+        return Pointer(name)
+
+    def function_name(self, name: str) -> str:
+        return Pointer(name)
 
     def literal(self, value: int, bits: int, signed: bool = False) -> str:
         return c_literal(value, bits, signed)
@@ -161,6 +179,31 @@ class CSyntax(Printer):
     def wrapped(self, text: str, level: int, bits: int) -> tuple[str, int]:
         """C works out what is narrower than an `int` as an `int`, which loses nothing."""
         return self.cast(self.kind(bits), f"({text})") if bits < 32 else (text, level)
+
+    def passed(self, value: SSAValue, index: int, described: Function | None) -> str:
+        """An argument, as the type the function's header gives it where C does not make it
+        that by itself: a pointer."""
+        if described is None:
+            return self.wrap(value, LOOSEST)
+        if index >= len(described.parameters):
+            return self.located(value, LOOSEST)
+        (kind, _), form = described.parameters[index], described.takes[index][:1]
+        if form and form != "p":
+            return self.wrap(value, LOOSEST)
+        text, owner = self.located(value), value.owner
+        if constant(value) == 0 or (isinstance(owner, high.SymbolOp) and owner.text):
+            return text
+        kind = kind.removeprefix("const ")
+        if form and not kind.endswith("*") and "(" not in kind:
+            # A list of arguments that vary.
+            kind = "void *"
+        bare = kind == "void *" and isinstance(text, Pointer)
+        return text if bare else self.cast(kind, text)[0]
+
+    def given_back(self, text: str, described: Function) -> str:
+        """A result is a pointer where the header says so, or where it names a type that
+        may be one."""
+        return text if described.gives[:1] not in ("p", "") else Pointer(text)
 
     def invert(self, text: str) -> str:
         """Every bit of `text` flipped."""
@@ -176,6 +219,9 @@ class CSyntax(Printer):
     def indirect(self, text: str, returned: str | None, taken: list[str]) -> str:
         """The address `text` as a pointer to a function of these types."""
         return f"(({returned or 'void'} (*)({', '.join(taken) or 'void'})){text})"
+
+    def atomic(self, kind: str, text: str) -> str:
+        return f"(_Atomic {kind} *){text}"
 
     def expected(self, kind: str, text: str) -> str:
         """A place holding `text` that a compare-and-exchange can write to."""

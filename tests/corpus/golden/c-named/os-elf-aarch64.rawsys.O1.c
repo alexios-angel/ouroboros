@@ -3,7 +3,7 @@ uint64_t entry(void)
     uint64_t local_1;
     uint8_t stack_8[2147483640];
 
-    local_1 = __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+    local_1 = __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
     return local_1;
 }
 
@@ -12,7 +12,7 @@ uint64_t say(uint64_t text, uint64_t length)
 {
     uint64_t written;
 
-    written = write(1, text, length);
+    written = write(1, (void *)text, length);
     return written;
 }
 
@@ -36,7 +36,7 @@ uint64_t no_such_service(void)
 
 uint64_t thread_block(void)
 {
-    return __builtin_thread_pointer();
+    return (uint64_t)__builtin_thread_pointer();
 }
 
 uint32_t main(void)
@@ -47,7 +47,7 @@ uint32_t main(void)
     uint64_t local_4;
     uint32_t local_5;
 
-    say("hello\n", 6);
+    say((uint64_t)"hello\n", 6);
     pid = my_pid();
     answer = no_such_service();
     if (pid <= 0) {

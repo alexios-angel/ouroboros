@@ -78,11 +78,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -123,9 +123,9 @@ uint64_t frame_dummy(void)
 
 uint64_t deposit(uint64_t param_1)
 {
-    pthread_mutex_lock(&balance_lock);
+    pthread_mutex_lock((pthread_mutex_t *)&balance_lock);
     balance = balance + param_1;
-    pthread_mutex_unlock(&balance_lock);
+    pthread_mutex_unlock((pthread_mutex_t *)&balance_lock);
     return 0;
 }
 
@@ -134,8 +134,8 @@ uint64_t main(void)
     uint64_t frame_20;
     uint64_t frame_18;
 
-    pthread_create(&frame_20, 0, deposit, 5);
-    pthread_create(&frame_18, 0, deposit, 7);
+    pthread_create((pthread_t *)&frame_20, 0, (void *(*)(void *))deposit, (void *)5);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))deposit, (void *)7);
     pthread_join(frame_20, 0);
     pthread_join(frame_18, 0);
     __printf_chk(2, "%ld\n", balance);

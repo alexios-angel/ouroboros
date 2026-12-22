@@ -185,10 +185,11 @@ def test_calls_of_an_imported_library_are_written_as_its_header_would(
     project = ["--project", str(tmp_path / "p.ouro")]
     assert main(["decompile", str(IMPORTING), *project]) == 0
     text = capsys.readouterr().out
-    assert "compress2(param_2, param_3, param_1, local_1, Z_BEST_COMPRESSION);" in text
-    assert "deflate(param_1, Z_FINISH);" in text
-    assert 'deflateInit_(frame_188, Z_BEST_SPEED, "1.3", 112);' in text
-    assert "deflateEnd(param_1);" in text
+    given = "(Bytef *)param_2, (uLongf *)param_3, (Bytef *)param_1, (uLong)local_1"
+    assert f"compress2({given}, Z_BEST_COMPRESSION);" in text
+    assert "deflate((z_streamp)param_1, Z_FINISH);" in text
+    assert 'deflateInit_((z_streamp)frame_188, Z_BEST_SPEED, "1.3", 112);' in text
+    assert "deflateEnd((z_streamp)param_1);" in text
 
 
 def test_other_libraries_bring_flags_and_typed_options() -> None:

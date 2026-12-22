@@ -10,14 +10,14 @@
   {
    "answer": "{\"comment\": \"Adds up the lengths of the names in an array of records.\", \"names\": {\"param_1\": \"items\", \"param_2\": \"count\"}}",
    "function": "0x1011bf",
-   "hash": "d819a4afbe96720e7384b8d72bd21b41cfd07f0cc21f9aca19b45e5099f3a14b",
+   "hash": "14143ab0f95caaff4695a4d8b16c0bedccb9f8115b2dd81e1b3df43127761e2a",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Reverses a string in place.\", \"names\": {\"param_1\": \"text\"}}",
    "function": "0x101218",
-   "hash": "2466d03f3080f496c0e4601b27b23fb857118a5759dbc5fe0954c7cdd05bf153",
+   "hash": "dc47c95ae716118b870854c7e8d5c459fad2bde3ebf500afd7a11f36b62fd251",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -45,7 +45,7 @@
   {
    "answer": "{\"comment\": \"Calls one of three operations picked from a table of function pointers.\", \"names\": {\"param_1\": \"which\", \"param_2\": \"a\", \"param_3\": \"b\"}}",
    "function": "0x1012ea",
-   "hash": "ae972344ca71bd9e2e260fc51f8a3e32738a2a7bf3b8ae2a96500baa53e353e4",
+   "hash": "6b66110e06ae8b17c3d184e8fbd3dbd2c1486fff4c3d34589b73af1954f29d25",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -59,7 +59,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x1013f3",
-   "hash": "38cfca215f6a76ba2577e771a37242d939e8189371a645a4be495d843050f2a6",
+   "hash": "0a58112fe3fe41abddf9f1170370d7c97f32b41d33c21e0f5396f097e8dd4f40",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

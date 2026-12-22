@@ -12,16 +12,18 @@ from typing import Any, cast
 
 import pytest
 from xdsl.dialects import func
-from xdsl.dialects.builtin import ModuleOp
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region
 
 from ouroboros.codegen.c_printer import CSyntax, CxxSyntax
 from ouroboros.codegen.printer import Printer, quote
 from ouroboros.codegen.rust_printer import RustSyntax
+from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     CallIndOp,
     ConstOp,
     InputOp,
+    LoadOp,
     ReturnOp,
     UndefOp,
     VarnodeAttr,
@@ -80,7 +82,8 @@ def printed(name: str, made: list[Operation], syntax: type[Printer] = CSyntax) -
     """A function that gives what the last operation does."""
     body = Block([*made, ReturnOp.build(operands=[[made[-1].results[0]]])])
     module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
-    program = SimpleNamespace(function_named=lambda name: None)
+    own = SimpleNamespace(thunk=None, signature="")
+    program = SimpleNamespace(function_named=lambda name: own if name == "own" else None)
     language = SimpleNamespace(spaces=())
     context = FunctionContext(cast(Any, SimpleNamespace(language=language, program=program)), 0)
     context.notes["signature"] = {"params": 2, "returns": True}
@@ -174,6 +177,43 @@ def test_an_address_is_called_as_a_function_of_the_types_it_is_given(
     alone = CallIndOp.build(operands=[target, []], result_types=[[int_type(4)]])
     text = printed("f", [*address, *first, second, alone, called], syntax)
     assert used in text and unused in text
+
+
+@pytest.mark.parametrize(
+    ("callee", "shown"),
+    [
+        # A function of the program's own is taken to want numbers.
+        ("own", "= own((uint64_t)&frame_8);"),
+        ("strlen", "= strlen((char *)&frame_8);"),
+        ("free", "free(&frame_8);"),
+        ("strdup", "= (uint64_t)strdup((char *)&frame_8);"),
+    ],
+)
+def test_an_address_is_passed_as_the_pointer_the_header_says_and_else_as_a_number(
+    callee: str, shown: str
+) -> None:
+    place = {"offset": IntAttr(-8), "size": IntAttr(8)}
+    frame = high.VarOp.build(properties=place, result_types=[int_type(8)])
+    named = {"callee": StringAttr(callee)}
+    called = high.CallOp.build(
+        operands=[[frame.result]], properties=named, result_types=[[int_type(8)]]
+    )
+    assert shown in printed("f", [frame, called])
+
+
+def test_what_is_read_so_far_into_an_array_is_one_of_its_elements() -> None:
+    place = {"offset": IntAttr(-16), "size": IntAttr(16)}
+    frame = high.VarOp.build(properties=place, result_types=[int_type(8)])
+    for offset, shown in (
+        (4, "((uint32_t *)frame_10)[1];"),
+        (6, "*(uint32_t *)((uint64_t)frame_10 + 6);"),
+        (16, "*(uint32_t *)((uint64_t)frame_10 + 16);"),
+    ):
+        far = ConstOp.of(offset, 8)
+        address = compute(OPCODE_NUMBERS["INT_ADD"], [frame.result, far.result], 8)
+        made = [frame.clone(), far, address, LoadOp.of(address.result, 4)]
+        address.operands[0] = made[0].results[0]
+        assert f"return {shown}" in printed("f", made)
 
 
 def test_a_string_is_written_so_that_the_language_reads_its_bytes_back() -> None:

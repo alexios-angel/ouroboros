@@ -52,11 +52,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -111,9 +111,9 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
     uint64_t local_11;
 
     *(uint32_t *)frame_28 = param_2;
-    *(uint32_t *)(frame_28 + 4) = param_3;
-    *(uint32_t *)(frame_28 + 8) = 0;
-    *(uint32_t *)(frame_28 + 12) = 0;
+    ((uint32_t *)frame_28)[1] = param_3;
+    ((uint32_t *)frame_28)[2] = 0;
+    ((uint32_t *)frame_28)[3] = 0;
     local_1 = param_1;
     do {
         switch (*(uint8_t *)local_1) {
@@ -219,7 +219,7 @@ uint64_t virt_gcd(uint32_t param_1, uint32_t param_2)
 {
     uint64_t local_1;
 
-    local_1 = vm_run(&code_gcd, param_1, param_2);
+    local_1 = vm_run((uint64_t)&code_gcd, param_1, param_2);
     return local_1;
 }
 
@@ -232,7 +232,7 @@ uint64_t virt_steps(uint32_t param_1)
 {
     uint64_t local_1;
 
-    local_1 = vm_run(&code_steps, param_1, 0);
+    local_1 = vm_run((uint64_t)&code_steps, param_1, 0);
     return local_1;
 }
 
@@ -245,7 +245,7 @@ uint64_t virt_triple(uint32_t param_1)
 {
     uint64_t local_1;
 
-    local_1 = vm_run(&code_triple, param_1, 0);
+    local_1 = vm_run((uint64_t)&code_triple, param_1, 0);
     return local_1;
 }
 
@@ -262,7 +262,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_9;
 
     if (1 < param_1) {
-        local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
+        local_1 = strtol((char *)*(uint64_t *)(param_2 + 8), 0, 10);
         local_2 = (uint32_t)local_1;
     } else {
         local_2 = 48;

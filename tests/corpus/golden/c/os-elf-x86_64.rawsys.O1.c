@@ -28,11 +28,11 @@ void entry(void)
     uint64_t local_1;
     uint64_t local_2;
 
-    local_1 = stack_8 & 0xfffffffffffffff0;
+    local_1 = (uint64_t)stack_8 & 0xfffffffffffffff0;
     local_2 = local_1 - 8;
     *(uint64_t *)local_2 = in_RAX;
     *(uint64_t *)(local_1 - 16) = local_2;
-    __libc_start_main(main, stack_0, stack_8, 0, 0);
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, 0, 0);
 }
 
 uint64_t deregister_tm_clones(void)
@@ -75,7 +75,7 @@ uint64_t say(uint64_t param_1, uint64_t param_2)
 {
     uint64_t local_1;
 
-    local_1 = write(1, param_1, param_2);
+    local_1 = write(1, (void *)param_1, param_2);
     return local_1;
 }
 
@@ -97,7 +97,7 @@ uint64_t no_such_service(void)
 
 uint64_t thread_block(void)
 {
-    return __builtin_thread_pointer();
+    return (uint64_t)__builtin_thread_pointer();
 }
 
 uint32_t main(void)
@@ -106,7 +106,7 @@ uint32_t main(void)
     uint64_t local_2;
     uint64_t local_3;
 
-    say("hello\n", 6);
+    say((uint64_t)"hello\n", 6);
     local_1 = my_pid();
     local_2 = no_such_service();
     local_3 = thread_block();
