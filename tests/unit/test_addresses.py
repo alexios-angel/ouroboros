@@ -5,12 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from xdsl.dialects.builtin import IntAttr
+from xdsl.ir import Block, Region
 
 from ouroboros.analysis.objects import Object
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
-from ouroboros.dialects.pcode import ConstOp
+from ouroboros.dialects.pcode import ConstOp, LoadOp, StoreOp, compute, int_type
+from ouroboros.passes.context import ops_of
+from ouroboros.passes.statements import Statements
 from ouroboros.passes.types import Addresses
+from ouroboros.sleigh.types import INT_ADD
 
 
 def said(op: high.SymbolOp) -> tuple[str, int | None, str | None]:
@@ -37,3 +41,20 @@ def test_an_address_of_data_says_how_far_into_which_object_it_is(tmp_path: Path)
         assert known.symbol(ConstOp.of(0x2040, 8).result, with_text=False) is None
         read = Addresses(program).symbol(ConstOp.of(0x2008, 8).result, with_text=False)
         assert read is not None and said(read) == ("DAT_00002008", None, None)
+
+
+def test_an_address_inside_the_frame_is_written_out_wherever_it_is_used() -> None:
+    whole = {"offset": IntAttr(-40), "size": IntAttr(40)}
+    frame = high.VarOp.build(properties=whole, result_types=[int_type(8)])
+    far = ConstOp.of(16, 8)
+    block = Block([frame, far], arg_types=[int_type(8)])
+    given = block.args[0]
+    # Only the first is known to be in the frame, and where in it.
+    sides = [(frame.result, far.result), (given, far.result), (frame.result, given)]
+    sums = [compute(INT_ADD, [*pair], 8) for pair in sides]
+    for into in sums:
+        load = LoadOp.of(into.result, 8)
+        block.add_ops([into, load, StoreOp.of(into.result, load.result)])
+    statements = Statements()
+    statements.classify(ops_of(Region(block)))
+    assert [into.result in statements.inline for into in sums] == [True, False, False]

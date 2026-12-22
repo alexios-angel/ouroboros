@@ -314,8 +314,13 @@ class Statements:
             return True
         if isinstance(owner, BoolOp | arith.TruncIOp | IndexCastUIOp):
             return self.cheap(owner.operands[0])
-        if isinstance(owner, Compute) and OPCODES[opcode_of(owner) or 0] in CASTS:
-            inner = owner.inputs[0]
+        if not isinstance(owner, Compute):
+            return False
+        name, inner = OPCODES[opcode_of(owner) or 0], owner.inputs[0]
+        if name == "INT_ADD":
+            # An address inside an object of the frame.
+            return isinstance(inner.owner, high.VarOp) and constant(owner.inputs[1]) is not None
+        if name in CASTS:
             return isinstance(inner.owner, LEAVES) or isinstance(inner, BlockArgument) or (
                 inner not in self.inline
             )  # fmt: skip
