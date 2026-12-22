@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
 from xdsl.dialects.builtin import IntAttr
 from xdsl.ir import Block, Region, SSAValue
 
@@ -174,6 +175,34 @@ def test_unnamed_text_of_several_lines_is_a_string(tmp_path: Path) -> None:
     with ProgramDB(tmp_path / "text.ouro") as program:
         program.add_segment(".rodata", 0x2000, 8, 0, 0, data=b"a\nb\0")
         assert _strings(program, Addresses(program)) == ["a\nb"] * 2
+
+
+@pytest.mark.parametrize(
+    ("memory", "recorded", "text"),
+    [
+        ({}, False, "ab"),
+        ({}, True, "ab"),
+        # The program may write over it, as over `char line[] = "ab";`.
+        ({"writable": True}, False, None),
+        ({"writable": True}, True, None),
+        # Bytes of code may read as text by chance.
+        ({"executable": True}, False, None),
+        ({"executable": True}, True, "ab"),
+    ],
+)
+def test_text_is_a_constant_where_nothing_can_write(
+    memory: dict[str, bool], recorded: bool, text: str | None, tmp_path: Path
+) -> None:
+    with ProgramDB(tmp_path / "text.ouro") as program:
+        program.add_segment("data", 0x2000, 16, 0, 0, data=b"ab\0\0a\1\0", **memory)
+        if recorded:
+            program.add_string(0x2000, 3, "ab")
+        known = Addresses(program)
+        assert known.text(0x2000, named=False) == text
+        # Bytes with a name of their own are what the name says, and no text of its own.
+        assert known.text(0x2000, named=True) == (text if recorded else None)
+        # No letters, some that are none, and no memory at all.
+        assert [known.text(at, named=False) for at in (0x2003, 0x2004, 0x3000)] == [None] * 3
 
 
 def test_fields_that_overlap_or_change_width_are_refused() -> None:

@@ -106,14 +106,15 @@ class Addresses:
 
     def text(self, address: int, named: bool) -> str | None:
         """The string constant at `address`: what a call may be handed, or memory made to
-        point at."""
+        point at. Text that can be written over is an object like any other."""
+        segment = self.program.segment_at(address)
+        if segment is None or segment.writable:
+            return None
         text = self.program.string_at(address)
-        if text is None and not named:
-            segment = self.program.segment_at(address)
-            assert segment is not None
-            found = c_string(self.program, address)
+        if text is None and not named and not segment.executable:
             # Unnamed read-only bytes that read as text are taken for a string.
-            if found and readable(found) and not segment.writable and not segment.executable:
+            found = c_string(self.program, address)
+            if found and readable(found):
                 text = found
         return text
 
