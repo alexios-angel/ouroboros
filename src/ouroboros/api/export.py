@@ -49,6 +49,17 @@ SHOWN_BYTES = 8
 RUNTIME = {name for known in KNOWN_FUNCTIONS.values() for name, _ in known}
 RUNTIME |= {"__libc_csu_init", "__libc_csu_fini", "_dl_relocate_static_pie"}
 
+# The functions the compiler calls for arithmetic the processor has no instruction for. Its
+# own library has them, for a program to be linked with again.
+ARITHMETIC = {
+    f"__{sign}{name}{width}"
+    for sign, name in (
+        ("u", "div"), ("u", "mod"), ("", "div"), ("", "mod"), ("", "mul"), ("", "ashl"),
+        ("", "ashr"), ("", "lshr"), ("u", "divmod"), ("", "divmod"),
+    )
+    for width in ("si3", "di3", "ti3", "di4", "ti4")
+}  # fmt: skip
+
 # What the JSON holds, table by table, each in an order that does not change.
 TABLES = {
     "segments": "SELECT * FROM segments ORDER BY start, id",
@@ -137,19 +148,30 @@ def startup(program: ProgramDB, function: Function) -> bool:
 
 
 def left_out(program: ProgramDB, texts: dict[int, str]) -> list[str]:
-    """Takes the start-up code the C library and the linker add out of `texts`, and gives
-    the comment that names what was taken out, if anything was."""
-    names = []
-    for entry in list(texts):
-        function = program.function_at(entry)
-        # What only passes control on is among them where it was asked for.
-        if function is not None and not function.thunk and startup(program, function):
-            names.append(function.name)
-            del texts[entry]
-    if not names:
+    """Takes the code the C library, the linker and the compiler add to a program out of
+    `texts`, and gives the comment that names what was taken out, if anything was."""
+    # What only passes control on is among them where it was asked for.
+    functions = [each for each in map(program.function_at, texts) if each and not each.thunk]
+    added = {
+        "start-up code the C library and the linker add": [
+            each for each in functions if startup(program, each)
+        ],
+        "code the compiler adds to do arithmetic": [
+            each
+            for each in functions
+            if each.name in ARITHMETIC or each.name.startswith("compiler_rt.")
+        ],
+    }
+    said = []
+    for what, found in added.items():
+        if found:
+            said.append(f"Left out as {what}: {', '.join(each.name for each in found)}.")
+        for each in found:
+            texts.pop(each.entry, None)
+    if not said:
         return []
-    said = f"Left out as start-up code the C library and the linker add: {', '.join(names)}."
-    return [textwrap.fill(said, 96, initial_indent="/* ", subsequent_indent="   ") + " */\n"]
+    text = textwrap.fill(" ".join(said), 96, initial_indent="/* ", subsequent_indent="   ")
+    return [text + " */\n"]
 
 
 def demangled(analysis: Analysis, function: Function, text: str, language: str) -> str:

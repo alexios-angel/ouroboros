@@ -1,6 +1,6 @@
 /* Left out as start-up code the C library and the linker add: _init, FUN_00101020,
    FUN_00101030, entry, deregister_tm_clones, register_tm_clones, __do_global_dtors_aux,
-   frame_dummy, _fini. */
+   frame_dummy, _fini. Left out as code the compiler adds to do arithmetic: __udivti3. */
 
 int main(int argc, char **argv)
 {
@@ -99,64 +99,4 @@ uint32_t hash(uint8_t *param_1)
         param_1++;
     } while (local_4 != 0);
     return local_2;
-}
-
-uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
-{
-    uint64_t local_11;
-    bool local_12;
-    uint64_t local_13;
-
-    if (param_4 != 0) {
-        if (param_4 <= param_2) {
-            uint32_t local_1;
-            if (param_4 == 0) {
-                local_1 = 63;
-            } else {
-                uint64_t local_2 = 63;
-                bool local_3;
-                uint64_t local_4;
-                do {
-                    local_3 = param_4 >> local_2 != 0;
-                    if (!local_3) {
-                        local_4 = local_2 - 1;
-                    }
-                    local_1 = local_2;
-                    local_2 = local_4;
-                } while (!local_3);
-            }
-            if (local_1 != 63) {
-                uint8_t local_5 = (uint8_t)local_1 ^ 0x3f;
-                uint8_t local_6 = local_5 & 0x3f;
-                uint8_t local_7 = (64 - local_5) & 0x3f;
-                uint64_t local_8 = param_3 << local_6;
-                uint128_t local_9 = ((uint128_t)(param_2 >> local_7) << 64) | ((uint128_t)((param_1 >> local_7) | (param_2 << local_6)));
-                uint32_t local_10;
-                if ((uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) < (uint64_t)(((uint128_t)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (uint128_t)local_8) >> 64)) {
-                    local_10 = 0;
-                } else {
-                    local_10 = (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * local_8 > param_1 << local_6 && (uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) == (uint64_t)(((uint128_t)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (uint128_t)local_8) >> 64) ? 0 : 1;
-                }
-                local_11 = local_10 ? (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) : (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) - 1;
-                local_12 = false;
-            } else if (param_4 >= param_2 && param_1 < param_3) {
-                local_12 = true;
-            } else {
-                local_11 = 1;
-                local_12 = false;
-            }
-        } else {
-            local_11 = 0;
-            local_12 = false;
-        }
-        local_13 = 0;
-    } else if (param_3 <= param_2) {
-        uint64_t local_14 = param_3 != 0 ? param_3 : (uint64_t)(1 / (uint128_t)param_3);
-        local_11 = (((uint128_t)(param_2 % local_14) << 64) | ((uint128_t)param_1)) / (uint128_t)local_14;
-        local_12 = false;
-    } else {
-        local_13 = (((uint128_t)param_2 << 64) | ((uint128_t)param_1)) / (uint128_t)param_3;
-        local_12 = true;
-    }
-    return local_12 ? local_13 : local_11;
 }

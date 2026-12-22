@@ -250,6 +250,26 @@ def test_what_the_entry_point_does_after_its_last_call_is_part_of_it(tmp_path: P
         assert not startup(program, found[0x1208])
 
 
+def test_the_arithmetic_the_compiler_adds_is_left_out_and_named(tmp_path: Path) -> None:
+    helping = [
+        "__udivti3", "__umodti3", "__divdi3", "__modsi3", "__multi3", "__ashldi3", "__ashrti3",
+        "__lshrti3", "__udivmodti4", "__divmoddi4", "compiler_rt.udivmod.udivmod__func_187",
+    ]  # fmt: skip
+    kept = ["main", "udivti3", "__divide", "compiler_rt"]
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.add_segment(".init", 0x1000, 0x10, 0, 0, executable=True)
+        program.add_segment(".text", 0x1010, 0x100, 0, 0, executable=True)
+        for number, name in enumerate(["_init", *helping, *kept]):
+            program.add_function(0x1000 + 16 * number, name)
+        texts = {function.entry: function.name for function in program.functions()}
+        (said,) = left_out(program, texts)
+    assert list(texts.values()) == kept
+    assert " ".join(said.split()) == (
+        "/* Left out as start-up code the C library and the linker add: _init. Left out as code"
+        f" the compiler adds to do arithmetic: {', '.join(helping)}. */"
+    )
+
+
 @pytest.mark.parametrize("emitter", ["c", "c-high", "c++", "c++-high", "rust"])
 def test_start_up_code_is_left_out_of_every_c_listing_unless_asked_for(
     tmp_path: Path, emitter: str
