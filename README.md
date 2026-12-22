@@ -64,6 +64,13 @@ another way, refusing by name what it cannot yet. Syntax up to ES2017 reads
 out of the box; newer syntax needs the optional parser:
 `pip install 'ouroboros[js]'`. Comments are not kept.
 
+C source (`.c`, `.i`) is read through your own `clang`, which only parses it:
+`ouro decompile program.c` prints it as readable C, and `--abstract`,
+`--to c++` and `--to rust` work on it as well. Where `ouro` has no clang to
+ask, give it the tree clang prints: in the file's own folder,
+`clang -fsyntax-only -Xclang -ast-dump=json ./program.c > program.json`
+writes one, and `ouro decompile program.json` reads it.
+
 C++, Rust and Microsoft C++ names are read: a function is printed as
 `Square_area` with `/* Square::area() const */` above it, and `ouro report`
 says which languages the program was written in.

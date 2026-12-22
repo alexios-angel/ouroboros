@@ -95,6 +95,17 @@ def analysed(scratch: Path, binary: Path) -> Iterator[Analysis]:
             analysis.close()
 
 
+# The C fixtures whose trees are kept. The corpus has programs made of the last one as well.
+C_FIXTURES = {
+    name: CORPUS / "src" / folder / f"{name}.c"
+    for folder, names in (
+        ("source", ("flow", "numbers", "objects", "old", "records")),
+        ("obf", ("mba",)),
+    )
+    for name in names
+}
+
+
 def clang_tree(name: str) -> dict[str, Any]:
     """The tree clang made of a C fixture (`tools/corpus/make_csource.py`)."""
     return json.loads(gzip.decompress((CORPUS / "csource" / f"{name}.json.gz").read_bytes()))

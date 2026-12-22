@@ -54,6 +54,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.loaders.raw",
     "ouroboros.loaders.javaclass",
     "ouroboros.loaders.javascript",
+    "ouroboros.loaders.c_source",
     "ouroboros.loaders.pyc",
     "ouroboros.analysis.disassembler",
     "ouroboros.analysis.jumptables",
@@ -102,6 +103,8 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.js_fold",
     "ouroboros.passes.stack_values",
     "ouroboros.passes.frontends",
+    "ouroboros.passes.c_source",
+    "ouroboros.passes.c_lower",
     "ouroboros.codegen.suggesters",
 ]
 

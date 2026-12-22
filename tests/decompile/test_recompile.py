@@ -5,7 +5,8 @@ compiler that allows nothing the newer standards forbid, and the program it make
 print what the original prints, and end as that ends, for a few command lines. The other
 tests hold what is printed against the goldens, so nothing is decompiled here.
 
-A program for AArch64 is held against the same source built for this machine.
+A program for AArch64 is held against the same source built for this machine, and C that was
+read from C source against gcc's build of that.
 """
 
 from __future__ import annotations
@@ -18,8 +19,19 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from tests.decompile import test_structures_golden, test_trampolines_golden
-from tests.support import CORPUS, decompile_binaries, golden_c, golden_high, golden_named
+from tests.decompile import (
+    test_csource_golden,
+    test_structures_golden,
+    test_trampolines_golden,
+)
+from tests.support import (
+    C_FIXTURES,
+    CORPUS,
+    decompile_binaries,
+    golden_c,
+    golden_high,
+    golden_named,
+)
 
 pytestmark = pytest.mark.skipif(
     shutil.which("gcc") is None or platform.machine() != "x86_64" or sys.platform != "linux",
@@ -57,11 +69,22 @@ LISTINGS = [
     )
     for name in names
 ]
+LISTINGS += [
+    (C_FIXTURES[name], test_csource_golden.golden_csource(name, level))
+    for name, level in test_csource_golden.CASES
+]
+# The fixture that is C as it was before 1989.
+OLD = "old.c"
 
 
-def original(binary: Path) -> Path | None:
+def original(binary: Path, scratch: Path) -> Path | None:
     """The program a golden is held against. None for one that asks the kernel by the
     numbers AArch64 has for its services."""
+    if binary.suffix == ".c":
+        edition = "gnu89" if binary.name == OLD else "gnu17"
+        built = scratch / "first"
+        subprocess.run(["gcc", "-w", f"-std={edition}", "-o", built, binary], check=True)
+        return built
     folder = binary.parent.name
     if "aarch64" not in folder:
         return binary
@@ -104,7 +127,7 @@ def test_the_printed_c_does_what_the_program_does(
 ) -> None:
     again = tmp_path / "again"
     assert compiled(listing, again) == ""
-    first = original(binary)
+    first = original(binary, tmp_path)
     if first is None:
         return
     before, after = OTHER_ORDER.get((binary.parent.name, binary.name), ("", ""))

@@ -31,7 +31,7 @@ def numbered(text: str) -> str:
 
 def main() -> int:
     argparse.ArgumentParser(description=__doc__).parse_args()
-    for source in sorted((CORPUS / "src" / "source").glob("*.c")):
+    for source in [*sorted(CORPUS.glob("src/source/*.c")), CORPUS / "src/obf/mba.c"]:
         made = CORPUS / "csource" / f"{source.stem}.json.gz"
         if made.exists():
             print(f"kept   {made.name}")

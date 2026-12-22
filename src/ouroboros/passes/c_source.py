@@ -19,10 +19,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Region, SSAValue
 
 from ouroboros.abi.libraries import interfaces
+from ouroboros.analysis.session import Analysis
+from ouroboros.core.interfaces import MachineModel
+from ouroboros.core.registry import register_frontend
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c
 from ouroboros.loaders.c_source import UNREAD
@@ -589,3 +592,22 @@ _EXPRESSIONS: dict[str, Callable[[Reader, Node], SSAValue]] = {
     "CStyleCastExpr": Reader.cast_expression,
     "CallExpr": Reader.call,
 }
+
+
+@register_frontend
+class CSource:
+    """C source, as the tree clang makes of it."""
+
+    name = "c"
+    model = MachineModel(
+        values="typed variables, one set a call",
+        memory="bytes at addresses; what lies between two objects is nobody's",
+        concurrency="threads of the operating system over one memory; processes apart",
+    )
+    gives = "high"
+    passes = ("c_lower", "mba", "types", "structuring", "merge")
+    emitter = "c-high"
+
+    def lift(self, analysis: Analysis, entry: int) -> ModuleOp:
+        program = analysis.program
+        return ModuleOp([Reader(types_of(program)).function(tree_of(program, entry))])

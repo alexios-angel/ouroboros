@@ -10,7 +10,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from tests.support import CORPUS, clang_tree
+from tests.support import C_FIXTURES, clang_tree
 
 from ouroboros.loaders.c_types import CTypeError
 from ouroboros.loaders.clang import (
@@ -186,7 +186,7 @@ def test_each_function_has_a_place_of_its_own(tmp_path: Path) -> None:
 
 def test_a_declaration_is_known_by_the_file_and_the_line_it_is_on() -> None:
     functions = laid_out(clang_tree("old")).functions
-    lines = (CORPUS / "src" / "source" / "old.c").read_text().splitlines()
+    lines = C_FIXTURES["old"].read_text().splitlines()
     assert len(functions) == 6
     for name, node in functions.items():
         place = place_of(node)
@@ -423,8 +423,8 @@ def test_made_up_constants_are_what_gcc_works_out(tmp_path: Path) -> None:
 
 @needs_clang
 def test_the_trees_kept_are_those_clang_makes() -> None:
-    for name in ("numbers", "flow", "objects", "records", "old"):
-        fresh = laid_out(tree_of(CORPUS / "src" / "source" / f"{name}.c", ""))
+    for name, source in C_FIXTURES.items():
+        fresh = laid_out(tree_of(source, ""))
         kept = laid_out(clang_tree(name))
         assert kept.types.records == fresh.types.records
         assert kept.texts == fresh.texts
