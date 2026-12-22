@@ -47,7 +47,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
-from ouroboros.passes.prototype import by_header, c_string
+from ouroboros.passes.prototype import by_header, c_string, library_function
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.ssa import INT_ADD, PIECE, SUBPIECE
@@ -61,6 +61,10 @@ FARTHEST_FIELD = 1 << 16
 def readable(text: str) -> bool:
     """Whether `text` reads as text: all of it printable, but for line breaks and tabs."""
     return all(char.isprintable() or char in "\n\t" for char in text)
+
+
+# Bytes that read as text of at least so many letters are no number in a table.
+SURELY_TEXT = 4
 
 
 @dataclass(slots=True)
@@ -104,9 +108,10 @@ class Addresses:
         """Whether a number is an address because the function's code makes it as one."""
         return address in self.made or address & ~PAGE in self.pages
 
-    def text(self, address: int, named: bool) -> str | None:
+    def text(self, address: int, named: bool, surely: bool = False) -> str | None:
         """The string constant at `address`: what a call may be handed, or memory made to
-        point at. Text that can be written over is an object like any other."""
+        point at. Text that can be written over is an object like any other. `surely` is
+        for where nothing but text can be."""
         segment = self.program.segment_at(address)
         if segment is None or segment.writable:
             return None
@@ -114,18 +119,33 @@ class Addresses:
         if text is None and not named and not segment.executable:
             # Unnamed read-only bytes that read as text are taken for a string.
             found = c_string(self.program, address)
-            if found and readable(found):
+            whole = surely or (found and self.is_whole(address, len(found)))
+            if found is not None and whole and readable(found):
                 text = found
         return text
 
-    def symbol(self, value: SSAValue, with_text: bool) -> high.SymbolOp | None:
+    def is_whole(self, address: int, length: int) -> bool:
+        """Whether nothing but more text follows text of that length at `address`, so that it
+        is not the start of a table: a small number reads as text of a letter or two."""
+        whole = self.object_at(address) if length < SURELY_TEXT else None
+        if whole is None:
+            return True
+        rest = self.program.read(address, whole.stop - address)[length + 1 :]
+        following = rest.partition(b"\0")[0]
+        if not following:
+            return not any(rest)
+        return following.isascii() and readable(following.decode())
+
+    def symbol(
+        self, value: SSAValue, with_text: bool, surely: bool = False
+    ) -> high.SymbolOp | None:
         """A `high.symbol` for a constant that is an address in the program. A number that is
         not known to be one is taken for it only where it is read or written through."""
         address = constant(value)
         if address is None or self.program.segment_at(address) is None:
             return None
         name = self.program.name_at(address)
-        text = self.text(address, name is not None) if with_text else None
+        text = self.text(address, name is not None, surely) if with_text else None
         if name is None and text is None and with_text and not self.is_made(address):
             return None
         if text is not None:
@@ -220,9 +240,18 @@ def recover_types(region: Region, known: Addresses) -> bool:
             changed |= _replace(op, 0, known.worked_out(op.address, size_of(op.value)))
             changed |= _replace(op, 1, known.symbol(op.value, True))
         elif isinstance(op, CallOp | CallIndOp | high.CallOp):
+            texts = texts_taken(op, known.program)
             for index, value in enumerate(op.operands):
-                changed |= _replace(op, index, known.symbol(value, True))
+                changed |= _replace(op, index, known.symbol(value, True, index in texts))
     return changed
+
+
+def texts_taken(op: Operation, program: ProgramDB) -> set[int]:
+    """Which arguments of a call its header says are text the callee reads."""
+    named = isinstance(op, high.CallOp)
+    described = library_function(program, op.callee.data) if named else None
+    taken = () if described is None else described.parameters
+    return {index for index, (kind, _) in enumerate(taken) if kind == "const char *"}
 
 
 def split_accesses(region: Region, known: Addresses, bigendian: bool) -> bool:

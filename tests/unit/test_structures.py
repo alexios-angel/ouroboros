@@ -7,9 +7,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from xdsl.dialects.builtin import IntAttr
+from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Block, Region, SSAValue
 
+from ouroboros.analysis.objects import Object
 from ouroboros.codegen.c_printer import structure_lines
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
@@ -175,6 +176,63 @@ def test_unnamed_text_of_several_lines_is_a_string(tmp_path: Path) -> None:
     with ProgramDB(tmp_path / "text.ouro") as program:
         program.add_segment(".rodata", 0x2000, 8, 0, 0, data=b"a\nb\0")
         assert _strings(program, Addresses(program)) == ["a\nb"] * 2
+
+
+@pytest.mark.parametrize(
+    ("held", "text"),
+    [
+        # Text that is alone, and that more text follows at once.
+        (b"abc\0\0\0\0\0", "abc"),
+        (b"abc\0d\ne\0", "abc"),
+        # Tables of numbers of four bytes, of two and of one.
+        (b"ab\0\0\1\0\0\0", None),
+        (b"a\0\x15\0b\0\0\0", None),
+        (b"a\0\xe9b\0\0\0\0", None),
+        # No number that anybody would keep in a table has so many letters.
+        (b"abcd\0\1\2\3", "abcd"),
+    ],
+)
+def test_a_few_letters_are_text_only_where_no_table_goes_on(
+    held: bytes, text: str | None, tmp_path: Path
+) -> None:
+    """The first number of a table may read as text of a letter or two."""
+    with ProgramDB(tmp_path / "text.ouro") as program:
+        # What lies before it in the object, and after the object, says nothing of it.
+        around = b"\1" * 8
+        program.add_segment(".rodata", 0x1FF8, 24, 0, 0, data=around + held + around)
+        known = Addresses(program, lambda _: Object(0x1FF8, 8 + len(held), "DAT_00001ff8"))
+        assert _strings(program, known) == ([] if text is None else [text] * 2)
+        # A callee that takes text leaves no doubt.
+        assert known.text(0x2000, named=False, surely=True) == held.partition(b"\0")[0].decode()
+
+
+def test_an_argument_a_header_says_is_text_is_text_whatever_follows(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "text.ouro") as program:
+        program.add_segment(".rodata", 0x2000, 8, 0, 0, data=b"a\0\0\0\1\0\0\0")
+        known = Addresses(program, lambda _: Object(0x2000, 8, "DAT_00002000"))
+
+        def texts(callee: str) -> list[int]:
+            """Which of two arguments of a call that are that address are text."""
+            values = [ConstOp.of(0x2000, 8) for _ in range(2)]
+            call = high.CallOp.build(
+                operands=[[value.result for value in values]],
+                properties={"callee": StringAttr(callee)},
+                result_types=[[]],
+            )
+            region = Region(Block([*values, call]))
+            recover_types(region, known)
+            named = [value.owner for value in call.operands]
+            return [i for i, op in enumerate(named) if isinstance(op, high.SymbolOp) and op.text]
+
+        assert [texts(name) for name in ("strcpy", "strcmp", "memcpy", "f")] == [
+            [1],
+            [0, 1],
+            [],
+            [],
+        ]
+        # One of the program's own may take anything, whatever it is called.
+        program.add_function(0x1000, "strcpy")
+        assert texts("strcpy") == []
 
 
 @pytest.mark.parametrize(
