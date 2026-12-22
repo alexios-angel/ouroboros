@@ -105,6 +105,27 @@ def test_a_changed_signature_requeues_only_the_callers(tmp_path: Path) -> None:
         analysis.close()
 
 
+def test_a_function_that_waits_for_its_first_turn_is_not_done_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done: list[str] = []
+
+    def compute(self: PassPipeline, analysis: Analysis, entry: int) -> Made:
+        """Each function has another signature each time, and `main` has `gcd` done over."""
+        function, gcd = analysis.program.function_at(entry), analysis.program.function_named("gcd")
+        assert function is not None and gcd is not None
+        done.append(function.name)
+        signature = {"params": done.count(function.name), "returns": True}
+        return Made("", signature, pairs=[gcd.entry] if function.name == "main" else [])
+
+    monkeypatch.setattr(PassPipeline, "compute", compute)
+    with analysed(tmp_path, CORPUS / "elf-x86_64" / "basic.O0") as analysis:
+        list(PassPipeline().run(analysis))
+    # Every function `main` calls has changed before `main` is done once.
+    assert done.index("main") > done.index("classify") and done.count("gcd") == 2
+    assert done.count("main") == 2
+
+
 def test_a_renamed_symbol_requeues_who_refers_to_it(tmp_path: Path) -> None:
     target = binary_in(tmp_path, "basic.O0")
     assert main(["decompile", str(target), "-o", str(tmp_path / "a.c")]) == 0

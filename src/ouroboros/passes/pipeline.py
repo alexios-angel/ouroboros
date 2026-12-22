@@ -74,7 +74,7 @@ HIGH_PASSES = (
 _DECLARE = HIGH_PASSES.index("c_declare")
 ABSTRACT_PASSES = (*HIGH_PASSES[:_DECLARE], "cs", *HIGH_PASSES[_DECLARE:])
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 9
+PASS_SET_VERSION = 10
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -430,8 +430,8 @@ class PassPipeline:
                         # Whoever read the old signature reads it again, a bounded number of times.
                         for caller in callers_of(analysis, entry, longest):
                             if again.get(caller, 0) < REDO_LIMIT:
-                                again[caller] = again.get(caller, 0) + 1
-                                self.queued(program, caller)
+                                # One that still waits for its turn reads what is new then.
+                                again[caller] = again.get(caller, 0) + self.queued(program, caller)
                     program.commit()
                     done += 1
                     yield entry, result
