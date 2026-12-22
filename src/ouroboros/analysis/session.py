@@ -18,8 +18,8 @@ class Analysis:
     """One program open for analysis."""
 
     __slots__ = (
-        "_decoded", "abi", "contexts", "conventions", "decoder", "frontend", "language",
-        "pointer_size", "program", "scripted",
+        "_decoded", "abi", "contexts", "conventions", "decoder", "frontend", "laid_out",
+        "language", "pointer_size", "program", "scripted",
     )  # fmt: skip
 
     def __init__(self, program: ProgramDB) -> None:
@@ -33,6 +33,9 @@ class Analysis:
         # memory has bytes, not only in memory that may run, and leaves making a function
         # where a call goes to the analysis after it.
         self.scripted = False
+        # Where the global objects begin, by the stretch of memory no symbol describes that
+        # they are in (`analysis/objects.py`).
+        self.laid_out: dict[tuple[int, int], list[int]] = {}
         if self.frontend != "machine":
             return
         self.language = Language(program.meta("language"))

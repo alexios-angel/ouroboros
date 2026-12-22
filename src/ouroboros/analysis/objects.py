@@ -1,0 +1,108 @@
+"""The global objects of a program: where each begins, how long it is and what it is called.
+
+A symbol with a size says all three. Where the file names nothing, the code does: an address
+it reads or writes begins an object, which runs on to the next such address. One whose
+address the code takes may be an array it walks, so it runs on over those that are only read
+and written, to the next whose address is taken as well.
+
+Every address belongs to one object, whichever function asks. Two functions that reach the
+same bytes by different addresses then write them as parts of the same thing, and a program
+made from what is written has them in one place again. An object too long is only harder to
+read, and one too short would lose what the code finds past its end: where the two are the
+choice, an object is long.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from typing import NamedTuple
+
+from ouroboros.analysis.session import Analysis
+from ouroboros.sleigh.decoder import DecodeError
+
+# AArch64 makes an address in two steps, the first of which names the page it is in.
+PAGE = 0xFFF
+
+
+class Object(NamedTuple):
+    address: int
+    size: int
+    name: str
+
+    @property
+    def stop(self) -> int:
+        return self.address + self.size
+
+
+def object_at(analysis: Analysis, address: int) -> Object | None:
+    """The object that holds the byte at `address`; None where the program has no memory."""
+    program = analysis.program
+    segment = program.segment_at(address)
+    if segment is None:
+        return None
+    low, high = segment.start, segment.stop
+    # A name that starts with `$` is a marker the assembler left.
+    # ponytail: a symbol inside another's bytes ends it. Look further back for one that
+    # covers the address if a program with such symbols comes up.
+    # Data inside a function, such as a table of jumps, is no part of it.
+    start, size = program.execute(
+        "SELECT address, max(iif(kind = 'function', 0, size)) FROM symbols WHERE address ="
+        " (SELECT max(address) FROM symbols WHERE address BETWEEN ? AND ? AND name NOT LIKE '$%')"
+        " AND name NOT LIKE '$%'",
+        (low, address),
+    ).fetchone()
+    if start is not None and address < start + size:
+        return Object(start, size, program.name_at(start) or f"DAT_{start:08x}")
+    (after,) = program.execute(
+        "SELECT min(address) FROM symbols WHERE address > ? AND name NOT LIKE '$%'", (address,)
+    ).fetchone()
+    starts = _starts(
+        analysis,
+        low if start is None else start + size,
+        high if after is None else min(high, after),
+    )
+    at = bisect_right(starts, address) - 1
+    start = starts[at]
+    return Object(start, starts[at + 1] - start, program.name_at(start) or f"DAT_{start:08x}")
+
+
+def _starts(analysis: Analysis, low: int, high: int) -> list[int]:
+    """Where the objects begin among the bytes from `low` to `high`, which no symbol
+    describes, and `high` itself."""
+    kept = analysis.laid_out.get((low, high))
+    if kept is not None:
+        return kept
+    rows = analysis.program.execute(
+        "SELECT DISTINCT target FROM xrefs WHERE target > ? AND target < ? ORDER BY target",
+        (low, high),
+    )
+    paged = str(analysis.program.meta("language")).startswith("AARCH64")
+    starts = [low]
+    walked = analysis.program.function_at(low) is None and _is_taken(analysis, low)
+    for (target,) in rows.fetchall():
+        if paged and target & PAGE == 0:
+            # It may be the first half of a reference to another address.
+            continue
+        taken = _is_taken(analysis, target)
+        if taken or not walked:
+            starts.append(target)
+        walked |= taken
+    analysis.laid_out[low, high] = [*starts, high]
+    return analysis.laid_out[low, high]
+
+
+def _is_taken(analysis: Analysis, target: int) -> bool:
+    """Whether some instruction takes the address `target`, and does not only read or write
+    what is there."""
+    sources = [xref.source for xref in analysis.program.xrefs_to(target) if xref.kind == "data"]
+    return any(_takes(analysis, source, target) for source in sources)
+
+
+def _takes(analysis: Analysis, source: int, target: int) -> bool:
+    try:
+        ops = analysis.pcode(source)[1]
+    except DecodeError:
+        return True
+    ram = analysis.language.default_space.index
+    places = [place for _, output, inputs in ops for place in (*inputs, output) if place]
+    return any(space != ram and offset == target for space, offset, _ in places)

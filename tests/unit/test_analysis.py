@@ -2,20 +2,26 @@ import gzip
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from ouroboros.abi.profiles import conventions, profile_for
 from ouroboros.analysis import flow
 from ouroboros.analysis.disassembler import Disassembler, data_references, flow_of
+from ouroboros.analysis.objects import object_at
 from ouroboros.analysis.patterns import byte_pattern, function_starts, read_pattern
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.emulation.vm import BUDGET, STOPPED, VM
 from ouroboros.loaders.common import load_binary
+from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.language import Language
+from ouroboros.sleigh.types import Varnode
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus"
 X64 = "x86:LE:64:default"
@@ -367,3 +373,99 @@ def test_profile_follows_the_target_not_the_host() -> None:
     arm = profile_for("AARCH64:LE:64:v8A", "macos")
     assert arm is not None and arm.syscall_number == "x16"
     assert profile_for(X64, "plan9") is None
+
+
+READ, TAKEN, GARBLED, CALLED = range(4)
+AN_OBJECT, A_FUNCTION, A_MARKER = ("table", "object"), ("f", "function"), ("$d", "marker")
+# What a program of the addresses 0xFC0 to 0x10C0 knows of them, as symbols with the bytes each
+# is long and as references with how each is made, and where its objects then begin.
+LAYOUTS: dict[str, tuple[dict[int, tuple[Any, int]], dict[int, int], list[int]]] = {
+    "nothing known": ({}, {}, [0xFC0]),
+    "a symbol with a size": ({0x1010: (AN_OBJECT, 0x20)}, {}, [0xFC0, 0x1010, 0x1030]),
+    "one with none runs on": ({0x1010: (AN_OBJECT, 0)}, {}, [0xFC0, 0x1010]),
+    "a symbol ends what is before it": (
+        {0x1010: (AN_OBJECT, 0), 0x1040: (AN_OBJECT, 0)}, {}, [0xFC0, 0x1010, 0x1040],
+    ),
+    "a function holds no data": ({0xFC0: (A_FUNCTION, 0x80)}, {0x1010: READ}, [0xFC0, 0x1010]),
+    "a function's address taken": (
+        {0xFC0: (A_FUNCTION, 0x80)}, {0xFC0: TAKEN, 0x1010: READ}, [0xFC0, 0x1010],
+    ),
+    "a marker is no name": ({0x1010: (A_MARKER, 0)}, {}, [0xFC0]),
+    "a marker in a symbol's bytes": (
+        {0x1010: (AN_OBJECT, 0x20), 0x1018: (A_MARKER, 0)}, {}, [0xFC0, 0x1010, 0x1030],
+    ),
+    "each address read": ({}, {0x1010: READ, 0x1014: READ}, [0xFC0, 0x1010, 0x1014]),
+    "an array walked": (
+        {}, {0x1010: TAKEN, 0x1014: READ, 0x1018: READ, 0x1040: TAKEN}, [0xFC0, 0x1010, 0x1040],
+    ),
+    "the first walked too": ({}, {0xFC0: TAKEN, 0x1014: READ}, [0xFC0]),
+    "code that reads as nothing": ({}, {0x1010: GARBLED, 0x1014: READ}, [0xFC0, 0x1010]),
+    "a call is no reference to data": ({}, {0x1010: CALLED, 0x1014: READ}, [0xFC0, 0x1010, 0x1014]),
+    "a page's start": ({}, {0x1000: READ, 0x1010: READ}, [0xFC0, 0x1000, 0x1010]),
+    "half of an address in two steps": ({}, {0x1000: READ, 0x1010: READ}, [0xFC0, 0x1010]),
+}  # fmt: skip
+
+
+def put_in(program: ProgramDB, symbols: dict[int, tuple[Any, int]], made: dict[int, int]) -> None:
+    program.add_segment("data", 0xFC0, 0x100, 0, 0)
+    for address, ((name, kind), size) in symbols.items():
+        program.add_symbol(address, name, kind, size)
+        if kind == "function":
+            program.add_function(address, name)
+    for address, how in made.items():
+        # The code is of no matter here, so each reference is made from where it leads.
+        program.add_xref(address, address, "call" if how == CALLED else "data")
+
+
+@pytest.mark.parametrize("case", LAYOUTS)
+def test_an_object_runs_to_the_next_thing_the_file_or_the_code_knows(
+    case: str, tmp_path: Path
+) -> None:
+    symbols, made, wanted = LAYOUTS[case]
+
+    def pcode(source: int) -> tuple[int, list[tuple[int, None, tuple[Varnode, ...]]]]:
+        if made[source] == GARBLED:
+            raise DecodeError("no instruction")
+        place = Varnode(1 if made[source] == READ else 0, source, 8)
+        return 4, [(1, None, (place, Varnode(0, 4, 8)))]
+
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.set_meta("language", "AARCH64:LE:64:v8A" if "two steps" in case else X64)
+        put_in(program, symbols, made)
+        ram = SimpleNamespace(default_space=SimpleNamespace(index=1))
+        analysis: Any = SimpleNamespace(program=program, laid_out={}, language=ram, pcode=pcode)
+        found = {object_at(analysis, address) for address in range(0xFC0, 0x10C0)}
+        ends = sorted((whole.address, whole.stop) for whole in found if whole is not None)
+        assert ends == list(pairwise([*wanted, 0x10C0]))
+
+
+# Programs whose data is laid out in every way there is: named by symbols, by the code alone,
+# and by code that makes an address in two steps.
+LAID_OUT = [
+    "elf-x86_64/data.O0",
+    "elf-x86_64/basic.stripped",
+    "elf-aarch64/data.O1",
+    "libs-elf-x86_64/levels.O1",
+]
+
+
+def lie_end_to_end(analysis: Analysis, start: int, stop: int) -> None:
+    """Every address from `start` to `stop` is in one object, and none is between two."""
+    while start < stop:
+        whole = object_at(analysis, start)
+        assert whole is not None and whole.address == start and whole.size > 0
+        within = range(start, whole.stop, max(1, whole.size // 7))
+        assert {object_at(analysis, address) for address in within} == {whole}
+        start = whole.stop
+
+
+@pytest.mark.parametrize("name", LAID_OUT)
+def test_every_address_is_in_one_object(name: str, tmp_path: Path) -> None:
+    with analysed(tmp_path, CORPUS / name) as analysis:
+        program = analysis.program
+        for segment in program.segments():
+            lie_end_to_end(analysis, segment.start, segment.stop)
+        for symbol in [s for s in program.symbols() if s.kind == "object" and s.size]:
+            whole = object_at(analysis, symbol.address)
+            assert whole is not None and symbol.size and whole.size >= symbol.size
+        assert object_at(analysis, 0) is None
