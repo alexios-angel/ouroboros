@@ -82,6 +82,6 @@ uint64_t FUN_01010924(void)
 {
     uint64_t local_1;
 
-    local_1 = (*(code *)DAT_01020b18)();
+    local_1 = ((uint64_t (*)(void))DAT_01020b18)();
     return local_1;
 }

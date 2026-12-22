@@ -15,9 +15,11 @@ from xdsl.dialects import func
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region
 
-from ouroboros.codegen.c_printer import CSyntax
-from ouroboros.codegen.printer import quote
+from ouroboros.codegen.c_printer import CSyntax, CxxSyntax
+from ouroboros.codegen.printer import Printer, quote
+from ouroboros.codegen.rust_printer import RustSyntax
 from ouroboros.dialects.pcode import (
+    CallIndOp,
     ConstOp,
     InputOp,
     ReturnOp,
@@ -74,7 +76,7 @@ def written(name: str, tree: Tree, width: int) -> str:
     return printed(name, list(operations(tree, width)))
 
 
-def printed(name: str, made: list[Operation]) -> str:
+def printed(name: str, made: list[Operation], syntax: type[Printer] = CSyntax) -> str:
     """A function that gives what the last operation does."""
     body = Block([*made, ReturnOp.build(operands=[[made[-1].results[0]]])])
     module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
@@ -83,7 +85,7 @@ def printed(name: str, made: list[Operation]) -> str:
     context = FunctionContext(cast(Any, SimpleNamespace(language=language, program=program)), 0)
     context.notes["signature"] = {"params": 2, "returns": True}
     context.notes["parameters"] = [("register", 0, 8), ("register", 8, 8)]
-    return CSyntax(module, context).emit()
+    return syntax(module, context).emit()
 
 
 def on_two(name: str, left: Tree, right: Tree, size: int) -> Tree:
@@ -140,6 +142,38 @@ def test_a_value_the_program_never_set_is_a_number_that_says_so() -> None:
     unset, one = UndefOp.build(result_types=[int_type(4)]), ConstOp.of(1, 4)
     total = compute(OPCODE_NUMBERS["INT_ADD"], [unset.result, one.result], 4)
     assert "return 0 /* undefined */ + 1;" in printed("f", [unset, one, total])
+
+
+@pytest.mark.parametrize(
+    ("syntax", "used", "unused"),
+    [
+        (
+            CSyntax,
+            "((uint32_t (*)(uint64_t, uint16_t))param_1)(",
+            "((void (*)(void))param_1)();",
+        ),
+        (
+            CxxSyntax,
+            "reinterpret_cast<uint32_t (*)(uint64_t, uint16_t)>(param_1)(",
+            "reinterpret_cast<void (*)()>(param_1)();",
+        ),
+        (
+            RustSyntax,
+            'transmute::<u64, unsafe extern "C" fn(u64, u16) -> u32>(param_1)(',
+            'transmute::<u64, unsafe extern "C" fn()>(param_1)();',
+        ),
+    ],
+)
+def test_an_address_is_called_as_a_function_of_the_types_it_is_given(
+    syntax: type[Printer], used: str, unused: str
+) -> None:
+    address, first = [*operations(0, 8)], [*operations(1, 8)]
+    second, target = ConstOp.of(5, 2), address[0].results[0]
+    given = [first[0].results[0], second.result]
+    called = CallIndOp.build(operands=[target, given], result_types=[[int_type(4)]])
+    alone = CallIndOp.build(operands=[target, []], result_types=[[int_type(4)]])
+    text = printed("f", [*address, *first, second, alone, called], syntax)
+    assert used in text and unused in text
 
 
 def test_a_string_is_written_so_that_the_language_reads_its_bytes_back() -> None:

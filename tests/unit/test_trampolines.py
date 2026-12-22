@@ -171,7 +171,7 @@ def test_a_call_of_a_trampoline_prints_as_a_call_of_its_target(tmp_path: Path) -
 
 def test_a_call_of_a_retpoline_prints_as_a_call_through_the_pointer(tmp_path: Path) -> None:
     text = decompiled(RETPOLINE, tmp_path)
-    assert "(*(code *)param_1)(" in text
+    assert "((uint64_t (*)(uint64_t))param_1)((uint64_t)param_2);" in text
     assert "__x86_indirect_thunk_rax" not in text
 
 

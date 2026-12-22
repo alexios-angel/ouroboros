@@ -18,7 +18,7 @@ uint64_t FUN_00401020(void)
 {
     uint64_t local_1;
 
-    local_1 = (*(code *)DAT_00403ff8)();
+    local_1 = ((uint64_t (*)(void))DAT_00403ff8)();
     return local_1;
 }
 
@@ -82,7 +82,7 @@ uint32_t apply(uint64_t param_1, uint32_t param_2)
 {
     uint64_t local_1;
 
-    local_1 = (*(code *)param_1)((uint64_t)param_2);
+    local_1 = ((uint64_t (*)(uint64_t))param_1)((uint64_t)param_2);
     return (uint32_t)local_1 + 1;
 }
 

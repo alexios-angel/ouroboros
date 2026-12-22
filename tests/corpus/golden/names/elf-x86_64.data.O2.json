@@ -52,7 +52,7 @@
   {
    "answer": "{\"comment\": \"Calls one of three operations picked from a table of function pointers.\", \"names\": {\"param_1\": \"which\", \"param_2\": \"a\", \"param_3\": \"b\"}}",
    "function": "0x1013a0",
-   "hash": "3de4ca6c0bab93dd16206c7553eaf1b8c695023c707b6fe37671585b63653901",
+   "hash": "70c9e58695a62f7fbd869f3569410de0fea3a801d6a77cc94a97fd0d5b2fc67a",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

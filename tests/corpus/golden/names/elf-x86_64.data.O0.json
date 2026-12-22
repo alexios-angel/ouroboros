@@ -45,7 +45,7 @@
   {
    "answer": "{\"comment\": \"Calls one of three operations picked from a table of function pointers.\", \"names\": {\"param_1\": \"which\", \"param_2\": \"a\", \"param_3\": \"b\"}}",
    "function": "0x1012ea",
-   "hash": "5a45bd23f2c4e041c809f6024b6510231997a1d931b367b89e7c0488f17647d1",
+   "hash": "ae972344ca71bd9e2e260fc51f8a3e32738a2a7bf3b8ae2a96500baa53e353e4",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

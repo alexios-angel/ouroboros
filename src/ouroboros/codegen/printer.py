@@ -219,8 +219,9 @@ class Printer(Statements, ABC):
         """A string constant."""
 
     @abstractmethod
-    def indirect(self, text: str, count: int) -> str:
-        """The address `text` as something that can be called with `count` arguments."""
+    def indirect(self, text: str, returned: str | None, taken: list[str]) -> str:
+        """The address `text` as something that can be called with arguments of the types
+        `taken`, and gives a `returned`, or nothing anyone reads."""
 
     @abstractmethod
     def expected(self, kind: str, text: str) -> str:
@@ -624,24 +625,31 @@ class Printer(Statements, ABC):
         return self.wrap(value, LOOSEST)
 
     def call(self, op: Operation) -> str:
+        assert isinstance(op, high.CallOp | CallOp | CallIndOp | CallOtherOp)
+        if isinstance(op, CallOtherOp):
+            return self.named_call(op.userop.data, op.inputs, set())
+        arguments = op.arguments
+        reals = {index.data for index in op.reals or ()}
         if isinstance(op, high.CallOp):
-            callee = op.callee.data
-            arguments = op.arguments
-        elif isinstance(op, CallOp):
+            return self.named_call(op.callee.data, arguments, reals)
+        if isinstance(op, CallOp):
             callee = f"FUN_{op.target.data:08x}"
-            arguments = op.arguments
-        elif isinstance(op, CallIndOp):
-            callee = self.indirect(self.wrap(op.callee, UNARY), len(op.arguments))
-            arguments = op.arguments
         else:
-            assert isinstance(op, CallOtherOp)
-            callee = op.userop.data
-            arguments = op.inputs
-        marked = None if isinstance(op, CallOtherOp) else op.reals
-        reals = {index.data for index in marked or ()}
-        written = [self.read(v, i in reals) for i, v in enumerate(arguments)]
-        if isinstance(op, high.CallOp):
-            self.name_constants(callee, arguments, written)
+            used = op.results[0] if op.results and op.results[0].uses else None
+            kind = self.real_kind if self.gives_real(op) else self.kind
+            taken = [
+                (self.real_kind if i in reals else self.kind)(bits_of(value))
+                for i, value in enumerate(arguments)
+            ]
+            returned = None if used is None else kind(bits_of(used))
+            callee = self.indirect(self.wrap(op.callee, UNARY), returned, taken)
+        written = [self.read(value, i in reals) for i, value in enumerate(arguments)]
+        return f"{callee}({', '.join(written)})"
+
+    def named_call(self, callee: str, arguments: Sequence[SSAValue], reals: set[int]) -> str:
+        """A call of a function that has a name: the program's own, or a library's."""
+        written = [self.read(value, i in reals) for i, value in enumerate(arguments)]
+        self.name_constants(callee, arguments, written)
         if callee == "atomic_compare_exchange_strong":
             # C wants the expected value in a place it can write what it found to.
             written[1] = self.expected(self.kind(bits_of(arguments[1])), written[1])

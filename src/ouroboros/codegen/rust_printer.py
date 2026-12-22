@@ -114,9 +114,9 @@ class RustSyntax(Printer):
         # Editions before 2021 have no C string literal: a byte string with its own end.
         return f'b{quote(text, greedy=False)[:-1]}\\0".as_ptr() as *const core::ffi::c_char'
 
-    def indirect(self, text: str, count: int) -> str:
-        taken = ", ".join(["u64"] * count)
-        return f'core::mem::transmute::<u64, unsafe extern "C" fn({taken}) -> u64>({text})'
+    def indirect(self, text: str, returned: str | None, taken: list[str]) -> str:
+        made = f'unsafe extern "C" fn({", ".join(taken)}){f" -> {returned}" if returned else ""}'
+        return f"core::mem::transmute::<u64, {made}>({text})"
 
     def expected(self, kind: str, text: str) -> str:
         return f"&mut {text}"

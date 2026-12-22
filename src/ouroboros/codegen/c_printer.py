@@ -173,9 +173,9 @@ class CSyntax(Printer):
     def string(self, text: str) -> str:
         return quote(text)
 
-    def indirect(self, text: str, count: int) -> str:
-        """The address `text` as something that can be called with `count` arguments."""
-        return f"(*(code *){text})"
+    def indirect(self, text: str, returned: str | None, taken: list[str]) -> str:
+        """The address `text` as a pointer to a function of these types."""
+        return f"(({returned or 'void'} (*)({', '.join(taken) or 'void'})){text})"
 
     def expected(self, kind: str, text: str) -> str:
         """A place holding `text` that a compare-and-exchange can write to."""
@@ -300,8 +300,9 @@ class CxxSyntax(CSyntax):
     def element(self, kind: str, base: str, index: str) -> tuple[str, int]:
         return f"reinterpret_cast<{kind} *>({base})[{index}]", PRIMARY
 
-    def indirect(self, text: str, count: int) -> str:
-        return f"(*reinterpret_cast<code *>({text}))"
+    def indirect(self, text: str, returned: str | None, taken: list[str]) -> str:
+        kind = f"{returned or 'void'} (*)({', '.join(taken)})"
+        return f"reinterpret_cast<{kind}>({text})"
 
 
 @register_emitter
