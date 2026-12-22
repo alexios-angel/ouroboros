@@ -1188,7 +1188,8 @@ def test_what_the_twin_is_told_is_what_the_python_reads(tmp_path: Path) -> None:
         assert prototype.second_result in arguments
         results = (prototype.integer_result, prototype.float_result, prototype.second_result)
         assert keys(told.results) == named(*results)
-        assert sorted(keys(told.unaffected)) == sorted(named(*prototype.unaffected))
+        assert sorted(keys(told.unaffected)) == sorted(named(*conventions.kept))
+        assert conventions.kept - prototype.unaffected == {analysis.abi.thread_register}
         assert keys([told.pointer]) == named(conventions.stack_pointer)
         assert told.extra_pop == (prototype.extra_pop or 0)
         # The registers of whole numbers are those `recover_prototypes` goes by.

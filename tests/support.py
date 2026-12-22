@@ -945,7 +945,7 @@ def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
         lambda: to_cf(region),
         lambda: call_effects(region, language, prototype, pointer),
         covered,
-        lambda: clobber(region, language, prototype, places),
+        lambda: clobber(region, language, analysis.conventions, places),
         lambda: promote(region, places, heritage_module.entered(language, analysis.conventions)),
         lambda: simplify_module._rounds(region, (simplify_module.GROUP,)),
     ]

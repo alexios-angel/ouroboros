@@ -117,6 +117,14 @@ class Conventions:
     wide_char_size: int = 2
     # What the processor's own file says is in a register when any function starts.
     entered: dict[str, int] = field(default_factory=dict)
+    # The register that points at the running thread's block, where the system has one.
+    thread_register: str = ""
+
+    @property
+    def kept(self) -> frozenset[str]:
+        """The registers that hold after a call what they held before it. The compiler's file
+        does not count the thread's among them, as no compiler ever moves it."""
+        return self.default.unaffected | {self.thread_register}
 
 
 def compiler_id(language: Language, compiler: str) -> str:

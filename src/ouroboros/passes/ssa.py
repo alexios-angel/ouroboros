@@ -9,7 +9,7 @@ from xdsl.dialects import cf
 from xdsl.dialects.builtin import ArrayAttr, i1
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.abi.profiles import Prototype
+from ouroboros.abi.profiles import Conventions, Prototype
 from ouroboros.dialects.pcode import (
     BoolOp,
     BranchIndOp,
@@ -246,9 +246,11 @@ def cover(region: Region, wanted: Callable[[str], bool], bigendian: bool) -> lis
     return [(space, start, stop - start) for space, runs in places.items() for start, stop in runs]
 
 
-def clobber(region: Region, language: Language, prototype: Prototype, places: list[Key]) -> None:
+def clobber(
+    region: Region, language: Language, conventions: Conventions, places: list[Key]
+) -> None:
     """After each call, forget the registers the callee is free to overwrite."""
-    kept = [key for name in prototype.unaffected if (key := register_key(language, name))]
+    kept = [key for name in conventions.kept if (key := register_key(language, name))]
 
     def survives(place: Key) -> bool:
         return any(

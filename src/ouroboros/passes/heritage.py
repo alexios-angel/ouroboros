@@ -122,7 +122,7 @@ def into_ssa(region: Region, language: Language, conventions: Conventions) -> No
     places = cover(
         region, lambda space: space in (REGISTER, UNIQUE), language.register_space.bigendian
     )
-    clobber(region, language, conventions.default, places)
+    clobber(region, language, conventions, places)
     promote(region, places, entered(language, conventions))
     simplify(region)
 
@@ -192,7 +192,7 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         tuple(sorted(names).index(name) for name in names),
         arguments,
         places((prototype.integer_result, prototype.float_result)) + second,
-        places(prototype.unaffected),
+        places(conventions.kept),
         pointer[0] if pointer else (0, 0, 0),
         extra_pop,
         places(prototype.integer_arguments),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
 from tests.support import CORPUS, analysed
 
 from ouroboros.__main__ import main as ouro
@@ -12,6 +13,7 @@ from ouroboros.abi import syscalls
 from ouroboros.abi.profiles import profile_for
 from ouroboros.analysis.environment import DECIDED
 from ouroboros.analysis.syscalls import MODE_SWITCH, RAW_CALL, UNKNOWN_SERVICE
+from ouroboros.core import native
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
@@ -58,6 +60,39 @@ def test_thread_pointer_is_named(tmp_path: Path) -> None:
         pointer = "return (uint64_t)__builtin_thread_pointer();"
         assert body(text["thread_block"]) == [pointer], binary
         assert BLOCK in [kind for kind, _ in findings]
+
+
+@pytest.mark.parametrize(
+    ("language", "system", "code", "read"),
+    [
+        (X64, "linux", "e80a000000 64488b0425f8ffffff c3 c3", "tls_0"),
+        (
+            "AARCH64:LE:64:v8A",
+            "linux",
+            "fd7bbfa9 05000094 40d03bd5 000840f9 fd7bc1a8 c0035fd6 c0035fd6",
+            "tls_0",
+        ),
+        (X64, "windows", "e80a000000 65488b042530000000 c3 c3", "(uint64_t)NtCurrentTeb()"),
+    ],
+)
+def test_a_call_leaves_the_running_threads_data_where_it_is(
+    language: str,
+    system: str,
+    code: str,
+    read: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    binary = tmp_path / "code.bin"
+    binary.write_bytes(bytes.fromhex(code))
+    options: dict[str, str | int] = {"language": language, "base": 0x1000, "os": system}
+    load_binary(binary, tmp_path / "code.bin.ouro", loader="raw", options=options).close()
+    with analysed(tmp_path, binary) as analysis:
+        analysis.program.set_meta("tls_size", 8)
+        texts = [PassPipeline(debug=True).decompile(analysis, 0x1000)]
+        monkeypatch.setattr(native, "twin", lambda name: None)
+        texts.append(PassPipeline(debug=True).decompile(analysis, 0x1000))
+    assert [body(text)[-1] for text in texts] == [f"return {read};"] * 2
 
 
 def test_windows_blocks_and_shared_page(tmp_path: Path) -> None:

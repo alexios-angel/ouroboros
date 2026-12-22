@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ouroboros.abi.profiles import conventions, profile_for
 from ouroboros.db.program import ProgramDB
 from ouroboros.sleigh.context import ContextDatabase
@@ -48,7 +50,10 @@ class Analysis:
         # many changes the bytes and the context had seen then.
         self._decoded: dict[int, tuple[tuple[int, int], int, list[RawPcodeOp]]] = {}
         self.abi = profile_for(program.meta("language"), program.meta("os", "none"))
-        self.conventions = conventions(self.language, program.meta("compiler", "default"))
+        self.conventions = replace(
+            conventions(self.language, program.meta("compiler", "default")),
+            thread_register=self.abi.thread_register if self.abi else "",
+        )
 
     def close(self) -> None:
         if self.frontend == "machine":
