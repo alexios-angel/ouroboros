@@ -1,6 +1,12 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_010106e4. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 /* Starts a child process that runs /bin/true, and waits for it. */
 int main(void)
 {

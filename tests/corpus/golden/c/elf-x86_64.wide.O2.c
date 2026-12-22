@@ -2,6 +2,11 @@
    FUN_00101030, entry, deregister_tm_clones, register_tm_clones, __do_global_dtors_aux,
    frame_dummy, _fini. Left out as code the compiler adds to do arithmetic: __udivti3. */
 
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
+
 int main(int param_1, char **param_2)
 {
     uint64_t local_1;

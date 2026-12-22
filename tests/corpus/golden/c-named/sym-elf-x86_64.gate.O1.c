@@ -2,6 +2,10 @@
    FUN_00101030, FUN_00101040, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+
 /* Gives 1 only when 3x + y is 1000, y is below x and x xor y is 328. */
 uint8_t gate(uint32_t x, uint32_t y)
 {

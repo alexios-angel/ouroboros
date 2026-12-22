@@ -1,6 +1,11 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010740, FUN_01010744. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
 /* Prints a word and a number. */
 int32_t say(uint64_t what, uint32_t n)
 {

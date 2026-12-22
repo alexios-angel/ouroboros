@@ -1,6 +1,12 @@
 /* Left out as start-up code the C library and the linker add: entry, FUN_01010744,
    __libc_csu_init, __libc_csu_fini, FUN_01010924. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 /* Gives the length of the word hello. */
 uint64_t length(void)
 {

@@ -1,6 +1,11 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010894. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
 /* Greatest common divisor, by Euclid's remainders. */
 uint64_t gcd(uint64_t a, uint32_t b)
 {

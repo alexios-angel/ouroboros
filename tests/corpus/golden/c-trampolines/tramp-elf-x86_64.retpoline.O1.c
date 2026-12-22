@@ -2,6 +2,9 @@
    _dl_relocate_static_pie, deregister_tm_clones, register_tm_clones, __do_global_dtors_aux,
    frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+
 uint32_t twice(uint64_t param_1)
 {
     return param_1 + param_1;

@@ -33,6 +33,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.analysis.signatures import KNOWN_FUNCTIONS
 from ouroboros.codegen import names
 from ouroboros.codegen.c_printer import thread_local
+from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.passes.pipeline import PassPipeline
@@ -204,14 +205,16 @@ def listing(
     thunks: bool = False,
 ) -> str:
     """Every function's text in address order, under suggested names when some are given.
-    A whole program in C leaves out the start-up code the C library and the linker add, and
-    says so."""
+    A whole program in C is one file: it leaves out what the C library, the linker and the
+    compiler add, and has first what the functions need."""
     texts = function_texts(analysis, emitter, thunks)
     language = emitter.removesuffix("-high").removesuffix("-abstract")
     parts = []
     if not only and language in ("c", "c++"):
         parts = left_out(analysis.program, texts)
-        # What several threads share, and what each has its own copy of, is declared first.
+        needed, texts = Unit(texts).write()
+        parts += needed
+        # What several threads share, and what each has its own copy of, is declared.
         word = thread_local(Target.of(language, version))
         declared = [place.declaration(word) for place in shared_globals(analysis.program)]
         if declared:

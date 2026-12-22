@@ -2,6 +2,15 @@
    __libc_csu_fini, FUN_01010ca0, FUN_01010ca4. Left out as code the compiler adds to do
    arithmetic: compiler_rt.udivmod.udivmod__func_187, compiler_rt.udivmod.__udivti3. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
+
+static inline bool carry64(uint64_t a, uint64_t b) { return (uint64_t)(a + b) < a; }
+static inline int popcount8(uint8_t a) { return __builtin_popcountll(a); }
+
 /* 64 by 64 bit multiply with a 128-bit result. */
 uint128_t mul128(uint64_t a, uint64_t b)
 {

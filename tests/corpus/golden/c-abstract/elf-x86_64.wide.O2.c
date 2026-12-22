@@ -2,6 +2,22 @@
    FUN_00101030, entry, deregister_tm_clones, register_tm_clones, __do_global_dtors_aux,
    frame_dummy, _fini. Left out as code the compiler adds to do arithmetic: __udivti3. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
+
+static inline int popcount64(uint64_t a) { return __builtin_popcountll(a); }
+static inline uint32_t rotl32(uint32_t a, int by) { return a << (by & 31) | a >> (-by & 31); }
+
+static inline uint32_t fnv1a32(const void *text)
+{
+    uint32_t hash = 0x811c9dc5;
+    for (const uint8_t *at = (const uint8_t *)text; *at; at++) hash = (hash ^ *at) * 0x1000193;
+    return hash;
+}
+
 int main(int argc, char **argv)
 {
     uint64_t local_1 = (int64_t)argc + 0xffff;

@@ -2,6 +2,12 @@
    FUN_00101030, FUN_00101040, FUN_00101050, FUN_00101060, entry, deregister_tm_clones,
    register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
 _Atomic uint64_t owner; /* shared by main, worker */
 _Atomic uint64_t hits; /* shared by main, worker */
 

@@ -1,6 +1,12 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010800, FUN_01010804. */
 
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
 _Atomic uint64_t hits; /* shared by main, worker */
 _Atomic uint64_t owner; /* shared by main, worker */
 

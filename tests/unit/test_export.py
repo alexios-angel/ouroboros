@@ -284,5 +284,7 @@ def test_start_up_code_is_left_out_of_every_c_listing_unless_asked_for(
         analysis = cast(Analysis, SimpleNamespace(program=program))
         said = "/* Left out as start-up code the C library and the linker add: _init. */\n"
         first = "int _init(void) { }\n" if emitter == "rust" else said
-        assert listing(analysis, emitter) == first + "\nint main(void) { }\n"
+        text = listing(analysis, emitter)
+        assert text.startswith(first + "\n") and text.endswith("\nint main(void) { }\n")
+        assert ("_init(void)" in text) == (emitter == "rust")
         assert listing(analysis, emitter, only="_init") == "int _init(void) { }\n"

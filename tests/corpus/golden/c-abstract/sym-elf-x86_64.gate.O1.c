@@ -2,6 +2,13 @@
    FUN_00101030, FUN_00101040, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static inline int popcount8(uint8_t a) { return __builtin_popcountll(a); }
+
 uint8_t gate(uint32_t param_1, uint32_t param_2)
 {
     bool local_1;

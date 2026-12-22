@@ -2,6 +2,9 @@
    FUN_00401030, entry, _dl_relocate_static_pie, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+
 uint32_t slot_triple(uint32_t param_1)
 {
     uint32_t local_1;

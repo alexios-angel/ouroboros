@@ -1,6 +1,10 @@
 /* Left out as start-up code the C library and the linker add: _init, FUN_00101020, entry,
    deregister_tm_clones, register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <unistd.h>
+
 uint64_t say(uint64_t param_1, uint64_t param_2)
 {
     uint64_t local_1;

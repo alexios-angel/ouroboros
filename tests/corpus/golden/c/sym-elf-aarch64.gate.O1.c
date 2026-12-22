@@ -1,6 +1,41 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010754. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
+
+/* The number in the lane of a vector that starts so many bits into it. */
+static inline uint64_t lane(uint128_t all, int at, int bits)
+{
+    return (uint64_t)(all >> at) << (64 - bits) >> (64 - bits);
+}
+
+static inline int64_t signed_lane(uint128_t all, int at, int bits)
+{
+    return (int64_t)(lane(all, at, bits) << (64 - bits)) >> (64 - bits);
+}
+
+/* Defines the operation on two vectors that makes `made` of each two lanes of `size` bytes. */
+#define BY_LANE(name, made) \
+static inline uint128_t name(uint128_t a, uint128_t b, int size) \
+{ \
+    uint128_t all = 0; \
+    int bits = 8 * size; \
+    for (int at = 0; at < 128; at += bits) { \
+        uint64_t u = lane(a, at, bits), v = lane(b, at, bits); \
+        int64_t x = signed_lane(a, at, bits), y = signed_lane(b, at, bits); \
+        int by = (int8_t)v; \
+        (void)u, (void)x, (void)y, (void)by; \
+        all |= (uint128_t)lane((uint64_t)(made), 0, bits) << at; \
+    } \
+    return all; \
+}
+BY_LANE(NEON_ushl, by < 0 ? (by > -bits ? u >> -by : 0) : by < bits ? u << by : 0)
+
 uint8_t gate(uint32_t param_1, uint32_t param_2)
 {
     uint8_t local_1;

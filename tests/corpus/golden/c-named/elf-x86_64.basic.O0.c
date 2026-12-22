@@ -2,6 +2,11 @@
    FUN_00101030, FUN_00101040, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
 /* Greatest common divisor, by Euclid's remainders. */
 uint32_t gcd(uint32_t a, uint32_t b)
 {

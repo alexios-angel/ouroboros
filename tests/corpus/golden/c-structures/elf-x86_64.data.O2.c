@@ -2,6 +2,15 @@
    FUN_00101030, FUN_00101040, FUN_00101050, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+struct s_5a9427 {
+    uint32_t field_0;
+    uint32_t field_4;
+};
+
 int main(int param_1)
 {
     uint64_t frame_68[5];
@@ -77,11 +86,6 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
 {
     return param_1 * param_2;
 }
-
-struct s_5a9427 {
-    uint32_t field_0;
-    uint32_t field_4;
-};
 
 uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 {

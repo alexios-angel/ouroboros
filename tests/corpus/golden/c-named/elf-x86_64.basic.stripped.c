@@ -2,6 +2,12 @@
    FUN_00101030, FUN_00101040, entry, deregister_tm_clones, __do_global_dtors_aux, frame_dummy,
    _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a - b))) >> 31 & 1; }
+
 int main(int argc, char **argv)
 {
     uint64_t local_1;

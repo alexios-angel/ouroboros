@@ -2,20 +2,25 @@
    FUN_00101030, FUN_00101040, FUN_00101050, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
 struct s_5a9427 {
     uint32_t field_0;
     uint32_t field_4;
+};
+
+struct s_ababa3 {
+    uint8_t pad_0[8];
+    uint64_t field_8;
 };
 
 uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 {
     return param_2->field_4 * param_1->field_4 + param_1->field_0 * param_2->field_0;
 }
-
-struct s_ababa3 {
-    uint8_t pad_0[8];
-    uint64_t field_8;
-};
 
 uint64_t total_name_length(struct s_ababa3 *param_1, int32_t param_2)
 {

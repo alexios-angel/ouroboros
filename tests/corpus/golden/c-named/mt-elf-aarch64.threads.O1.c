@@ -1,6 +1,13 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010754. */
 
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
+
 volatile uint64_t total; /* shared by main, worker; written without a lock */
 
 int main(void)

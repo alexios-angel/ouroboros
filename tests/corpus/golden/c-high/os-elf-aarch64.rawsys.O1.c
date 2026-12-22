@@ -1,6 +1,10 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010644. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <unistd.h>
+
 uint64_t say(uint64_t param_1, uint64_t param_2)
 {
     return write(1, (const void *)param_1, param_2);

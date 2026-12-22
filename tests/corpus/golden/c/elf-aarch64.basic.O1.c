@@ -1,6 +1,11 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010894. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
 uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     uint64_t local_1;

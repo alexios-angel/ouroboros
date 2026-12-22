@@ -2,6 +2,11 @@
    FUN_00101030, FUN_00101040, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
 int32_t say(uint64_t param_1, uint32_t param_2)
 {
     return printf("%s %u\n", param_1, param_2);

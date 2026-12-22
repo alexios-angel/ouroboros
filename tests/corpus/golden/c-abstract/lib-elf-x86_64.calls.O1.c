@@ -2,6 +2,12 @@
    FUN_00101030, FUN_00101040, FUN_00101050, FUN_00101060, FUN_00101070, entry,
    deregister_tm_clones, register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 uint64_t length(void)
 {
     return strlen("hello");

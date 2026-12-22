@@ -1,6 +1,10 @@
 /* Left out as start-up code the C library and the linker add: _init, FUN_00101020, entry,
    deregister_tm_clones, register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <unistd.h>
+
 /* Writes text to standard output with a raw write system call. */
 uint64_t say(uint64_t text, uint64_t length)
 {

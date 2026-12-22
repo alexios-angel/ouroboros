@@ -2,6 +2,22 @@
    FUN_00101030, FUN_00101040, FUN_00101050, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#define max(a, b) \
+    ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+
+#define swap(a, b) \
+    do { __typeof__(a) _a = (a); (a) = (b); (b) = _a; } while (0)
+
+struct s_5a9427 {
+    uint32_t field_0;
+    uint32_t field_4;
+};
+
 int main(int argc)
 {
     uint8_t frame_68[40] = "ouroboros";
@@ -30,11 +46,6 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
 {
     return param_1 * param_2;
 }
-
-struct s_5a9427 {
-    uint32_t field_0;
-    uint32_t field_4;
-};
 
 uint32_t dot(struct s_5a9427 *param_1, struct s_5a9427 *param_2)
 {

@@ -2,6 +2,12 @@
    FUN_00101030, FUN_00101040, FUN_00101050, FUN_00101060, FUN_00101070, FUN_00101080, entry,
    deregister_tm_clones, register_tm_clones, __do_global_dtors_aux, frame_dummy, _fini. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 int main(void)
 {
     uint8_t frame_14[4] = {0};

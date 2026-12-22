@@ -3,6 +3,12 @@
    __do_global_dtors_aux, frame_dummy, _fini. Left out as code the compiler adds to do
    arithmetic: __udivti3. */
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
+
 /* 64 by 64 bit multiply with a 128-bit result. */
 uint128_t mul128(uint64_t a, uint64_t b)
 {
