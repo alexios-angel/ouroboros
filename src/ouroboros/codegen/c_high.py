@@ -8,6 +8,7 @@ needs them, indentation, and an abstraction's name in the language and version a
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from xdsl.dialects.builtin import ModuleOp
@@ -23,6 +24,7 @@ from ouroboros.codegen.c_printer import (
     real_type,
     structure_lines,
 )
+from ouroboros.codegen.helpers import ABSTRACTIONS
 from ouroboros.codegen.printer import (
     AND,
     EQUALITY,
@@ -120,9 +122,17 @@ def declares(op: Operation) -> bool:
 class Writer:
     """Writes one raised function as text."""
 
-    def __init__(self, function: c.FuncOp, cplusplus: bool, version: str = "") -> None:
+    def __init__(
+        self,
+        function: c.FuncOp,
+        cplusplus: bool,
+        version: str = "",
+        taken: Callable[[str], bool] = lambda name: False,
+    ) -> None:
         self.function = function
         self.cplusplus = cplusplus
+        # Whether the program has something of its own by a name.
+        self.taken = taken
         self.target = Target.of("c++" if cplusplus else "c", version)
         self.lines: list[str] = []
         self.depth = 1
@@ -192,11 +202,17 @@ class Writer:
             first = op.arguments[0].type
             bits = first.bits.data if isinstance(first, c.IntType) else 0
             arguments = ", ".join(self.wrap(value, LOOSEST) for value in op.arguments)
-            return f"{op.row.spelled(self.target, bits)}({arguments})", PRIMARY
+            return f"{self.abstraction(op.row.spelled(self.target, bits))}({arguments})", PRIMARY
         if isinstance(op, cs.SwapOp):
             places = ", ".join(self.place(value)[0] for value in (op.first, op.second))
-            return f"{'std::swap' if self.cplusplus else 'swap'}({places})", PRIMARY
+            name = "std::swap" if self.cplusplus else self.abstraction("swap")
+            return f"{name}({places})", PRIMARY
         raise PluginError(f"the high-level printer cannot write {getattr(op, 'name', op)}")
+
+    def abstraction(self, name: str) -> str:
+        """The name of an abstraction the listing defines: in capitals where the program
+        has something else by it."""
+        return name.upper() if name in ABSTRACTIONS and self.taken(name) else name
 
     @staticmethod
     def constant(op: c.ConstOp) -> str:
@@ -418,7 +434,12 @@ def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
             "the high-level printer prints what the pass `c` raises; "
             "`ouro decompile --high` runs it"
         )
-    return Writer(function, cplusplus, context.version).text(context.notes)
+    program = context.analysis.program
+
+    def taken(name: str) -> bool:
+        return (program.function_named(name) or program.symbol_named(name)) is not None
+
+    return Writer(function, cplusplus, context.version, taken).text(context.notes)
 
 
 @register_emitter

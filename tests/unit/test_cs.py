@@ -10,7 +10,8 @@ import json
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from functools import reduce
+from functools import partial, reduce
+from operator import eq
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -132,6 +133,43 @@ def test_a_choice_by_order_is_a_min_or_a_max(
     before, text = changed(f)
     assert f"return {name}(a, b);" in text
     assert agrees(before, f.function, basic, map(given, PAIRS)) == len(PAIRS)
+
+
+def test_what_the_program_has_by_a_name_leaves_it_the_capitals() -> None:
+    f = Built(I32)
+    a, b = param(f, "a", I32), param(f, "b", I32)
+    test = operation(f, "<", f.read(a), f.read(b))
+    f.returning(choice(f, test, (f.read(a), f.read(b)), I32))
+    changed(f)
+    for name, cplusplus, shown in (
+        ("min", False, "MIN(a, b)"), ("max", False, "min(a, b)"), ("min", True, "std::min(a, b)"),
+    ):  # fmt: skip
+        writer = Writer(f.function, cplusplus, taken=partial(eq, name))
+        assert f"return {shown};" in writer.text({})
+    g = Built(U32)
+    exchanged(g, "")
+    changed(g)
+    for cplusplus, shown in ((False, "SWAP(*p, *q);"), (True, "std::swap(*p, *q);")):
+        writer = Writer(g.function, cplusplus, taken=lambda name: True)
+        assert shown in writer.text({})
+    assert writer.abstraction("strlen") == "strlen", "the library's, which no listing defines"
+
+
+@pytest.mark.parametrize("kind", ["function", "object"])
+def test_a_program_with_a_gcd_of_its_own_has_the_abstraction_in_capitals(
+    kind: str, tmp_path: Path
+) -> None:
+    """The stripped `main` has a greatest divisor written out in it."""
+    with analysed(tmp_path, CORPUS / "elf-x86_64/basic.stripped") as analysis:
+        program = analysis.program
+        main, other = program.function_named("main"), program.function_named("FUN_001012e0")
+        assert main is not None and other is not None
+        if kind == "function":
+            program.rename_function(other.entry, "gcd")
+        else:
+            program.add_symbol(other.entry, "gcd", kind)
+        text = PassPipeline(emitter="c-abstract").compute(analysis, main.entry).text
+    assert "GCD(local_" in text
 
 
 def test_casts_both_arms_have_stay_outside_and_a_place_converts(basic: Analysis) -> None:
