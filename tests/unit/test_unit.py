@@ -113,12 +113,26 @@ def test_a_function_of_the_programs_own_needs_nothing_else(program: ProgramDB) -
     calls = "void f(void)\n{\n    close(3);\n    gcd(6, 4);\n    __printf_chk(1, 2);\n}\n"
     text = written(program, calls)
     assert "#include <unistd.h>" in text and "static inline uint64_t gcd(" in text
-    # The checked form of a function is one no header declares.
-    assert "#include <stdio.h>" not in text
+    # The checked form of a function is one its header does not declare.
     declared = "extern int __printf_chk(int flag, const char *format, ...);\n"
     text = written(program, *own, calls)
-    first = "#include <stdbool.h>\n#include <stdint.h>\n"
+    first = "#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n"
     assert text == "\n".join([first, declared, *own, calls])
+
+
+# Calls of functions whose declarations name a structure, a number of the header's and `size_t`.
+CHECKED = [
+    '__fprintf_chk((FILE *)param_1, 1, "a")', "__poll_chk(0, 0, 1, 8)", "__fdelt_chk(1)",
+    '__snprintf_chk((char *)param_1, 4, 1, 8, "a")',
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("call", CHECKED)
+def test_the_declaration_of_a_checked_function_has_its_types(
+    call: str, program: ProgramDB, tmp_path: Path
+) -> None:
+    text = written(program, f"void f(void *param_1)\n{{\n    {call};\n}}\n")
+    assert accepted(text, "c", tmp_path)
 
 
 OWN_NAMES = """\

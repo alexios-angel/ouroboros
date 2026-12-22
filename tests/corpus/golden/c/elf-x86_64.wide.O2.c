@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
 

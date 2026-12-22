@@ -390,10 +390,10 @@ class Unit:
         named |= {header for variable in self.declared.values() for header in variable.headers}
         others: dict[str, None] = {}
         for described in self.library():
-            if described.library != "libc":
-                others |= dict.fromkeys(described.headers)
-            elif described.needs != "checked":
+            if described.library == "libc":
                 named |= set(described.headers)
+            else:
+                others |= dict.fromkeys(described.headers)
         return [*sorted(named - others.keys()), *others]
 
     def headers(self) -> str:

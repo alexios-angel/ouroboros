@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 extern int __printf_chk(int flag, const char *format, ...);
 uint64_t ring_b(void);
