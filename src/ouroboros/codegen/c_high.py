@@ -17,6 +17,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from ouroboros.codegen.c_printer import (
     HELPERS,
     REAL_ENDS,
+    UNSET,
     bits_of_real,
     c_type,
     identifier,
@@ -411,6 +412,15 @@ class Writer:
 
     # The whole function
 
+    def unset(self) -> dict[str, Attribute]:
+        """What the function reads that was in a register or on the stack when it was
+        entered and is no parameter, each with its type."""
+        return {
+            op.text.data: c.held(op.result)
+            for op in self.function.walk()
+            if isinstance(op, c.NameOp) and op.address is None and op.text.data.startswith(UNSET)
+        }
+
     def text(self, notes: dict[str, Any]) -> str:
         body = self.function.body.block
         parameters = [
@@ -423,6 +433,8 @@ class Writer:
         heading = f"{returns} {name}({', '.join(parameters) or 'void'})"
         ops = list(body.ops)
         work = next((i for i, op in enumerate(ops) if not declares(op)), len(ops))
+        for text, kind in self.unset().items():
+            self.line(f"{declared(kind, text)};")
         for op in ops[:work]:
             self.statement(op)
         if self.lines and work < len(ops):

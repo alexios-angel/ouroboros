@@ -1339,6 +1339,26 @@ def test_a_name_the_program_gave_is_written_as_c_can_write_it() -> None:
     assert named(c.NameOp(properties=field, result_types=[INT])) == field["text"].data
 
 
+def test_what_nothing_in_the_function_sets_is_declared_with_no_value() -> None:
+    """What was in a register or on the stack when it was entered, each once. A global has
+    its declaration elsewhere, and so has a name a header gives."""
+    f = Built()
+
+    def read(text: str, kind: Attribute = U32, **properties: Attribute) -> SSAValue:
+        name = c.NameOp(
+            properties={"text": StringAttr(text), **properties}, result_types=[c.LValueType(kind)]
+        )
+        return f.read(f.add(name))
+
+    given = [read("in_EAX"), read("in_EAX"), read("in_use", address=IntAttr(0x2000)), read("errno")]
+    f.statement(f.call("g", *given, read("stack_8", c.ArrayType(U8, IntAttr(16)))))
+    text = Writer(f.function, cplusplus=False).text({})
+    assert text == (
+        "void f(void)\n{\n    uint32_t in_EAX;\n    uint8_t stack_8[16];\n\n"
+        "    g(in_EAX, in_EAX, in_use, errno, stack_8);\n}\n"
+    )
+
+
 def switched(case: list[Operation], default: list[Operation]) -> str:
     """A function that switches on a flag it loads from 0x20, `case` its case for 0 and
     `default` the rest, raised to C and printed."""
