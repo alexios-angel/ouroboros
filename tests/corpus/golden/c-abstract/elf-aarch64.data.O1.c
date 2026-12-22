@@ -65,11 +65,14 @@ struct s_5a9427 {
     uint32_t field_4;
 };
 
-uint64_t DAT_01020a20[3] = {0x10107b4, 0x10107bc, 0x10107c4};
-uint8_t points[64] = {
-    1, 0, 0, 0, 2, 0, 0, 0, 164, 4, 0, 1, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 161, 4, 0, 1, 0,
-    0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 157, 4, 0, 1, 0, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 152, 4,
-    0, 1
+uint32_t add(uint32_t param_1, uint32_t param_2);
+uint32_t sub(uint32_t param_1, uint32_t param_2);
+uint32_t mul(uint32_t param_1, uint32_t param_2);
+
+uint64_t DAT_01020a20[3] = {(uint64_t)add, (uint64_t)sub, (uint64_t)mul};
+uint64_t points[8] = {
+    0x200000001, (uint64_t)"a", 0x400000003, (uint64_t)"bb", 0x600000005, (uint64_t)"ccc",
+    0x800000007, (uint64_t)"dddd"
 };
 uint32_t counter;
 

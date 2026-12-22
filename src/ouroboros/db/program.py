@@ -594,6 +594,12 @@ class ProgramDB:
         gives."""
         return bool(self.meta(f"pair.{entry:x}"))
 
+    def is_patched(self, address: int) -> bool:
+        """Whether loading the program changed what is at `address`: an address, as a rule,
+        that depends on where the program was put."""
+        row = self._db.execute("SELECT 1 FROM patches WHERE address = ?", (address,)).fetchone()
+        return row is not None
+
     def add_import(self, slot: int, name: str, library: str = "") -> None:
         self._db.execute("INSERT OR REPLACE INTO imports VALUES (?, ?, ?)", (slot, name, library))
 

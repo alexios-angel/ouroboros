@@ -5,6 +5,9 @@ This writes what has to come before the functions: the headers of the library fu
 call, the operations C has no sign for, the structures, a declaration of each function named
 before it is defined, and the global objects with what is in them when the program starts.
 What is written depends on what the texts mention, and on nothing else.
+
+An address in the contents of an object is written as the address of what it points at, so
+the data holds together wherever the compiler puts it.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from ouroboros.codegen.printer import INDENT, decimal, quote
 from ouroboros.core.languages import Target
 from ouroboros.passes.shared import ATOMIC, THREAD, Global, shared_globals
 from ouroboros.passes.statements import SCALARS
-from ouroboros.passes.types import readable
+from ouroboros.passes.types import Addresses, readable
 
 WIDTH = 96
 # The headers of what C defines for numbers of any type, by how the names begin.
@@ -60,6 +63,9 @@ class Unit:
     standard: set[str] = field(default_factory=set)
     # The global objects, by the name they are printed under.
     objects: dict[str, Object] = field(default_factory=dict)
+    # The addresses each holds when the program starts, as C writes them, by how far into the
+    # object they are.
+    held: dict[str, dict[int, str]] = field(default_factory=dict)
 
     def write(self) -> tuple[list[str], dict[int, str]]:
         """What comes before the functions, part by part, and the functions' texts with the
@@ -106,7 +112,7 @@ class Unit:
                 self.called.setdefault(piece, set())
 
     def find_objects(self) -> None:
-        """The global objects the texts mention."""
+        """The global objects the texts mention, and those that these point at."""
         places = [
             int(name[4:], 16)
             for name in self.mentioned
@@ -115,10 +121,52 @@ class Unit:
         for symbol in self.analysis.program.symbols():
             if symbol.kind != "function" and identifier(symbol.name) in self.mentioned:
                 places.append(symbol.address)
-        for place in sorted(places):
-            whole = object_at(self.analysis, place)
-            if whole is not None:
-                self.objects.setdefault(identifier(whole.name), whole)
+        while places:
+            whole = object_at(self.analysis, places.pop())
+            if whole is not None and (name := identifier(whole.name)) not in self.objects:
+                self.objects[name] = whole
+                self.held[name] = dict(self.addresses_in(whole, places))
+        self.objects = dict(sorted(self.objects.items(), key=lambda item: item[1].address))
+
+    def addresses_in(self, whole: Object, places: list[int]) -> Iterator[tuple[int, str]]:
+        """The addresses in an object, each with how far into the object it is. The objects
+        they are addresses in join `places`."""
+        program, word = self.analysis.program, self.analysis.pointer_size
+        # What is written as one number holds an address if it is as wide as one.
+        if whole.address % word or (whole.size in SCALARS and whole.size != word):
+            return
+        # A program that can be put anywhere lists where it keeps addresses.
+        # ponytail: in any other, a number that is an address by chance is taken for one.
+        # Ask for a second sign where a program at low addresses comes up.
+        moves = bool(program.meta("base")) and program.meta("format") == "elf"
+        for place in range(whole.address, whole.stop - word + 1, word):
+            written = program.import_at(place)
+            if written is not None:
+                self.called.setdefault(written, set())
+            elif not moves or program.is_patched(place):
+                written = self.pointer_to(self.number(program.read(place, word)), places)
+            if written is not None:
+                yield place - whole.address, f"(uint{8 * word}_t){written}"
+
+    def pointer_to(self, target: int, places: list[int]) -> str | None:
+        """What is at an address, as C writes it: a function, a text or a place in an object;
+        None where the program has no memory."""
+        whole = object_at(self.analysis, target)
+        if whole is None:
+            return None
+        program = self.analysis.program
+        function = program.function_at(program.call_target(target))
+        if function is not None:
+            name = identifier(function.name)
+            self.called.setdefault(name, set())
+            return name
+        known = Addresses(program, lambda address: object_at(self.analysis, address))
+        text = known.text(target, program.name_at(target) is not None)
+        if text is not None:
+            return quote(text)
+        places.append(target)
+        start = f"{'&' if whole.size in SCALARS else ''}{identifier(whole.name)}"
+        return start if target == whole.address else f"{start} + {target - whole.address}"
 
     # The global objects
 
@@ -146,7 +194,9 @@ class Unit:
     def fitting(self, name: str, kind: str, count: int) -> tuple[str, int]:
         """The type of an array's elements and how many there are, once more: what it holds
         when the program starts has to be written as numbers of that type too."""
-        whole = self.objects[name]
+        whole, word = self.objects[name], self.analysis.pointer_size
+        if self.held[name]:
+            return f"uint{8 * word}_t", -(-whole.size // word)
         if self.writable(kind, self.analysis.program.read(whole.address, whole.size)):
             return kind, count
         return elements.settle((), {name: whole.size})[name]
@@ -170,21 +220,36 @@ class Unit:
         self, kinds: dict[str, tuple[str, int]], guards: dict[str, Global]
     ) -> Iterator[str]:
         """The lines that make the global objects, with what is in them at the start."""
+        declared = {
+            name: (guards[name].qualifier if name in guards else "")
+            + (f"{kind} {name}[{count}]" if count else f"{kind} {name}")
+            for name, (kind, count) in kinds.items()
+        }
+        # What an object points at has to be known before it.
+        made: set[str] = set()
+        later: set[str] = set()
+        for name in kinds:
+            made.add(name)
+            later |= self.pointed(name) - made
+        for name in kinds:
+            if name in later:
+                yield f"extern {declared[name]};"
         for name, (kind, count) in kinds.items():
-            guard = guards.get(name)
-            declared = f"{'' if guard is None else guard.qualifier}{kind} {name}"
-            if count:
-                declared += f"[{count}]"
             values = self.contents(name, kind.removeprefix("_Atomic "), count)
-            line = _wrapped(declared, values, bool(count))
-            yield line if guard is None else f"{line} /* {guard.note} */"
+            line = _wrapped(declared[name], values, bool(count))
+            yield f"{line} /* {guards[name].note} */" if name in guards else line
+
+    def pointed(self, name: str) -> set[str]:
+        """The names in the addresses an object holds."""
+        found = [piece for text in self.held[name].values() for piece in tokens(text)]
+        return {piece for kind, piece in found if kind == "IDENT"}
 
     def contents(self, name: str, kind: str, count: int) -> list[str]:
         """What an object holds when the program starts, as C writes each number of it, or
         the text it is. Nothing for zeros."""
-        whole = self.objects[name]
+        whole, held = self.objects[name], self.held[name]
         data = self.analysis.program.read(whole.address, whole.size)
-        if not any(data):
+        if not any(data) and not held:
             return []
         width = elements.WIDTH_OF[kind]
         text = data.rstrip(b"\0").decode("latin-1")
@@ -192,8 +257,10 @@ class Unit:
             return [quote(text)]
         written = []
         for at in range(0, len(data), width):
-            value = self.number(data[at : at + width])
-            if kind in REALS:
+            value = self.number(data[at : at + width].ljust(width, b"\0"))
+            if at in held:
+                written.append(held[at])
+            elif kind in REALS:
                 written.append(decimal(value, REALS[kind]) or "0.0")
             else:
                 written.append(c_literal(value, 8 * width, signed=kind[0] not in "ub"))
@@ -260,6 +327,10 @@ class Unit:
             for entry, listed in pieces.items()
             for kind, piece in listed
             if kind == "IDENT" and self.own.get(piece, -1) > entry
+        }
+        # The objects stand before all functions.
+        early |= {
+            self.own[n] for name in self.objects for n in self.pointed(name) & self.own.keys()
         }
         for entry in sorted(early):
             yield f"{_heading(pieces[entry])};"

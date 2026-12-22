@@ -43,7 +43,7 @@ def program(tmp_path: Path) -> Iterator[ProgramDB]:
         program.set_meta("pointer_size", 8)
         program.add_segment(".text", 0x1000, 0x100, 0, 0, executable=True)
         program.add_segment(".data", 0x2000, len(data), 0, len(data), writable=True)
-        program.add_segment(".bss", 0x3000, 0x20, 0, 0, writable=True)
+        program.add_segment(".bss", 0x3000, 0x200, 0, 0, writable=True)
         for name, address in placed.items():
             program.add_symbol(address, name, "object", len(OBJECTS[name]))
         yield program
@@ -58,6 +58,11 @@ def written(program: ProgramDB, *texts: str, language: str = "c") -> str:
     finally:
         analysis.close()
     return "\n".join([*parts, *functions.values()])
+
+
+def add_object(program: ProgramDB, name: str, address: int, held: bytes) -> None:
+    program.add_symbol(address, name, "object", len(held))
+    program.write(address, held)
 
 
 def accepted(text: str, language: str, folder: Path) -> bool:
@@ -232,6 +237,117 @@ def test_numbers_are_read_the_way_the_processor_keeps_them(program: ProgramDB) -
     made = written(program, text)
     assert "uint32_t numbers[3] = {0x1000000, 0x2000000, 0x3000000};\n" in made
     assert "uint64_t total = 0x700000000000000;\n" in made
+
+
+LINKS = """\
+uint64_t f(void)
+{
+    return ((uint64_t *)links)[2] + (uint64_t)*(double *)mixed + odd[0] + hook;
+}
+"""
+PART = "uint64_t g_part_0(void)\n{\n    return 1;\n}\n"
+LINKED = """\
+uint64_t f(void);
+uint64_t g_part_0(void);
+
+extern volatile uint64_t later[2];
+extern uint8_t label[5];
+extern uint8_t DAT_00004020[16];
+uint8_t numbers[12] = {1, 0, 0, 0, 2, 0, 0, 0, 3};
+uint64_t total = 7;
+uint8_t tiny_0 = 65;
+uint64_t links[13] = {
+    (uint64_t)numbers + 4, (uint64_t)&total, (uint64_t)&tiny_0, 5, (uint64_t)f,
+    (uint64_t)g_part_0, (uint64_t)strcmp, (uint64_t)f, (uint64_t)"some text", (uint64_t)label,
+    (uint64_t)DAT_00004020, (uint64_t)links, (uint64_t)later + 8
+};
+volatile uint64_t later[2] = {(uint64_t)links, 9}; /* shared by main; written without a lock */
+uint64_t mixed[2] = {0x3ff8000000000000, (uint64_t)&total};
+uint64_t hook = (uint64_t)puts;
+uint8_t odd[16] = {64, 33, 0, 0, 0, 0, 0, 0, 64, 33};
+uint8_t label[5] = "abcd";
+uint8_t DAT_00004020[16] = {65, 0, 0, 0, 5};
+"""
+
+
+@pytest.fixture
+def linked(program: ProgramDB, monkeypatch: pytest.MonkeyPatch) -> ProgramDB:
+    """The program with objects that hold the addresses of others."""
+    functions = {"f": 0x1000, "g.part.0": 0x1010, "strcmp": 0x1020, "jump_to_f": 0x1030}
+    for name, entry in functions.items():
+        program.add_function(entry, name)
+    jump = (functions["jump_to_f"], functions["f"], functions["f"])
+    stored = "INSERT INTO trampolines (entry, kind, target, final) VALUES (?, 'jump', ?, ?)"
+    program.execute(stored, jump)
+    program.add_segment(".rodata", 0x4000, 0x30, 0, 0)
+    program.write(0x4000, b"some text\0")
+    add_object(program, "label", 0x4010, b"abcd\0")
+    # A table without a name, the start of which reads as a text.
+    program.add_xref(0x1000, 0x4020, "read")
+    program.write(0x4020, struct.pack("<2I", 65, 5))
+    at = {symbol.name: symbol.address for symbol in program.symbols()}
+    links, later = 0x3080, 0x30F0
+    held = [at["numbers"] + 4, at["total"], at["tiny.0"], 5, *functions.values()]
+    held += [0x4000, at["label"], 0x4020, links, later + 8]
+    add_object(program, "links", links, struct.pack("<13Q", *held))
+    add_object(program, "later", later, struct.pack("<2Q", links, 9))
+    add_object(program, "mixed", 0x3100, struct.pack("<dQ", 1.5, at["total"]))
+    add_object(program, "hook", 0x3110, bytes(8))
+    program.add_import(0x3110, "puts", "libc.so.6")
+    add_object(program, "odd", 0x3119, struct.pack("<2Q", at["total"], at["total"]))
+    shared = [Global(later, "later", 8, "", ["main"], [])]
+    monkeypatch.setattr("ouroboros.codegen.unit.shared_globals", lambda _: shared)
+    return program
+
+
+@pytest.mark.parametrize("language", ["c", "c++"])
+def test_an_address_in_an_object_is_that_of_what_is_there(
+    language: str, linked: ProgramDB, tmp_path: Path
+) -> None:
+    text = written(linked, LINKS, PART, language=language)
+    headers = [f"#include <{name}.h>\n" for name in ("stdbool", "stdint", "stdio", "string")]
+    assert text == "\n".join(
+        ["".join(headers), LINKED, LINKS.replace("((uint64_t *)links)", "links"), PART]
+    )
+    assert accepted(text, language, tmp_path)
+
+
+def test_a_program_that_can_be_put_anywhere_lists_its_addresses(linked: ProgramDB) -> None:
+    linked.set_meta("base", 0x1000)
+    assert LINKED in written(linked, LINKS, PART)
+    linked.set_meta("format", "elf")
+    # What loading changed is known by where each change, here of 16 bytes, begins.
+    words = " ".join(written(linked, LINKS, PART).split())
+    assert "links[13] = { (uint64_t)numbers + 4, 0x2140, (uint64_t)&tiny_0, 5," in words
+    linked.set_meta("base", 0)
+    assert LINKED in written(linked, LINKS, PART)
+
+
+def test_addresses_are_as_wide_as_the_processors(linked: ProgramDB) -> None:
+    linked.set_meta("language", "x86:LE:32:default")
+    linked.set_meta("pointer_size", 4)
+    add_object(linked, "both", 0x3020, struct.pack("<2I", 0x2000, 0x2000))
+    add_object(linked, "three", 0x3030, struct.pack("<3I", 0x2000, 0x2004, 3))
+    text = written(linked, "uint64_t g(void)\n{\n    return both + three[0];\n}\n")
+    assert "uint32_t three[3] = {(uint32_t)numbers, (uint32_t)numbers + 4, 3};\n" in text
+    # One number cannot be two addresses.
+    assert "uint64_t both = 0x200000002000;\n" in text
+
+
+@pytest.mark.parametrize(
+    ("language", "held", "last"),
+    [
+        ("x86:LE:64:default", struct.pack("<QI", 0x2000, 0x2000), "0x2000"),
+        ("AARCH64:BE:64:v8A", struct.pack(">QI", 0x2000, 3), "0x300000000"),
+    ],
+)
+def test_what_follows_the_last_address_keeps_its_place(
+    language: str, held: bytes, last: str, linked: ProgramDB
+) -> None:
+    linked.set_meta("language", language)
+    add_object(linked, "half", 0x3020, held)
+    text = written(linked, "uint64_t g(void)\n{\n    return half[0];\n}\n")
+    assert f"uint64_t half[2] = {{(uint64_t)numbers, {last}}};\n" in text
 
 
 SHARED = """\

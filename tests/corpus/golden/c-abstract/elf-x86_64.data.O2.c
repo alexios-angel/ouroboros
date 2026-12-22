@@ -23,7 +23,10 @@ uint64_t reverse(uint64_t param_1);
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3);
 uint64_t max_of(uint32_t *param_1, int32_t param_2);
 
-uint32_t points[16] = {1, 2, 0x102018, 0, 3, 4, 0x10201a, 0, 5, 6, 0x10201d, 0, 7, 8, 0x102021};
+uint64_t points[8] = {
+    0x200000001, (uint64_t)"a", 0x400000003, (uint64_t)"bb", 0x600000005, (uint64_t)"ccc",
+    0x800000007, (uint64_t)"dddd"
+};
 uint32_t counter;
 
 int main(int argc)
@@ -35,8 +38,8 @@ int main(int argc)
     uint32_t local_1 = counter;
     uint32_t local_2 = apply(argc, 6, 7);
     uint64_t local_3 = (uint64_t)(argc & 0x3) << 4;
-    uint64_t local_4 = total_name_length((uint64_t *)points, 4);
-    printf("%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_3 + (uint64_t)points) * points[0] + points[1] * *(uint32_t *)(local_3 + ((uint64_t)points + 4)), local_4, local_2, max_of(frame_88, 6), local_1);
+    uint64_t local_4 = total_name_length(points, 4);
+    printf("%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_3 + (uint64_t)points) * *(uint32_t *)points + ((uint32_t *)points)[1] * *(uint32_t *)(local_3 + ((uint64_t)points + 4)), local_4, local_2, max_of(frame_88, 6), local_1);
     return 0;
 }
 

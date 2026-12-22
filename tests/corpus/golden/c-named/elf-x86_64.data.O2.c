@@ -11,7 +11,10 @@ uint64_t total_name_length(uint64_t param_1, int32_t param_2);
 uint64_t reverse(uint64_t param_1);
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3);
 
-uint32_t points[16] = {1, 2, 0x102018, 0, 3, 4, 0x10201a, 0, 5, 6, 0x10201d, 0, 7, 8, 0x102021};
+uint64_t points[8] = {
+    0x200000001, (uint64_t)"a", 0x400000003, (uint64_t)"bb", 0x600000005, (uint64_t)"ccc",
+    0x800000007, (uint64_t)"dddd"
+};
 uint32_t counter;
 
 int main(int argc)
@@ -71,7 +74,7 @@ int main(int argc)
     local_12 = apply(argc, 6, 7);
     local_13 = (uint64_t)(argc & 0x3) << 4;
     local_14 = total_name_length((uint64_t)points, 4);
-    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_13 + (uint64_t)points) * points[0] + points[1] * *(uint32_t *)(local_13 + ((uint64_t)points + 4))), local_14, (uint64_t)(uint32_t)local_12, local_6, local_2);
+    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_13 + (uint64_t)points) * *(uint32_t *)points + ((uint32_t *)points)[1] * *(uint32_t *)(local_13 + ((uint64_t)points + 4))), local_14, (uint64_t)(uint32_t)local_12, local_6, local_2);
     return 0;
 }
 
