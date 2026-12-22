@@ -198,7 +198,7 @@ uint32_t max_of(uint64_t values, uint32_t count)
     return local_2;
 }
 
-uint64_t main(int32_t argc)
+int main(int argc)
 {
     uint8_t frame_50[32];
     uint64_t local_1;

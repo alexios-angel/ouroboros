@@ -79,8 +79,9 @@ def written(name: str, tree: Tree, width: int) -> str:
 
 
 def printed(name: str, made: list[Operation], syntax: type[Printer] = CSyntax) -> str:
-    """A function that gives what the last operation does."""
-    body = Block([*made, ReturnOp.build(operands=[[made[-1].results[0]]])])
+    """A function that gives what the last operation does, or nothing where there is none."""
+    given = [made[-1].results[0]] if made else []
+    body = Block([*made, ReturnOp.build(operands=[given])])
     module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
     own = SimpleNamespace(thunk=None, signature="")
     program = SimpleNamespace(function_named=lambda name: own if name == "own" else None)
@@ -177,6 +178,12 @@ def test_an_address_is_called_as_a_function_of_the_types_it_is_given(
     alone = CallIndOp.build(operands=[target, []], result_types=[[int_type(4)]])
     text = printed("f", [*address, *first, second, alone, called], syntax)
     assert used in text and unused in text
+
+
+def test_main_is_given_the_types_the_standard_has_for_it() -> None:
+    text = printed("main", [*operations(0, 4)])
+    assert text == "int main(int param_1, char **param_2)\n{\n    return param_1;\n}\n"
+    assert "    return 0;\n" in printed("main", []) and "    return;\n" in printed("f", [])
 
 
 @pytest.mark.parametrize(

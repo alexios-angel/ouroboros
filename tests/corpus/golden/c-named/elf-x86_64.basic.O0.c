@@ -186,7 +186,7 @@ uint32_t collatz(uint64_t n)
     return steps;
 }
 
-uint64_t main(int32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     int32_t local_1;
     uint64_t local_2;
@@ -200,7 +200,7 @@ uint64_t main(int32_t argc, uint64_t argv)
     if (argc <= 1) {
         local_1 = 10;
     } else {
-        local_2 = atoi((char *)*(uint64_t *)(argv + 8));
+        local_2 = atoi((char *)*(uint64_t *)((uint64_t)argv + 8));
         local_1 = (uint32_t)local_2;
     }
     local_3 = collatz((uint64_t)(int32_t)(local_1 + 1));

@@ -71,7 +71,7 @@ uint64_t masked(uint32_t x)
     return local_3;
 }
 
-uint64_t main(int32_t param_1, uint64_t param_2)
+int main(int param_1, char **param_2)
 {
     uint32_t local_1;
     uint64_t local_2;
@@ -79,7 +79,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     if (param_1 < 2) {
         local_1 = 0;
     } else {
-        local_2 = strtol((char *)*(uint64_t *)(param_2 + 8), 0, 10);
+        local_2 = strtol((char *)*(uint64_t *)((uint64_t)param_2 + 8), 0, 10);
         local_1 = (uint32_t)local_2;
     }
     masked(local_1);

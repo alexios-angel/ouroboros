@@ -23,8 +23,11 @@ from ouroboros.codegen.printer import (
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import register_emitter
 from ouroboros.dialects import high
-from ouroboros.dialects.pcode import constant
+from ouroboros.dialects.pcode import InputOp, constant
 from ouroboros.passes.context import FunctionContext
+
+# The types C's standard gives what `main` is passed. A compiler takes no others.
+OF_MAIN = {"param_1": "int", "param_2": "char **", "param_3": "char **"}
 
 
 def c_type(bits: int, signed: bool = False) -> str:
@@ -249,7 +252,26 @@ class CSyntax(Printer):
     def computed_jump(self, text: str) -> str:
         return f"goto *{text};"
 
+    @property
+    def is_main(self) -> bool:
+        return self.function.sym_name.data == "main"
+
+    def find_signs(self, ops: Sequence[Operation]) -> None:
+        super().find_signs(ops)
+        first = self.context.notes.get("parameters", [])[:1]
+        if self.is_main and first:
+            self.signed_keys.add(("input", *first[0][:2]))
+
+    def input_name(self, op: InputOp) -> tuple[str, int]:
+        name, level = super().input_name(op)
+        pointer = self.is_main and OF_MAIN.get(name, "").endswith("*")
+        return Pointer(name) if pointer and level == PRIMARY else name, level
+
     def parameter(self, kind: str, name: str) -> str:
+        # ponytail: a `main` that reads all 64 bits of its first register keeps them, and
+        # only gcc takes it. None was seen.
+        wide = name == "param_1" and self.parameters.get(0, (name, 0))[1] > 32
+        kind = OF_MAIN.get(name, kind) if self.is_main and not wide else kind
         return f"{kind}{'' if kind.endswith('*') else ' '}{name}"
 
     def structure_pointer(self, name: str) -> str:
@@ -257,7 +279,12 @@ class CSyntax(Printer):
 
     def heading(self, returned: str | None, name: str, parameters: list[str]) -> list[str]:
         """The lines that open the function."""
-        return [f"{returned or 'void'} {name}({', '.join(parameters) or 'void'})", "{"]
+        returned = "int" if self.is_main else returned or "void"
+        return [f"{returned} {name}({', '.join(parameters) or 'void'})", "{"]
+
+    def leave(self) -> str:
+        # A program ends with a number, whether or not `main` gives one.
+        return "return 0;" if self.is_main else super().leave()
 
     def declaration(self, name: str, declared: str) -> str:
         """The line that declares a local variable."""

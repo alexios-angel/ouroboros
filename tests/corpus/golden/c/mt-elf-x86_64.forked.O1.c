@@ -119,7 +119,7 @@ uint64_t frame_dummy(void)
     return local_1;
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint32_t frame_14;
     uint64_t local_1;

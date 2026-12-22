@@ -125,7 +125,7 @@ uint32_t collatz(uint64_t n)
     return local_5;
 }
 
-uint64_t main(int32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     int32_t local_1;
     uint64_t local_2;
@@ -160,7 +160,7 @@ uint64_t main(int32_t argc, uint64_t argv)
     if (argc < 2) {
         local_1 = 10;
     } else {
-        local_2 = strtol((char *)*(uint64_t *)(argv + 8), 0, 10);
+        local_2 = strtol((char *)*(uint64_t *)((uint64_t)argv + 8), 0, 10);
         local_1 = (uint32_t)local_2;
     }
     local_3 = local_1 * 12;

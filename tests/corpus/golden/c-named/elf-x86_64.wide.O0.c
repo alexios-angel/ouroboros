@@ -166,7 +166,7 @@ uint32_t hash(uint64_t text)
     return state;
 }
 
-uint64_t main(int32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     uint8_t frame_58[40];
     unsigned __int128 local_1;

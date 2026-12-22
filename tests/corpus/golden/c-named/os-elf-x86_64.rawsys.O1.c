@@ -103,7 +103,7 @@ uint64_t thread_block(void)
     return (uint64_t)__builtin_thread_pointer();
 }
 
-uint32_t main(void)
+int main(void)
 {
     int64_t pid;
     uint64_t answer;

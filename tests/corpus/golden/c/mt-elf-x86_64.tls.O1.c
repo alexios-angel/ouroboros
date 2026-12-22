@@ -122,7 +122,7 @@ uint64_t worker(uint64_t param_1)
     return local_1;
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint64_t frame_20;
     uint64_t frame_18;

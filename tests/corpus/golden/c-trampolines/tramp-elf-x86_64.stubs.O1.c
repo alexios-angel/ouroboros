@@ -131,7 +131,7 @@ uint32_t square(uint32_t param_1)
     return param_1 * param_1;
 }
 
-uint64_t main(int32_t param_1)
+int main(int param_1)
 {
     uint32_t local_1;
     uint32_t local_2;

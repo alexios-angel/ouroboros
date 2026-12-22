@@ -54,7 +54,7 @@ void stops(uint32_t param_1)
     return;
 }
 
-uint8_t main(uint32_t param_1, uint64_t param_2)
+int main(int param_1, char **param_2)
 {
     uint64_t local_1;
     uint32_t local_2;
@@ -64,7 +64,7 @@ uint8_t main(uint32_t param_1, uint64_t param_2)
     local_2 = copied(param_1);
     local_3 = fresh();
     stops(param_1);
-    printf("%d %d %d %d\n", (uint64_t)(uint32_t)local_1, (uint64_t)local_2, (uint64_t)(uint32_t)local_3, (uint64_t)param_1);
+    printf("%d %d %d %d\n", (uint64_t)(uint32_t)local_1, (uint64_t)local_2, (uint64_t)(uint32_t)local_3, (uint64_t)(uint32_t)param_1);
     return *(uint64_t *)param_2 == 0;
 }
 

@@ -3,7 +3,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x101080",
-   "hash": "bc44f92340230205c5e788da82f2c04e5bcef4606df2e724878db95d67d1e4fe",
+   "hash": "948dddcec37317e5b31e27502edd9eb08faea7206b86dcb088ea96f8f9f79d22",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

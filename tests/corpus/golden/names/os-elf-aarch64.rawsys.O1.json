@@ -24,7 +24,7 @@
   {
    "answer": "{\"names\": {\"local_1\": \"pid\", \"local_2\": \"answer\"}}",
    "function": "0x1010578",
-   "hash": "ab06fb6c50944591fe7dfc86cb15bdc89ed717b8a36bf378fd908f781d490f7f",
+   "hash": "8e6849d7e2d532e7e64735c122511acdc19b09dae9ffa612a8c0d9ee29c0370b",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

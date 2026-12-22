@@ -307,8 +307,6 @@ class Types:
         if narrowed:
             simplify(region)
         function = next(op for op in module.ops if isinstance(op, func.FuncOp))
-        # Where the output gives `main` the types C's standard gives it, its parameters
-        # are no structures.
-        standard = told.get("standard_main") and function.sym_name.data == "main"
-        if told.get("structures") and not standard:
+        # C's standard says what `main` is passed, and that is no structure.
+        if told.get("structures") and function.sym_name.data != "main":
             recover_structures(region, context, bool(told.get("structure_arrays")))

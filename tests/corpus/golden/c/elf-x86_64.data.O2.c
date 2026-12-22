@@ -46,7 +46,7 @@ uint64_t FUN_00101050(void)
     return local_1;
 }
 
-uint64_t main(uint32_t param_1)
+int main(int param_1)
 {
     uint8_t frame_68[40];
     uint8_t frame_88[32];

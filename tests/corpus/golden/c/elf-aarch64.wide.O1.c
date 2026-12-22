@@ -165,7 +165,7 @@ uint64_t hash(uint64_t param_1)
     return local_2;
 }
 
-uint32_t main(int32_t param_1, uint64_t param_2)
+int main(int param_1, char **param_2)
 {
     uint64_t local_1;
     uint8_t local_2;

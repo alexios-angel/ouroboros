@@ -148,13 +148,7 @@ uint64_t never(uint32_t param_1)
     return local_1;
 }
 
-struct s_b8fa1b {
-    uint8_t pad_0[8];
-    uint64_t field_8;
-    uint64_t field_10;
-};
-
-uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
+int main(int param_1, char **param_2)
 {
     uint64_t local_1;
     uint32_t local_2;
@@ -165,11 +159,11 @@ uint64_t main(int32_t param_1, struct s_b8fa1b *param_2)
     uint8_t local_7;
 
     if (1 < param_1) {
-        local_1 = strtol((char *)param_2->field_8, 0, 10);
+        local_1 = strtol((char *)*(uint64_t *)((uint64_t)param_2 + 8), 0, 10);
         if (param_1 <= 2) {
             local_2 = 0;
         } else {
-            local_3 = strtol((char *)param_2->field_10, 0, 10);
+            local_3 = strtol((char *)*(uint64_t *)((uint64_t)param_2 + 16), 0, 10);
             local_2 = (uint32_t)local_3;
         }
         local_4 = (uint32_t)local_1;

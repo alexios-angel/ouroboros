@@ -86,7 +86,7 @@ uint32_t apply(uint64_t param_1, uint32_t param_2)
     return (uint32_t)local_1 + 1;
 }
 
-uint64_t main(uint32_t param_1)
+int main(int param_1)
 {
     uint32_t local_1;
 

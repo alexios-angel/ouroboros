@@ -578,6 +578,10 @@ class Printer(Statements, ABC):
             return self.cast(self.kind(bits), f"({text})")
         return self.wrapped(text, level, bits) if symbol in GROWS else (text, level)
 
+    def leave(self) -> str:
+        """The statement that ends a function which gives nothing back."""
+        return "return;"
+
     def wrapped(self, text: str, level: int, bits: int) -> tuple[str, int]:
         """The result of arithmetic, `text`, cut to the `bits` bits it is worked out in."""
         return text, level
@@ -839,7 +843,7 @@ class Printer(Statements, ABC):
                 self.line(f"{self.call(op)};")
         elif isinstance(op, ReturnOp):
             if not op.values:
-                self.line("return;")
+                self.line(self.leave())
             elif not is_poison(op.values[0]):
                 value, real = op.values[0], op.returns_real is not None
                 text = self.read(value, real)

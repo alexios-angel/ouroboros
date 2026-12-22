@@ -186,7 +186,7 @@ uint32_t max_of(uint64_t param_1, int32_t param_2)
     return local_1;
 }
 
-uint64_t main(uint32_t param_1, uint64_t param_2)
+int main(int param_1, char **param_2)
 {
     uint8_t frame_58[40];
     uint8_t frame_78[32];

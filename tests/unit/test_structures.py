@@ -141,14 +141,11 @@ def test_a_parameter_walked_as_an_array_of_structures_points_at_one() -> None:
 
 def test_the_high_output_asks_for_structures_unless_told_not_to() -> None:
     assert PassPipeline().given() == {}
-    types = {"structures": True, "structure_arrays": True, "standard_main": True}
-    types["text_lines"] = True
+    types = {"structures": True, "structure_arrays": True, "text_lines": True}
     high = {"types": types}
     assert PassPipeline(emitter="c-high").given() == high
     assert PassPipeline(emitter="c-abstract").given() == {**high, "c_outline": ABSTRACT}
-    types = {"structures": False, "standard_main": False, "text_lines": False}
-    types["structure_arrays"] = False
-    told = {"types": types}
+    told = {"types": {"structures": False, "structure_arrays": False, "text_lines": False}}
     assert PassPipeline(options=told, emitter="c++-high").given() == told
 
 

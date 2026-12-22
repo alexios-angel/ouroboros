@@ -129,7 +129,7 @@ uint64_t opaque_square(void)
     return 5;
 }
 
-uint64_t main(int32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     uint64_t local_1;
     uint32_t local_2;
@@ -144,7 +144,7 @@ uint64_t main(int32_t argc, uint64_t argv)
     uint32_t local_11;
 
     if (1 < argc) {
-        local_1 = strtol((char *)*(uint64_t *)(argv + 8), 0, 10);
+        local_1 = strtol((char *)*(uint64_t *)((uint64_t)argv + 8), 0, 10);
         local_2 = (uint32_t)local_1;
     } else {
         local_2 = 7;

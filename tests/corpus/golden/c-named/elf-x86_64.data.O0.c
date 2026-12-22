@@ -191,7 +191,7 @@ uint32_t max_of(uint64_t values, int32_t count)
     return best;
 }
 
-uint64_t main(uint32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     uint8_t frame_58[40];
     uint8_t frame_78[32];

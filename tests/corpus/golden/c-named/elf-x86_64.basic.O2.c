@@ -38,7 +38,7 @@ uint64_t FUN_00101040(void)
     return local_1;
 }
 
-uint64_t main(int32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     uint64_t local_1;
     uint32_t local_2;
@@ -82,7 +82,7 @@ uint64_t main(int32_t argc, uint64_t argv)
     uint32_t local_40;
 
     if (1 < argc) {
-        local_1 = strtol((char *)*(uint64_t *)(argv + 8), 0, 10);
+        local_1 = strtol((char *)*(uint64_t *)((uint64_t)argv + 8), 0, 10);
         if ((uint32_t)local_1 != 0) {
             local_2 = 0;
         } else {

@@ -3,7 +3,7 @@
   {
    "answer": "{\"comment\": \"Starts a child process that runs /bin/true, and waits for it.\", \"names\": {}}",
    "function": "0x1010600",
-   "hash": "8cac33cf4aaf10f599970929aa503643f824e697833a401df183124e74011d6a",
+   "hash": "c346db33ae0c69310a797bbc9c6e2be7f05883a17388e88a7dfd933b69b92c61",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

@@ -23,6 +23,8 @@ BINARIES = [
     "elf-aarch64/data.O1",
     "sym-elf-x86_64/gate.O1",
 ]
+# Only `main` reads through a parameter here, and what C passes that is no structure.
+NONE_HERE = "sym-elf-x86_64/gate.O1"
 
 
 @pytest.mark.parametrize("name", BINARIES)
@@ -35,10 +37,10 @@ def test_structures_match_golden(name: str, tmp_path: Path) -> None:
     assert ouro("decompile", *arguments) == 0
     text = out.read_text()
     assert text == golden.read_text()
-    assert "->field_" in text and "not decompiled" not in text
+    assert ("->field_" in text) == (name != NONE_HERE) and "not decompiled" not in text
     # Every structure is declared once, however many functions use it.
     declared = [line for line in text.splitlines() if line.startswith("struct s_")]
-    assert len(declared) == len(set(declared)) > 0
+    assert len(declared) == len(set(declared)) and bool(declared) == (name != NONE_HERE)
     # Without the option the same binary still gives its plain golden.
     plain = tmp_path / "plain.c"
     assert (

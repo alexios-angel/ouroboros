@@ -25,7 +25,7 @@ uint64_t step(uint64_t by)
     return now;
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint64_t frame_18;
     uint64_t frame_20;

@@ -141,7 +141,7 @@ uint64_t swap_owner(uint64_t me)
     return previous;
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint64_t frame_18;
     uint64_t local_1;

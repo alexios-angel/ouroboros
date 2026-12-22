@@ -40,7 +40,7 @@ uint64_t swap_owner(uint64_t param_1)
     return local_1;
 }
 
-uint64_t main(void)
+int main(void)
 {
     uint64_t frame_8;
     uint64_t local_1;

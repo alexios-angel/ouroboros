@@ -171,7 +171,7 @@ uint64_t hash(uint64_t text)
     return local_2;
 }
 
-uint32_t main(int32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     uint64_t local_1;
     uint8_t local_2;

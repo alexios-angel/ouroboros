@@ -30,7 +30,7 @@ uint64_t FUN_00101030(void)
     return local_1;
 }
 
-uint32_t main(int32_t argc, uint64_t argv)
+int main(int argc, char **argv)
 {
     uint64_t local_1;
     uint64_t local_2;
