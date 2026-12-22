@@ -2,6 +2,8 @@
    __libc_csu_fini, FUN_01010ca0, FUN_01010ca4. Left out as code the compiler adds to do
    arithmetic: compiler_rt.udivmod.udivmod__func_187, compiler_rt.udivmod.__udivti3. */
 
+/* Compile with: gcc -fwrapv -fno-strict-aliasing FILE.c */
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>

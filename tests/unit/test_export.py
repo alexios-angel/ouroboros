@@ -286,6 +286,24 @@ def test_what_a_listing_declares_follows_its_names_and_its_language(tmp_path: Pa
     assert "other(answer());" in text and "FUN_00001210" not in text
 
 
+@pytest.mark.parametrize(
+    ("emitter", "line"),
+    [
+        ("c", "gcc -fwrapv -fno-strict-aliasing FILE.c -lz-1.2 -lm"),
+        ("c-high", "gcc -fwrapv -fno-strict-aliasing FILE.c -lz-1.2 -lm"),
+        ("c++", "g++ -fwrapv -fno-strict-aliasing FILE.cpp -lz-1.2 -lm"),
+        ("rust", ""),
+    ],
+)
+def test_a_c_listing_says_how_to_compile_it(tmp_path: Path, emitter: str, line: str) -> None:
+    named = ("libz-1.2.so.1", "libm.so.6", "libc.so.6", "ld-linux-x86-64.so.2", "KERNEL32.dll")
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        for name in named:
+            program.add_library(name)
+        text = listing(cast(Analysis, SimpleNamespace(program=program)), emitter)
+    assert text.splitlines()[:1] == ([f"/* Compile with: {line} */"] if line else [])
+
+
 @pytest.mark.parametrize("emitter", ["c", "c-high", "c++", "c++-high", "rust"])
 def test_start_up_code_is_left_out_of_every_c_listing_unless_asked_for(
     tmp_path: Path, emitter: str

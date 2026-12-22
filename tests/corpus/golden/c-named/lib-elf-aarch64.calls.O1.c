@@ -1,6 +1,8 @@
 /* Left out as start-up code the C library and the linker add: entry, FUN_01010744,
    __libc_csu_init, __libc_csu_fini, FUN_01010924. */
 
+/* Compile with: gcc -fwrapv -fno-strict-aliasing FILE.c */
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>

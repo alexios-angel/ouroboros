@@ -11,8 +11,8 @@ out for numbers, and of memory where it reads some, which the interpreter of `c`
 its names, by language and version. An abstraction is added as a row, with a pass that
 finds it. Where C has no name of its own, the name is the one C programmers use most: the
 Linux kernel's `min`, `max`, `clamp`, `abs`, `swap` and `gcd`, and `rotl32`, `popcount64`
-or `fnv1a32` with the width in the name, as C has no overloading; a reader who wants to
-compile the output defines them.
+or `fnv1a32` with the width in the name, as C has no overloading; a listing of a whole
+program defines those it uses (`codegen/helpers.py`).
 """
 
 from __future__ import annotations

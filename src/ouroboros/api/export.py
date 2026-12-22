@@ -173,6 +173,16 @@ def left_out(program: ProgramDB, texts: dict[int, str]) -> list[str]:
     return [text + " */\n"]
 
 
+def compile_with(program: ProgramDB, language: str) -> str:
+    """The comment that says how to compile a listing so that it does what the program does."""
+    compiler, file = ("gcc", "FILE.c") if language == "c" else ("g++", "FILE.cpp")
+    # Only an ELF library is linked by the name its file has.
+    files = [name for name, _ in program.libraries() if name.startswith("lib") and ".so" in name]
+    names = [name.removeprefix("lib").partition(".so")[0] for name in files]
+    linked = "".join(f" -l{name}" for name in names if name != "c")
+    return f"/* Compile with: {compiler} -fwrapv -fno-strict-aliasing {file}{linked} */\n"
+
+
 def demangled(analysis: Analysis, function: Function, text: str, language: str) -> str:
     """A function's text with the name its own language writes it under right above the
     C spelling of it, where its name was mangled."""
@@ -204,8 +214,8 @@ def listing(
     thunks: bool = False,
 ) -> str:
     """Every function's text in address order, under suggested names when some are given.
-    A whole program in C is one file: it leaves out what the C library, the linker and the
-    compiler add, and has first what the functions need."""
+    A whole program in C is one file a compiler takes: it leaves out what the C library,
+    the linker and the compiler add, and declares first what the functions need."""
     texts = function_texts(analysis, emitter, thunks)
     language = emitter.removesuffix("-high").removesuffix("-abstract")
     parts = []
@@ -214,7 +224,7 @@ def listing(
         needed, texts = Unit(analysis, texts, Target.of(language, version)).write()
         if naming is not None:
             needed = [names.rename(part, naming.globals) for part in needed]
-        parts += needed
+        parts += [compile_with(analysis.program, language), *needed]
     declared: set[str] = set()
     for entry, text in texts.items():
         function = analysis.program.function_at(entry)

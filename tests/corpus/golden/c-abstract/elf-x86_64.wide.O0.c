@@ -3,6 +3,8 @@
    __do_global_dtors_aux, frame_dummy, _fini. Left out as code the compiler adds to do
    arithmetic: __udivti3. */
 
+/* Compile with: gcc -fwrapv -fno-strict-aliasing FILE.c */
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
