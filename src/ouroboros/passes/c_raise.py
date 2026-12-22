@@ -53,6 +53,7 @@ from ouroboros.passes.statements import (
     fork_sides,
     real_places,
 )
+from ouroboros.passes.types import called_as
 from ouroboros.sleigh.types import OPCODES
 
 # What an address is called through: C has no type for code of unknown shape.
@@ -627,9 +628,12 @@ class Raiser(Statements):
             assert isinstance(op, CallOtherOp)
             callee, arguments = op.userop.data, list(op.inputs)
         written = [*target, *self.arguments(op, callee, arguments)]
-        kind: Attribute = c.IntType.of(bits_of(op.results[0])) if op.results else c.VoidType()
+        kind: Attribute = c.VoidType()
         if self.gives_real(op):
             kind = c.FloatType.of(bits_of(op.results[0]))
+        elif op.results:
+            found = called_as(self.context.analysis.program, callee or "")
+            kind = c.IntType.of(bits_of(op.results[0]), bool(found.get("return_signed")))
         properties: dict[str, Attribute] = {} if callee is None else {"callee": StringAttr(callee)}
         if self.unchanging(op):
             properties["pure"] = IntAttr(1)

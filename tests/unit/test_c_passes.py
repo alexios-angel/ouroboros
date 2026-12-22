@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import partial
@@ -689,6 +690,13 @@ def test_a_call_of_another_function_kept_as_changing_nothing_is_raised_pure() ->
         assert raised_call(signature).pure is None, signature
     # What the function's own calls of itself are, the copies pass says.
     assert raised_call('{"changes": false}', entry=0).pure is None
+
+
+def test_a_call_gives_the_type_its_function_is_declared_with() -> None:
+    # Taken for the unsigned number it is not, it would be widened with zeros in the C.
+    for signed in (False, True):
+        signature = json.dumps({"return_signed": signed})
+        assert raised_call(signature).result.type == c.IntType.of(32, signed)
 
 
 def arms(f: Built, test: SSAValue, x: SSAValue, *values: Callable[[], SSAValue]) -> None:
