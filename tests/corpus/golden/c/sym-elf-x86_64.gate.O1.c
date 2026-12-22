@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 uint8_t gate(uint32_t param_1, uint32_t param_2)
 {
     uint32_t local_1;

@@ -7,6 +7,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 /* Starts a child process that runs /bin/true, and waits for it. */
 int main(void)
 {

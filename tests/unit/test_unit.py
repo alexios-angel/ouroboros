@@ -1,5 +1,5 @@
-"""A program's functions put together as one file: the headers, the operations and the
-structures they take for granted."""
+"""A program's functions put together as one file: the headers, the operations, the structures
+and the declarations they take for granted."""
 
 from __future__ import annotations
 
@@ -7,13 +7,27 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from ouroboros.codegen.unit import Unit
+from ouroboros.core.languages import Target
 
 
-def written(*texts: str) -> str:
+def written(*texts: str, language: str = "c") -> str:
     """One file of the functions `texts`."""
-    parts, functions = Unit(dict(enumerate(texts))).write()
+    parts, functions = Unit(dict(enumerate(texts)), Target.of(language)).write()
     return "\n".join([*parts, *functions.values()])
+
+
+def accepted(text: str, language: str, folder: Path) -> bool:
+    """Whether a compiler takes the file, without a warning; so where there is none."""
+    compiler, version = {"c": ("gcc", "gnu17"), "c++": ("g++", "c++20")}[language]
+    if shutil.which(compiler) is None:
+        return True
+    file = folder / f"f.{language}"
+    file.write_text(text)
+    command = [compiler, f"-std={version}", "-x", language, "-fsyntax-only", "-Wall", "-Werror"]
+    return subprocess.run([*command, file], check=False).returncode == 0
 
 
 PAIR = "struct pair {\n    uint32_t low;\n    uint32_t high;\n};\n\n"
@@ -41,9 +55,7 @@ def test_a_file_has_what_its_functions_need(tmp_path: Path) -> None:
     # A structure is declared once, before the first function.
     assert text.count("struct pair {") == 1
     assert text.index("struct pair {") < text.index("uint32_t sum(")
-    if shutil.which("gcc"):
-        (tmp_path / "f.c").write_text(text)
-        subprocess.run(["gcc", "-fsyntax-only", "-Wall", "-Werror", tmp_path / "f.c"], check=True)
+    assert accepted(text, "c", tmp_path)
 
 
 def test_a_function_of_the_programs_own_needs_nothing_else() -> None:
@@ -53,8 +65,46 @@ def test_a_function_of_the_programs_own_needs_nothing_else() -> None:
     assert "#include <unistd.h>" in text and "static inline uint64_t gcd(" in text
     # The checked form of a function is one no header declares.
     assert "#include <stdio.h>" not in text
+    declared = "extern int __printf_chk(int flag, const char *format, ...);\n"
     text = written(*own, calls)
-    assert text == "\n".join(["#include <stdbool.h>\n#include <stdint.h>\n", *own, calls])
+    first = "#include <stdbool.h>\n#include <stdint.h>\n"
+    assert text == "\n".join([first, declared, *own, calls])
+
+
+CALLS = """\
+uint64_t f(uint64_t param_1)
+{
+    if (carry64(param_1, sizeof(int))) return some();
+    many(1);
+    many(g(1, 2), 2);
+    __builtin_trap();
+    puts("(");
+    return other(1, (uint32_t[]){1, 2}[1]) + (uint64_t)h + (uint64_t)other_still(f(3));
+}
+"""
+
+
+@pytest.mark.parametrize(("language", "outside"), [("c", "extern"), ("c++", 'extern "C"')])
+def test_what_is_named_before_it_is_defined_is_declared(
+    language: str, outside: str, tmp_path: Path
+) -> None:
+    first = "uint64_t e(void)\n{\n    return 1;\n}\n"
+    later = [
+        "uint32_t g(uint32_t param_1, uint32_t param_2) /* a note */\n{\n    return e();\n}\n",
+        "void h(void)\n{\n}\n",
+    ]
+    text = written(first, CALLS, *later, language=language)
+    declared = [
+        # Of what nothing is known of, how many arguments the calls pass, or the least of them.
+        f"{outside} uint64_t many(uint64_t, ...);",
+        f"{outside} uint64_t other(uint64_t, uint64_t);",
+        f"{outside} uint64_t other_still(uint64_t);",
+        f"{outside} uint64_t some(void);",
+        "uint32_t g(uint32_t param_1, uint32_t param_2);",
+        "void h(void);",
+    ]
+    assert "\n\n" + "\n".join(declared) + "\n\nuint64_t e(void)\n{" in text
+    assert accepted(text, language, tmp_path)
 
 
 def test_the_headers_of_other_libraries_come_last_in_the_order_they_are_needed() -> None:
@@ -73,11 +123,8 @@ uint32_t f(void)
 
 
 def test_a_file_of_cplusplus_has_the_headers_of_what_it_names(tmp_path: Path) -> None:
-    text = written(CPLUSPLUS)
+    text = written(CPLUSPLUS, language="c++")
     assert text.startswith("#include <algorithm>\n#include <bit>\n#include <stdbool.h>\n")
-    # What is the library's own is not defined once more.
+    # What is the library's own is not declared or defined once more.
     assert text.count("max") == text.count("popcount") == 1
-    if shutil.which("g++"):
-        (tmp_path / "f.cpp").write_text(text)
-        checked = ["g++", "-std=c++20", "-fsyntax-only", "-Wall", "-Werror", tmp_path / "f.cpp"]
-        subprocess.run(checked, check=True)
+    assert accepted(text, "c++", tmp_path)

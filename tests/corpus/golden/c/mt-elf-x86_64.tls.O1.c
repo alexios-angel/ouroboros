@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 _Thread_local uint64_t mine;
 
 uint64_t step(uint64_t param_1)

@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 volatile uint64_t total; /* shared by main, worker; written without a lock */
 
 uint64_t worker(int64_t param_1)

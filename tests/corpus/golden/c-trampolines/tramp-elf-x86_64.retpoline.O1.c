@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 uint32_t twice(uint64_t param_1)
 {
     return param_1 + param_1;

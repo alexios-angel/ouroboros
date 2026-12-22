@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 /* Gives 1 only when 3x + y is 1000, y is below x and x xor y is 328. */
 uint8_t gate(uint32_t x, uint32_t y)
 {

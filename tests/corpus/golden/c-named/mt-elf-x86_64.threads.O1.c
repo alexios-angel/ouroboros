@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 volatile uint64_t total; /* shared by main, worker; written without a lock */
 
 /* Adds 0 to count-1 to the shared total, with no lock. */

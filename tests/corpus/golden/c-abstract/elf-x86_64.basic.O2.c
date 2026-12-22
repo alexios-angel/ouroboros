@@ -9,6 +9,12 @@
 
 static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a - b))) >> 31 & 1; }
 
+uint32_t gcd(uint32_t param_1, uint32_t param_2);
+uint64_t fib(int32_t param_1);
+uint64_t classify(uint32_t param_1);
+uint32_t sum_to(int32_t param_1);
+uint64_t collatz(uint64_t param_1);
+
 int main(int argc, char **argv)
 {
     bool local_2;

@@ -8,6 +8,9 @@
 
 static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a - b))) >> 31 & 1; }
 
+extern int __printf_chk(int flag, const char *format, ...);
+uint64_t FUN_001012e0(int32_t param_1);
+
 int main(int param_1, char **param_2)
 {
     uint64_t local_1;

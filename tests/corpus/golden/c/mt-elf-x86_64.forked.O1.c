@@ -7,6 +7,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 int main(void)
 {
     uint32_t frame_14;

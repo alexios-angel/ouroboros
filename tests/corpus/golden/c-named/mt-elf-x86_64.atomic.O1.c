@@ -7,6 +7,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 _Atomic uint64_t owner; /* shared by main, worker */
 _Atomic uint64_t hits; /* shared by main, worker */
 

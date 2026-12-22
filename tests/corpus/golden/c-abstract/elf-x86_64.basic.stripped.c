@@ -19,6 +19,8 @@ static inline uint64_t gcd(uint64_t a, uint64_t b)
     return a;
 }
 
+uint64_t FUN_001012e0(int32_t param_1);
+
 int main(int argc, char **argv)
 {
     bool local_2;

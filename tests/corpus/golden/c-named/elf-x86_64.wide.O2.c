@@ -7,6 +7,8 @@
 
 typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 int main(int argc, char **argv)
 {
     uint64_t local_1;

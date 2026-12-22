@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 /* Prints a word and a number. */
 int32_t say(uint64_t what, uint32_t n)
 {

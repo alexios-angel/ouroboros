@@ -8,6 +8,8 @@
 
 typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
 
+uint64_t worker(int64_t param_1);
+
 volatile uint64_t total; /* shared by main, worker; written without a lock */
 
 int main(void)

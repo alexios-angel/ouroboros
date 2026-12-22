@@ -18,6 +18,11 @@ struct s_5a9427 {
     uint32_t field_4;
 };
 
+uint64_t total_name_length(uint64_t *param_1, int32_t param_2);
+uint64_t reverse(uint64_t param_1);
+uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3);
+uint64_t max_of(uint32_t *param_1, int32_t param_2);
+
 int main(int argc)
 {
     uint8_t frame_68[40] = "ouroboros";

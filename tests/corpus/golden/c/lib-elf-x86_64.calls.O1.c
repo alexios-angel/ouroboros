@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 uint64_t length(void)
 {
     uint64_t local_1;

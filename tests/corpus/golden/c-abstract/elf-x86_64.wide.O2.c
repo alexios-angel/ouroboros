@@ -18,6 +18,9 @@ static inline uint32_t fnv1a32(const void *text)
     return hash;
 }
 
+uint32_t popcount(uint64_t param_1);
+uint32_t hash(uint8_t *param_1);
+
 int main(int argc, char **argv)
 {
     uint64_t local_1 = (int64_t)argc + 0xffff;

@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 uint32_t mba_add(uint32_t param_1, uint32_t param_2)
 {
     return param_1 + param_2;

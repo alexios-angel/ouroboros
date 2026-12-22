@@ -8,6 +8,9 @@
 
 typedef unsigned __int128 uint128_t __attribute__((aligned(1)));
 
+uint32_t popcount(uint64_t param_1);
+uint32_t hash(uint8_t *param_1);
+
 int main(int argc, char **argv)
 {
     uint64_t local_1 = (int64_t)argc + 0xffff;

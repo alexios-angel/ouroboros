@@ -7,6 +7,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
+uint64_t worker(uint64_t param_1);
+
 _Atomic uint64_t hits; /* shared by main, worker */
 _Atomic uint64_t owner; /* shared by main, worker */
 

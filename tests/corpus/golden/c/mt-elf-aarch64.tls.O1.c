@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
+uint64_t worker(uint64_t param_1);
+
 _Thread_local uint64_t mine;
 
 uint64_t step(uint64_t param_1)

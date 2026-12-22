@@ -18,6 +18,7 @@ from tests.support import CORPUS, EXPORT_GOLDENS, export_sample, golden_c, golde
 from ouroboros.__main__ import main
 from ouroboros.analysis.session import Analysis
 from ouroboros.api.export import TABLES, left_out, listing, startup, write
+from ouroboros.codegen.names import Naming
 from ouroboros.db.program import ProgramDB
 
 BASIC = CORPUS / "elf-x86_64" / "basic.O0"
@@ -268,6 +269,21 @@ def test_the_arithmetic_the_compiler_adds_is_left_out_and_named(tmp_path: Path) 
         "/* Left out as start-up code the C library and the linker add: _init. Left out as code"
         f" the compiler adds to do arithmetic: {', '.join(helping)}. */"
     )
+
+
+def test_what_a_listing_declares_follows_its_names_and_its_language(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.add_segment(".text", 0x1200, 0x100, 0, 0, executable=True)
+        for entry, text in (
+            (0x1200, "void FUN_00001200(void)\n{\n    other(FUN_00001210());\n}\n"),
+            (0x1210, "uint32_t FUN_00001210(void)\n{\n    return 1;\n}\n"),
+        ):
+            program.add_function(entry)
+            program.store_output(entry, "c++", text)
+        analysis = cast(Analysis, SimpleNamespace(program=program))
+        text = listing(analysis, "c++", naming=Naming({"FUN_00001210": "answer"}))
+    assert '\nextern "C" uint64_t other(uint64_t);\nuint32_t answer(void);\n' in text
+    assert "other(answer());" in text and "FUN_00001210" not in text
 
 
 @pytest.mark.parametrize("emitter", ["c", "c-high", "c++", "c++-high", "rust"])

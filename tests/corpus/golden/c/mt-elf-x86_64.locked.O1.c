@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+extern int __printf_chk(int flag, const char *format, ...);
+
 uint64_t balance; /* shared by main, deposit; guarded by balance_lock; read without it in main */
 
 uint64_t deposit(uint64_t param_1)

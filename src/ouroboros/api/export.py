@@ -212,7 +212,9 @@ def listing(
     parts = []
     if not only and language in ("c", "c++"):
         parts = left_out(analysis.program, texts)
-        needed, texts = Unit(texts).write()
+        needed, texts = Unit(texts, Target.of(language, version)).write()
+        if naming is not None:
+            needed = [names.rename(part, naming.globals) for part in needed]
         parts += needed
         # What several threads share, and what each has its own copy of, is declared.
         word = thread_local(Target.of(language, version))

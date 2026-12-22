@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
+uint64_t worker(uint64_t param_1);
+
 _Thread_local uint64_t mine;
 
 /* Adds to this thread's own count. */
