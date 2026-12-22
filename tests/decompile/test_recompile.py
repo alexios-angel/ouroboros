@@ -41,8 +41,9 @@ MORE_WORDS: dict[str, list[list[str]]] = {
 # then is.
 OTHER_ORDER = {("elf-aarch64", "data.O1"): (" 0\n", " 1\n")}
 # How often to run a program whose threads race, so that what it prints depends on how they
-# are run: two threads of this one add to a total without a lock, and one's share may be lost.
-RACES = {"threads.O1": 10}
+# are run: two threads of the first add to a total without a lock, and one's share may be
+# lost, and two of the second claim one thing, which the first to come gets.
+RACES = {"threads.O1": 10, "atomic.O1": 10}
 # Each program that has a whole listing for a golden, and where that is.
 LISTINGS = [
     (binary, golden(binary))
