@@ -2,19 +2,19 @@
    FUN_00101030, FUN_00101040, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
-unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
+uint128_t mul128(uint64_t param_1, uint64_t param_2)
 {
-    return (unsigned __int128)param_2 * (unsigned __int128)param_1;
+    return (uint128_t)param_2 * (uint128_t)param_1;
 }
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    return (unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3;
+    return (uint128_t)param_2 * (uint128_t)param_1 / (uint128_t)param_3;
 }
 
-unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
+uint128_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return (((unsigned __int128)param_4 << 64) | param_3) + (((unsigned __int128)param_2 << 64) | param_1);
+    return (((uint128_t)param_4 << 64) | param_3) + (((uint128_t)param_2 << 64) | param_1);
 }
 
 double average(double *param_1, int32_t param_2)
@@ -50,9 +50,9 @@ int main(int argc, char **argv)
 {
     uint64_t frame_58[5] = {0x3ff8000000000000, 0x4004000000000000, 0x400c000000000000, 0x4012000000000000};
 
-    unsigned __int128 local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
+    uint128_t local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
     printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), muldiv(1000000007, (int64_t)argc, 3), average(frame_58, 4), (double)scale(1.25f, argc), (uint64_t)rotl(0xdeadbeef, argc), (uint64_t)popcount((uint64_t)local_1), (uint64_t)hash(*argv));
-    return add128((int64_t)argc, (uint64_t)((__int128)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
+    return add128((int64_t)argc, (uint64_t)((int128_t)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
 }
 
 uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
@@ -74,12 +74,12 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
                 uint8_t local_6 = local_5 & 0x3f;
                 uint8_t local_7 = (64 - local_5) & 0x3f;
                 uint64_t local_8 = param_3 << local_6;
-                unsigned __int128 local_9 = ((unsigned __int128)(param_2 >> local_7) << 64) | ((unsigned __int128)((param_1 >> local_7) | (param_2 << local_6)));
+                uint128_t local_9 = ((uint128_t)(param_2 >> local_7) << 64) | ((uint128_t)((param_1 >> local_7) | (param_2 << local_6)));
                 uint32_t local_10;
-                if ((uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) < (uint64_t)(((unsigned __int128)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (unsigned __int128)local_8) >> 64)) {
+                if ((uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) < (uint64_t)(((uint128_t)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (uint128_t)local_8) >> 64)) {
                     local_10 = 0;
                 } else {
-                    local_10 = (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * local_8 > param_1 << local_6 && (uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) == (uint64_t)(((unsigned __int128)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (unsigned __int128)local_8) >> 64) ? 0 : 1;
+                    local_10 = (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * local_8 > param_1 << local_6 && (uint64_t)(local_9 % ((param_3 >> local_7) | (param_4 << local_6))) == (uint64_t)(((uint128_t)(uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) * (uint128_t)local_8) >> 64) ? 0 : 1;
                 }
                 local_11 = local_10 ? (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) : (uint64_t)(local_9 / ((param_3 >> local_7) | (param_4 << local_6))) - 1;
                 local_12 = false;
@@ -95,11 +95,11 @@ uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_
         }
         local_13 = 0;
     } else if (param_3 <= param_2) {
-        uint64_t local_14 = param_3 != 0 ? param_3 : (uint64_t)(1 / (unsigned __int128)param_3);
-        local_11 = (((unsigned __int128)(param_2 % local_14) << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)local_14;
+        uint64_t local_14 = param_3 != 0 ? param_3 : (uint64_t)(1 / (uint128_t)param_3);
+        local_11 = (((uint128_t)(param_2 % local_14) << 64) | ((uint128_t)param_1)) / (uint128_t)local_14;
         local_12 = false;
     } else {
-        local_13 = (((unsigned __int128)param_2 << 64) | ((unsigned __int128)param_1)) / (unsigned __int128)param_3;
+        local_13 = (((uint128_t)param_2 << 64) | ((uint128_t)param_1)) / (uint128_t)param_3;
         local_12 = true;
     }
     return local_12 ? local_13 : local_11;

@@ -274,7 +274,7 @@ uint64_t FUN_001012e0(int32_t param_1)
                                                                         local_60 = local_48;
                                                                         local_54 = *(uint32_t *)(local_5 + 124);
                                                                         local_44 = local_54;
-                                                                        if (local_51 == 3 || INT_SBORROW(local_56, 1) != ((int32_t)(local_51 - 3) < 0)) break;
+                                                                        if (local_51 == 3 || sborrow32(local_56, 1) != ((int32_t)(local_51 - 3) < 0)) break;
                                                                         local_43 = local_58;
                                                                         local_51 = local_56;
                                                                     }

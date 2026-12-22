@@ -30,14 +30,14 @@ uint8_t gate(uint32_t x, uint32_t y)
 /* Counts how many of the low eight bits are set. */
 uint32_t low_bits(uint32_t value)
 {
-    unsigned __int128 local_1;
-    unsigned __int128 local_2;
-    unsigned __int128 local_3;
+    uint128_t local_1;
+    uint128_t local_2;
+    uint128_t local_3;
 
-    local_1 = (unsigned __int128)value << 96 | ((uint96_t)value << 64 | ((uint64_t)value << 32 | value));
-    local_2 = NEON_ushl(local_1, ((unsigned __int128)0xfffffffdfffffffe << 64 | 0xffffffff), 4);
-    local_3 = NEON_ushl(local_1, ((unsigned __int128)0xfffffff9fffffffa << 64 | 0xfffffffbfffffffc), 4);
-    return (uint32_t)((uint8_t)local_2 & 0x1) + (uint32_t)((uint8_t)local_3 & 0x1) + ((uint32_t)((uint64_t)((uint40_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1)) >> 32) + (uint32_t)((uint64_t)((uint40_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1)) >> 32)) + ((uint32_t)((uint96_t)((uint72_t)((uint8_t)(local_2 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1))) >> 64) + (uint32_t)((uint96_t)((uint72_t)((uint8_t)(local_3 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1))) >> 64) + ((uint32_t)((unsigned __int128)((uint104_t)((uint8_t)(local_2 >> 96) & 0x1) << 96 | (uint96_t)((uint72_t)((uint8_t)(local_2 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1)))) >> 96) + (uint32_t)((unsigned __int128)((uint104_t)((uint8_t)(local_3 >> 96) & 0x1) << 96 | (uint96_t)((uint72_t)((uint8_t)(local_3 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1)))) >> 96)));
+    local_1 = (uint128_t)value << 96 | ((uint128_t)value << 64 | ((uint64_t)value << 32 | value));
+    local_2 = NEON_ushl(local_1, ((uint128_t)0xfffffffdfffffffe << 64 | 0xffffffff), 4);
+    local_3 = NEON_ushl(local_1, ((uint128_t)0xfffffff9fffffffa << 64 | 0xfffffffbfffffffc), 4);
+    return (uint32_t)((uint8_t)local_2 & 0x1) + (uint32_t)((uint8_t)local_3 & 0x1) + ((uint32_t)((uint64_t)((uint64_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1)) >> 32) + (uint32_t)((uint64_t)((uint64_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1)) >> 32)) + ((uint32_t)((uint128_t)((uint128_t)((uint8_t)(local_2 >> 64) & 0x1) << 64 | (uint64_t)((uint64_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1))) >> 64) + (uint32_t)((uint128_t)((uint128_t)((uint8_t)(local_3 >> 64) & 0x1) << 64 | (uint64_t)((uint64_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1))) >> 64) + ((uint32_t)((uint128_t)((uint128_t)((uint8_t)(local_2 >> 96) & 0x1) << 96 | (uint128_t)((uint128_t)((uint8_t)(local_2 >> 64) & 0x1) << 64 | (uint64_t)((uint64_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1)))) >> 96) + (uint32_t)((uint128_t)((uint128_t)((uint8_t)(local_3 >> 96) & 0x1) << 96 | (uint128_t)((uint128_t)((uint8_t)(local_3 >> 64) & 0x1) << 64 | (uint64_t)((uint64_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1)))) >> 96)));
 }
 
 /* Gives 2 for an even number and 3 for an odd one; 99 cannot happen. */

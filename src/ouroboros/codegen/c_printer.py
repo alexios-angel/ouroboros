@@ -27,6 +27,15 @@ from ouroboros.dialects import high
 from ouroboros.dialects.pcode import InputOp, constant
 from ouroboros.passes.context import FunctionContext
 
+# What the listing calls the operations C has no sign for, with the width after it.
+HELPERS = {
+    "INT_CARRY": "carry", "INT_SCARRY": "scarry", "INT_SBORROW": "sborrow",
+    "POPCOUNT": "popcount", "LZCOUNT": "lzcount",
+}  # fmt: skip
+
+
+# How many bits wide the whole numbers are that C has types for.
+WIDTHS = (8, 16, 32, 64, 128)
 # How the names begin of what was in a register or on the stack when the function was
 # entered and is no parameter: a variable nothing was put in.
 UNSET = ("in_", "stack_", "uninit_")
@@ -37,8 +46,8 @@ OF_MAIN = {"param_1": "int", "param_2": "char **", "param_3": "char **"}
 def c_type(bits: int, signed: bool = False) -> str:
     if bits == 1:
         return "bool"
-    if bits == 128:
-        return "__int128" if signed else "unsigned __int128"
+    # A number of any other width is kept in the next wider one C has.
+    bits = next((width for width in WIDTHS if width >= bits), bits)
     return f"{'' if signed else 'u'}int{bits}_t"
 
 
@@ -54,7 +63,7 @@ def c_literal(value: int, bits: int, signed: bool = False) -> str:
         return f"-{number(under, bits)}{'LL' if under >> 31 and bits > 32 else ''}"
     if value >> 64:
         high, low = number(value >> 64, 64), number(value & (1 << 64) - 1, 64)
-        return f"(({c_type(bits)}){high} << 64 | {low})"
+        return f"((uint128_t){high} << 64 | {low})"
     return number(value, bits)
 
 
@@ -196,6 +205,10 @@ class CSyntax(Printer):
     def wrapped(self, text: str, level: int, bits: int) -> tuple[str, int]:
         """C works out what is narrower than an `int` as an `int`, which loses nothing."""
         return self.cast(self.kind(bits), f"({text})") if bits < 32 else (text, level)
+
+    def operation(self, name: str, bits: int) -> str:
+        """The function the listing defines for an operation C has no sign for."""
+        return f"{HELPERS.get(name, name.lower())}{bits}"
 
     def passed(self, value: SSAValue, index: int, described: Function | None) -> str:
         """An argument, as the type the function's header gives it where C does not make it

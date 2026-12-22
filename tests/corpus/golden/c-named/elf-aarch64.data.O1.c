@@ -106,19 +106,19 @@ uint32_t max_of(uint64_t values, uint32_t count)
 {
     uint32_t local_1;
     uint32_t local_2;
-    unsigned __int128 local_3;
+    uint128_t local_3;
     uint64_t local_4;
     uint64_t local_5;
     uint64_t local_6;
     uint64_t local_7;
-    unsigned __int128 local_8;
-    unsigned __int128 local_9;
-    unsigned __int128 local_10;
+    uint128_t local_8;
+    uint128_t local_9;
+    uint128_t local_10;
     uint64_t local_11;
     uint64_t local_12;
-    unsigned __int128 local_13;
-    unsigned __int128 local_14;
-    unsigned __int128 local_15;
+    uint128_t local_13;
+    uint128_t local_14;
+    uint128_t local_15;
     uint32_t local_16;
     uint32_t local_17;
     uint32_t local_18;
@@ -137,7 +137,7 @@ uint32_t max_of(uint64_t values, uint32_t count)
         local_2 = local_1;
     } else {
         if (9 <= count) {
-            local_3 = (unsigned __int128)local_1 << 96 | ((uint96_t)local_1 << 64 | ((uint64_t)local_1 << 32 | local_1));
+            local_3 = (uint128_t)local_1 << 96 | ((uint128_t)local_1 << 64 | ((uint64_t)local_1 << 32 | local_1));
             local_4 = (uint64_t)count - 1;
             local_5 = local_4 & 0xfffffffffffffff8;
             local_6 = values + 20;
@@ -145,10 +145,10 @@ uint32_t max_of(uint64_t values, uint32_t count)
             local_8 = local_3;
             local_9 = local_3;
             while (1) {
-                local_10 = *(unsigned __int128 *)local_6;
+                local_10 = *(uint128_t *)local_6;
                 local_11 = local_7 - 8;
                 local_12 = local_6 + 32;
-                local_13 = NEON_smax(*(unsigned __int128 *)(local_6 - 16), local_8, 4);
+                local_13 = NEON_smax(*(uint128_t *)(local_6 - 16), local_8, 4);
                 local_14 = NEON_smax(local_10, local_9, 4);
                 if (local_7 == 8) break;
                 local_6 = local_12;
@@ -215,8 +215,8 @@ int main(int argc)
     uint32_t local_11;
     uint64_t local_12;
 
-    *(unsigned __int128 *)frame_50 = ((unsigned __int128)115 << 64 | 0x6f726f626f72756f);
-    ((unsigned __int128 *)frame_50)[1] = 0;
+    *(uint128_t *)frame_50 = ((uint128_t)115 << 64 | 0x6f726f626f72756f);
+    ((uint128_t *)frame_50)[1] = 0;
     local_1 = strlen((char *)frame_50);
     local_2 = local_1 >> 1;
     if (local_2 != 0) {

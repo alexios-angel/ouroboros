@@ -1277,7 +1277,7 @@ def test_a_signed_value_widened_with_zeros_is_made_unsigned_first() -> None:
     signed = compute(OPCODE_NUMBERS["INT_SEXT"], [x.result], 8)
     wide = compute(OPCODE_NUMBERS["INT_ZEXT"], [signed.result], 16)
     text = raised_text([address, where, x, signed, wide, StoreOp.of(where.result, wide.result)])
-    assert "(unsigned __int128)(uint64_t)(int64_t)" in text, text
+    assert "(uint128_t)(uint64_t)(int64_t)" in text, text
 
 
 def test_a_switch_on_a_flag_with_one_case_for_0_is_an_if() -> None:
@@ -2222,7 +2222,7 @@ def test_a_variable_uncut_or_cut_two_ways_or_to_a_truth_or_wider_stays_as_wide()
         "    h((uint32_t)z, z);\n"
         "    h((uint32_t)a, (uint8_t)a);\n"
         "    h((bool)b);\n"
-        "    h((unsigned __int128)d);\n"
+        "    h((uint128_t)d);\n"
         "    h((uint8_t *)e);\n"
         "    h((uint32_t)q);\n"
         "}\n"

@@ -14,6 +14,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.c_printer import (
+    HELPERS,
     REAL_ENDS,
     bits_of_real,
     c_type,
@@ -87,6 +88,8 @@ def intrinsic(op: c.IntrinsicOp, arguments: list[str]) -> str:
         if name == "TO_BITS":
             return bits_of_real(arguments[0], given.width.data)
         name = math_name(NAMED_REALS.get(name, name), given.width.data)
+    elif isinstance(given, c.IntType) and name in HELPERS:
+        name = f"{HELPERS[name]}{given.bits.data}"
     return f"{name}({', '.join(arguments)})"
 
 

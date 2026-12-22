@@ -15,7 +15,7 @@ from xdsl.dialects import func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region
 
-from ouroboros.codegen.c_printer import CSyntax, CxxSyntax
+from ouroboros.codegen.c_printer import CSyntax, CxxSyntax, c_literal, c_type
 from ouroboros.codegen.printer import Printer, quote
 from ouroboros.codegen.rust_printer import RustSyntax
 from ouroboros.dialects import high
@@ -147,6 +147,20 @@ def trees(width: int) -> Iterator[Tree]:
         if width > 1:
             yield "SUBPIECE", width // 2, (inner, ("0", 4))
             yield "SUBPIECE", width // 2, (inner, (str(width // 2), 4))
+
+
+def test_every_whole_number_has_a_type_c_can_be_told_of() -> None:
+    kinds = [c_type(bits) for bits in (1, 8, 24, 32, 48, 80, 128)]
+    assert kinds == [
+        "bool", "uint8_t", "uint32_t", "uint32_t", "uint64_t", "uint128_t", "uint128_t",
+    ]  # fmt: skip
+    assert c_type(128, signed=True) == "int128_t"
+    assert c_literal(5 << 64 | 7, 128) == "((uint128_t)5 << 64 | 7)"
+
+
+def test_an_operation_c_has_no_sign_for_is_named_after_the_width_it_works_on() -> None:
+    assert "return carry32(param_1, param_2);" in written("f", ("INT_CARRY", 1, (0, 1)), 4)
+    assert "return popcount16(param_1);" in written("f", ("POPCOUNT", 1, (0,)), 2)
 
 
 def test_a_value_the_program_never_set_is_a_number_that_says_so() -> None:

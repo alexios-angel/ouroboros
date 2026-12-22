@@ -52,14 +52,14 @@
   {
    "answer": "{\"comment\": \"The largest of count integers.\", \"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
    "function": "0x10107cc",
-   "hash": "d87d73c167c398a5ef5cfd845bdca5b62bbb369fed57a7107ed708bc60c1e2e3",
+   "hash": "39c666aa1c8728e410509575b2100b70fc271d75d68eedee88ccea072b1a5fd4",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"names\": {\"param_1\": \"argc\"}}",
    "function": "0x1010858",
-   "hash": "a59ca57abdde558af272fe7e1e5c542cff99fde40a0286aa6306641b6926b508",
+   "hash": "3759a8058fe8e09ddeeb6fdee85d3049cd0c2cf24988b7e5f83662a3ca1fb1ba",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

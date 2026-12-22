@@ -66,10 +66,10 @@ int main(int argc)
     uint64_t local_14;
     uint64_t local_15;
 
-    *(unsigned __int128 *)frame_68 = ((unsigned __int128)115 << 64 | 0x6f726f626f72756f);
-    ((unsigned __int128 *)frame_68)[1] = 0;
+    *(uint128_t *)frame_68 = ((uint128_t)115 << 64 | 0x6f726f626f72756f);
+    ((uint128_t *)frame_68)[1] = 0;
     ((uint64_t *)frame_88)[2] = 0x40000000b;
-    *(unsigned __int128 *)frame_88 = ((unsigned __int128)0x700000002 << 64 | 0x900000003);
+    *(uint128_t *)frame_88 = ((uint128_t)0x700000002 << 64 | 0x900000003);
     reverse((uint64_t)frame_68);
     local_1 = (uint64_t)frame_88 + 4;
     local_2 = *(uint32_t *)local_1;
@@ -249,7 +249,7 @@ uint64_t apply(int32_t which, uint32_t a, uint32_t b)
 
     counter = counter + 1;
     ((uint64_t *)frame_28)[2] = (uint64_t)mul;
-    *(unsigned __int128 *)frame_28 = ((unsigned __int128)0x1012d0 << 64 | 0x1012c0);
+    *(uint128_t *)frame_28 = ((uint128_t)0x1012d0 << 64 | 0x1012c0);
     local_1 = which >> 31;
     local_2 = (uint32_t)(((uint64_t)which * 0x55555556) >> 32) - local_1;
     local_3 = local_2 + local_2 * 2;

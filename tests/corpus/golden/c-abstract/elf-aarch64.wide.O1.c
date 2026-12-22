@@ -1,19 +1,19 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010ca0, FUN_01010ca4. */
 
-unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
+uint128_t mul128(uint64_t param_1, uint64_t param_2)
 {
-    return (unsigned __int128)param_2 * (unsigned __int128)param_1;
+    return (uint128_t)param_2 * (uint128_t)param_1;
 }
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    return (unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3;
+    return (uint128_t)param_2 * (uint128_t)param_1 / (uint128_t)param_3;
 }
 
-unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
+uint128_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return (((unsigned __int128)param_4 << 64) | param_3) + (((unsigned __int128)param_2 << 64) | param_1);
+    return (((uint128_t)param_4 << 64) | param_3) + (((uint128_t)param_2 << 64) | param_1);
 }
 
 double average(double *param_1, uint32_t param_2)
@@ -96,9 +96,9 @@ int main(int argc, char **argv)
     uint64_t local_3 = (int64_t)argc + 0xffff;
     uint64_t local_4 = (int64_t)argc * 1000000007;
     uint64_t local_5 = local_3 * 0x123456789abcdef;
-    uint64_t local_6 = local_4 + (uint64_t)(((unsigned __int128)(uint64_t)argc * 1000000007) >> 64);
-    uint64_t local_7 = !INT_CARRY(local_4, (uint64_t)(((unsigned __int128)(uint64_t)argc * 1000000007) >> 64)) ? local_6 : local_6 + 1;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_3 * 0x123456789abcdef) >> 64), local_7 / 3 + local_7 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (uint64_t)rotl32(0xdeadbeef, argc), (uint64_t)(popcount8(((uint8_t)argc - 1) * 239) + popcount8((uint8_t)(local_5 >> 8)) + popcount8((uint8_t)(local_5 >> 16)) + popcount8((uint8_t)(local_5 >> 24)) + popcount8((uint8_t)(local_5 >> 32)) + popcount8((uint8_t)(local_5 >> 40)) + popcount8((uint8_t)(local_5 >> 48)) + popcount8((uint8_t)(local_5 >> 56))), local_2);
+    uint64_t local_6 = local_4 + (uint64_t)(((uint128_t)(uint64_t)argc * 1000000007) >> 64);
+    uint64_t local_7 = !carry64(local_4, (uint64_t)(((uint128_t)(uint64_t)argc * 1000000007) >> 64)) ? local_6 : local_6 + 1;
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_3 * 0x123456789abcdef) >> 64), local_7 / 3 + local_7 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (uint64_t)rotl32(0xdeadbeef, argc), (uint64_t)(popcount8(((uint8_t)argc - 1) * 239) + popcount8((uint8_t)(local_5 >> 8)) + popcount8((uint8_t)(local_5 >> 16)) + popcount8((uint8_t)(local_5 >> 24)) + popcount8((uint8_t)(local_5 >> 32)) + popcount8((uint8_t)(local_5 >> 40)) + popcount8((uint8_t)(local_5 >> 48)) + popcount8((uint8_t)(local_5 >> 56))), local_2);
     return argc - 1;
 }
 
@@ -114,7 +114,7 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
     uint64_t local_26;
     uint32_t local_48;
     uint64_t local_71;
-    if (INT_CARRY(param_2, local_1) || INT_CARRY(param_2 + local_1, (uint64_t)(param_3 <= param_1))) {
+    if (carry64(param_2, local_1) || carry64(param_2 + local_1, (uint64_t)(param_3 <= param_1))) {
         if (param_4 == 0) {
             bool local_25;
             uint64_t local_27;
@@ -290,11 +290,11 @@ uint64_t compiler_rt.udivmod.udivmod__func_187(uint64_t param_1, uint64_t param_
                 } while (local_69);
                 local_71 = local_68 + (local_62 << 32);
                 uint64_t local_72 = param_4 * local_71;
-                uint64_t local_73 = local_72 + (uint64_t)(((unsigned __int128)param_3 * (unsigned __int128)local_71) >> 64);
+                uint64_t local_73 = local_72 + (uint64_t)(((uint128_t)param_3 * (uint128_t)local_71) >> 64);
                 uint64_t local_74 = param_3 * local_71;
                 bool local_75;
                 bool local_76;
-                if ((uint64_t)(((unsigned __int128)param_4 * (unsigned __int128)local_71) >> 64) != (uint64_t)INT_CARRY(local_72, (uint64_t)(((unsigned __int128)param_3 * (unsigned __int128)local_71) >> 64)) * 0xffffffffffffffff) {
+                if ((uint64_t)(((uint128_t)param_4 * (uint128_t)local_71) >> 64) != (uint64_t)carry64(local_72, (uint64_t)(((uint128_t)param_3 * (uint128_t)local_71) >> 64)) * 0xffffffffffffffff) {
                     local_75 = false;
                     local_76 = true;
                 } else {

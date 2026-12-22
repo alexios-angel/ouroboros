@@ -78,17 +78,17 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
     bool local_12;
     uint64_t local_13;
     if (param_2 >= 9) {
-        unsigned __int128 local_2 = ((unsigned __int128)local_1 << 96) | (((unsigned __int128)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
+        uint128_t local_2 = ((uint128_t)local_1 << 96) | (((uint128_t)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
         uint64_t local_3 = (uint64_t)param_2 - 1;
         uint64_t local_4 = local_3 & 0xfffffffffffffff8;
         uint64_t local_5 = param_1 + 20;
         uint64_t local_6 = local_4;
-        unsigned __int128 local_7 = local_2;
+        uint128_t local_7 = local_2;
         while (1) {
-            unsigned __int128 local_8 = *(unsigned __int128 *)local_5;
+            uint128_t local_8 = *(uint128_t *)local_5;
             uint64_t local_9 = local_6 - 8;
             uint64_t local_10 = local_5 + 32;
-            local_2 = NEON_smax(*(unsigned __int128 *)(local_5 - 16), local_2, 4);
+            local_2 = NEON_smax(*(uint128_t *)(local_5 - 16), local_2, 4);
             local_7 = NEON_smax(local_8, local_7, 4);
             if (local_6 == 8) break;
             local_5 = local_10;
@@ -122,7 +122,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
 
 int main(int argc)
 {
-    unsigned __int128 frame_50[2];
+    uint128_t frame_50[2];
 
     frame_50[0] = 0x736f726f626f72756f;
     frame_50[1] = 0;

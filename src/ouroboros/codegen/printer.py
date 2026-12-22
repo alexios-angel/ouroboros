@@ -564,7 +564,7 @@ class Printer(Statements, ABC):
             return self.condition(first, True)
         # Everything else is written as a call of the operation's name.
         arguments = ", ".join(self.wrap(v, LOOSEST) for v in inputs)
-        return f"{name}({arguments})", PRIMARY
+        return f"{self.operation(name, bits_of(first))}({arguments})", PRIMARY
 
     def on_two(self, name: str, inputs: Sequence[SSAValue], bits: int) -> tuple[str, int]:
         """An operation on two whole numbers that the language has a sign for."""
@@ -582,6 +582,11 @@ class Printer(Statements, ABC):
             # The result goes back to being an unsigned value.
             return self.cast(self.kind(bits), f"({text})")
         return self.wrapped(text, level, bits) if symbol in GROWS else (text, level)
+
+    def operation(self, name: str, bits: int) -> str:
+        """The name an operation on numbers of `bits` bits is called by where the language
+        has no sign for it."""
+        return name
 
     def leave(self) -> str:
         """The statement that ends a function which gives nothing back."""

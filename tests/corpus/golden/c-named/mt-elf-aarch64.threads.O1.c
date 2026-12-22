@@ -32,7 +32,7 @@ uint64_t worker(int64_t count)
     local_1 = count - 1;
     if (count >= 1) {
         local_2 = count - 2;
-        total = total + count + (((local_1 * local_2) >> 1) | ((uint64_t)(((unsigned __int128)local_1 * (unsigned __int128)local_2) >> 64) << 63)) - 1;
+        total = total + count + (((local_1 * local_2) >> 1) | ((uint64_t)(((uint128_t)local_1 * (uint128_t)local_2) >> 64) << 63)) - 1;
     }
     return 0;
 }

@@ -7,10 +7,10 @@ int main(uint32_t argc)
     uint8_t frame_68[40];
     uint8_t frame_88[32];
 
-    *(unsigned __int128 *)frame_68 = 0x736f726f626f72756f;
-    *(unsigned __int128 *)(frame_68 + 16) = 0;
+    *(uint128_t *)frame_68 = 0x736f726f626f72756f;
+    *(uint128_t *)(frame_68 + 16) = 0;
     *(uint64_t *)(frame_88 + 16) = 0x40000000b;
-    *(unsigned __int128 *)frame_88 = 0x7000000020000000900000003;
+    *(uint128_t *)frame_88 = 0x7000000020000000900000003;
     reverse(frame_68);
     uint32_t local_1 = counter;
     uint32_t local_2 = apply(argc, 6, 7);
@@ -84,7 +84,7 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 
     counter++;
     *(uint64_t *)(frame_28 + 16) = mul;
-    *(unsigned __int128 *)frame_28 = 0x1012d000000000001012c0;
+    *(uint128_t *)frame_28 = 0x1012d000000000001012c0;
     uint32_t local_1 = param_1 / 3;
     return (*(code *)((uint64_t *)frame_28)[param_1 % 3])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)(local_1 + local_1 * 2), (uint64_t)(uint32_t)(param_1 >> 31));
 }
