@@ -101,6 +101,19 @@ def test_a_variable_a_header_declares_is_read_with_its_type() -> None:
     assert (environ.type, environ.headers, environ.needs) == ("char **", ("unistd.h",), "gnu")
 
 
+def test_a_name_that_two_functions_have_is_that_of_the_one_the_linker_knows_by_it() -> None:
+    functions: dict[str, dict[str, object]] = {}
+    number = {"returns": "int", "symbols": ["__xpg_f"]}
+    for read, symbol in ((number, "g99"), ({"returns": "char *"}, "g23"), (number, "g99")):
+        found = {"f": dict(read), "g": {"returns": "int", "symbols": [symbol]}}
+        _harvest().keep(functions, found)
+    assert functions == {
+        "f": {"returns": "char *"}, "__xpg_f": {"returns": "int", "needs": "checked"},
+        # One function that goes by a symbol for each edition of the language.
+        "g": {"returns": "int", "symbols": ["g23", "g99"]},
+    }  # fmt: skip
+
+
 def test_the_c_library_says_what_a_call_takes_and_which_header_shows_it() -> None:
     libc = interfaces().functions
     read = libc["read"]
@@ -118,6 +131,9 @@ def test_the_c_library_says_what_a_call_takes_and_which_header_shows_it() -> Non
     }  # fmt: skip
     # A name the linker knows a function by leads to the function.
     assert libc["scanf"].name == "scanf" and libc["__isoc99_scanf"] is libc["scanf"]
+    # Two functions go by this name, by how the program that calls it was compiled.
+    text, number = libc["strerror_r"], libc["__xpg_strerror_r"]
+    assert (text.gives, text.needs, number.gives, number.needs) == ("p8", "gnu", "i4", "checked")
 
 
 def test_a_library_is_called_as_its_header_says_and_the_program_as_was_found(

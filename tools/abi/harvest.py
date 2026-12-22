@@ -433,15 +433,22 @@ def whole_library(
 def keep(functions: dict[str, Any], found: dict[str, Any]) -> None:
     """Adds what a header declares to `functions`: one of them that is new, or only the
     symbols it goes by. A second name the headers use themselves, such as `__sqrt` or
-    `__fgets_alias`, is left out."""
+    `__fgets_alias`, is left out. Other flags can give a name to another function, as they do
+    `strerror_r`: the one the linker knows by that name keeps it, and the other goes by its
+    symbol, which no header declares."""
     known = found | functions
     for name, read in found.items():
         plain = name.removeprefix("__")
         if plain != name and ("symbols" in read or plain in known):
             continue
         kept = functions.setdefault(name, read)
-        if new := [one for one in read.get("symbols", ()) if one != name]:
+        new = [one for one in read.get("symbols", ()) if one != name]
+        same = kept.get("returns") == read.get("returns")
+        if same and new:
             kept["symbols"] = sorted({*kept.get("symbols", ()), *new})
+        elif not same and not new:
+            (symbol,) = kept.pop("symbols")
+            functions |= {symbol: kept | {"needs": "checked"}, name: read}
 
 
 def harvest(hints: dict[str, Any], prefix: Path | None, headers_only: bool) -> None:

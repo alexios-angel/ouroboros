@@ -1868,6 +1868,26 @@
    "variadic": false,
    "header": "libgen.h"
   },
+  "__xpg_strerror_r": {
+   "returns": "int",
+   "parameters": [
+    [
+     "int",
+     "errnum"
+    ],
+    [
+     "char *",
+     "buf"
+    ],
+    [
+     "size_t",
+     "buflen"
+    ]
+   ],
+   "variadic": false,
+   "header": "string.h",
+   "needs": "checked"
+  },
   "_dl_find_object": {
    "returns": "int",
    "parameters": [
@@ -23204,7 +23224,7 @@
    "header": "string.h"
   },
   "strerror_r": {
-   "returns": "int",
+   "returns": "char *",
    "parameters": [
     [
      "int",
@@ -23220,10 +23240,8 @@
     ]
    ],
    "variadic": false,
-   "symbols": [
-    "__xpg_strerror_r"
-   ],
-   "header": "string.h"
+   "header": "string.h",
+   "needs": "gnu"
   },
   "strerrordesc_np": {
    "returns": "const char *",
