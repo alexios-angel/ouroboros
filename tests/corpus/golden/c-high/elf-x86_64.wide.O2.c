@@ -19,7 +19,7 @@ int main(int argc, char **argv)
     uint8_t *local_2 = (uint8_t *)*argv;
     uint32_t local_3 = *local_2 == 0 ? 0x811c9dc5 : hash(local_2);
     uint8_t local_4 = (uint8_t)argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (0xdeadbeef << local_4) | (0xdeadbeef >> (32 - local_4)), (uint32_t)popcount(local_1 * 0x123456789abcdef), local_3);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((uint128_t)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (0xdeadbeef << local_4) | (0xdeadbeef >> (32 - local_4)), popcount(local_1 * 0x123456789abcdef), local_3);
     return argc - 1;
 }
 

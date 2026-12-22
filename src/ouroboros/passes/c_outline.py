@@ -678,6 +678,8 @@ class Outliner:
         self.watched: frozenset[Operation | Block] = frozenset()
         # What a call made here gave back where it read nothing a test makes up.
         self.kept: dict[tuple[int, tuple[int, ...]], int | None] = {}
+        # The functions whose work was found here, by where they start.
+        self.inlined: list[int] = context.notes.setdefault("inlined", [])
 
     def once(self) -> bool:
         """Outline one piece of work, the largest that has a match, or else the largest
@@ -908,6 +910,7 @@ class Outliner:
                 continue
             if not settled(span.ops(), seen, runs) and self.further(machine, runs):
                 return self.stood_for(span, runs, machine, needs, before)
+            self.inlined.append(function.entry)
             stand_in(span, call_statement(function, chosen, span.live))
             swept(self.function, before)
             return True
@@ -945,6 +948,7 @@ class Outliner:
         if isinstance(function, str):
             made = cs.applied(function, arguments, kind)
         else:
+            self.inlined.append(function.entry)
             properties = {"callee": StringAttr(function.name), "pure": IntAttr(1)}
             made = c.CallOp(operands=[arguments], properties=properties, result_types=[kind])
         Rewriter.insert_op(made, InsertPoint.before(top))

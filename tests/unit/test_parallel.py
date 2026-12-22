@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from tests.support import CORPUS, decompile_binaries, golden_c
+from tests.support import CORPUS, decompile_binaries, golden_c, golden_high
 from tests.unit.test_resume import KILLED_CHILD, binary_in, counts, outputs
 
 from ouroboros.__main__ import main
@@ -29,6 +29,18 @@ def test_four_processes_give_the_golden(binary: Path, tmp_path: Path) -> None:
     out = tmp_path / "out.c"
     assert main(["decompile", str(target), "-j", "4", "-o", str(out)]) == 0
     assert out.read_text(encoding="utf-8") == golden_c(binary).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["basic.O2", "data.O2"])
+def test_four_processes_give_the_golden_where_functions_are_found_in_others(
+    name: str, tmp_path: Path
+) -> None:
+    binary = CORPUS / "elf-x86_64" / name
+    target = tmp_path / name
+    shutil.copy(binary, target)
+    out = tmp_path / "out.c"
+    assert main(["decompile", str(target), "--high", "-j", "4", "-o", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == golden_high(binary).read_text(encoding="utf-8")
 
 
 def test_kill_among_four_processes_resumes_to_the_same_output(tmp_path: Path) -> None:

@@ -36,7 +36,7 @@ from xdsl.dialects.builtin import ModuleOp
 from ouroboros.analysis.objects import object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
-from ouroboros.db.program import ProgramDB, Xref
+from ouroboros.db.program import Function, ProgramDB, Xref
 from ouroboros.passes.context import FunctionContext, lay_out
 
 DEFAULT_PASSES = (
@@ -76,7 +76,7 @@ HIGH_PASSES = (
 _DECLARE = HIGH_PASSES.index("c_declare")
 ABSTRACT_PASSES = (*HIGH_PASSES[:_DECLARE], "cs", *HIGH_PASSES[_DECLARE:])
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 47
+PASS_SET_VERSION = 48
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -156,6 +156,8 @@ class Made:
     accesses: list[tuple[int, int, int, str]] = field(default_factory=list)
     # The functions it takes a result of two registers from.
     pairs: list[int] = field(default_factory=list)
+    # Those whose work was found written out in it, which its text calls.
+    inlined: list[int] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -233,6 +235,7 @@ class PassPipeline:
             list(context.notes.get("findings", ())),
             list(context.notes.get("accesses", ())),
             list(context.notes.get("pairs", ())),
+            list(context.notes.get("inlined", ())),
         )
 
     def begin(self, context: FunctionContext, hold: bool = False) -> ModuleOp:
@@ -289,6 +292,8 @@ class PassPipeline:
             )
         if made.signature is not None:
             program.set_function(entry, signature=json.dumps(made.signature))
+        for callee in made.inlined:
+            program.add_inlined(entry, callee)
         for callee in made.pairs:
             function = program.function_at(callee)
             if function is not None and not function.thunk and not program.gives_pair(callee):
@@ -334,6 +339,8 @@ class PassPipeline:
             # What the code refers to: a callee's signature, a name, a string.
             for xref in program.xrefs_within(start, stop):
                 digest.update(repr(_seen(analysis, xref)).encode())
+        for callee in program.inlined(caller=entry):
+            digest.update(repr(program.function_at(callee)).encode())
         return digest.hexdigest()
 
     def enqueue(self, analysis: Analysis) -> int:
@@ -395,7 +402,7 @@ class PassPipeline:
                 made_from = {entry: self.fingerprint(analysis, entry) for entry in batch}
                 waiting = [pool.submit(_work_one, self, entry) for entry in batch] if pool else []
                 for index, entry in enumerate(batch):
-                    before = program.function_at(entry)
+                    before = program.function_at(entry), program.inlined(caller=entry)
                     result: str | Exception
                     failure: str | None
                     try:
@@ -419,13 +426,11 @@ class PassPipeline:
                         (entry, made_from[entry], failure),
                     )
                     program.execute("DELETE FROM decompile_queue WHERE function = ?", (entry,))
-                    after = program.function_at(entry)
-                    if before and after and before.signature != after.signature:
-                        # Whoever read the old signature reads it again, a bounded number of times.
-                        for caller in callers_of(analysis, entry, longest):
-                            if again.get(caller, 0) < REDO_LIMIT:
-                                # One that still waits for its turn reads what is new then.
-                                again[caller] = again.get(caller, 0) + self.queued(program, caller)
+                    for reader in readers_of(analysis, entry, before, longest):
+                        # Whoever read what has changed reads it again, a bounded number of times.
+                        if again.get(reader, 0) < REDO_LIMIT:
+                            # One that still waits for its turn reads what is new then.
+                            again[reader] = again.get(reader, 0) + self.queued(program, reader)
                     program.commit()
                     done += 1
                     yield entry, result
@@ -519,6 +524,21 @@ def _work_one(pipeline: PassPipeline, entry: int) -> Made | str:
     return made
 
 
+def readers_of(
+    analysis: Analysis, entry: int, before: tuple[Function | None, list[int]], longest: int | None
+) -> list[int]:
+    """The functions to do again now that the one at `entry` is done, which was `before`:
+    itself where work of another was found in it, as that one's signature may not have been
+    known, and those that read its own signature where that changed."""
+    program = analysis.program
+    was, held = before
+    after = program.function_at(entry)
+    again = [entry] if program.inlined(caller=entry) != held else []
+    if was and after and was.signature != after.signature:
+        again += [*callers_of(analysis, entry, longest), *program.inlined(callee=entry)]
+    return again
+
+
 def _seen(analysis: Analysis, xref: Xref) -> tuple[object, ...]:
     """What the code a reference is made from can tell of what it refers to."""
     program = analysis.program
@@ -546,7 +566,8 @@ def _refers_to(analysis: Analysis, entry: int) -> list[int]:
     )
     # A call of a trampoline reads what is stored for the function it ends at.
     targets = [target for (target,) in rows]
-    return targets + [final for t in targets if (final := analysis.program.call_target(t)) != t]
+    targets += [final for t in targets if (final := analysis.program.call_target(t)) != t]
+    return targets + analysis.program.inlined(caller=entry)
 
 
 def longest_block(analysis: Analysis) -> int | None:

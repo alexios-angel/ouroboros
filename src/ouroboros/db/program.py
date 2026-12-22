@@ -594,6 +594,20 @@ class ProgramDB:
         gives."""
         return bool(self.meta(f"pair.{entry:x}"))
 
+    def add_inlined(self, caller: int, callee: int) -> None:
+        """Note that the function at `caller` has the work of the one at `callee` written out
+        in it, so that its C calls a function its code may not refer to."""
+        self.set_meta(f"inlined.{caller:x}.{callee:x}", 1)
+
+    def inlined(self, caller: int | None = None, callee: int | None = None) -> list[int]:
+        """The functions found written out in the one at `caller`, or those the one at
+        `callee` was found written out in."""
+        ends = [f"{end:x}" if end is not None else "*" for end in (caller, callee)]
+        rows = self._db.execute(
+            "SELECT key FROM meta WHERE key GLOB ? ORDER BY key", (f"inlined.{'.'.join(ends)}",)
+        )
+        return [int(key.split(".")[2 if callee is None else 1], 16) for (key,) in rows]
+
     def is_patched(self, address: int) -> bool:
         """Whether loading the program changed what is at `address`: an address, as a rule,
         that depends on where the program was put."""

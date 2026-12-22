@@ -19,7 +19,7 @@ from ouroboros.__main__ import INTERRUPTED, main
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.passes import pipeline
-from ouroboros.passes.pipeline import Made, PassPipeline
+from ouroboros.passes.pipeline import Made, PassPipeline, _refers_to, readers_of
 
 # A child that decompiles and is killed outright in the middle of the fourth
 # function, after that function's text is written but before it is committed.
@@ -382,3 +382,33 @@ def test_a_function_is_done_again_where_another_reaches_into_its_data(tmp_path: 
         pipeline.enqueue(analysis)
         queued = [row[0] for row in program.execute("SELECT function FROM decompile_queue")]
         assert sorted(queued) == sorted([reader, other])
+
+
+@pytest.mark.parametrize(
+    ("name", "found"),
+    [("elf-x86_64/data.O2", {"max_of"}), ("elf-aarch64/data.O1", {"apply", "reverse"})],
+)
+def test_a_function_whose_work_is_found_in_another_is_one_it_reads(
+    name: str, found: set[str], tmp_path: Path
+) -> None:
+    pipeline = PassPipeline(emitter="c-high")
+    with analysed(tmp_path, CORPUS / name) as analysis:
+        program = analysis.program
+        list(pipeline.run(analysis))
+        assert pipeline.enqueue(analysis) == 0
+        functions = {function.name: function for function in program.functions()}
+        main = functions["main"].entry
+        held = program.inlined(caller=main)
+        assert {functions[one].entry for one in found} == set(held)
+        for callee in (functions[one] for one in found):
+            assert f"{callee.name}(" in (program.output(main, "c-high") or "")
+            assert main in program.inlined(callee=callee.entry)
+            assert callee.entry in _refers_to(analysis, main)
+            before = callee, program.inlined(caller=callee.entry)
+            assert readers_of(analysis, callee.entry, before, None) == []
+            changed = json.loads(callee.signature or "{}") | {"params": 5}
+            program.set_function(callee.entry, signature=json.dumps(changed))
+            assert main in readers_of(analysis, callee.entry, before, None)
+        pipeline.enqueue(analysis)
+        queued = [row[0] for row in program.execute("SELECT function FROM decompile_queue")]
+        assert main in queued
