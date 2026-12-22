@@ -1100,17 +1100,18 @@ def fits(value: SSAValue | int, width: int) -> bool:
 def element_width(
     array: SSAValue, stores: list[Store], bigendian: bool
 ) -> tuple[int, list[list[Part]]] | None:
-    """The bytes of each element of an array of bytes, and the elements of that width each
-    store gives: the one whole number its address is cast to point at, or, where it is not
-    cast to point at one, the widest of 8, 4 and 2 bytes at which half the bits of each
-    element hold it."""
+    """The bytes of each element of an array only its stores say the elements of, and the
+    elements of that width each store gives: the one whole number its address is cast to
+    point at, or, where it is not cast to point at one, the widest of 8, 4 and 2 bytes at
+    which half the bits of each element hold it."""
     held = cast(c.ArrayType, c.held(array))
     pointed = pointed_at(array, stores)
-    if held.element != BYTE or pointed is None or len(pointed) > 1:
+    if pointed is None or len(pointed) > 1:
         return None
+    total = held.count.data * (size_of(held.element) or 0)
     for width in [size_of(kind) or 0 for kind in pointed] or [8, 4, 2]:
         parts = split(stores, width, bigendian)
-        if not parts or held.count.data % width:
+        if not parts or total % width:
             continue
         if pointed or all(fits(value, width) for found in parts for _, value in found):
             return width, parts
@@ -1118,30 +1119,26 @@ def element_width(
 
 
 def regrouped(array: SSAValue, stores: list[Store], bigendian: bool) -> c.ArrayType | None:
-    """The array of whole numbers an array of bytes holds, of the width `element_width`
-    finds, where a store gives it several of them at once, as a compiler gives an array
-    its list."""
+    """The array of whole numbers an array holds, of the width `element_width` finds, where
+    a store gives it several of them at once, as a compiler gives an array its list."""
     found = element_width(array, stores, bigendian)
     if found is None or all(len(parts) == 1 for parts in found[1]):
         return None
-    width = found[0]
-    count = cast(c.ArrayType, c.held(array)).count.data // width
-    return c.ArrayType(c.IntType.of(8 * width), IntAttr(count))
+    width, held = found[0], cast(c.ArrayType, c.held(array))
+    total = held.count.data * (size_of(held.element) or 0)
+    return c.ArrayType(c.IntType.of(8 * width), IntAttr(total // width))
 
 
 def list_of(
     array: SSAValue, stores: list[Store], bigendian: bool
 ) -> tuple[c.ArrayType, list[SSAValue]] | None:
-    """The array an array is declared as with a list, and the list: of the values its stores
-    give its elements, or, for an array of bytes `regrouped` finds the elements of, of
-    theirs."""
-    held = cast(c.ArrayType, c.held(array))
-    values = listed(stores, held, bigendian)
-    if values is not None:
-        return held, values
-    whole = regrouped(array, stores, bigendian)
-    values = None if whole is None else listed(stores, whole, bigendian)
-    return None if whole is None or values is None else (whole, values)
+    """The array an array is declared as with a list, and the list: of the elements
+    `regrouped` finds in it, or else of the values its stores give its own."""
+    for held in (regrouped(array, stores, bigendian), cast(c.ArrayType, c.held(array))):
+        values = None if held is None else listed(stores, held, bigendian)
+        if held is not None and values is not None:
+            return held, values
+    return None
 
 
 def declared_with(array: SSAValue, stores: list[Store], start: list[Operation]) -> None:
@@ -1219,9 +1216,9 @@ def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
     then zeros (`char s[32] = "abc";`), with zeros (`= {0}`) where they are all zero, and
     else with the values that stores of whole elements give each element from the first
     (`= {3, 9, add}`), a store of a number of several elements at once giving each its
-    part. An array of bytes given several at once is first made an array of the elements
-    `regrouped` finds. The elements after those stored start as zeros, where nothing gave
-    them a value."""
+    part. An array given several at once is first made an array of the elements `regrouped`
+    finds. The elements after those stored start as zeros, where nothing gave them a
+    value."""
     if any(isinstance(op, c.LabelOp | c.GotoOp) for op in function.walk()):
         return
     for array, stores in first_stores(function).items():

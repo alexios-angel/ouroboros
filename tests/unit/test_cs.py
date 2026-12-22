@@ -1595,6 +1595,7 @@ def test_an_array_of_floating_point_numbers_given_two_at_once_holds_them() -> No
     ("width", "values", "declared"),
     [
         (8, [3, 9, "mul"], "uint64_t t[4] = {3, 9, mul};"),
+        (8, [3, 9, 5], "uint64_t t[4] = {3, 9, 5};"),
         (4, [3, 9, -2, 7, 11, 4], "uint32_t t[8] = {3, 9, 0xfffffffe, 7, 11, 4};"),
         (
             2,
@@ -1603,17 +1604,19 @@ def test_an_array_of_floating_point_numbers_given_two_at_once_holds_them() -> No
         ),
     ],
 )
-def test_an_array_of_bytes_given_numbers_several_at_once_holds_the_widest_they_fit_half_of(
-    width: int, values: list[int | str], declared: str
+@pytest.mark.parametrize("held", [U8, U64])
+def test_an_array_given_numbers_several_at_once_holds_the_widest_they_fit_half_of(
+    held: c.IntType, width: int, values: list[int | str], declared: str
 ) -> None:
-    """A function's name is a value of its own, which fits."""
+    """A function's name is a value of its own, which fits. That a store gave 8 bytes says
+    no more of the elements than that it gave 16."""
     f = Built()
-    t = f.local("t", c.ArrayType(U8, IntAttr(32)))
+    t = f.local("t", c.ArrayType(held, IntAttr(256 // held.bits.data)))
     split = 16 // width
     last = values[split:]
     numbers = [value for value in last if isinstance(value, int)]
     given = named(f, str(last[0])) if not numbers else number(f, several(numbers, width), U64)
-    f.statement(f.assign(through(f, t, 16, U64), given))
+    f.statement(f.assign(through(f, t, 128 // held.bits.data, U64), given))
     first = [value for value in values[:split] if isinstance(value, int)]
     f.statement(f.assign(through(f, t, 0, U128), number(f, several(first, width), U128)))
     f.statement(f.call("g", decayed(f, t)))
@@ -1659,18 +1662,14 @@ def test_an_array_of_bytes_read_through_a_cast_holds_what_it_is_cast_to_point_at
     assert agrees(before, f.function, basic, [given((k,)) for k in range(3)]) == 3
 
 
-NOT_REGROUPED = ["one element each", "read two ways", "moved", "a value", "no fit", "not bytes"]
+NOT_REGROUPED = ["one element each", "read two ways", "moved", "a value", "no fit"]
 
 
 @pytest.mark.parametrize("case", NOT_REGROUPED)
 def test_an_array_of_bytes_whose_elements_are_not_found_is_left_as_it_is(case: str) -> None:
     f = Built()
     i = param(f, "i", U32)
-    held = c.ArrayType(U64, IntAttr(32)) if case == "not bytes" else c.ArrayType(U8, IntAttr(32))
-    t = f.local("t", held)
-    if case == "not bytes":
-        # Of 3, 9, 2, 7 and 11 as numbers of 4 bytes, the last is part of an element of 8.
-        f.statement(f.assign(through(f, t, 2, U32), number(f, 11, U32)))
+    t = f.local("t", c.ArrayType(U8, IntAttr(32)))
     if case == "one element each":
         for at, value in enumerate([3, 9]):
             f.statement(f.assign(through(f, t, 4 * at, U32), number(f, value, U32)))
