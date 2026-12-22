@@ -440,7 +440,8 @@ class Unit:
         # Of what is read, only a structure written out on the spot is known.
         while node["kind"] in WRAPPERS or node.get("castKind") == "LValueToRValue":
             node = children(node)[-1]
-        if node["kind"] == "ImplicitValueInitExpr":
+        empty = node["kind"] == "InitListExpr" and not children(node)
+        if empty or node["kind"] == "ImplicitValueInitExpr":
             return bytes(size)
         if node["kind"] == "CompoundLiteralExpr":
             return self.contents(children(node)[0], kind)
