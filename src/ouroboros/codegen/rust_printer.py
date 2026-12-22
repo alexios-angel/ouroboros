@@ -110,9 +110,9 @@ class RustSyntax(Printer):
 
     def string(self, text: str) -> str:
         if self.target.at_least("2021"):
-            return f"c{quote(text)}.as_ptr()"
+            return f"c{quote(text, greedy=False)}.as_ptr()"
         # Editions before 2021 have no C string literal: a byte string with its own end.
-        return f'b{quote(text)[:-1]}\\0".as_ptr() as *const core::ffi::c_char'
+        return f'b{quote(text, greedy=False)[:-1]}\\0".as_ptr() as *const core::ffi::c_char'
 
     def indirect(self, text: str, count: int) -> str:
         taken = ", ".join(["u64"] * count)

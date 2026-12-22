@@ -16,6 +16,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region
 
 from ouroboros.codegen.c_printer import CSyntax
+from ouroboros.codegen.printer import quote
 from ouroboros.dialects.pcode import (
     ConstOp,
     InputOp,
@@ -139,6 +140,14 @@ def test_a_value_the_program_never_set_is_a_number_that_says_so() -> None:
     unset, one = UndefOp.build(result_types=[int_type(4)]), ConstOp.of(1, 4)
     total = compute(OPCODE_NUMBERS["INT_ADD"], [unset.result, one.result], 4)
     assert "return 0 /* undefined */ + 1;" in printed("f", [unset, one, total])
+
+
+def test_a_string_is_written_so_that_the_language_reads_its_bytes_back() -> None:
+    assert quote('say "a\\b"\n\t') == '"say \\"a\\\\b\\"\\n\\t"'
+    assert quote("\x01go\xff") == '"\\x01go\\xff"'
+    # C takes every digit that follows for one of the number.
+    assert quote("\x01add") == '"\\001add"'
+    assert quote("\x01add", greedy=False) == '"\\x01add"'
 
 
 def worked_by_c(functions: list[str], pairs: list[tuple[int, int]], folder: Path) -> list[int]:

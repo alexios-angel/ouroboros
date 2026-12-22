@@ -19,6 +19,8 @@ import io
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from itertools import zip_longest
+from string import hexdigits
 from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
@@ -114,17 +116,24 @@ def decimal(value: int, bits: int) -> str | None:
     return digits if any(letter in digits for letter in ".e") else f"{digits}.0"
 
 
-def quote(text: str) -> str:
+# The letters C has an escape of its own for that is used here.
+ESCAPED = {"\n": "\\n", "\t": "\\t"}
+
+
+def quote(text: str, greedy: bool = True) -> str:
+    """Bytes, given as text of a letter each, as a literal. `greedy` is for C, which takes
+    every digit after `\\x` for one of the number: one that such a digit follows is written
+    in base eight, where a number has three digits at most."""
     out = io.StringIO()
-    for char in text:
+    for char, after in zip_longest(text, text[1:], fillvalue=""):
         if char in '"\\':
             out.write("\\" + char)
-        elif char == "\n":
-            out.write("\\n")
-        elif char == "\t":
-            out.write("\\t")
-        elif char.isprintable():
+        elif char in ESCAPED:
+            out.write(ESCAPED[char])
+        elif char.isprintable() and (char.isascii() or ord(char) > 0xFF):
             out.write(char)
+        elif greedy and after and after in hexdigits:
+            out.write(f"\\{ord(char):03o}")
         else:
             out.write(f"\\x{ord(char):02x}")
     return f'"{out.getvalue()}"'
