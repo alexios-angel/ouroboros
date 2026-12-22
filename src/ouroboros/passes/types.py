@@ -10,6 +10,7 @@ write `p[i]` and a field where the machine did sums.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from xdsl.dialects import func
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -245,14 +246,19 @@ def narrow_parameters(region: Region, context: FunctionContext) -> bool:
     return changed
 
 
+def called_as(program: ProgramDB, name: str) -> dict[str, Any]:
+    """What is known of how the function `name` is called."""
+    function = program.function_named(name)
+    return json.loads(function.signature) if function and function.signature else {}
+
+
 def narrow_calls(region: Region, program: ProgramDB) -> bool:
     """Give each call's arguments and result the widths its callee was found to use."""
     changed = False
     for op in ops_of(region):
         if not isinstance(op, high.CallOp):
             continue
-        function = program.function_named(op.callee.data)
-        signature = json.loads(function.signature) if function and function.signature else {}
+        signature = called_as(program, op.callee.data)
         block = op.parent_block()
         assert block is not None
         for index, wanted in signature.get("param_sizes", {}).items():

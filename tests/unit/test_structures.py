@@ -134,6 +134,7 @@ def test_a_parameter_walked_as_an_array_of_structures_points_at_one() -> None:
     (name,) = context.notes["structures"]
     assert context.notes["structures"][name] == [(0, 4), (16, 0)]
     assert context.notes["parameter_structures"] == {0: name}
+    assert context.notes["signature"]["structures"] == {"0": name}
     member = read.address.owner
     assert isinstance(member, high.MemberOp) and isinstance(member.base.owner, high.ArrayIndexOp)
     assert member.base.owner.index is i.result

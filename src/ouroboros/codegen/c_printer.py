@@ -281,7 +281,10 @@ class CSyntax(Printer):
         if name.startswith(UNSET):
             kind = self.real_kind if self.gives_real(op) else self.kind
             self.declared.setdefault(name, kind(8 * op.varnode.key[2]))
-        pointer = self.is_main and OF_MAIN.get(name, "").endswith("*")
+        shaped = self.context.notes.get("parameter_structures", {})
+        pointer = name in {f"param_{index + 1}" for index in shaped} or (
+            self.is_main and OF_MAIN.get(name, "").endswith("*")
+        )
         return Pointer(name) if pointer and level == PRIMARY else name, level
 
     def parameter(self, kind: str, name: str) -> str:

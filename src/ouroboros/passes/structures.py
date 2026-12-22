@@ -230,4 +230,8 @@ def recover_structures(region: Region, context: FunctionContext, arrays: bool = 
             context.notes.setdefault("real_fields", {})[name] = reals
         pointers[registers.index(op.varnode.key)] = name
         _made_members(fields, reals)
+    if pointers:
+        context.notes.setdefault("signature", {"params": 0, "returns": False})["structures"] = {
+            str(index): name for index, name in pointers.items()
+        }
     return bool(pointers)

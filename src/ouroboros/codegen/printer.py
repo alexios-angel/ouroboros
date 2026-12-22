@@ -64,6 +64,7 @@ from ouroboros.passes.statements import (
     fork_sides,
     real_places,
 )
+from ouroboros.passes.types import called_as
 from ouroboros.sleigh.types import OPCODES
 
 INDENT = "    "
@@ -692,11 +693,17 @@ class Printer(Statements, ABC):
     def named_call(self, callee: str, arguments: Sequence[SSAValue], reals: set[int]) -> str:
         """A call of a function that has a name: the program's own, or a library's. What
         the kernel is asked for is written as the library's function that asks for it."""
-        described = library_function(self.context.analysis.program, callee)
+        program = self.context.analysis.program
+        described = library_function(program, callee)
         written = [
             self.real(value, LOOSEST) if i in reals else self.passed(value, i, described)
             for i, value in enumerate(arguments)
         ]
+        shapes = {} if described else called_as(program, callee).get("structures", {})
+        for index, shape in shapes.items():
+            if int(index) < len(arguments):
+                text = self.located(arguments[int(index)])
+                written[int(index)] = self.cast(self.structure_pointer(shape), text)[0]
         if callee.startswith("atomic_"):
             place = self.located(arguments[0])
             kind = self.kind(bits_of(arguments[-1]))

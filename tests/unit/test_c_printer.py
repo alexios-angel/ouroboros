@@ -78,13 +78,19 @@ def written(name: str, tree: Tree, width: int) -> str:
     return printed(name, list(operations(tree, width)))
 
 
+# The functions the program has, and what is known of how each is called.
+OWN = {
+    name: SimpleNamespace(thunk=None, signature=signature)
+    for name, signature in (("own", ""), ("shaped", '{"structures": {"0": "s_1"}}'))
+}
+
+
 def printed(name: str, made: list[Operation], syntax: type[Printer] = CSyntax) -> str:
     """A function that gives what the last operation does, or nothing where there is none."""
     given = [made[-1].results[0]] if made else []
     body = Block([*made, ReturnOp.build(operands=[given])])
     module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
-    own = SimpleNamespace(thunk=None, signature="")
-    program = SimpleNamespace(function_named=lambda name: own if name == "own" else None)
+    program = SimpleNamespace(function_named=OWN.get)
     language = SimpleNamespace(spaces=())
     context = FunctionContext(cast(Any, SimpleNamespace(language=language, program=program)), 0)
     context.notes["signature"] = {"params": 2, "returns": True}
@@ -209,6 +215,7 @@ def test_main_is_given_the_types_the_standard_has_for_it() -> None:
     [
         # A function of the program's own is taken to want numbers.
         ("own", "= own((uint64_t)&frame_8);"),
+        ("shaped", "= shaped((struct s_1 *)&frame_8);"),
         ("strlen", "= strlen((char *)&frame_8);"),
         ("free", "free(&frame_8);"),
         ("strdup", "= (uint64_t)strdup((char *)&frame_8);"),
