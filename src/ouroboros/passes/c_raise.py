@@ -11,7 +11,7 @@ raised and printed as it is reads as the C printer prints it.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 from typing import cast
 
@@ -786,9 +786,21 @@ class Raiser(TreeBuilder, Statements):
     def branch(self, op: scf.IfOp) -> None:
         then = self.nested(op.true_region, op.results)
         otherwise = self.nested(op.false_region, op.results)
+        self.either(partial(self.condition, op.cond), op.cond, then, otherwise)
+
+    def either(
+        self,
+        test: Callable[[bool], SSAValue],
+        asked: SSAValue | None,
+        then: Block,
+        otherwise: Block,
+    ) -> None:
+        """An `if` on what `test` makes, the other way round when it is told so. `asked` is
+        the one value it asks, if it asks no more."""
         if then.first_op is None and otherwise.first_op is None:
             return
-        sides = fork_sides(op.cond, getattr(self.context.analysis.abi, "forks", ()))
+        forks = getattr(self.context.analysis.abi, "forks", ())
+        sides = None if asked is None else fork_sides(asked, forks)
         if sides is not None:
             # After a fork the same code runs twice; the test tells which copy this is.
             for block, side in ((then, sides[0]), (otherwise, sides[1])):
@@ -797,8 +809,8 @@ class Raiser(TreeBuilder, Statements):
         negate = then.first_op is None
         if negate:
             then, otherwise = otherwise, Block()
-        test = self.expressed(partial(self.condition, op.cond, negate))
-        self.emit(c.IfOp(regions=[test, Region(then), Region(otherwise)]))
+        made = self.expressed(partial(test, negate))
+        self.emit(c.IfOp(regions=[made, Region(then), Region(otherwise)]))
 
     def switch(self, op: scf.IndexSwitchOp) -> None:
         if tuple(op.cases.get_values()) == (0,):
