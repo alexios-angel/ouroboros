@@ -340,25 +340,29 @@ def test_each_conversion_is_an_operation(tmp_path: Path) -> None:
             assert [op for op in made.walk() if not is_typed(op, made.returns)] == [], body
 
 
-@needs_clang
-@needs_gcc
-def test_a_function_works_out_what_gcc_makes_it_work_out(tmp_path: Path) -> None:
-    rows = ", ".join(NAMES)
+def by_gcc(folder: Path, source: str, names: list[str]) -> list[list[int]]:
+    """What gcc's build of functions gives for each pair of numbers."""
     pairs = ", ".join(f"{{{a}, {b}}}" for a, b in GIVEN)
     asked = f"""#include <stdio.h>
-    #include "made.c"
-    long (*rows[])(int, int) = {{{rows}}}; int given[][2] = {{{pairs}}};
+    {source}
+    long (*rows[])(int, int) = {{{", ".join(names)}}}; int given[][2] = {{{pairs}}};
     int main(void) {{
-        for (int i = 0; i < {len(WORKED_OUT)}; i++, puts(""))
+        for (int i = 0; i < {len(names)}; i++, puts(""))
             for (int j = 0; j < {len(GIVEN)}; j++)
                 printf("%ld ", rows[i](given[j][0], given[j][1]));
     }}"""
+    built = folder / "ask"
+    (folder / "ask.c").write_text(asked)
+    subprocess.run(["gcc", "-w", "-o", built, folder / "ask.c"], check=True)
+    said = subprocess.run([built], capture_output=True, text=True, check=True).stdout
+    return [[int(one) for one in line.split()] for line in said.splitlines()]
+
+
+@needs_clang
+@needs_gcc
+def test_a_function_works_out_what_gcc_makes_it_work_out(tmp_path: Path) -> None:
+    expected = by_gcc(tmp_path, WORKED_OUT_IN_C, NAMES)
     with written(tmp_path, WORKED_OUT_IN_C) as program:
-        (tmp_path / "ask.c").write_text(asked)
-        built = tmp_path / "ask"
-        subprocess.run(["gcc", "-w", "-o", built, tmp_path / "ask.c"], check=True)
-        said = subprocess.run([built], capture_output=True, text=True, check=True).stdout
-        expected = [[int(one) for one in line.split()] for line in said.splitlines()]
         found = [answers(program, name) for name in NAMES]
     assert dict(zip(WORKED_OUT, found, strict=True)) == dict(zip(WORKED_OUT, expected, strict=True))
 
