@@ -98,6 +98,17 @@ class Function:
 
 
 @dataclass(frozen=True, slots=True)
+class Variable:
+    """A variable a library has for a program to read, such as `stdin`."""
+
+    name: str
+    # Its type, with the brackets of an array after it.
+    type: str
+    headers: tuple[str, ...]
+    needs: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class Profile:
     """One function's code as one build compiled it (see `analysis/fingerprints.py`)."""
 
@@ -115,6 +126,7 @@ class Profile:
 class Interfaces:
     functions: dict[str, Function]
     profiles: dict[str, Profile]
+    variables: dict[str, Variable]
 
 
 def _symbols_of(name: str, described: dict[str, Any]) -> list[str]:
@@ -160,6 +172,11 @@ def _functions_of(data: dict[str, Any], kinds: dict[str, str]) -> Iterator[Funct
         )
 
 
+def _variables_of(data: dict[str, Any]) -> Iterable[tuple[str, Variable]]:
+    for name, said in data.get("variables", {}).items():
+        yield name, Variable(name, said["type"], (said["header"],), said.get("needs", ""))
+
+
 def _profile_of(library: str, name: str, seen: dict[str, Any]) -> Profile:
     return Profile(
         library,
@@ -181,20 +198,21 @@ def _add[T](into: dict[str, T], more: Iterable[tuple[str, T]]) -> None:
 @cache
 def interfaces() -> Interfaces:
     """Every library described beside this module, read once."""
-    listed = sorted(files(__package__).iterdir(), key=lambda entry: entry.name)
     read = [
         json.loads(entry.read_text(encoding="utf-8"))
-        for entry in listed
+        for entry in sorted(files(__package__).iterdir(), key=lambda entry: entry.name)
         if entry.name.endswith(".json")
     ]
     kinds = {kind: said for data in read for kind, said in data.get("kinds", {}).items()}
     functions: dict[str, Function] = {}
     others: dict[str, Function] = {}
     profiles: dict[str, Profile] = {}
+    variables: dict[str, Variable] = {}
     for data in read:
         library, described = data["library"], data["functions"]
         made = list(_functions_of(data, kinds))
         _add(functions, ((one.name, one) for one in made))
         _add(others, ((s, one) for one in made for s in _symbols_of(one.name, described[one.name])))
         _add(profiles, ((n, _profile_of(library, n, seen)) for n, seen in data["profiles"].items()))
-    return Interfaces(others | functions, profiles)
+        _add(variables, _variables_of(data))
+    return Interfaces(others | functions, profiles, variables)

@@ -85,6 +85,22 @@ def test_a_function_is_in_the_header_a_program_includes_for_it() -> None:
     assert (functions["three"]["symbols"], unread) == (["__three"], 0)
 
 
+def test_a_variable_a_header_declares_is_read_with_its_type() -> None:
+    text = """
+        extern FILE *stdin; extern char *tzname[2]; extern const struct in6_addr any;
+        extern int table[]; extern long old __attribute__ ((__deprecated__)); int here;
+        extern int one, two; extern int f (void)"""
+    read = _harvest().variables_of([statement.strip() for statement in text.split(";")])
+    assert {name: said["type"] for name, said in read.items()} == {
+        "stdin": "FILE *", "tzname": "char *[2]", "any": "const struct in6_addr", "table": "int[]",
+        "old": "long",
+    }  # fmt: skip
+    known = interfaces().variables
+    stdin, environ = known["stdin"], known["environ"]
+    assert (stdin.type, stdin.headers, stdin.needs) == ("FILE *", ("stdio.h",), "")
+    assert (environ.type, environ.headers, environ.needs) == ("char **", ("unistd.h",), "gnu")
+
+
 def test_the_c_library_says_what_a_call_takes_and_which_header_shows_it() -> None:
     libc = interfaces().functions
     read = libc["read"]

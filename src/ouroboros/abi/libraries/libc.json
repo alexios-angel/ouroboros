@@ -27952,6 +27952,96 @@
    "header": "math.h"
   }
  },
+ "variables": {
+  "__environ": {
+   "type": "char **",
+   "header": "unistd.h"
+  },
+  "daylight": {
+   "type": "int",
+   "header": "time.h"
+  },
+  "environ": {
+   "type": "char **",
+   "header": "unistd.h",
+   "needs": "gnu"
+  },
+  "error_message_count": {
+   "type": "unsigned int",
+   "header": "error.h"
+  },
+  "error_one_per_line": {
+   "type": "int",
+   "header": "error.h"
+  },
+  "getdate_err": {
+   "type": "int",
+   "header": "time.h",
+   "needs": "gnu"
+  },
+  "in6addr_any": {
+   "type": "const struct in6_addr",
+   "header": "netinet/in.h"
+  },
+  "in6addr_loopback": {
+   "type": "const struct in6_addr",
+   "header": "netinet/in.h"
+  },
+  "optarg": {
+   "type": "char *",
+   "header": "unistd.h"
+  },
+  "opterr": {
+   "type": "int",
+   "header": "unistd.h"
+  },
+  "optind": {
+   "type": "int",
+   "header": "unistd.h"
+  },
+  "optopt": {
+   "type": "int",
+   "header": "unistd.h"
+  },
+  "program_invocation_name": {
+   "type": "char *",
+   "header": "errno.h",
+   "needs": "gnu"
+  },
+  "program_invocation_short_name": {
+   "type": "char *",
+   "header": "errno.h",
+   "needs": "gnu"
+  },
+  "re_syntax_options": {
+   "type": "reg_syntax_t",
+   "header": "regex.h"
+  },
+  "signgam": {
+   "type": "int",
+   "header": "math.h"
+  },
+  "stderr": {
+   "type": "FILE *",
+   "header": "stdio.h"
+  },
+  "stdin": {
+   "type": "FILE *",
+   "header": "stdio.h"
+  },
+  "stdout": {
+   "type": "FILE *",
+   "header": "stdio.h"
+  },
+  "timezone": {
+   "type": "long int",
+   "header": "time.h"
+  },
+  "tzname": {
+   "type": "char *[2]",
+   "header": "time.h"
+  }
+ },
  "constants": {},
  "parameters": {},
  "types": {},

@@ -22,10 +22,12 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from lark import Lark, Token, Transformer
+from lark.exceptions import LarkError
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -36,6 +38,7 @@ from ouroboros.analysis.session import Analysis  # noqa: E402
 from ouroboros.loaders.common import load_binary  # noqa: E402
 
 GRAMMAR = r"""
+    variable: "extern" piece+ ARRAY?
     declaration: "extern" piece+ [bracketed] "(" [parameters] ")"
     bracketed: "(" WORD ")"
     parameters: parameter ("," parameter)* [VARIADIC]
@@ -112,6 +115,11 @@ class _Read(Transformer[Token, dict[str, object]]):
     def bracketed(self, items: list[Token]) -> str:
         return str(items[0])
 
+    def variable(self, items: list[str | Token]) -> dict[str, object]:
+        *words, last = [str(item) for item in items]
+        name, count = (words.pop(), last) if last.endswith("]") else (last, "")
+        return {"name": name, "type": _spell(words) + count}
+
     def declaration(self, items: list[object]) -> dict[str, object]:
         words = [item for item in items if isinstance(item, str)]
         parameters, variadic = next((i for i in items if isinstance(i, tuple)), ([], False))
@@ -128,7 +136,7 @@ def _spell(words: list[str]) -> str:
     return " ".join(words).replace("* *", "**")
 
 
-_PARSER = Lark(GRAMMAR, start="declaration", parser="earley")
+_PARSER = Lark(GRAMMAR, start=["declaration", "variable"], parser="earley")
 
 
 # Words a compiler accepts in a declaration that say nothing of its types.
@@ -161,12 +169,19 @@ def without_annotations(text: str) -> str:
     return " ".join(word for word in text.replace("*", " * ").split() if word not in NOISE)
 
 
-def declaration(text: str) -> dict[str, object] | None:
-    """One `extern` function declaration, read; None when it is not one this reads."""
+def declaration(text: str, kind: str = "declaration") -> dict[str, object] | None:
+    """One `extern` declaration of a function, or of a `variable`, read; None when it is not
+    one this reads."""
     try:
-        return _Read().transform(_PARSER.parse(without_annotations(text)))
-    except Exception:
+        return _Read().transform(_PARSER.parse(without_annotations(text), start=kind))
+    except LarkError:
         return None
+
+
+def variables_of(statements: list[str]) -> dict[str, dict[str, Any]]:
+    """The variables some statements declare, by name."""
+    read = [one for text in statements if (one := declaration(text, "variable")) is not None]
+    return {str(one.pop("name")): one for one in read}
 
 
 def statements(preprocessed: str, own: list[str]) -> list[str]:
@@ -386,23 +401,33 @@ def profiles_of(compiler: Compiler, link: list[str], scratch: Path) -> dict[str,
 MORE = {"": [], "gnu": ["-D_GNU_SOURCE"], "checked": ["-O2", "-D_FORTIFY_SOURCE=3"]}
 
 
-def whole_library(
-    compiler: Compiler, headers: list[str], without: tuple[str, ...]
-) -> tuple[dict[str, Any], int]:
-    """The functions of a library of many headers, each with the header a program includes
-    for it. One whose name ends in one of `without` is left out."""
-    functions: dict[str, Any] = {}
-    skipped = 0
+def declared_by(
+    compiler: Compiler, headers: list[str]
+) -> Iterator[tuple[dict[str, str], list[str]]]:
+    """What each header declares under each set of flags, after what is to be said of it: the
+    header, and what brings it."""
     for needs, flags in MORE.items():
         text = compiler.run(*flags, "-E", "-", stdin=compiler.includes)
         for header, declared in by_header(text, headers).items():
-            found, unread = functions_of(declared)
-            skipped += unread
-            said = {"header": header} | ({"needs": needs} if needs else {})
-            keep(
-                functions, {n: read | said for n, read in found.items() if not n.endswith(without)}
-            )
-    return functions, skipped
+            yield {"header": header} | ({"needs": needs} if needs else {}), declared
+
+
+def whole_library(
+    compiler: Compiler, hints: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], int]:
+    """The functions and the variables of a library of many headers, each with the header a
+    program includes for it. A function whose name ends in one of the hints' `without` is left
+    out."""
+    without = tuple(hints.get("without", ()))
+    functions: dict[str, Any] = {}
+    variables: dict[str, Any] = {}
+    skipped = 0
+    for said, declared in declared_by(compiler, hints["headers"]):
+        found, unread = functions_of(declared)
+        skipped += unread
+        keep(functions, {n: read | said for n, read in found.items() if not n.endswith(without)})
+        keep(variables, {n: read | said for n, read in variables_of(declared).items()})
+    return functions, variables, skipped
 
 
 def keep(functions: dict[str, Any], found: dict[str, Any]) -> None:
@@ -428,7 +453,7 @@ def harvest(hints: dict[str, Any], prefix: Path | None, headers_only: bool) -> N
     assert isinstance(defines, list)
     compiler = Compiler(headers, prefix, defines)
     out = ROOT / "src" / "ouroboros" / "abi" / "libraries" / f"{hints['library']}.json"
-    kept = json.loads(out.read_text())["profiles"] if out.exists() else {}
+    shapes = json.loads(out.read_text())["profiles"] if out.exists() else {}
     # The analysis below reads every file in that folder; the one being
     # rewritten must not be among them.
     out.unlink(missing_ok=True)
@@ -436,15 +461,15 @@ def harvest(hints: dict[str, Any], prefix: Path | None, headers_only: bool) -> N
     functions, skipped = functions_of(
         statements(compiler.run("-E", "-", stdin=compiler.includes), own)
     )
+    variables: dict[str, Any] = {}
     if hints.get("by_header"):
-        functions, skipped = whole_library(compiler, headers, tuple(hints.get("without", ())))
+        functions, variables, skipped = whole_library(compiler, hints)
         compiler.flags.append("-D_GNU_SOURCE")
     with tempfile.TemporaryDirectory() as scratch:
         kinds = kinds_of(compiler, functions, Path(scratch)) if hints.get("by_header") else {}
         groups = hints.get("constants", {})
         assert isinstance(groups, dict)
         valued = constants(compiler, groups, own, Path(scratch))
-        shapes = kept
         if hints.get("profiles", True) and not headers_only:
             link = hints["link"]
             assert isinstance(link, list)
@@ -453,6 +478,7 @@ def harvest(hints: dict[str, Any], prefix: Path | None, headers_only: bool) -> N
         "library": hints["library"],
         "headers": headers,
         "functions": dict(sorted(functions.items())),
+        **({"variables": dict(sorted(variables.items()))} if variables else {}),
         "constants": valued,
         "parameters": hints.get("parameters", {}),
         "types": hints.get("types", {}),
