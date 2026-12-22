@@ -24,8 +24,9 @@ from ouroboros.passes.context import FunctionContext
 
 def narrowed(use: Use) -> bool:
     """`use` reads no more of a number than its low 32 bits, and at least 8 of them: a
-    cast to such a number, or a plain assignment to a place that holds one. A truth is
-    not such a number, since `(bool)x` asks whether the whole of `x` is 0."""
+    cast to such a number, a cast to a wider one read so in turn, or a plain assignment
+    to a place that holds one. A truth is not such a number, since `(bool)x` asks whether
+    the whole of `x` is 0."""
     user = use.operation
     if isinstance(user, c.CastOp):
         kind = user.result.type
@@ -34,6 +35,8 @@ def narrowed(use: Use) -> bool:
     else:
         return False
     kind = c.bare(kind)
+    if isinstance(user, c.CastOp) and isinstance(kind, c.IntType) and kind.bits.data > 32:
+        return all(narrowed(further) for further in user.result.uses)
     return isinstance(kind, c.IntType) and 8 <= kind.bits.data <= 32
 
 

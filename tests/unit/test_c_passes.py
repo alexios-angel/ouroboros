@@ -2390,6 +2390,15 @@ def test_a_strtol_in_base_ten_read_as_an_int_is_atoi() -> None:
     assert "x = (uint32_t)atoi(s);" in strtol_read(U64, cast=U32)[0]
     # The cast of an `int` to what the variable holds is one C makes anyway.
     assert "x = atoi(s);" in strtol_read(cast=U32, passes=("c_library", "c_operators"))[0]
+    # A cast to 64 bits says no more than what is read of it says.
+    for cut, callee in ((U32, "atoi(s)"), (c.IntType.of(64, True), "strtol(s, 0, 10)")):
+        f = Built()
+        x, s = f.local("x", U64), f.local("s", CHARS)
+        value = library_call(f, "strtol", f.read(s), f.const(0), f.const(10))
+        for kind in (U64, cut):
+            value = f.add(c.CastOp(operands=[value], result_types=[kind]))
+        f.statement(f.assign(x, value))
+        assert callee in f.printed("c_library")
 
 
 def test_other_strtol_calls_stay() -> None:
