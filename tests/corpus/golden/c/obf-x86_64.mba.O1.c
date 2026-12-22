@@ -132,10 +132,14 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint64_t local_1;
     uint32_t local_2;
     uint32_t local_3;
-    uint32_t local_4;
-    uint32_t local_5;
+    uint64_t local_4;
+    uint64_t local_5;
     uint32_t local_6;
-    uint32_t local_7;
+    uint64_t local_7;
+    uint32_t local_8;
+    uint32_t local_9;
+    uint32_t local_10;
+    uint32_t local_11;
 
     if (1 < param_1) {
         local_1 = strtol(*(uint64_t *)(param_2 + 8), 0, 10);
@@ -144,15 +148,15 @@ uint64_t main(int32_t param_1, uint64_t param_2)
         local_2 = 7;
     }
     local_3 = param_1 * 3;
-    opaque_square();
-    opaque_even((uint64_t)local_2);
-    mba_three(local_2, local_3, 5);
-    mba_long((uint64_t)local_2, (uint64_t)local_3);
-    local_4 = mba_or(local_2, local_3);
-    local_5 = mba_xor(local_2, local_3);
-    local_6 = mba_sub(local_2, local_3);
-    local_7 = mba_add(local_2, local_3);
-    __printf_chk(2, "%u %u %u %u %lu %u %d %d\n", (uint64_t)local_7, (uint64_t)local_6, (uint64_t)local_5, (uint64_t)local_4);
+    local_4 = opaque_square();
+    local_5 = opaque_even((uint64_t)local_2);
+    local_6 = mba_three(local_2, local_3, 5);
+    local_7 = mba_long((uint64_t)local_2, (uint64_t)local_3);
+    local_8 = mba_or(local_2, local_3);
+    local_9 = mba_xor(local_2, local_3);
+    local_10 = mba_sub(local_2, local_3);
+    local_11 = mba_add(local_2, local_3);
+    __printf_chk(2, "%u %u %u %u %lu %u %d %d\n", (uint64_t)local_11, (uint64_t)local_10, (uint64_t)local_9, (uint64_t)local_8, local_7, local_6, (uint32_t)local_5, (uint32_t)local_4);
     return 0;
 }
 

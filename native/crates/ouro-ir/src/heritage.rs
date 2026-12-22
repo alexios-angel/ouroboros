@@ -12,7 +12,7 @@ use crate::carried::More;
 use crate::frame::recover_frame;
 use crate::function::{BlockId, Function, NewOp};
 use crate::kinds::{BRANCH, HIGH_CALL, SPLIT};
-use crate::prototype::{Calls, Signature, own_signature, trim_calls};
+use crate::prototype::{Calls, Signature, own_signature, trim_calls, trim_returns};
 use crate::regions::erase_unreachable_blocks;
 use crate::ssa::{self, Conventions, Variables};
 use crate::{Group, Host, Stop, rewrite, simplify, wire};
@@ -35,7 +35,7 @@ pub enum Upto {
     Promote,
     /// The `simplify` that ends `into_ssa`.
     Simplify,
-    /// `trim_calls`.
+    /// `trim_calls` and `join_returns`.
     TrimCalls,
     /// The `simplify` of `recover_prototypes`.
     Trimmed,
@@ -201,7 +201,10 @@ pub(crate) fn apply(
             Upto::Simplify | Upto::Trimmed | Upto::Checked | Upto::Framed => {
                 rested = simplify_once(function, host)?;
             }
-            Upto::TrimCalls => trim_calls(function, conventions, calls)?,
+            Upto::TrimCalls => {
+                trim_calls(function, conventions, calls)?;
+                trim_returns(function)?;
+            }
             Upto::Signature => signature = Some(own_signature(function, conventions)?),
             Upto::StackChecks => drop_stack_checks(function, conventions)?,
             Upto::Frame => frame = Some(recover_frame(function, conventions)?),
@@ -223,7 +226,7 @@ mod tests {
     use crate::function::testing::{Build, readers, text};
     use crate::kinds::opcode::INT_ADD;
     use crate::kinds::{CALL, CJUMP, JUMP, LOAD, READ, RETURN, STORE, WRITE};
-    use crate::prototype::{Called, Count};
+    use crate::prototype::{Called, Count, Gives};
     use crate::testing::{Arithmetic, Callees, GUARD, conventions, register};
 
     /// The one type the functions of the first tests have: 64 bits.
@@ -396,6 +399,7 @@ mod tests {
         let reports = Called {
             name: Some(GUARD),
             count: Count::Exactly(0),
+            gives: Gives::Unknown,
         };
         calls.at.insert(0x2000, reports);
         calls
@@ -430,6 +434,7 @@ mod tests {
         let rests = simplify_once(&mut function, host).unwrap();
         note(&function, rests);
         trim_calls(&mut function, &conventions, &mut calls).unwrap();
+        trim_returns(&mut function).unwrap();
         note(&function, false);
         let rests = simplify_once(&mut function, host).unwrap();
         note(&function, rests);

@@ -48,60 +48,61 @@ uint64_t FUN_00101050(void)
 
 uint64_t main(uint32_t param_1)
 {
-    uint8_t frame_68[16];
-    uint8_t frame_58[16];
-    uint32_t frame_78;
-    uint32_t frame_88;
-    uint8_t frame_84[12];
-    int32_t local_1;
-    uint32_t local_2;
-    uint64_t local_3;
-    int32_t local_4;
-    int32_t local_5;
+    uint8_t frame_68[40];
+    uint8_t frame_88[32];
+    uint64_t local_1;
+    int32_t local_2;
+    uint32_t local_3;
+    uint32_t local_4;
+    uint64_t local_5;
     int32_t local_6;
-    uint64_t local_7;
+    uint32_t local_7;
     int32_t local_8;
-    uint32_t local_9;
-    uint8_t frame_74[12];
+    int32_t local_9;
     uint64_t local_10;
-    uint64_t local_11;
-    uint64_t local_12;
+    int32_t local_11;
+    uint32_t local_12;
+    uint64_t local_13;
+    uint64_t local_14;
+    uint64_t local_15;
 
     *(unsigned __int128 *)frame_68 = 0x736f726f626f72756f;
-    *(unsigned __int128 *)frame_58 = 0;
-    *(uint64_t *)&frame_78 = 0x40000000b;
-    *(unsigned __int128 *)&frame_88 = 0x7000000020000000900000003;
+    *(unsigned __int128 *)(frame_68 + 16) = 0;
+    *(uint64_t *)(frame_88 + 16) = 0x40000000b;
+    *(unsigned __int128 *)frame_88 = 0x7000000020000000900000003;
     reverse(frame_68);
-    local_1 = *(uint32_t *)frame_84;
-    if (local_1 <= 3) {
-        local_2 = 3;
+    local_1 = frame_88 + 4;
+    local_2 = *(uint32_t *)local_1;
+    local_3 = counter;
+    if (local_2 <= 3) {
+        local_4 = 3;
     } else {
-        local_2 = local_1;
+        local_4 = local_2;
     }
-    local_3 = frame_84;
-    local_4 = local_2;
-    while (1) {
-        local_5 = *(uint32_t *)(local_3 + 4);
-        if (local_5 <= local_4) {
-            local_6 = local_4;
-        } else {
-            local_6 = local_5;
-        }
-        local_7 = local_3 + 8;
-        local_8 = *(uint32_t *)(local_3 + 8);
+    local_5 = local_1;
+    local_6 = local_4;
+    do {
+        local_8 = *(uint32_t *)(local_5 + 4);
         if (local_8 <= local_6) {
             local_9 = local_6;
         } else {
             local_9 = local_8;
         }
-        if (frame_74 == local_7) break;
-        local_3 = local_7;
-        local_4 = local_9;
-    }
-    local_10 = apply(param_1, 6, 7);
-    local_11 = (uint64_t)(param_1 & 0x3) << 4;
-    local_12 = total_name_length(&points, 4);
-    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_11 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_11 + 0x104024)), local_12, (uint64_t)(uint32_t)local_10);
+        local_10 = local_5 + 8;
+        local_11 = *(uint32_t *)(local_5 + 8);
+        if (local_11 <= local_9) {
+            local_12 = local_9;
+        } else {
+            local_12 = local_11;
+        }
+        local_5 = local_10;
+        local_6 = local_12;
+        local_7 = local_12;
+    } while (frame_88 + 20 != local_10);
+    local_13 = apply(param_1, 6, 7);
+    local_14 = (uint64_t)(param_1 & 0x3) << 4;
+    local_15 = total_name_length(&points, 4);
+    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_14 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_14 + 0x104024)), local_15, (uint64_t)(uint32_t)local_13, local_7, local_3);
     return 0;
 }
 
@@ -238,15 +239,14 @@ uint64_t reverse(uint64_t param_1)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint64_t frame_18;
-    uint8_t frame_28[16];
+    uint8_t frame_28[24];
     uint32_t local_1;
     uint32_t local_2;
     uint32_t local_3;
     uint64_t local_4;
 
     counter = counter + 1;
-    frame_18 = mul;
+    *(uint64_t *)(frame_28 + 16) = mul;
     *(unsigned __int128 *)frame_28 = 0x1012d000000000001012c0;
     local_1 = (uint32_t)(param_1 >> 31);
     local_2 = (uint32_t)(((int64_t)param_1 * 0x55555556) >> 32) - local_1;

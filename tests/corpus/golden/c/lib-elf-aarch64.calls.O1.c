@@ -7,12 +7,10 @@ uint64_t entry(void)
     return local_1;
 }
 
-uint64_t FUN_01010744(void)
+void FUN_01010744(void)
 {
-    uint64_t local_1;
-
-    local_1 = abort();
-    return local_1;
+    abort();
+    return;
 }
 
 uint64_t length(void)
@@ -26,14 +24,12 @@ uint64_t length(void)
 uint32_t copied(uint32_t param_1)
 {
     uint32_t frame_14;
-    uint8_t frame_1c[3];
-    uint8_t frame_19;
-    uint8_t frame_15;
+    uint64_t frame_1c;
 
     frame_14 = param_1;
-    memset(frame_1c, 0, 8);
-    memcpy(frame_1c, &frame_14, 4);
-    return (uint32_t)frame_19 + (uint32_t)*(uint8_t *)frame_1c + (uint32_t)frame_15;
+    memset(&frame_1c, 0, 8);
+    memcpy(&frame_1c, &frame_14, 4);
+    return (uint32_t)*(uint8_t *)(&frame_1c + 3) + (uint32_t)*(uint8_t *)&frame_1c + (uint32_t)*(uint8_t *)(&frame_1c + 7);
 }
 
 uint64_t fresh(void)
@@ -50,18 +46,12 @@ uint64_t fresh(void)
     return 3;
 }
 
-uint64_t stops(uint64_t param_1)
+void stops(uint32_t param_1)
 {
-    uint64_t local_1;
-    uint64_t local_2;
-
-    if ((uint32_t)param_1 == 7) {
-        local_1 = exit(1);
-        local_2 = local_1;
-    } else {
-        local_2 = param_1;
+    if (param_1 == 7) {
+        exit(1);
     }
-    return local_2;
+    return;
 }
 
 uint8_t main(uint32_t param_1, uint64_t param_2)
@@ -73,7 +63,7 @@ uint8_t main(uint32_t param_1, uint64_t param_2)
     local_1 = length();
     local_2 = copied(param_1);
     local_3 = fresh();
-    stops((uint64_t)param_1);
+    stops(param_1);
     printf("%d %d %d %d\n", (uint64_t)(uint32_t)local_1, (uint64_t)local_2, (uint64_t)(uint32_t)local_3, (uint64_t)param_1);
     return *(uint64_t *)param_2 == 0;
 }

@@ -141,15 +141,13 @@ uint64_t fresh(void)
 uint64_t stops(uint32_t param_1)
 {
     uint64_t local_1;
-    uint64_t local_2;
 
     if (param_1 == 7) {
-        local_1 = exit(1);
-        local_2 = local_1;
+        exit(1);
     } else {
-        local_2 = (uint64_t)param_1;
+        local_1 = (uint64_t)param_1;
     }
-    return local_2;
+    return local_1;
 }
 
 uint8_t main(uint32_t param_1, uint64_t param_2)

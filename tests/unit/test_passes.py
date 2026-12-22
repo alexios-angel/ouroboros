@@ -15,6 +15,7 @@ from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
 from ouroboros.core import native
 from ouroboros.core.registry import registry
+from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import (
     COMPUTE,
     BoolOp,
@@ -37,9 +38,11 @@ from ouroboros.passes.prototype import (
     Called,
     Calls,
     Stacked,
-    passed_on_stack,
+    pass_reals,
+    pass_whole,
     stacked_of,
 )
+from ouroboros.passes.reals import Reals
 from ouroboros.passes.rules import Builder, any_fits, match, rules_in
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify
@@ -698,30 +701,31 @@ def _read_at(load: SSAValue) -> tuple[int | None, Attribute]:
 
 
 def _off_the_stack(
-    name: str, way: int, text: bytes, stack: Stacked, registers: int = 6
+    name: str, way: int, text: bytes, stack: Stacked, registers: int = 6, reals: int = 0
 ) -> list[tuple[int | None, Attribute]]:
-    """What a call of `name`, given its format `text` in the first of `registers`, is
-    passed off the stack: how far past the stack pointer each value is read, and at what
-    type."""
-    program = SimpleNamespace(read=lambda address, size: text)
-    given = [ConstOp.of(0x100, 8) for _ in range(registers)]
-    pointer = ConstOp.of(0x7000, 8)
-    inputs = [VarnodeAttr.of("register", 8 * at, 8) for at in range(registers)]
+    """What a call of `name`, given its format `text` in the first of `registers` for whole
+    numbers, is passed off the stack: how far past the stack pointer each value is read,
+    and at what type. There are `reals` registers for floating-point numbers, and on
+    Windows an argument's place decides which register it is in."""
+    whole = [("register", 0x100 + 8 * at, 8) for at in range(registers)]
+    real = [("register", 0x1000 + 16 * at, 16) for at in range(reals)]
+    held = [*whole, *real, stack.pointer]
+    given = [ConstOp.of(0x100, size) for *_, size in held]
     call = CallOp.build(
-        operands=[[*(op.result for op in given), pointer.result]],
+        operands=[[op.result for op in given]],
         properties={
             "target": IntAttr(0x2000),
-            "inputs": ArrayAttr([*inputs, VarnodeAttr.of(*stack.pointer)]),
+            "inputs": ArrayAttr([VarnodeAttr.of(*key) for key in held]),
         },
         result_types=[[]],
     )
-    Block([*given, pointer, call])
-    values = [op.result for op in given]
-    calls = cast(Calls, SimpleNamespace(program=program))
-    return [
-        _read_at(load)
-        for load in passed_on_stack(call, Called(name, way, 1, 0), values, calls, stack)
-    ]
+    Block([*given, call])
+    calls = Calls(cast(ProgramDB, SimpleNamespace(read=lambda address, size: text)))
+    called = Called(name, way, 1, 0)
+    how = Reals(real, None, stack.pointer, stack.windows)
+    made = pass_reals(call, calls, called, (whole, how), stack)
+    passed = pass_whole(call, calls, called, whole, stack) if made is None else made[0]
+    return [_read_at(value) for value in passed if isinstance(value.owner, LoadOp)]
 
 
 def test_the_stack_is_read_as_the_program_and_its_language_say(
@@ -763,11 +767,30 @@ def test_a_printf_call_is_given_what_its_format_asks_for_beyond_the_registers() 
         (8, int_type(4)),
         (12, int_type(4)),
     ]
+    # The scanf family is passed the address of each value it reads, however wide that is.
+    assert _off_the_stack("scanf", FORMATTED, seven, linux) == [
+        (8, int_type(8)),
+        (16, int_type(8)),
+    ]
     # Nothing more is passed where the registers hold all the format asks for, nor to a
-    # call of no format or of the scanf family, one passed nothing in registers, or one
-    # whose format has a floating-point conversion.
+    # call of no format, one passed nothing in registers, or one that reads a value and
+    # stores it nowhere.
     assert _off_the_stack("printf", FORMATTED, b"%d %s\0", linux) == []
     assert _off_the_stack("puts", EXACTLY, seven, linux) == []
-    assert _off_the_stack("scanf", FORMATTED, seven, linux) == []
+    assert _off_the_stack("scanf", FORMATTED, seven[:-1] + b" %*d\0", linux) == []
     assert _off_the_stack("printf", FORMATTED, seven, linux, registers=0) == []
+    # Where nobody says which registers hold floating-point numbers, none is looked for.
     assert _off_the_stack("printf", FORMATTED, b"%f %d %d %d %d %d %d\0", linux) == []
+
+
+def test_a_printf_call_is_given_the_floating_point_numbers_its_format_asks_for() -> None:
+    linux = Stacked(("register", 0x20, 8), 8, 8, windows=False, bigendian=False)
+    windows = linux._replace(first=0x28, windows=True)
+    # Each kind of number has registers of its own, and those left over of both kinds
+    # follow each other on the stack.
+    five = b"%d %d %f %d %f %d %f %d %d\0"
+    passed = _off_the_stack("printf", FORMATTED, five, linux, reals=2)
+    assert passed == [(8, int_type(8)), (16, int_type(4))]
+    # On Windows the first four arguments are in registers, of whichever kind.
+    passed = _off_the_stack("printf", FORMATTED, b"%f %d %f %d %f\0", windows, 4, reals=4)
+    assert passed == [(0x28, int_type(4)), (0x30, int_type(8))]

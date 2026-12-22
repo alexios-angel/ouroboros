@@ -9,12 +9,10 @@ uint64_t entry(void)
     return local_1;
 }
 
-uint64_t FUN_0101065c(void)
+void FUN_0101065c(void)
 {
-    uint64_t local_1;
-
-    local_1 = abort();
-    return local_1;
+    abort();
+    return;
 }
 
 uint64_t step(uint64_t param_1)

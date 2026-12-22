@@ -4,14 +4,17 @@
 //! SSA form hands every call all the argument registers of the calling
 //! convention. [`trim_calls`] cuts each call down to the arguments its callee
 //! takes: as many as the Python knows it to take ([`Calls`]), or as many as
-//! the caller set. [`own_signature`] then counts the parameters the function
-//! reads and sees whether it hands a value back.
+//! the caller set. [`trim_returns`] and [`own_signature`] then see what the
+//! function hands back, and the second counts the parameters it reads. A
+//! result that takes two registers (`passes/pairs.py`) is not repeated here:
+//! a function that may have one to do with is left to the Python.
 
 use rustc_hash::FxHashSet;
 
 use crate::Stop;
 use crate::carried::{Carried, More, Place};
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
+use crate::kinds::opcode::{INT_ADD, INT_MULT, INT_SUB, INT_ZEXT, SUBPIECE};
 use crate::kinds::{CALL, CALLIND, HIGH_CALL, INPUT, LOAD, RETURN, UNDEF};
 use crate::number::Number;
 use crate::reals;
@@ -69,6 +72,45 @@ impl Count {
     }
 }
 
+/// Which of its result registers a callee gives something back in: the ways
+/// of `passes/pairs.py` the twin repeats. The Python keeps the others, where
+/// both registers hold one result or the second is left alone, to itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gives {
+    /// None: a library's header says so.
+    Nothing,
+    /// One: a library's header names a type that fits one.
+    One,
+    /// One, unless the caller reads the second.
+    Unknown,
+}
+
+impl Gives {
+    /// The way the Python names by this number.
+    #[must_use]
+    pub const fn from_number(number: u32) -> Option<Self> {
+        Some(match number {
+            0 => Self::Nothing,
+            1 => Self::One,
+            4 => Self::Unknown,
+            _ => return None,
+        })
+    }
+
+    /// The first result that holds nothing the callee gave.
+    const fn lost_from(self) -> usize {
+        match self {
+            Self::Nothing => 0,
+            Self::One => SECOND,
+            Self::Unknown => usize::MAX,
+        }
+    }
+}
+
+/// Which result of a call the second register is: it comes after the one for
+/// whole numbers and the one for floating-point numbers.
+const SECOND: usize = 2;
+
 /// What the Python knows of where a call goes: `Called` of
 /// `passes/prototype.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +120,8 @@ pub struct Called {
     pub name: Option<u32>,
     /// How the number of its arguments is found.
     pub count: Count,
+    /// Which registers it gives something back in.
+    pub gives: Gives,
 }
 
 /// What [`trim_calls`] asks of the program: `Calls` of `passes/prototype.py`.
@@ -154,8 +198,15 @@ fn arrives_set(
 ) -> Result<bool, Stop> {
     let (block, index) = match function[value].def {
         // A register nothing is known of, or one as the caller of this
-        // function left it, was not set here.
-        Def::Result { op, .. } => return Ok(!matches!(function[op].kind, UNDEF | INPUT)),
+        // function left it, was not set here. The second register of a
+        // result holds nothing a call is known to have put there.
+        Def::Result { op, index } => {
+            return Ok(match function[op].kind {
+                UNDEF | INPUT => false,
+                CALL | CALLIND | HIGH_CALL => (index as usize) < SECOND,
+                _ => true,
+            });
+        }
         Def::Argument { block, index } => (block, index as usize),
     };
     // An argument met again is one this is inside of, or one found set.
@@ -220,6 +271,9 @@ fn argument_count(
                         None => None,
                     };
                     match asked {
+                        Some(conversions) if fixed + conversions as usize > values.len() => {
+                            return Err(Stop::NotRepeated("arguments passed on the stack"));
+                        }
                         Some(conversions) => fixed + conversions as usize,
                         // Without the format's text, what was set is what
                         // there is to go by.
@@ -340,8 +394,94 @@ pub(crate) fn trim_calls(
             function.replace_all_uses_with(old, new);
         }
         function.erase_op(op, true)?;
+        forget(function, made, called.gives.lost_from())?;
     }
     Ok(())
+}
+
+/// `forget`: have what reads the results of a call from the one at `first`
+/// on read nothing known.
+fn forget(function: &mut Function, call: OpId, first: usize) -> Result<(), Stop> {
+    for result in function.results(call).skip(first) {
+        if function.is_read(result) {
+            let ty = function[result].ty;
+            let nothing = function.create(NewOp::reading(UNDEF, &[]).making(&[ty]));
+            function.insert_before(nothing, call)?;
+            function.replace_all_uses_with(result, function.result(nothing));
+        }
+    }
+    Ok(())
+}
+
+/// Every return of the function, in the order of its blocks.
+fn exits_of(function: &Function) -> Vec<OpId> {
+    let mut ops = walk(function);
+    ops.retain(|op| function[*op].kind == RETURN);
+    ops
+}
+
+/// Whether two values may be the halves of one product, sum or difference:
+/// where `is_upper_half` of `passes/pairs.py` says so, and more often. A yes
+/// too many costs time and never an answer.
+fn may_be_upper_half(function: &Function, high: ValueId, low: ValueId) -> bool {
+    let kind = |value: ValueId| function.maker(value).map(|maker| function[maker].kind);
+    let Some(maker) = function.maker(high) else {
+        return false;
+    };
+    match function[maker].kind {
+        SUBPIECE => kind(low) == Some(INT_MULT),
+        INT_ADD | INT_SUB => {
+            let widened = |side: &ValueId| kind(*side) == Some(INT_ZEXT);
+            kind(low) == kind(high) && function[maker].operands.iter().any(widened)
+        }
+        _ => false,
+    }
+}
+
+/// `join_returns`, for a function no caller is known to take two registers
+/// from: every return hands back what the first register holds, and not the
+/// second. One that may hand back both is left to the Python.
+pub(crate) fn trim_returns(function: &mut Function) -> Result<(), Stop> {
+    let mut exits = exits_of(function);
+    exits.retain(|exit| function[*exit].operands.len() > SECOND);
+    let halves = |exit: &OpId| {
+        let values = &function[*exit].operands;
+        may_be_upper_half(function, values[SECOND], values[0])
+    };
+    if !exits.is_empty() && exits.iter().all(halves) {
+        return Err(TWO_REGISTERS);
+    }
+    for exit in exits {
+        let kept = Operands::from_slice(&function[exit].operands[..SECOND]);
+        replace_return(function, exit, &kept)?;
+    }
+    Ok(())
+}
+
+/// Why a function is left to the Python for a result of two registers.
+const TWO_REGISTERS: Stop = Stop::NotRepeated("a result that takes two registers");
+
+/// Stop when the function reads the second register of a call's result:
+/// where `find_pairs` finds something.
+fn none_in_two_registers(function: &Function) -> Result<(), Stop> {
+    for op in walk(function) {
+        if matches!(function[op].kind, CALL | CALLIND | HIGH_CALL)
+            && let Some(second) = function.results(op).nth(SECOND)
+            && function.is_read(second)
+        {
+            return Err(TWO_REGISTERS);
+        }
+    }
+    Ok(())
+}
+
+/// A return of `values` in place of `exit`. It carries what the old one
+/// carried: the address it came from.
+fn replace_return(function: &mut Function, exit: OpId, values: &[ValueId]) -> Result<(), Stop> {
+    let carried = function[exit].carried;
+    let made = function.create(NewOp::reading(RETURN, values).carrying(carried));
+    function.insert_before(made, exit)?;
+    function.erase_op(exit, true)
 }
 
 /// One past the last byte of a place, as a number that cannot go round.
@@ -392,6 +532,7 @@ pub(crate) fn own_signature(
     function: &mut Function,
     conventions: &Conventions,
 ) -> Result<Signature, Stop> {
+    none_in_two_registers(function)?;
     reals::none_returned(function, conventions)?;
     let ops = walk(function);
     let mut params = 0;
@@ -402,10 +543,7 @@ pub(crate) fn own_signature(
         }
     }
 
-    let exits: Vec<OpId> = ops
-        .into_iter()
-        .filter(|op| function[*op].kind == RETURN)
-        .collect();
+    let exits = exits_of(function);
     let mut returns = false;
     for exit in &exits {
         returns |= hands_back(function, conventions, *exit)?;
@@ -417,11 +555,7 @@ pub(crate) fn own_signature(
             .copied()
             .take(usize::from(returns))
             .collect();
-        // It carries what the old one carried: the address it came from.
-        let carried = function[exit].carried;
-        let made = function.create(NewOp::reading(RETURN, &kept).carrying(carried));
-        function.insert_before(made, exit)?;
-        function.erase_op(exit, true)?;
+        replace_return(function, exit, &kept)?;
     }
     reals::none_read(function, conventions)?;
     Ok(Signature {
@@ -666,6 +800,11 @@ mod tests {
         let values = [made, unknown, unknown];
         let counted = argument_count(&function, &mut calls, format(2, 0), &values);
         assert_eq!(counted, Ok(2));
+        // More is asked for than there are registers for.
+        let counted = argument_count(&function, &mut calls, format(2, 0), &[text, made, made]);
+        let stop = Stop::NotRepeated("arguments passed on the stack");
+        assert_eq!(counted, Err(stop));
+        calls.asked.pop();
         // The call has fewer registers than reach the format.
         let counted = argument_count(&function, &mut calls, format(1, 3), &values);
         assert_eq!(counted, Ok(1));
@@ -714,6 +853,7 @@ mod tests {
         let named = Called {
             name: Some(7),
             count: Count::Exactly(2),
+            gives: Gives::Unknown,
         };
         calls.at.insert(0x2000, named);
         trim_calls(&mut function, &conventions(), &mut calls).unwrap();
@@ -736,6 +876,92 @@ mod tests {
                         v4 = call[->2000 out(2:0:8) @1000](v0); return[@1009](v4)";
         assert_eq!(text(&function), [expected]);
         assert_eq!(calls.asked, [Question::At(0x2000)]);
+    }
+
+    /// A function that calls 0x2000, stores what the call leaves in each of
+    /// its three result registers, and returns the last of them.
+    fn giving_three() -> Function {
+        let mut build = Build::new(&[64]);
+        let block = build.block(&[]);
+        let outputs = [register(0, 8), register(64, 8), register(8, 8)];
+        let carried = registers(Some(0x2000), &[], &outputs);
+        let call = build.carrying(block, CALL, carried, &[], &[QUAD, QUAD, QUAD], &[]);
+        let first = build.result(call);
+        let results = [0, 1, 2].map(|index| ValueId::new(first.index() + index));
+        for value in &results[..2] {
+            build.carrying(
+                block,
+                STORE,
+                Carried::default(),
+                &[*value, *value],
+                &[],
+                &[],
+            );
+        }
+        ret(&mut build, block, &[results[0], results[1], results[2]]);
+        build.done()
+    }
+
+    #[test]
+    fn what_a_callee_does_not_give_is_nothing_known() {
+        let after = |gives| {
+            let mut function = giving_three();
+            let mut calls = Callees::default();
+            calls.at.insert(0x2000, Called { gives, ..NOBODY });
+            trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+            text(&function).remove(0)
+        };
+        let count = |gives| after(gives).matches("= undef()").count();
+        assert_eq!(count(Gives::Unknown), 0);
+        assert_eq!(count(Gives::One), 1);
+        assert_eq!(count(Gives::Nothing), 3);
+        assert!(after(Gives::One).ends_with("return[@1009](v3, v4, v6)"));
+        let numbers = [0, 1, 2, 3, 4].map(Gives::from_number);
+        let (nothing, one) = (Some(Gives::Nothing), Some(Gives::One));
+        assert_eq!(numbers, [nothing, one, None, None, Some(Gives::Unknown)]);
+    }
+
+    #[test]
+    fn the_second_register_after_a_call_is_not_set_by_it() {
+        let function = giving_three();
+        let set = [0, 1, 2].map(|index| is_set(&function, ValueId::new(index)));
+        assert_eq!(set, [Ok(true), Ok(true), Ok(false)]);
+    }
+
+    #[test]
+    fn a_return_hands_back_the_first_register_alone() {
+        let mut function = giving_three();
+        trim_returns(&mut function).unwrap();
+        assert!(text(&function)[0].ends_with("return[@1009](v0, v1)"));
+        assert_eq!(none_in_two_registers(&function), Ok(()));
+        assert_eq!(none_in_two_registers(&giving_three()), Err(TWO_REGISTERS));
+    }
+
+    #[test]
+    fn a_return_of_what_may_be_two_halves_is_left_to_the_python() {
+        // The low half worked out by `low`, and the high one as `high` of it
+        // and of a flag widened by `widened`.
+        let trimmed = |high: u32, low: u32, widened: u32| {
+            let mut build = Build::new(&[64]);
+            let block = build.block(&[]);
+            let a = input(&mut build, block, register(0, 8));
+            let low = build.op(block, low, &[a, a], QUAD);
+            let flag = build.op(block, widened, &[a], QUAD);
+            let high = build.op(block, high, &[a, flag], QUAD);
+            ret(&mut build, block, &[low, a, high]);
+            trim_returns(&mut build.done())
+        };
+        for (high, low) in [(INT_ADD, INT_ADD), (INT_SUB, INT_SUB), (SUBPIECE, INT_MULT)] {
+            assert_eq!(trimmed(high, low, INT_ZEXT), Err(TWO_REGISTERS));
+        }
+        for (high, low, widened) in [
+            (INT_ADD, INT_SUB, INT_ZEXT),
+            (INT_ADD, INT_ADD, LOAD),
+            (SUBPIECE, INT_ADD, INT_ZEXT),
+            (INT_MULT, INT_MULT, INT_ZEXT),
+        ] {
+            assert_eq!(trimmed(high, low, widened), Ok(()));
+        }
     }
 
     #[test]
@@ -762,6 +988,7 @@ mod tests {
         let named = Called {
             name: None,
             count: Count::Exactly(2),
+            gives: Gives::Unknown,
         };
         calls.at.insert(0x2000, named);
         trim_calls(&mut function, &conventions(), &mut calls).unwrap();
@@ -805,6 +1032,7 @@ mod tests {
         let named = Called {
             name: Some(3),
             count: Count::AsSet,
+            gives: Gives::Unknown,
         };
         calls.through.insert(0x3000, named);
         trim_calls(&mut function, &conventions(), &mut calls).unwrap();

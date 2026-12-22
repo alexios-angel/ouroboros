@@ -30,6 +30,8 @@ class Prototype:
     stack_arguments: int | None
     integer_result: str | None
     float_result: str | None
+    # The register the upper half of a result is in that the first is too narrow for.
+    second_result: str | None
     # Registers a call leaves as they were.
     unaffected: frozenset[str]
     # Registers a call overwrites.
@@ -75,11 +77,18 @@ def _prototype(node: list[Any]) -> Prototype:
             (floats if _is_float(entry) else integers).append(place[1]["name"])
         elif place[0] == "addr" and place[1].get("space") == "stack" and stack is None:
             stack = int(place[1]["offset"], 0)
+    outputs = _entries(_child(node, "output"))
     results = {
         _is_float(entry): entry[3][0][1]["name"]
-        for entry in reversed(_entries(_child(node, "output")))
+        for entry in reversed(outputs)
         if entry[3][0][0] == "register"
     }
+    # A register for whole numbers after the first, or the first piece of two that are joined.
+    seconds = [
+        entry[3][0][1].get("name") or entry[3][0][1].get("piece1")
+        for entry in outputs
+        if not _is_float(entry)
+    ][1:]
     pop = node[1].get("extrapop", "unknown")
     return Prototype(
         name=node[1]["name"],
@@ -88,6 +97,7 @@ def _prototype(node: list[Any]) -> Prototype:
         stack_arguments=stack,
         integer_result=results.get(False),
         float_result=results.get(True),
+        second_result=seconds[0] if seconds else None,
         unaffected=_registers(_child(node, "unaffected")),
         killed_by_call=_registers(_child(node, "killedbycall")),
         extra_pop=None if pop == "unknown" else int(pop, 0),
@@ -105,6 +115,8 @@ class Conventions:
     call_fixups: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The bytes a `wchar_t` takes; 2, as in Ghidra, where the compiler does not say.
     wide_char_size: int = 2
+    # What the processor's own file says is in a register when any function starts.
+    entered: dict[str, int] = field(default_factory=dict)
 
 
 def compiler_id(language: Language, compiler: str) -> str:
@@ -139,7 +151,17 @@ def conventions(language: Language, compiler: str) -> Conventions:
                     wide_char_size = int(part[1]["value"])
     if default is None:
         raise ValueError(f"no default calling convention for {compiler}")
-    return Conventions(default, prototypes, stack_pointer, fixups, wide_char_size)
+    entered = _entered(language)
+    return Conventions(default, prototypes, stack_pointer, fixups, wide_char_size, entered)
+
+
+def _entered(language: Language) -> dict[str, int]:
+    """The registers a `.pspec` file says hold a number wherever a function starts, as the
+    direction flag of x86 is 0."""
+    processor = language.spec("pspec", language.spec_ids("pspec")[0])
+    groups = [group for node in processor[3] if node[0] == "context_data" for group in node[3]]
+    kept = [node[1] for group in groups if group[0] == "tracked_set" for node in group[3]]
+    return {one["name"]: int(one["val"], 0) for one in kept}
 
 
 @dataclass(slots=True, frozen=True)

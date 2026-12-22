@@ -588,6 +588,11 @@ class ProgramDB:
             (address,),
         ).fetchone()
 
+    def gives_pair(self, entry: int) -> bool:
+        """Whether a caller was seen to read both registers of what the function at `entry`
+        gives."""
+        return bool(self.meta(f"pair.{entry:x}"))
+
     def add_import(self, slot: int, name: str, library: str = "") -> None:
         self._db.execute("INSERT OR REPLACE INTO imports VALUES (?, ?, ?)", (slot, name, library))
 

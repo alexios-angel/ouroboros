@@ -8,24 +8,21 @@ uint64_t entry(void)
 }
 
 /* 64 by 64 bit multiply with a 128-bit result. */
-uint64_t mul128(uint64_t a, uint64_t b)
+unsigned __int128 mul128(uint64_t a, uint64_t b)
 {
-    return b * a;
+    return (unsigned __int128)b * (unsigned __int128)a;
 }
 
 /* a times b over divisor, with a 128-bit product in between. */
 uint64_t muldiv(uint64_t a, uint64_t b, uint64_t divisor)
 {
-    uint64_t local_1;
-
-    local_1 = compiler_rt.udivmod.__udivti3(b * a, (uint64_t)(((unsigned __int128)b * (unsigned __int128)a) >> 64), divisor, 0);
-    return local_1;
+    return (uint64_t)((unsigned __int128)b * (unsigned __int128)a / (unsigned __int128)divisor);
 }
 
 /* Adds two 128-bit integers passed as halves. */
-uint64_t add128(uint64_t a_low, uint64_t a_high, uint64_t b_low)
+unsigned __int128 add128(uint64_t a_low, uint64_t a_high, uint64_t b_low, uint64_t b_high)
 {
-    return b_low + a_low;
+    return ((unsigned __int128)b_high << 64 | b_low) + ((unsigned __int128)a_high << 64 | a_low);
 }
 
 double average(uint64_t values, uint32_t count)

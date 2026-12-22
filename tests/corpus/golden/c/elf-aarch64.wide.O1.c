@@ -7,22 +7,19 @@ uint64_t entry(void)
     return local_1;
 }
 
-uint64_t mul128(uint64_t param_1, uint64_t param_2)
+unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
 {
-    return param_2 * param_1;
+    return (unsigned __int128)param_2 * (unsigned __int128)param_1;
 }
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    uint64_t local_1;
-
-    local_1 = compiler_rt.udivmod.__udivti3(param_2 * param_1, (uint64_t)(((unsigned __int128)param_2 * (unsigned __int128)param_1) >> 64), param_3, 0);
-    return local_1;
+    return (uint64_t)((unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3);
 }
 
-uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3)
+unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return param_3 + param_1;
+    return ((unsigned __int128)param_4 << 64 | param_3) + ((unsigned __int128)param_2 << 64 | param_1);
 }
 
 double average(uint64_t param_1, uint32_t param_2)

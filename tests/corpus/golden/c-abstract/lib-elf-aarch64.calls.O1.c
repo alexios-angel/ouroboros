@@ -1,7 +1,7 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010924. */
 
-uint64_t FUN_01010744(void)
+void FUN_01010744(void)
 {
     abort();
 }
@@ -33,10 +33,11 @@ uint64_t fresh(void)
     return 3;
 }
 
-uint64_t stops(uint64_t param_1)
+void stops(uint32_t param_1)
 {
-    if ((uint32_t)param_1 != 7) return param_1;
-    exit(1);
+    if (param_1 == 7) {
+        exit(1);
+    }
 }
 
 int main(uint32_t argc, char **argv)
@@ -44,7 +45,7 @@ int main(uint32_t argc, char **argv)
     uint32_t local_1 = length();
     uint32_t local_2 = copied(argc);
     uint32_t local_3 = fresh();
-    stops((uint64_t)argc);
+    stops(argc);
     printf("%d %d %d %d\n", local_1, local_2, local_3, argc);
     return *argv == 0;
 }

@@ -143,12 +143,12 @@ def test_the_high_output_asks_for_structures_unless_told_not_to() -> None:
     assert PassPipeline().given() == {}
     types = {"structures": True, "structure_arrays": True, "standard_main": True}
     types["text_lines"] = True
-    high = {"types": types, "heritage": {"stack_arguments": True, "whole_objects": True}}
+    high = {"types": types}
     assert PassPipeline(emitter="c-high").given() == high
     assert PassPipeline(emitter="c-abstract").given() == {**high, "c_outline": ABSTRACT}
     types = {"structures": False, "standard_main": False, "text_lines": False}
     types["structure_arrays"] = False
-    told = {"types": types, "heritage": {"stack_arguments": False, "whole_objects": False}}
+    told = {"types": types}
     assert PassPipeline(options=told, emitter="c++-high").given() == told
 
 

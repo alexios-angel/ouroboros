@@ -122,26 +122,23 @@ uint64_t frame_dummy(void)
 /* Starts a child process that runs /bin/true, and waits for it. */
 uint64_t main(void)
 {
-    uint8_t frame_14;
+    uint32_t frame_14;
     uint64_t local_1;
     uint64_t local_2;
-    uint64_t local_3;
-    uint8_t frame_13;
 
-    *(uint32_t *)&frame_14 = 0;
+    frame_14 = 0;
     local_1 = fork();
     if ((uint32_t)local_1 == 0) {
         /* in the child process */
         execl("/bin/true", "true", 0);
-        local_2 = _exit(127);
-        local_3 = local_2;
+        _exit(127);
     } else {
         /* in the parent process */
         waitpid((uint64_t)(uint32_t)local_1, &frame_14, 0);
-        __printf_chk(2, "child %d\n", (uint64_t)frame_13);
-        local_3 = 0;
+        __printf_chk(2, "child %d\n", (uint64_t)*(uint8_t *)(&frame_14 + 1));
+        local_2 = 0;
     }
-    return local_3;
+    return local_2;
 }
 
 void _fini(void)

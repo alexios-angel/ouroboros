@@ -7,13 +7,16 @@ int main(void)
 
     *(uint32_t *)frame_14 = 0;
     uint64_t local_1 = fork();
+    uint64_t local_2;
     if ((uint32_t)local_1 == 0) {
         /* in the child process */
         execl("/bin/true", "true", 0);
         _exit(127);
+    } else {
+        /* in the parent process */
+        waitpid(local_1, frame_14, 0);
+        printf("child %d\n", *(uint8_t *)(frame_14 + 1));
+        local_2 = 0;
     }
-    /* in the parent process */
-    waitpid(local_1, frame_14, 0);
-    printf("child %d\n", *(uint8_t *)(frame_14 + 1));
-    return 0;
+    return local_2;
 }

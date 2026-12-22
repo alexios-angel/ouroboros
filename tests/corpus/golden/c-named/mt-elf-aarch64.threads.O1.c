@@ -12,12 +12,12 @@ uint64_t entry(void)
 uint64_t main(void)
 {
     uint64_t frame_8;
-    uint8_t frame_28[32];
+    uint64_t frame_28;
 
     pthread_create(&frame_8, 0, worker, 1000);
-    pthread_create(frame_28, 0, worker, 0x7d0);
+    pthread_create(&frame_28, 0, worker, 0x7d0);
     pthread_join(frame_8, 0);
-    pthread_join(*(uint64_t *)frame_28, 0);
+    pthread_join(frame_28, 0);
     printf("%ld\n", total);
     return 0;
 }

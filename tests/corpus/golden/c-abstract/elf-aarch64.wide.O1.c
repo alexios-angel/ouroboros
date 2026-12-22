@@ -1,19 +1,19 @@
 /* Left out as start-up code the C library and the linker add: entry, __libc_csu_init,
    __libc_csu_fini, FUN_01010ca0, FUN_01010ca4. */
 
-uint64_t mul128(uint64_t param_1, uint64_t param_2)
+unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
 {
-    return param_2 * param_1;
+    return (unsigned __int128)param_2 * (unsigned __int128)param_1;
 }
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    return compiler_rt.udivmod.__udivti3(param_2 * param_1, (uint64_t)(((unsigned __int128)param_2 * (unsigned __int128)param_1) >> 64), param_3, 0);
+    return (unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3;
 }
 
-uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3)
+unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return param_3 + param_1;
+    return (((unsigned __int128)param_4 << 64) | param_3) + (((unsigned __int128)param_2 << 64) | param_1);
 }
 
 double average(double *param_1, uint32_t param_2)

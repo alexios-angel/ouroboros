@@ -308,14 +308,28 @@ def test_calling_conventions_come_from_the_compiler_spec() -> None:
         gcc = conventions(language, "gcc")
         assert gcc.stack_pointer == "RSP"
         assert gcc.default.integer_arguments == ("RDI", "RSI", "RDX", "RCX", "R8", "R9")
-        assert gcc.default.integer_result == "RAX"
+        assert (gcc.default.integer_result, gcc.default.second_result) == ("RAX", "RDX")
         assert "RBX" in gcc.default.unaffected and "RBX" not in gcc.default.killed_by_call
         windows = conventions(language, "windows")
         assert windows.default.integer_arguments == ("RCX", "RDX", "R8", "R9")
-        assert windows.default.stack_arguments == 40
+        assert windows.default.stack_arguments == 40 and windows.default.second_result is None
         assert "__chkstk" in windows.call_fixups["alloca_probe"]
+        # The processor's own file says that string instructions go upwards.
+        assert gcc.entered == windows.entered == {"DF": 0}
     finally:
         language.close()
+    arm = Language("AARCH64:LE:64:v8A")
+    try:
+        found = conventions(arm, "default")
+        assert (found.default.second_result, found.entered) == ("x1", {})
+    finally:
+        arm.close()
+    # On 32-bit x86 the first register is one piece of a pair.
+    small = Language("x86:LE:32:default")
+    try:
+        assert conventions(small, "gcc").default.second_result == "EDX"
+    finally:
+        small.close()
 
 
 @pytest.mark.parametrize(

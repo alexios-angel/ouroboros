@@ -10,7 +10,7 @@
   {
    "answer": "{\"comment\": \"Adds the lowest and the highest byte of x.\", \"names\": {\"param_1\": \"x\"}}",
    "function": "0x1010764",
-   "hash": "ba0809fa7db72b6cd9a62ed222b8a76c3848528b29cd9442637a2ae4214e8bde",
+   "hash": "b12f4cd1786a1d442056dfb0d11a1eec1ee166a5bb879d359217ebe256dab7dd",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -24,7 +24,7 @@
   {
    "answer": "{\"comment\": \"Gives x back, and ends the program when x is 7.\", \"names\": {\"param_1\": \"x\"}}",
    "function": "0x1010808",
-   "hash": "fbdcf5d128bb0d7f820d1829b1dc81db5071ce3c67cbaab41b8e0ec103a8177e",
+   "hash": "1ed87c383c05249bf15fb70e14dbc381390eab471ebfbf5079b350a717aa9bf7",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

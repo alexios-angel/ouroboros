@@ -2,19 +2,19 @@
    FUN_00101030, FUN_00101040, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
-uint64_t mul128(uint64_t param_1, uint64_t param_2)
+unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
 {
-    return param_2 * param_1;
+    return (unsigned __int128)param_2 * (unsigned __int128)param_1;
 }
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    return __udivti3(param_2 * param_1, (uint64_t)(((unsigned __int128)param_2 * (unsigned __int128)param_1) >> 64), param_3, 0);
+    return (unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3;
 }
 
-uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
+unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return param_3 + param_1;
+    return (((unsigned __int128)param_4 << 64) | param_3) + (((unsigned __int128)param_2 << 64) | param_1);
 }
 
 double average(double *param_1, int32_t param_2)
@@ -50,7 +50,8 @@ int main(int argc, char **argv)
 {
     uint64_t frame_58[5] = {0x3ff8000000000000, 0x4004000000000000, 0x400c000000000000, 0x4012000000000000};
 
-    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, muldiv(1000000007, (int64_t)argc, 3), average(frame_58, 4), (double)scale(1.25f, argc), (uint64_t)rotl(0xdeadbeef, argc), (uint64_t)popcount(mul128(0x123456789abcdef, (int64_t)argc + 0xffff)), (uint64_t)hash(*argv));
+    unsigned __int128 local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), muldiv(1000000007, (int64_t)argc, 3), average(frame_58, 4), (double)scale(1.25f, argc), (uint64_t)rotl(0xdeadbeef, argc), (uint64_t)popcount((uint64_t)local_1), (uint64_t)hash(*argv));
     return add128((int64_t)argc, (uint64_t)((__int128)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
 }
 

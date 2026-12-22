@@ -200,8 +200,7 @@ uint32_t max_of(uint64_t values, uint32_t count)
 
 uint64_t main(int32_t argc)
 {
-    uint8_t frame_50[16];
-    uint8_t frame_40[16];
+    uint8_t frame_50[32];
     uint64_t local_1;
     uint64_t local_2;
     uint64_t local_3;
@@ -216,7 +215,7 @@ uint64_t main(int32_t argc)
     uint64_t local_12;
 
     *(unsigned __int128 *)frame_50 = 0x736f726f626f72756f;
-    *(unsigned __int128 *)frame_40 = 0;
+    *(unsigned __int128 *)(frame_50 + 16) = 0;
     local_1 = strlen(frame_50);
     local_2 = local_1 >> 1;
     if (local_2 != 0) {

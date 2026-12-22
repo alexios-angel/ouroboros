@@ -73,6 +73,9 @@ pub struct Conventions {
     /// Whether the most significant byte comes first in memory, which is
     /// where the stack frame is.
     pub memory_bigendian: bool,
+    /// The registers known to hold a number wherever a function starts, as
+    /// the direction flag of x86 is 0, each with the number.
+    pub entered: Vec<(Place, u64)>,
 }
 
 impl Conventions {
@@ -588,17 +591,23 @@ impl Promotion<'_> {
     }
 
     /// `on_entry`: what a variable held when the function was entered, a
-    /// `pcode.input` put before everything else in the first block.
+    /// `pcode.input` or the number it is known to be, put before everything
+    /// else in the first block.
     fn on_entry(&mut self, function: &mut Function, key: Place) -> Result<ValueId, Stop> {
         if let Some(found) = self.inputs.get(&key) {
             return Ok(*found);
         }
-        let ty = int_type(function, u64::from(key.size))?;
-        let carried = function.records.id_of(Carried {
-            at: None,
-            more: More::Place(key),
-        });
-        let made = function.create(NewOp::reading(INPUT, &[]).making(&[ty]).carrying(carried));
+        let known = self.conventions.entered.iter().find(|it| it.0 == key);
+        let made = if let Some((_, held)) = known {
+            constant_of(function, Number::from(*held), key.size)?
+        } else {
+            let ty = int_type(function, u64::from(key.size))?;
+            let carried = function.records.id_of(Carried {
+                at: None,
+                more: More::Place(key),
+            });
+            function.create(NewOp::reading(INPUT, &[]).making(&[ty]).carrying(carried))
+        };
         let first = function[self.entry]
             .first_op
             .ok_or(Stop::NotRepeated("the first block holds nothing"))?;
@@ -1136,6 +1145,22 @@ mod tests {
         );
         assert_eq!(function[split].handed, [0, 2]);
         assert_eq!(readers(&function, ValueId::new(9)), [(split.0, 1)]);
+    }
+
+    #[test]
+    fn a_register_known_on_entry_is_its_number() {
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[]);
+        let first = read(&mut build, entry, KEPT, BYTE);
+        let second = read(&mut build, entry, KEPT, BYTE);
+        leave(&mut build, entry, &[first, second]);
+        let mut function = build.done();
+        let known = Conventions {
+            entered: vec![(KEPT, 1)],
+            ..conventions()
+        };
+        promote(&mut function, &known, &[KEPT]).unwrap();
+        assert_eq!(text(&function), ["^0(): v2 = const 1; return(v2, v2)"]);
     }
 
     #[test]

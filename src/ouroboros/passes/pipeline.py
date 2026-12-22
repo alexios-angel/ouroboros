@@ -74,7 +74,7 @@ HIGH_PASSES = (
 _DECLARE = HIGH_PASSES.index("c_declare")
 ABSTRACT_PASSES = (*HIGH_PASSES[:_DECLARE], "cs", *HIGH_PASSES[_DECLARE:])
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 7
+PASS_SET_VERSION = 8
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -152,6 +152,8 @@ class Made:
     signature: Any = None
     findings: list[tuple[int, str, str]] = field(default_factory=list)
     accesses: list[tuple[int, int, int, str]] = field(default_factory=list)
+    # The functions it takes a result of two registers from.
+    pairs: list[int] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -179,10 +181,10 @@ class PassPipeline:
 
     def given(self) -> dict[str, dict[str, Any]]:
         """The options the passes are given: those named and, for output printed from C's
-        syntax tree, pointers to structures and to arrays of them recovered, text of
-        several lines taken for a string, and what a call of the printf family is passed
-        on the stack read off it, and for the abstract output, work written out in place
-        tried against the algorithms programmers name, unless the options say otherwise."""
+        syntax tree, pointers to structures and to arrays of them recovered and text of
+        several lines taken for a string, and for the abstract output, work written out in
+        place tried against the algorithms programmers name, unless the options say
+        otherwise."""
         if not self.emitter.endswith(("-high", "-abstract")):
             return self.options
         types = {
@@ -192,12 +194,7 @@ class PassPipeline:
             "text_lines": True,
             **self.options.get("types", {}),
         }
-        heritage = {
-            "stack_arguments": True,
-            "whole_objects": True,
-            **self.options.get("heritage", {}),
-        }
-        given = {**self.options, "types": types, "heritage": heritage}
+        given = {**self.options, "types": types}
         if self.emitter.endswith("-abstract"):
             outline = {"abstractions": True, **self.options.get("c_outline", {})}
             given["c_outline"] = outline
@@ -234,6 +231,7 @@ class PassPipeline:
             context.notes.get("signature"),
             list(context.notes.get("findings", ())),
             list(context.notes.get("accesses", ())),
+            list(context.notes.get("pairs", ())),
         )
 
     def begin(self, context: FunctionContext, hold: bool = False) -> ModuleOp:
@@ -290,6 +288,12 @@ class PassPipeline:
             )
         if made.signature is not None:
             program.set_function(entry, signature=json.dumps(made.signature))
+        for callee in made.pairs:
+            function = program.function_at(callee)
+            if function is not None and not function.thunk and not program.gives_pair(callee):
+                # It is done again, to give back both halves.
+                program.set_meta(f"pair.{callee:x}", 1)
+                self.queued(program, callee)
 
     def decompile(self, analysis: Analysis, entry: int) -> str:
         """Decompile the function at `entry`, store its text and signature, and return the text."""
@@ -314,6 +318,7 @@ class PassPipeline:
         settings = [PASS_SET_VERSION, self.steps(), self.given(), self.emitter]
         # Only a version that was asked for is counted, so older fingerprints stand.
         settings += [self.version] if self.version else []
+        settings += ["pair"] if program.gives_pair(entry) else []
         digest.update(json.dumps(settings, sort_keys=True).encode())
         if "c_outline" in self.steps():
             # Outlining may write a function's work as a call of any other.
@@ -348,11 +353,16 @@ class PassPipeline:
             if function is None or function.thunk:
                 continue
             if known.get(entry) != self.fingerprint(analysis, entry):
-                queued += program.execute(
-                    "INSERT OR IGNORE INTO decompile_queue (function) VALUES (?)", (entry,)
-                ).rowcount
+                queued += self.queued(program, entry)
         program.commit()
         return queued
+
+    @staticmethod
+    def queued(program: ProgramDB, entry: int) -> int:
+        """Put a function at the end of the queue; 0 for one that is in it already."""
+        return program.execute(
+            "INSERT OR IGNORE INTO decompile_queue (function) VALUES (?)", (entry,)
+        ).rowcount
 
     def work(
         self, analysis: Analysis, limit: int | None = None, jobs: int = 1
@@ -421,10 +431,7 @@ class PassPipeline:
                         for caller in callers_of(analysis, entry, longest):
                             if again.get(caller, 0) < REDO_LIMIT:
                                 again[caller] = again.get(caller, 0) + 1
-                                program.execute(
-                                    "INSERT OR IGNORE INTO decompile_queue (function) VALUES (?)",
-                                    (caller,),
-                                )
+                                self.queued(program, caller)
                     program.commit()
                     done += 1
                     yield entry, result

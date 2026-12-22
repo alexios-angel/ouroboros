@@ -48,8 +48,15 @@ from ouroboros.passes import heritage as heritage_module
 from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frame import recover_frame
+from ouroboros.passes.pairs import join_returns
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
-from ouroboros.passes.prototype import Calls, integer_registers, recover_signature, trim_calls
+from ouroboros.passes.prototype import (
+    Calls,
+    integer_registers,
+    recover_signature,
+    stacked_of,
+    trim_calls,
+)
 from ouroboros.passes.reals import reals_of
 from ouroboros.passes.ssa import (
     REGISTER,
@@ -61,6 +68,7 @@ from ouroboros.passes.ssa import (
     cover,
     promote,
     register_key,
+    second_register,
     to_cf,
 )
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -897,18 +905,25 @@ def corpus_functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tupl
 
 
 # The step of `heritage` that finds what each call is passed. The compiled twins leave a
-# function that works on floating-point numbers to the Python there.
+# function to the Python there that works on floating-point numbers, that has to do with a
+# result of two registers, or that passes a call more than the registers hold.
 TRIM = 7
 # How many functions of the whole corpus those are.
-ON_REALS = 9
+LEFT_TO_PYTHON = 26
+# Those of `wide.c` among them, and the programs whose `main` has so much printed at once.
+ON_WIDE_NUMBERS = ("average", "scale", "main", "mul128", "add128", "muldiv")
+PRINTS_MUCH = ("basic.O2", "basic.stripped", "data.O0", "data.O2")
+PRINTS_MUCH = (*(f"-x86_64-{name}" for name in PRINTS_MUCH), "mba.O0", "mba.O1", "vm.O0", "vm.O1")
 
 
-def works_on_reals(analysis: Analysis, entry: int) -> bool:
-    """Whether a function of the corpus works on floating-point numbers: three of `wide.c` do."""
+def left_to_python(analysis: Analysis, entry: int) -> bool:
+    """Whether the compiled twins leave a function of the corpus to the Python."""
     function = analysis.program.function_at(entry)
     assert function is not None
-    wide = "-wide." in analysis.program.path.parent.name
-    return wide and function.name in ("average", "scale", "main")
+    built = analysis.program.path.parent.name
+    if "-wide." in built:
+        return function.name in ON_WIDE_NUMBERS
+    return function.name == "main" and built.endswith(PRINTS_MUCH)
 
 
 def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
@@ -931,7 +946,7 @@ def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
         lambda: call_effects(region, language, prototype, pointer),
         covered,
         lambda: clobber(region, language, prototype, places),
-        lambda: promote(region, places),
+        lambda: promote(region, places, heritage_module.entered(language, analysis.conventions)),
         lambda: simplify_module._rounds(region, (simplify_module.GROUP,)),
     ]
 
@@ -946,10 +961,15 @@ def heritage_steps(
     recovers the stack frame gives the frame. `calls` answers where each call goes, in
     place of the program.
     """
-    integers, result = integer_registers(analysis.language, analysis.conventions.default)
+    language, prototype = analysis.language, analysis.conventions.default
+    integers, result = integer_registers(language, prototype)
     asked = Calls(analysis.program) if calls is None else calls
     how = reals_of(analysis)
     context = FunctionContext(analysis, 0)
+
+    def trimmed() -> None:
+        trim_calls(region, asked, integers, stacked_of(analysis), how)
+        join_returns(region, second_register(language, prototype), False)
 
     def rounds() -> bool:
         return simplify_module._rounds(region, (simplify_module.GROUP,))
@@ -960,7 +980,7 @@ def heritage_steps(
 
     return [
         *ssa_steps(analysis, region),
-        lambda: trim_calls(region, asked, integers, how=how),
+        trimmed,
         rounds,
         lambda: recover_signature(region, integers, result, how)[0],
         lambda: heritage_module.drop_stack_checks(region),

@@ -162,19 +162,17 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint64_t frame_28;
-    uint64_t frame_20;
-    uint64_t frame_18;
+    uint8_t frame_28[24];
     uint32_t local_1;
     uint64_t local_2;
     uint64_t local_3;
 
-    frame_28 = add;
-    frame_20 = sub;
-    frame_18 = mul;
+    *(uint64_t *)frame_28 = add;
+    *(uint64_t *)(frame_28 + 8) = sub;
+    *(uint64_t *)(frame_28 + 16) = mul;
     counter = counter + 1;
     local_1 = (uint32_t)(((int64_t)param_1 * 0x55555556) >> 32) - (uint32_t)(param_1 >> 31);
-    local_2 = ((uint64_t *)&frame_28)[(int64_t)(int32_t)(param_1 - (local_1 + local_1 + local_1))];
+    local_2 = ((uint64_t *)frame_28)[(int64_t)(int32_t)(param_1 - (local_1 + local_1 + local_1))];
     local_3 = (*(code *)local_2)((uint64_t)param_2, (uint64_t)param_3, (uint64_t)param_3, local_2);
     return local_3;
 }
@@ -195,37 +193,31 @@ uint32_t max_of(uint64_t param_1, int32_t param_2)
 
 uint64_t main(uint32_t param_1, uint64_t param_2)
 {
-    uint64_t frame_58;
-    uint64_t frame_50;
-    uint64_t frame_48;
-    uint64_t frame_40;
-    uint32_t frame_78;
-    uint32_t frame_74;
-    uint32_t frame_70;
-    uint32_t frame_6c;
-    uint32_t frame_68;
-    uint32_t frame_64;
+    uint8_t frame_58[40];
+    uint8_t frame_78[32];
     uint32_t local_1;
-    uint64_t local_2;
+    uint32_t local_2;
     uint64_t local_3;
-    uint32_t local_4;
+    uint64_t local_4;
+    uint32_t local_5;
 
-    frame_58 = 0x6f726f626f72756f;
-    frame_50 = 115;
-    frame_48 = 0;
-    frame_40 = 0;
-    frame_78 = 3;
-    frame_74 = 9;
-    frame_70 = 2;
-    frame_6c = 7;
-    frame_68 = 11;
-    frame_64 = 4;
-    reverse(&frame_58);
-    local_1 = max_of(&frame_78, 6);
-    local_2 = apply(param_1, 6, 7);
-    local_3 = total_name_length(&points, 4);
-    local_4 = dot(&points, ((int64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020);
-    printf("%s %d %zu %d %d %d\n", &frame_58, (uint64_t)local_4, local_3, (uint64_t)(uint32_t)local_2, (uint64_t)local_1);
+    *(uint64_t *)frame_58 = 0x6f726f626f72756f;
+    *(uint64_t *)(frame_58 + 8) = 115;
+    *(uint64_t *)(frame_58 + 16) = 0;
+    *(uint64_t *)(frame_58 + 24) = 0;
+    *(uint32_t *)frame_78 = 3;
+    *(uint32_t *)(frame_78 + 4) = 9;
+    *(uint32_t *)(frame_78 + 8) = 2;
+    *(uint32_t *)(frame_78 + 12) = 7;
+    *(uint32_t *)(frame_78 + 16) = 11;
+    *(uint32_t *)(frame_78 + 20) = 4;
+    reverse(frame_58);
+    local_1 = counter;
+    local_2 = max_of(frame_78, 6);
+    local_3 = apply(param_1, 6, 7);
+    local_4 = total_name_length(&points, 4);
+    local_5 = dot(&points, ((int64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020);
+    printf("%s %d %zu %d %d %d\n", frame_58, (uint64_t)local_5, local_4, (uint64_t)(uint32_t)local_3, (uint64_t)local_2, local_1);
     return 0;
 }
 

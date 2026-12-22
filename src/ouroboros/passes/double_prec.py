@@ -4,7 +4,8 @@ A machine adds two numbers twice its word size in halves: the low halves
 first, then the high halves plus the carry out of the low ones. Read half by
 half that is three operations and a flag. The rules of the `double_prec`
 group write the high half as what it is, the top of one wide addition or
-subtraction, and join two halves of the same wide value back into it.
+subtraction, and join two halves of the same wide value back into it. A
+product twice the word size comes in two halves as well.
 """
 
 from __future__ import annotations
@@ -67,18 +68,28 @@ def high_half_of_a_difference(op: Compute, b: Builder) -> SSAValue | None:
     return _wide(b, "INT_SUB", high, low)
 
 
+def has_low_half(wide: SSAValue, half: SSAValue) -> bool:
+    """Whether the low half of a wide number is `half`: the number is joined of halves, or
+    is a narrow one widened, or both are constants."""
+    known = constant(wide)
+    if known is not None:
+        return constant(half) == known & ((1 << 8 * size_of(half)) - 1)
+    parts = match(wide, "PIECE") or match(wide, "INT_ZEXT") or match(wide, "INT_SEXT")
+    return parts is not None and parts[-1] is half
+
+
 @rule(GROUP, "PIECE")
 def halves_of_one_value(op: Compute, b: Builder) -> SSAValue | None:
-    """Joining the top of a wide sum to the sum of the low halves gives the wide sum."""
+    """Joining the top of a wide sum to the sum of the low halves gives the wide sum. So it
+    is with a difference and a product: no low half depends on a high one."""
     top = match(op.inputs[0], "SUBPIECE")
     if top is None or constant(top[1]) != size_of(op.inputs[1]) or size_of(top[0]) != b.size:
         return None
-    for name in ("INT_ADD", "INT_SUB"):
+    for name in ("INT_ADD", "INT_SUB", "INT_MULT"):
         whole, low = match(top[0], name), match(op.inputs[1], name)
         if whole is None or low is None:
             continue
-        parts = [match(side, "PIECE") for side in whole]
-        if all(p is not None and p[1] is part for p, part in zip(parts, low, strict=True)):
+        if all(has_low_half(side, half) for side, half in zip(whole, low, strict=True)):
             return top[0]
     return None
 

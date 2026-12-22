@@ -35,43 +35,62 @@ uint32_t main(int32_t param_1, uint64_t param_2)
     uint64_t local_1;
     uint64_t local_2;
     uint64_t local_3;
-    uint64_t local_4;
-    bool local_5;
+    uint8_t local_4;
+    uint32_t local_5;
     uint32_t local_6;
     uint64_t local_7;
     uint32_t local_8;
-    uint32_t local_9;
-    uint64_t local_10;
-    uint64_t local_11;
-    uint8_t local_12;
+    uint64_t local_9;
+    uint32_t local_10;
+    uint8_t local_11;
+    uint32_t local_12;
+    uint32_t local_13;
+    uint64_t local_14;
+    uint32_t local_15;
+    uint32_t local_16;
+    uint64_t local_17;
+    uint64_t local_18;
+    uint8_t local_19;
 
     local_1 = (int64_t)param_1 + 0xffff;
     local_2 = local_1 * 0x123456789abcdef;
     local_3 = *(uint64_t *)param_2;
-    if (*(uint8_t *)local_3 != 0) {
-        local_4 = local_3;
-        do {
-            local_5 = *(uint8_t *)(local_4 + 1) != 0;
-            local_4++;
-        } while (local_5);
+    local_4 = *(uint8_t *)local_3;
+    if (local_4 == 0) {
+        local_5 = 0x811c9dc5;
+    } else {
+        local_6 = (uint32_t)local_4;
+        local_7 = local_3;
+        local_8 = 0x811c9dc5;
+        while (1) {
+            local_9 = local_7 + 1;
+            local_10 = (local_6 ^ local_8) * 0x1000193;
+            local_11 = *(uint8_t *)(local_7 + 1);
+            local_12 = (uint32_t)local_11;
+            if (local_11 == 0) break;
+            local_6 = local_12;
+            local_7 = local_9;
+            local_8 = local_10;
+        }
+        local_5 = local_10;
     }
     if (local_2 == 0) {
-        local_6 = 0;
+        local_13 = 0;
     } else {
-        local_7 = local_2;
-        local_8 = 0;
+        local_14 = local_2;
+        local_15 = 0;
         while (1) {
-            local_9 = local_8 + 1;
-            local_10 = local_7 & (local_7 - 1);
-            if (local_10 == 0) break;
-            local_7 = local_10;
-            local_8 = local_9;
+            local_16 = local_15 + 1;
+            local_17 = local_14 & (local_14 - 1);
+            if (local_17 == 0) break;
+            local_14 = local_17;
+            local_15 = local_16;
         }
-        local_6 = local_9;
+        local_13 = local_16;
     }
-    local_11 = (int64_t)param_1 * 0x3b9aca07;
-    local_12 = (uint8_t)param_1 & 0x1f;
-    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_11 - ((uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + ((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_11 << 64 | local_11) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) >> 1)))) * 0xaaaaaaaaaaaaaaab, 3.0, (double)((float)param_1 * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_12) | (0xdeadbeef >> (32 - local_12))), (uint64_t)local_6);
+    local_18 = (int64_t)param_1 * 0x3b9aca07;
+    local_19 = (uint8_t)param_1 & 0x1f;
+    __printf_chk(2, 0x10200c, (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (local_18 - ((uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) - (((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) & 0xfffffffffffffffe) + ((uint64_t)(((unsigned __int128)(uint64_t)((((unsigned __int128)local_18 << 64 | local_18) + ((unsigned __int128)(uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64) << 64 | (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64))) >> 64) * 0xaaaaaaaaaaaaaaab) >> 64) >> 1)))) * 0xaaaaaaaaaaaaaaab, 3.0, (double)((float)param_1 * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_19) | (0xdeadbeef >> (32 - local_19))), (uint64_t)local_13, local_5);
     return param_1 - 1;
 }
 
@@ -124,22 +143,19 @@ uint64_t frame_dummy(void)
     return local_1;
 }
 
-uint64_t mul128(uint64_t param_1, uint64_t param_2)
+unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
 {
-    return param_1 * param_2;
+    return (unsigned __int128)param_1 * (unsigned __int128)param_2;
 }
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    uint64_t local_1;
-
-    local_1 = __udivti3(param_2 * param_1, (uint64_t)(((unsigned __int128)param_2 * (unsigned __int128)param_1) >> 64), param_3, 0);
-    return local_1;
+    return (uint64_t)((unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3);
 }
 
-uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3)
+unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return param_3 + param_1;
+    return ((unsigned __int128)param_4 << 64 | param_3) + ((unsigned __int128)param_2 << 64 | param_1);
 }
 
 double average(uint64_t param_1, int32_t param_2)

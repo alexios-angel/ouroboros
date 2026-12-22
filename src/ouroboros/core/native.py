@@ -56,6 +56,7 @@ _HERITAGE: Final = (
     "passes/heritage.py",
     "passes/ssa.py",
     "passes/prototype.py",
+    "passes/pairs.py",
     "passes/reals.py",
     "passes/lanes.py",
     "passes/frame.py",

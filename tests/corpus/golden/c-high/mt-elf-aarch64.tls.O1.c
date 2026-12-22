@@ -3,7 +3,7 @@
 
 _Thread_local uint64_t mine;
 
-uint64_t FUN_0101065c(void)
+void FUN_0101065c(void)
 {
     abort();
 }

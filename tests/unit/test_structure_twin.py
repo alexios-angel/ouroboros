@@ -21,7 +21,15 @@ from typing import Any, cast
 import pytest
 from tests.support import ADD, copy_of, corpus_functions, leave, noted, regions_of, shape_of
 from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import UNKNOWN_LOC, FileLineColLoc, IntAttr, ModuleOp, StringAttr, i1
+from xdsl.dialects.builtin import (
+    UNKNOWN_LOC,
+    ArrayAttr,
+    FileLineColLoc,
+    IntAttr,
+    ModuleOp,
+    StringAttr,
+    i1,
+)
 from xdsl.ir import Block, Operation, Region
 
 from ouroboros.core import native
@@ -229,11 +237,10 @@ def test_the_pass_by_the_twin_is_the_pass_by_the_python(
         module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         pipeline.run_passes(module, FunctionContext(analysis, entry))
     assert twin().structure_counts()[2] == faults, "the twin failed and left it to the Python"
-    # The twin does all but the few that hold a switch or a computed jump nobody
-    # resolved.
-    assert set(met) == {"done by the twin", WRITTEN_SWITCH, COMPUTED_JUMP}, met
+    # The twin does all but the few that hold a switch.
+    assert set(met) == {"done by the twin", WRITTEN_SWITCH}, met
     done = met["done by the twin"]
-    assert done >= 600 and done > 100 * (met[WRITTEN_SWITCH] + met[COMPUTED_JUMP]), met
+    assert done >= 600 and done > 100 * met[WRITTEN_SWITCH], met
     # The corpus has what no shape below has: a loop made anew for a value of its test
     # that its work reads, one that hands on what it takes in another order, and one
     # that hands one value over twice.
@@ -516,6 +523,17 @@ def kept_from_the_twin(module: ModuleOp, theirs: ModuleOp | None = None) -> None
     assert twin().structure_counts() == counted and shape_of(module) == before
     the_pass_both_ways(structuring.Structuring().apply, module, nowhere(), theirs)
     assert twin().structure_counts() == counted
+
+
+def test_a_computed_jump_nobody_resolved_is_left_to_the_python() -> None:
+    module = laid_out(dict(a="b", b=""))
+    last = body_of(module).blocks[1]
+    given = body_of(module).blocks[0].args[0]
+    assert last.last_op is not None
+    last.erase_op(last.last_op)
+    properties = {"targets": ArrayAttr([])}
+    last.add_op(BranchIndOp.build(operands=[given], successors=[[]], properties=properties))
+    assert both_ways(module, flat.write(body_of(module)).numbers) == COMPUTED_JUMP
 
 
 def test_a_function_that_gives_a_value_back_is_left_to_the_python() -> None:

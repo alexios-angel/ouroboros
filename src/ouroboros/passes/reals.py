@@ -374,7 +374,7 @@ def used_beside(value: SSAValue, call: Operation) -> bool:
 def with_real_result(op: Operation, width: int) -> None:
     """Make a call hand back only its floating-point result, `width` bytes wide."""
     assert isinstance(op, ANY_CALL)
-    real = op.results[-1]
+    real = op.results[1]
     made = type(op).build(
         operands=[*([op.callee] if isinstance(op, CallIndOp) else []), list(op.arguments)],
         properties={**op.properties, "returns_real": UnitAttr()},
@@ -390,7 +390,7 @@ def with_real_result(op: Operation, width: int) -> None:
         block.insert_op_before(zext, op)
         wide = zext.result
     real.replace_all_uses_with(wide)
-    for other in op.results[:-1]:
+    for other in op.results:
         if other.uses:
             lost = UndefOp.build(result_types=[other.type])
             block.insert_op_before(lost, op)
@@ -401,7 +401,7 @@ def with_real_result(op: Operation, width: int) -> None:
 def find_real_results(region: Region) -> None:
     """Take a call whose floating-point result alone is read to return one."""
     for op in [op for op in region.walk() if isinstance(op, ANY_CALL)]:
-        if len(op.results) != 2 or op.results[0].uses:
+        if len(op.results) < 2 or op.results[0].uses:
             continue
         width = read_width(op.results[1], set())
         if width:

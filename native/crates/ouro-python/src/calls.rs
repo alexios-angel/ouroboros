@@ -3,7 +3,7 @@
 //! [`Callees`] is `ouroboros.passes.prototype.Calls` seen from the twin. It
 //! answers the Python's own `trim_calls` as well, so both are told the same.
 
-use ouro_ir::{Called, Calls, Count, Stop};
+use ouro_ir::{Called, Calls, Count, Gives, Stop};
 use pyo3::call::PyCallArgs;
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -13,8 +13,10 @@ use crate::host::{NOT_HELD, ask};
 
 /// A callee as the Python hands it over: the number its name is written as,
 /// when it has a name, then the way its arguments are counted and the two
-/// numbers that go with the way, as `ouro_ir::Count::from_numbers` takes them.
-type Answered = (Option<u32>, u32, u32, u32);
+/// numbers that go with the way, as `ouro_ir::Count::from_numbers` takes them,
+/// and which registers it gives something back in, as
+/// `ouro_ir::Gives::from_number` takes it.
+type Answered = (Option<u32>, u32, u32, u32, u32);
 
 /// The Python's `Calls`, with the name of each callee given as the number
 /// `flat.py` writes it as.
@@ -39,9 +41,10 @@ impl<'a, 'py> Callees<'a, 'py> {
         A: PyCallArgs<'py>,
     {
         let told = ask(self.calls, question, arguments, &mut self.interrupt)?;
-        let (name, way, count, format): Answered = told.extract().map_err(|_| NOT_HELD)?;
+        let (name, way, count, format, gives): Answered = told.extract().map_err(|_| NOT_HELD)?;
         let count = Count::from_numbers(way, count, format).ok_or(NOT_HELD)?;
-        Ok(Called { name, count })
+        let gives = Gives::from_number(gives).ok_or(NOT_HELD)?;
+        Ok(Called { name, count, gives })
     }
 }
 

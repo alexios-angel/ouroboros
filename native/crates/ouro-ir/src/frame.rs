@@ -7,7 +7,8 @@
 //! a place in the stack frame, and [`promote`] makes values of those. A slot
 //! whose address is used any other way stays in memory, and so does
 //! everything from it up to the next such slot, since whoever holds the
-//! address may reach that far. What stays in memory is named by a `high.var`.
+//! address may reach that far. What stays in memory is named by a `high.var`,
+//! and an address further into such an object is that and an offset.
 
 use std::collections::BTreeSet;
 
@@ -15,7 +16,7 @@ use rustc_hash::FxHashMap;
 
 use crate::Stop;
 use crate::carried::{Carried, More, Place};
-use crate::dialect::write_of;
+use crate::dialect::{compute, constant_of, write_of};
 use crate::function::{Function, NewOp, Use, ValueId};
 use crate::kinds::opcode::INT_ADD;
 use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
@@ -122,7 +123,8 @@ fn is_kept(function: &Function, value: ValueId, conventions: &Conventions) -> Re
             _ => return Err(Stop::Malformed("an input that names no place")),
         },
         // The guard is read through the thread pointer, as on x86 Linux: a
-        // load from a register as the caller left it, plus something.
+        // load from a register as the caller left it, plus something. What
+        // another slot of the frame holds is no guard.
         LOAD => {
             let address = function[maker].operands.first();
             let sum = address
@@ -130,8 +132,12 @@ fn is_kept(function: &Function, value: ValueId, conventions: &Conventions) -> Re
                 .filter(|sum| function[*sum].kind == INT_ADD);
             let base = sum
                 .and_then(|sum| function[sum].operands.first())
-                .and_then(|base| function.maker(*base));
-            base.is_some_and(|base| function[base].kind == INPUT)
+                .and_then(|base| function.maker(*base))
+                .filter(|base| function[*base].kind == INPUT);
+            match base {
+                Some(base) => function.carried(base)?.more != More::Place(conventions.pointer),
+                None => false,
+            }
         }
         _ => false,
     })
@@ -213,16 +219,37 @@ impl Slots {
             .any(|start| i128::from(*start) < stop && offset < self.reach(*start))
     }
 
-    /// Where each object left in memory starts, in order: the slots whose
-    /// address escaped, and those that lie within such an object.
-    fn objects(&self) -> Vec<i64> {
-        let within = self
-            .direct
-            .iter()
-            .filter(|(offset, size)| self.in_memory(**offset, **size))
-            .map(|(offset, _)| *offset);
-        let starts: BTreeSet<i64> = self.escaped.iter().copied().chain(within).collect();
-        starts.into_iter().collect()
+    /// The objects left in memory, in order, each as where it starts and how
+    /// many bytes it is: the slots whose address escaped, as far as each may
+    /// reach, and those loaded from or stored to that lie within such an
+    /// object. Where two overlap they are one: `joined`.
+    fn objects(&self) -> Result<Vec<(i64, i64)>, Stop> {
+        let too_far = Stop::NotRepeated("an object in the frame of too many bytes");
+        // Each as where it starts and where it stops.
+        let mut spans = Vec::with_capacity(self.escaped.len());
+        for start in &self.escaped {
+            let after = start.checked_add(1).ok_or(too_far.clone())?;
+            spans.push((*start, self.reach(*start).max(after)));
+        }
+        for (offset, size) in &self.direct {
+            if self.in_memory(*offset, *size) {
+                let stop = offset.checked_add(i64::from(*size));
+                spans.push((*offset, stop.ok_or(too_far.clone())?));
+            }
+        }
+        spans.sort_unstable();
+        let mut joined: Vec<(i64, i64)> = Vec::with_capacity(spans.len());
+        for (start, stop) in spans {
+            match joined.last_mut() {
+                Some((_, last)) if start < *last => *last = stop.max(*last),
+                _ => joined.push((start, stop)),
+            }
+        }
+        let sized = |(start, stop): (i64, i64)| Some((start, stop.checked_sub(start)?));
+        joined
+            .into_iter()
+            .map(|span| sized(span).ok_or(too_far.clone()))
+            .collect()
     }
 }
 
@@ -271,9 +298,29 @@ fn into_variables(
     Ok(())
 }
 
-/// What is left in memory gets a name: a `high.var` for each object, put
-/// before everything else, in place of every stack address that is where the
-/// object starts. Gives where each object starts and how many bytes it is.
+/// `added`: the address `delta` bytes into an object, worked out where
+/// `value`, which it takes the place of, was.
+fn added(
+    function: &mut Function,
+    object: ValueId,
+    delta: i64,
+    value: ValueId,
+) -> Result<ValueId, Stop> {
+    let maker = function
+        .maker(value)
+        .ok_or(Stop::Malformed("a stack address no operation makes"))?;
+    let size = function.size_of(value)?;
+    let offset = constant_of(function, Number::from(delta.unsigned_abs()), size)?;
+    let inputs = [object, function.result(offset)];
+    let total = compute(function, INT_ADD, &inputs, u64::from(size))?;
+    function.insert_all_before(&[offset, total], maker)?;
+    Ok(function.result(total))
+}
+
+/// `name_frame`: what is left in memory gets a name: a `high.var` for each
+/// object, put before everything else, which every stack address into the
+/// object is then made from. Gives where each object starts and how many
+/// bytes it is.
 fn name_objects(
     function: &mut Function,
     addresses: &Addresses,
@@ -291,23 +338,8 @@ fn name_objects(
         .found
         .first()
         .map(|(value, _)| function[*value].ty);
-    let starts = slots.objects();
-    let mut frame = Vec::with_capacity(starts.len());
-    for (index, start) in starts.iter().copied().enumerate() {
-        // An object ends where the next begins, or as far as it may reach.
-        let next = starts.get(index + 1).copied();
-        let stop = next.unwrap_or_else(|| slots.reach(start));
-        let room = (i128::from(stop) - i128::from(start)).max(1);
-        let size = match slots.direct.get(&start) {
-            // One that is only loaded from and stored to is no wider than
-            // the widest of those.
-            Some(widest) if !slots.escaped.contains(&start) => room.min(i128::from(*widest)),
-            _ => room,
-        };
-        let size = i64::try_from(size)
-            .map_err(|_| Stop::NotRepeated("an object in the frame of too many bytes"))?;
-        frame.push((start, size));
-
+    let frame = slots.objects()?;
+    for (start, size) in frame.iter().copied() {
         let ty = ty.ok_or(Stop::Malformed("an object in a frame with no address"))?;
         let carried = function.records.id_of(Carried {
             at: None,
@@ -320,10 +352,23 @@ fn name_objects(
         let named = function.create(named.making(&[ty]));
         let first = function[entry].first_op.ok_or(nothing_first.clone())?;
         function.insert_before(named, first)?;
-        for (value, offset) in &addresses.found {
-            if *offset == start {
-                function.replace_all_uses_with(*value, function.result(named));
-            }
+        let object = function.result(named);
+        // Which addresses are read is asked before any of them is replaced.
+        let inside: Vec<(ValueId, i64)> = addresses
+            .found
+            .iter()
+            .filter(|(value, offset)| {
+                let within = start < *offset && *offset < start + size;
+                *offset == start || (within && function.is_read(*value))
+            })
+            .copied()
+            .collect();
+        for (value, offset) in inside {
+            let address = match offset - start {
+                0 => object,
+                delta => added(function, object, delta, value)?,
+            };
+            function.replace_all_uses_with(value, address);
         }
     }
     Ok(frame)
@@ -475,6 +520,8 @@ mod tests {
             ..register(16, 8)
         };
         let in_memory = input(&mut build, block, elsewhere);
+        let another = slot(&mut build, block, pointer, -8);
+        let from_a_slot = build.op(block, LOAD, &[another], QUAD);
         ret(&mut build, block, &[]);
         let function = build.done();
         let conventions = conventions();
@@ -489,6 +536,8 @@ mod tests {
         assert_eq!(kept(guard), Ok(true));
         assert_eq!(kept(not_through), Ok(false));
         assert_eq!(kept(plain), Ok(false));
+        // What another slot of the frame holds is not the guard.
+        assert_eq!(kept(from_a_slot), Ok(false));
         assert_eq!(kept(through), Ok(false));
     }
 
@@ -611,20 +660,22 @@ mod tests {
         let mut function = build.done();
 
         let frame = recover_frame(&mut function, &conventions()).unwrap();
-        // The slot in the middle lies within reach of the object after it,
-        // and is cut off where that starts. The object goes on to the next
-        // one, and the last has no known end.
-        assert_eq!(frame, [(-12, 4), (-8, 16), (8, FAR - 8)]);
+        // The slot in the middle is stored to as far as into the object
+        // after it, so the two are one, which goes on to the next object.
+        // The last has no known end.
+        assert_eq!(frame, [(-12, 20), (8, FAR - 8)]);
         // The lowest slot became a variable nothing reads, and is gone. Each
-        // object is named before all that was there, the last one first.
-        let expected = "^0(): v14 = high.var[frame:8:2147483640](); \
-                        v13 = high.var[frame:-8:16](); v12 = high.var[frame:-12:4](); \
-                        v0 = input[2:20:8](); v1 = const 18446744073709551592; \
-                        v2 = INT_ADD(v0, v1); v3 = const 18446744073709551604; \
-                        v4 = INT_ADD(v0, v3); v5 = const 18446744073709551608; \
-                        v6 = INT_ADD(v0, v5); v7 = const 8; v8 = INT_ADD(v0, v7); \
-                        v9 = const 7; store(v12, v9); v10 = INT_ADD(v13, v9); \
-                        v11 = INT_ADD(v14, v9); return(v10, v11)";
+        // object is named before all that was there, the last one first, and
+        // an address into one is worked out where it was before.
+        let expected = "^0(): v17 = high.var[frame:8:2147483640](); \
+                        v12 = high.var[frame:-12:20](); v13 = const 12; \
+                        v14 = INT_ADD(v12, v13); v0 = input[2:20:8](); \
+                        v1 = const 18446744073709551592; v2 = INT_ADD(v14, v1); \
+                        v3 = const 18446744073709551604; v4 = INT_ADD(v14, v3); \
+                        v5 = const 18446744073709551608; v15 = const 4; \
+                        v16 = INT_ADD(v12, v15); v6 = INT_ADD(v14, v5); v7 = const 8; \
+                        v8 = INT_ADD(v14, v7); v9 = const 7; store(v12, v9); \
+                        v10 = INT_ADD(v16, v9); v11 = INT_ADD(v17, v9); return(v10, v11)";
         assert_eq!(text(&function), [expected]);
     }
 

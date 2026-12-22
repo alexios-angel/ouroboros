@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import ON_REALS, TRIM, corpus_functions, shape_of, works_on_reals
+from tests.support import LEFT_TO_PYTHON, TRIM, corpus_functions, left_to_python, shape_of
 from xdsl.dialects.builtin import IntAttr, ModuleOp
 from xdsl.ir import Block, Operation
 
@@ -138,7 +138,7 @@ def printed_the_same(analysis: Analysis, entry: int, monkeypatch: pytest.MonkeyP
     """Decompile the function with the twin lifting it and with the Python: one text."""
     described, left, faults = twin().lift_counts()
     by_twin = printed(analysis, entry)
-    leaves = works_on_reals(analysis, entry)
+    leaves = left_to_python(analysis, entry)
     assert twin().lift_counts() == (described + (not leaves), left + leaves, faults)
     with monkeypatch.context() as patch:
         patch.setattr(heritage, "lift_by_twin", lambda *_, **__: None)
@@ -155,7 +155,7 @@ def test_the_twin_lifts_what_the_python_lifts(
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
         module = lifted_by_both(analysis, entry, heard)
         met["functions"] += 1
-        met["functions on floating-point numbers"] += works_on_reals(analysis, entry)
+        met["functions left to the Python"] += left_to_python(analysis, entry)
         for held in {type(op) for op in body_of(module).walk()}:
             met[held.__name__] += 1
         for name, *arguments, answer in heard:
@@ -185,11 +185,11 @@ def test_the_twin_lifts_what_the_python_lifts(
         "a service without a result",
     ):
         assert met[what], (what, met)
-    # The twin lifted every one of them itself, at every stop, but for those on
-    # floating-point numbers past the step that finds them.
-    left += ON_REALS * (len(STOPS) - TRIM)
-    runs = met["functions"] * len(STOPS) - ON_REALS * (len(STOPS) - TRIM)
-    assert met["functions on floating-point numbers"] == ON_REALS
+    # The twin lifted every one of them itself, at every stop, but for those it leaves to
+    # the Python, from the step that finds them on.
+    left += LEFT_TO_PYTHON * (len(STOPS) - TRIM)
+    runs = met["functions"] * len(STOPS) - LEFT_TO_PYTHON * (len(STOPS) - TRIM)
+    assert met["functions left to the Python"] == LEFT_TO_PYTHON
     assert twin().lift_counts() == (described + runs, left, faults)
 
 
@@ -211,10 +211,10 @@ def test_the_pipeline_begins_with_the_twin_and_prints_the_same(
         printed_the_same(analysis, entry, monkeypatch)
         # The front end lifted the function only where the twin was kept from it, or had
         # left it.
-        assert lifted == [entry] * (1 + works_on_reals(analysis, entry))
-        left += works_on_reals(analysis, entry)
+        assert lifted == [entry] * (1 + left_to_python(analysis, entry))
+        left += left_to_python(analysis, entry)
         functions += 1
-    assert functions >= 10 and left == 1
+    assert functions >= 10 and left == 4
 
 
 @contextmanager
@@ -781,7 +781,7 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         # What the pass notes of a function is noted, and that the function is at rest.
         rested = frozenset((simplify.GROUP,))
         noted = dict(context.notes)
-        assert set(noted) == {"signature", "parameters", "frame"}
+        assert set(noted) == {"signature", "parameters", "frame", "pairs"}
         assert context.left_at_rest == rested
         # The pipeline tells a pass what the one before it left, and takes from it what
         # it leaves. `apply` has nothing to do but to hand that on.
@@ -804,12 +804,13 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         assert not context.begun and operations(module, ReadOp)
 
 
-def test_the_twin_begins_no_function_whose_frame_objects_are_joined(tmp_path: Path) -> None:
-    whole = {"heritage": {"whole_objects": True}}
+def test_the_twin_begins_no_function_a_caller_takes_two_registers_from(tmp_path: Path) -> None:
     with by_hand(tmp_path / "p", PLAIN) as analysis:
-        context = FunctionContext(analysis, BASE, options=whole)
-        assert registry.get("passes", "heritage").begin(context) is None
-        assert not context.begun
+        begin = registry.get("passes", "heritage").begin
+        assert begin(FunctionContext(analysis, BASE)) is not None
+        analysis.program.set_meta(f"pair.{BASE:x}", 1)
+        context = FunctionContext(analysis, BASE)
+        assert begin(context) is None and not context.begun
 
 
 # `push rbp; mov rbp, rsp; mov [rbp - 8], rdi; lea rax, [rbp - 8]; and rax, 7; pop rbp`

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tests.support import corpus_functions, shape_of, works_on_reals
+from tests.support import corpus_functions, left_to_python, shape_of
 from tests.unit.test_lift_twin import BASE, by_hand
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Region
@@ -113,10 +113,10 @@ THIRD = (
 
 
 def functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tuple[Analysis, int]]:
-    """`corpus_functions`, but for those on floating-point numbers, which the twins leave to
-    the Python and so do not hold; and a function by hand for the rules of `double_prec`."""
+    """`corpus_functions`, but for those the twins leave to the Python and so do not hold;
+    and a function by hand for the rules of `double_prec`."""
     for analysis, entry in corpus_functions(scratch, whole_corpus):
-        if not works_on_reals(analysis, entry):
+        if not left_to_python(analysis, entry):
             yield analysis, entry
     with by_hand(scratch / "third", THIRD) as analysis:
         yield analysis, BASE
@@ -201,8 +201,8 @@ def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(
     # The twins lift every function and hold it; few have a rule of `double_prec` that
     # fits, and `simplify` is then asked of what is held; and `mba` lays a function
     # out where a fold has something to look at, and leaves it held where none has.
-    assert still_held["heritage"] == still_held["double_prec"] == met > 600, still_held
-    assert fits[True] and fits[False] > 600 and not fits[None], fits
+    assert still_held["heritage"] == still_held["double_prec"] == met > 580, still_held
+    assert fits[True] and fits[False] > 580 and not fits[None], fits
     assert 0 < still_held["mba"] < met, still_held
     assert still_held["known_bits"] == still_held["mba"], still_held
 

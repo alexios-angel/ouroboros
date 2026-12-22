@@ -425,6 +425,25 @@ def _masked(target: SSAValue, block: Block) -> tuple[SSAValue, int] | None:
     return None
 
 
+def _cases(
+    jump: BranchIndOp, index: SSAValue, largest: int, program: ProgramDB, bigendian: bool
+) -> list[Block]:
+    """Where a computed jump goes for each number its index may be, up to the first for which
+    that is not known."""
+    ways = {address.data: dest for address, dest in zip(jump.targets.data, jump.dests, strict=True)}
+    block = jump.parent_block()
+    assert block is not None
+    again = _read_again(index, block)
+    cases: list[Block] = []
+    for number in range(largest + 1):
+        given = {index: number, **dict.fromkeys(again, number)}
+        target = value_of(jump.target, given, program, bigendian)
+        if target not in ways:
+            break
+        cases.append(ways[target])
+    return cases
+
+
 def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> bool:
     """Turn computed jumps through a table into `cf.switch`."""
     changed = False
@@ -438,21 +457,14 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
         masked = None if guard is not None else _masked(jump.target, block)
         if guard is not None and guard[2] < MOST_CASES:
             test, index, largest, first_leaves = guard
+            # A table may be read by the number itself where the test looks at it widened.
+            narrow = match(index, "INT_ZEXT")
+            index = narrow[0] if narrow is not None else index
         elif masked is not None:
             test, (index, largest), first_leaves = None, masked, False
         else:
             continue
-        ways = {
-            address.data: dest for address, dest in zip(jump.targets.data, jump.dests, strict=True)
-        }
-        cases: list[Block] = []
-        again = _read_again(index, block)
-        for number in range(largest + 1):
-            given = {index: number, **dict.fromkeys(again, number)}
-            target = value_of(jump.target, given, program, bigendian)
-            if target not in ways:
-                break
-            cases.append(ways[target])
+        cases = _cases(jump, index, largest, program, bigendian)
         if len(cases) != largest + 1:
             continue
         if test is None:

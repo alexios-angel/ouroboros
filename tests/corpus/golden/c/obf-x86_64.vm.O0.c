@@ -95,105 +95,99 @@ uint64_t frame_dummy(void)
     return local_1;
 }
 
-uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint64_t param_3)
+uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint32_t frame_28;
+    uint8_t frame_28[24];
     uint64_t local_1;
-    uint8_t local_2;
-    uint64_t local_3;
-    int8_t local_4;
-    uint64_t local_5;
-    uint64_t local_6;
+    uint64_t local_2;
+    uint32_t local_3;
+    uint64_t local_4;
+    uint32_t local_5;
+    int8_t local_6;
     uint64_t local_7;
+    uint32_t local_8;
+    uint32_t local_9;
+    uint64_t local_10;
 
-    /* not structured: a computed jump is not resolved */
-    goto L1;
-L1:
-    frame_28 = param_2;
+    *(uint32_t *)frame_28 = param_2;
+    *(uint32_t *)(frame_28 + 4) = param_3;
+    *(uint32_t *)(frame_28 + 8) = 0;
+    *(uint32_t *)(frame_28 + 12) = 0;
     local_1 = param_1;
-    goto L2;
-L2:
-    local_2 = *(uint8_t *)local_1;
-    if (8 < (uint32_t)local_2) {
-        goto L3;
-    } else {
-        goto L4;
+    do {
+        switch (*(uint8_t *)local_1) {
+        case 0:
+            ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = (uint32_t)*(uint8_t *)(local_1 + 2);
+            local_4 = local_1 + 3;
+            local_5 = 1;
+            break;
+        case 1:
+            ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+            local_4 = local_1 + 3;
+            local_5 = 1;
+            break;
+        case 2:
+            ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)] + ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
+            local_4 = local_1 + 3;
+            local_5 = 1;
+            break;
+        case 3:
+            ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] - ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+            local_4 = local_1 + 3;
+            local_5 = 1;
+            break;
+        case 4:
+            ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] * ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+            local_4 = local_1 + 3;
+            local_5 = 1;
+            break;
+        case 5:
+            ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] % ((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
+            local_4 = local_1 + 3;
+            local_5 = 1;
+            break;
+        case 6:
+            local_6 = *(uint8_t *)(local_1 + 2);
+            local_7 = local_1 + 3;
+            if (((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] != 0) {
+                local_4 = local_7;
+            } else {
+                local_4 = local_7 + (int64_t)local_6;
+            }
+            local_5 = 1;
+            break;
+        case 7:
+            local_4 = local_1 + 1 + (int64_t)(int32_t)((int32_t)(int8_t)*(uint8_t *)(local_1 + 1) + 1);
+            local_5 = 1;
+            break;
+        case 8:
+            local_8 = 2;
+            local_5 = 0;
+            break;
+        default:
+            local_8 = 1;
+            local_5 = 0;
+        }
+        switch (local_5) {
+        case 0:
+            local_3 = local_8;
+            local_9 = 0;
+            break;
+        default:
+            local_3 = 0;
+            local_9 = 1;
+        }
+        local_2 = local_1;
+        local_1 = local_4;
+    } while (local_9);
+    switch (local_3) {
+    case 1:
+        local_10 = 0;
+        break;
+    default:
+        local_10 = (uint64_t)((uint32_t *)frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_2 + 1) & 0x3)];
     }
-L4:
-    goto *((int64_t)(int32_t)((uint32_t *)0x102010)[local_2] + 0x102010);
-L5:
-    goto L6;
-L7:
-    goto L8;
-L9:
-    goto L10;
-L11:
-    goto L12;
-L13:
-    goto L14;
-L15:
-    goto L16;
-L17:
-    goto L18;
-L19:
-    goto L20;
-L21:
-    goto L22;
-L22:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = (uint32_t)*(uint8_t *)(local_1 + 2);
-    local_3 = local_1 + 3;
-    goto L23;
-L20:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
-    local_3 = local_1 + 3;
-    goto L23;
-L18:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)] + ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
-    local_3 = local_1 + 3;
-    goto L23;
-L16:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] - ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
-    local_3 = local_1 + 3;
-    goto L23;
-L14:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] * ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
-    local_3 = local_1 + 3;
-    goto L23;
-L12:
-    ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] = ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] % ((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 2) & 0x3)];
-    local_3 = local_1 + 3;
-    goto L23;
-L10:
-    local_4 = *(uint8_t *)(local_1 + 2);
-    local_5 = local_1 + 3;
-    if (((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)] != 0) {
-        local_6 = local_5;
-        goto L24;
-    } else {
-        goto L25;
-    }
-L25:
-    local_6 = local_5 + (int64_t)local_4;
-    goto L24;
-L8:
-    local_3 = local_1 + 1 + (int64_t)(int32_t)((int32_t)(int8_t)*(uint8_t *)(local_1 + 1) + 1);
-    goto L23;
-L6:
-    local_7 = (uint64_t)((uint32_t *)&frame_28)[(int64_t)(int32_t)((uint32_t)*(uint8_t *)(local_1 + 1) & 0x3)];
-    goto L26;
-L3:
-    local_7 = 0;
-    goto L26;
-L24:
-    local_3 = local_6;
-    goto L23;
-L23:
-    local_1 = local_3;
-    goto L2;
-L26:
-    goto L27;
-L27:
-    return local_7;
+    return local_10;
 }
 
 uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
@@ -216,7 +210,7 @@ uint64_t virt_gcd(uint32_t param_1, uint32_t param_2)
 {
     uint64_t local_1;
 
-    local_1 = vm_run(&code_gcd, param_1, (uint64_t)param_2);
+    local_1 = vm_run(&code_gcd, param_1, param_2);
     return local_1;
 }
 
@@ -258,11 +252,12 @@ uint64_t main(int32_t param_1, uint64_t param_2)
     uint32_t local_1;
     uint64_t local_2;
     uint32_t local_3;
-    uint32_t local_4;
-    uint64_t local_5;
-    uint32_t local_6;
-    uint64_t local_7;
-    uint32_t local_8;
+    uint64_t local_4;
+    uint32_t local_5;
+    uint64_t local_6;
+    uint32_t local_7;
+    uint64_t local_8;
+    uint32_t local_9;
 
     if (param_1 <= 1) {
         local_1 = 48;
@@ -271,13 +266,13 @@ uint64_t main(int32_t param_1, uint64_t param_2)
         local_1 = (uint32_t)local_2;
     }
     local_3 = param_1 * 36;
-    virt_triple(local_1);
-    local_4 = plain_triple(local_1);
-    local_5 = virt_steps(local_1);
-    local_6 = plain_steps(local_1);
-    local_7 = virt_gcd(local_1, local_3);
-    local_8 = plain_gcd(local_1, local_3);
-    printf("%u %u %u %u %u %u\n", (uint64_t)local_8, (uint64_t)(uint32_t)local_7, (uint64_t)local_6, (uint64_t)(uint32_t)local_5, (uint64_t)local_4);
+    local_4 = virt_triple(local_1);
+    local_5 = plain_triple(local_1);
+    local_6 = virt_steps(local_1);
+    local_7 = plain_steps(local_1);
+    local_8 = virt_gcd(local_1, local_3);
+    local_9 = plain_gcd(local_1, local_3);
+    printf("%u %u %u %u %u %u\n", (uint64_t)local_9, (uint64_t)(uint32_t)local_8, (uint64_t)local_7, (uint64_t)(uint32_t)local_6, (uint64_t)local_5, (uint32_t)local_4);
     return 0;
 }
 

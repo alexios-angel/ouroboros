@@ -88,24 +88,21 @@ uint64_t frame_dummy(void)
 }
 
 /* 64 by 64 bit multiply with a 128-bit result. */
-uint64_t mul128(uint64_t a, uint64_t b)
+unsigned __int128 mul128(uint64_t a, uint64_t b)
 {
-    return b * a;
+    return (unsigned __int128)b * (unsigned __int128)a;
 }
 
 /* a times b over divisor, with a 128-bit product in between. */
 uint64_t muldiv(uint64_t a, uint64_t b, uint64_t divisor)
 {
-    uint64_t local_1;
-
-    local_1 = __udivti3(b * a, (uint64_t)(((unsigned __int128)b * (unsigned __int128)a) >> 64), divisor, 0);
-    return local_1;
+    return (uint64_t)((unsigned __int128)b * (unsigned __int128)a / (unsigned __int128)divisor);
 }
 
 /* Adds two 128-bit integers passed as halves. */
-uint64_t add128(uint64_t a_low, uint64_t a_high, uint64_t b_low, uint64_t b_high)
+unsigned __int128 add128(uint64_t a_low, uint64_t a_high, uint64_t b_low, uint64_t b_high)
 {
-    return b_low + a_low;
+    return ((unsigned __int128)b_high << 64 | b_low) + ((unsigned __int128)a_high << 64 | a_low);
 }
 
 double average(uint64_t values, int32_t count)
@@ -171,33 +168,30 @@ uint32_t hash(uint64_t text)
 
 uint64_t main(int32_t argc, uint64_t argv)
 {
-    uint64_t frame_58;
-    uint64_t frame_50;
-    uint64_t frame_48;
-    uint64_t frame_40;
-    uint64_t local_1;
+    uint8_t frame_58[40];
+    unsigned __int128 local_1;
     uint32_t local_2;
     uint32_t local_3;
     uint32_t local_4;
     float local_5;
     double local_6;
     uint64_t local_7;
-    uint64_t local_8;
+    unsigned __int128 local_8;
 
-    frame_58 = 0x3ff8000000000000;
-    frame_50 = 0x4004000000000000;
-    frame_48 = 0x400c000000000000;
-    frame_40 = 0x4012000000000000;
+    *(uint64_t *)frame_58 = 0x3ff8000000000000;
+    *(uint64_t *)(frame_58 + 8) = 0x4004000000000000;
+    *(uint64_t *)(frame_58 + 16) = 0x400c000000000000;
+    *(uint64_t *)(frame_58 + 24) = 0x4012000000000000;
     local_1 = mul128(0x123456789abcdef, (int64_t)argc + 0xffff);
     local_2 = hash(*(uint64_t *)argv);
-    local_3 = popcount(local_1);
+    local_3 = popcount((uint64_t)local_1);
     local_4 = rotl(0xdeadbeef, argc);
     local_5 = scale(1.25f, argc);
-    local_6 = average(&frame_58, 4);
+    local_6 = average(frame_58, 4);
     local_7 = muldiv(0x3b9aca07, (int64_t)argc, 3);
-    printf("%llx %llu %f %f %x %d %x\n", UNDEFINED, local_7, local_6, (double)local_5, (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(local_1 >> 64), local_7, local_6, (double)local_5, (uint64_t)local_4, (uint64_t)local_3, (uint64_t)local_2);
     local_8 = add128((int64_t)argc, (uint64_t)((__int128)argc >> 64), 0xffffffffffffffff, 0xffffffffffffffff);
-    return local_8;
+    return (uint64_t)local_8;
 }
 
 uint64_t __udivti3(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)

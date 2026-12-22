@@ -39,7 +39,21 @@ from ouroboros.dialects.pcode import (
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.lanes import take_from_lanes
+from ouroboros.passes.pairs import (
+    KEPT,
+    NOTHING,
+    ONE,
+    PAIR,
+    UNKNOWN,
+    arithmetic_of,
+    before_call,
+    do_arithmetic,
+    find_pairs,
+    join_returns,
+    settle,
+)
 from ouroboros.passes.reals import (
+    ANY_CALL,
     NO_REALS,
     Reals,
     cut,
@@ -54,7 +68,7 @@ from ouroboros.passes.reals import (
     with_real_result,
 )
 from ouroboros.passes.simplify import simplify
-from ouroboros.passes.ssa import Key, register_key
+from ouroboros.passes.ssa import Key, register_key, second_register
 from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import INT_ADD
 
@@ -101,6 +115,8 @@ class Called(NamedTuple):
     # how wide such a result is: 0 when the result is none.
     reals: tuple[tuple[int, int], ...] = ()
     real_result: int = 0
+    # Which registers the callee gives something back in: one of the ways of `pairs.py`.
+    gives: int = UNKNOWN
 
 
 def by_header(name: str | None) -> Function | None:
@@ -148,11 +164,22 @@ def reals_by(
         sizes = signature.get("param_sizes", {})
         reals = tuple((index, sizes.get(str(index), 8)) for index in signature.get("reals", ()))
         return reals, signature.get("return_size", 8) if signature.get("returns_real") else 0
-
     written = mangled.read(program.meta(f"mangled.{name}") or name or "")
     stated = written.parameters if written is not None else None
     widths = {"float": 4, "double": 8}
     return tuple((i, widths[text]) for i, text in enumerate(stated or ()) if text in widths), 0
+
+
+def registers_given(described: Function | None, signature: dict[str, Any]) -> int:
+    """Which registers a callee gives something back in, by a library's header or by its
+    own signature."""
+    if described is None:
+        return PAIR if signature.get("pair") else KEPT if signature.get("keeps") else UNKNOWN
+    if described.returns == "void":
+        return NOTHING
+    # ponytail: a structure of any other size, and a header of the older tables, which hold
+    # no sizes, count as one register.
+    return PAIR if described.gives[1:] == "16" else ONE
 
 
 class Calls:
@@ -189,7 +216,8 @@ class Calls:
         # A mangled import is written under the identifier chosen for it.
         written = None if name is None else program.meta(f"cname.{name}", name)
         counted = counted_by(program, name, signature)
-        return Called(written, *counted, *reals_by(program, name, signature))
+        gives = registers_given(by_header(name) if signature is None else None, signature or {})
+        return Called(written, *counted, *reals_by(program, name, signature), gives)
 
 
 def callee_of(calls: Calls, op: Operation) -> Called:
@@ -215,7 +243,9 @@ def _is_set(value: SSAValue, seen: set[SSAValue] | None = None) -> bool:
         seen.add(value)
         coming = [edge.operands[value.index] for edge in predecessors(value.block)]
         return bool(coming) and all(_is_set(other, seen) for other in coming)
-    return not isinstance(value.owner, UndefOp | InputOp)
+    # The second register of a result holds nothing a call is known to have put there.
+    left = isinstance(value.owner, ANY_CALL) and value in value.owner.results[2:]
+    return not left and not isinstance(value.owner, UndefOp | InputOp)
 
 
 def argument_count(calls: Calls, called: Called, values: list[SSAValue]) -> int:
@@ -252,33 +282,30 @@ class Stacked(NamedTuple):
     bigendian: bool
 
 
-def passed_on_stack(
-    op: CallOp | CallIndOp, called: Called, values: list[SSAValue], calls: Calls, stack: Stacked
-) -> list[SSAValue]:
-    """What a call of the printf family is passed beyond its registers: a value read off
-    the stack, where the convention puts it, for each value its format asks for that the
-    registers do not hold. A format with a floating-point conversion passes values in
-    other registers as well, and the scanf family's own conversions differ; neither is
-    given any."""
+def asked(
+    calls: Calls, called: Called, whole: list[SSAValue], word: int, windows: bool
+) -> list[int] | None:
+    """How many bits each value is read at that the format of a call asks for, with
+    `printf.REAL` for a floating-point number; None when the call takes no format, or its
+    text is not known. The scanf family has conversions of its own, each a pointer."""
     known = prototypes.LIBRARY.get(called.name or "")
-    if called.way != FORMATTED or called.format >= len(values) or not known or known.scans:
-        return []
-    where = constant(values[called.format])
+    if called.way != FORMATTED or called.format >= len(whole) or known is None:
+        return None
+    where = constant(whole[called.format])
     text = None if where is None else c_string(calls.program, where)
-    read = None if text is None else printf.widths(text, word=stack.word, windows=stack.windows)
-    beyond = (read or [])[len(values) - called.format - 1 :]
-    if not beyond:
-        return []
+    # A star says here that what is read goes nowhere, and not that a number is passed.
+    if text is None or (known.scans and "*" in text):
+        return None
+    read = printf.takes(text, word=word, windows=windows)
+    return [8 * word] * len(read) if read and known.scans else read
+
+
+def stack_words(op: CallOp | CallIndOp, widths: list[int], stack: Stacked) -> list[SSAValue]:
+    """Values of `widths` bits read, before `op`, off the stack, a word each from where the
+    convention puts the first value the registers do not hold. A value narrower than its
+    word is in the word's low bytes."""
     keys = [attr.key for attr in op.inputs.data] if op.inputs else []
-    return stack_words(op, op.arguments[keys.index(stack.pointer)], beyond, stack)
-
-
-def stack_words(
-    op: Operation, pointer: SSAValue, widths: list[int], stack: Stacked
-) -> list[SSAValue]:
-    """Values of `widths` bits read, before `op`, off the stack `pointer` points at, a word
-    each from where the convention puts the first value the registers do not hold. A
-    value narrower than its word is in the word's low bytes."""
+    pointer = op.arguments[keys.index(stack.pointer)]
     block = op.parent
     assert block is not None
     loads = []
@@ -292,19 +319,6 @@ def stack_words(
     return loads
 
 
-def format_reals(calls: Calls, called: Called, whole: list[SSAValue]) -> list[bool] | None:
-    """For each value the format of a call asks for, whether it is a floating-point number;
-    None when the call takes no format, or its text is not known."""
-    known = prototypes.LIBRARY.get(called.name or "")
-    if called.way != FORMATTED or called.format >= len(whole) or known is None:
-        return None
-    where = constant(whole[called.format])
-    text = None if where is None else c_string(calls.program, where)
-    # Only a 64-bit convention passes such numbers in registers of their own.
-    read = None if text is None else printf.takes(text, word=8, windows=False)
-    return None if read is None else [bits == printf.REAL and not known.scans for bits in read]
-
-
 def reals_passed(
     op: Operation, calls: Calls, called: Called, sides: tuple[list[SSAValue], list[SSAValue]],
     how: Reals,
@@ -316,11 +330,11 @@ def reals_passed(
     reals = dict(called.reals)
     if called.way == EXACTLY:
         return reals, called.count
-    asked = format_reals(calls, called, whole)
-    if asked is not None:
-        return {called.count + i: 8 for i, is_real in enumerate(asked) if is_real}, (
-            called.count + len(asked)
-        )
+    # Only a 64-bit convention passes such numbers in registers of their own.
+    read = asked(calls, called, whole, 8, False)
+    if read is not None:
+        found = {called.count + i: 8 for i, bits in enumerate(read) if bits == printf.REAL}
+        return found, called.count + len(read)
     widths = [passed_width(value, how.pointer, op) if _is_set(value) else 0 for value in real]
     if not (reals if called.way == MANGLED else any(widths)):
         return {}, 0
@@ -341,11 +355,43 @@ def reals_passed(
     return {first + index: widths[index] or 8 for index in range(found)}, count + found
 
 
+def in_registers(
+    how: Reals, reals: dict[int, int], count: int, sides: tuple[list[SSAValue], list[SSAValue]]
+) -> dict[int, SSAValue | None]:
+    """What the registers hold of the `count` arguments of a call: of the whole numbers and
+    the floating-point ones of `sides`, the latter at the places `reals` names. None for
+    one past the registers."""
+    whole, real = sides
+    if how.by_place:
+        return {
+            i: (real if i in reals else whole)[i] if i < len(whole) else None for i in range(count)
+        }
+    left, others = iter(real), iter(whole)
+    return {i: next(left if i in reals else others, None) for i in range(count)}
+
+
+def past_registers(
+    op: CallOp | CallIndOp, read: list[int] | None, first: int,
+    given: dict[int, SSAValue | None], stack: Stacked,
+) -> dict[int, SSAValue]:  # fmt: skip
+    """The arguments of a call no register holds, which are None in `given`, read off the
+    stack. `read` says how wide each is that a format asks for, from the argument `first`
+    on."""
+    beyond = [i for i, value in given.items() if value is None]
+    if not beyond:
+        return {}
+    widths = dict(enumerate(read or (), first))
+    words = stack_words(op, [widths.get(i) or 8 * stack.word for i in beyond], stack)
+    return dict(zip(beyond, words, strict=True))
+
+
 def pass_reals(
-    op: CallOp | CallIndOp, calls: Calls, called: Called, integers: list[Key], how: Reals
-) -> tuple[list[SSAValue], list[int]] | None:
+    op: CallOp | CallIndOp, calls: Calls, called: Called, sides: tuple[list[Key], Reals],
+    stack: Stacked | None,
+) -> tuple[list[SSAValue], list[int]] | None:  # fmt: skip
     """The arguments a call passes, each floating-point one cut to its width, and which
     ones those are; None when it passes no such number."""
+    integers, how = sides
     held = [(a.key, value) for a, value in zip(op.inputs or (), op.arguments, strict=True)]
     whole = [value for key, value in held if key in integers]
     real = [value for key, value in held if key in how.arguments]
@@ -354,14 +400,12 @@ def pass_reals(
     reals, count = reals_passed(op, calls, called, (whole, real), how)
     if not reals:
         return None
-    # ponytail: what the registers do not hold is left out. Read it off the stack, as
-    # `passed_on_stack` does for whole numbers, when a program passes that many.
-    if how.by_place:
-        given = [(real if i in reals else whole)[i] for i in range(min(count, len(whole)))]
-    else:
-        left, others = iter(real), iter(whole)
-        given = [next(left if i in reals else others, None) for i in range(count)]
-    kept = [(i, value) for i, value in enumerate(given) if value is not None]
+    given = in_registers(how, reals, count, (whole, real))
+    if stack is not None:
+        given |= past_registers(
+            op, asked(calls, called, whole, stack.word, stack.windows), called.count, given, stack
+        )
+    kept = [(i, value) for i, value in given.items() if value is not None]
     values = [cut(value, reals[i], op) if i in reals else value for i, value in kept]
     return values, [place for place, (i, _) in enumerate(kept) if i in reals]
 
@@ -375,7 +419,9 @@ def pass_whole(
     values = [value for attr, value in held if attr.key in integers]
     kept = values[: argument_count(calls, called, values)]
     if stack is not None and len(kept) == len(values):
-        kept += passed_on_stack(op, called, values, calls, stack)
+        read = asked(calls, called, values, stack.word, stack.windows) or []
+        if printf.REAL not in read:
+            kept += stack_words(op, read[len(values) - called.count :], stack)
     return kept
 
 
@@ -415,18 +461,33 @@ def trim_calls(
     integers: list[Key],
     stack: Stacked | None = None,
     how: Reals = NO_REALS,
-) -> None:
+) -> dict[Operation, int]:
+    """Cut each call down to what it passes and gives. Says where those of a known address
+    go, by the call as it then is."""
+    targets: dict[Operation, int] = {}
     for op in tuple(region.walk()):
         if not isinstance(op, CallOp | CallIndOp) or op.inputs is None:
             continue
         called = callee_of(calls, op)
-        kept, reals = pass_reals(op, calls, called, integers, how) or (
+        operation = arithmetic_of(called.name, integers[0][2]) if len(op.results) > 2 else None
+        if operation is not None:
+            called = Called(called.name, EXACTLY, 4, 0)
+        before = before_call(op)
+        kept, reals = pass_reals(op, calls, called, (integers, how), stack) or (
             pass_whole(op, calls, called, integers, stack),
             [],
         )
+        if operation is not None and len(kept) == 4:
+            do_arithmetic(op, operation, kept)
+            continue
         made = with_arguments(op, called, kept, reals)
-        if called.real_result and len(made.results) == 2:
+        if isinstance(op, CallOp):
+            targets[made] = op.target.data
+        if called.real_result and len(made.results) > 1:
             with_real_result(made, called.real_result)
+        else:
+            settle(made, called.gives, before)
+    return targets
 
 
 def own_signature(region: Region, integers: list[Key], result: Key | None) -> dict[str, Any]:
@@ -484,17 +545,20 @@ def stacked_of(analysis: Analysis) -> Stacked | None:
     return Stacked(pointer, first, analysis.pointer_size, windows, bigendian)
 
 
-def recover_prototypes(region: Region, context: FunctionContext, stack: bool = False) -> None:
+def recover_prototypes(region: Region, context: FunctionContext) -> None:
     analysis = context.analysis
     integers, result = integer_registers(analysis.language, analysis.conventions.default)
     how = reals_of(analysis)
-    words = stacked_of(analysis) if stack else None
-    trim_calls(region, Calls(analysis.program), integers, words, how)
-    # Registers only the untrimmed calls read are not parameters.
+    targets = trim_calls(region, Calls(analysis.program), integers, stacked_of(analysis), how)
+    second = second_register(analysis.language, analysis.conventions.default)
+    told = join_returns(region, second, analysis.program.gives_pair(context.entry))
+    # Registers only the untrimmed calls and returns read are not parameters.
     simplify(region)
-    context.notes["signature"], context.notes["parameters"] = recover_signature(
-        region, integers, result, how
-    )
+    context.notes["pairs"] = find_pairs(region, targets)
+    if context.notes["pairs"]:
+        simplify(region)
+    signature, context.notes["parameters"] = recover_signature(region, integers, result, how)
+    context.notes["signature"] = signature | told
     if take_from_lanes(region, analysis.language.default_space.bigendian):
         simplify(region)
 

@@ -25,10 +25,14 @@ uint64_t fresh(void)
 
 uint64_t stops(uint32_t param_1)
 {
+    uint64_t local_1;
+
     if (param_1 == 7) {
         exit(1);
+    } else {
+        local_1 = param_1;
     }
-    return param_1;
+    return local_1;
 }
 
 int main(uint32_t argc, char **argv)

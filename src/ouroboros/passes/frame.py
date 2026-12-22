@@ -11,8 +11,6 @@ may reach that far. What stays in memory is named by a `high.var`.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 from xdsl.dialects.builtin import IntAttr
 from xdsl.ir import Operation, Region, SSAValue
 
@@ -69,24 +67,10 @@ def _is_kept(value: SSAValue, pointer: Key) -> bool:
         # ponytail: the guard is read through the thread pointer, as on x86 Linux.
         # Other systems keep it in a global, which needs its own recognition.
         sides = match(owner.address, "INT_ADD")
-        return sides is not None and isinstance(sides[0].owner, InputOp)
+        base = sides[0].owner if sides is not None else None
+        # What another slot of the frame holds is no guard.
+        return isinstance(base, InputOp) and base.varnode.key != pointer
     return False
-
-
-def apart(
-    starts: list[int], escaped: set[int], direct: dict[int, int], reach: Callable[[int], int]
-) -> list[tuple[int, int]]:
-    """Each object, as (start, extent), from where it starts to where the next one does:
-    an object whose address is used as far as that, and a slot only as wide as what is
-    done with it."""
-    frame = []
-    for index, start in enumerate(starts):
-        stop = starts[index + 1] if index + 1 < len(starts) else reach(start)
-        extent = max(1, stop - start) if start in escaped else direct[start]
-        if start not in escaped:
-            extent = min(extent, max(1, stop - start))
-        frame.append((start, extent))
-    return frame
 
 
 def joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -204,9 +188,6 @@ def recover_frame(region: Region, context: FunctionContext) -> None:
 
     # What is left in memory gets a name.
     held = {offset: size for offset, size in direct.items() if in_memory(offset, size)}
-    if context.options.get("heritage", {}).get("whole_objects"):
-        frame = joined([(start, reach(start) - start) for start in escaped] + [*held.items()])
-    else:
-        frame = apart(sorted(escaped | held.keys()), escaped, direct, reach)
+    frame = joined([*((start, max(reach(start) - start, 1)) for start in escaped), *held.items()])
     name_frame(region, addresses, frame)
     context.notes["frame"] = frame

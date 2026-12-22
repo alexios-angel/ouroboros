@@ -3,28 +3,28 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x101060",
-   "hash": "2008d37a21d5ab5ebdb81faf898a6129316a1c5eed5edcdb2c83a9dffe1727c0",
+   "hash": "c03b2a2f45b27c34f03670b6d2fc353f9e8845203ba7d38ddb3066d3c8579d79",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"64 by 64 bit multiply with a 128-bit result.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
    "function": "0x101260",
-   "hash": "3844f2db644ad485c64099273272ce38e3111aac314b811fc825f0b81f7a0eab",
+   "hash": "c86dcec6b6c8f16770383eb29a66d0cc1ae646c9f95a58d7ff0045e80b431f21",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"a times b over divisor, with a 128-bit product in between.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\", \"param_3\": \"divisor\"}}",
    "function": "0x101270",
-   "hash": "5e78226ce41f8e5b88d7d2c44e1e18dce026472809c6e3799e000710ed58b2bb",
+   "hash": "e7484fb41c7e5a67d8df3f6cf2f93794e9317613ef430e43b360e37c052179ff",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
-   "answer": "{\"comment\": \"Adds two 128-bit integers passed as halves.\", \"names\": {\"param_1\": \"a_low\", \"param_2\": \"a_high\", \"param_3\": \"b_low\"}}",
+   "answer": "{\"comment\": \"Adds two 128-bit integers passed as halves.\", \"names\": {\"param_1\": \"a_low\", \"param_2\": \"a_high\", \"param_3\": \"b_low\", \"param_4\": \"b_high\"}}",
    "function": "0x1012a0",
-   "hash": "b635e1199c1f28f63fe42d5a5656534133652ffbe4181455be899f465a5b8e2f",
+   "hash": "813c36815be7dead6b268a68f967d3593ea46e4f79549b353c7985ebf9ce4c1f",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

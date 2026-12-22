@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from types import MappingProxyType
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import ArrayAttr, i1
@@ -84,24 +85,30 @@ def register_key(language: Language, name: str) -> Key | None:
     return None if found is None else (language.spaces[found[0]].name, found[1], found[2])
 
 
-def call_effects(
-    region: Region, language: Language, prototype: Prototype, pointer: Key, stack: bool = False
-) -> None:
-    """Give every call the registers it reads and sets, and every return the result. With
-    `stack`, a call reads the stack pointer too, for what it is passed on the stack to be
-    found from it."""
+def call_effects(region: Region, language: Language, prototype: Prototype, pointer: Key) -> None:
+    """Give every call the registers it reads and sets, and every return the result.
+
+    Where the convention passes arguments on the stack too, a call reads the stack
+    pointer, for those to be found from it. Where a result may take two registers, a
+    call and a return have the second as well, and a call also reads it, for the callee
+    that leaves it alone.
+    """
     arguments = [
         key
         for name in (*prototype.integer_arguments, *prototype.float_arguments)
         if (key := register_key(language, name)) is not None
     ]
-    if stack and prototype.stack_arguments is not None:
+    if prototype.stack_arguments is not None:
         arguments.append(pointer)
     results = [
         key
         for name in (prototype.integer_result, prototype.float_result)
         if name and (key := register_key(language, name)) is not None
     ]
+    second = second_register(language, prototype)
+    if second is not None:
+        results.append(second)
+        arguments += [second] if second not in arguments else []
     for block in region.blocks:
         for op in tuple(block.ops):
             if isinstance(op, CallOp | CallIndOp):
@@ -115,6 +122,15 @@ def call_effects(
                 block.insert_op_before(made_return, op)
                 op.detach()
                 op.erase()
+
+
+def second_register(language: Language, prototype: Prototype) -> Key | None:
+    """The register the upper half of a result is in that takes two. None where the
+    convention has no register for one of the kinds of result: the second is known by
+    coming after both."""
+    if not (prototype.integer_result and prototype.float_result and prototype.second_result):
+        return None
+    return register_key(language, prototype.second_result)
 
 
 def _give_call(
@@ -275,7 +291,21 @@ def frontiers(tree: DominatorTree, entry: Block) -> dict[Block, set[Block]]:
     return frontier
 
 
-def promote(region: Region, variables: Iterable[Key]) -> None:
+def writes(block: Block, wanted: set[Key], exposed: set[Key]) -> set[Key]:
+    """The variables of `wanted` that a block writes. Those it reads before it does are added
+    to `exposed`."""
+    written: set[Key] = set()
+    for op in block.ops:
+        if isinstance(op, WriteOp):
+            written.add(op.varnode.key)
+        elif isinstance(op, ReadOp) and op.varnode.key not in written and op.varnode.key in wanted:
+            exposed.add(op.varnode.key)
+    return written & wanted
+
+
+def promote(
+    region: Region, variables: Iterable[Key], entered: Mapping[Key, int] = MappingProxyType({})
+) -> None:
     """Replace the reads and writes of `variables` with values and block arguments.
 
     Every read and write must name a whole variable. A variable read before
@@ -292,14 +322,8 @@ def promote(region: Region, variables: Iterable[Key]) -> None:
     # Variables some block reads before writing: only these can need an argument.
     exposed: set[Key] = set()
     for block in region.blocks:
-        written: set[Key] = set()
-        for op in block.ops:
-            if isinstance(op, ReadOp) and op.varnode.key in wanted:
-                if op.varnode.key not in written:
-                    exposed.add(op.varnode.key)
-            elif isinstance(op, WriteOp) and op.varnode.key in wanted:
-                written.add(op.varnode.key)
-                writers.setdefault(op.varnode.key, set()).add(block)
+        for key in writes(block, wanted, exposed):
+            writers.setdefault(key, set()).add(block)
 
     # Where values of one variable meet, the block takes an argument for it.
     joins: dict[Block, list[Key]] = {}
@@ -317,13 +341,15 @@ def promote(region: Region, variables: Iterable[Key]) -> None:
 
     def on_entry(key: Key) -> SSAValue:
         if key not in inputs:
-            made = InputOp.build(
+            made: Operation = InputOp.build(
                 properties={"varnode": VarnodeAttr.of(*key)}, result_types=[int_type(key[2])]
             )
+            if key in entered:
+                made = ConstOp.of(entered[key], key[2])
             first = entry.first_op
             assert first is not None
             entry.insert_op_before(made, first)
-            inputs[key] = made.result
+            inputs[key] = made.results[0]
         return inputs[key]
 
     arguments: dict[Block, dict[Key, SSAValue]] = {

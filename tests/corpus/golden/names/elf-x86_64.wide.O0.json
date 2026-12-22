@@ -3,21 +3,21 @@
   {
    "answer": "{\"comment\": \"64 by 64 bit multiply with a 128-bit result.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
    "function": "0x101169",
-   "hash": "6fd36048461e6930795461f1ab5bd356dbd6db3f1fb069f16ad314135a39ec24",
+   "hash": "4069a2eeed16c412e13d989a5079f71c7938098a2033875687a895cd8e6d4c9f",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"a times b over divisor, with a 128-bit product in between.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\", \"param_3\": \"divisor\"}}",
    "function": "0x1011ad",
-   "hash": "5e78226ce41f8e5b88d7d2c44e1e18dce026472809c6e3799e000710ed58b2bb",
+   "hash": "e7484fb41c7e5a67d8df3f6cf2f93794e9317613ef430e43b360e37c052179ff",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Adds two 128-bit integers passed as halves.\", \"names\": {\"param_1\": \"a_low\", \"param_2\": \"a_high\", \"param_3\": \"b_low\", \"param_4\": \"b_high\"}}",
    "function": "0x10121c",
-   "hash": "fd0664426893dc356a87154d4c3a41a571608a369b9b963fd0fc7403af3724c0",
+   "hash": "813c36815be7dead6b268a68f967d3593ea46e4f79549b353c7985ebf9ce4c1f",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -52,7 +52,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x1013ab",
-   "hash": "2a66b40fa9dbfd670f982a864e19b40ca93deb036d006233946798ea0a7d8ed2",
+   "hash": "98d6283fc1a3ea3bfdefe98e27514a00ed773049d9b9b90a89f757684a3e3f7b",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

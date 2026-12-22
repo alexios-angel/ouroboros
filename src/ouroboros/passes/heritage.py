@@ -43,6 +43,7 @@ from ouroboros.passes.context import FunctionContext, laid_out
 from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.lift import Facts, module_of, spans_of
+from ouroboros.passes.pairs import KEPT, PAIR, arithmetic_of
 from ouroboros.passes.prototype import (
     Called,
     Calls,
@@ -57,11 +58,13 @@ from ouroboros.passes.ssa import (
     REGISTER,
     STACK,
     UNIQUE,
+    Key,
     call_effects,
     clobber,
     cover,
     promote,
     register_key,
+    second_register,
     to_cf,
 )
 from ouroboros.sleigh.decoder import image_of
@@ -110,20 +113,24 @@ def drop_stack_checks(region: Region) -> None:
         erase_unreachable_blocks([region])
 
 
-def into_ssa(
-    region: Region, language: Language, conventions: Conventions, stack: bool = False
-) -> None:
+def into_ssa(region: Region, language: Language, conventions: Conventions) -> None:
     """Make values of the registers and temporaries, and simplify what that leaves."""
     to_cf(region)
     pointer = register_key(language, conventions.stack_pointer)
     assert pointer is not None
-    call_effects(region, language, conventions.default, pointer, stack)
+    call_effects(region, language, conventions.default, pointer)
     places = cover(
         region, lambda space: space in (REGISTER, UNIQUE), language.register_space.bigendian
     )
     clobber(region, language, conventions.default, places)
-    promote(region, places)
+    promote(region, places, entered(language, conventions))
     simplify(region)
+
+
+def entered(language: Language, conventions: Conventions) -> dict[Key, int]:
+    """The registers known to hold a number when any function starts, with the number."""
+    keys = {register_key(language, name): held for name, held in conventions.entered.items()}
+    return {key: held for key, held in keys.items() if key is not None}
 
 
 class Told(NamedTuple):
@@ -138,7 +145,8 @@ class Told(NamedTuple):
     # Where each space's name stands among all of them put in order. Places are sorted
     # by the name of their space.
     ranks: tuple[int, ...]
-    # The registers a call reads, those it sets and those it keeps.
+    # The registers a call reads, those it sets, the second of a wide result last, and
+    # those it keeps.
     arguments: list[Place]
     results: list[Place]
     unaffected: list[Place]
@@ -155,6 +163,8 @@ class Told(NamedTuple):
     guards: tuple[int, ...]
     # Whether memory holds the highest byte of a number first.
     memory_bigendian: bool
+    # The registers known to hold a number when a function starts, each with the number.
+    entered: list[tuple[Place, int]]
 
 
 def told_of(language: Language, conventions: Conventions) -> Told | None:
@@ -168,6 +178,10 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
 
     pointer = places([conventions.stack_pointer])
     extra_pop = prototype.extra_pop or 0
+    second = places([prototype.second_result] if second_register(language, prototype) else [])
+    arguments = places((*prototype.integer_arguments, *prototype.float_arguments))
+    arguments += pointer if prototype.stack_arguments is not None else []
+    arguments += [place for place in second if place not in arguments]
     # What `integer_registers` of `passes/prototype.py` finds, as places.
     result = places([prototype.integer_result])
     told = Told(
@@ -176,8 +190,8 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         names.index(REGISTER) if REGISTER in names else None,
         names.index(UNIQUE) if UNIQUE in names else None,
         tuple(sorted(names).index(name) for name in names),
-        places((*prototype.integer_arguments, *prototype.float_arguments)),
-        places((prototype.integer_result, prototype.float_result)),
+        arguments,
+        places((prototype.integer_result, prototype.float_result)) + second,
         places(prototype.unaffected),
         pointer[0] if pointer else (0, 0, 0),
         extra_pop,
@@ -186,6 +200,7 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         places(prototype.float_arguments),
         tuple(flat.text_number(name) for name in sorted(GUARD_FAILURES)),
         language.default_space.bigendian,
+        [(places([name])[0], held) for name, held in conventions.entered.items()],
     )
     # The registers of whole numbers are among the arguments and the results.
     held = all(
@@ -199,9 +214,7 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
     # ponytail: the twin keeps the slots of a stack frame apart from every space of the
     # language, and the Python knows them by the name `stack`. A language with a space of
     # that name is left to the Python; none of Ghidra's has one.
-    if STACK in names:
-        return None
-    return told
+    return None if STACK in names else told
 
 
 class _NumberedCalls:
@@ -212,32 +225,34 @@ class _NumberedCalls:
     def __init__(self, calls: Calls) -> None:
         self._calls = calls
 
-    def at(self, target: int) -> tuple[int | None, int, int, int]:
+    def at(self, target: int) -> tuple[int | None, int, int, int, int]:
         return _numbered(self._calls.at(target))
 
-    def through(self, slot: int) -> tuple[int | None, int, int, int]:
+    def through(self, slot: int) -> tuple[int | None, int, int, int, int]:
         return _numbered(self._calls.through(slot))
 
-    def nobody(self) -> tuple[int | None, int, int, int]:
+    def nobody(self) -> tuple[int | None, int, int, int, int]:
         return _numbered(self._calls.nobody())
 
     def conversions(self, address: int) -> int | None:
         text = c_string(self._calls.program, address)
         if text is not None and printf.REAL in (printf.takes(text, word=8, windows=False) or ()):
-            raise HoldsReals
+            raise NotNumbered
         return self._calls.conversions(address)
 
 
-class HoldsReals(Exception):
-    """A call passes floating-point numbers, or hands one back: the function is left to
-    the Python, as with anything raised where the twin asks."""
+class NotNumbered(Exception):
+    """A call passes floating-point numbers or hands one back, or its result takes two
+    registers: the function is left to the Python, as with anything raised where the twin
+    asks."""
 
 
-def _numbered(called: Called) -> tuple[int | None, int, int, int]:
-    if called.reals or called.real_result:
-        raise HoldsReals
+def _numbered(called: Called) -> tuple[int | None, int, int, int, int]:
+    wide = called.gives in (PAIR, KEPT) or any(arithmetic_of(called.name, n) for n in (4, 8))
+    if called.reals or called.real_result or wide:
+        raise NotNumbered
     name = None if called.name is None else flat.text_number(called.name)
-    return name, called.way, called.count, called.format
+    return name, called.way, called.count, called.format, called.gives
 
 
 def _made(context: FunctionContext, region: Region, answer: Answer) -> None:
@@ -255,6 +270,8 @@ def _noted(context: FunctionContext, answer: Answer) -> None:
     analysis = context.analysis
     rested, _, signature, frame = answer
     assert signature is not None and frame is not None
+    # A function that takes a result of two registers is left to the Python.
+    context.notes["pairs"] = []
     params, returns = signature
     context.notes["signature"] = {"params": params, "returns": returns}
     integers, _ = integer_registers(analysis.language, analysis.conventions.default)
@@ -275,7 +292,7 @@ def _by_twin(region: Region, context: FunctionContext) -> bool:
         return False
     analysis = context.analysis
     told = told_of(analysis.language, analysis.conventions)
-    if told is None:
+    if told is None or analysis.program.gives_pair(context.entry):
         return False
     try:
         written = flat.write(region, told.spaces)
@@ -349,7 +366,7 @@ def lift_by_twin(
     told = told_of(language, analysis.conventions)
     image = image_of(language)
     context = analysis.contexts.everywhere()
-    if told is None or image is None or context is None:
+    if told is None or image is None or context is None or program.gives_pair(entry):
         return None
     blocks = [
         (start, stop, program.read_run(start, stop, WINDOW))
@@ -380,19 +397,6 @@ def lift_by_twin(
     return None if isinstance(answer, str) else answer
 
 
-def stacked(context: FunctionContext) -> bool:
-    """Whether a call is to be given what its format asks for beyond the registers from
-    the stack, as the high output asks."""
-    return bool(context.options.get("heritage", {}).get("stack_arguments"))
-
-
-def by_python(context: FunctionContext) -> bool:
-    """Whether the options ask for what only the Python does: arguments read off the
-    stack, or objects of the frame as wide as what reaches into them."""
-    told = context.options.get("heritage", {})
-    return bool(told.get("stack_arguments") or told.get("whole_objects"))
-
-
 @register_pass
 class Heritage:
     name = "heritage"
@@ -409,10 +413,7 @@ class Heritage:
         body is empty until somebody lays it out.
         """
         analysis = context.analysis
-        # ponytail: the twin reads no argument off the stack and joins no objects of the
-        # frame, so the Python lifts a function that may need either; teaching the twin
-        # would make the high output faster.
-        made = None if by_python(context) else lift_by_twin(analysis, context.entry, hold=True)
+        made = lift_by_twin(analysis, context.entry, hold=True)
         if made is None:
             return None
         context.held = made[1]
@@ -427,13 +428,12 @@ class Heritage:
             context.left_at_rest = context.found_at_rest
             return
         region = laid_out(module, context)
-        stack = stacked(context)
-        if not by_python(context) and _by_twin(region, context):
-            return
         analysis = context.analysis
-        into_ssa(region, analysis.language, analysis.conventions, stack)
+        if _by_twin(region, context):
+            return
+        into_ssa(region, analysis.language, analysis.conventions)
         # With constants folded, the calls and the stack frame can be read off.
-        recover_prototypes(region, context, stack)
+        recover_prototypes(region, context)
         drop_stack_checks(region)
         simplify(region)
         recover_frame(region, context)

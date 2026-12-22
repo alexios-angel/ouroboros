@@ -143,6 +143,7 @@ pub struct Facts {
     reals: Vec<Told>,
     guards: Vec<u32>,
     memory_bigendian: bool,
+    entered: Vec<(Told, u64)>,
 }
 
 impl From<Facts> for Conventions {
@@ -162,6 +163,11 @@ impl From<Facts> for Conventions {
             reals: places(facts.reals),
             guards: facts.guards,
             memory_bigendian: facts.memory_bigendian,
+            entered: facts
+                .entered
+                .into_iter()
+                .map(|(register, held)| (place(register), held))
+                .collect(),
         }
     }
 }

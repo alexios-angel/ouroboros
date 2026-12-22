@@ -107,7 +107,7 @@ pub use folds::FOLDS;
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use number::Number;
-pub use prototype::{Called, Calls, Count, Signature};
+pub use prototype::{Called, Calls, Count, Gives, Signature};
 pub use rules::Rule;
 pub use ssa::Conventions;
 pub use structuring::Until;
@@ -440,7 +440,7 @@ pub(crate) mod testing {
 
     use crate::kinds::opcode::{INT_ADD, INT_MULT, INT_SUB};
     use crate::number::{Number, mask};
-    use crate::{Called, Calls, Conventions, Count, Host, Place, Stop};
+    use crate::{Called, Calls, Conventions, Count, Gives, Host, Place, Stop};
 
     /// The spaces of the language these tests make their functions in.
     pub(crate) const TEMPORARY: u32 = 1;
@@ -477,6 +477,7 @@ pub(crate) mod testing {
             reals: vec![register(64, 16)],
             guards: vec![GUARD],
             memory_bigendian: false,
+            entered: vec![],
         }
     }
 
@@ -484,6 +485,7 @@ pub(crate) mod testing {
     pub(crate) const NOBODY: Called = Called {
         name: None,
         count: Count::AsSet,
+        gives: Gives::Unknown,
     };
 
     /// One thing [`Callees`] was asked.

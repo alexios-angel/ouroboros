@@ -5,32 +5,52 @@
 int main(int argc, char **argv)
 {
     uint64_t local_1 = (int64_t)argc + 0xffff;
-    uint8_t *local_2 = (uint8_t *)*argv;
-    if (*local_2 != 0) {
-        bool local_3;
-        do {
-            local_3 = local_2[1] != 0;
-            local_2++;
-        } while (local_3);
+    uint64_t local_2 = local_1 * 0x123456789abcdef;
+    uint8_t *local_3 = (uint8_t *)*argv;
+    uint8_t local_4 = *local_3;
+    uint32_t local_5;
+    if (local_4 == 0) {
+        local_5 = 0x811c9dc5;
+    } else {
+        uint32_t local_6 = local_4;
+        local_5 = 0x811c9dc5;
+        while (1) {
+            uint8_t *local_7 = local_3 + 1;
+            local_5 = (local_6 ^ local_5) * 0x1000193;
+            uint8_t local_8 = local_3[1];
+            local_6 = local_8;
+            if (local_8 == 0) break;
+            local_3 = local_7;
+        }
     }
-    uint8_t local_4 = (uint8_t)argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((unsigned __int128)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_4) | (0xdeadbeef >> (32 - local_4))), popcount(local_1 * 0x123456789abcdef));
+    uint32_t local_9;
+    if (local_2 == 0) {
+        local_9 = 0;
+    } else {
+        local_9 = 0;
+        do {
+            local_9++;
+            local_2 &= local_2 - 1;
+        } while (local_2 != 0);
+    }
+    uint8_t local_10 = (uint8_t)argc & 0x1f;
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_1 * 0x123456789abcdef) >> 64), (uint64_t)((unsigned __int128)(uint64_t)argc * 1000000007 / 3), 3.0, (double)((float)argc * 1.25f + 0.5f), (uint64_t)((0xdeadbeef << local_10) | (0xdeadbeef >> (32 - local_10))), (uint64_t)local_9, local_5);
     return argc - 1;
 }
 
-uint64_t mul128(uint64_t param_1, uint64_t param_2)
+unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
 {
-    return param_1 * param_2;
+    return (unsigned __int128)param_1 * (unsigned __int128)param_2;
 }
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    return __udivti3(param_2 * param_1, (uint64_t)(((unsigned __int128)param_2 * (unsigned __int128)param_1) >> 64), param_3, 0);
+    return (unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3;
 }
 
-uint64_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3)
+unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
 {
-    return param_3 + param_1;
+    return (((unsigned __int128)param_4 << 64) | param_3) + (((unsigned __int128)param_2 << 64) | param_1);
 }
 
 double average(double *param_1, int32_t param_2)

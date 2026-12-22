@@ -4,13 +4,16 @@
 //! A machine adds two numbers twice its word size in halves: the low halves
 //! first, then the high halves and the carry out of the low ones. These rules
 //! write the high half as what it is, the top of one wide addition or
-//! subtraction, and join two halves of one wide value back into it.
+//! subtraction, and join two halves of one wide value back into it. A product
+//! twice the word size comes in two halves as well.
 
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
 use crate::kinds::Kind;
-use crate::kinds::opcode::{INT_ADD, INT_CARRY, INT_LESS, INT_SUB, INT_ZEXT, PIECE, SUBPIECE};
-use crate::number::Number;
+use crate::kinds::opcode::{
+    INT_ADD, INT_CARRY, INT_LESS, INT_MULT, INT_SEXT, INT_SUB, INT_ZEXT, PIECE, SUBPIECE,
+};
+use crate::number::{Number, mask};
 use crate::rewrite::Builder;
 use crate::rules::{Answer, Rule, at, inputs_of, rule, two};
 
@@ -101,8 +104,24 @@ fn high_half_of_a_difference(b: &mut Builder<'_>, op: OpId) -> Answer {
     }
 }
 
+/// `has_low_half`: whether the low half of a wide number is `half`. The
+/// number is joined of halves, or is a narrow one widened, or both are
+/// constants.
+fn has_low_half(function: &Function, wide: ValueId, half: ValueId) -> Result<bool, Stop> {
+    if let Some(known) = function.constant(wide) {
+        let ones = mask(function.size_of(half)?)
+            .ok_or(Stop::NotRepeated("a constant wider than the twin holds"))?;
+        return Ok(function.constant(half) == Some(known & ones));
+    }
+    let parts = [PIECE, INT_ZEXT, INT_SEXT]
+        .into_iter()
+        .find_map(|kind| inputs_of(function, wide, kind));
+    Ok(parts.is_some_and(|parts| parts.last() == Some(&half)))
+}
+
 /// Joining the top of a wide sum to the sum of the low halves gives the wide
-/// sum.
+/// sum. So it is with a difference and a product: no low half depends on a
+/// high one.
 fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let operands = &function[op].operands;
@@ -116,11 +135,11 @@ fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
     if skipped != Some(Number::from(low_size)) || function.size_of(wide)? != b.size {
         return Ok(None);
     }
-    for kind in [INT_ADD, INT_SUB] {
+    for kind in [INT_ADD, INT_SUB, INT_MULT] {
         let whole = inputs_of(function, wide, kind);
         let low = inputs_of(function, bottom, kind);
         if let (Some(whole), Some(low)) = (whole, low)
-            && each_side_joins_its_low_half(function, &whole, &low)?
+            && each_side_has_its_low_half(function, &whole, &low)?
         {
             return Ok(Some(wide));
         }
@@ -128,22 +147,19 @@ fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
     Ok(None)
 }
 
-/// Whether each side of a wide computation joins something to the side of the
-/// low one that stands at its place.
+/// Whether each side of a wide computation has for its low half the side of
+/// the low one that stands at its place.
 ///
 /// The Python pairs the sides with `zip(..., strict=True)`, which fails when
 /// one computation has more sides than the other, once every pair before
 /// agreed.
-fn each_side_joins_its_low_half(
+fn each_side_has_its_low_half(
     function: &Function,
     whole: &[ValueId],
     low: &[ValueId],
 ) -> Result<bool, Stop> {
     for (side, half) in whole.iter().zip(low) {
-        let Some(joined) = inputs_of(function, *side, PIECE) else {
-            return Ok(false);
-        };
-        if at(&joined, 1)? != *half {
+        if !has_low_half(function, *side, *half)? {
             return Ok(false);
         }
     }
@@ -483,6 +499,48 @@ mod tests {
         assert!(text(&function)[0].ends_with("other0(v8)"));
     }
 
+    /// The product of two words widened as `widened` says, whose top half is
+    /// joined to the product of the words: `a` by `b`, or by the constant 10
+    /// when `by_ten`, whose low halves are `low` by `b` or by `ten`.
+    fn product(widened: Kind, by_ten: bool, ten: u64, exchanged: bool) -> Function {
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[WORD, WORD]);
+        let (a, b) = (build.argument(entry, 0), build.argument(entry, 1));
+        let left = build.op(entry, widened, &[a], TWO_WORDS);
+        let (right, factor) = if by_ten {
+            let wide = build.constant(entry, 10, TWO_WORDS);
+            (wide, build.constant(entry, ten, WORD))
+        } else {
+            (build.op(entry, widened, &[b], TWO_WORDS), b)
+        };
+        let whole = build.op(entry, INT_MULT, &[left, right], TWO_WORDS);
+        let skipped = build.constant(entry, 8, COUNT);
+        let top = build.op(entry, SUBPIECE, &[whole, skipped], WORD);
+        let sides = if exchanged { [factor, a] } else { [a, factor] };
+        let low = build.op(entry, INT_MULT, &sides, WORD);
+        let joined = build.op(entry, PIECE, &[top, low], TWO_WORDS);
+        build.other(entry, &[joined], &[]);
+        build.done()
+    }
+
+    #[test]
+    fn the_halves_of_one_wide_product_are_that_product() {
+        for widened in [INT_ZEXT, INT_SEXT] {
+            for by_ten in [false, true] {
+                let mut function = product(widened, by_ten, 10, false);
+                let joins = |function: &Function| text(function)[0].matches(" PIECE(").count();
+                assert_eq!(joins(&function), 1);
+                assert_eq!(settle(&mut function), Ok(true));
+                assert_eq!(joins(&function), 0);
+            }
+        }
+        // The low halves are of other numbers, or not each at its place.
+        assert!(is_left_alone(product(INT_ZEXT, true, 11, false)));
+        assert!(is_left_alone(product(INT_ZEXT, false, 10, true)));
+        // A word is widened, and not turned over.
+        assert!(is_left_alone(product(INT_XOR, false, 10, false)));
+    }
+
     #[test]
     fn a_join_of_anything_else_is_left_alone() {
         for written in [
@@ -540,9 +598,8 @@ mod tests {
         let second = build.op(entry, PIECE, &[d, b], TWO_WORDS);
         build.other(entry, &[first, second], &[]);
         let function = build.done();
-        let pairs = |whole: &[ValueId], low: &[ValueId]| {
-            each_side_joins_its_low_half(&function, whole, low)
-        };
+        let pairs =
+            |whole: &[ValueId], low: &[ValueId]| each_side_has_its_low_half(&function, whole, low);
 
         assert_eq!(pairs(&[first, second], &[a, b]), Ok(true));
         // A pair that does not agree says no before anybody counts.
