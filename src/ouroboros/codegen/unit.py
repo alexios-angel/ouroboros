@@ -21,7 +21,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.codegen import elements
 from ouroboros.codegen.c_printer import c_literal, identifier, thread_local
 from ouroboros.codegen.helpers import REALS, helpers, is_defined
-from ouroboros.codegen.names import RESERVED, defined_name, tokens
+from ouroboros.codegen.names import RESERVED, defined_name, rename, tokens
 from ouroboros.codegen.printer import INDENT, decimal, quote
 from ouroboros.core.languages import Target
 from ouroboros.passes.shared import ATOMIC, THREAD, Global, shared_globals
@@ -39,6 +39,14 @@ STANDARD = {
 }  # fmt: skip
 # How the names begin of what needs no declaration.
 BUILT_IN = ("__builtin_", *GENERIC)
+# Headers of the C library that show what others say, all or most of it.
+SHOWS = {
+    "arpa/inet.h": ["netinet/in.h"], "ifaddrs.h": ["sys/socket.h"], "mqueue.h": ["fcntl.h"],
+    "net/if.h": ["sys/socket.h"], "netdb.h": ["netinet/in.h"], "netinet/in.h": ["sys/socket.h"],
+    "pthread.h": ["sched.h", "time.h"], "signal.h": ["unistd.h"], "spawn.h": ["sched.h"],
+    "string.h": ["strings.h"], "sys/file.h": ["fcntl.h"], "sys/mount.h": ["fcntl.h"],
+    "sys/timerfd.h": ["time.h"], "sys/wait.h": ["signal.h"],
+}  # fmt: skip
 
 Piece = tuple[str, str]
 
@@ -83,9 +91,27 @@ class Unit:
         data = self.definitions(kinds, guards)
         texts = {entry: elements.rewritten(listed, kinds) for entry, listed in pieces.items()}
         called = self.called.keys() - self.own.keys()
-        parts = [self.headers(), *helpers(called, self.mentioned), *self.structures]
+        parts = [*helpers(called, self.mentioned), *self.structures]
         parts += ["\n".join(self.declarations(pieces)), "\n".join(data)]
+        taken = self.taken_names()
+        # A header may be called what a function is, as that of `time` is.
+        parts = [self.headers(), *(rename(part, taken) for part in parts)]
+        texts = {entry: rename(text, taken) for entry, text in texts.items()}
         return [f"{part.rstrip()}\n" for part in parts if part], texts
+
+    def taken_names(self) -> dict[str, str]:
+        """New names for the program's own functions and objects that are called what a
+        header here calls something else."""
+        # Many of the headers show this one, by way of `sys/types.h`.
+        shown = {*self.included(), "sys/select.h"}
+        while more := {other for name in shown for other in SHOWS.get(name, ())} - shown:
+            shown |= more
+        known = interfaces().functions
+        return {
+            name: f"own_{name}"
+            for name in [*self.own, *self.objects]
+            if name in known and shown.issuperset(known[name].headers)
+        }
 
     # What the texts mention
 

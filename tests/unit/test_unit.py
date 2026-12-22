@@ -121,6 +121,54 @@ def test_a_function_of_the_programs_own_needs_nothing_else(program: ProgramDB) -
     assert text == "\n".join([first, declared, *own, calls])
 
 
+OWN_NAMES = """\
+uint64_t f(void)
+{
+    puts("time");
+    clock();
+    return index + strlen("index") + regcomp(time(2)) + f();
+}
+"""
+# Functions of a library, each with some that its header shows of other headers.
+SHOWN = [
+    ("inet_addr", "htons", "bind"), ("getifaddrs", "connect"), ("mq_open", "creat"),
+    ("if_nameindex", "listen"), ("gai_strerror", "ntohs", "accept"), ("malloc", "select"),
+    ("pthread_join", "sched_yield", "clock"), ("kill", "close"), ("memcpy", "index"),
+    ("posix_spawn_file_actions_init", "sched_yield"), ("flock", "creat"), ("mount", "open"),
+    ("timerfd_create", "time"), ("wait", "raise", "access"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("language", ["c", "c++"])
+def test_a_name_that_a_header_takes_is_given_up(
+    language: str, program: ProgramDB, tmp_path: Path
+) -> None:
+    add_object(program, "index", 0x3000, struct.pack("<Q", 5))
+    own = [
+        f"uint64_t {name}(uint64_t param_1)\n{{\n    return param_1;\n}}\n"
+        for name in ("time", "regcomp")
+    ]
+    text = written(program, OWN_NAMES, *own, language=language)
+    assert "#include <time.h>\n" in text and "\nuint64_t own_index = 5;\n" in text
+    # The header that says what `regcomp` is is not one of these.
+    for kept in (
+        'puts("time");',
+        'return own_index + strlen("index") + regcomp(own_time(2)) + f();',
+    ):
+        assert f"    {kept}\n" in text
+    assert text.count("own_time(uint64_t param_1)") == text.count("regcomp(uint64_t param_1)") == 2
+    assert accepted(text, language, tmp_path)
+
+
+def test_a_header_shows_what_other_headers_say(program: ProgramDB, tmp_path: Path) -> None:
+    for called, *names in SHOWN:
+        own = [f"uint64_t {name}(void)\n{{\n    return 1;\n}}\n" for name in names]
+        user = f"uint64_t f(void)\n{{\n    return (uint64_t){called};\n}}\n"
+        text = written(program, user, *own)
+        assert all(f"\nuint64_t own_{name}(void)\n" in text for name in names), called
+        assert accepted(text, "c", tmp_path), called
+
+
 CALLS = """\
 uint64_t f(uint64_t param_1)
 {
