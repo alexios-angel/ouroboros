@@ -77,6 +77,8 @@ REAL_READS = frozenset(
     | {"TRUNC", "CEIL", "FLOOR", "ROUND"}
 )
 CASTS = frozenset({"INT_ZEXT", "INT_SEXT", "SUBPIECE", "COPY"})
+# How many bytes long an object is that is one number and not bytes kept together.
+SCALARS = (1, 2, 4, 8)
 CALLS = (CallOp, CallIndOp, CallOtherOp, high.CallOp)
 STATEMENTS = (
     StoreOp, ReturnOp, BranchIndOp, scf.IfOp, scf.WhileOp, scf.IndexSwitchOp, scf.YieldOp,

@@ -15,7 +15,7 @@ from tests.support import CORPUS, analysed
 from tests.unit.test_c_eval import main_given, printed, raised
 from tests.unit.test_c_passes import U8, U32, U64, Built, global_place, param
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import Function, ProgramDB
@@ -486,6 +486,22 @@ def test_an_array_given_as_an_argument_is_read_as_a_pointer_to_its_first_element
     assert read.results[0].type == c.PointerType(U32)
 
 
+def kept(kind: Attribute) -> c.NameOp:
+    """The global `g`, which the program has at 0x2000, read as a `kind`."""
+    properties = {"text": StringAttr("g"), "address": IntAttr(0x2000)}
+    return c.NameOp(properties=properties, result_types=[c.LValueType(kind)])
+
+
+@pytest.mark.parametrize("kind", [U32, c.ArrayType(U32, IntAttr(4))])
+def test_a_global_given_as_an_argument_is_named_as_the_work_names_it(kind: Attribute) -> None:
+    name = kept(kind)
+    again, taken = built(("addr", name))
+    assert again is not name and again.is_structurally_equivalent(name)
+    # The name of an array is its address already.
+    assert isinstance(taken, c.AddrOp if kind == U32 else c.ReadOp)
+    assert taken.results[0].type == c.PointerType(U32)
+
+
 def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_use(
     basic: Analysis,
 ) -> None:
@@ -498,7 +514,8 @@ def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_us
     f.statement(f.add(c.AddrOp(operands=[v], result_types=[c.PointerType(c.held(v))])))
     stack = c.NameOp(properties={"text": StringAttr("stack_8")}, result_types=[c.LValueType(U32)])
     f.statement(f.read(f.add(stack)))
-    top = f.binary("+", f.binary("%", f.read(x), f.const(8)), f.read(global_place(f)))
+    f.statement(f.read(f.add(kept(U8))))
+    top = f.binary("+", f.binary("%", f.read(x), f.const(8)), f.read(f.add(kept(U32))))
     f.returning(top)
     machine = Machine(f.function, basic.program, 8, {})
     memory = Memory(basic.program, False, 0)
@@ -514,8 +531,10 @@ def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_us
     assert recipes[("op", x, "%", 8)] == 1, "the work's own operation and constant"
     assert ("const", 3, int_type(3)) in recipes, "a small number"
     assert ("const", 70000, int_type(70000)) not in recipes, "a number too big to be a count"
-    assert ("addr", "g", U32) in recipes
-    assert not any(recipe[0] == "addr" and recipe[1] == "stack_8" for recipe in recipes)
+    # The global, once for each type it is read as, and nothing of the caller's stack.
+    assert [
+        (r[1].text.data, c.held(r[1].result), atoms.value(r, 0)) for r in recipes if r[0] == "addr"
+    ] == [("g", U8, 0x2000), ("g", U32, 0x2000)]
     memory.store(machine.homes[v][0], 4, -1)
     assert atoms.read(v, 0) == -1, "as its type holds it"
 

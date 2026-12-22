@@ -362,3 +362,23 @@ def test_a_function_decompiled_leaves_the_collector_nothing(tmp_path: Path) -> N
         gc.collect()
         assert "collatz" in decompiler.compute(analysis, entry).text
         assert gc.collect() == 0
+
+
+def test_a_function_is_done_again_where_another_reaches_into_its_data(tmp_path: Path) -> None:
+    """Where nothing names the data, an object ends where the next one reached begins."""
+    pipeline = PassPipeline()
+    with analysed(tmp_path, CORPUS / "elf-x86_64" / "basic.stripped") as analysis:
+        program = analysis.program
+        list(pipeline.run(analysis))
+        assert pipeline.enqueue(analysis) == 0
+        # A number of 8 bytes that one function of the start-up code reads.
+        handle = next(part for part in program.segments() if part.name == ".data").start + 8
+        (read,) = program.xrefs_to(handle)
+        holder = program.function_containing(read.source)
+        assert holder is not None
+        reader = holder.entry
+        other = next(f.entry for f in program.functions() if not f.thunk and f.entry != reader)
+        program.add_xref(other, handle + 4, "data")
+        pipeline.enqueue(analysis)
+        queued = [row[0] for row in program.execute("SELECT function FROM decompile_queue")]
+        assert sorted(queued) == sorted([reader, other])

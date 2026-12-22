@@ -91,7 +91,7 @@ def printed(name: str, made: list[Operation], syntax: type[Printer] = CSyntax) -
     given = made[-1].results[:1] if made else []
     body = Block([*made, ReturnOp.build(operands=[given])])
     module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
-    program = SimpleNamespace(function_named=OWN.get)
+    program = SimpleNamespace(function_named=OWN.get, function_at={}.get)
     language = SimpleNamespace(spaces=())
     context = FunctionContext(cast(Any, SimpleNamespace(language=language, program=program)), 0)
     context.notes["signature"] = {"params": 2, "returns": True}
@@ -269,6 +269,57 @@ def test_what_is_read_so_far_into_an_array_is_one_of_its_elements() -> None:
         made = [frame.clone(), far, address, LoadOp.of(address.result, 4)]
         address.operands[0] = made[0].results[0]
         assert f"return {shown}" in printed("f", made)
+
+
+# How far into a global of how many bytes an address is, how many bytes are read there (none
+# where the address itself is given back), and how that is written. Where nothing says how
+# long the global is, it is as long as what is read.
+GLOBALS = (
+    ((0, 64), 4, "*(uint32_t *)table"),
+    ((8, 64), 4, "((uint32_t *)table)[2]"),
+    ((6, 64), 4, "*(uint32_t *)((uint64_t)table + 6)"),
+    ((0, 4), 4, "table"),
+    ((0, 16), 16, "*(uint128_t *)table"),
+    ((0, 8), 4, "*(uint32_t *)&table"),
+    ((4, 8), 4, "((uint32_t *)&table)[1]"),
+    (None, 4, "table"),
+    ((0, 64), None, "table"),
+    ((8, 64), None, "(uint64_t)table + 8"),
+    ((0, 4), None, "&table"),
+    ((2, 4), None, "(uint64_t)&table + 2"),
+    (None, None, "&table"),
+)
+
+
+def into_a_global(place: tuple[int, int] | None, width: int | None) -> list[Operation]:
+    """The operations that take an address in the global `table`, and read there."""
+    properties = {"symbol": StringAttr("table"), "address": IntAttr(0x2000)}
+    if place is not None:
+        far, size = place
+        properties |= {"offset": IntAttr(far), "size": IntAttr(size)}
+        properties["address"] = IntAttr(0x2000 + far)
+    known = high.SymbolOp.build(properties=properties, result_types=[int_type(8)])
+    return [known] if width is None else [known, LoadOp.of(known.result, width)]
+
+
+@pytest.mark.parametrize(("place", "width", "shown"), GLOBALS)
+def test_what_lies_in_a_global_is_counted_from_its_start(
+    place: tuple[int, int] | None, width: int | None, shown: str
+) -> None:
+    # An address alone is given back as the number it is.
+    cast = "" if width or " + " in shown else "(uint64_t)"
+    assert f"    return {cast}{shown};\n" in printed("f", into_a_global(place, width))
+
+
+def turned_over() -> list[Operation]:
+    """The operations that read a floating-point number in a global and change its sign."""
+    known, load = into_a_global((0, 8), 8)
+    return [known, load, compute(OPCODE_NUMBERS["FLOAT_NEG"], [load.results[0]], 8)]
+
+
+def test_a_floating_point_number_in_a_global_is_read_as_one() -> None:
+    """The global itself is declared as a whole number."""
+    assert "-(*(double *)&table)" in printed("f", turned_over())
 
 
 def test_a_string_is_written_so_that_the_language_reads_its_bytes_back() -> None:

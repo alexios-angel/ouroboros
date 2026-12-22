@@ -50,6 +50,9 @@ class SymbolOp(IRDLOperation):
     symbol = prop_def(StringAttr)
     # The text, when the address is that of a string constant.
     text = opt_prop_def(StringAttr)
+    # Of a global object, how many bytes past its start the address is, and how long it is.
+    offset = opt_prop_def(IntAttr)
+    size = opt_prop_def(IntAttr)
     result = result_def(IntegerType)
 
     traits = traits_def(Pure())

@@ -101,8 +101,8 @@ int main(int argc)
     } while ((uint64_t)frame_88 + 20 != local_10);
     local_13 = apply(argc, 6, 7);
     local_14 = (uint64_t)(argc & 0x3) << 4;
-    local_15 = total_name_length((uint64_t)&points, 4);
-    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_14 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_14 + 0x104024)), local_15, (uint64_t)(uint32_t)local_13, local_7, local_3);
+    local_15 = total_name_length((uint64_t)points, 4);
+    __printf_chk(2, "%s %d %zu %d %d %d\n", frame_68, (uint64_t)(*(uint32_t *)(local_14 + 0x104020) * *(uint32_t *)points + ((uint32_t *)points)[1] * *(uint32_t *)(local_14 + 0x104024)), local_15, (uint64_t)(uint32_t)local_13, local_7, local_3);
     return 0;
 }
 
@@ -141,7 +141,7 @@ uint64_t __do_global_dtors_aux(void)
         local_1 = in_RAX;
     } else {
         if (DAT_00103ff8 != 0) {
-            __cxa_finalize(__dso_handle);
+            __cxa_finalize(*(uint64_t *)__dso_handle);
         }
         local_2 = deregister_tm_clones();
         completed_0 = 1;

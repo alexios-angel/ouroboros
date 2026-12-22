@@ -739,6 +739,8 @@ class Machine:
         text = op.text.data
         kind = op.result.type
         if isinstance(kind, c.LValueType):
+            if op.address is not None:
+                return (op.address.data, kind.of)
             if text.startswith(("stack_", "uninit_")):
                 # The caller's stack, or one the function reads before it writes: an input.
                 return text

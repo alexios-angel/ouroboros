@@ -48,6 +48,7 @@ from ouroboros.passes.statements import (
     OPERATORS,
     OPPOSITE,
     REAL_READS,
+    SCALARS,
     Statements,
     bits_of,
     fork_sides,
@@ -191,7 +192,7 @@ class Raiser(Statements):
         number is as wide as, or one an address is worked out into, which C would
         otherwise count in steps of the number's width."""
         added = any(OPCODES[opcode_of(use.operation) or 0] == "INT_ADD" for use in op.result.uses)
-        return op.size.data not in (1, 2, 4, 8) or added
+        return op.size.data not in SCALARS or added
 
     def parameter_of(self, op: InputOp) -> int | None:
         """Which parameter a value from outside the function is part of, if any."""
@@ -402,13 +403,47 @@ class Raiser(Statements):
         return self.fitted(cut, c.FloatType.of(bits)) if self.gives_real(op) else cut
 
     def symbol(self, op: high.SymbolOp) -> SSAValue:
-        """A string, a function or the address of a global."""
+        """A string, a function or an address in a global."""
         if op.text is not None:
             kind = c.PointerType(c.IntType.of(8))
             return self.add(c.StringOp(properties={"text": op.text}, result_types=[kind]))
         if self.context.analysis.program.function_at(op.address.data) is not None:
-            return self.name(op.symbol.data, CODE)
-        return self.address(self.name(op.symbol.data, c.LValueType(c.IntType.of(8))))
+            return self.known(op, 0, CODE)
+        start = self.start_of(op)
+        if op.offset is None or not op.offset.data:
+            return start
+        number = c.IntType.of(bits_of(op.result))
+        far = self.const(op.offset.data, number.bits.data)
+        return self.binary("+", self.cast(number, start), far, number)
+
+    def known(self, op: high.SymbolOp, offset: int, kind: Attribute) -> SSAValue:
+        """The name of what the program has `offset` bytes before the address `op` gives."""
+        properties = {"text": op.symbol, "address": IntAttr(op.address.data - offset)}
+        return self.add(c.NameOp(properties=properties, result_types=[kind]))
+
+    def start_of(self, op: high.SymbolOp) -> SSAValue:
+        """The address of the global an address is in, which is the name of an array and `&`
+        and the name of one number."""
+        offset = 0 if op.offset is None else op.offset.data
+        size = 1 if op.size is None else op.size.data
+        if size in SCALARS:
+            return self.address(self.known(op, offset, c.LValueType(c.IntType.of(8 * size))))
+        held = c.ArrayType(c.IntType.of(8), IntAttr(size))
+        return self.read(self.known(op, offset, c.LValueType(held)))
+
+    def part(self, op: high.SymbolOp, kind: Attribute, bits: int) -> SSAValue:
+        """The `kind`, `bits` wide, at an address in a global, as a place."""
+        offset = 0 if op.offset is None else op.offset.data
+        size = bits // 8 if op.size is None else op.size.data
+        if 8 * size == bits and size in SCALARS and isinstance(kind, c.IntType):
+            return self.known(op, offset, c.LValueType(kind))
+        pointer = c.PointerType(kind)
+        index, over = divmod(offset, bits // 8)
+        if not index or over:
+            return self.deref(self.cast(pointer, self.symbol(op)))
+        base = self.cast(pointer, self.start_of(op))
+        operands = [base, self.const(index, 32)]
+        return self.add(c.SubscriptOp(operands=operands, result_types=[c.LValueType(kind)]))
 
     def computed(self, op: Compute, bits: int) -> SSAValue:
         name = OPCODES[opcode_of(op) or 0]
@@ -573,8 +608,7 @@ class Raiser(Statements):
                 return self.name(owner.alias.data, c.LValueType(kind))
             return self.member(owner, kind)
         if isinstance(owner, high.SymbolOp) and owner.text is None:
-            # A global is written by its name, taken to have the width it is read with.
-            return self.name(owner.symbol.data, c.LValueType(kind))
+            return self.part(owner, kind, bits)
         if isinstance(owner, high.ArrayIndexOp) and 8 * owner.scale.data == bits:
             base = self.cast(c.PointerType(kind), self.value(owner.base))
             index = self.index(owner.index)

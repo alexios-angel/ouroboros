@@ -237,14 +237,14 @@ uint64_t __do_global_dtors_aux(void)
     uint64_t in_RAX;
     uint64_t local_2;
 
-    if (DAT_00104010 != 0) {
+    if (*(uint8_t *)&DAT_00104010 != 0) {
         local_1 = in_RAX;
     } else {
         if (DAT_00103ff8 != 0) {
             __cxa_finalize(DAT_00104008);
         }
         local_2 = deregister_tm_clones();
-        DAT_00104010 = 1;
+        *(uint8_t *)&DAT_00104010 = 1;
         local_1 = local_2;
     }
     return local_1;

@@ -11,8 +11,8 @@ int main(int argc)
     uint32_t local_1 = counter;
     uint32_t local_2 = apply(argc, 6, 7);
     uint64_t local_3 = (uint64_t)(argc & 0x3) << 4;
-    uint64_t local_4 = total_name_length((uint64_t *)&points, 4);
-    printf("%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_3 + 0x104020) * points + DAT_00104024 * *(uint32_t *)(local_3 + 0x104024), local_4, local_2, max_of(frame_88, 6), local_1);
+    uint64_t local_4 = total_name_length((uint64_t *)points, 4);
+    printf("%s %d %zu %d %d %d\n", frame_68, *(uint32_t *)(local_3 + 0x104020) * *(uint32_t *)points + ((uint32_t *)points)[1] * *(uint32_t *)(local_3 + 0x104024), local_4, local_2, max_of(frame_88, 6), local_1);
     return 0;
 }
 

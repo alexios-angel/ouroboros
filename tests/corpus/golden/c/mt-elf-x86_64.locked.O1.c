@@ -126,9 +126,9 @@ uint64_t frame_dummy(void)
 
 uint64_t deposit(uint64_t param_1)
 {
-    pthread_mutex_lock((pthread_mutex_t *)&balance_lock);
+    pthread_mutex_lock((pthread_mutex_t *)balance_lock);
     balance = balance + param_1;
-    pthread_mutex_unlock((pthread_mutex_t *)&balance_lock);
+    pthread_mutex_unlock((pthread_mutex_t *)balance_lock);
     return 0;
 }
 

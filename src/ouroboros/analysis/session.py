@@ -34,7 +34,7 @@ class Analysis:
         # where a call goes to the analysis after it.
         self.scripted = False
         # Where the global objects begin, by the stretch of memory no symbol describes that
-        # they are in (`analysis/objects.py`).
+        # they are in (`analysis/objects.py`). Emptied before functions are decompiled.
         self.laid_out: dict[tuple[int, int], list[int]] = {}
         if self.frontend != "machine":
             return

@@ -59,6 +59,7 @@ from ouroboros.passes.statements import (
     OPERATORS,
     OPPOSITE,
     REAL_READS,
+    SCALARS,
     Statements,
     bits_of,
     fork_sides,
@@ -491,11 +492,7 @@ class Printer(Statements, ABC):
             name = self.local(op)
             return (self.array_start(name), PRIMARY) if self.is_array(op) else self.address(name)
         if isinstance(op, high.SymbolOp):
-            if op.text is not None:
-                return Pointer(self.string(op.text.data)), PRIMARY
-            if self.context.analysis.program.function_at(op.address.data) is not None:
-                return self.function_name(op.symbol.data), PRIMARY
-            return self.address(self.spelled(op.symbol.data))
+            return self.named(op)
         if isinstance(op, BoolOp | arith.TruncIOp | arith.XOrIOp):
             return self.condition(value)
         if isinstance(op, IndexCastUIOp):
@@ -519,6 +516,35 @@ class Printer(Statements, ABC):
             return self.call(op), PRIMARY
         assert isinstance(op, Compute), op.name
         return self.computed(op, bits)
+
+    def named(self, op: high.SymbolOp) -> tuple[str, int]:
+        """The address of something the program names."""
+        name = self.spelled(op.symbol.data)
+        if op.text is not None:
+            return Pointer(self.string(op.text.data)), PRIMARY
+        if self.context.analysis.program.function_at(op.address.data) is not None:
+            return self.function_name(op.symbol.data), PRIMARY
+        start = self.array_start(name), PRIMARY
+        if op.size is None or op.size.data in SCALARS:
+            start = self.address(name)
+        if op.offset is None or not op.offset.data:
+            return start
+        text = start[0]
+        if isinstance(text, Pointer):
+            text, _ = self.cast(self.kind(bits_of(op.result)), text)
+        return f"{text} + {op.offset.data}", ADD
+
+    def part(self, op: high.SymbolOp, kind: str, width: int) -> tuple[str, int]:
+        """The `kind`, `width` bytes wide, that is so far into a global object."""
+        assert op.offset is not None and op.size is not None
+        whole, offset = op.size.data in SCALARS, op.offset.data
+        name = self.spelled(op.symbol.data)
+        start = self.address(name)[0] if whole else self.array_start(name)
+        if not offset:
+            return self.deref(kind, start)
+        if offset % width == 0:
+            return self.element(kind, start, str(offset // width))
+        return self.deref(kind, f"({self.named(op)[0]})")
 
     def given(self, op: InputOp, bits: int) -> tuple[str, int]:
         """What a register held when the function was entered, a parameter as a rule."""
@@ -626,14 +652,14 @@ class Printer(Statements, ABC):
         offset, size = op.offset.data, op.size.data
         name = f"frame_{-offset:x}" if offset < 0 else f"stack_{offset:x}"
         if name not in self.declared:
-            scalar = size in (1, 2, 4, 8)
+            scalar = size in SCALARS
             real = scalar and ("frame", offset) in self.real_keys
             kind = self.real_kind if real else self.kind
             self.declared[name] = kind(8 * size) if scalar else self.array(size)
         return name
 
     def is_array(self, op: high.VarOp) -> bool:
-        return op.size.data not in (1, 2, 4, 8)
+        return op.size.data not in SCALARS
 
     def place(self, address: SSAValue, bits: int, real: bool = False) -> tuple[str, int]:
         """The C text of the `bits` wide thing at an address."""
@@ -649,8 +675,11 @@ class Printer(Statements, ABC):
                 return Pointer(owner.alias.data) if pointer else owner.alias.data, PRIMARY
             return self.member(self.located(owner.base, PRIMARY), owner.field.data), PRIMARY
         if isinstance(owner, high.SymbolOp) and owner.text is None:
-            # A global is written by its name, taken to have the width it is read with.
-            return self.spelled(owner.symbol.data), PRIMARY
+            size = bits // 8 if owner.size is None else owner.size.data
+            if 8 * size == bits and size in SCALARS and not real:
+                return self.spelled(owner.symbol.data), PRIMARY
+            if owner.size is not None:
+                return self.part(owner, kind, bits // 8)
         if isinstance(owner, high.ArrayIndexOp) and 8 * owner.scale.data == bits:
             return self.element(kind, self.located(owner.base), self.index(owner.index))
         sides = match(address, "INT_ADD") if address in self.inline else None

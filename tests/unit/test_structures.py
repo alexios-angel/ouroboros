@@ -24,7 +24,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.structures import elements_of, layout_of, recover_structures
-from ouroboros.passes.types import readable, recover_types
+from ouroboros.passes.types import Addresses, readable, recover_types
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ABSTRACT = {"abstractions": True}
@@ -157,14 +157,14 @@ def test_text_of_several_lines_reads_as_text() -> None:
     assert not readable("a\x01b") and not readable("\r")
 
 
-def _strings(program: ProgramDB) -> list[str]:
+def _strings(program: ProgramDB, known: Addresses) -> list[str]:
     """The string constants found where the address 0x2000 is stored and handed to a call."""
     text, place, passed = (ConstOp.of(address, 8) for address in (0x2000, 0x3000, 0x2000))
     store = StoreOp.of(place.result, text.result)
     target = {"target": IntAttr(0x1000)}
     call = CallOp(properties=target, operands=[[passed.result]], result_types=[[]])
     region = Region(Block([text, place, store, passed, call]))
-    recover_types(region, program)
+    recover_types(region, known)
     found = [op.text for op in region.walk() if isinstance(op, high.SymbolOp)]
     return [text.data for text in found if text]
 
@@ -173,7 +173,7 @@ def test_unnamed_text_of_several_lines_is_a_string(tmp_path: Path) -> None:
     """A pointer to read-only text that breaks a line, stored and handed to a call."""
     with ProgramDB(tmp_path / "text.ouro") as program:
         program.add_segment(".rodata", 0x2000, 8, 0, 0, data=b"a\nb\0")
-        assert _strings(program) == ["a\nb"] * 2
+        assert _strings(program, Addresses(program)) == ["a\nb"] * 2
 
 
 def test_fields_that_overlap_or_change_width_are_refused() -> None:

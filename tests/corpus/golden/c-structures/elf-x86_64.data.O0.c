@@ -81,7 +81,7 @@ uint64_t __do_global_dtors_aux(void)
         local_1 = in_RAX;
     } else {
         if (DAT_00103ff8 != 0) {
-            __cxa_finalize(__dso_handle);
+            __cxa_finalize(*(uint64_t *)__dso_handle);
         }
         local_2 = deregister_tm_clones();
         completed_0 = 1;
@@ -218,8 +218,8 @@ int main(int param_1, char **param_2)
     local_1 = counter;
     local_2 = max_of((uint64_t)frame_78, 6);
     local_3 = apply(param_1, 6, 7);
-    local_4 = total_name_length((uint64_t)&points, 4);
-    local_5 = dot((struct s_5a9427 *)&points, (struct s_5a9427 *)(((uint64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020));
+    local_4 = total_name_length((uint64_t)points, 4);
+    local_5 = dot((struct s_5a9427 *)points, (struct s_5a9427 *)(((uint64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020));
     printf("%s %d %zu %d %d %d\n", frame_58, (uint64_t)local_5, local_4, (uint64_t)(uint32_t)local_3, (uint64_t)local_2, local_1);
     return 0;
 }

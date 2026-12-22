@@ -10,6 +10,8 @@ from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+from tests.unit.test_c_printer import GLOBALS, into_a_global, turned_over
 from xdsl.dialects import func, scf
 from xdsl.dialects.builtin import (
     ArrayAttr,
@@ -1289,13 +1291,33 @@ def stored(address: int, value: int) -> list[Operation]:
     return [where, what, StoreOp.of(where.result, what.result)]
 
 
-def raised_text(ops: list[Operation]) -> str:
-    """A function of `ops`, then a return, raised to C and printed."""
-    body = Block([*ops, ReturnOp.build(operands=[[]])])
+def raised_tree(ops: list[Operation], *given: SSAValue) -> c.FuncOp:
+    """A function of `ops`, then a return of what is given, raised to C."""
+    body = Block([*ops, ReturnOp.build(operands=[given])])
     module = ModuleOp([func.FuncOp("f", ((), ()), Region(body))])
-    context = FunctionContext(cast(Any, SimpleNamespace(language=None, abi=None)), 0)
-    registry.get("passes", "c").apply(module, context)
-    return Writer(cast(c.FuncOp, module.body.block.first_op), cplusplus=False).text({})
+    program = SimpleNamespace(function_at={}.get)
+    analysis = SimpleNamespace(language=None, abi=None, program=program)
+    registry.get("passes", "c").apply(module, FunctionContext(cast(Any, analysis), 0))
+    return cast(c.FuncOp, module.body.block.first_op)
+
+
+def raised_text(ops: list[Operation]) -> str:
+    return Writer(raised_tree(ops), cplusplus=False).text({})
+
+
+@pytest.mark.parametrize(("place", "width", "shown"), GLOBALS)
+def test_the_tree_counts_what_lies_in_a_global_from_its_start(
+    place: tuple[int, int] | None, width: int | None, shown: str
+) -> None:
+    made = into_a_global(place, width)
+    raised = raised_tree(made, made[-1].results[0])
+    assert f"    return {shown};\n" in Writer(raised, cplusplus=False).text({})
+    # Whatever is read or taken of it, its name is of where it starts.
+    names = [op.address for op in raised.walk() if isinstance(op, c.NameOp)]
+    assert names == [IntAttr(0x2000)]
+    made = turned_over()
+    raised = raised_tree(made, made[-1].results[0])
+    assert "-*(double *)&table" in Writer(raised, cplusplus=False).text({})
 
 
 def switched(case: list[Operation], default: list[Operation]) -> str:

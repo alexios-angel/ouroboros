@@ -257,6 +257,14 @@ def test_a_function_named_is_where_it_starts(basic: Analysis) -> None:
     assert ran(f, basic).value == main.entry
 
 
+def test_a_global_is_where_the_program_keeps_it_whatever_its_name_says(basic: Analysis) -> None:
+    f = Built(U64)
+    properties = {"text": StringAttr("DAT_00001000"), "address": IntAttr(0x2000)}
+    place = f.add(c.NameOp(properties=properties, result_types=[c.LValueType(U32)]))
+    f.returning(f.add(c.AddrOp(operands=[place], result_types=[POINTER])))
+    assert ran(f, basic).value == 0x2000
+
+
 def test_a_run_spends_a_step_on_each_statement_and_operation(basic: Analysis) -> None:
     """Five steps come before the last statement: two statements, two operations and the
     `return` itself."""

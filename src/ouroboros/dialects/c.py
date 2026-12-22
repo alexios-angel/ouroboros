@@ -384,11 +384,13 @@ class ListOp(IRDLOperation):
 @irdl_op_definition
 class NameOp(IRDLOperation):
     """A thing C knows by its name: a global, a function, a named constant, or a value
-    from outside the function (`in_RAX`). A global is a place."""
+    from outside the function (`in_RAX`). A global is a place. `address` is where the
+    program keeps what the program itself names."""
 
     name = "c.name"
 
     text = prop_def(StringAttr)
+    address = opt_prop_def(IntAttr)
     result = result_def()
 
     traits = traits_def(Pure())

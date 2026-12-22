@@ -5,18 +5,25 @@ A constant that is the address of something the program names becomes a
 address worked out as a base plus a scaled index becomes a `high.array_index`,
 and a base plus a constant a `high.field_access`, so that the printer can
 write `p[i]` and a field where the machine did sums.
+
+An address of data is counted from the start of the object it is in, as
+`analysis/objects.py` lays them out.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from xdsl.dialects import func
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Operation, Region, SSAValue
+from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
+from ouroboros.analysis.objects import Object, object_at
+from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
@@ -51,51 +58,85 @@ def readable(text: str) -> bool:
     return all(char.isprintable() or char in "\n\t" for char in text)
 
 
-def _symbol(program: ProgramDB, value: SSAValue, with_text: bool) -> Operation | None:
-    """A `high.symbol` for a constant that is an address in the program."""
-    address = constant(value)
-    if address is None or program.segment_at(address) is None:
-        return None
-    name = program.name_at(address)
-    text = program.string_at(address) if with_text else None
-    if text is None and with_text and name is None:
-        segment = program.segment_at(address)
-        assert segment is not None
-        found = c_string(program, address)
-        # Unnamed read-only bytes that read as text are taken for a string.
-        if found and readable(found) and not segment.writable and not segment.executable:
-            text = found
-    if name is None and text is None and not with_text:
-        name = f"DAT_{address:08x}"
-    if name is None and text is None:
-        return None
-    properties = {"address": IntAttr(address), "symbol": StringAttr(name or f"s_{address:08x}")}
-    if text is not None:
-        properties["text"] = StringAttr(text)
-    return high.SymbolOp.build(properties=properties, result_types=[value.type])
+@dataclass(slots=True)
+class Addresses:
+    """What the addresses in a program's functions are addresses of."""
 
+    program: ProgramDB
 
-def _address(program: ProgramDB, value: SSAValue, width: int) -> Operation | None:
-    """What an address that is about to be read or written through stands for."""
-    if isinstance(value.owner, ConstOp):
-        return _symbol(program, value, False)
-    sides = match(value, "INT_ADD")
-    if sides is None:
-        return None
-    for base, other in (sides, reversed(sides)):
-        found = scaled(other)
-        if found is not None and found[1] == width:
-            return high.ArrayIndexOp.build(
-                operands=[base, found[0]],
-                properties={"scale": IntAttr(width)},
-                result_types=[value.type],
-            )
-    offset = constant(sides[1])
-    if offset is None or not 0 < offset < FARTHEST_FIELD or isinstance(sides[0].owner, high.VarOp):
-        return None
-    return high.FieldAccessOp.build(
-        operands=[sides[0]], properties={"offset": IntAttr(offset)}, result_types=[value.type]
-    )
+    # The object of the program that holds an address.
+    object_at: Callable[[int], Object | None] = lambda _: None
+
+    @classmethod
+    def of(cls, analysis: Analysis) -> Addresses:
+        return cls(analysis.program, lambda address: object_at(analysis, address))
+
+    def text(self, address: int, named: bool) -> str | None:
+        """The string constant at `address`: what a call may be handed, or memory made to
+        point at."""
+        text = self.program.string_at(address)
+        if text is None and not named:
+            segment = self.program.segment_at(address)
+            assert segment is not None
+            found = c_string(self.program, address)
+            # Unnamed read-only bytes that read as text are taken for a string.
+            if found and readable(found) and not segment.writable and not segment.executable:
+                text = found
+        return text
+
+    def symbol(self, value: SSAValue, with_text: bool) -> high.SymbolOp | None:
+        """A `high.symbol` for a constant that is an address in the program. A number that is
+        not known to be one is taken for it only where it is read or written through."""
+        address = constant(value)
+        if address is None or self.program.segment_at(address) is None:
+            return None
+        name = self.program.name_at(address)
+        text = self.text(address, name is not None) if with_text else None
+        if name is None and text is None and with_text:
+            return None
+        if text is not None:
+            given = StringAttr(name or f"s_{address:08x}")
+            properties = {"symbol": given, "text": StringAttr(text)}
+        else:
+            properties = {"symbol": StringAttr(name or f"DAT_{address:08x}")}
+            whole = self.object_at(address)
+            if whole is not None and self.program.function_at(address) is None:
+                properties = self.part(whole, address)
+        return high.SymbolOp.build(
+            properties={"address": IntAttr(address), **properties}, result_types=[value.type]
+        )
+
+    @staticmethod
+    def part(whole: Object, address: int) -> dict[str, Attribute]:
+        """What a `high.symbol` says of an address in the object `whole`."""
+        return {
+            "symbol": StringAttr(whole.name),
+            "offset": IntAttr(address - whole.address),
+            "size": IntAttr(whole.size),
+        }
+
+    def worked_out(self, value: SSAValue, width: int) -> Operation | None:
+        """What an address that is about to be read or written through stands for."""
+        if isinstance(value.owner, ConstOp):
+            return self.symbol(value, False)
+        sides = match(value, "INT_ADD")
+        if sides is None:
+            return None
+        for base, other in (sides, reversed(sides)):
+            found = scaled(other)
+            if found is not None and found[1] == width:
+                return high.ArrayIndexOp.build(
+                    operands=[base, found[0]],
+                    properties={"scale": IntAttr(width)},
+                    result_types=[value.type],
+                )
+        offset = constant(sides[1])
+        framed = isinstance(sides[0].owner, high.VarOp)
+        if offset is None or not 0 < offset < FARTHEST_FIELD or framed:
+            return None
+        return high.FieldAccessOp.build(
+            operands=[sides[0]], properties={"offset": IntAttr(offset)}, result_types=[value.type]
+        )
 
 
 def _replace(op: Operation, index: int, made: Operation | None) -> bool:
@@ -127,19 +168,19 @@ def through_pointers(region: Region, pointer: int) -> None:
             Rewriter.replace_op(op, [target, made], list(made.results))
 
 
-def recover_types(region: Region, program: ProgramDB) -> bool:
+def recover_types(region: Region, known: Addresses) -> bool:
     changed = False
     for op in ops_of(region):
         if not _TAKES_AN_ADDRESS(type(op)):
             continue
         if isinstance(op, LoadOp):
-            changed |= _replace(op, 0, _address(program, op.address, size_of(op.result)))
+            changed |= _replace(op, 0, known.worked_out(op.address, size_of(op.result)))
         elif isinstance(op, StoreOp):
-            changed |= _replace(op, 0, _address(program, op.address, size_of(op.value)))
-            changed |= _replace(op, 1, _symbol(program, op.value, True))
+            changed |= _replace(op, 0, known.worked_out(op.address, size_of(op.value)))
+            changed |= _replace(op, 1, known.symbol(op.value, True))
         elif isinstance(op, CallOp | CallIndOp | high.CallOp):
             for index, value in enumerate(op.operands):
-                changed |= _replace(op, index, _symbol(program, value, True))
+                changed |= _replace(op, index, known.symbol(value, True))
     return changed
 
 
@@ -301,7 +342,7 @@ class Types:
         program = context.analysis.program
         told = context.options.get("types", {})
         through_pointers(region, context.analysis.pointer_size)
-        changed = recover_types(region, program)
+        changed = recover_types(region, Addresses.of(context.analysis))
         changed |= narrow_calls(region, program)
         if changed:
             # The sums the addresses were made of have nothing left to do.

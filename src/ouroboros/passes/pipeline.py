@@ -33,9 +33,10 @@ from typing import Any
 
 from xdsl.dialects.builtin import ModuleOp
 
+from ouroboros.analysis.objects import object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import ProgramDB, Xref
 from ouroboros.passes.context import FunctionContext, lay_out
 
 DEFAULT_PASSES = (
@@ -75,7 +76,7 @@ HIGH_PASSES = (
 _DECLARE = HIGH_PASSES.index("c_declare")
 ABSTRACT_PASSES = (*HIGH_PASSES[:_DECLARE], "cs", *HIGH_PASSES[_DECLARE:])
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 33
+PASS_SET_VERSION = 34
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -332,20 +333,13 @@ class PassPipeline:
             digest.update(f"{start:x}:".encode() + program.read(start, stop - start))
             # What the code refers to: a callee's signature, a name, a string.
             for xref in program.xrefs_within(start, stop):
-                # A trampoline's caller reads the signature of where it ends.
-                callee = program.function_at(program.call_target(xref.target))
-                seen = (
-                    xref.kind,
-                    xref.target,
-                    program.name_at(xref.target),
-                    callee and (callee.name, callee.signature, callee.noreturn),
-                )
-                digest.update(repr(seen).encode())
+                digest.update(repr(_seen(analysis, xref)).encode())
         return digest.hexdigest()
 
     def enqueue(self, analysis: Analysis) -> int:
         """Queue the functions whose stored output is missing or out of date."""
         program = analysis.program
+        analysis.laid_out.clear()
         known = dict(program.execute("SELECT function, fingerprint FROM decompile_state"))
         queued = 0
         for entry in callee_first(analysis):
@@ -523,6 +517,23 @@ def _work_one(pipeline: PassPipeline, entry: int) -> Made | str:
     # As in `work`: what outlived the function is left out of the collections after it.
     gc.freeze()
     return made
+
+
+def _seen(analysis: Analysis, xref: Xref) -> tuple[object, ...]:
+    """What the code a reference is made from can tell of what it refers to."""
+    program = analysis.program
+    # A trampoline's caller reads the signature of where it ends.
+    callee = program.function_at(program.call_target(xref.target))
+    seen = (
+        xref.kind,
+        xref.target,
+        program.name_at(xref.target),
+        callee and (callee.name, callee.signature, callee.noreturn),
+    )
+    if xref.kind == "data":
+        # Where an object begins and ends depends on what other functions reach.
+        return (*seen, object_at(analysis, xref.target))
+    return seen
 
 
 def _refers_to(analysis: Analysis, entry: int) -> list[int]:

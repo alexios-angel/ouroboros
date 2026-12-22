@@ -1036,10 +1036,12 @@ def built(recipe: tuple[Any, ...]) -> list[Operation]:
     if recipe[0] == "const":
         return [c.ConstOp(properties={"value": IntAttr(recipe[1])}, result_types=[recipe[2]])]
     if recipe[0] == "addr":
-        name = c.NameOp(
-            properties={"text": StringAttr(recipe[1])}, result_types=[c.LValueType(recipe[2])]
-        )
-        return [name, c.AddrOp(operands=[name.result], result_types=[c.PointerType(recipe[2])])]
+        name = recipe[1].clone()
+        kind = c.held(name.result)
+        if not isinstance(kind, c.ArrayType):
+            return [name, c.AddrOp(operands=[name.result], result_types=[c.PointerType(kind)])]
+        start = c.PointerType(kind.element)
+        return [name, c.ReadOp(operands=[name.result], result_types=[start])]
     place = recipe[1]
     held = c.held(place)
     kind = c.PointerType(held.element) if isinstance(held, c.ArrayType) else held
@@ -1124,14 +1126,14 @@ class Atoms:
         ]
         numbers = sorted(self.constants | set(range(9)) | self.all_constants(function))
         found += [(("const", n, int_type(n)), 0 if n in self.constants else 2) for n in numbers]
-        names = dict.fromkeys(
-            (op.text.data, op.results[0].type.of)
+        names = {
+            (op.text, op.result.type): op
             for op in function.walk()
             if isinstance(op, c.NameOp)
-            and isinstance(op.results[0].type, c.LValueType)
+            and isinstance(op.result.type, c.LValueType)
             and not op.text.data.startswith(("stack_", "uninit_"))
-        )
-        return found + [(("addr", text, held), 2) for text, held in names]
+        }
+        return found + [(("addr", op), 2) for op in names.values()]
 
     @staticmethod
     def all_constants(function: c.FuncOp) -> set[int]:
@@ -1146,7 +1148,7 @@ class Atoms:
         if recipe[0] == "const":
             return recipe[1]
         if recipe[0] == "addr":
-            return machine.address(recipe[1])
+            return machine.name(recipe[1])[0]
         number = self.read(recipe[1], index)
         if recipe[0] == "read":
             return number

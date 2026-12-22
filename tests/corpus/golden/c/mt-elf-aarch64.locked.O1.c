@@ -25,9 +25,9 @@ int main(void)
 
 uint64_t deposit(uint64_t param_1)
 {
-    pthread_mutex_lock((pthread_mutex_t *)&balance_lock);
+    pthread_mutex_lock((pthread_mutex_t *)balance_lock);
     balance = balance + param_1;
-    pthread_mutex_unlock((pthread_mutex_t *)&balance_lock);
+    pthread_mutex_unlock((pthread_mutex_t *)balance_lock);
     return 0;
 }
 
@@ -45,6 +45,6 @@ uint64_t FUN_01010814(void)
 {
     uint64_t local_1;
 
-    local_1 = ((uint64_t (*)(void))DAT_01020a08)();
+    local_1 = ((uint64_t (*)(void))((uint64_t *)DAT_010209f8)[2])();
     return local_1;
 }

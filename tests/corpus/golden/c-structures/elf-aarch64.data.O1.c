@@ -262,6 +262,6 @@ uint64_t FUN_010109c4(void)
 {
     uint64_t local_1;
 
-    local_1 = ((uint64_t (*)(void))DAT_01020bc0)();
+    local_1 = ((uint64_t (*)(void))((uint64_t *)DAT_01020bb0)[2])();
     return local_1;
 }
