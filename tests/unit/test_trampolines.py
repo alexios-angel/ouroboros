@@ -158,6 +158,13 @@ def test_the_code_after_a_call_of_a_retpoline_is_kept(tmp_path: Path) -> None:
     assert " + 1" in decompiled(RETPOLINE, tmp_path)
 
 
+def test_a_call_of_memory_nobody_took_for_a_function_goes_through_its_address(
+    tmp_path: Path,
+) -> None:
+    text = decompiled(STUBS, tmp_path)
+    assert "((uint64_t (*)(void))&landing)();" in text
+
+
 def test_a_call_of_a_trampoline_prints_as_a_call_of_its_target(tmp_path: Path) -> None:
     text = decompiled(STUBS, tmp_path)
     body = text[text.index(" main(") :]

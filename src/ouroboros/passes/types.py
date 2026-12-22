@@ -14,6 +14,7 @@ import json
 from xdsl.dialects import func
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Operation, Region, SSAValue
+from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
@@ -112,6 +113,21 @@ def _replace(op: Operation, index: int, made: Operation | None) -> bool:
 
 # The operations that read an address or are handed one.
 _TAKES_AN_ADDRESS = fits(LoadOp, StoreOp, CallOp, CallIndOp, high.CallOp)
+
+
+def through_pointers(region: Region, pointer: int) -> None:
+    """Call an address no function was found at as the memory that is there: a program may
+    write code to it before it calls it."""
+    for op in ops_of(region):
+        if isinstance(op, CallOp):
+            target = ConstOp.of(op.target.data, pointer)
+            made = CallIndOp.build(
+                operands=[target.result, list(op.arguments)],
+                properties={name: held for name, held in op.properties.items() if name != "target"},
+                attributes=dict(op.attributes),
+                result_types=[[result.type for result in op.results]],
+            )
+            Rewriter.replace_op(op, [target, made], list(made.results))
 
 
 def recover_types(region: Region, program: ProgramDB, lines: bool = False) -> bool:
@@ -278,6 +294,7 @@ class Types:
         region = body_of(module)
         program = context.analysis.program
         told = context.options.get("types", {})
+        through_pointers(region, context.analysis.pointer_size)
         changed = recover_types(region, program, bool(told.get("text_lines")))
         changed |= narrow_calls(region, program)
         if changed:

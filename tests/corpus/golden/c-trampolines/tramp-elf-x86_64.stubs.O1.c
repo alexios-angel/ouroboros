@@ -117,7 +117,7 @@ uint64_t detoured(void)
 {
     uint64_t local_1;
 
-    local_1 = FUN_00404030();
+    local_1 = ((uint64_t (*)(void))&landing)();
     return local_1;
 }
 
