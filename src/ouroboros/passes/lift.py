@@ -130,13 +130,14 @@ class Facts:
         number = self.program.service_at(address)
         if abi is None or name not in abi.syscall_userops or (has_output and number is None):
             return name
-        if number is None:
-            # Nobody could say which service, so the number is shown as it is.
-            label = "syscall"
-            taken = [abi.syscall_number]
+        build = self.program.meta("option.os_build", "")
+        label = None if number is None else abi.syscall_name(number, build)
+        if number is None or (label is None and "linux" in abi.systems):
+            # Nobody could say which service, so the number is shown as it is: Linux has a
+            # library function of this name that takes one.
+            label, taken = "syscall", [abi.syscall_number]
         else:
-            build = self.program.meta("option.os_build", "")
-            label = abi.syscall_name(number, build) or f"syscall_{number:#x}"
+            label = label or f"syscall_{number:#x}"
             taken = list(abi.syscall_arguments[: abi.syscall_arity(label)])
         result = self._register(abi.syscall_result)
         return label, [self._register(taken_in) for taken_in in taken], result

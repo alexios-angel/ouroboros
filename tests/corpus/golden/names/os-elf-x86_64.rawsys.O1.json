@@ -17,7 +17,7 @@
   {
    "answer": "{\"comment\": \"Asks for a service number the kernel does not have.\", \"names\": {\"local_1\": \"answer\"}}",
    "function": "0x101158",
-   "hash": "6c2faac13dc475ce8032b43cb8b1d23c087d94ae45fa20ae3c19cd88d5581279",
+   "hash": "a9c8fe2cb1fba265487a80d972c38d99813ee5307c86e89b48252838db70cfeb",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

@@ -45,8 +45,8 @@ def test_raw_system_calls_are_named(tmp_path: Path) -> None:
         text, findings = decompiled(tmp_path / binary, binary, "say", "my_pid", "no_such_service")
         assert "local_1 = write(1, param_1, param_2);" in body(text["say"]), binary
         assert "local_1 = getpid();" in body(text["my_pid"]), binary
-        # A number nobody knows is printed as it is, and reported.
-        assert "local_1 = syscall_0x1f3();" in body(text["no_such_service"]), binary
+        # A number nobody knows is asked for as it is, and reported.
+        assert "local_1 = syscall(499);" in body(text["no_such_service"]), binary
         kinds = [kind for kind, _ in findings]
         assert kinds.count(RAW_CALL) == 2 and kinds.count(UNKNOWN_SERVICE) == 1, binary
         assert (UNKNOWN_SERVICE, "service (0x1f3)") in findings

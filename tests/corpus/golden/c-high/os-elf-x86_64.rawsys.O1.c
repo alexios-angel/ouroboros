@@ -13,7 +13,7 @@ uint64_t my_pid(void)
 
 uint64_t no_such_service(void)
 {
-    return syscall_0x1f3();
+    return syscall(499);
 }
 
 uint64_t thread_block(void)

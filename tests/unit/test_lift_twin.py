@@ -571,12 +571,8 @@ def test_a_system_call_is_a_call_of_its_service(
         heard = listen(monkeypatch)
         module = lifted_by_both(analysis, BASE, heard)
         calls = operations(module, CallOtherOp)
-        assert [op.properties["userop"].data for op in calls] == [
-            "write",
-            "syscall",
-            "syscall_0x9999",
-        ]
-        assert [len(op.operands) for op in calls] == [3, 1, 0]
+        assert [op.properties["userop"].data for op in calls] == ["write", "syscall", "syscall"]
+        assert [len(op.operands) for op in calls] == [3, 1, 1]
         assert all(len(op.results) == 1 for op in calls)
         assert all(not asked[3] and isinstance(asked[4], tuple) for asked in heard)
         printed_the_same(analysis, BASE, monkeypatch)

@@ -91,7 +91,7 @@ uint64_t no_such_service(void)
 {
     uint64_t local_1;
 
-    local_1 = syscall_0x1f3();
+    local_1 = syscall(499);
     return local_1;
 }
 

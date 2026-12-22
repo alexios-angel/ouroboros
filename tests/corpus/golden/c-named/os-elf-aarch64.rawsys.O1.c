@@ -30,7 +30,7 @@ uint64_t no_such_service(void)
 {
     uint64_t answer;
 
-    answer = syscall_0x1f3();
+    answer = syscall(499);
     return answer;
 }
 
