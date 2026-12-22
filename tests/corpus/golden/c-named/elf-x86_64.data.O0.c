@@ -164,17 +164,17 @@ uint32_t mul(uint32_t a, uint32_t b)
 /* Calls one of three operations picked from a table of function pointers. */
 uint64_t apply(int32_t which, uint32_t a, uint32_t b)
 {
-    uint8_t frame_28[24];
+    uint64_t frame_28[3];
     uint32_t local_1;
     uint64_t local_2;
     uint64_t local_3;
 
-    *(uint64_t *)frame_28 = (uint64_t)add;
-    ((uint64_t *)frame_28)[1] = (uint64_t)sub;
-    ((uint64_t *)frame_28)[2] = (uint64_t)mul;
+    frame_28[0] = (uint64_t)add;
+    frame_28[1] = (uint64_t)sub;
+    frame_28[2] = (uint64_t)mul;
     counter = counter + 1;
     local_1 = (uint32_t)(((uint64_t)which * 0x55555556) >> 32) - (uint32_t)(which >> 31);
-    local_2 = ((uint64_t *)frame_28)[(uint64_t)(int32_t)(which - (local_1 + local_1 + local_1))];
+    local_2 = frame_28[(uint64_t)(int32_t)(which - (local_1 + local_1 + local_1))];
     local_3 = ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))local_2)((uint64_t)a, (uint64_t)b, (uint64_t)b, local_2);
     return local_3;
 }
@@ -196,24 +196,24 @@ uint32_t max_of(uint64_t values, int32_t count)
 
 int main(int argc, char **argv)
 {
-    uint8_t frame_58[40];
-    uint8_t frame_78[32];
+    uint64_t frame_58[5];
+    uint32_t frame_78[8];
     uint32_t local_1;
     uint32_t local_2;
     uint64_t local_3;
     uint64_t local_4;
     uint32_t local_5;
 
-    *(uint64_t *)frame_58 = 0x6f726f626f72756f;
-    ((uint64_t *)frame_58)[1] = 115;
-    ((uint64_t *)frame_58)[2] = 0;
-    ((uint64_t *)frame_58)[3] = 0;
-    *(uint32_t *)frame_78 = 3;
-    ((uint32_t *)frame_78)[1] = 9;
-    ((uint32_t *)frame_78)[2] = 2;
-    ((uint32_t *)frame_78)[3] = 7;
-    ((uint32_t *)frame_78)[4] = 11;
-    ((uint32_t *)frame_78)[5] = 4;
+    frame_58[0] = 0x6f726f626f72756f;
+    frame_58[1] = 115;
+    frame_58[2] = 0;
+    frame_58[3] = 0;
+    frame_78[0] = 3;
+    frame_78[1] = 9;
+    frame_78[2] = 2;
+    frame_78[3] = 7;
+    frame_78[4] = 11;
+    frame_78[5] = 4;
     reverse((uint64_t)frame_58);
     local_1 = counter;
     local_2 = max_of((uint64_t)frame_78, 6);

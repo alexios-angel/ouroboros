@@ -10,6 +10,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import Function
+from ouroboros.codegen.elements import settled
 from ouroboros.codegen.names import RESERVED
 from ouroboros.codegen.printer import (
     INDENT,
@@ -166,6 +167,19 @@ class CSyntax(Printer):
     def array(self, size: int) -> str:
         """The type of `size` bytes kept together."""
         return f"uint8_t[{size}]"
+
+    def settle(self) -> None:
+        """Give each local array the type of element the function reads and writes in it."""
+        sizes = {
+            name: int(declared.partition("[")[2][:-1])
+            for name, declared in self.declared.items()
+            if "[" in declared
+        }
+        if not sizes:
+            return
+        text, kinds = settled("\n".join(self.lines), sizes)
+        self.lines = text.split("\n")
+        self.declared |= {name: f"{kind}[{count}]" for name, (kind, count) in kinds.items()}
 
     def cast(self, kind: str, text: str) -> tuple[str, int]:
         """`text`, which binds at least as tightly as a unary operator, read as `kind`."""

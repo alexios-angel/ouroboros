@@ -253,6 +253,9 @@ class Printer(Statements, ABC):
         """The same for a function, whose name stands for its address."""
         return name
 
+    def settle(self) -> None:
+        """What is left to do to the lines and the declarations once all is printed."""
+
     @abstractmethod
     def truth(self, value: SSAValue, text: str, level: int, negate: bool) -> tuple[str, int]:
         """`text` as the condition of a test, the other way round when `negate` is set."""
@@ -1072,6 +1075,7 @@ class Printer(Statements, ABC):
                 signed = i in self.parameters and ("input", *keys[i][:2]) in self.signed_keys
                 wide = self.kind(bits, signed)
             parameters.append(self.parameter(wide, name))
+        self.settle()
         out = [
             *self.structures(),
             *self.heading(kind, self.function.sym_name.data, parameters),

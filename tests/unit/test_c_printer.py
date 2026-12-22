@@ -259,16 +259,17 @@ def test_an_address_is_passed_as_the_pointer_the_header_says_and_else_as_a_numbe
 def test_what_is_read_so_far_into_an_array_is_one_of_its_elements() -> None:
     place = {"offset": IntAttr(-16), "size": IntAttr(16)}
     frame = high.VarOp.build(properties=place, result_types=[int_type(8)])
-    for offset, shown in (
-        (4, "((uint32_t *)frame_10)[1];"),
-        (6, "*(uint32_t *)((uint64_t)frame_10 + 6);"),
-        (16, "*(uint32_t *)((uint64_t)frame_10 + 16);"),
+    for offset, shown, held in (
+        (4, "frame_10[1];", "uint32_t frame_10[4];"),
+        (6, "*(uint32_t *)((uint64_t)frame_10 + 6);", "uint8_t frame_10[16];"),
+        (16, "*(uint32_t *)((uint64_t)frame_10 + 16);", "uint8_t frame_10[16];"),
     ):
         far = ConstOp.of(offset, 8)
         address = compute(OPCODE_NUMBERS["INT_ADD"], [frame.result, far.result], 8)
         made = [frame.clone(), far, address, LoadOp.of(address.result, 4)]
         address.operands[0] = made[0].results[0]
-        assert f"return {shown}" in printed("f", made)
+        text = printed("f", made)
+        assert f"return {shown}" in text and f"    {held}\n" in text
 
 
 # How far into a global of how many bytes an address is, how many bytes are read there (none

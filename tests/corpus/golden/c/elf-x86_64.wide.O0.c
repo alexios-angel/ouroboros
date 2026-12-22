@@ -165,7 +165,7 @@ uint32_t hash(uint64_t param_1)
 
 int main(int param_1, char **param_2)
 {
-    uint8_t frame_58[40];
+    uint64_t frame_58[5];
     uint128_t local_1;
     uint32_t local_2;
     uint32_t local_3;
@@ -175,10 +175,10 @@ int main(int param_1, char **param_2)
     uint64_t local_7;
     uint128_t local_8;
 
-    *(uint64_t *)frame_58 = 0x3ff8000000000000;
-    ((uint64_t *)frame_58)[1] = 0x4004000000000000;
-    ((uint64_t *)frame_58)[2] = 0x400c000000000000;
-    ((uint64_t *)frame_58)[3] = 0x4012000000000000;
+    frame_58[0] = 0x3ff8000000000000;
+    frame_58[1] = 0x4004000000000000;
+    frame_58[2] = 0x400c000000000000;
+    frame_58[3] = 0x4012000000000000;
     local_1 = mul128(0x123456789abcdef, (uint64_t)param_1 + 0xffff);
     local_2 = hash(*(uint64_t *)param_2);
     local_3 = popcount((uint64_t)local_1);

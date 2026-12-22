@@ -1,0 +1,117 @@
+"""Gives the arrays of printed C the type of element the code reads and writes in them.
+
+The printer knows how many bytes an array has and not what they hold, so it writes a cast
+at every use: `((uint32_t *)frame_58)[2]`. Once all the uses are printed the casts say what
+the elements are. The type most of them name becomes the array's, and those casts go:
+`frame_58[2]`. A use at another type keeps its cast.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Container, Iterable, Mapping
+from typing import NamedTuple
+
+from ouroboros.codegen.names import tokens
+
+# How many bytes wide the types are that a cast may name.
+WIDTH_OF = {
+    "char": 1, "unsigned char": 1, "bool": 1, "int8_t": 1, "uint8_t": 1, "int16_t": 2,
+    "uint16_t": 2, "int": 4, "unsigned int": 4, "int32_t": 4, "uint32_t": 4, "float": 4,
+    "int64_t": 8, "uint64_t": 8, "double": 8, "int128_t": 16, "uint128_t": 16,
+}  # fmt: skip
+
+Piece = tuple[str, str]
+
+
+class Use(NamedTuple):
+    """A place a name is written, with the cast to a pointer before it if there is one."""
+
+    name: str
+    # The type the cast makes it a pointer to, "" without one.
+    kind: str
+    # `at`: what is there is read or written; `element`: it is counted from; `address`:
+    # the pointer itself is handed on; `plain`: the name stands alone.
+    form: str
+    # Which pieces of the text it is, from the first to past the last.
+    start: int
+    stop: int
+
+
+def uses(pieces: list[Piece], names: Container[str]) -> list[Use]:
+    """Every use of one of `names` in a text, in the order they are written."""
+    return [
+        _use(pieces, at)
+        for at, (kind, piece) in enumerate(pieces)
+        if kind == "IDENT" and piece in names
+    ]
+
+
+def _use(pieces: list[Piece], at: int) -> Use:
+    """How the name at one place of a text is used."""
+    name = pieces[at][1]
+    cast = _cast_before(pieces, at)
+    if cast is None:
+        return Use(name, "", "plain", at, at + 1)
+    begin, named = cast
+    before, after = _text(pieces, begin - 1), _text(pieces, at + 1)
+    if before == "*":
+        # It reads: nothing multiplies a pointer.
+        return Use(name, named, "at", begin - 1, at + 1)
+    if before == "(" and after == ")" and _text(pieces, at + 2) == "[":
+        return Use(name, named, "element", begin - 1, at + 2)
+    return Use(name, named, "address", begin, at + 1)
+
+
+def _text(pieces: list[Piece], at: int) -> str:
+    return pieces[at][1] if 0 <= at < len(pieces) else ""
+
+
+def _cast_before(pieces: list[Piece], at: int) -> tuple[int, str] | None:
+    """The cast to a pointer that ends right before a piece: where it begins, and the type
+    pointed at."""
+    if _text(pieces, at - 1) != ")" or _text(pieces, at - 2) != "*":
+        return None
+    begin = at - 3
+    while begin >= 0 and (pieces[begin][0] in ("IDENT", "SPACE") or pieces[begin][1] == "*"):
+        begin -= 1
+    if _text(pieces, begin) != "(":
+        return None
+    return begin, "".join(text for _, text in pieces[begin + 1 : at - 2]).strip()
+
+
+def settle(texts: Iterable[list[Piece]], sizes: Mapping[str, int]) -> dict[str, tuple[str, int]]:
+    """The type of what each array holds, and how many of them there are. `sizes` says how
+    many bytes each has."""
+    seen: dict[str, list[Use]] = {}
+    for pieces in texts:
+        for use in uses(pieces, sizes):
+            seen.setdefault(use.name, []).append(use)
+    return {name: _array(seen.get(name, []), size) for name, size in sizes.items()}
+
+
+def _array(found: list[Use], size: int) -> tuple[str, int]:
+    # What is read and written says more than what a pointer is handed on as.
+    weights = Counter[str]()
+    for use in found:
+        if size % WIDTH_OF.get(use.kind, size + 1) == 0:
+            weights[use.kind] += 1 if use.form == "address" else 1000
+    kind = weights.most_common(1)[0][0] if weights else "uint8_t"
+    return kind, size // WIDTH_OF[kind]
+
+
+def rewritten(pieces: list[Piece], kinds: Mapping[str, tuple[str, int]]) -> str:
+    """The text with each cast to the type a name was settled on taken off."""
+    out = [piece for _, piece in pieces]
+    for use in uses(pieces, kinds):
+        if use.kind == kinds[use.name][0]:
+            text = f"{use.name}[0]" if use.form == "at" else use.name
+            out[use.start : use.stop] = [text, *[""] * (use.stop - use.start - 1)]
+    return "".join(out)
+
+
+def settled(text: str, sizes: Mapping[str, int]) -> tuple[str, dict[str, tuple[str, int]]]:
+    """One text with the arrays of `sizes` given a type, and those types."""
+    pieces = tokens(text)
+    kinds = settle([pieces], sizes)
+    return rewritten(pieces, kinds), kinds

@@ -48,8 +48,8 @@ uint64_t FUN_00101050(void)
 
 int main(int param_1)
 {
-    uint8_t frame_68[40];
-    uint8_t frame_88[32];
+    uint64_t frame_68[5];
+    uint64_t frame_88[4];
     int32_t local_1;
     uint32_t local_2;
     uint32_t local_3;
@@ -65,13 +65,13 @@ int main(int param_1)
     uint64_t local_13;
     uint64_t local_14;
 
-    *(uint64_t *)frame_68 = 0x6f726f626f72756f;
-    ((uint64_t *)frame_68)[1] = 115;
-    ((uint64_t *)frame_68)[2] = 0;
-    ((uint64_t *)frame_68)[3] = 0;
-    ((uint64_t *)frame_88)[2] = 0x40000000b;
-    *(uint64_t *)frame_88 = 0x900000003;
-    ((uint64_t *)frame_88)[1] = 0x700000002;
+    frame_68[0] = 0x6f726f626f72756f;
+    frame_68[1] = 115;
+    frame_68[2] = 0;
+    frame_68[3] = 0;
+    frame_88[2] = 0x40000000b;
+    frame_88[0] = 0x900000003;
+    frame_88[1] = 0x700000002;
     reverse((uint64_t)frame_68);
     local_1 = ((uint32_t *)frame_88)[1];
     local_2 = counter;
@@ -238,20 +238,20 @@ uint64_t reverse(uint64_t param_1)
 
 uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint8_t frame_28[24];
+    uint64_t frame_28[3];
     uint32_t local_1;
     uint32_t local_2;
     uint32_t local_3;
     uint64_t local_4;
 
     counter = counter + 1;
-    ((uint64_t *)frame_28)[2] = (uint64_t)mul;
-    *(uint64_t *)frame_28 = (uint64_t)add;
-    ((uint64_t *)frame_28)[1] = (uint64_t)sub;
+    frame_28[2] = (uint64_t)mul;
+    frame_28[0] = (uint64_t)add;
+    frame_28[1] = (uint64_t)sub;
     local_1 = param_1 >> 31;
     local_2 = (uint32_t)(((uint64_t)param_1 * 0x55555556) >> 32) - local_1;
     local_3 = local_2 + local_2 * 2;
-    local_4 = ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))((uint64_t *)frame_28)[(uint64_t)(int32_t)(param_1 - local_3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)local_3, (uint64_t)local_1);
+    local_4 = ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))frame_28[(uint64_t)(int32_t)(param_1 - local_3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)local_3, (uint64_t)local_1);
     return local_4;
 }
 

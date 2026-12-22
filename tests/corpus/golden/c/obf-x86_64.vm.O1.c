@@ -100,7 +100,7 @@ uint64_t frame_dummy(void)
 
 uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
 {
-    uint8_t frame_28[24];
+    uint32_t frame_28[6];
     uint64_t local_1;
     uint64_t local_2;
     uint32_t local_3;
@@ -113,56 +113,56 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
     uint64_t local_10;
     uint64_t local_11;
 
-    *(uint32_t *)frame_28 = param_2;
-    ((uint32_t *)frame_28)[1] = param_3;
-    ((uint32_t *)frame_28)[2] = 0;
-    ((uint32_t *)frame_28)[3] = 0;
+    frame_28[0] = param_2;
+    frame_28[1] = param_3;
+    frame_28[2] = 0;
+    frame_28[3] = 0;
     local_1 = param_1;
     do {
         switch (*(uint8_t *)local_1) {
         case 0:
-            ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = (uint32_t)*(uint8_t *)(local_1 + 2);
+            frame_28[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = (uint32_t)*(uint8_t *)(local_1 + 2);
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 1:
-            ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+            frame_28[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] = frame_28[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 2:
             local_6 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)frame_28)[(uint32_t)local_6 & 0x3] = ((uint32_t *)frame_28)[(uint32_t)local_6 & 0x3] + ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+            frame_28[(uint32_t)local_6 & 0x3] = frame_28[(uint32_t)local_6 & 0x3] + frame_28[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 3:
             local_7 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)frame_28)[(uint32_t)local_7 & 0x3] = ((uint32_t *)frame_28)[(uint32_t)local_7 & 0x3] - ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+            frame_28[(uint32_t)local_7 & 0x3] = frame_28[(uint32_t)local_7 & 0x3] - frame_28[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 4:
             local_8 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)frame_28)[(uint32_t)local_8 & 0x3] = ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3] * ((uint32_t *)frame_28)[(uint32_t)local_8 & 0x3];
+            frame_28[(uint32_t)local_8 & 0x3] = frame_28[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3] * frame_28[(uint32_t)local_8 & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 5:
             local_9 = *(uint8_t *)(local_1 + 1);
-            ((uint32_t *)frame_28)[(uint32_t)local_9 & 0x3] = ((uint32_t *)frame_28)[(uint32_t)local_9 & 0x3] % ((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
+            frame_28[(uint32_t)local_9 & 0x3] = frame_28[(uint32_t)local_9 & 0x3] % frame_28[(uint32_t)*(uint8_t *)(local_1 + 2) & 0x3];
             local_4 = local_1 + 3;
             local_3 = 0;
             local_5 = 1;
             break;
         case 6:
             local_10 = local_1 + 3;
-            if (((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] != 0) {
+            if (frame_28[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] != 0) {
                 local_4 = local_10;
             } else {
                 local_4 = (uint64_t)(int8_t)*(uint8_t *)(local_1 + 2) + local_10;
@@ -191,7 +191,7 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
         local_11 = 0;
         break;
     default:
-        local_11 = (uint64_t)((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_2 + 1) & 0x3];
+        local_11 = (uint64_t)frame_28[(uint32_t)*(uint8_t *)(local_2 + 1) & 0x3];
     }
     return local_11;
 }
