@@ -82,7 +82,7 @@ uint32_t max_of(uint32_t *param_1, int32_t param_2)
     return local_1;
 }
 
-int main(uint32_t argc, char **argv)
+int main(int argc, char **argv)
 {
     uint64_t frame_58[5];
     uint32_t frame_78[8];

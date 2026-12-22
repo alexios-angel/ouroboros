@@ -2,7 +2,7 @@
    FUN_00101030, FUN_00101040, FUN_00101050, entry, deregister_tm_clones, register_tm_clones,
    __do_global_dtors_aux, frame_dummy, _fini. */
 
-int main(uint32_t argc)
+int main(int argc)
 {
     uint8_t frame_68[40];
     uint8_t frame_88[32];

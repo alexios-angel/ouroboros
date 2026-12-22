@@ -2306,6 +2306,19 @@ def test_main_has_the_parameters_and_the_type_c_gives_it() -> None:
     assert [value.type for value in first.arguments] == [CHARS, U32, U32]
 
 
+def test_an_unsigned_argc_that_is_only_read_is_an_int() -> None:
+    f, (argc,) = main_of(U32, U32)
+    f.returning(f.read(argc))
+    assert f.printed("c_main", context=WORD) == "int main(int argc)\n{\n    return argc;\n}\n"
+    signed = [op.result.type for op in f.function.walk() if isinstance(op, c.ReadOp)]
+    assert signed == [c.IntType.of(32, True)], "its reads are too"
+    g, (argc,) = main_of(U32, U32)
+    g.statement(g.assign(argc, g.const(0)))
+    assert g.printed("c_main", context=WORD).startswith("int main(uint32_t argc)\n")
+    h, _ = main_of(U32, U64)
+    assert h.printed("c_main", context=WORD).startswith("int main(int argc)\n"), "never read"
+
+
 def test_main_keeps_a_type_its_parameter_is_used_as() -> None:
     f, params = main_of(VOID, U64, c.PointerType(U8_P), c.PointerType(U32))
     f.statement(f.call("h", *(f.read(subscripted(f, place, 1)) for place in params[1:])))

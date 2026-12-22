@@ -35,7 +35,7 @@ uint64_t stops(uint32_t param_1)
     return local_1;
 }
 
-int main(uint32_t argc, char **argv)
+int main(int argc, char **argv)
 {
     uint32_t local_1 = stops(argc);
     uint32_t local_2 = fresh();

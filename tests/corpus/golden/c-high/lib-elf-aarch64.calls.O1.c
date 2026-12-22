@@ -40,7 +40,7 @@ void stops(uint32_t param_1)
     }
 }
 
-int main(uint32_t argc, char **argv)
+int main(int argc, char **argv)
 {
     uint32_t local_1 = length();
     uint32_t local_2 = copied(argc);

@@ -553,6 +553,24 @@ def reads_retyped(place: SSAValue, kind: Attribute) -> list[SSAValue]:
     return [Rewriter.replace_value_with_new_type(read.results[0], kind) for read in reads]
 
 
+def counts(place: SSAValue) -> bool:
+    """Whether a parameter can be `argc` as written: unused, a signed number of 32 bits, or
+    an unsigned one that is only read, as it is never negative."""
+    held = c.held(place)
+    if not place.uses or held == INT.canonical:
+        return True
+    return held == c.IntType.of(32) and all(
+        isinstance(use.operation, c.ReadOp) for use in place.uses
+    )
+
+
+def retyped_count(place: SSAValue) -> None:
+    """`argc` made an `int`, with its reads."""
+    if c.held(place) != INT.canonical:
+        reads_retyped(place, INT.canonical)
+    Rewriter.replace_value_with_new_type(place, c.LValueType(INT))
+
+
 def retyped_strings(place: SSAValue) -> None:
     """`argv` made a `char **`, with its reads and the strings read through them."""
     for use in [use for read in reads_retyped(place, STRINGS) for use in read.uses]:
@@ -563,9 +581,9 @@ def retyped_strings(place: SSAValue) -> None:
 @register_pass
 class Main:
     """Gives `main` the parameters C's standard gives it, named as C programs name them:
-    `int main(int argc, char **argv)`. `argc` is an `int` where it was a signed 32-bit
-    number or is never read, and `argv` and `envp` are `char **` where nothing tells
-    otherwise; a name the function already reads is not taken."""
+    `int main(int argc, char **argv)`. `argc` is an `int`, and `argv` and `envp` are
+    `char **`, where nothing tells otherwise; a name the function already reads is not
+    taken."""
 
     name = "c_main"
 
@@ -582,7 +600,7 @@ class Main:
                 continue
             param.properties["sym_name"] = StringAttr(name)
             place = param.result
-            if name == "argc" and (not place.uses or c.held(place) == INT.canonical):
-                Rewriter.replace_value_with_new_type(place, c.LValueType(INT))
+            if name == "argc" and counts(place):
+                retyped_count(place)
             elif name != "argc" and strings(place, context.analysis.pointer_size):
                 retyped_strings(place)
