@@ -64,7 +64,8 @@ from ouroboros.passes.statements import (
 from ouroboros.sleigh.types import OPCODES
 
 INDENT = "    "
-UNDEFINED = "UNDEFINED"
+# What is written for a value the program never set. Any number will do.
+UNDEFINED = "0 /* undefined */"
 
 # Precedence levels, tightest first. C's and Rust's agree where it matters here.
 PRIMARY, UNARY, MULTIPLY, ADD, SHIFT, RELATION, EQUALITY, AND, XOR, OR, LOGIC_AND, LOGIC_OR = range(

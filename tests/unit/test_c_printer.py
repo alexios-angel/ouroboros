@@ -20,6 +20,7 @@ from ouroboros.dialects.pcode import (
     ConstOp,
     InputOp,
     ReturnOp,
+    UndefOp,
     VarnodeAttr,
     compute,
     int_type,
@@ -69,7 +70,11 @@ def worked(tree: Tree, width: int, values: tuple[int, int]) -> int:
 
 def written(name: str, tree: Tree, width: int) -> str:
     """A function that gives the value, as the default printer writes it."""
-    made = list(operations(tree, width))
+    return printed(name, list(operations(tree, width)))
+
+
+def printed(name: str, made: list[Operation]) -> str:
+    """A function that gives what the last operation does."""
     body = Block([*made, ReturnOp.build(operands=[[made[-1].results[0]]])])
     module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
     program = SimpleNamespace(function_named=lambda name: None)
@@ -128,6 +133,12 @@ def trees(width: int) -> Iterator[Tree]:
         if width > 1:
             yield "SUBPIECE", width // 2, (inner, ("0", 4))
             yield "SUBPIECE", width // 2, (inner, (str(width // 2), 4))
+
+
+def test_a_value_the_program_never_set_is_a_number_that_says_so() -> None:
+    unset, one = UndefOp.build(result_types=[int_type(4)]), ConstOp.of(1, 4)
+    total = compute(OPCODE_NUMBERS["INT_ADD"], [unset.result, one.result], 4)
+    assert "return 0 /* undefined */ + 1;" in printed("f", [unset, one, total])
 
 
 def worked_by_c(functions: list[str], pairs: list[tuple[int, int]], folder: Path) -> list[int]:
