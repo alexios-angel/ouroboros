@@ -109,7 +109,7 @@ uint64_t total_name_length(uint64_t param_1, int32_t param_2)
     local_1 = 0;
     local_2 = 0;
     while (local_1 < param_2) {
-        local_3 = strlen(*(uint64_t *)(param_1 + ((int64_t)local_1 << 4) + 8));
+        local_3 = strlen(*(uint64_t *)(param_1 + ((uint64_t)local_1 << 4) + 8));
         local_1++;
         local_2 += local_3;
     }
@@ -166,8 +166,8 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
     *(uint64_t *)(frame_28 + 8) = sub;
     *(uint64_t *)(frame_28 + 16) = mul;
     counter = counter + 1;
-    local_1 = (uint32_t)(((int64_t)param_1 * 0x55555556) >> 32) - (uint32_t)(param_1 >> 31);
-    local_2 = ((uint64_t *)frame_28)[(int64_t)(int32_t)(param_1 - (local_1 + local_1 + local_1))];
+    local_1 = (uint32_t)(((uint64_t)param_1 * 0x55555556) >> 32) - (uint32_t)(param_1 >> 31);
+    local_2 = ((uint64_t *)frame_28)[(uint64_t)(int32_t)(param_1 - (local_1 + local_1 + local_1))];
     local_3 = (*(code *)local_2)((uint64_t)param_2, (uint64_t)param_3, (uint64_t)param_3, local_2);
     return local_3;
 }
@@ -211,7 +211,7 @@ uint64_t main(uint32_t param_1, uint64_t param_2)
     local_2 = max_of(frame_78, 6);
     local_3 = apply(param_1, 6, 7);
     local_4 = total_name_length(&points, 4);
-    local_5 = dot(&points, ((int64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020);
+    local_5 = dot(&points, ((uint64_t)(int32_t)(param_1 & 0x3) << 4) + 0x104020);
     printf("%s %d %zu %d %d %d\n", frame_58, (uint64_t)local_5, local_4, (uint64_t)(uint32_t)local_3, (uint64_t)local_2, local_1);
     return 0;
 }

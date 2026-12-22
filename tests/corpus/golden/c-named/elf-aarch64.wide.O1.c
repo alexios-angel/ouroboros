@@ -16,7 +16,7 @@ unsigned __int128 mul128(uint64_t a, uint64_t b)
 /* a times b over divisor, with a 128-bit product in between. */
 uint64_t muldiv(uint64_t a, uint64_t b, uint64_t divisor)
 {
-    return (uint64_t)((unsigned __int128)b * (unsigned __int128)a / (unsigned __int128)divisor);
+    return (unsigned __int128)b * (unsigned __int128)a / (unsigned __int128)divisor;
 }
 
 /* Adds two 128-bit integers passed as halves. */
@@ -133,7 +133,7 @@ uint32_t rotl(uint32_t value, uint32_t shift)
 /* Counts set bits by clearing the lowest one each turn. */
 uint8_t popcount(uint64_t bits)
 {
-    return POPCOUNT((uint8_t)bits) + POPCOUNT((uint8_t)(bits >> 8)) + POPCOUNT((uint8_t)(bits >> 16)) + POPCOUNT((uint8_t)(bits >> 24)) + POPCOUNT((uint8_t)(bits >> 32)) + POPCOUNT((uint8_t)(bits >> 40)) + POPCOUNT((uint8_t)(bits >> 48)) + POPCOUNT((uint8_t)(bits >> 56));
+    return (uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)(POPCOUNT((uint8_t)bits) + POPCOUNT((uint8_t)(bits >> 8))) + POPCOUNT((uint8_t)(bits >> 16))) + POPCOUNT((uint8_t)(bits >> 24))) + POPCOUNT((uint8_t)(bits >> 32))) + POPCOUNT((uint8_t)(bits >> 40))) + POPCOUNT((uint8_t)(bits >> 48))) + POPCOUNT((uint8_t)(bits >> 56));
 }
 
 /* FNV-1a hash of a string, 32 bits. */
@@ -210,17 +210,17 @@ uint32_t main(int32_t argc, uint64_t argv)
         }
         local_3 = local_9;
     }
-    local_11 = (int64_t)argc + 0xffff;
-    local_12 = (int64_t)argc * 0x3b9aca07;
+    local_11 = (uint64_t)argc + 0xffff;
+    local_12 = (uint64_t)argc * 0x3b9aca07;
     local_13 = local_11 * 0x123456789abcdef;
-    local_14 = local_12 + (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64);
-    if (!INT_CARRY(local_12, (uint64_t)(((unsigned __int128)(int64_t)argc * 0x3b9aca07) >> 64))) {
+    local_14 = local_12 + (uint64_t)(((unsigned __int128)(uint64_t)argc * 0x3b9aca07) >> 64);
+    if (!INT_CARRY(local_12, (uint64_t)(((unsigned __int128)(uint64_t)argc * 0x3b9aca07) >> 64))) {
         local_15 = local_14;
     } else {
         local_15 = local_14 + 1;
     }
     local_16 = -argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((unsigned __int128)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(POPCOUNT(((uint8_t)argc - 1) * 239) + POPCOUNT((uint8_t)(local_13 >> 8)) + POPCOUNT((uint8_t)(local_13 >> 16)) + POPCOUNT((uint8_t)(local_13 >> 24)) + POPCOUNT((uint8_t)(local_13 >> 32)) + POPCOUNT((uint8_t)(local_13 >> 40)) + POPCOUNT((uint8_t)(local_13 >> 48)) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((unsigned __int128)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (uint64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)(POPCOUNT((uint8_t)((uint8_t)((uint8_t)argc - 1) * 239)) + POPCOUNT((uint8_t)(local_13 >> 8))) + POPCOUNT((uint8_t)(local_13 >> 16))) + POPCOUNT((uint8_t)(local_13 >> 24))) + POPCOUNT((uint8_t)(local_13 >> 32))) + POPCOUNT((uint8_t)(local_13 >> 40))) + POPCOUNT((uint8_t)(local_13 >> 48))) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3);
     return argc - 1;
 }
 

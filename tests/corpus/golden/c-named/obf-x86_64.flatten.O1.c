@@ -128,7 +128,7 @@ uint64_t flat_gcd(uint32_t param_1, uint64_t param_2)
             if (local_2 == 1) {
                 local_6 = (uint64_t)(uint32_t)local_3;
                 local_7 = 0;
-                local_3 = (uint64_t)((uint32_t)local_1 % (uint32_t)local_3);
+                local_3 = (uint32_t)local_1 % (uint32_t)local_3;
             } else {
                 if (local_2 == 2) {
                     local_7 = 0xffffffff;

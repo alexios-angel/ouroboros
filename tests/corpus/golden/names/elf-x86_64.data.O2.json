@@ -3,14 +3,14 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\"}}",
    "function": "0x1010a0",
-   "hash": "6db9f71f27efcd25c8d49125354ef5eefe37f21cf5f554cc00bd13f41c77e651",
+   "hash": "881712c9f6069f34edc18b9060165fca735c8c85dd4751790b2a9870fc061769",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"names\": {\"param_1\": \"a\", \"param_2\": \"b\"}}",
    "function": "0x1012c0",
-   "hash": "eefb68f8a823440fae56d22f7405628baedb2efa999706545e1ca05e35d535ec",
+   "hash": "5b4818a5df3a6987d6cf55b9a6ca218413f6beb0385b9a6fc83ef37387f4889d",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -38,7 +38,7 @@
   {
    "answer": "{\"comment\": \"Adds up the lengths of the names in an array of records.\", \"names\": {\"param_1\": \"items\", \"param_2\": \"count\"}}",
    "function": "0x101310",
-   "hash": "f03872bd0a5b0221144499e98a8a0e52f2e0f679fc0f089cff446ce61e926dfc",
+   "hash": "4f049ba3dbf6ace5ed1cc60b874badd571d1af5a39a278d8087e134594b851fb",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -52,7 +52,7 @@
   {
    "answer": "{\"comment\": \"Calls one of three operations picked from a table of function pointers.\", \"names\": {\"param_1\": \"which\", \"param_2\": \"a\", \"param_3\": \"b\"}}",
    "function": "0x1013a0",
-   "hash": "76d78fa7ad99780b8e424618f07491a48ecab05b3fbea6bd6641e4fa96604b36",
+   "hash": "3de4ca6c0bab93dd16206c7553eaf1b8c695023c707b6fe37671585b63653901",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

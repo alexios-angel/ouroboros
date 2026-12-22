@@ -66,7 +66,7 @@ uint64_t fib(int32_t n)
         local_5 = n;
         local_6 = 0;
     }
-    return local_6 + (int64_t)local_5;
+    return local_6 + (uint64_t)local_5;
 }
 
 /* Sorts a small code into one of a few classes through a switch. */
@@ -208,7 +208,7 @@ uint64_t main(int32_t argc, uint64_t argv)
     switch (local_12) {
     case 0:
         local_17 = local_13;
-        local_18 = (uint64_t)((local_1 << 1) + (uint32_t)(((uint64_t)local_14 * (uint64_t)(local_1 - 2)) >> 1) - 1);
+        local_18 = (local_1 << 1) + (uint32_t)(((uint64_t)local_14 * (uint64_t)(local_1 - 2)) >> 1) - 1;
         local_19 = 1;
         break;
     default:
@@ -230,7 +230,7 @@ uint64_t main(int32_t argc, uint64_t argv)
         break;
     default:
         local_25 = 0;
-        local_26 = (int64_t)(int32_t)(local_1 + 1);
+        local_26 = (uint64_t)(int32_t)(local_1 + 1);
         while (1) {
             local_27 = local_25 + 1;
             local_28 = (uint64_t)local_27;

@@ -10,7 +10,7 @@
   {
    "answer": "{\"comment\": \"Counts how many of the low eight bits are set.\", \"names\": {\"param_1\": \"value\"}}",
    "function": "0x10105d4",
-   "hash": "d57d231a48b5e7c16f11f8eef5183ac005511249df96ded431f2dc7b0768e68f",
+   "hash": "7c3908a2f307b09b6ab8ac362f71db2422894b3b2dc44fa9521683e40386de0f",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

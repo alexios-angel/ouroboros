@@ -3,7 +3,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x101060",
-   "hash": "c03b2a2f45b27c34f03670b6d2fc353f9e8845203ba7d38ddb3066d3c8579d79",
+   "hash": "04c74996e6061fa77c8f7a3da09c212dac9666bfe14e74afc3cb70aed9e1d96a",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -17,7 +17,7 @@
   {
    "answer": "{\"comment\": \"a times b over divisor, with a 128-bit product in between.\", \"names\": {\"param_1\": \"a\", \"param_2\": \"b\", \"param_3\": \"divisor\"}}",
    "function": "0x101270",
-   "hash": "e7484fb41c7e5a67d8df3f6cf2f93794e9317613ef430e43b360e37c052179ff",
+   "hash": "bcf3a3605f717fe8fefc7e1df6471c769cc63c70a029d46db27a9f7149ac7f3f",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -31,14 +31,14 @@
   {
    "answer": "{\"names\": {\"param_1\": \"values\", \"param_2\": \"count\"}}",
    "function": "0x1012c0",
-   "hash": "f67e174700df9ac0695b8a8f20d622ac3b3191595799a13c55e20ae33123bc81",
+   "hash": "7905970e56925e6105d3f4eefb3ebe7a0f3001cf90d86fd16f0fe3af41c7c89a",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"Rotates a 32-bit value left.\", \"names\": {\"param_1\": \"value\", \"param_2\": \"shift\"}}",
    "function": "0x101340",
-   "hash": "428c797958f5e4418e7848bfc295e176ab5f95df9af1d6fe192e235bcb4e4b47",
+   "hash": "b24562b51fe5bc6c8d06a6dee79f533cf4e17c7ad49c61f430646ce7d7190a24",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

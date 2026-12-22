@@ -83,6 +83,8 @@ LEVEL_OF = {
 BINARY: dict[str, tuple[str, int, bool]] = {
     name: (symbol, LEVEL_OF[symbol], signed) for name, (symbol, signed) in OPERATORS.items()
 }
+# The operators whose result can need more bits than the numbers it is worked out from.
+GROWS = frozenset(("+", "-", "*", "<<"))
 # What `math.h` calls the operations on floating-point numbers that C has no operator for.
 NAMED_REALS = {
     "FLOAT_NAN": "isnan", "FLOAT_ABS": "fabs", "FLOAT_SQRT": "sqrt",
@@ -140,6 +142,8 @@ class Printer(Statements, ABC):
     # Whether `x++` and a `for` with a start, a test and a step exist.
     increments: bool
     counted_loops: bool
+    # Whether a number that was widened with its sign has to be read as a signed one.
+    keeps_sign: bool
     # The line that opens a loop with no test, and one that tests after it works.
     forever: str
     open_do: str
@@ -347,22 +351,20 @@ class Printer(Statements, ABC):
         """A value read as a signed number."""
         known = constant(value)
         if known is not None:
-            return number(known, bits_of(value), signed=True)
+            return self.literal(known, bits_of(value), signed=True)
         if self.is_signed(value):
             return self.wrap(value, level)
-        owner = value.owner
-        if (
-            value in self.inline
-            and isinstance(owner, Compute)
-            and OPCODES[opcode_of(owner) or 0] == "SUBPIECE"
-            and constant(owner.inputs[1]) == 0
-        ):
-            # A cut followed by a signed reading is one cast.
-            value = owner.inputs[0]
-            kind = self.kind(bits_of(owner.result), signed=True)
-        else:
-            kind = self.kind(bits_of(value), signed=True)
-        text, own = self.cast(kind, self.wrap(value, UNARY))
+        inner, kind = value, self.kind(bits_of(value), signed=True)
+        if value in self.inline:
+            cut, widened = match(value, "SUBPIECE"), match(value, "INT_SEXT")
+            if cut is not None and constant(cut[1]) == 0:
+                # A cut followed by a signed reading is one cast.
+                inner = cut[0]
+            if widened is not None:
+                # So is a widening that copies the sign.
+                text, own = self.cast(kind, self.signed(widened[0], UNARY))
+                return f"({text})" if own > level else text
+        text, own = self.cast(kind, self.wrap(inner, UNARY))
         return f"({text})" if own > level else text
 
     def condition(self, value: SSAValue, negate: bool = False) -> tuple[str, int]:
@@ -405,7 +407,15 @@ class Printer(Statements, ABC):
             a = f"({a})" if la > level else a
             b = f"({b})" if lb >= level else b
             return f"{a} {symbol} {b}", level
-        return f"{self.wrap(left, inner)} {symbol} {self.wrap(right, inner - 1)}", level
+        text = self.wrap(left, inner)
+        if symbol in ("<<", ">>") and constant(left) is not None:
+            # A constant by itself is as wide as its digits need, and not as `left` is.
+            text = self.shifted(text, bits_of(left))
+        return f"{text} {symbol} {self.wrap(right, inner - 1)}", level
+
+    def shifted(self, text: str, bits: int) -> str:
+        """The constant `text` as a number of `bits` bits, to be shifted."""
+        return text
 
     def expression(self, value: SSAValue) -> tuple[str, int]:
         """The C text of a value and the precedence level of its outermost operator."""
@@ -425,7 +435,7 @@ class Printer(Statements, ABC):
             # the ones asked about below, so nothing is lost by asking this first.
             return self.computed(cast(Compute, op), bits)
         if isinstance(op, ConstOp):
-            return number(op.number, bits), PRIMARY
+            return self.literal(op.number, bits), PRIMARY
         if isinstance(op, arith.ConstantOp):
             return str(getattr(getattr(op.value, "value", None), "data", 0)), PRIMARY
         if isinstance(op, ub.PoisonOp | UndefOp):
@@ -480,17 +490,7 @@ class Printer(Statements, ABC):
         if name in REAL_READS or name == "INT2FLOAT":
             return self.on_reals(name, inputs, bits)
         if name in BINARY:
-            symbol, level, signed = BINARY[name]
-            if name == "INT_ADD" and (k := constant(inputs[1])) is not None and k >> (bits - 1):
-                # Adding a negative constant reads better as a subtraction.
-                return f"{self.wrap(inputs[0], ADD)} - {number(-k, bits)}", ADD
-            if name in ("INT_AND", "INT_OR", "INT_XOR") and (k := constant(inputs[1])) is not None:
-                return f"{self.wrap(inputs[0], UNARY)} {symbol} {hex(k)}", level
-            text, level = self.binary(symbol, level, signed, inputs)
-            if signed and level in (MULTIPLY, SHIFT):
-                # The result goes back to being an unsigned value.
-                return self.cast(self.kind(bits), f"({text})")
-            return text, level
+            return self.on_two(name, inputs, bits)
         first = inputs[0]
         if name == "COPY":
             return self.expression(first)
@@ -501,7 +501,8 @@ class Printer(Statements, ABC):
                 return self.cast(self.kind(bits), narrow)
             return self.cast(self.kind(bits), self.wrap(first, UNARY))
         if name == "INT_SEXT":
-            return self.cast(self.kind(bits, True), self.signed(first, UNARY))
+            # Its sign is copied when it is widened, whatever the type it is widened to.
+            return self.cast(self.kind(bits, self.keeps_sign), self.signed(first, UNARY))
         if name == "SUBPIECE":
             shift = 8 * (constant(inputs[1]) or 0)
             inner = f"({self.wrap(first, UNARY)} >> {shift})" if shift else self.wrap(first, UNARY)
@@ -511,14 +512,39 @@ class Printer(Statements, ABC):
             high_part = f"{self.cast(self.kind(bits), self.wrap(first, UNARY))[0]} << {low}"
             return f"{high_part} | {self.wrap(inputs[1], UNARY)}", OR
         if name == "INT_NEGATE":
-            return self.invert(self.wrap(first, UNARY)), UNARY
+            return self.wrapped(self.invert(self.wrap(first, UNARY)), UNARY, bits)
         if name == "INT_2COMP":
-            return self.negate(self.wrap(first, UNARY)), UNARY
+            return self.wrapped(self.negate(self.wrap(first, UNARY)), UNARY, bits)
         if name == "BOOL_NEGATE":
             return self.condition(first, True)
         # Everything else is written as a call of the operation's name.
         arguments = ", ".join(self.wrap(v, LOOSEST) for v in inputs)
         return f"{name}({arguments})", PRIMARY
+
+    def on_two(self, name: str, inputs: Sequence[SSAValue], bits: int) -> tuple[str, int]:
+        """An operation on two whole numbers that the language has a sign for."""
+        symbol, level, signed = BINARY[name]
+        k = constant(inputs[1])
+        if k is not None and name == "INT_ADD" and k >> (bits - 1):
+            # Adding a negative constant reads better as a subtraction.
+            text = f"{self.wrap(inputs[0], ADD)} - {self.literal(-k, bits)}"
+            return self.wrapped(text, ADD, bits)
+        if k is not None and name in ("INT_AND", "INT_OR", "INT_XOR"):
+            known = self.literal(k, bits) if k >> 64 else hex(k)
+            return f"{self.wrap(inputs[0], UNARY)} {symbol} {known}", level
+        text, level = self.binary(symbol, level, signed, inputs)
+        if signed and level in (MULTIPLY, SHIFT):
+            # The result goes back to being an unsigned value.
+            return self.cast(self.kind(bits), f"({text})")
+        return self.wrapped(text, level, bits) if symbol in GROWS else (text, level)
+
+    def wrapped(self, text: str, level: int, bits: int) -> tuple[str, int]:
+        """The result of arithmetic, `text`, cut to the `bits` bits it is worked out in."""
+        return text, level
+
+    def literal(self, value: int, bits: int, signed: bool = False) -> str:
+        """A whole number, as the language writes one of `bits` bits."""
+        return number(value, bits, signed)
 
     def on_reals(self, name: str, inputs: Sequence[SSAValue], bits: int) -> tuple[str, int]:
         """An operation on floating-point numbers, or one that makes a number one."""
@@ -657,9 +683,11 @@ class Printer(Statements, ABC):
             name = self.variable(target)
             known = constant(source)
             if known is not None and self.is_signed(target):
-                text = number(known, bits_of(source), signed=True)
+                text = self.literal(known, bits_of(source), signed=True)
+            elif self.is_real(target):
+                text = self.real(source, LOOSEST)
             else:
-                text = self.read(source, self.is_real(target))
+                text = self.bare(self.wrap(source, LOOSEST), bits_of(target))
             if text != name:
                 pending.append((name, text, source))
         last: list[str] = []
@@ -699,19 +727,35 @@ class Printer(Statements, ABC):
     def fitted(self, op: Operation, text: str) -> str:
         """`text`, which works out the result of `op`, as the kind of number the variable
         it is kept in holds."""
+        bits = bits_of(op.results[0])
         wanted, given = self.is_real(op.results[0]), self.gives_real(op)
         if wanted == given:
-            return text
+            return text if wanted else self.bare(text, bits)
         convert = self.from_bits if wanted else self.to_bits
-        return convert(text, bits_of(op.results[0]))
+        return convert(text, bits)
+
+    def bare(self, text: str, bits: int) -> str:
+        """`text` without the cast to a number of `bits` bits that what it is written to
+        makes anyway."""
+        lead = f"({self.kind(bits)})("
+        if not text.startswith(lead) or text[-1] != ")":
+            return text
+        inner = text[len(lead) : -1]
+        depth = 0
+        for char in inner:
+            depth += (char == "(") - (char == ")")
+            if depth < 0:
+                return text
+        return inner
 
     def statement(self, op: Operation) -> None:
         if not self.is_statement(op):
             self.kept(op)  # most operations, and none of the classes asked about below
         elif isinstance(op, StoreOp):
-            real = self.stores_real(op)
-            target, _ = self.place(op.address, bits_of(op.value), real)
-            self.line(f"{target} = {self.read(op.value, real)};")
+            real, bits = self.stores_real(op), bits_of(op.value)
+            target, _ = self.place(op.address, bits, real)
+            text = self.read(op.value, real)
+            self.line(f"{target} = {text if real else self.bare(text, bits)};")
         elif isinstance(op, CALLS):
             used = [result for result in op.results if result.uses]
             if used:
@@ -724,7 +768,9 @@ class Printer(Statements, ABC):
             if not op.values:
                 self.line("return;")
             elif not is_poison(op.values[0]):
-                self.line(f"return {self.read(op.values[0], op.returns_real is not None)};")
+                value, real = op.values[0], op.returns_real is not None
+                text = self.read(value, real)
+                self.line(f"return {text if real else self.bare(text, bits_of(value))};")
         elif isinstance(op, scf.IfOp):
             self.branch(op)
         elif isinstance(op, scf.IndexSwitchOp):

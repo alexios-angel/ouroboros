@@ -47,6 +47,7 @@ class RustSyntax(Printer):
     speaks = "rust"
     increments = False
     counted_loops = False
+    keeps_sign = True
     forever = "loop {"
     open_do = "loop {"
 

@@ -3,14 +3,14 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x101080",
-   "hash": "b9dba8a5a1d2cc4539791434a616151ef6f5ee0713df2aa05d439769ea2ea555",
+   "hash": "b9285ea5efad25cacdb50b3c771c3653b303146d0f257d8d703cd4403de74721",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
   {
    "answer": "{\"comment\": \"The n-th Fibonacci number, by plain recursion.\", \"names\": {\"FUN_001012e0\": \"fib\", \"param_1\": \"n\"}}",
    "function": "0x1012e0",
-   "hash": "c7567803b9171b3a93f8576d35e3771001b94c65fe4c33c1981d49a67f5ddc09",
+   "hash": "1d0d404e021be53c1352e060ba27208b69f822cc968b0b6e33df703f40f65f16",
    "model": "claude-fable-5-2",
    "prompt": 1
   }

@@ -14,7 +14,7 @@ unsigned __int128 mul128(uint64_t param_1, uint64_t param_2)
 
 uint64_t muldiv(uint64_t param_1, uint64_t param_2, uint64_t param_3)
 {
-    return (uint64_t)((unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3);
+    return (unsigned __int128)param_2 * (unsigned __int128)param_1 / (unsigned __int128)param_3;
 }
 
 unsigned __int128 add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t param_4)
@@ -128,7 +128,7 @@ uint32_t rotl(uint32_t param_1, uint32_t param_2)
 
 uint8_t popcount(uint64_t param_1)
 {
-    return POPCOUNT((uint8_t)param_1) + POPCOUNT((uint8_t)(param_1 >> 8)) + POPCOUNT((uint8_t)(param_1 >> 16)) + POPCOUNT((uint8_t)(param_1 >> 24)) + POPCOUNT((uint8_t)(param_1 >> 32)) + POPCOUNT((uint8_t)(param_1 >> 40)) + POPCOUNT((uint8_t)(param_1 >> 48)) + POPCOUNT((uint8_t)(param_1 >> 56));
+    return (uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)(POPCOUNT((uint8_t)param_1) + POPCOUNT((uint8_t)(param_1 >> 8))) + POPCOUNT((uint8_t)(param_1 >> 16))) + POPCOUNT((uint8_t)(param_1 >> 24))) + POPCOUNT((uint8_t)(param_1 >> 32))) + POPCOUNT((uint8_t)(param_1 >> 40))) + POPCOUNT((uint8_t)(param_1 >> 48))) + POPCOUNT((uint8_t)(param_1 >> 56));
 }
 
 uint64_t hash(uint64_t param_1)
@@ -204,17 +204,17 @@ uint32_t main(int32_t param_1, uint64_t param_2)
         }
         local_3 = local_9;
     }
-    local_11 = (int64_t)param_1 + 0xffff;
-    local_12 = (int64_t)param_1 * 0x3b9aca07;
+    local_11 = (uint64_t)param_1 + 0xffff;
+    local_12 = (uint64_t)param_1 * 0x3b9aca07;
     local_13 = local_11 * 0x123456789abcdef;
-    local_14 = local_12 + (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64);
-    if (!INT_CARRY(local_12, (uint64_t)(((unsigned __int128)(int64_t)param_1 * 0x3b9aca07) >> 64))) {
+    local_14 = local_12 + (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64);
+    if (!INT_CARRY(local_12, (uint64_t)(((unsigned __int128)(uint64_t)param_1 * 0x3b9aca07) >> 64))) {
         local_15 = local_14;
     } else {
         local_15 = local_14 + 1;
     }
     local_16 = -param_1 & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((unsigned __int128)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (int64_t)param_1 * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)param_1), (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(POPCOUNT(((uint8_t)param_1 - 1) * 239) + POPCOUNT((uint8_t)(local_13 >> 8)) + POPCOUNT((uint8_t)(local_13 >> 16)) + POPCOUNT((uint8_t)(local_13 >> 24)) + POPCOUNT((uint8_t)(local_13 >> 32)) + POPCOUNT((uint8_t)(local_13 >> 40)) + POPCOUNT((uint8_t)(local_13 >> 48)) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3);
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((unsigned __int128)local_11 * 0x123456789abcdef) >> 64), ((uint64_t)(((unsigned __int128)local_15 * 0xaaaaaaaaaaaaaaab) >> 64) >> 1) + local_15 * 0x5555555555555555 + (uint64_t)param_1 * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)param_1), (uint64_t)((0xdeadbeef >> local_16) | (0xdeadbeef << (32 - local_16))), (uint64_t)(uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)((uint8_t)(POPCOUNT((uint8_t)((uint8_t)((uint8_t)param_1 - 1) * 239)) + POPCOUNT((uint8_t)(local_13 >> 8))) + POPCOUNT((uint8_t)(local_13 >> 16))) + POPCOUNT((uint8_t)(local_13 >> 24))) + POPCOUNT((uint8_t)(local_13 >> 32))) + POPCOUNT((uint8_t)(local_13 >> 40))) + POPCOUNT((uint8_t)(local_13 >> 48))) + POPCOUNT((uint8_t)(local_13 >> 56))), local_3);
     return param_1 - 1;
 }
 

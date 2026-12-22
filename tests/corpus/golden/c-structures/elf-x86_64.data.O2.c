@@ -66,10 +66,10 @@ uint64_t main(uint32_t param_1)
     uint64_t local_14;
     uint64_t local_15;
 
-    *(unsigned __int128 *)frame_68 = 0x736f726f626f72756f;
+    *(unsigned __int128 *)frame_68 = ((unsigned __int128)115 << 64 | 0x6f726f626f72756f);
     *(unsigned __int128 *)(frame_68 + 16) = 0;
     *(uint64_t *)(frame_88 + 16) = 0x40000000b;
-    *(unsigned __int128 *)frame_88 = 0x7000000020000000900000003;
+    *(unsigned __int128 *)frame_88 = ((unsigned __int128)0x700000002 << 64 | 0x900000003);
     reverse(frame_68);
     local_1 = frame_88 + 4;
     local_2 = *(uint32_t *)local_1;
@@ -157,7 +157,7 @@ uint64_t frame_dummy(void)
 
 uint32_t add(uint64_t param_1, uint64_t param_2)
 {
-    return (uint32_t)(param_1 + param_2);
+    return param_1 + param_2;
 }
 
 uint32_t sub(uint32_t param_1, uint32_t param_2)
@@ -198,7 +198,7 @@ uint64_t total_name_length(uint64_t param_1, int32_t param_2)
             local_4 = local_2 + 16;
             local_5 = strlen(*(uint64_t *)(local_2 + 8));
             local_6 = local_3 + local_5;
-            if (local_4 == param_1 + ((int64_t)param_2 << 4)) break;
+            if (local_4 == param_1 + ((uint64_t)param_2 << 4)) break;
             local_2 = local_4;
             local_3 = local_6;
         }
@@ -247,11 +247,11 @@ uint64_t apply(int32_t param_1, uint32_t param_2, uint32_t param_3)
 
     counter = counter + 1;
     *(uint64_t *)(frame_28 + 16) = mul;
-    *(unsigned __int128 *)frame_28 = 0x1012d000000000001012c0;
-    local_1 = (uint32_t)(param_1 >> 31);
-    local_2 = (uint32_t)(((int64_t)param_1 * 0x55555556) >> 32) - local_1;
+    *(unsigned __int128 *)frame_28 = ((unsigned __int128)0x1012d0 << 64 | 0x1012c0);
+    local_1 = param_1 >> 31;
+    local_2 = (uint32_t)(((uint64_t)param_1 * 0x55555556) >> 32) - local_1;
     local_3 = local_2 + local_2 * 2;
-    local_4 = (*(code *)((uint64_t *)frame_28)[(int64_t)(int32_t)(param_1 - local_3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)local_3, (uint64_t)local_1);
+    local_4 = (*(code *)((uint64_t *)frame_28)[(uint64_t)(int32_t)(param_1 - local_3)])((uint64_t)param_2, (uint64_t)param_3, (uint64_t)local_3, (uint64_t)local_1);
     return local_4;
 }
 

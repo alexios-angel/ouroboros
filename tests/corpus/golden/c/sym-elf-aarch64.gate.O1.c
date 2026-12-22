@@ -32,8 +32,8 @@ uint32_t low_bits(uint32_t param_1)
     unsigned __int128 local_3;
 
     local_1 = (unsigned __int128)param_1 << 96 | ((uint96_t)param_1 << 64 | ((uint64_t)param_1 << 32 | param_1));
-    local_2 = NEON_ushl(local_1, 0xfffffffdfffffffe00000000ffffffff, 4);
-    local_3 = NEON_ushl(local_1, 0xfffffff9fffffffafffffffbfffffffc, 4);
+    local_2 = NEON_ushl(local_1, ((unsigned __int128)0xfffffffdfffffffe << 64 | 0xffffffff), 4);
+    local_3 = NEON_ushl(local_1, ((unsigned __int128)0xfffffff9fffffffa << 64 | 0xfffffffbfffffffc), 4);
     return (uint32_t)((uint8_t)local_2 & 0x1) + (uint32_t)((uint8_t)local_3 & 0x1) + ((uint32_t)((uint64_t)((uint40_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1)) >> 32) + (uint32_t)((uint64_t)((uint40_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1)) >> 32)) + ((uint32_t)((uint96_t)((uint72_t)((uint8_t)(local_2 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1))) >> 64) + (uint32_t)((uint96_t)((uint72_t)((uint8_t)(local_3 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1))) >> 64) + ((uint32_t)((unsigned __int128)((uint104_t)((uint8_t)(local_2 >> 96) & 0x1) << 96 | (uint96_t)((uint72_t)((uint8_t)(local_2 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_2 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_2 & 0x1)))) >> 96) + (uint32_t)((unsigned __int128)((uint104_t)((uint8_t)(local_3 >> 96) & 0x1) << 96 | (uint96_t)((uint72_t)((uint8_t)(local_3 >> 64) & 0x1) << 64 | (uint64_t)((uint40_t)((uint8_t)(local_3 >> 32) & 0x1) << 32 | (uint32_t)((uint8_t)local_3 & 0x1)))) >> 96)));
 }
 

@@ -9,7 +9,7 @@ from xdsl.dialects import cf, scf
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.codegen.printer import INDENT, LOOSEST, PRIMARY, UNARY, Printer, quote
+from ouroboros.codegen.printer import INDENT, LOOSEST, PRIMARY, UNARY, Printer, number, quote
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import register_emitter
 from ouroboros.passes.context import FunctionContext
@@ -21,6 +21,22 @@ def c_type(bits: int, signed: bool = False) -> str:
     if bits == 128:
         return "__int128" if signed else "unsigned __int128"
     return f"{'' if signed else 'u'}int{bits}_t"
+
+
+def c_literal(value: int, bits: int, signed: bool = False) -> str:
+    """A whole number of `bits` bits as C writes it. C takes the digits of a constant for
+    a number no wider than they need, and hexadecimal ones for an unsigned one."""
+    value &= (1 << bits) - 1
+    if signed and value >> (bits - 1):
+        under = (1 << bits) - value
+        if value << 1 == 1 << bits and bits in (32, 64):
+            return f"INT{bits}_MIN"
+        # A minus sign before an unsigned constant would leave it a large number.
+        return f"-{number(under, bits)}{'LL' if under >> 31 and bits > 32 else ''}"
+    if value >> 64:
+        high, low = number(value >> 64, 64), number(value & (1 << 64) - 1, 64)
+        return f"(({c_type(bits)}){high} << 64 | {low})"
+    return number(value, bits)
 
 
 REAL_TYPES = {32: "float", 64: "double", 80: "long double"}
@@ -89,6 +105,7 @@ class CSyntax(Printer):
     # Whether `x++` and a `for` with a start, a test and a step exist.
     increments = True
     counted_loops = True
+    keeps_sign = False
     forever = "while (1) {"
     open_do = "do {"
 
@@ -134,12 +151,24 @@ class CSyntax(Printer):
     def address(self, text: str) -> tuple[str, int]:
         return f"&{text}", UNARY
 
+    def literal(self, value: int, bits: int, signed: bool = False) -> str:
+        return c_literal(value, bits, signed)
+
+    def shifted(self, text: str, bits: int) -> str:
+        """The constant `text` as a number of `bits` bits, to be shifted."""
+        return self.cast(self.kind(bits), text)[0] if bits > 32 else text
+
+    def wrapped(self, text: str, level: int, bits: int) -> tuple[str, int]:
+        """C works out what is narrower than an `int` as an `int`, which loses nothing."""
+        return self.cast(self.kind(bits), f"({text})") if bits < 32 else (text, level)
+
     def invert(self, text: str) -> str:
         """Every bit of `text` flipped."""
         return f"~{text}"
 
     def negate(self, text: str) -> str:
-        return f"-{text}"
+        # Two minus signs together would be read as a decrement.
+        return f"-({text})" if text[0] == "-" else f"-{text}"
 
     def string(self, text: str) -> str:
         return quote(text)

@@ -51,7 +51,7 @@ uint32_t main(void)
     pid = my_pid();
     answer = no_such_service();
     if (pid <= 0) {
-        local_3 = (uint32_t)(answer >> 63);
+        local_3 = answer >> 63;
     } else {
         local_3 = (uint32_t)(answer >> 63) + 1;
     }

@@ -78,8 +78,8 @@ uint64_t apply(int32_t which, uint32_t a, uint64_t b)
     uint64_t local_2;
     uint64_t local_3;
 
-    local_1 = (int64_t)which * 0x55555556;
-    local_2 = ((uint64_t *)0x1020a20)[(int64_t)(int32_t)(which - (uint32_t)((local_1 >> 32) + (local_1 >> 63)) * 3)];
+    local_1 = (uint64_t)which * 0x55555556;
+    local_2 = ((uint64_t *)0x1020a20)[(uint64_t)(int32_t)(which - (uint32_t)((local_1 >> 32) + (local_1 >> 63)) * 3)];
     counter = counter + 1;
     local_3 = (*(code *)local_2)((uint64_t)a, (uint64_t)(uint32_t)b, b, local_2);
     return local_3;
@@ -214,7 +214,7 @@ uint64_t main(int32_t argc)
     uint32_t local_11;
     uint64_t local_12;
 
-    *(unsigned __int128 *)frame_50 = 0x736f726f626f72756f;
+    *(unsigned __int128 *)frame_50 = ((unsigned __int128)115 << 64 | 0x6f726f626f72756f);
     *(unsigned __int128 *)(frame_50 + 16) = 0;
     local_1 = strlen(frame_50);
     local_2 = local_1 >> 1;
@@ -232,12 +232,12 @@ uint64_t main(int32_t argc)
             local_5++;
         } while (local_7);
     }
-    local_8 = (int64_t)argc * 0x55555556;
+    local_8 = (uint64_t)argc * 0x55555556;
     local_9 = (uint64_t)(argc & 0x3) << 4;
     local_10 = *(uint32_t *)(local_9 + 0x1020a38);
     local_11 = *(uint32_t *)(local_9 + 0x1020a3c);
     counter = counter + 1;
-    local_12 = (*(code *)((uint64_t *)0x1020a20)[(int64_t)(int32_t)(argc - (uint32_t)((local_8 >> 32) + (local_8 >> 63)) * 3)])(6, 7);
+    local_12 = (*(code *)((uint64_t *)0x1020a20)[(uint64_t)(int32_t)(argc - (uint32_t)((local_8 >> 32) + (local_8 >> 63)) * 3)])(6, 7);
     printf("%s %d %zu %d %d %d\n", frame_50, (uint64_t)(local_10 + (local_11 << 1)), 10, (uint64_t)(uint32_t)local_12, 11, (uint64_t)counter);
     return 0;
 }

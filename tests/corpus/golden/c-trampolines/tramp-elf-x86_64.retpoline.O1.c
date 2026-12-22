@@ -75,7 +75,7 @@ uint64_t frame_dummy(void)
 
 uint32_t twice(uint64_t param_1)
 {
-    return (uint32_t)(param_1 + param_1);
+    return param_1 + param_1;
 }
 
 uint32_t apply(uint64_t param_1, uint32_t param_2)

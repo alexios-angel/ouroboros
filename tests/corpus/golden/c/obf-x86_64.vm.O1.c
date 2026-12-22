@@ -162,13 +162,13 @@ uint64_t vm_run(uint64_t param_1, uint32_t param_2, uint32_t param_3)
             if (((uint32_t *)frame_28)[(uint32_t)*(uint8_t *)(local_1 + 1) & 0x3] != 0) {
                 local_4 = local_10;
             } else {
-                local_4 = (int64_t)(int8_t)*(uint8_t *)(local_1 + 2) + local_10;
+                local_4 = (uint64_t)(int8_t)*(uint8_t *)(local_1 + 2) + local_10;
             }
             local_3 = 0;
             local_5 = 1;
             break;
         case 7:
-            local_4 = local_1 + 2 + (int64_t)(int8_t)*(uint8_t *)(local_1 + 1);
+            local_4 = local_1 + 2 + (uint64_t)(int8_t)*(uint8_t *)(local_1 + 1);
             local_3 = 0;
             local_5 = 1;
             break;

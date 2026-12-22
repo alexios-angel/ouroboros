@@ -114,7 +114,7 @@ uint64_t fib(int32_t param_1)
         local_2 = fib(param_1 - 2);
         local_3 = local_2 + local_1;
     } else {
-        local_3 = (int64_t)param_1;
+        local_3 = (uint64_t)param_1;
     }
     return local_3;
 }
@@ -198,7 +198,7 @@ uint64_t main(int32_t param_1, uint64_t param_2)
         local_2 = atoi(*(uint64_t *)(param_2 + 8));
         local_1 = (uint32_t)local_2;
     }
-    local_3 = collatz((int64_t)(int32_t)(local_1 + 1));
+    local_3 = collatz((uint64_t)(int32_t)(local_1 + 1));
     local_4 = sum_to(local_1);
     local_5 = (uint32_t)(local_1 >> 31) >> 29;
     local_6 = classify(((local_1 + local_5) & 0x7) - local_5);

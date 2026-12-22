@@ -3,7 +3,7 @@
   {
    "answer": "{\"names\": {\"param_1\": \"argc\", \"param_2\": \"argv\"}}",
    "function": "0x101080",
-   "hash": "cc7e22df4ac74218767d0f1366c49351e54d457d179e8553ce3a98a54e901d21",
+   "hash": "0f2849b2e6cf9c114c54261d33c4a953681013aa8d953570d8393da0fee5a741",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -17,7 +17,7 @@
   {
    "answer": "{\"comment\": \"The n-th Fibonacci number, by plain recursion.\", \"names\": {\"param_1\": \"n\"}}",
    "function": "0x1012e0",
-   "hash": "d5d0ec4f6167b3fe27ac99967caaba9e49490cdc8a09e92c944e53d2b5a5b8dd",
+   "hash": "31aff5389bdff9e536facddbdcae69e86d7216d02f63b55d5095b6ea8e12a888",
    "model": "claude-fable-5-2",
    "prompt": 1
   },
@@ -31,7 +31,7 @@
   {
    "answer": "{\"comment\": \"The sum of 1 to n.\", \"names\": {\"param_1\": \"n\"}}",
    "function": "0x101660",
-   "hash": "73903022ce9221226becbbb64dd8f8ba66ed5afcce8cdc03c937a81a87178cee",
+   "hash": "dda6b66629cb155c32f6d3331330be8e38189b035a69c6bc877529a091f82f02",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

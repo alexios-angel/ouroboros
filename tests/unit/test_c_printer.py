@@ -1,0 +1,171 @@
+"""What the default C works out is what the operations it is written from work out."""
+
+from __future__ import annotations
+
+import itertools
+import shutil
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from xdsl.dialects import func
+from xdsl.dialects.builtin import ModuleOp
+from xdsl.ir import Block, Operation, Region
+
+from ouroboros.codegen.c_printer import CSyntax
+from ouroboros.dialects.pcode import (
+    ConstOp,
+    InputOp,
+    ReturnOp,
+    VarnodeAttr,
+    compute,
+    int_type,
+)
+from ouroboros.emulation.vm import evaluate
+from ouroboros.passes.context import FunctionContext
+from ouroboros.sleigh.types import OPCODE_NUMBERS
+
+# A value a function works out: a parameter, by its number, a constant with how many bytes
+# wide it is, or an operation, with how wide its result is and what it is worked out from.
+type Tree = int | tuple[str, int] | tuple[str, int, tuple[Tree, ...]]
+
+
+def width_of(tree: Tree, width: int) -> int:
+    return width if isinstance(tree, int) else tree[1]
+
+
+def operations(tree: Tree, width: int) -> Iterator[Operation]:
+    """The operations that work a value out, the one that gives it last."""
+    if isinstance(tree, int):
+        place = VarnodeAttr.of("register", 8 * tree, width)
+        yield InputOp.build(properties={"varnode": place}, result_types=[int_type(width)])
+    elif len(tree) == 2:
+        yield ConstOp.of(int(tree[0]), tree[1])
+    else:
+        name, size, parts = tree
+        given = []
+        for part in parts:
+            made = list(operations(part, width))
+            given.append(made[-1].results[0])
+            yield from made
+        yield compute(OPCODE_NUMBERS[name], given, size)
+
+
+def worked(tree: Tree, width: int, values: tuple[int, int]) -> int:
+    """What the operations make of the two parameters."""
+    if isinstance(tree, int):
+        return values[tree]
+    if len(tree) == 2:
+        return int(tree[0]) & (1 << 8 * tree[1]) - 1
+    name, size, parts = tree
+    given = [worked(part, width, values) for part in parts]
+    found = evaluate(OPCODE_NUMBERS[name], given, [width_of(part, width) for part in parts], size)
+    assert isinstance(found, int), name
+    return found
+
+
+def written(name: str, tree: Tree, width: int) -> str:
+    """A function that gives the value, as the default printer writes it."""
+    made = list(operations(tree, width))
+    body = Block([*made, ReturnOp.build(operands=[[made[-1].results[0]]])])
+    module = ModuleOp([func.FuncOp(name, ((), ()), Region(body))])
+    program = SimpleNamespace(function_named=lambda name: None)
+    language = SimpleNamespace(spaces=())
+    context = FunctionContext(cast(Any, SimpleNamespace(language=language, program=program)), 0)
+    context.notes["signature"] = {"params": 2, "returns": True}
+    context.notes["parameters"] = [("register", 0, 8), ("register", 8, 8)]
+    return CSyntax(module, context).emit()
+
+
+def on_two(name: str, left: Tree, right: Tree, size: int) -> Tree:
+    return name, 1 if name[4:] in COMPARES else size, (left, right)
+
+
+COMPARES = ("LESS", "SLESS", "LESSEQUAL", "SLESSEQUAL", "EQUAL", "NOTEQUAL")
+# Operations on two numbers that both may be anything, then those whose second is a constant.
+FREE = ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR")
+BY_CONSTANT = (
+    ("INT_LEFT", 3), ("INT_RIGHT", 1), ("INT_SRIGHT", 2), ("INT_DIV", 7), ("INT_SDIV", 7),
+    ("INT_REM", 5), ("INT_SREM", 5), ("INT_ADD", -3), ("INT_ADD", 100), ("INT_AND", 0x5A),
+)  # fmt: skip
+CONSTANT_BY = ("INT_LEFT", "INT_RIGHT", "INT_SRIGHT", "INT_SUB")
+
+
+def simple(width: int) -> Iterator[Tree]:
+    """One operation on the two parameters or on one and a constant."""
+    for name in FREE:
+        yield on_two(name, 0, 1, width)
+    for name, number in BY_CONSTANT:
+        yield on_two(name, 0, (str(number), width), width)
+    for name in CONSTANT_BY:
+        # How far to shift is less than the number has bits.
+        by: Tree = ("INT_AND", width, (1, ("7", width)))
+        yield on_two(name, (str(-7 << (8 * width - 9) if width > 1 else -7), width), by, width)
+    for name in ("INT_2COMP", "INT_NEGATE"):
+        yield name, width, (0,)
+
+
+def trees(width: int) -> Iterator[Tree]:
+    """Values worked out in two steps, where C may keep more bits than the machine does or
+    take a number for a signed one, and one that is widened, cut or compared last."""
+    for inner in simple(width):
+        yield inner
+        for name in (*FREE, *(f"INT_{name}" for name in COMPARES)):
+            yield on_two(name, inner, 1, width)
+        for name, number in BY_CONSTANT:
+            yield on_two(name, inner, (str(number), width), width)
+        for name in ("INT_2COMP", "INT_NEGATE"):
+            yield name, width, (inner,)
+        if width < 8:
+            wide: Tree = ("INT_SEXT", 2 * width, (inner,))
+            yield wide
+            yield "INT_ZEXT", 2 * width, (inner,)
+            yield on_two("INT_RIGHT", wide, ("3", 2 * width), 2 * width)
+            yield on_two("INT_SRIGHT", wide, ("3", 2 * width), 2 * width)
+        if width > 1:
+            yield "SUBPIECE", width // 2, (inner, ("0", 4))
+            yield "SUBPIECE", width // 2, (inner, (str(width // 2), 4))
+
+
+def worked_by_c(functions: list[str], pairs: list[tuple[int, int]], folder: Path) -> list[int]:
+    """What the functions `f0`, `f1` and so on give for each pair: all of them for the first."""
+    given = ", ".join(f"{{{first}ull, {second}ull}}" for first, second in pairs)
+    calls = "\n".join(
+        f'        printf("%llu\\n", (unsigned long long)f{index}(given[i][0], given[i][1]));'
+        for index in range(len(functions))
+    )
+    source = folder / "works.c"
+    source.write_text(f"""#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+{"".join(functions)}
+static const uint64_t given[][2] = {{{given}}};
+int main(void)
+{{
+    for (int i = 0; i < {len(pairs)}; i++) {{
+{calls}
+    }}
+}}
+""")
+    options = ["-fwrapv", "-fno-strict-aliasing", "-w"]
+    subprocess.run(["gcc", *options, "-o", folder / "works", source], check=True)
+    ran = subprocess.run([folder / "works"], capture_output=True, text=True, check=True)
+    return [int(line) for line in ran.stdout.split()]
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs gcc")
+@pytest.mark.parametrize("width", [1, 2, 4, 8])
+def test_the_c_works_out_what_the_operations_do(width: int, tmp_path: Path) -> None:
+    top = 1 << 8 * width - 1
+    edges = (0, 1, 0x53 & top - 1, top - 1, top, 2 * top - 2, 2 * top - 1)
+    pairs = list(itertools.product(edges, repeat=2))
+    made = [(tree, written(f"f{at}", tree, width)) for at, tree in enumerate(trees(width))]
+    found = worked_by_c([text for _, text in made], pairs, tmp_path)
+    wrong = {}
+    for (pair, (tree, text)), number in zip(itertools.product(pairs, made), found, strict=True):
+        if number != worked(tree, width, pair):
+            wrong.setdefault(text, f"{pair}: {number}\n{text}")
+    assert not wrong, f"{len(wrong)} of {len(made)}\n" + "\n".join([*wrong.values()][:5])
