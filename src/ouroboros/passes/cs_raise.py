@@ -19,6 +19,8 @@ list of the values of its first elements.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
+from itertools import chain
 from typing import NamedTuple, TypeGuard, cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -43,6 +45,7 @@ from ouroboros.passes.c_pointers import handed_on, size_of
 from ouroboros.passes.c_raise import CODE
 from ouroboros.passes.c_variables import (
     assignment,
+    away,
     effects,
     fold,
     holds_statements,
@@ -1474,9 +1477,9 @@ def tables_typed(function: c.FuncOp, program: ProgramDB) -> None:
 
 # Tables in read-only data
 
-# How a choice bounds the index of a subscript in one of its arms: by its comparison, and
-# whether the arm is the one taken where the test holds, what is added to the number
-# compared with to give how many elements from the first the index is below.
+# How a test bounds the index of a subscript worked out after it: by its comparison, and
+# whether it held, what is added to the number compared with to give how many elements from
+# the first the index is below.
 GUARDS = {("<", True): 0, ("<=", True): 1, (">", False): 1, (">=", False): 0}
 # The most elements a table is declared with.
 LONGEST_TABLE = 1024
@@ -1526,15 +1529,44 @@ def arms_around(op: Operation) -> list[tuple[c.SelectOp, bool]]:
     return found
 
 
+def not_left_by(statement: Operation) -> Iterator[Operation | Block | None]:
+    """The test of each `if` before a statement of its block that goes elsewhere where it
+    holds, as `if (i > 7) return -1;` does."""
+    before = statement.prev_op
+    while before is not None:
+        if isinstance(before, c.IfOp) and away(before.then.block.last_op, set()):
+            yield expression(before.cond)
+        before = before.prev_op
+
+
+def branches_past(op: Operation) -> Iterator[tuple[Operation | Block | None, bool]]:
+    """The test of each `if` that has come out one way by the time `op` is worked out, and
+    whether it held."""
+    holder: Operation | None = op
+    while holder is not None:
+        yield from ((test, False) for test in not_left_by(holder))
+        arm, holder = holder.parent_region(), holder.parent_op()
+        if isinstance(holder, c.IfOp):
+            yield expression(holder.cond), arm is holder.then
+
+
+def tests_past(subscript: c.SubscriptOp) -> Iterable[tuple[Operation | Block | None, bool]]:
+    """Each test that has come out one way where a subscript is read, and whether it held:
+    of the choices it is in, and, where nothing in the function sets what its index
+    reads, of the `if`s."""
+    choices = ((select.cond.owner, then) for select, then in arms_around(subscript))
+    read = [op.result for op in tree(subscript.index) if isinstance(op, c.ReadOp)]
+    return chain(choices, branches_past(subscript) if all(map(steady, read)) else ())
+
+
 def bound(subscript: c.SubscriptOp) -> int | None:
-    """How many elements from the first a subscript's index is sure to be below: where an
-    arm of a choice takes the subscript only for an unsigned index below a number, as in
-    `i > 7 ? d : t[i]`, or where the index is a mask by a number, `t[x & 0xff]`."""
+    """How many elements from the first a subscript's index is sure to be below: where a
+    test before it leaves only an unsigned index below a number, as in `i > 7 ? d : t[i]`,
+    or where the index is a mask by a number, `t[x & 0xff]`."""
     index = subscript.index
     kind = index.type
     unsigned = isinstance(kind, c.IntType) and not kind.signed.data
-    for select, then in arms_around(subscript):
-        test = select.cond.owner
+    for test, then in tests_past(subscript):
         if not unsigned or not isinstance(test, c.BinaryOp) or not same(test.lhs, index):
             continue
         added = GUARDS.get((test.op.data, then))
@@ -1608,7 +1640,7 @@ def tables(function: c.FuncOp, program: ProgramDB | None, bigendian: bool) -> No
     """Each table of whole numbers in data of the program nothing writes, that the function
     reads only at indices it bounds, declared as a constant array of what the program
     holds there and read as one: `static const uint32_t DAT_00102040[8] = {10, 21, 32};`."""
-    if program is None:
+    if program is None or any(isinstance(op, c.LabelOp) for op in function.walk()):
         return
     found: dict[int, list[c.SubscriptOp]] = {}
     for op in function.walk():

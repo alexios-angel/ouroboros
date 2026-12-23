@@ -2996,6 +2996,68 @@ def test_a_table_in_read_only_data_read_at_bounded_indices_is_declared_with_its_
         assert agrees(before, f.function, basic, runs) == len(runs)
 
 
+# How the branches before a read of the table bound its index in each case, and the cases
+# where they do not.
+BRANCHED = ["left", "an arm", "the other arm", "an outer arm", "left a loop"]
+UNBRANCHED = ["set between", "a label", "the wrong way", "stays", "another index"]
+
+
+def lookup(f: Built, x: SSAValue, y: SSAValue, asked: bool = False) -> None:
+    """`y = ((uint32_t *)0x102040)[x];`, where `asked` under `if (y)`."""
+    with f.branch(f.read(y)) if asked else contextlib.nullcontext():
+        f.statement(f.assign(y, f.read(entry(f, f.read(x), "in an `if`"))))
+
+
+def arms_of(f: Built, x: SSAValue, y: SSAValue, case: str) -> tuple[Callable[[], None], ...]:
+    """What the case's `if` does where its test holds, and where it does not."""
+
+    def stay() -> None:
+        f.statement(f.assign(y, number(f, 1, U32)))
+
+    def leave() -> None:
+        f.returning(number(f, 0xFFFFFFFF, U32))
+
+    look = partial(lookup, f, x, y)
+    return {
+        "an arm": (look, stay), "the other arm": (stay, look), "stays": (stay, stay),
+        "an outer arm": (partial(look, True), stay),
+        "left a loop": (partial(f.jump, c.BreakOp), stay),
+    }.get(case, (leave, stay))  # fmt: skip
+
+
+def looked_up_past(f: Built, case: str) -> None:
+    """`if (x > 7) return -1; else y = 1; y = y; y = ((uint32_t *)0x102040)[x]; return y;`,
+    with the lookup in an arm of the `if`, in a loop that the `if` ends by `break`, or with
+    what else the case says."""
+    x, y = param(f, "x", U32), param(f, "y", U32)
+    once = operation(f, "==", f.read(y), number(f, 1, U32)) if case == "left a loop" else None
+    with contextlib.nullcontext() if once is None else f.loop(once):
+        symbol = "<=" if case in ("an arm", "an outer arm", "the wrong way") else ">"
+        tested = f.read(y if case == "another index" else x)
+        two_way(f, operation(f, symbol, tested, number(f, 7, U32)), *arms_of(f, x, y, case))
+        f.statement(f.assign(x if case == "set between" else y, f.read(y)))
+        if case == "a label":
+            f.block.add_op(c.LabelOp(properties={"label": StringAttr("next")}))
+        if "arm" not in case:
+            lookup(f, x, y)
+    f.returning(f.read(y))
+
+
+@pytest.mark.parametrize("case", [*BRANCHED, *UNBRANCHED])
+def test_a_table_read_where_an_if_before_bounds_the_index_is_declared(
+    case: str, basic: Analysis
+) -> None:
+    f = Built(U32)
+    looked_up_past(f, case)
+    before = f.function.clone()
+    text = f.printed("cs", context=SimpleNamespace(analysis=basic))
+    assert ("CSWTCH_6[8] = " in text) == (case in BRANCHED)
+    if case in BRANCHED:
+        assert "CSWTCH_6[x]" in text
+        runs = [given((x, y)) for x in range(12) for y in range(3)]
+        assert agrees(before, f.function, basic, runs) == len(runs)
+
+
 def global_at(f: Built, address: int | None = TABLE, kind: Attribute = TABLE_BYTES) -> SSAValue:
     """A global of the program, or, with no address, a name that is none of its."""
     properties: dict[str, Attribute] = {"text": StringAttr("CSWTCH.6")}
