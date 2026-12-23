@@ -228,6 +228,58 @@ LOOPS = {
     " b = x / 2 + 3; }": ". while {. while t {if t {. return} else {.}} .}",
 }
 # What comes after a loop, and what is written where the loop is left.
+# Loops that begin with work for their test, which something after the test reads as well.
+ALONE = {
+    # It is worked out again where the loop goes on, all of it at once,
+    "int x = a & 7; for (;;) { int y = x + 1; if (y > 5) break; b += y * y; x = y; } return b;": (
+        ". while t {.} return"
+    ),
+    "static const int t[] = {3, 1, 4, 0}; int i = 0;"
+    " for (;;) { int v = t[i]; if (!v) break; b += v * v; i++; } return b;": ". while t {.} return",
+    "int x = a & 7;"
+    " for (;;) { int y = x * 3; if (y > 9) break; if (b & 1) b += y; else b -= y * y; x++; }"
+    " return b;": ". while t {. if t {.} else {.} .} return",
+    "int x = a & 7; for (;;) { int y = x + 1; if (y > 9) break;"
+    " for (int j = y; j < 5; j++) b += j * y; x = y; } return b;": (
+        ". while t {. while t {.} .} return"
+    ),
+    # and where the loop is left,
+    "int t[] = {3, 1, 4, 0}, i = a & 3, v;"
+    " for (;;) { v = t[i]; if (v < 2) break; i = (i + 1) & 3; }"
+    " t[i] = 9; if (b & 1) b += t[0]; return v * v + b;": (
+        ". while t {.} . if t {.} else {.} return"
+    ),
+    "int x = a & 7, y; for (;;) { y = x * 3; if (y > 9) break; b += y * y; x++; }"
+    " if (b & 1) return y; b *= 3; return y * y + b;": (
+        ". while t {.} . if t {return} else {return}"
+    ),
+    # or where its ways out meet.
+    "int x = a & 7, y;"
+    " for (;;) { y = x * 3; if (y > 9) break; b += y * y; if (b > 60) break; x++; }"
+    " if (a & 1) b++; return y * y + b;": (
+        ". while {if t {. break} else {. if t {. break} else {.}}} if t {.} else {.} . return"
+    ),
+    # What the test does not need is no part of it,
+    "int x = a & 7;"
+    " for (;;) { int y = x + 1, z = y * y + 3; if (y > 5) break; b += z; x = y; } return b;": (
+        ". while t {.} return"
+    ),
+    # and it may read a name twice.
+    "signed char x = a & 7;"
+    " for (;;) { int y = x, z = y * y; if (z > 90) break; b += z; x++; } return b;": (
+        ". while t {.} return"
+    ),
+    # A loop may be nothing but its tests.
+    "int t[] = {1, 0}; if (a == 77) while (t[b & 1]) ;"
+    " if (a == 78) while (t[b & 1] && t[a & 1]) ; return b;": (
+        ". if t {while t {}} if t {while (t && t) {}} return"
+    ),
+    # A second test is the loop's too where it leaves for the same place.
+    "static const int t[] = {3, 1, 4, 0}; int i = 0;"
+    " while (i < 4) { int v = t[i]; if (v == b) break; a += v * v; i++; } return a;": (
+        ". while (t && t) {.} return"
+    ),
+}
 AFTER = {
     # A loop is left to where its ways out meet,
     "while (a < b) { a += 3; if (a == 7) break; b -= 2; } return b * a;": (
@@ -376,7 +428,7 @@ LEFT = [
 
 @needs_clang
 @pytest.mark.parametrize(
-    "wanted", [CHOICES, WAYS_OUT, LOOPS, AFTER, SWITCHES, dict.fromkeys(LEFT, "-")]
+    "wanted", [CHOICES, WAYS_OUT, LOOPS, ALONE, AFTER, SWITCHES, dict.fromkeys(LEFT, "-")]
 )
 def test_a_function_is_written_as_statements(tmp_path: Path, wanted: dict[str, str]) -> None:
     assert forms(tmp_path, wanted) == wanted

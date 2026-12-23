@@ -23,11 +23,9 @@ int32_t looped(int32_t param_1)
         if (local_1 < 10) break;
         local_1 = local_3;
     }
-    while (1) {
-        int32_t local_4 = param_1 - 1;
-        if (param_1 == 0) break;
-        local_3 += local_4;
-        param_1 = local_4;
+    while (param_1 != 0) {
+        param_1--;
+        local_3 += param_1;
     }
     do {
         local_3 = ((local_3 & 0x1) != 0 ? local_3 : (uint32_t)(local_3 / 2)) - 1;

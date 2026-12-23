@@ -14,7 +14,7 @@ from xdsl.ir import Block, Region
 from ouroboros.dialects.high import ArrayIndexOp, FieldAccessOp, PtrCastOp
 from ouroboros.dialects.pcode import BoolOp, ConstOp
 from ouroboros.passes import loop_tests
-from ouroboros.passes.loop_tests import restore, worked_out
+from ouroboros.passes.loop_tests import free_tests, restore, worked_out
 from ouroboros.passes.straighten import straighten
 from ouroboros.solver import expr as E
 
@@ -238,6 +238,45 @@ WORK = {
         "1 | subpiece int_notequal 2 3 | 1 | return"
     ),
 }
+
+
+# Loops that begin with work their test needs, which stays before it.
+STAY = [
+    # A way out is handed it.
+    "int x = a & 7, r = 0; for (;;) { int y = x * 3; if (y > 9) { r = y; break; }"
+    " b += y * y; if (b > 60) break; x++; } return r + b;",
+    # The test reads it twice.
+    "int x = a & 7; for (;;) { int y = x * 3; if (y * y > 90) break; b += y; x++; } return b;",
+    # It is not all there is.
+    "int t[] = {3, 1, 4, 0}, x = a & 3;"
+    " for (;;) { t[x] = b; int y = x * 3; if (y > 5) break; b += y * y; x++; } return b + t[1];",
+    # It would be too much to do again.
+    "int x = a & 7; for (;;) {"
+    " int y = (((((((x * 3 + b) ^ 5) * 7 + b) ^ 9) * 11 - b) ^ 3) * 5 + b) & 255;"
+    " if (y > 90) break; b += y * y; if (++x > 99) return 1; } return b;",
+    # Memory may have changed by the time that what was loaded is read.
+    "int t[] = {3, 1, 4, 0}, i = a & 3, v; for (;;) { v = t[i]; if (v < 2) break; t[i] = v / 2;"
+    " if (v == b) break; i = (i + 1) & 3; } return v * v + t[0];",
+    # Something else has more to follow.
+    "for (;;) { a += 3; if (a > 50) return b * a; b++; if (b == a) break; b += a & 1; }"
+    " if (b & 2) b ^= 9; return b;",
+    # After the loop's own test, another leaves for elsewhere, or with something else.
+    "static const int t[] = {3, 1, 4, 0}; int i = 0;"
+    " while (i < 4) { int v = t[i]; if (v == b) return i; a += v * v; i++; } return a;",
+    "static const int t[] = {3, 1, 4, 0}; int i = 0, r = 9;"
+    " while (i < 4) { int v = t[i]; if (v == b) { r = i; break; } a += v * v; i++; } return a + r;",
+]
+
+
+@needs_clang
+def test_a_test_that_cannot_stand_alone_stays(tmp_path: Path) -> None:
+    def change(region: Region) -> None:
+        restored(region)
+        before = region.clone()
+        free_tests(region)
+        assert region.is_structurally_equivalent(before)
+
+    changed(tmp_path, STAY, change)
 
 
 def spelled(region: Region) -> str:

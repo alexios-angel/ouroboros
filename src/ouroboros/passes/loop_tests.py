@@ -10,6 +10,10 @@ the test on that way did, and that what follows the loop is handed the same.
 
 A loop tested at its end alone gets a block for its test too. The values for the next turn
 are set by then, so the test and what follows the loop read those.
+
+A loop that begins with its test begins with nothing else. What is worked out for the test and
+read after it as well is worked out again where it is read, so that nothing has to be set
+before the loop can be left.
 """
 
 from __future__ import annotations
@@ -33,9 +37,9 @@ from ouroboros.dialects.pcode import (
     constant,
     size_of,
 )
-from ouroboros.passes.cfg_to_scf import Edge, predecessors
+from ouroboros.passes.cfg_to_scf import Edge, predecessors, successor_edges
 from ouroboros.passes.dominance import DominatorTree
-from ouroboros.passes.statements import bits_of
+from ouroboros.passes.statements import CASTS, bits_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
@@ -44,6 +48,8 @@ from ouroboros.symbolic import semantics
 
 # How many of the operations nearest to a loop's tests the solver is told of.
 FOLLOWED = 200
+# How many operations may be worked out again so that a loop's test stands alone.
+AGAIN = 10
 _DIVIDES = frozenset({"INT_DIV", "INT_SDIV", "INT_REM", "INT_SREM"})
 _WIDENS = frozenset({"INT_ZEXT", "INT_SEXT"})
 
@@ -490,3 +496,154 @@ def restore(region: Region) -> None:
     seen: set[Block] = set()
     while restore_next(region, seen):
         pass
+
+
+# Tests that stand alone
+
+
+def free_tests(region: Region) -> None:
+    """Have each loop that begins with a test begin with nothing else."""
+    tree = DominatorTree(region)
+    for loop in [loop_of(head, tree) for head in tree.order]:
+        if loop is not None:
+            free_start(loop, tree)
+
+
+def free_start(loop: Loop, tree: DominatorTree) -> None:
+    """Have a loop begin with its test alone, where it leaves for what comes after the loop.
+    A test right after it is the loop's as well where it leaves for the same place."""
+    block, left, after = loop.head, None, comes_after(loop, tree)
+    while (ways := sides(block, loop)) is not None:
+        on, past = ways
+        place = (past.successor, *past.operands)
+        if past.successor not in after or left not in (None, place):
+            return
+        if not freed(ways, loop, tree) or on.successor is loop.head:
+            return
+        block, left = on.successor, place
+
+
+def comes_after(loop: Loop, tree: DominatorTree) -> list[Block]:
+    """What may be written after a loop: the ways out with the most choices to follow."""
+    weights = {
+        edge.successor: sum(
+            len(successor_edges(after)) > 1 for after in tree.subtree(edge.successor)
+        )
+        for block in loop.body
+        for edge in successor_edges(block)
+        if edge.successor not in loop.body
+    }
+    return [end for end, weight in weights.items() if weight == max(weights.values())]
+
+
+def sides(block: Block, loop: Loop) -> tuple[Edge, Edge] | None:
+    """The side of the test a block of a loop ends with by which the loop goes on, and the
+    other one."""
+    if not isinstance(block.last_op, cf.ConditionalBranchOp):
+        return None
+    on, past = sorted(successor_edges(block), key=lambda edge: edge.successor not in loop.body)
+    return on, past
+
+
+def freed(ways: tuple[Edge, Edge], loop: Loop, tree: DominatorTree) -> bool:
+    """Work out again what a block makes for its test, where anything after the test reads
+    it. False where the block does more than that, or there would be too much of it."""
+    on, past = ways
+    *ops, last = on.source.ops
+    test = needs(ops, last.operands[:1])
+    if not all(only_read(op, test) for op in ops):
+        return False
+    if any(value.owner in ops for value in past.operands):
+        return False
+    spots = where_read(ops, ways, loop, tree)
+    needed = {
+        spot: needs(ops, [use.operation.operands[use.index] for use in uses])
+        for spot, uses in spots.items()
+    }
+    if not worth_it(needed, right_after(ways)):
+        return False
+    for spot, uses in spots.items():
+        repeat(needed[spot], uses, on if spot is on.successor else spot)
+    for op in reversed(ops):
+        if not any(value.uses for value in op.results):
+            on.source.erase_op(op)
+    return True
+
+
+def worth_it(needed: Mapping[Block, Sequence[Operation]], near: Sequence[Block]) -> bool:
+    """Whether operations may be done again in each block: not too many, and no load but in
+    the blocks `near` the test."""
+    late = [op for block, again in needed.items() if block not in near for op in again]
+    count = sum(map(len, needed.values()))
+    return count <= AGAIN and not any(isinstance(op, LoadOp) for op in late)
+
+
+def right_after(ways: tuple[Edge, Edge]) -> list[Block]:
+    """The blocks a test leads to that memory is the same in as in the test."""
+    on, past = ways
+    alone = len(predecessors(past.successor)) == 1
+    return [on.successor, past.successor] if alone else [on.successor]
+
+
+def where_read(
+    ops: Sequence[Operation], ways: tuple[Edge, Edge], loop: Loop, tree: DominatorTree
+) -> dict[Block, list[Use]]:
+    """Where what operations make is read, but for the test of their block, by the block to
+    work it out again in: the first after the test that every way to the reader takes."""
+    first, *left = right_after(ways)
+    spots: dict[Block, list[Use]] = {}
+    for use in [use for op in ops for use in read_after(op)]:
+        reader = cast("Block", use.operation.parent)
+        before = [to for to in left if tree.properly_dominates(to, reader)]
+        spot = first if reader in loop.body else next(iter(before), reader)
+        spots.setdefault(spot, []).append(use)
+    return spots
+
+
+def read_after(op: Operation) -> list[Use]:
+    """Where what an operation makes is read, but for the test its block ends with."""
+    last = None if op.parent is None else op.parent.last_op
+    return [
+        use
+        for value in op.results
+        for use in value.uses
+        if use.operation.parent is not op.parent or (use.operation is last and use.index)
+    ]
+
+
+def only_read(op: Operation, test: Sequence[Operation]) -> bool:
+    """Whether an operation changes nothing, and what it makes is written where the test made
+    of others reads it: once, or as often as wanted where it is a name or widens one."""
+    given = op.operands[0].owner if named(op) in CASTS else op
+    has_name = isinstance(given, Block) or given.parent is not op.parent
+    reads = sum(use.operation in test for value in op.results for use in value.uses)
+    still = op.has_trait(Pure) or isinstance(op, LoadOp)
+    return still and (reads < 2 or has_name)
+
+
+def needs(ops: Sequence[Operation], values: Iterable[SSAValue]) -> list[Operation]:
+    """Those of a block's operations that some values take, in their order."""
+    wanted = set(values)
+    found = []
+    for op in reversed(ops):
+        if not wanted.isdisjoint(op.results):
+            wanted.update(op.operands)
+            found.append(op)
+    return found[::-1]
+
+
+def repeat(ops: Sequence[Operation], uses: Iterable[Use], where: Block | Edge) -> None:
+    """Do operations again at the start of a block, or on a way to one, and have what reads
+    them read those. A way that is not the only one gets a block for it."""
+    made: dict[SSAValue, SSAValue] = {}
+    again = [op.clone(made) for op in ops]
+    for use in uses:
+        use.operation.operands[use.index] = made[use.operation.operands[use.index]]
+    to = where.successor if isinstance(where, Edge) else where
+    if isinstance(where, Block) or len(predecessors(to)) == 1:
+        to.insert_ops_before(again, cast("Operation", to.first_op))
+        return
+    between = Block([*again, cf.BranchOp(to, *where.operands)])
+    cast("Region", to.parent).insert_block_before(between, to)
+    where.set_successor(between)
+    where.assign(())

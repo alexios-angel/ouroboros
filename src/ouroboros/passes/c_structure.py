@@ -32,7 +32,7 @@ from ouroboros.passes.c_variables import away
 from ouroboros.passes.cfg_to_scf import successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.dominance import Dominators, DominatorTree
-from ouroboros.passes.loop_tests import restore
+from ouroboros.passes.loop_tests import free_tests, restore
 from ouroboros.passes.merge import Merge
 from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.statements import Joined, handed_on, numbered
@@ -507,6 +507,7 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
         return None
     straighten(body)
     restore(body)
+    free_tests(body)
     try:
         return Shaper(context, function).raised()
     except Unshaped:
