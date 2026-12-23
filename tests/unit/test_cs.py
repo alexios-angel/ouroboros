@@ -997,6 +997,22 @@ def test_a_count_reads_a_signed_number_as_the_bits_of_its_width() -> None:
     assert (trailing([1 << 63], 64, none), trailing([-(1 << 31)], 32, none)) == (63, 31)
 
 
+def test_what_a_rewrite_took_away_is_not_looked_at_again() -> None:
+    """`if ((x << 3 | x >> 29) > m) m = x << 3 | x >> 29;` is one `max` of one rotation,
+    and the other rotation goes with the `if`."""
+    f = Built(U32)
+    x, m = param(f, "x", U32), param(f, "m", U32)
+
+    def turned() -> SSAValue:
+        high = operation(f, "<<", f.read(x), number(f, 3, U32))
+        return operation(f, "|", high, operation(f, ">>", f.read(x), number(f, 29, U32)))
+
+    test = operation(f, ">", turned(), f.read(m))
+    two_way(f, test, lambda: f.statement(f.assign(m, turned())), lambda: None)
+    f.returning(f.read(m))
+    assert " m = max(m, rotl32(x, 3));\n" in changed(f)[1]
+
+
 # Bits found by a loop
 
 # Cases of `scanning` whose loop is the number of a bit of `x`, and what it is written as.
@@ -1007,6 +1023,7 @@ SCANNED = [
     ("32 bits", "r = 31 - clz32(x);"),
     ("signed", "r = 63 - clz64((uint64_t)x);"),
     ("not zero", "r = 63 - clz64(x);"),
+    ("returns before", "return 63 - clz64(x);"),
     ("no cast", "r = 63 - clz64(x);"),
 ]
 # Cases of `scanning` whose loop walks from bit 0 up.
@@ -1062,25 +1079,46 @@ def held_in(f: Built, places: tuple[SSAValue, ...], case: str, name: str) -> SSA
 
 
 def walk_guarded(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
-    """`if (x == 0) r = 63; else` the walk of `bits_walked`, `r = 0` for a walk up: `not
-    zero` makes it `if (x != 0)` the walk `else r = 63;`, and `wrong arm` `if (x == 0)`
-    the walk `else r = 63;`; `guard tests another` tests `y`, `guard tests one` whether
-    `x` is 1, and `unguarded` leaves the walk alone."""
+    """`if (x == 0) r = 63; else` the walk of `bits_walked`, `r = 0` for a walk up, by the
+    cases of `where_not_zero`, and `guard tests another` tests `y`."""
     y, r = places[1], places[3]
-    if case == "unguarded":
-        bits_walked(f, places, case)
-        return
     tested = y if case == "guard tests another" else held_in(f, places, case, "x")
-    one = 1 if case == "guard tests one" else 0
-    test = f.binary("!=" if case == "not zero" else "==", f.read(tested), number(f, one, U64))
     found = 0 if case in UP else 63
-    arms = [
+    where_not_zero(
+        f,
+        tested,
         lambda: f.statement(f.assign(r, number(f, found, c.held(r)))),
         lambda: bits_walked(f, places, case),
-    ]
-    if case in ("not zero", "wrong arm"):
-        arms = arms[::-1]
-    two_way(f, test, *arms)
+        case,
+    )
+
+
+# Cases of `where_not_zero` whose walk comes after the `if`.
+BEFORE = ("returns before", "goes on before", "returns for others", "does more before")
+
+
+def where_not_zero(
+    f: Built, x: SSAValue, other: Callable[[], None], walk: Callable[[], None], case: str
+) -> None:
+    """`if (x == 0) other else walk`: `not zero` makes it `if (x != 0) walk else other`,
+    `wrong arm` `if (x == 0) walk else other` and `guard tests one` `if (x == 1) other else
+    walk`, and `unguarded` leaves the walk alone. The cases of `BEFORE` put the walk after
+    an `if`: `returns before` makes it `if (x == 0) return 63; walk`, `goes on before`
+    `if (x == 0) other walk`, `returns for others` `if (x != 0) return 63; walk`, and `does
+    more before` `if (x == 0) return 63; else other walk`."""
+    if case == "unguarded":
+        walk()
+        return
+    one = 1 if case == "guard tests one" else 0
+    unlike = case in ("not zero", "returns for others")
+    test = f.binary("!=" if unlike else "==", f.read(x), number(f, one, U64))
+    if case in BEFORE:
+        goes_on = case == "goes on before"
+        leave = other if goes_on else lambda: f.returning(number(f, 63, U32))
+        two_way(f, test, leave, other if case == "does more before" else lambda: None)
+        walk()
+        return
+    two_way(f, test, *((walk, other) if case in ("not zero", "wrong arm") else (other, walk)))
 
 
 def bits_walked(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
@@ -1231,6 +1269,181 @@ def test_a_loop_that_walks_bits_otherwise_or_where_it_may_not_end_stays(case: st
     f = Built(U32)
     scanning(f, case)
     assert "do {" in changed(f)[1]
+
+
+# Cases of `seeking` whose loop is the number of a bit of `x`, and what it is written as.
+SOUGHT = [
+    ("", "i = 63 - clz64(x);"),
+    ("masked", "i = 63 - clz64(x);"),
+    ("up", "i = ctz64(x);"),
+    ("32 bits", "i = 31 - clz32(x);"),
+    ("128 bits", "i = 127 - clz128(x);"),
+    ("signed", "i = 63 - clz64((uint64_t)x);"),
+    ("not zero", "i = 63 - clz64(x);"),
+    ("returns before", "return 63 - clz64(x);"),
+]
+# Cases of `seeking` whose loop walks from bit 0 up.
+UPWARD = ("up", "unmasked up", "starts at one", "masks two bits", "ors one")
+# Cases of `seeking` whose test takes the bit it walks to from `x >> i`, by an operator and
+# a number.
+TAKEN = {
+    "masked": ("&", 1),
+    "up": ("&", 1),
+    "starts at one": ("&", 1),
+    "steps away": ("&", 1),
+    "masks two bits": ("&", 3),
+    "ors one": ("|", 1),
+}
+
+
+def seeking(f: Built, case: str = "") -> None:
+    """`if (x == 0) i = 63; else for (i = 63; x >> i == 0; i--) {} return i;`, with `x` and
+    `y` of 64 bits, `p` a pointer and `i` of 32 bits. A `case` changes one thing: `up`
+    walks from 0 up, with `(x >> i & 1) == 0` and `i++`; `32 bits`, `128 bits`, `signed`
+    and `of pointers` change the type of `x`, `x in memory` puts it at `*p` and `walks
+    itself` makes it `i`; `sets x first` puts `x = y;` before the loop, `has a body` puts
+    `y = 0;` in it, and `guard tests another` tests `y`; `where_not_zero`, `bit_start`,
+    `bit_missed` and `bit_step` say what the others change."""
+    kinds = {"128 bits": U128, "signed": I64, "of pointers": POINTER}
+    kinds |= dict.fromkeys(("32 bits", "x in memory", "walks itself"), U32)
+    x, y = param(f, "x", kinds.get(case, U64)), param(f, "y", U64)
+    p, i = param(f, "p", POINTER), f.local("i", U32)
+
+    def tested() -> SSAValue:
+        return f.deref(p) if case == "x in memory" else (i if case == "walks itself" else x)
+
+    def walk() -> None:
+        if case == "sets x first":
+            f.statement(f.assign(x, f.read(y)))
+        test = bit_missed(f, tested, (y, i), case)
+        parts = [bit_start(f, c.held(x), (y, i), case), test, bit_step(f, (y, i), case)]
+        body = Block()
+        if case == "has a body":
+            with f.inside(body):
+                f.statement(f.assign(y, number(f, 0, U64)))
+        f.block.add_op(c.ForOp(regions=[*parts, Region(body)]))
+
+    guard = y if case == "guard tests another" else tested()
+    where_not_zero(f, guard, lambda: f.statement(f.assign(i, number(f, 63, U32))), walk, case)
+    f.returning(f.read(i))
+
+
+def bit_start(f: Built, kind: Attribute, places: tuple[SSAValue, SSAValue], case: str) -> Region:
+    """`i = 63`, the start of the loop of `seeking`, or as many bits as a `kind` has less
+    one, and `i = 0` for a walk up: `no start` leaves it out, `starts lower` makes it
+    `i = 62`, `starts at one` `i = 1`, `adds its start` `i += 63` and `starts another`
+    `y = 63`."""
+    y, i = places
+    if case == "no start":
+        return Region()
+    first = 0 if case in UPWARD else (kind.bits.data if isinstance(kind, c.IntType) else 64) - 1
+    first = {"starts lower": first - 1, "starts at one": 1}.get(case, first)
+    place = y if case == "starts another" else i
+    symbol = "+" if case == "adds its start" else ""
+    return f.region(f.assign(place, number(f, first, U32), symbol))
+
+
+def bit_missed(
+    f: Built, x: Callable[[], SSAValue], places: tuple[SSAValue, SSAValue], case: str
+) -> Region:
+    """`x >> i == 0`, the test of `seeking`, or `(x >> i & 1) == 0` by the operator and the
+    number of `TAKEN`: `no test` leaves it out, `tests by not` makes it `!(x >> i)`, `tests
+    for a one` `x >> i != 0`, `tests equal to one` `x >> i == 1`, `shifts left`
+    `x << i == 0`, `shifts by another` `x >> y == 0` and `shifts by a number`
+    `x >> 3 == 0`."""
+    y, i = places
+    if case == "no test":
+        return Region()
+    value = f.read(x())
+    kind = value.type if isinstance(value.type, c.IntType) else U64
+    by = number(f, 3, U32) if case == "shifts by a number" else None
+    by = by or f.read(y if case == "shifts by another" else i)
+    shifted = operation(f, "<<" if case == "shifts left" else ">>", value, by)
+    if case in TAKEN:
+        symbol, taken = TAKEN[case]
+        shifted = operation(f, symbol, shifted, number(f, taken, kind))
+    if case == "tests by not":
+        return f.region(f.unary("!", shifted))
+    wanted = number(f, 1 if case == "tests equal to one" else 0, kind)
+    return f.region(f.binary("!=" if case == "tests for a one" else "==", shifted, wanted))
+
+
+def bit_step(f: Built, places: tuple[SSAValue, SSAValue], case: str) -> Region:
+    """`i--`, the step of `seeking`, and `i++` for a walk up: `no step` leaves it out,
+    `steps by two` makes it `i -= 2`, `steps another` `y--`, and `steps away` `i++` for a
+    walk down, whose test then masks its bit."""
+    y, i = places
+    if case == "no step":
+        return Region()
+    if case == "steps by two":
+        return f.region(f.add(compound(i, "-", number(f, 2, U32))))
+    place = y if case == "steps another" else i
+    symbol = "+" if case in (*UPWARD, "steps away") else "-"
+    properties = {"op": StringAttr(symbol), "post": IntAttr(1)}
+    made = c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)])
+    return f.region(f.add(made))
+
+
+@pytest.mark.parametrize(("case", "found"), SOUGHT, ids=[case for case, _ in SOUGHT])
+def test_a_for_that_does_nothing_but_walk_to_a_bit_of_a_number_is_the_bits_number(
+    case: str, found: str, basic: Analysis
+) -> None:
+    f = Built(U32)
+    seeking(f, case)
+    before, text = changed(f)
+    assert f" {found}\n" in text
+    assert "for (" not in text
+    assert all(op.result.uses for op in f.function.walk() if isinstance(op, c.ConstOp))
+    values = [0, 1, 2, 3, 0x80, 1 << 31, 1 << 63, (1 << 64) - 1, 0x0123_4567_89AB_CDEF, -1]
+    values += [1 << 64, 3 << 100, 1 << 127]
+    runs = map(given, [(v, 0, 0) for v in values])
+    assert agrees(before, f.function, basic, runs) == len(values)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # Nothing keeps the loop from being run where `x` is 0, where it would not end.
+        "unguarded",
+        "guard tests another",
+        "guard tests one",
+        "wrong arm",
+        "goes on before",
+        "returns for others",
+        "does more before",
+        "sets x first",
+        "x in memory",
+        # It works out something else than the number of the highest or the lowest one.
+        "unmasked up",
+        "masks two bits",
+        "ors one",
+        "no start",
+        "starts lower",
+        "starts at one",
+        "starts another",
+        "adds its start",
+        "no test",
+        "tests for a one",
+        "tests equal to one",
+        "shifts left",
+        "shifts by another",
+        "shifts by a number",
+        "no step",
+        "steps by two",
+        "steps another",
+        "steps away",
+        "walks itself",
+        "of pointers",
+        # It does something each time round.
+        "has a body",
+        # A test that is written otherwise is not looked for.
+        "tests by not",
+    ],
+)
+def test_a_for_that_walks_bits_otherwise_or_where_it_may_not_end_stays(case: str) -> None:
+    f = Built(U32)
+    seeking(f, case)
+    assert "for (" in changed(f)[1]
 
 
 # Swaps
