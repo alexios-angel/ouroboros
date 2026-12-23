@@ -17,7 +17,7 @@
   {
    "answer": "{\"comment\": \"The n-th Fibonacci number, by plain recursion.\", \"names\": {\"param_1\": \"n\"}}",
    "function": "0x1012e0",
-   "hash": "180ca5f8989634088b53943b95ce7beb1d097afa317d726dec9693ba0580be3e",
+   "hash": "8f9c29170fba993e619ae3a4836fb8e62313d8516cf243df2ee963f7b2ab2437",
    "model": "claude-fable-5-2",
    "prompt": 1
   },

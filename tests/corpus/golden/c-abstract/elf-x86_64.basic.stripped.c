@@ -9,8 +9,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a - b))) >> 31 & 1; }
-
 static inline uint64_t gcd(uint64_t a, uint64_t b)
 {
     while (b) {
@@ -262,7 +260,7 @@ uint64_t FUN_001012e0(int32_t param_1)
                                                                 uint32_t local_56 = local_45;
                                                                 do {
                                                                     *(uint32_t *)(local_4 + 124) = local_56;
-                                                                    uint32_t local_57 = local_52 - 2;
+                                                                    int32_t local_57 = local_52 - 2;
                                                                     *(uint32_t *)(local_4 + 120) = local_49;
                                                                     *(uint32_t *)(local_4 + 116) = local_50;
                                                                     *(uint32_t *)(local_4 + 112) = local_44;
@@ -278,8 +276,9 @@ uint64_t FUN_001012e0(int32_t param_1)
                                                                     local_50 = *(uint32_t *)(local_4 + 116);
                                                                     local_49 = *(uint32_t *)(local_4 + 120);
                                                                     local_56 = *(uint32_t *)(local_4 + 124);
-                                                                    if (local_52 != 3 && sborrow32(local_57, 1) == ((int32_t)(local_52 - 3) < 0)) {
+                                                                    if (local_57 > 1) {
                                                                         local_44 = local_59;
+                                                                        local_52 = local_57;
                                                                         local_60 = 0;
                                                                         local_61 = true;
                                                                     } else {
@@ -295,10 +294,9 @@ uint64_t FUN_001012e0(int32_t param_1)
                                                                             local_60 = 1;
                                                                             local_61 = false;
                                                                         }
-                                                                        local_57 = local_59;
+                                                                        local_52 = local_59;
                                                                         local_53 = 0;
                                                                     }
-                                                                    local_52 = local_57;
                                                                     local_62 = local_4;
                                                                     local_63 = local_43;
                                                                     local_64 = local_54;

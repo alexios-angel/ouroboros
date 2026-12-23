@@ -7,7 +7,7 @@ pass is run again after each of them.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import cache
 from typing import Any, NamedTuple
 
@@ -279,17 +279,46 @@ def equality(op: Compute, b: Builder) -> SSAValue | None:
         if borrow is None or sign is None or constant(sign[1]) != 0:
             continue
         p, q = borrow
-        difference = match(sign[0], "INT_SUB")
-        if difference is None and (k := constant(q)) is not None:
-            # The difference from a constant has been written as a sum.
-            added = match(sign[0], "INT_ADD")
-            if added is not None and added[0] is p and constant(added[1]) == -k & _mask(size_of(p)):
-                difference = (p, q)
-        if difference is not None and difference[0] is p and same(difference[1], q):
+        if _is_difference(sign[0], p, q):
             return b.op("INT_SLESS", p, q) if name == "INT_NOTEQUAL" else (
                 b.op("INT_SLESSEQUAL", q, p)
             )  # fmt: skip
     return None
+
+
+def _apart(value: SSAValue) -> tuple[SSAValue, int]:
+    """A value as another one and the constant added to it."""
+    added = match(value, "INT_ADD")
+    number = None if added is None else constant(added[1])
+    return (value, 0) if added is None or number is None else (added[0], number)
+
+
+def _is_difference(value: SSAValue, x: SSAValue, y: SSAValue) -> bool:
+    """Whether `value` is `x - y`, which is written as a sum where `y` is a constant."""
+    if (sides := match(value, "INT_SUB")) is not None:
+        return sides[0] is x and same(sides[1], y)
+    if (k := constant(y)) is None:
+        return False
+    base, number = _apart(x)
+    return _apart(value) == (base, number - k & _mask(size_of(x)))
+
+
+def _is_equality(sides: Sequence[SSAValue], x: SSAValue, y: SSAValue) -> bool:
+    """Whether the two of `sides` are equal just where `x` and `y` are: the same two, or
+    what `equality` makes of them where one is a sum or a difference and the other a
+    constant."""
+    if (same(sides[0], x) and same(sides[1], y)) or (same(sides[0], y) and same(sides[1], x)):
+        return True
+    for whole, k in ((x, constant(y)), (y, constant(x))):
+        if k is None:
+            continue
+        base, number = _apart(whole)
+        if sides[0] is base and constant(sides[1]) == k - number & _mask(size_of(whole)):
+            return True
+        parts = (match(whole, "INT_SUB") or match(whole, "INT_XOR")) if k == 0 else None
+        if parts is not None:
+            return _is_equality(sides, *parts)
+    return False
 
 
 @rule(GROUP, "INT_SBORROW", "INT_SCARRY", "INT_CARRY")
@@ -309,42 +338,29 @@ def unsigned_less(op: Compute, b: Builder) -> SSAValue | None:
     return None
 
 
-def _sides(value: SSAValue, name: str) -> tuple[SSAValue, SSAValue] | None:
-    found = match(value, name)
-    return None if found is None else (found[0], found[1])
-
-
 @rule(GROUP, "BOOL_OR")
 def less_or_equal(op: Compute, b: Builder) -> SSAValue | None:
     for first, second in (op.inputs, reversed(op.inputs)):
-        equal = _sides(first, "INT_EQUAL")
+        equal = match(first, "INT_EQUAL")
         if equal is None:
             continue
         for less, both in (("INT_SLESS", "INT_SLESSEQUAL"), ("INT_LESS", "INT_LESSEQUAL")):
-            lower = _sides(second, less)
-            if lower is None:
-                continue
-            if same(lower[0], equal[0]) and same(lower[1], equal[1]):
-                return b.op(both, lower[0], lower[1])
-            if same(lower[0], equal[1]) and same(lower[1], equal[0]):
-                return b.op(both, lower[0], lower[1])
+            lower = match(second, less)
+            if lower is not None and _is_equality(equal, *lower):
+                return b.op(both, *lower)
     return None
 
 
 @rule(GROUP, "BOOL_AND")
 def less_and_not_equal(op: Compute, b: Builder) -> SSAValue | None:
     for first, second in (op.inputs, reversed(op.inputs)):
-        differ = _sides(first, "INT_NOTEQUAL")
+        differ = match(first, "INT_NOTEQUAL")
         if differ is None:
             continue
         for both, less in (("INT_SLESSEQUAL", "INT_SLESS"), ("INT_LESSEQUAL", "INT_LESS")):
-            upto = _sides(second, both)
-            if upto is None:
-                continue
-            if {id(upto[0]), id(upto[1])} == {id(differ[0]), id(differ[1])} or (
-                same(upto[0], differ[1]) and same(upto[1], differ[0])
-            ) or (same(upto[0], differ[0]) and same(upto[1], differ[1])):  # fmt: skip
-                return b.op(less, upto[0], upto[1])
+            upto = match(second, both)
+            if upto is not None and _is_equality(differ, *upto):
+                return b.op(less, *upto)
     return None
 
 

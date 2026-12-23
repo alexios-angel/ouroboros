@@ -9,8 +9,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static inline bool sborrow32(uint32_t a, uint32_t b) { return ((a ^ b) & (a ^ (a - b))) >> 31 & 1; }
-
 extern int __printf_chk(int flag, const char *format, ...);
 uint64_t fib(int32_t param_1);
 
@@ -350,7 +348,7 @@ uint64_t fib(int32_t n)
     uint32_t local_132;
     uint32_t local_133;
     uint32_t local_134;
-    uint32_t local_135;
+    int32_t local_135;
     uint64_t local_136;
     uint64_t local_137;
     uint32_t local_138;
@@ -611,7 +609,7 @@ uint64_t fib(int32_t n)
                                                                             local_146 = (uint64_t)local_145;
                                                                             local_147 = *(uint32_t *)(local_120 + 124);
                                                                             local_148 = (uint64_t)local_147;
-                                                                            if (local_128 == 3 || sborrow32(local_135, 1) != ((int32_t)(local_128 - 3) < 0)) break;
+                                                                            if (1 >= local_135) break;
                                                                             local_126 = local_145;
                                                                             local_127 = local_142;
                                                                             local_128 = local_135;

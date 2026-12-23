@@ -143,13 +143,78 @@ fn same(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
     Ok(x.is_some() && x == y && function.size_of(a)? == function.size_of(b)?)
 }
 
-/// `-k & _mask(size)`, when a number holds it. Wider than that it is zero
-/// for zero and otherwise more than any constant there is.
-fn negative(k: Number, size: u32) -> Option<Number> {
+/// `a - b & _mask(size)`, when a number holds it. Wider than that it is the
+/// plain difference, or more than any constant there is where `b` is more.
+fn less(a: Number, b: Number, size: u32) -> Option<Number> {
     match mask(size) {
-        Some(mask) => Some(k.wrapping_neg() & mask),
-        None => (k == 0).then_some(ZERO),
+        Some(mask) => Some(a.wrapping_sub(b) & mask),
+        None => a.checked_sub(b),
     }
+}
+
+/// `_apart`: a value as another one and the constant added to it.
+fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop> {
+    if let Some((base, added)) = sides(function, value, INT_ADD)?
+        && let Some(number) = function.constant(added)
+    {
+        return Ok((base, number));
+    }
+    Ok((value, ZERO))
+}
+
+/// `_is_difference`: whether `value` is `x - y`, which is written as a sum
+/// where `y` is a constant.
+fn is_difference(
+    function: &Function,
+    value: ValueId,
+    x: ValueId,
+    y: ValueId,
+) -> Result<bool, Stop> {
+    if let Some(parts) = sides(function, value, INT_SUB)? {
+        return Ok(parts.0 == x && same(function, parts.1, y)?);
+    }
+    let Some(k) = function.constant(y) else {
+        return Ok(false);
+    };
+    let (base, number) = apart(function, x)?;
+    let (over, added) = apart(function, value)?;
+    Ok(over == base && Some(added) == less(number, k, function.size_of(x)?))
+}
+
+/// `_is_equality`: whether the two of `pair` are equal just where `x` and `y`
+/// are. They are the same two, or what [`equality`] makes of them where one
+/// is a sum or a difference and the other a constant.
+fn is_equality(
+    function: &Function,
+    pair: (ValueId, ValueId),
+    x: ValueId,
+    y: ValueId,
+) -> Result<bool, Stop> {
+    if (same(function, pair.0, x)? && same(function, pair.1, y)?)
+        || (same(function, pair.0, y)? && same(function, pair.1, x)?)
+    {
+        return Ok(true);
+    }
+    for (whole, other) in [(x, y), (y, x)] {
+        let Some(k) = function.constant(other) else {
+            continue;
+        };
+        let (base, number) = apart(function, whole)?;
+        if pair.0 == base
+            && let Some(asked) = function.constant(pair.1)
+            && Some(asked) == less(k, number, function.size_of(whole)?)
+        {
+            return Ok(true);
+        }
+        if k == ZERO {
+            for kind in [INT_SUB, INT_XOR] {
+                if let Some(parts) = sides(function, whole, kind)? {
+                    return is_equality(function, pair, parts.0, parts.1);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn fold_constants(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -486,23 +551,7 @@ fn less_from_sign_and_overflow(b: &mut Builder<'_>, kind: Kind, sides: [ValueId;
             continue;
         }
         let (p, q) = two(&borrow)?;
-        let mut difference = inputs_of(function, sign[0], INT_SUB);
-        if difference.is_none()
-            && let Some(k) = function.constant(q)
-            // The difference from a constant has been written as a sum.
-            && let Some(added) = inputs_of(function, sign[0], INT_ADD)
-            && at(&added, 0)? == p
-        {
-            let adds = function.constant(at(&added, 1)?);
-            let wanted = negative(k, function.size_of(p)?);
-            if adds.is_some() && adds == wanted {
-                difference = Some(Operands::from_slice(&[p, q]));
-            }
-        }
-        if let Some(difference) = difference
-            && at(&difference, 0)? == p
-            && same(function, at(&difference, 1)?, q)?
-        {
+        if is_difference(function, sign[0], p, q)? {
             return Ok(Some(if kind == INT_NOTEQUAL {
                 b.op(INT_SLESS, &[p, q])
             } else {
@@ -547,12 +596,9 @@ fn less_or_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
         let Some(equal) = sides(function, first, INT_EQUAL)? else {
             continue;
         };
-        for (less, both) in [(INT_SLESS, INT_SLESSEQUAL), (INT_LESS, INT_LESSEQUAL)] {
-            let Some(lower) = sides(function, second, less)? else {
-                continue;
-            };
-            let same_way = same(function, lower.0, equal.0)? && same(function, lower.1, equal.1)?;
-            if same_way || (same(function, lower.0, equal.1)? && same(function, lower.1, equal.0)?)
+        for (below, both) in [(INT_SLESS, INT_SLESSEQUAL), (INT_LESS, INT_LESSEQUAL)] {
+            if let Some(lower) = sides(function, second, below)?
+                && is_equality(function, equal, lower.0, lower.1)?
             {
                 return Ok(Some(b.op(both, &[lower.0, lower.1])));
             }
@@ -568,18 +614,11 @@ fn less_and_not_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
         let Some(differ) = sides(function, first, INT_NOTEQUAL)? else {
             continue;
         };
-        for (both, less) in [(INT_SLESSEQUAL, INT_SLESS), (INT_LESSEQUAL, INT_LESS)] {
-            let Some(upto) = sides(function, second, both)? else {
-                continue;
-            };
-            // The two compare the same two values, whichever way round.
-            let same_values = (upto.0 == differ.0 && upto.1 == differ.1)
-                || (upto.0 == differ.1 && upto.1 == differ.0);
-            if same_values
-                || (same(function, upto.0, differ.1)? && same(function, upto.1, differ.0)?)
-                || (same(function, upto.0, differ.0)? && same(function, upto.1, differ.1)?)
+        for (both, below) in [(INT_SLESSEQUAL, INT_SLESS), (INT_LESSEQUAL, INT_LESS)] {
+            if let Some(upto) = sides(function, second, both)?
+                && is_equality(function, differ, upto.0, upto.1)?
             {
-                return Ok(Some(b.op(less, &[upto.0, upto.1])));
+                return Ok(Some(b.op(below, &[upto.0, upto.1])));
             }
         }
     }
@@ -615,12 +654,12 @@ mod tests {
     }
 
     #[test]
-    fn the_negative_of_a_constant_keeps_to_its_width() {
-        assert_eq!(negative(ONE, 1), Some(Number::from(0xff_u32)));
-        assert_eq!(negative(ZERO, 4), Some(ZERO));
-        assert_eq!(negative(ONE, 16), Some(Number::from(u128::MAX)));
-        assert_eq!(negative(ONE, 64), Some(Number::MAX));
-        assert_eq!(negative(ZERO, 65), Some(ZERO));
-        assert_eq!(negative(ONE, 65), None);
+    fn a_difference_of_constants_keeps_to_its_width() {
+        assert_eq!(less(ZERO, ONE, 1), Some(Number::from(0xff_u32)));
+        assert_eq!(less(ONE, ONE, 4), Some(ZERO));
+        assert_eq!(less(ZERO, ONE, 16), Some(Number::from(u128::MAX)));
+        assert_eq!(less(ZERO, ONE, 64), Some(Number::MAX));
+        assert_eq!(less(ONE, ZERO, 65), Some(ONE));
+        assert_eq!(less(ZERO, ONE, 65), None);
     }
 }
