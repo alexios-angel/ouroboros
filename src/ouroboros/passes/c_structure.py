@@ -239,8 +239,8 @@ class Shaper(Raiser):
 
     def __init__(self, context: FunctionContext, function: func.FuncOp) -> None:
         super().__init__(context, function)
-        # Nodes that are written after a loop, so that no jump writes them where it stands,
-        # and those that control gets to by `break` or by going on.
+        # Nodes that are written after a loop, so that nothing within writes them as what its
+        # own ways meet at, and those that control gets to by `break` or by going on.
         self.placed: set[Node] = set()
         self.reached: set[Node] = set()
 
@@ -316,17 +316,14 @@ class Shaper(Raiser):
             return
         if edge not in where.settled:
             self.hand_on(edge)
-        self.reached.add(to)
-        if to is where.next:
-            return
-        if to is where.stop:
-            self.emit(c.BreakOp())
-        elif to is where.again:
-            self.emit(c.ContinueOp())
-        elif to in self.placed or self.graph.entering[to] > 1:
-            raise Unshaped("a jump leaves more than one loop, or passes what comes next")
-        else:
+        if to not in (where.next, where.stop, where.again):
+            if self.graph.entering[to] > 1:
+                raise Unshaped("a jump leaves more than one loop, or passes what comes next")
             self.tree(to, where)
+            return
+        self.reached.add(to)
+        if to is not where.next:
+            self.emit(c.BreakOp() if to is where.stop else c.ContinueOp())
 
     def hand_on(self, edge: Edge) -> None:
         self.copies(list(zip(edge.to.block.args, edge.values, strict=True)))

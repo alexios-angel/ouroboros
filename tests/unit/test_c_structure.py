@@ -166,6 +166,10 @@ WAYS_OUT = {
     "if (a > 5) { if (b > 5) return 7; b = a; } else { if (b < 5) return 7; b -= a; } " + LONG: (
         "if t {if t {. return} else {.}} else {if t {. return} else {.}} . if t {.} else {.} return"
     ),
+    "if (a > 5) { if (b <= 5) b = a; else return 7; } else { if (b >= 5) b -= a; else return 7; }"
+    + LONG: (
+        "if t {if t {.} else {. return}} else {if t {.} else {. return}} . if t {.} else {.} return"
+    ),
     # Written again, it has variables of its own, and the end of the function keeps its own.
     "if (a > 5) return 9; if (b > 1) { if (a < -5) return 3; b++; } b *= 7; return b ? 4 : 5;": (
         "if t {.} else {if t {if t {. return} else {.}} else {.} if t {.} else {.} return} return"
@@ -255,6 +259,10 @@ AFTER = {
         ". while t {. if t {if t {. while {if t {if t {break} else {.}} else {return}} . continue}"
         " else {.}} else {.} .} return"
     ),
+    # One that only a jump out of two loops leads to is written where that jump is.
+    "for (;;) { a += 3; while (b < a) { if (b & 1) goto x; b += 5; } b -= 40; } x: " + LONG: (
+        ". while {. while t {if t {. if t {.} else {.} return} else {.}} .}"
+    ),
     # A short one with several ways to it is no end of the loop's own statements.
     "for (;;) { a += 3; if (a > 50) goto x; b++; if (b > 90) goto x; if (b == a) { " + LONG + " }"
     " b += a & 1; } x: return b * a;": (
@@ -269,7 +277,6 @@ LEFT = [
     "if (a > 5) { if (b > 5) goto x; b++; } b *= 3; x: " + LONG,
     "if (a & 1) goto in; while (a < 50) { b += 3; in: a += 7; } return b;",
     "x: if (a & 1) goto y; z: b += 3; y: a += 7; if (b & 4) goto x; if (a < 50) goto z; return b;",
-    "for (;;) { a += 3; while (b < a) { if (b & 1) goto x; b += 5; } b -= 40; } x: " + LONG,
     "while (a < 50) { a += 7; if (b & 1) { while (b < a) { if (b & 4) goto again; b += 3; } }"
     " b -= 9; again: ; } return b;",
     "for (int i = 0; i < 9; i++) { if (i & 1) { if (b & 2) continue; b--; } b += i; } return b;",
