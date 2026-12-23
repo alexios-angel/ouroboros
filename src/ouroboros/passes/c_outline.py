@@ -1192,7 +1192,7 @@ class Atoms:
             return None if number is None else fit(number, machine.kind(recipe[2]))
         kind = machine.kind(c.held(recipe[1]))
         return machine.operated(
-            recipe[2], number, kind, recipe[3], machine.kind(int_type(recipe[3]))
+            recipe[2], number, kind, recipe[3], machine.kind(int_type(recipe[3])), kind
         )
 
     def read_by(self, recipe: tuple[Any, ...]) -> tuple[set[int], ...]:

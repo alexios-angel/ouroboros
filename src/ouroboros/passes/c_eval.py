@@ -2,8 +2,9 @@
 
 The outliner asks what a function works out for inputs it makes up, so as to compare a
 part of it with what another function's machine code works out in the emulator for the
-same. A run keeps to C's rules: a whole number narrower than an `int` is promoted to one,
-the two sides of an operator are converted to one type as C's usual arithmetic
+same. Every value is of the type it has in the tree: where C would make another of it, as
+of a sum of two bytes, the text is given a cast. For the rest a run keeps to C's rules: the
+two sides of a comparison or a division are converted to one type as C's usual arithmetic
 conversions say, and a pointer moves in steps of what it points at. A value nothing gave
 is unknown; a test, a store or an index that needs it ends the run. So does what a run
 does not follow: a `goto`, a structure read as a value, a call through a pointer nothing
@@ -367,7 +368,6 @@ class Machine:
         self.word = 8 * pointer_size
         self.layouts = layouts
         self.kinds: dict[Attribute, Kind] = {}
-        self.typed: dict[SSAValue, Kind] = {}
         self.addresses: dict[str, int | None] = {}
         # Where each variable that lives in memory starts, and how big it is.
         self.homes: dict[SSAValue, tuple[int, int]] = {}
@@ -478,67 +478,36 @@ class Machine:
         return 1
 
     def kind_of(self, value: SSAValue) -> Kind:
-        """The type C gives an expression's value."""
-        found = self.typed.get(value)
-        if found is None:
-            found = self.worked_kind(value)
-            self.typed[value] = found
-        return found
+        """The type a value has in the tree, but that a truth is an `int`, as in C."""
+        kind = self.kind(value.type)
+        return INT if kind[0] == 1 else kind
 
-    def worked_kind(self, value: SSAValue) -> Kind:
-        op = value.owner
-        if isinstance(op, c.BinaryOp):
-            return self.binary_kind(op.op.data, self.kind_of(op.lhs), self.kind_of(op.rhs))
-        if isinstance(op, c.UnaryOp):
-            return INT if op.op.data == "!" else promoted(self.kind_of(op.operand))
-        if isinstance(op, c.SelectOp):
-            then, otherwise = self.kind_of(op.then), self.kind_of(op.otherwise)
-            return then if then[2] > 0 else common(then, otherwise)
-        if isinstance(op, c.AssignOp | c.StepOp):
-            return self.kind(c.held(op.place))
-        if isinstance(op, c.StringOp):
-            return (self.word, False, 1)
-        return self.kind(value.type)
-
-    def binary_kind(self, symbol: str, a: Kind, b: Kind) -> Kind:
-        if symbol in COMPARE or symbol in ("&&", "||"):
-            return INT
-        if symbol in ("<<", ">>"):
-            return promoted(a)
-        if REAL in (a[2], b[2]):
-            return common(a, b)
-        if symbol in ("+", "-") and a[2] and not b[2]:
-            return a
-        if symbol == "+" and b[2] and not a[2]:
-            return b
-        if symbol == "-" and a[2] and b[2]:
-            return (self.word, True, 0)
-        return common(a, b)
-
-    def operated(self, symbol: str, a: int | None, ka: Kind, b: int | None, kb: Kind) -> int | None:
-        """`a symbol b` for sides of types `ka` and `kb`, as C works it out."""
+    def operated(
+        self, symbol: str, a: int | None, ka: Kind, b: int | None, kb: Kind, kind: Kind
+    ) -> int | None:
+        """`a symbol b` for sides of types `ka` and `kb`, as a value of type `kind`."""
         if a is None or b is None:
             return None
-        if REAL in (ka[2], kb[2]):
-            return real_operated(symbol, a, ka, b, kb)
-        kind = self.binary_kind(symbol, ka, kb)
+        shared = common(ka, kb)
+        if shared[2] == REAL:
+            found = real_operated(symbol, a, ka, b, kb)
+            return found if found is None or symbol in COMPARE else converted(found, shared, kind)
         if symbol in COMPARE:
-            shared = common(ka, kb)
             return int(COMPARE[symbol](fit(a, shared), fit(b, shared)))
         if symbol in ("<<", ">>"):
-            if not 0 <= b < kind[0]:
+            if not 0 <= b < promoted(kind)[0]:
                 return None
             return fit(a << b if symbol == "<<" else a >> b, kind)
-        if kind[2] and (ka[2] != kb[2]):
+        if kind[2]:
             # A pointer and a number: the number counts what the pointer points at.
-            moved = b * ka[2] if ka[2] else a * kb[2]
-            return fit((a if ka[2] else b) + (moved if symbol == "+" else -moved), kind)
+            start, count = (b, a) if kb[2] else (a, b)
+            return fit(_ARITHMETIC[symbol](start, count * kind[2]), kind)
         if ka[2] and kb[2] and symbol == "-":
             return fit((a - b) // ka[2], kind)
         if symbol in ("/", "%"):
-            found = divided(fit(a, kind), fit(b, kind), symbol)
+            found = divided(fit(a, shared), fit(b, shared), symbol)
             return None if found is None else fit(found, kind)
-        return fit(_ARITHMETIC[symbol](fit(a, kind), fit(b, kind)), kind)
+        return fit(_ARITHMETIC[symbol](a, b), kind)
 
     # Statements
 
@@ -803,10 +772,9 @@ class Machine:
         kind = self.kind(held)
         value, given = self.at[op.value], self.kind_of(op.value)
         if op.op.data:
-            old = self.load(place, held, op)
-            value = self.operated(op.op.data, old, kind, value, given)
-            given = self.binary_kind(op.op.data, kind, given)
-        value = None if value is None else converted(value, given, kind)
+            value = self.operated(op.op.data, self.load(place, held, op), kind, value, given, kind)
+        elif value is not None:
+            value = converted(value, given, kind)
         self.put(place, held, value)
         return value
 
@@ -814,8 +782,7 @@ class Machine:
         place, held = self.at[op.place], c.held(op.place)
         kind = self.kind(held)
         old = self.load(place, held, op)
-        new = self.operated(op.op.data, old, kind, 1, INT)
-        new = None if new is None else fit(new, kind)
+        new = self.operated(op.op.data, old, kind, 1, INT, kind)
         self.put(place, held, new)
         return old if op.post.data else new
 
@@ -824,7 +791,8 @@ class Machine:
         symbol = op.op.data
         if symbol in ("&&", "||"):
             return joined(symbol, self.asked(op.lhs, a), self.asked(op.rhs, b))
-        value = self.operated(symbol, a, self.kind_of(op.lhs), b, self.kind_of(op.rhs))
+        ka, kb = self.kind_of(op.lhs), self.kind_of(op.rhs)
+        value = self.operated(symbol, a, ka, b, kb, self.kind_of(op.result))
         return self.asked(op.result, value) if symbol in COMPARE else value
 
     def unary(self, op: c.UnaryOp) -> int | None:
@@ -833,7 +801,7 @@ class Machine:
             return None
         if op.op.data == "!":
             return int(self.asked(op.operand, a) == 0)
-        kind = promoted(self.kind_of(op.operand))
+        kind = self.kind_of(op.result)
         if kind[2] == REAL:
             return a ^ 1 << (kind[0] - 1)  # Its sign is its top bit.
         return fit(-a if op.op.data == "-" else ~a, kind)

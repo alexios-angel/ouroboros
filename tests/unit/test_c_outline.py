@@ -1279,6 +1279,18 @@ def test_an_operation_on_a_variable_is_tried_before_what_a_variable_starts_at(
     assert "start" in kinds and "start" not in {atom.recipe[0] for atom in atoms.made()}
 
 
+def test_an_operation_on_a_narrow_variable_makes_an_argument_as_narrow(basic: Analysis) -> None:
+    """`x + 255` of an 8-bit `x` is written as 8 bits, so it is never more than they hold."""
+    f = Built(U32)
+    x = param(f, "x", c.IntType.of(8))
+    top = f.binary("%", f.binary("+", f.read(x), f.const(255)), f.const(7))
+    f.returning(top)
+    atoms = arguments_of(basic, f, top)
+    known = [atoms.value(("read", x), index) for index in range(len(atoms.seen.tests))]
+    given = [atoms.value(("op", x, "+", 255), index) for index in range(len(known))]
+    assert given == [(value + 255) % 256 for value in known]
+
+
 def test_what_a_variable_starts_at_is_no_argument_where_it_changes_something(
     basic: Analysis,
 ) -> None:

@@ -13,16 +13,21 @@ from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
 from xdsl.ir import Attribute, Block, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
+from ouroboros.core.floating import encode
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c
-from ouroboros.passes.c_eval import OWN_START, Machine, Memory, Ran, callee_named
+from ouroboros.passes.c_eval import INT, OWN_START, Machine, Memory, Ran, callee_named
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline
 
+I8 = c.IntType.of(8, True)
 I32 = c.IntType.of(32, True)
 I64 = c.IntType.of(64, True)
 U8 = c.IntType.of(8)
 U64 = c.IntType.of(64)
+SINGLE = c.FloatType.of(32)
+DOUBLE = c.FloatType.of(64)
+POINTER = c.PointerType(U32)
 STRUCT = c.StructType(StringAttr("s"))
 
 
@@ -41,14 +46,18 @@ def number(f: Built, value: int, kind: Attribute = I32) -> SSAValue:
     return f.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
 
 
-def operation(f: Built, symbol: str, a: SSAValue, b: SSAValue) -> SSAValue:
+def operation(f: Built, symbol: str, a: SSAValue, b: SSAValue, kind: Attribute = U32) -> SSAValue:
     properties = {"op": StringAttr(symbol)}
-    return f.add(c.BinaryOp(operands=[a, b], properties=properties, result_types=[U32]))
+    return f.add(c.BinaryOp(operands=[a, b], properties=properties, result_types=[kind]))
+
+
+def changed(f: Built, symbol: str, a: SSAValue, kind: Attribute) -> SSAValue:
+    properties = {"op": StringAttr(symbol)}
+    return f.add(c.UnaryOp(operands=[a], properties=properties, result_types=[kind]))
 
 
 def negated(f: Built, a: SSAValue) -> SSAValue:
-    properties = {"op": StringAttr("!")}
-    return f.add(c.UnaryOp(operands=[a], properties=properties, result_types=[c.BOOL]))
+    return changed(f, "!", a, c.BOOL)
 
 
 def unknown(f: Built) -> SSAValue:
@@ -68,40 +77,64 @@ def field(f: Built, address: int, offset: int) -> SSAValue:
     return f.add(c.AddrOp(operands=[f.add(member)], result_types=[POINTER]))
 
 
+def below_zero(f: Built, kind: Attribute) -> SSAValue:
+    """`-8 + 2` as a `kind`: below zero where that has a sign, and past 2^31 where it has none."""
+    return operation(f, "+", number(f, -8), number(f, 2), kind)
+
+
 def carried(f: Built, a: SSAValue, b: SSAValue) -> SSAValue:
     properties = {"callee": StringAttr("INT_CARRY")}
     return f.add(c.IntrinsicOp(operands=[[a, b]], properties=properties, result_types=[c.BOOL]))
 
 
-POINTER = c.PointerType(U32)
 WORKED = [
     # Narrow numbers are promoted to `int` before they are added.
     (lambda f: operation(f, "+", number(f, 200, U8), number(f, 100, U8)), 300),
     # A signed side meets an unsigned one of its width as unsigned.
     (lambda f: operation(f, "<", number(f, -1), number(f, 1, U32)), 0),
     (lambda f: operation(f, "<", number(f, -1), number(f, 1)), 1),
-    (lambda f: operation(f, "+", number(f, 1 << 40, I64), number(f, 1)), (1 << 40) + 1),
-    (lambda f: operation(f, "-", negated(f, number(f, 5, U64)), number(f, 1)), -1),
+    (lambda f: operation(f, "+", number(f, 1 << 40, I64), number(f, 1), I64), (1 << 40) + 1),
+    (lambda f: operation(f, "-", negated(f, number(f, 5, U64)), number(f, 1), I32), -1),
     (lambda f: f.select(number(f, 1), number(f, -1, U32), number(f, 0)), 0xFFFF_FFFF),
     (lambda f: f.select(unknown(f), number(f, 4), number(f, 4)), 4),
-    (lambda f: f.unary("-", number(f, 5)), -5),
+    (lambda f: changed(f, "-", number(f, 5), I32), -5),
+    # What an operator gives is of the operator's own type, whatever C would make of it:
+    # what goes past a narrow one is lost, and a wide one keeps what an `int` would lose.
+    (lambda f: operation(f, "+", number(f, 200, U8), number(f, 100, U8), U8), 44),
+    (lambda f: changed(f, "~", number(f, 5, U8), U8), 250),
+    (lambda f: changed(f, "-", number(f, 5, U8), U8), 251),
+    (lambda f: operation(f, "+", number(f, -1, U32), number(f, 1), U64), 1 << 32),
+    (lambda f: operation(f, "<<", number(f, 1), number(f, 40), U64), 1 << 40),
+    # It is read as one of that type too: a sum taken for unsigned shifts in no sign.
+    (lambda f: operation(f, ">>", below_zero(f, U32), number(f, 1)), 0x7FFF_FFFD),
+    (lambda f: operation(f, ">>", below_zero(f, I32), number(f, 1), I32), -3),
+    (lambda f: operation(f, "/", below_zero(f, U32), number(f, 2)), 0x7FFF_FFFD),
+    (lambda f: operation(f, "<", below_zero(f, U32), number(f, 0, I64)), 0),
     # A side nobody knows does not matter where the other decides.
     (lambda f: operation(f, "&&", number(f, 0), unknown(f)), 0),
     (lambda f: operation(f, "||", unknown(f), number(f, 1)), 1),
     # Division rounds towards zero, and the remainder takes the sign of what is divided.
-    (lambda f: operation(f, "/", number(f, -7), number(f, 2)), -3),
-    (lambda f: operation(f, "%", number(f, -7), number(f, 2)), -1),
-    (lambda f: operation(f, "/", number(f, -7, U32), number(f, 2, U32)), 0x7FFF_FFFC),
+    (lambda f: operation(f, "/", number(f, -7), number(f, 2), I32), -3),
+    (lambda f: operation(f, "%", number(f, -7), number(f, 2), I32), -1),
+    (lambda f: operation(f, "/", number(f, -7), number(f, 2, U32)), 0x7FFF_FFFC),
+    (lambda f: operation(f, "/", number(f, -7), number(f, 2, U32), I32), 0x7FFF_FFFC),
+    (lambda f: operation(f, "/", number(f, -128, I8), number(f, -1, I8), I8), -128),
     (lambda f: operation(f, "/", number(f, 7), number(f, 0)), None),
     # A signed number shifts in its sign, and a shift by its width or more is not known.
-    (lambda f: operation(f, ">>", number(f, -8), number(f, 1)), -4),
+    (lambda f: operation(f, ">>", number(f, -8), number(f, 1), I32), -4),
     (lambda f: operation(f, ">>", number(f, -8, U32), number(f, 1)), 0x7FFF_FFFC),
     (lambda f: operation(f, "<<", number(f, 1), number(f, 32)), None),
     (lambda f: operation(f, "<<", number(f, 1), number(f, 40, I64)), None),
+    (lambda f: operation(f, "<<", number(f, 1), number(f, -1)), None),
+    (lambda f: operation(f, "<<", number(f, 3, U8), number(f, 9), U8), 0),
     # A pointer moves in steps of what it points at.
-    (lambda f: operation(f, "+", number(f, 0x1000, POINTER), number(f, 3)), 0x100C),
+    (lambda f: operation(f, "+", number(f, 0x1000, POINTER), number(f, 3), POINTER), 0x100C),
+    (lambda f: operation(f, "+", number(f, 3), number(f, 0x1000, POINTER), POINTER), 0x100C),
+    (lambda f: operation(f, "+", number(f, 0x1000, U64), number(f, 3), POINTER), 0x100C),
+    (lambda f: operation(f, "-", number(f, 0, POINTER), number(f, 1), POINTER), (1 << 64) - 4),
     (lambda f: operation(f, "-", number(f, 0x100C, POINTER), number(f, 0x1000, POINTER)), 3),
-    (lambda f: operation(f, "-", number(f, 0x1000, POINTER), number(f, 0x100C, POINTER)), -3),
+    (lambda f: operation(f, "-", number(f, 0, POINTER), number(f, 12, POINTER), I64), -3),
+    (lambda f: operation(f, "-", number(f, 0, POINTER), number(f, 12, POINTER)), (1 << 32) - 3),
     (lambda f: operation(f, ">", number(f, -0x10000, POINTER), number(f, 0x1000, POINTER)), 1),
     (lambda f: field(f, 0x2000, 8), 0x2008),
     # Names: a function or a datum by its address, and inputs as the test gives them.
@@ -221,18 +254,54 @@ def test_a_loop_with_nothing_in_it_goes_round_until_its_budget_is_spent(
     assert ran(f, basic).why == "its step budget is spent"
 
 
+@pytest.mark.parametrize(
+    ("kind", "symbol", "start", "by", "value"),
+    [
+        (U8, "", 0, (300, I32), 44),
+        (I32, "", 0, (encode(2.5, 8), DOUBLE), 2),
+        (I32, "/", -7, (2, I64), -3),
+        (I32, "/", -7, (2, U32), 0x7FFF_FFFC),
+        (U8, "-", 3, (5, I64), 254),
+        (U8, "<<", 200, (1, I64), 144),
+        (I32, "<<", 1, (40, I64), None),
+        (I32, "*", 3, (encode(2.5, 8), DOUBLE), 7),
+        (DOUBLE, "*", encode(3.0, 8), (2, I32), encode(6.0, 8)),
+        (SINGLE, "+", encode(0.5, 4), (encode(0.25, 8), DOUBLE), encode(0.75, 4)),
+        (POINTER, "+", 0x1000, (3, I32), 0x100C),
+    ],
+)
+def test_an_assignment_leaves_a_value_of_the_variables_type(
+    basic: Analysis, kind: Attribute, symbol: str, start: int, by: tuple[Any, Any], value: Any
+) -> None:
+    """`x = start; x op= by; return x;`, or `x = by;` for no operator."""
+    f = Built(kind)
+    x = f.local("x", kind)
+    f.statement(f.assign(x, number(f, start, kind)))
+    properties = {"op": StringAttr(symbol)}
+    worked = c.AssignOp(operands=[x, number(f, *by)], properties=properties, result_types=[kind])
+    f.statement(f.add(worked))
+    f.returning(f.read(x))
+    assert ran(f, basic).value == value
+
+
 def test_assignments_and_steps_keep_to_their_variables_type(basic: Analysis) -> None:
-    """`x = 300; x += 3; return x++ * 1000 + x;` for an 8-bit `x`."""
+    """`x = 508; x += 3; return x++ * 1000 + x;` for an 8-bit `x`."""
     f = Built(I32)
     x = f.local("x", U8)
-    f.statement(f.assign(x, number(f, 300)))
+    f.statement(f.assign(x, number(f, 508)))
     plus = {"op": StringAttr("+")}
     added = c.AssignOp(operands=[x, number(f, 3)], properties=plus, result_types=[U8])
     f.statement(f.add(added))
     post = {"op": StringAttr("+"), "post": IntAttr(1)}
     stepped = f.add(c.StepOp(operands=[x], properties=post, result_types=[U8]))
     f.returning(operation(f, "+", operation(f, "*", stepped, number(f, 1000)), f.read(x)))
-    assert ran(f, basic).value == 47 * 1000 + 48
+    assert ran(f, basic).value == 255 * 1000 + 0
+
+
+def test_a_truth_is_handed_to_a_call_as_an_int(basic: Analysis) -> None:
+    f = Built(U32)
+    f.statement(f.call("g", f.binary("<", number(f, 1), number(f, 2))))
+    assert ran(f, basic).events[0][2] == [(1, INT, None)]
 
 
 def test_parameters_are_given_in_order_and_converted(basic: Analysis) -> None:
