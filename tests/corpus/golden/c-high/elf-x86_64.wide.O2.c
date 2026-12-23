@@ -52,12 +52,10 @@ double average(double *param_1, int32_t param_2)
             param_1++;
             if (param_1 == local_2) return local_1 / (double)param_2;
         }
-        while (1) {
-            double *local_3 = param_1 + 2;
+        do {
             local_1 = local_1 + *param_1 + param_1[1];
-            if (local_3 == local_2) break;
-            param_1 = local_3;
-        }
+            param_1 += 2;
+        } while (param_1 != local_2);
     }
     return local_1 / (double)param_2;
 }

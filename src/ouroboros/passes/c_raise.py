@@ -11,7 +11,8 @@ raised and printed as it is reads as the C printer prints it.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from functools import partial
 from typing import cast
 
@@ -52,6 +53,7 @@ from ouroboros.passes.statements import (
     Statements,
     bits_of,
     fork_sides,
+    handed_on,
     real_places,
 )
 from ouroboros.passes.types import called_as
@@ -78,6 +80,29 @@ def is_poison(value: SSAValue) -> bool:
 def mentions(block: Block, place: SSAValue) -> bool:
     """Whether an expression reads, writes or takes the address of a variable."""
     return any(place in op.operands for op in block.walk())
+
+
+@dataclass(eq=False, slots=True)
+class Copy:
+    """A variable to be set, what it is set to, made in a block of its own, and the
+    variables that take what it then holds."""
+
+    place: SSAValue
+    block: Block
+    value: SSAValue
+    onward: set[SSAValue]
+
+
+def unread(pending: Sequence[Copy]) -> Copy | None:
+    """A copy that sets a variable no other copy reads. One comes first where none reads
+    what takes its value next either, as the two can then be one variable."""
+
+    def read(copy: Copy, places: Iterable[SSAValue]) -> bool:
+        others = (other.block for other in pending if other is not copy)
+        return any(mentions(block, place) for block in others for place in places)
+
+    free = [copy for copy in pending if not read(copy, [copy.place])]
+    return min(free, key=lambda copy: read(copy, copy.onward), default=None)
 
 
 def moved(source: Block, into: Block) -> None:
@@ -720,9 +745,12 @@ class Raiser(TreeBuilder, Statements):
             return self.const(known - (1 << bits) if known >> (bits - 1) else known, bits, True)
         return self.value(source)
 
-    def pending(
-        self, pairs: Sequence[tuple[SSAValue, SSAValue]]
-    ) -> list[tuple[SSAValue, Block, SSAValue]]:
+    def onward(self, target: SSAValue) -> set[SSAValue]:
+        """The variables that take what `target` holds, as it is, where control goes on."""
+        handed = [pair for use in target.uses for pair in handed_on(use.operation)]
+        return {self.places[to] for to, source in handed if source is target and to in self.places}
+
+    def pending(self, pairs: Sequence[tuple[SSAValue, SSAValue]]) -> list[Copy]:
         """The copies worth making: each target's variable, its source made in a block of
         its own. A copy of a variable to itself is left out."""
         pending = []
@@ -735,7 +763,7 @@ class Raiser(TreeBuilder, Statements):
             if isinstance(owner, c.ReadOp) and owner.place is place:
                 block.erase()  # Its read would still count as a use of the variable.
             else:
-                pending.append((place, block, value))
+                pending.append(Copy(place, block, value, self.onward(target)))
         return pending
 
     def copies(self, pairs: Sequence[tuple[SSAValue, SSAValue]]) -> None:
@@ -743,25 +771,16 @@ class Raiser(TreeBuilder, Statements):
         pending = self.pending(pairs)
         parked: list[tuple[SSAValue, SSAValue]] = []
         while pending:
-            free = next(
-                (
-                    index
-                    for index, entry in enumerate(pending)
-                    if not any(
-                        mentions(other[1], entry[0]) for other in pending if other is not entry
-                    )
-                ),
-                None,
-            )
-            if free is not None:
-                place, block, value = pending.pop(free)
-                self.assigned(place, block, value)
+            copy = unread(pending)
+            if copy is not None:
+                pending.remove(copy)
+                self.assigned(copy.place, copy.block, copy.value)
                 continue
             # Every target is still read by another copy: park one source.
-            place, block, value = pending.pop(0)
-            spare = self.fresh(spare_kind(value))
-            self.assigned(spare, block, value)
-            parked.append((place, spare))
+            copy = pending.pop(0)
+            spare = self.fresh(spare_kind(copy.value))
+            self.assigned(spare, copy.block, copy.value)
+            parked.append((copy.place, spare))
         for place, spare in parked:
             self.assigned(place, *self.built(partial(self.read, spare)))
 

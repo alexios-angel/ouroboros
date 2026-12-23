@@ -383,12 +383,10 @@ uint32_t sum_to(int32_t param_1)
         local_1 = 2;
         local_2 = 1;
     }
-    while (1) {
-        uint64_t local_3 = (uint32_t)local_1 + 2;
+    do {
         local_2 = (uint32_t)(local_2 + 1 + local_1 * 2);
-        if ((uint32_t)local_3 == param_1 + 1) break;
-        local_1 = local_3;
-    }
+        local_1 = (uint32_t)local_1 + 2;
+    } while ((uint32_t)local_1 != param_1 + 1);
     return local_2;
 }
 

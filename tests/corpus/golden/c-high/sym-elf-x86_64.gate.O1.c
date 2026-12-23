@@ -20,8 +20,8 @@ uint32_t low_bits(uint32_t param_1)
     uint32_t local_1 = 0;
     uint32_t local_2 = 0;
     while (1) {
-        uint32_t local_3 = local_1 + 1;
         local_2 += 1 - (uint32_t)(((param_1 >> ((uint8_t)local_1 & 0x1f)) & 0x1) == 0);
+        uint32_t local_3 = local_1 + 1;
         if (local_1 == 7) break;
         local_1 = local_3;
     }
