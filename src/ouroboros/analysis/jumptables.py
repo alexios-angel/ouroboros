@@ -13,7 +13,7 @@ from ouroboros.analysis.flow import function_containing
 from ouroboros.analysis.session import Analysis
 from ouroboros.analysis.vsa import jump_targets as value_set_targets
 from ouroboros.core.registry import register_analyzer
-from ouroboros.emulation.vm import INDIRECT, VM
+from ouroboros.emulation.vm import INDIRECT, STOPPED, VM
 from ouroboros.sleigh.types import Varnode
 from ouroboros.symbolic.call import jump_targets
 
@@ -156,19 +156,36 @@ class JumpTableAnalyzer:
     def _enumerate(
         self, base: VM, start: int, jump: int, inside: set[int], index: Varnode
     ) -> list[int]:
+        """Where the jump goes for each number of `index`, from the least the check lets by.
+
+        That is most often zero. Where the number is still to be made one from zero up, as
+        `x + 3` of a `switch` whose first case is -3, there are cases below zero as well.
+        """
+        found, _ = self._walk(base, start, jump, inside, index, range(MAX_CASES))
+        if found:
+            below, ended = self._walk(base, start, jump, inside, index, range(-1, -MAX_CASES, -1))
+            # Without a check there, what is before the table was read as part of it.
+            found = [*reversed(below), *found] if ended else found
+        return list(dict.fromkeys(found))
+
+    def _walk(
+        self, base: VM, start: int, jump: int, inside: set[int], index: Varnode, numbers: range
+    ) -> tuple[list[int], bool]:
+        """Where the jump goes for these numbers of `index`, up to the first for which it goes
+        nowhere, and whether that one was turned away before the jump."""
         program = base.analysis.program
         found: list[int] = []
-        for value in range(MAX_CASES):
+        for number in numbers:
             vm = base.fork()
-            vm.assign(index, value)
+            vm.assign(index, number % (1 << 8 * index.size))
             outcome = vm.run(start, _Leaves(inside))
             if outcome != INDIRECT or vm.pc != jump or vm.target is None:
-                break
+                return found, outcome == STOPPED
             segment = program.segment_at(vm.target)
             if segment is None or not segment.executable:
                 break
             found.append(vm.target)
-        return list(dict.fromkeys(found))
+        return found, False
 
 
 class _Leaves(frozenset[int]):
