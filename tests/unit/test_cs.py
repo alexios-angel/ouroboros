@@ -2383,13 +2383,14 @@ def walking(f: Built, case: str = "") -> None:
     one thing: `names taken` declares `i`, `j` and `k`, `walks a parameter` walks a
     parameter `q`, `walks from memory` starts from `*p`, which `g` may change, `walks
     another type` from a `uint8_t *p`, `count narrowed` counts the low half of an `int64_t
-    n`, `base escapes`, `walker escapes` and `temp escapes` hand `&p`, `&q` and `&t` to `h`
-    first, `walks in a loop` does it all while `k()` holds, with `q = p` before, `two
-    walks` walks again after the loop by `r` and `u`, `temp kept` hands `t` to `h` after
-    the loop, `read after` gives back `*q`, `set after` sets `q = p` after it, and `walk`,
-    `guarded`, `walk_body`, `ended` and `breaking` say the others."""
+    n`, `unguarded unsigned` a `uint32_t n`, `base escapes`, `walker escapes` and `temp
+    escapes` hand `&p`, `&q` and `&t` to `h` first, `walks in a loop` does it all while
+    `k()` holds, with `q = p` before, `two walks` walks again after the loop by `r` and
+    `u`, `temp kept` hands `t` to `h` after the loop, `read after` gives back `*q`, `set
+    after` sets `q = p` after it, and `walk`, `guarded`, `walk_body`, `ended` and
+    `breaking` say the others."""
     p = param(f, "p", STARTS.get(case, WORDS))
-    n = param(f, "n", I64 if case == "count narrowed" else I32)
+    n = param(f, "n", {"count narrowed": I64, "unguarded unsigned": U32}.get(case, I32))
     m = param(f, "m", I32) if case == "guards another" else n
     q = param(f, "q", WORDS) if case == "walks a parameter" else f.local("q", WORDS)
     t = f.local("t", WORDS)
@@ -2457,12 +2458,12 @@ def walked_to(f: Built, start: SSAValue, by: SSAValue, case: str) -> SSAValue:
 
 
 def guarded(f: Built, n: SSAValue, case: str) -> None:
-    """`if (n <= 0) return 0;`, the test before the loop of `walking`: `unguarded` has
-    none, `guard equal`, `guard below one` and `guard negative` test `n == 0`, `n < 1` and
-    `n < 0`, `guard unsigned` tests `n <= 0u`, `guards another` tests a parameter `m`,
-    `guard without return` calls `g(0)` there, and `guard sets in else` takes 1 from `n`
-    where the test does not hold."""
-    if case == "unguarded":
+    """`if (n <= 0) return 0;`, the test before the loop of `walking`: `unguarded` and
+    `unguarded unsigned` have none, `guard equal`, `guard below one` and `guard negative`
+    test `n == 0`, `n < 1` and `n < 0`, `guard unsigned` tests `n <= 0u`, `guards another`
+    tests a parameter `m`, `guard without return` calls `g(0)` there, and `guard sets in
+    else` takes 1 from `n` where the test does not hold."""
+    if case.startswith("unguarded"):
         return
     tests = {"guard equal": ("==", 0), "guard below one": ("<", 1), "guard negative": ("<", 0)}
     symbol, k = tests.get(case, ("<=", 0))
@@ -2737,6 +2738,7 @@ def test_a_loop_that_walks_an_array_by_a_pointer_is_a_for_over_an_index(
     [
         # Nothing before the loop shows it runs once or more, as a `while` may not.
         "unguarded",
+        "unguarded unsigned",
         "guard equal",
         "guard without return",
         "guards another",
@@ -3178,6 +3180,157 @@ def test_a_loop_counted_down_otherwise_keeps_its_shape(case: str) -> None:
     f = Built(U64)
     counting_down(f, case)
     assert "for (" not in changed(f)[1]
+
+
+PARTS = ("start", "test", "step")
+
+
+def first_tested(f: Built, form: str, case: str = "") -> None:
+    """`q = p; while (q != p + n) { g(*q); q++; } return n;`, or for a `form` other than
+    `while` a `for` of the same parts: each of `n` words handed to `g` by a loop that tests
+    before it runs. A `case` changes one thing: `signed` and `shown` count in an `int64_t`,
+    `shown` after `if (n <= 0) return 0;`, as `tests a flag` does, `read after` gives back
+    `*q`, and `parts_of` and `handing_on` say the others."""
+    signed = case in ("signed", "shown", "tests a flag")
+    p, n = param(f, "p", WORDS), param(f, "n", I64 if signed else U64)
+    q = f.local("q", U64 if case == "counts down" else WORDS)
+    t = f.local("t", WORDS) if case == "tests another" else q
+    if case == "tests a flag":
+        t = param(f, "t", c.BOOL)
+    if case in ("shown", "tests a flag"):
+        with f.branch(f.binary("<=", f.read(n), number(f, 0, I64))):
+            f.returning(number(f, 0, U64))
+    if case == "tests another":
+        f.statement(f.assign(q, f.read(p)))
+    looped(f, form, parts_of(f, (p, n, q, t), case), partial(handing_on, f, (p, n, q, t), case))
+    f.returning(loaded(f, f.read(q), U64) if case == "read after" else f.read(n))
+
+
+def parts_of(
+    f: Built, places: tuple[SSAValue, ...], case: str
+) -> dict[str, Callable[[], SSAValue]]:
+    """`q = p`, `q != p + n` and `q++`, the start, the test and the step of `first_tested`:
+    `by two` ends at `p + n * 2` and steps by 2, `counts down` counts `q` from `n` down to
+    0, `tests another` starts `t` at 0, tests it, and steps by `q = t`, and `tests a flag`
+    tests a parameter `t` and steps by `t = q != p + n`."""
+    p, n, q, t = places
+    if case == "tests a flag":
+        return {
+            "start": lambda: f.assign(q, f.read(p)),
+            "test": lambda: f.read(t),
+            "step": lambda: f.assign(
+                t, f.binary("!=", f.read(q), operation(f, "+", f.read(p), f.read(n)))
+            ),
+        }
+    if case == "counts down":
+        down = {"op": StringAttr("-"), "post": IntAttr(1)}
+        return {
+            "start": lambda: f.assign(q, f.read(n)),
+            "test": lambda: f.binary("!=", f.read(q), number(f, 0, U64)),
+            "step": lambda: f.add(c.StepOp(operands=[q], properties=down, result_types=[U64])),
+        }
+    by = 2 if case == "by two" else 1
+
+    def end() -> SSAValue:
+        times = f.read(n) if by == 1 else operation(f, "*", f.read(n), number(f, by, U64))
+        return operation(f, "+", f.read(p), times)
+
+    def start() -> SSAValue:
+        return f.assign(q, f.read(p)) if t is q else f.assign(t, number(f, 0, WORDS))
+
+    def stepped() -> SSAValue:
+        return f.add(compound(q, "+", number(f, by, U64))) if t is q else f.assign(q, f.read(t))
+
+    return {"start": start, "test": lambda: f.binary("!=", f.read(t), end()), "step": stepped}
+
+
+def handing_on(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
+    """`g(*q);`, the body of the loop of `first_tested`: `breaks` and `continues` do so
+    first where `n` is 3, `counts down` hands on `*p` and steps `p`, `tests a flag` steps
+    `q`, and `tests another` sets `t = q + 1` after it."""
+    p, n, q, t = places
+    if case in ("breaks", "continues"):
+        with f.branch(f.binary("==", f.read(n), number(f, 3, U64))):
+            f.jump(c.BreakOp if case == "breaks" else c.ContinueOp)
+    f.statement(f.call("g", loaded(f, f.read(p if case == "counts down" else q), U64)))
+    if case in ("counts down", "tests a flag"):
+        step(f, p if case == "counts down" else q)
+    if case == "tests another":
+        f.statement(f.assign(t, operation(f, "+", f.read(q), number(f, 1, U64))))
+
+
+def looped(
+    f: Built, form: str, parts: dict[str, Callable[[], SSAValue]], body: Callable[[], None]
+) -> None:
+    """`start; while (test) { body; step; }`, the same as a `do`, or a `for` of the same
+    parts: one whose name ends `form` is left out of the `for`, a start for a statement
+    before it and a step for the last in its body."""
+    if form in ("while", "do"):
+        f.statement(parts["start"]())
+        with (f.loop if form == "while" else f.repeat)(parts["test"]()):
+            body()
+            f.statement(parts["step"]())
+        return
+    if form.endswith("start"):
+        f.statement(parts["start"]())
+    made = [Region() if form.endswith(name) else f.region(part()) for name, part in parts.items()]
+    inner = Block()
+    with f.inside(inner):
+        body()
+        if form.endswith("step"):
+            f.statement(parts["step"]())
+    f.block.add_op(c.ForOp(regions=[*made, Region(inner)]))
+
+
+@pytest.mark.parametrize("form", ["while", "for"])
+@pytest.mark.parametrize(
+    ("case", "written"),
+    [
+        ("", "    for (i = 0; i < n; i++) {\n        g(p[i]);\n    }\n    return n;\n"),
+        ("by two", "    for (i = 0; i < n; i++) {\n        g(p[i * 2]);\n    }\n    return n;\n"),
+        ("counts down", "    for (i = 0; i < n; i++) {\n        g(p[i]);\n    }\n    return n;\n"),
+        (
+            "shown",
+            "    if (n <= 0) return 0;\n"
+            "    for (i = 0; i < n; i++) {\n        g(p[i]);\n    }\n    return n;\n",
+        ),
+        (
+            "read after",
+            "    q = p;\n    for (i = 0; i < n; i++) {\n        g(q[i]);\n    }\n"
+            "    q += n;\n    return *q;\n",
+        ),
+    ],
+)
+def test_a_loop_that_tests_first_goes_round_an_unsigned_count_or_one_shown_above_zero(
+    case: str, written: str, form: str, basic: Analysis
+) -> None:
+    f = Built(U64)
+    first_tested(f, form, case)
+    before, text = changed(f)
+    assert text.endswith("i;\n\n" + written + "}\n")
+    runs = walked_runs()
+    assert agrees(before, f.function, basic, runs) == len(runs)
+
+
+@pytest.mark.parametrize("form", ["while", "for"])
+@pytest.mark.parametrize("case", ["signed", "tests another", "tests a flag", "breaks", "continues"])
+def test_a_loop_that_tests_first_and_is_no_walk_is_left_as_it_was(case: str, form: str) -> None:
+    # A signed count may be below 0, where the loop does not end and a `for` never runs;
+    # and what the loop sets says nothing yet where it is first tested.
+    f = Built(U64)
+    first_tested(f, form, case)
+    before, text = changed(f)
+    assert text == Writer(before, cplusplus=False).text({})
+
+
+@pytest.mark.parametrize("form", ["do", *(f"for without {part}" for part in PARTS)])
+def test_a_do_that_may_have_no_turns_and_a_for_with_a_part_left_out_are_left_as_they_were(
+    form: str,
+) -> None:
+    f = Built(U64)
+    first_tested(f, form)
+    before, text = changed(f)
+    assert text == Writer(before, cplusplus=False).text({})
 
 
 # Tables in read-only data

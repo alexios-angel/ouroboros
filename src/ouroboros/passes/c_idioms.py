@@ -484,8 +484,13 @@ def counted(loop: c.WhileOp) -> None:
     if not tested or jumps(loop, c.ContinueOp):
         return
     start = start_of(loop, counter)
-    if start is None:
-        return
+    if start is not None:
+        as_for(start, loop, step)
+
+
+def as_for(start: c.ExprOp, loop: c.WhileOp, step: c.ExprOp) -> None:
+    """`x = a; while (t) { ...; x++; }` as `for (x = a; t; x++) { ... }`, from the statement
+    it starts with, the loop, and the last statement in it."""
     regions = [Region(), Region(), Region(), Region()]
     start.value.move_blocks(regions[0])
     loop.cond.move_blocks(regions[1])

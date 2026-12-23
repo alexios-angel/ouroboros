@@ -8,7 +8,8 @@ number to once a time round is worked out again from the index, `v + i * k`, and
 loop is written as the `for` it was: `for (i = 0; i < n; i++) total += strlen(p[i * 2 +
 1]);`. A `do` runs once before it tests, so the loop is only written so where the code
 before it shows `n` is at least 1, as a compiler's test before a loop it turned round
-does.
+does. A `while` and a `for` may run no times at all, so there it is enough that `n` is
+unsigned.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.dialects import c
 from ouroboros.passes.c_idioms import (
     LOOPS,
+    as_for,
     drop,
     expression,
     jumps,
@@ -76,6 +78,8 @@ def walks(function: c.FuncOp) -> list[c.ForOp]:
 def walked(loop: Operation, function: c.FuncOp) -> c.ForOp | None:
     """`loop` written as `for (i = 0; i < n; i++)`, where `walk_of` finds what it does and
     the function leaves the index a name."""
+    if isinstance(loop, c.ForOp):
+        return for_walked(loop, function)
     if not isinstance(loop, c.WhileOp | c.DoOp):
         return None
     walk = walk_of(loop)
@@ -96,6 +100,27 @@ def walked(loop: Operation, function: c.FuncOp) -> c.ForOp | None:
         if not place.uses and isinstance(place.owner, c.LocalOp):
             Rewriter.erase_op(place.owner)
     settled(made, walk)
+    return made
+
+
+def for_walked(loop: c.ForOp, function: c.FuncOp) -> c.ForOp | None:
+    """`for (x = a; t; x++) { ... }` looked at by `walked` as `x = a; while (t) { ...; x++;
+    }`, and left as it was where that is no walk, or a part of the `for` is left out."""
+    if not all(part.blocks for part in (loop.init, loop.cond, loop.step)):
+        return None
+    start, step, cond, body = Region(), Region(), Region(), Region()
+    loop.init.move_blocks(start)
+    loop.step.move_blocks(step)
+    loop.cond.move_blocks(cond)
+    loop.body.move_blocks(body)
+    first, last = c.ExprOp(regions=[start]), c.ExprOp(regions=[step])
+    body.block.add_op(last)
+    put([first], loop)
+    opened = c.WhileOp(regions=[cond, body])
+    Rewriter.replace_op(loop, opened)
+    made = walked(opened, function)
+    if made is None:
+        as_for(first, opened, last)
     return made
 
 
@@ -123,9 +148,9 @@ def settled(loop: c.ForOp, walk: Walk) -> None:
 
 
 def walk_of(loop: c.WhileOp | c.DoOp) -> Walk | None:
-    """What `loop` does, where it ends after a count the code before it shows is at least
-    1, what it steps is read in it only where the steps taken there can be said, and every
-    statement after its test only steps a variable."""
+    """What `loop` does, where it goes round as often as a count says, what it steps is
+    read in it only where the steps taken there can be said, and every statement after a
+    test in the middle of it only steps a variable."""
     statements = list(loop.body.block.ops)
     steps, temps = steps_of(loop, statements)
     found = ended(loop, statements, steps, temps)
@@ -150,15 +175,19 @@ def walk_of(loop: c.WhileOp | c.DoOp) -> Walk | None:
 def ended(
     loop: c.WhileOp | c.DoOp, statements: Sequence[Operation], steps: Steps, temps: Temps
 ) -> tuple[SSAValue, int, list[Operation]] | None:
-    """How many times round `loop` goes, a whole number the code before it shows is at
-    least 1; which of its statements its test is worked out before; and the statements
-    only the test needs."""
+    """How many times round `loop` goes, a whole number that the code before it shows is at
+    least 1 or, where the loop tests before it runs, that is unsigned; which of its
+    statements its test is worked out before; and the statements only the test needs."""
     found = exit_of(loop, statements)
-    count = None if found is None else count_of(found[0], found[1], loop, steps, temps)
-    if found is None or count is None:
+    if found is None:
         return None
-    kind = c.bare(c.held(positive(count)))
-    if not isinstance(kind, c.IntType) or not entered(loop, count):
+    # What a statement of the loop sets is not what a test before the first of them reads.
+    first = isinstance(loop, c.WhileOp) and found[1] == len(statements)
+    count = count_of(found[0], found[1], loop, steps, {} if first else temps)
+    kind = None if count is None else c.bare(c.held(positive(count)))
+    if count is None or not isinstance(kind, c.IntType):
+        return None
+    if (not first or kind.signed.data) and not entered(loop, count):
         return None
     # A count narrower than a pointer would wrap `i * k` where the pointer it stands for
     # does not. ponytail: 64 stands for the width of a pointer, which the pass is not
@@ -256,17 +285,20 @@ def through(
 
 
 def exit_of(loop: Operation, statements: Sequence[Operation]) -> Exit | None:
-    """How the loop ends: a `while (1)` by `if (a == b) break;`, a `do` by `while (a !=
-    b)`, or by a variable set once in it to `a != b` and read only there."""
+    """How the loop ends: a `while (1)` by `if (a == b) break;`, a `do` or a `while` by
+    `while (a != b)`, or a `do` by a variable set once in it to `a != b` and read only
+    there. The test of a `while` is worked out before the next time round, as a `do`'s is,
+    after each of its statements."""
     if jumps(loop, c.ContinueOp) or any(isinstance(op, c.GotoOp | c.LabelOp) for op in loop.walk()):
         return None
-    if isinstance(loop, c.WhileOp):
+    broken = jumps(loop, c.BreakOp)
+    if isinstance(loop, c.WhileOp) and broken:
         return guarded(loop, statements)
-    if not isinstance(loop, c.DoOp) or jumps(loop, c.BreakOp):
+    if not isinstance(loop, c.DoOp | c.WhileOp) or broken:
         return None
     test = expression(loop.cond)
     at, gone = len(statements), []
-    if isinstance(test, c.ReadOp) and len(list(test.place.uses)) == 2:
+    if isinstance(loop, c.DoOp) and isinstance(test, c.ReadOp) and len(list(test.place.uses)) == 2:
         w = set_at(test.place, loop, statements)
         made = None if w is None else assignment(statements[w])
         if w is None or made is None:
