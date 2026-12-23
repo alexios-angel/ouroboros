@@ -84,6 +84,17 @@ STRAIGHT = {
     "switch (a) { case 1: b = 2; break; case 5: b = 3; break; case 100: b++; } return b;": (
         "switch 4 1 2 3 | 4 | 4 | 4 | return"
     ),
+    # Of the cases that come to one place, those that hand it the same go straight there,
+    "switch (a) { case 1: b = 7; break; case 5: b = 3; break; case 9: b = 7; break; default:"
+    " b = 7; } return b;": "switch 2 2 1 2 | 2 | return",
+    # past one that others go on into, which is left out then,
+    "switch (a) { case 0: b += 2; case 1: case 5: break; default: b ^= 7; } return b;": (
+        "switch 2 1 3 3 | 3 | 3 | return"
+    ),
+    # and a case that starts there does before one that hands it something.
+    "switch (a) { case 1: b = 2; case 5: b *= 3; break; default: b = 7; } return b;": (
+        "switch 3 1 2 | 2 | 3 | return"
+    ),
     "if (b > 1) for (;;); return a;": "INT_SLESS 1 2 | 1 | return",
     # Blocks that only follow one another are one, whatever comes between their statements.
     "int n = a & 7, r = 0; do { r += n * b; n--; } while (n > 0); return r;": (
