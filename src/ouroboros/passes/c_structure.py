@@ -118,10 +118,7 @@ def following(node: Node) -> list[Node]:
 
 def alike(one: Edge, other: Edge) -> bool:
     """Whether two edges go to one place and hand it the same values."""
-    return one.to is other.to and all(
-        a is b or (constant(a) is not None and constant(a) == constant(b))
-        for a, b in zip(one.values, other.values, strict=True)
-    )
+    return (one.to, *one.values) == (other.to, *other.values)
 
 
 def nodes_of(region: Region, work_of: Callable[[Block], int]) -> list[Node]:

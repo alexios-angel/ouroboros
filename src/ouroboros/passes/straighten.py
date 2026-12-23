@@ -21,12 +21,7 @@ from ouroboros.passes.cfg_to_scf import predecessors
 
 def straighten(region: Region) -> None:
     """Leave out the blocks that do nothing, and join those that only follow one another."""
-    first = region.blocks[0]
-    # A block that only makes a number for the next one does nothing either.
-    for op in tuple(region.walk()):
-        if isinstance(op, ConstOp) and op.parent is not first:
-            op.detach()
-            first.insert_op_before(op, cast("Operation", first.first_op))
+    lift_numbers(region)
     exits: dict[object, Block] = {}
     # The last first, since what a block is handed may be handed on by the one after it.
     for block in reversed(tuple(region.blocks)[1:]):
@@ -39,6 +34,21 @@ def straighten(region: Region) -> None:
             skip(block, last.successor)
     for block in tuple(region.blocks)[1:]:
         join(block)
+
+
+def lift_numbers(region: Region) -> None:
+    """Make each number once, where the function begins: a block that only makes one for the
+    next does nothing either."""
+    first = region.blocks[0]
+    made: dict[object, SSAValue] = {}
+    for op in tuple(region.walk()):
+        if not isinstance(op, ConstOp):
+            continue
+        if made.setdefault(op.value, op.result) is not op.result:
+            Rewriter.replace_op(op, [], [made[op.value]])
+        elif op.parent is not first:
+            op.detach()
+            first.insert_op_before(op, cast("Operation", first.first_op))
 
 
 def leave_as(last: ReturnOp, exits: dict[object, Block], region: Region) -> Block:

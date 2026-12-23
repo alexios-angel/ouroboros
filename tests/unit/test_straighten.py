@@ -12,7 +12,7 @@ from xdsl.dialects.builtin import DenseIntElementsAttr, UnitAttr, VectorType, i3
 from xdsl.ir import Block, Operation, Region
 
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects.pcode import BoolOp, ReturnOp, opcode_of
+from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, opcode_of, size_of
 from ouroboros.passes.cfg_to_scf import successor_edges
 from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.straighten import straighten
@@ -100,6 +100,18 @@ STRAIGHT = {
 @needs_clang
 def test_every_way_goes_straight_to_where_something_is_done(tmp_path: Path) -> None:
     assert changed(tmp_path, STRAIGHT, straighten) == STRAIGHT
+
+
+@needs_clang
+def test_a_number_is_made_once_where_the_function_begins(tmp_path: Path) -> None:
+    body = "long r = b; if (a > 7) r = 7; else if (b > 9) { r = 7; a = 9; } return r * a;"
+    with written(tmp_path, f"long f(int a, int b) {{ {body} }}") as program:
+        region = lowered(program, "f")
+    simplify_regions([region])
+    straighten(region)
+    numbers = [op for op in region.walk() if isinstance(op, ConstOp)]
+    assert sorted((op.number, size_of(op.result)) for op in numbers) == [(7, 4), (7, 8), (9, 4)]
+    assert {op.parent for op in numbers} == {region.blocks[0]}
 
 
 def test_a_return_of_another_kind_has_a_block_of_its_own() -> None:
