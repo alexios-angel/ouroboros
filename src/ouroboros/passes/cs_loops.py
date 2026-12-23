@@ -24,7 +24,6 @@ from xdsl.rewriter import Rewriter
 from ouroboros.dialects import c
 from ouroboros.passes.c_idioms import (
     LOOPS,
-    as_for,
     drop,
     expression,
     jumps,
@@ -34,6 +33,7 @@ from ouroboros.passes.c_idioms import (
     tree,
     variable,
 )
+from ouroboros.passes.c_loops import as_for
 from ouroboros.passes.c_variables import assignment
 
 # Names an index takes: the first one the function does not use. ponytail: a fourth loop
