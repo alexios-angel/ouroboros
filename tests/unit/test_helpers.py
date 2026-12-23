@@ -25,7 +25,7 @@ def prints(tmp_path: Path, called: set[str], lines: list[str]) -> list[int]:
     source = tmp_path / "helpers.c"
     head = "#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n"
     source.write_text(
-        f"{head}{chr(10).join(helpers(called, ()))}\nint main(void)\n{{\n{body}\n}}\n"
+        f"{head}{chr(10).join(helpers(called, ('uint128_t',)))}\nint main(void)\n{{\n{body}\n}}\n"
     )
     # What C leaves undefined ends the program, whatever this processor makes of it.
     strict = ("-Wall", "-Werror", "-fsanitize=undefined", "-fsanitize-undefined-trap-on-error")
@@ -42,13 +42,13 @@ def test_a_helper_does_what_the_operation_does(tmp_path: Path) -> None:
     }  # fmt: skip
     assert not meant.keys() ^ OPERATIONS.keys() ^ MOVED.keys()
     lines, wanted = [], []
-    for name, bits in itertools.product(meant, (8, 16, 32, 64)):
+    for name, bits in itertools.product(meant, (8, 16, 32, 64, 128)):
         top = 1 << (bits - 1)
         numbers = (0, 1, 3, top - 1, top, top + 1, 2 * top - 1)
         for pair in itertools.product(
             numbers, repeat=2 if name[-1] == "y" or name == "sborrow" else 1
         ):
-            lines.append(f"{name}{bits}({', '.join(f'{number}ull' for number in pair)})")
+            lines.append(f"{name}{bits}({', '.join(map(wide, pair))})")
             code = OPCODE_NUMBERS[meant[name]]
             wanted.append(evaluate(code, pair, [bits // 8] * len(pair), 4))
     lines += [
@@ -78,12 +78,13 @@ def worked(name: str, *values: int, bits: int = 32, held: bytes = b"") -> int:
 
 def moved() -> Iterator[tuple[str, int]]:
     """Calls of the operations that move the bits of a number, with what each gives."""
-    for name, bits in itertools.product(MOVED, (8, 16, 32, 64)):
-        numbers = (0, 1, 6, 1 << bits - 1, (1 << bits) - 2) if (name, bits) != ("bswap", 8) else ()
+    for name, bits in itertools.product(MOVED, (8, 16, 32, 64, 128)):
+        if name == "bswap" and bits in (8, 128):
+            continue  # what is swapped is 2, 4 or 8 bytes long
+        numbers = (0, 1, 6, 1 << bits - 1, (1 << bits) - 2)
         for number, by in itertools.product(numbers, MOVED[name] or (None,)):
             values = [number] if by is None else [number, by]
-            passed = ", ".join(f"{value}ull" for value in values)
-            yield f"{name}{bits}({passed})", worked(name, *values, bits=bits)
+            yield f"{name}{bits}({', '.join(map(wide, values))})", worked(name, *values, bits=bits)
 
 
 @needs_gcc
@@ -136,6 +137,9 @@ def on_lane(name: str, bits: int, a: int, b: int) -> int:
 
 
 def wide(number: int) -> str:
+    """`number` as C writes it, one of more than 64 bits in two halves."""
+    if number < 1 << 64:
+        return f"{number}ull"
     return f"((uint128_t){number >> 64:#x} << 64 | {number & (1 << 64) - 1:#x})"
 
 

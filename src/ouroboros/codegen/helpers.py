@@ -23,6 +23,18 @@ OPERATIONS = {
     "rotl": "uintN_t rotlN(uintN_t a, int by) { return a << (by & M) | a >> (-by & M); }",
     "rotr": "uintN_t rotrN(uintN_t a, int by) { return a >> (by & M) | a << (-by & M); }",
 }
+# Those that count bits, for a number of 128: the compiler's own counts take 64 at most.
+_HIGHEST = "a >> 64 ? __builtin_clzll(a >> 64) : a ? 64 + __builtin_clzll(a) : N"
+_LOWEST = "(uint64_t)a ? __builtin_ctzll(a) : a ? 64 + __builtin_ctzll(a >> 64) : N"
+WIDE_COUNTS = {
+    "popcount": (
+        "int popcountN(uintN_t a)"
+        " { return __builtin_popcountll(a) + __builtin_popcountll(a >> 64); }"
+    ),
+    "lzcount": f"int lzcountN(uintN_t a) {{ return {_HIGHEST}; }}",
+    "clz": f"int clzN(uintN_t a) {{ return {_HIGHEST}; }}",
+    "ctz": f"int ctzN(uintN_t a) {{ return {_LOWEST}; }}",
+}
 # The other abstractions a function may be written with, by their names. One the program has
 # something of its own by is written in capitals, as `NAME` stands for here. The macros take
 # numbers of any type, and work out each only once; a clamp's bounds are numbers written out.
@@ -157,7 +169,8 @@ def helpers(called: Collection[str], mentioned: Collection[str]) -> Iterator[str
         word = name.rstrip("0123456789")
         if word in OPERATIONS and word != name:
             bits = int(name[len(word) :])
-            line = OPERATIONS[word].replace("N", str(bits)).replace("M", str(bits - 1))
+            line = OPERATIONS[word] if bits <= 64 else WIDE_COUNTS.get(word, OPERATIONS[word])
+            line = line.replace("N", str(bits)).replace("M", str(bits - 1))
             lines.append(f"static inline {line}")
     for real, bits in REALS.items():
         whole = f"uint{bits}_t"
