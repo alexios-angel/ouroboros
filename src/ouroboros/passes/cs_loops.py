@@ -366,11 +366,17 @@ def count_of(
 
 def ends_at(end: SSAValue, began: c.AssignOp | None, by: int) -> SSAValue | None:
     """`n` where `end` is `b + n * by`, for `b` what `began` starts a variable at, and
-    `end` of the variable's type, so that `n * by` counts what a step of it counts."""
+    `end` of the variable's type, so that `n * by` counts what a step of it counts. In a
+    whole number narrower than a pointer it may wrap, and the loop end after fewer than
+    `n` times, unless `by` is 1."""
     sum_ = end.owner
     if began is None or not isinstance(sum_, c.BinaryOp) or sum_.op.data != "+":
         return None
-    if c.bare(end.type) != c.bare(c.held(began.place)):
+    kind = c.bare(c.held(began.place))
+    if c.bare(end.type) != kind:
+        return None
+    # ponytail: a number of 64 bits is taken for an address, which wraps in no array.
+    if isinstance(kind, c.IntType) and kind.bits.data < 64 and by != 1:
         return None
     for base, rest in ((sum_.lhs, sum_.rhs), (sum_.rhs, sum_.lhs)):
         if same(base, began.value) and (n := times(rest, by)) is not None:

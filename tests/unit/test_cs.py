@@ -2794,6 +2794,35 @@ def test_a_loop_whose_count_or_walk_cannot_be_said_keeps_its_shape(case: str) ->
     assert "for (" not in changed(f)[1]
 
 
+@pytest.mark.parametrize(
+    ("kind", "by", "counts", "loop"),
+    [
+        (U32, 1, (0, 1, 3), "for (i = 0; i < n; i++) {"),
+        (U64, 4, (0, 1, 3), "for (i = 0; i < n; i++) {"),
+        # `b + n * 4` wraps in 32 bits for the last count, and the loop goes round twice.
+        (U32, 4, (0, 1, 3, 2**30 + 2), "} while (x != b + n * 4);"),
+    ],
+)
+def test_a_number_narrower_than_a_pointer_is_walked_by_an_index_only_in_steps_of_one(
+    kind: c.IntType, by: int, counts: tuple[int, ...], loop: str, basic: Analysis
+) -> None:
+    """`if (n == 0) return 0; x = b; do { g(x); x += by; } while (x != b + n * by);`."""
+    f = Built(kind)
+    b, n, x = param(f, "b", kind), param(f, "n", kind), f.local("x", kind)
+    with f.branch(f.binary("==", f.read(n), number(f, 0, kind))):
+        f.returning(number(f, 0, kind))
+    f.statement(f.assign(x, f.read(b)))
+    times = f.read(n) if by == 1 else operation(f, "*", f.read(n), number(f, by, kind))
+    with f.repeat(f.binary("!=", f.read(x), operation(f, "+", f.read(b), times))):
+        f.statement(f.call("g", f.read(x)))
+        f.statement(f.add(compound(x, "+", number(f, by, kind))))
+    f.returning(f.read(n))
+    before, text = changed(f)
+    assert loop in text
+    runs = [given((7, count)) for count in counts]
+    assert agrees(before, f.function, basic, runs) == len(runs)
+
+
 def counting_down(f: Built, case: str = "") -> None:
     """`h = n >> 1; if (h != 0) { e = p + n - 1; do { g(*p, *e); x = h != 1; h--; e--;
     p++; } while (x); } return n;`: each byte of the first half of `p` handed to `g` with
