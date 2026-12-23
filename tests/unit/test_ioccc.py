@@ -32,6 +32,31 @@ def test_a_run_says_what_a_program_writes_and_how_it_ends(
     assert ioccc.ran(tmp_path, program, "nothing", 1) is None
 
 
+def test_an_input_counts_where_every_build_does_the_same_each_time(
+    ioccc: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "prog.c").write_text("int x;\n")
+    (tmp_path / "samples").mkdir()
+    (tmp_path / "samples" / "one.inp").write_text("1\n")
+    # It says how it was built where it has an argument, the time where it reads nothing, and
+    # otherwise what it read.
+    for build in ioccc.BUILDS:
+        program = tmp_path / f"prog.{build}"
+        said = f'if [ "$1" ]; then echo {build}; elif read x; then echo "$x"; else date +%s; fi'
+        program.write_text(f"#!/bin/sh\n{said}\n")
+        program.chmod(0o755)
+    assert ioccc.sure(tmp_path, ["nothing", "itself", "number", "one.inp"]) == {
+        "itself": ["int x;\n", "", 0],
+        "one.inp": ["1\n", "", 0],
+    }
+    other = tmp_path / "other"
+    other.write_text("#!/bin/sh\necho 1\n")
+    other.chmod(0o755)
+    assert ioccc.compared(tmp_path, other, "one.inp") == ""
+    assert ioccc.compared(tmp_path, other, "itself") == "output: 'int x;\\n' is '1\\n'"
+    assert ioccc.compared(tmp_path, other, "number") == "the winner is not sure itself"
+
+
 def test_what_a_program_leaves_open_is_not_asked_for(ioccc: ModuleType) -> None:
     assert ioccc.steady([["a", "b", 1], ["a", "b", 2]]) == ["a", "b", None]
     stopped, silent, other = [["a", "", 0], None], [["", "", 0]] * 2, [["a", "", 0], ["b", "", 0]]

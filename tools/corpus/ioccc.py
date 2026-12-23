@@ -13,9 +13,12 @@ The winners are other people's code under a licence of its own, so none of it is
 they lie in a folder of the lab, `winner`, which is a clone of `ioccc-src/winner` made with
 
     gh repo clone ioccc-src/winner winner -- --depth 1 --filter=blob:none --sparse
-    git sparse-checkout set --no-cone '/*/*/*.c' '/*/*/Makefile'
+    git sparse-checkout set --no-cone '/*/*/*.c' '/*/*/Makefile' '/*/*/*.inp*'
 
-Their code runs only in a container that has no network and none of the machine's files.
+Their code runs only in a container that has no network and none of the machine's files. All
+of it is compiled as of one moment, since a program may say when that was. What a winner does
+with an input counts only where that is the same however it is built, even with every variable
+it never sets filled, and is asked anew each time, since a program may say what time it is.
 
     ioccc.py survey              which winners can be tested, and what each does
     ioccc.py pick                choose the ones to measure: some to learn from, some held out
@@ -56,6 +59,10 @@ CHOSEN, HELD_OUT, SEED = 30, 10, 2026
 # At least this part of the ways a winner's tests can go has to be gone by its inputs.
 COVERED = 0.5
 EDITIONS = ("gnu17", "gnu89")
+# How a winner is built.
+BUILDS = {"O2": ["-O2"], "O0": ["-O0"], "filled": ["-O0", "-ftrivial-auto-var-init=pattern"]}
+# When everything is compiled, in seconds since 1970, as gcc and clang are told it.
+MOMENT = 1_000_000_000
 SHOWN = 2_000
 
 TEXT = """The quick brown fox jumps over the lazy dog, 12 times out of 345!
@@ -66,7 +73,8 @@ int main(void) { return 6 * 7; }
 9 8 7 6 5
 last line without a friend
 """
-# What each winner is given: its arguments, and what it reads. `prog.c` is its own source.
+# What each winner is given: its arguments, and what it reads. `prog.c` is its own source. One
+# that does nothing sure with any of these reads the samples that come with it instead.
 INPUTS: dict[str, tuple[list[str], str | None]] = {
     "nothing": ([], ""),
     "text": ([], TEXT),
@@ -94,23 +102,30 @@ def limited(seconds: int) -> Callable[[], None]:
     return limit
 
 
+def given(folder: Path, name: str) -> tuple[list[str], bytes]:
+    """The arguments a winner has with an input, and what it reads."""
+    if name not in INPUTS:
+        return [], (folder / "samples" / name).read_bytes()
+    arguments, text = INPUTS[name]
+    return arguments, (folder / "prog.c").read_bytes() if text is None else text.encode()
+
+
 def ran(folder: Path, program: Path, name: str, seconds: int) -> list[Any] | None:
     """What a program does with an input: what it writes to each of its two outputs, and how
     it ends. None when it takes too long, writes too much or is stopped by a signal."""
+    arguments, read = given(folder, name)
     with tempfile.TemporaryDirectory() as place:
         where = Path(place)
         shutil.copy(program, where / "prog")
         shutil.copy(folder / "prog.c", where / "prog.c")
-        code = ended(where, name, seconds)
+        (where / ".in").write_bytes(read)
+        code = ended(where, arguments, seconds)
         told = [(where / kind).read_bytes().decode("latin-1") for kind in (".out", ".err")]
     return None if code < 0 else [*told, code]
 
 
-def ended(where: Path, name: str, seconds: int) -> int:
-    """How the program in a folder ends with an input: below zero where it was stopped."""
-    arguments, given = INPUTS[name]
-    read = (where / "prog.c").read_bytes() if given is None else given.encode()
-    (where / ".in").write_bytes(read)
+def ended(where: Path, arguments: Sequence[str], seconds: int) -> int:
+    """How the program in a folder ends: below zero where it was stopped."""
     with (
         (where / ".in").open("rb") as source,
         (where / ".out").open("wb") as out,
@@ -160,7 +175,7 @@ def covered(folder: Path, edition: str, names: Iterable[str]) -> float:
         if built(where, "prog.c", "covered", flags):
             return 0.0
         for name in names:
-            ran(where, where / "covered", name, 20)
+            ran(folder, where / "covered", name, 20)
         told = subprocess.run(
             ["gcov", "-b", "--json-format", "--stdout", "covered-prog.gcda"],
             cwd=where, capture_output=True, text=True, timeout=60,
@@ -188,23 +203,30 @@ def steady(runs: Sequence[list[Any] | None]) -> list[Any] | None:
     return [parts[0] if len(set(parts)) == 1 else None for parts in zip(*told, strict=True)]
 
 
+def behaviour(folder: Path, name: str) -> list[Any] | None:
+    """What a winner does with an input now, however it is built."""
+    return steady([ran(folder, folder / f"prog.{build}", name, 10) for build in BUILDS])
+
+
+def sure(folder: Path, names: Iterable[str]) -> dict[str, list[Any]]:
+    """What a winner does with each input that it soon ends on, where that is the same once
+    the clock has moved on."""
+    quick = [name for name in names if ran(folder, folder / "prog.O2", name, 3)]
+    first = {name: behaviour(folder, name) for name in quick}
+    time.sleep(1.1)
+    found = {name: steady([first[name], behaviour(folder, name)]) for name in quick}
+    return {name: told for name, told in found.items() if told is not None}
+
+
 def surveyed(folder: Path) -> dict[str, Any]:
-    """Whether a winner can be tested, and what it does with each input that it ends on."""
+    """Whether a winner can be tested, and what it does with each input that counts."""
     for edition in EDITIONS:
         flags = [f"-std={edition}", "-fpermissive"]
-        why = built(folder, "prog.c", "prog.O0", [*flags, "-O0"])
-        why = why or built(folder, "prog.c", "prog.O2", [*flags, "-O2"])
-        if not why:
+        if not any(built(folder, "prog.c", f"prog.{b}", [*flags, *BUILDS[b]]) for b in BUILDS):
             break
     else:
         return {"why": "gcc does not compile it"}
-    # Each is run three times: at both levels, and once more when the clock has moved on.
-    first = {name: ran(folder, folder / "prog.O2", name, 3) for name in INPUTS}
-    other = {name: ran(folder, folder / "prog.O0", name, 10) for name, at in first.items() if at}
-    time.sleep(1.1)
-    again = {name: ran(folder, folder / "prog.O2", name, 3) for name in other}
-    found = {name: steady([first[name], other[name], again[name]]) for name in other}
-    does = {name: told for name, told in found.items() if told is not None}
+    does = sure(folder, INPUTS) or sure(folder, sorted(os.listdir(folder / "samples")))
     if not does:
         return {"why": "it writes nothing that is the same each time"}
     share = covered(folder, edition, does)
@@ -220,15 +242,26 @@ def unlike(wanted: Sequence[Any], got: Sequence[Any]) -> str:
     return ""
 
 
+def compared(folder: Path, program: Path, name: str) -> str:
+    """What a program does with an input that the winner does not do now, or nothing."""
+    wanted, got = behaviour(folder, name), ran(folder, program, name, 20)
+    if wanted is None:
+        return "the winner is not sure itself"
+    return "it does not end well" if got is None else unlike(wanted, got)
+
+
 def checked(folder: Path, route: str) -> dict[str, Any]:
     """Whether what `ouro` wrote compiles, and does what the winner does."""
-    known = json.loads((folder / "facts.json").read_text())["does"]
+    known = json.loads((folder / "facts.json").read_text()).get("does")
     why = built(folder, f"{route}/out.c", f"{route}/back", ["-O1", *FLAGS])
     if why:
         return {"compiles": False, "why": why}
-    for name, wanted in known.items():
-        got = ran(folder, folder / route / "back", name, 20)
-        why = "it does not end well" if got is None else unlike(wanted, got)
+    if not known:
+        return {"compiles": True, "same": False, "why": "nothing is known of the winner"}
+    back = folder / route / "back"
+    for name in known:
+        # Asked again where it is not alike: the clock may have moved on in between.
+        why = compared(folder, back, name) and compared(folder, back, name)
         if why:
             return {"compiles": True, "same": False, "why": f"{name}: {why}"}
     return {"compiles": True, "same": True, "why": ""}
@@ -310,12 +343,18 @@ def facts_of(folder: Path, edition: str) -> dict[str, Any]:
     return facts
 
 
+def brought(source: Path, folder: Path) -> None:
+    """Copy a winner to a folder the container sees, with the samples that come with it."""
+    (folder / "samples").mkdir(parents=True, exist_ok=True)
+    shutil.copy(source, folder / "prog.c")
+    for sample in source.parent.glob("*.inp*"):
+        shutil.copy(sample, folder / "samples")
+
+
 def survey(lab: Path) -> None:
     sources = main_files(lab)
     for name, path in sources.items():
-        folder = lab / "work" / name
-        folder.mkdir(parents=True, exist_ok=True)
-        shutil.copy(path, folder / "prog.c")
+        brought(path, lab / "work" / name)
     with ThreadPoolExecutor(8) as pool:
         told = pool.map(lambda name: parsed(lab / "work" / name / "prog.c"), sources)
         read = dict(zip(sources, told, strict=True))
@@ -420,20 +459,21 @@ def main() -> None:
     within = commands.add_parser("inside")
     within.add_argument("route")
     within.add_argument("names", nargs="*")
-    given = parser.parse_args()
-    if given.command == "inside":
-        inside(given.route, given.names)
-    elif given.command == "survey":
-        survey(given.lab)
-    elif given.command == "pick":
-        pick(given.lab)
+    asked = parser.parse_args()
+    os.environ["SOURCE_DATE_EPOCH"] = str(MOMENT)
+    if asked.command == "inside":
+        inside(asked.route, asked.names)
+    elif asked.command == "survey":
+        survey(asked.lab)
+    elif asked.command == "pick":
+        pick(asked.lab)
     else:
-        names = json.loads((given.lab / "sets.json").read_text())[given.set]
-        held = given.set == "held"
-        if held and given.only:
+        names = json.loads((asked.lab / "sets.json").read_text())[asked.set]
+        held = asked.set == "held"
+        if held and asked.only:
             sys.exit("a winner that is held out is not run by itself")
-        chosen = [name for name in names if (given.only or "") in name]
-        run(given.lab, given.repo, given.routes, chosen, held)
+        chosen = [name for name in names if (asked.only or "") in name]
+        run(asked.lab, asked.repo, asked.routes, chosen, held)
 
 
 if __name__ == "__main__":
