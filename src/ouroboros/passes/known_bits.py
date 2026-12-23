@@ -38,6 +38,7 @@ from ouroboros.passes.rules import TRUTH, Builder, match, rule
 from ouroboros.passes.simplify import (
     EVERY,
     RESTED,
+    apart,
     repeated_by_twin,
     simplify_and_look,
     simplify_held,
@@ -427,20 +428,26 @@ def _masked(target: SSAValue, block: Block) -> tuple[SSAValue, int] | None:
 
 def _cases(
     jump: BranchIndOp, index: SSAValue, largest: int, program: ProgramDB, bigendian: bool
-) -> list[Block]:
-    """Where a computed jump goes for each number its index may be, up to the first for which
-    that is not known."""
+) -> dict[int, Block]:
+    """Where a computed jump goes for each number it goes by, up to the first for which that is
+    not known.
+
+    An index is most often how far a number is from the least that has a case. Then the jump
+    goes by that number, and the table may well be read by it: its address is where an entry
+    for zero would be."""
     ways = {address.data: dest for address, dest in zip(jump.targets.data, jump.dests, strict=True)}
     block = jump.parent_block()
     assert block is not None
-    again = _read_again(index, block)
-    cases: list[Block] = []
-    for number in range(largest + 1):
-        given = {index: number, **dict.fromkeys(again, number)}
+    value, added = apart(index)
+    again = _read_again(value, block)
+    cases: dict[int, Block] = {}
+    for place in range(largest + 1):
+        number = (place - added) % (1 << 8 * size_of(value))
+        given = dict.fromkeys((value, *again), number)
         target = value_of(jump.target, given, program, bigendian)
         if target not in ways:
             break
-        cases.append(ways[target])
+        cases[number] = ways[target]
     return cases
 
 
@@ -469,18 +476,18 @@ def recover_switches(region: Region, program: ProgramDB, bigendian: bool) -> boo
             continue
         if test is None:
             # Every index has a case; the last one stands as the default.
-            default, handed = cases.pop(), ()
+            default, handed = cases.popitem()[1], ()
         elif first_leaves:
             default, handed = test.then_block, tuple(test.then_arguments)
         else:
             default, handed = test.else_block, tuple(test.else_arguments)
         # A case that only goes where the default goes is the default.
-        kept = [(n, case) for n, case in enumerate(cases) if not _hops_to(case, default)]
+        kept = {n: case for n, case in cases.items() if not _hops_to(case, default)}
         numbers = DenseIntElementsAttr.from_list(  # ty: ignore[no-matching-overload]
-            VectorType(index.type, [len(kept)]), [n for n, _ in kept]
+            VectorType(index.type, [len(kept)]), list(kept)
         )
         made = cf.SwitchOp(
-            index, default, handed, numbers, [case for _, case in kept], [[] for _ in kept]
+            apart(index)[0], default, handed, numbers, list(kept.values()), [[]] * len(kept)
         )
         made.attributes.update(jump.attributes)
         Rewriter.replace_op(jump, made)

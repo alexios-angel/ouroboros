@@ -18,15 +18,25 @@ BASE = 0x1000
 JUMP = bytes.fromhex("488d1528000000 486304ba 4801d0 ffe0")
 # mov eax, 10; ret, and so on up to 13, then xor eax, eax; ret
 WAYS = bytes.fromhex("".join(f"b8{number:02x}000000c3" for number in range(10, 14)) + "31c0c3")
-# What stands before the jump, up to where its branch goes, and what is done after the branch.
+# What stands before the jump, up to where its branch goes, what is done after the branch, and
+# the number of the first case.
 CHECKS = {
-    "from zero": ("83ff03 77", ""),  # cmp edi, 3; ja
-    "from ten": ("83ef0a 83ff03 77", ""),  # sub edi, 10; cmp edi, 3; ja
-    "from minus two": ("83c702 83ff03 77", ""),  # add edi, 2; cmp edi, 3; ja
-    # mov [rbp-4], edi; add [rbp-4], 2; cmp [rbp-4], 3; ja; mov edi, [rbp-4]
-    "from minus two, on the stack": ("897dfc 8345fc02 837dfc03 77", "8b7dfc"),
+    "from zero": ("83ff03 77", "89ff", 0),  # cmp edi, 3; ja; mov edi, edi
+    "from ten": ("83ef0a 83ff03 77", "", 10),  # sub edi, 10; cmp edi, 3; ja
+    "from ten, a long": ("4883ef0a 4883ff03 77", "", 10),  # sub rdi, 10; cmp rdi, 3; ja
+    "from minus two": ("83c702 83ff03 77", "", -2),  # add edi, 2; cmp edi, 3; ja
+    # add dil, 2; cmp dil, 3; ja; movzx edi, dil
+    "from minus two, a byte": ("4080c702 4080ff03 77", "400fb6ff", -2),
+    # mov [rbp-4], edi; add [rbp-4], 2; cmp [rbp-4], 3; ja; mov edi, [rbp-4]: what the caller's
+    # rbp leads to may be anything, so the jump goes by what is read there, which begins at 0.
+    "from minus two, on the stack": ("897dfc 8345fc02 837dfc03 77", "8b7dfc", 0),
     # cmp edi, 3; jg: nothing turns away what is below zero, and no case is there.
-    "a check of one side": ("83ff03 7f", ""),
+    "a check of one side": ("83ff03 7f", "", None),
+}
+FOLLOWED = {name: row for name, row in CHECKS.items() if row[2] is not None} | {
+    # mov eax, [rdi]; sub eax, 10; cmp eax, 3; ja; mov edi, [rdi]; sub edi, 10: the emulator
+    # does not know what is read again, and value sets find the ways.
+    "from ten, read again": ("8b07 83e80a 83f803 77", "8b3f 83ef0a", 10),
 }
 
 
@@ -55,10 +65,41 @@ def loaded(folder: Path, code: bytes) -> Iterator[Analysis]:
 
 @pytest.mark.parametrize("name", CHECKS)
 def test_each_number_let_by_has_its_way(name: str, tmp_path: Path) -> None:
-    code, jump, ways = switching(*CHECKS[name])
+    code, jump, ways = switching(*CHECKS[name][:2])
     with loaded(tmp_path, code) as analysis:
         assert JumpTableAnalyzer().targets(analysis, jump) == ways
         assert {x.target for x in analysis.program.xrefs_from(jump)} == set(ways)
+
+
+def switched(folder: Path, code: bytes, emitter: str) -> tuple[str, dict[int, int]]:
+    """The line a function's only `switch` begins on, and what each of its cases gives."""
+    with loaded(folder, code) as analysis:
+        text = PassPipeline(emitter=emitter).decompile(analysis, BASE)
+    parts = [part.partition(":") for part in text.split("case ")[1:]]
+    given = {int(number): int(rest.partition(";")[0].split()[-1]) for number, _, rest in parts}
+    return next((line for line in text.splitlines() if "switch (" in line), ""), given
+
+
+@pytest.mark.parametrize("emitter", ["c", "c-high"])
+@pytest.mark.parametrize("name", FOLLOWED)
+def test_a_switch_goes_by_the_number_and_not_by_how_far_it_is_from_the_first_case(
+    name: str, emitter: str, tmp_path: Path
+) -> None:
+    check, after, first = FOLLOWED[name]
+    line, given = switched(tmp_path, switching(check, after)[0], emitter)
+    assert given == {first + way: 10 + way for way in range(4)}
+    assert not set(line) & set("+-")
+
+
+def test_the_last_number_a_mask_lets_by_is_the_default(tmp_path: Path) -> None:
+    # and edi, 3; test al, 40, whose flags nothing reads
+    line, given = switched(tmp_path, switching("83e703 a8", "")[0], "c-high")
+    assert "& 0x3) {" in line and given == {0: 10, 1: 11, 2: 12}
+
+
+def test_a_table_that_is_not_known_to_its_end_is_no_switch(tmp_path: Path) -> None:
+    code, _, _ = switching(*CHECKS["from ten"][:2])
+    assert switched(tmp_path, code[:-4] + bytes.fromhex("00000040"), "c-high") == ("", {})
 
 
 @pytest.mark.parametrize("emitter", ["c", "c++", "rust", "c-high", "c++-abstract"])

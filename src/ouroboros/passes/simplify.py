@@ -286,7 +286,7 @@ def equality(op: Compute, b: Builder) -> SSAValue | None:
     return None
 
 
-def _apart(value: SSAValue) -> tuple[SSAValue, int]:
+def apart(value: SSAValue) -> tuple[SSAValue, int]:
     """A value as another one and the constant added to it."""
     added = match(value, "INT_ADD")
     number = None if added is None else constant(added[1])
@@ -299,8 +299,8 @@ def _is_difference(value: SSAValue, x: SSAValue, y: SSAValue) -> bool:
         return sides[0] is x and same(sides[1], y)
     if (k := constant(y)) is None:
         return False
-    base, number = _apart(x)
-    return _apart(value) == (base, number - k & _mask(size_of(x)))
+    base, number = apart(x)
+    return apart(value) == (base, number - k & _mask(size_of(x)))
 
 
 def _is_equality(sides: Sequence[SSAValue], x: SSAValue, y: SSAValue) -> bool:
@@ -312,7 +312,7 @@ def _is_equality(sides: Sequence[SSAValue], x: SSAValue, y: SSAValue) -> bool:
     for whole, k in ((x, constant(y)), (y, constant(x))):
         if k is None:
             continue
-        base, number = _apart(whole)
+        base, number = apart(whole)
         if sides[0] is base and constant(sides[1]) == k - number & _mask(size_of(whole)):
             return True
         parts = (match(whole, "INT_SUB") or match(whole, "INT_XOR")) if k == 0 else None
