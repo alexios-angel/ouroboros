@@ -553,8 +553,11 @@ _AWAY = (c.ReturnOp, c.BreakOp, c.ContinueOp)
 
 
 def away(op: Operation | None, ends: Set[Operation]) -> bool:
-    """Whether none of the statements after `op` in its block runs: it goes elsewhere, or
-    is one of `ends`, the calls of functions that never come back."""
+    """Whether none of the statements after `op` in its block runs: it goes elsewhere, as an
+    `if` does whose arms both do, or is one of `ends`, the calls of functions that never
+    come back."""
+    if isinstance(op, c.IfOp):
+        return all(away(arm.block.last_op, ends) for arm in (op.then, op.otherwise))
     return isinstance(op, _AWAY) or op in ends
 
 

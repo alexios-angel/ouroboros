@@ -809,6 +809,41 @@ def test_a_value_carried_to_a_return_is_returned_where_it_is_set() -> None:
     )
 
 
+def first_case(f: Built, x: SSAValue, y: SSAValue, last: Callable[[], object]) -> None:
+    """`switch (y)` with a case that leaves the function where `y` holds and else does `last`,
+    with no `break` after it, and a default that sets `x`."""
+    regions = [Region(Block()), Region(Block())]
+    with f.inside(regions[0].block):
+        either(f, f.read(y), lambda: f.returning(f.const(7)), last)
+    with f.inside(regions[1].block):
+        f.statement(f.assign(x, f.const(2)))
+    numbers = {"values": ArrayAttr([IntAttr(0)])}
+    test = f.region(f.read(y))
+    f.block.add_op(c.SwitchOp(properties=numbers, regions=[test, regions[1], regions[:1]]))
+
+
+def test_a_case_that_leaves_on_every_way_does_not_go_on_into_the_next() -> None:
+    f = Built(returns=U32)
+    x, y = f.local("x"), f.local("y")
+    first_case(f, x, y, lambda: f.returning(f.const(8)))
+    f.returning(f.read(x))
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        "    switch (y) {\n"
+        "    case 0:\n"
+        "        if (y) return 7;\n"
+        "        return 8;\n"
+        "    default:\n"
+        "        return 2;\n"
+        "    }\n"
+        "}\n"
+    )
+
+
+def goes_on(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A case that goes on into the next on one of its ways only."""
+    first_case(f, x, y, lambda: f.statement(f.assign(x, f.const(1))))
+
+
 def read_between(f: Built, x: SSAValue, y: SSAValue) -> None:
     """A statement between the arms that set `x` and the `return`."""
     arms(f, f.read(y), x, partial(f.const, 1), partial(f.const, 2))
@@ -846,7 +881,8 @@ def set_both_ways(f: Built, x: SSAValue, y: SSAValue) -> None:
 
 
 def test_a_value_read_or_set_elsewhere_is_still_returned_from_its_variable() -> None:
-    for shape in (read_between, set_on_one_way, left_before_set, set_through, set_both_ways):
+    shapes = (read_between, set_on_one_way, left_before_set, set_through, goes_on, set_both_ways)
+    for shape in shapes:
         # Where both ways set it, `x` is another kind of number than the function gives.
         f = Built(returns=c.FloatType.of(32) if shape is set_both_ways else U32)
         x, y = f.local("x"), f.local("y")

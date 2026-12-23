@@ -28,49 +28,18 @@ int32_t next(uint32_t param_1)
 int32_t mixed(uint8_t *param_1)
 {
     uint32_t local_1 = 0;
-    int32_t local_2 = 0;
-    uint32_t local_3;
-    bool local_4;
-    uint32_t local_5;
-    bool local_6;
-    uint32_t local_7;
-    uint32_t local_8;
-    do {
-        if (local_2 < 4) {
-            switch ((int32_t)(int8_t)param_1[local_2]) {
-            case 97:
-                local_3 = local_1 + 1;
-                local_4 = false;
-                break;
-            case 98:
-                local_4 = true;
-                break;
-            default:
-                local_3 = local_1 + 100;
-                local_4 = false;
-            }
-            if (local_4) {
-                local_5 = 1;
-                local_6 = false;
-            } else {
-                local_7 = local_2 + 1;
-                local_5 = 0;
-                local_6 = true;
-            }
-        } else {
-            local_5 = 2;
-            local_6 = false;
+    for (int32_t local_2 = 0; local_2 < 4; local_2++) {
+        switch ((int32_t)(int8_t)param_1[local_2]) {
+        case 97:
+            local_1++;
+            break;
+        case 98:
+            return local_1 + 10;
+        default:
+            local_1 += 100;
         }
-        local_2 = local_7;
-        local_8 = local_1;
-        local_1 = local_3;
-    } while (local_6);
-    switch (local_5) {
-    case 1:
-        return local_8 + 10;
-    default:
-        return local_8;
     }
+    return local_1;
 }
 
 int main(int argc, char **argv)

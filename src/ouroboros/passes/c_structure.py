@@ -1,5 +1,5 @@
 """Raises a function's blocks and branches straight to the statements of C: `if`, loops,
-`break`, `continue` and `return`, with no variable that says which way to go on.
+`switch`, `break`, `continue` and `return`, with no variable that says which way to go on.
 
 The blocks are taken along the dominator tree, after Ramsey's "Beyond Relooper" (ICFP
 2022), read for its idea: what is reached from one place is written there, and what several
@@ -7,21 +7,20 @@ ways meet at, after the block all of them come through. Before that, tests that 
 out are joined as `&&` and `||` join them. A short way out of the function is written again
 wherever a jump goes to it.
 
-A function with a `switch`, or a jump that only a `goto` could write, is left to the lifting
-the default output has (`structuring` and `merge`), which numbers the ways on, and is raised
-from that.
+A function with a jump that only a `goto` could write is left to the lifting the default
+output has (`structuring` and `merge`), which numbers the ways on, and is raised from that.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import chain
 
 from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import ModuleOp
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core.registry import register_pass
@@ -29,20 +28,21 @@ from ouroboros.dialects import c
 from ouroboros.dialects.pcode import BranchIndOp, constant
 from ouroboros.passes.c_idioms import jumps
 from ouroboros.passes.c_raise import Raiser
+from ouroboros.passes.c_variables import away
 from ouroboros.passes.cfg_to_scf import successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.dominance import Dominators, DominatorTree
 from ouroboros.passes.loop_tests import restore
 from ouroboros.passes.merge import Merge
 from ouroboros.passes.simplify_regions import simplify_regions
-from ouroboros.passes.statements import Joined, handed_on
+from ouroboros.passes.statements import Joined, handed_on, numbered
 from ouroboros.passes.straighten import straighten
 from ouroboros.passes.structuring import Structuring
 
 # The most statements of a way out of the function that is written again at each jump to it.
 SHORT = 3
 # How a block goes on, which is not written as a statement of its own.
-_GOES_ON = (cf.BranchOp, cf.ConditionalBranchOp)
+_GOES_ON = (cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp)
 
 
 class Unshaped(Exception):
@@ -90,16 +90,18 @@ def joined(symbol: str, *tests: Test) -> Chain:
 
 @dataclass(eq=False, slots=True)
 class Edge:
-    """A way on, and the values it hands to the arguments of the block it goes to."""
+    """A way on, the values it hands to the arguments of the block it goes to, and the
+    numbers a `switch` takes it for."""
 
     to: Node
     values: Sequence[SSAValue]
+    numbers: list[int] = field(default_factory=list)
 
 
 @dataclass(eq=False, slots=True)
 class Node:
     """A block, how many statements it is written as, and its ways on. With a `test` there
-    are two: where it holds, and where it does not."""
+    are two: where it holds, and where it does not. A `switch` has its default first."""
 
     block: Block
     work: int
@@ -121,6 +123,15 @@ def alike(one: Edge, other: Edge) -> bool:
     return (one.to, *one.values) == (other.to, *other.values)
 
 
+def told_apart(ways: Sequence[Edge], op: cf.SwitchOp) -> list[Edge]:
+    """The ways on of a `switch` that differ, its default first, each with its numbers."""
+    default, *cases = ways
+    found = {(default.to, *default.values): default}
+    for edge, number in zip(cases, numbered(op)[2], strict=True):
+        found.setdefault((edge.to, *edge.values), edge).numbers.append(number)
+    return list(found.values())
+
+
 def nodes_of(region: Region, work_of: Callable[[Block], int]) -> list[Node]:
     """A node for each block that is reached, the first block's first."""
     found = {block: Node(block, work_of(block)) for block in DominatorTree(region).order}
@@ -131,6 +142,8 @@ def nodes_of(region: Region, work_of: Callable[[Block], int]) -> list[Node]:
             node.exits.pop()
         elif isinstance(last, cf.ConditionalBranchOp):
             node.test = Truth(last.cond)
+        elif isinstance(last, cf.SwitchOp):
+            node.exits = told_apart(node.exits, last)
     return list(found.values())
 
 
@@ -212,9 +225,30 @@ class Graph:
         function left aside."""
         return {to for node in nodes for to in following(node) if to not in nodes and not to.short}
 
+    def onward(self, nodes: Sequence[Node]) -> list[Node]:
+        """The first of `nodes`, which are in order, and those that control comes to from it."""
+        found = list(nodes[:1])
+        for node in nodes[1:]:
+            if node.short or node in self.ways_out(self.held(found)):
+                found.append(node)
+        return found
+
     def weight(self, node: Node) -> int:
         """How many choices are made in what is only reached through `node`."""
         return sum(len(inner.exits) > 1 for inner in self.tree.subtree(node))
+
+
+def in_order(ways: Sequence[Edge], falls: Mapping[Node, Node]) -> list[Edge]:
+    """The ways on of a `switch`, each that goes on into another just before that one, and
+    the default last."""
+    default, *cases = ways
+    starts = {edge.to: edge for edge in ways}
+    lines = [[edge] for edge in (*cases, default) if edge.to not in falls.values()]
+    for line in lines:
+        while line[-1].to in falls:
+            line.append(starts[falls[line[-1].to]])
+    lines.sort(key=lambda line: line[-1] is default)
+    return [edge for line in lines for edge in line]
 
 
 # Statements
@@ -279,6 +313,9 @@ class Shaper(Raiser):
             if not isinstance(op, _GOES_ON):
                 self.statement(op)
         meets = self.meets(node)
+        if len(node.exits) > 1 and node.test is None:
+            self.cases(node, meets, where)
+            return
         inner = replace(where, next=meets[0]) if meets else where
         if node.test is not None and side is None:
             self.fork(node.test, node.exits, inner)
@@ -300,7 +337,7 @@ class Shaper(Raiser):
             node in graph.loops or graph.ways_out(graph.held([node]))
         ):
             found = [child for child in found if not child.short]
-        return sorted(found, key=lambda child: child.short)
+        return sorted(found, key=lambda child: (child.short, graph.place[child]))
 
     def chain(self, nodes: Sequence[Node], where: Where) -> None:
         """Nodes one after another, each going on to the next."""
@@ -394,13 +431,79 @@ class Shaper(Raiser):
                 return after
         raise Unshaped("the ways out of a loop meet in more than one place")
 
+    # A choice of several
+
+    def cases(self, node: Node, meets: Sequence[Node], where: Where) -> None:
+        """A `switch`, with as much as can be written after it."""
+        op = node.block.last_op
+        assert isinstance(op, cf.SwitchOp)
+        after, falls = self.laid_out(node, meets, where)
+        inner = Where(stop=after[0] if after else where.next, again=where.again)
+        for edge in node.exits:
+            if edge.to in falls.values():
+                # The case before it hands it values of its own.
+                self.hand_on(edge)
+        test = self.choice(op)[0]
+        *cases, default = in_order(node.exits, falls)
+        regions: list[Region] = []
+        for edge in cases:
+            body = self.case(edge, falls, inner)
+            if edge.to not in falls and not away(body.last_op, set()):
+                body.add_op(c.BreakOp())
+            regions += [*(Region(Block()) for _ in edge.numbers[1:]), Region(body)]
+        self.emit(
+            c.SwitchOp(
+                properties={
+                    "values": ArrayAttr(IntAttr(at) for edge in cases for at in edge.numbers)
+                },
+                regions=[test, Region(self.case(default, falls, inner)), regions],
+            )
+        )
+        self.chain(after, where)
+
+    def case(self, edge: Edge, falls: Mapping[Node, Node], where: Where) -> Block:
+        """What is done where a `switch` takes an edge. A case that another goes on into
+        begins where that does, with what it is handed set before."""
+        entered = edge.to in falls.values()
+        made = partial(self.tree, edge.to) if entered else partial(self.follow, edge)
+        return self.collected(partial(made, replace(where, next=falls.get(edge.to, where.stop))))
+
+    def laid_out(
+        self, node: Node, meets: Sequence[Node], where: Where
+    ) -> tuple[Sequence[Node], dict[Node, Node]]:
+        """What is written after a `switch`, and which case goes on into which."""
+        for start in range(len(meets) + 1):
+            after = self.graph.onward(meets[start:])
+            falls = self.falls(node, after, where)
+            if falls is not None:
+                return after, falls
+        raise Unshaped("the cases of a `switch` go on into one another in no order")
+
+    def falls(self, node: Node, after: Sequence[Node], where: Where) -> dict[Node, Node] | None:
+        """Which case goes on into which with `after` written after the `switch`, by where
+        each starts. None where a jump would need more than `break` and `continue`."""
+        graph = self.graph
+        known = {after[0] if after else where.next, where.again}
+        starts = [edge.to for edge in node.exits if edge.to not in known and not edge.to.short]
+        inside = set(graph.tree.children[node]) - set(after)
+        if len(starts) > len(set(starts)) or not inside.issuperset(starts):
+            return None
+        found: dict[Node, Node] = {}
+        for to in starts:
+            ways = graph.ways_out(graph.held([to])) - known
+            if len(ways) > 1 or not ways.issubset(starts) or (ways and to is node.exits[0].to):
+                return None
+            if ways:
+                found[to] = ways.pop()
+        return found if len(set(found.values())) == len(found) else None
+
 
 def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     """The function with its blocks written as statements, or None where that is not done
     here."""
     body = function.body
     simplify_regions([body])
-    if any(isinstance(op, BranchIndOp | cf.SwitchOp) for op in body.walk()):
+    if any(isinstance(op, BranchIndOp) for op in body.walk()):
         return None
     straighten(body)
     restore(body)

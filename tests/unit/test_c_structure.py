@@ -8,7 +8,7 @@ import pytest
 from tests.unit.test_c_frontend import GIVEN, read
 from tests.unit.test_c_source import needs_clang, written
 from tests.unit.test_straighten import answers
-from xdsl.dialects import func
+from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntegerAttr, ModuleOp
 from xdsl.ir import Block, Region, SSAValue
 from xdsl.rewriter import Rewriter
@@ -20,10 +20,10 @@ from ouroboros.dialects.pcode import BranchIndOp, ConstOp, InputOp, LoadOp, Retu
 from ouroboros.passes.c_eval import Machine, Memory
 from ouroboros.passes.c_lower import LowerC
 from ouroboros.passes.c_structure import shaped
-from ouroboros.passes.cfg_to_scf import predecessors
+from ouroboros.passes.cfg_to_scf import predecessors, successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.simplify_regions import simplify_regions
-from ouroboros.passes.straighten import straighten
+from ouroboros.passes.straighten import lift_numbers, straighten
 
 
 def asked(value: SSAValue) -> str:
@@ -50,6 +50,12 @@ def loop(op: c.WhileOp) -> str:
     return f"while {'' if endless else f'{asked(test)} '}{{{form(op.body.block)}}}"
 
 
+def several(op: c.SwitchOp) -> str:
+    numbers = [str(number.data) for number in op.values]
+    cases = [*zip(numbers, op.cases, strict=True), ("else", op.default)]
+    return f"switch {{{'; '.join(f'{number}: {form(case.block)}' for number, case in cases)}}}"
+
+
 JUMPS = {c.ReturnOp: "return", c.BreakOp: "break", c.ContinueOp: "continue"}
 
 
@@ -61,6 +67,8 @@ def form(block: Block) -> str:
             parts.append(choice(op))
         elif isinstance(op, c.WhileOp):
             parts.append(loop(op))
+        elif isinstance(op, c.SwitchOp):
+            parts.append(several(op))
         elif type(op) in JUMPS:
             parts.append(JUMPS[type(op)])
         elif isinstance(op, c.ExprOp) and parts[-1:] != ["."]:
@@ -270,6 +278,76 @@ AFTER = {
         " . if t {.} else {.} return"
     ),
 }
+# A choice of several, each case with its numbers.
+SWITCHES = {
+    "switch (a) { case 1: b = 2; break; case 5: b = 3; break; case 100: b++; } return b;": (
+        "switch {1: . break; 5: . break; 100: . break; else: .} return"
+    ),
+    "switch (a) { case 1: case 5: b = 7; break; case 100: b = 3; } return b;": (
+        "switch {1: ; 5: . break; 100: . break; else: .} return"
+    ),
+    "switch (a) { case 1: case 5: default: b += 3; } return b;": "return",
+    "switch (a) { case 1: b = 2; break; default: b = 2; } return b;": ". return",
+    "switch (a & 3) { case 0: b += 5; break; case 1: b++; break; case 2: b *= 9; break;"
+    " case 3: b ^= 5; } return b;": (
+        "switch {0: . break; 1: . break; 2: . break; 3: . break; else: .} return"
+    ),
+    # A case leaves the function, or a `switch` it holds, by itself.
+    "switch (a) { case 0: return b * 3; case 1: return b * 5; case 5: b++; } return b;": (
+        "switch {0: return; 1: return; 5: . break; else: .} return"
+    ),
+    "switch (a) { case 0: b += 5; break; case 1: if (b > 3) break; b *= 7; break; default: b--; }"
+    " return b;": "switch {0: . break; 1: if t {.} else {.} break; else: .} return",
+    "switch (a) { case 0: switch (b) { case 1: b = 9; break; case 2: b = 11; } b++; break;"
+    " case 1: b = 3; } return b;": (
+        "switch {0: switch {1: . break; 2: . break; else: .} . break; 1: . break; else: .} return"
+    ),
+    # Cases go on into one another, and what the most of them come to stands after it.
+    "switch (a) { case 0: b += 5; case 1: b++; case 5: b *= 3; break; case 100: b = 9; break;"
+    " default: return a; } return b;": (
+        ". switch {0: .; 1: . break; 5: . break; 100: . return; else: return} . return"
+    ),
+    "switch (a) { case 0: b += 5; if (b & 1) break; case 1: b++; } return b;": (
+        "switch {0: . if t {. return} else {.} break; 1: . break; else: . return} . return"
+    ),
+    "switch (a) { case 0: b += 5; break; case 1: b *= 3; default: b -= 4; } return b;": (
+        "switch {0: . return; 1: . break; else: .} . return"
+    ),
+    "switch (a) { case 0: b += 5; goto x; case 1: b += 7; goto x; case 5: b = 2; break; default:"
+    " b = 3; break; x: b *= 9; b ^= 5; b *= b; b++; } b += 4; return b;": (
+        "switch {0: . break; 1: . break; 5: . return; else: . return} . return"
+    ),
+    "switch (a) { case 0: b += 5; case 1: b *= 3; case 5: b -= 7; break; default: b = 9; } "
+    + LONG: ". switch {0: .; 1: .; 5: . break; else: .} . if t {.} else {.} return",
+    # One that others go on into need not come to what stands after it,
+    "switch (a) { case 1: b += 5; case 5: b *= 3; b ^= b >> 3; b *= b; b ^= b >> 5; b *= b;"
+    " return b; case 0: b += 4; break; default: b ^= 5; } " + LONG: (
+        ". switch {1: .; 5: . return; 0: . break; else: .} . if t {.} else {.} return"
+    ),
+    # and what stands after it is not the first of them where a case goes on into two others,
+    "switch (a) { case 0: b++; if (b & 1) goto x; case 1: b ^= b >> 7; b *= b; b ^= b >> 5;"
+    " b *= b; return b; case 5: b += 5; case 100: b ^= b >> 3; b *= b; b ^= b >> 5; b *= b;"
+    " return b; default: x: b ^= b >> 9; b *= b; b ^= b >> 5; b *= b; return b; }": (
+        ". switch {1: . break; 5: .; 100: . return; 0: . if t {.} else {. break}; else: . return}"
+        " . return"
+    ),
+    # and a short way out that some come to by themselves is written once at the end.
+    "switch (a) { case 0: b += 5; break; case 1: b++; break; case 100: goto out; default: b ^= 1;"
+    " goto out; } b *= 3; if (b & 1) b += 7; out: return b;": (
+        "switch {0: . break; 1: . break; 100: . return; else: . return} . if t {.} else {.} return"
+    ),
+    # In a loop, a case goes on with it or leaves it.
+    "while (b < 90) { switch (a) { case 0: b += 5; break; case 1: b += 7; continue; case 5:"
+    " goto out; default: b += 50; } b += 9; } out: return b;": (
+        ". while t {switch {0: . break; 1: . continue; 5: return; else: .} .} return"
+    ),
+    "while (b < 90) { switch (a) { case 0: b += 50; break; case 1: b += 7; default: b += 9;"
+    " continue; } b += 9; } return b;": (
+        ". while t {switch {0: . continue; 1: . break; else: .} .} return"
+    ),
+    "for (;;) { switch (a) { case 0: b += 5; break; case 1: b += 7; break; default: return b; }"
+    " a++; }": ". while {switch {0: . break; 1: . break; else: return} .}",
+}
 # What only a jump could write, or is not written here.
 LEFT = [
     "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a;"
@@ -280,12 +358,23 @@ LEFT = [
     "while (a < 50) { a += 7; if (b & 1) { while (b < a) { if (b & 4) goto again; b += 3; } }"
     " b -= 9; again: ; } return b;",
     "for (int i = 0; i < 9; i++) { if (i & 1) { if (b & 2) continue; b--; } b += i; } return b;",
-    "switch (a) { case 1: b = 2; break; case 5: b = 3; break; case 100: b++; } return b;",
+    "for (int i = 0; i < 9; i++) { switch (a) { case 0: b += 5; break; case 1: b += 7; continue;"
+    " default: b += 50; } b += 9; } return b;",
+    "switch (a) { default: b += 5; if (b > 9) break; case 1: b *= 3; break; case 5: b = 2; } "
+    + LONG,
+    "switch (a) { case 0: b += 5; goto x; case 1: b += 7; goto x; case 5: b = 2; break; default:"
+    " b = 3; break; x: b *= 9; b ^= 5; b *= b; b++; } " + LONG,
+    "switch (a) { case 0: b += 5; goto x; case 1: b += 7; case 5: x: b *= 9; b ^= 5; b *= b; b++;"
+    " break; default: b = 3; } " + LONG,
+    "switch (a) { case 0: b += 5; goto x; case 1: b++; goto x; case 5: x: b ^= b >> 3; b *= b;"
+    " b ^= b >> 5; b *= b; return b; case 100: b += 4; break; default: b ^= 5; } " + LONG,
 ]
 
 
 @needs_clang
-@pytest.mark.parametrize("wanted", [CHOICES, WAYS_OUT, LOOPS, AFTER, dict.fromkeys(LEFT, "-")])
+@pytest.mark.parametrize(
+    "wanted", [CHOICES, WAYS_OUT, LOOPS, AFTER, SWITCHES, dict.fromkeys(LEFT, "-")]
+)
 def test_a_function_is_written_as_statements(tmp_path: Path, wanted: dict[str, str]) -> None:
     assert forms(tmp_path, wanted) == wanted
 
@@ -317,6 +406,18 @@ def handed_on(region: Region) -> None:
     number.replace_uses_with_if(given, lambda use: use.operation.parent is last)
 
 
+def handed_straight(region: Region) -> None:
+    """Have each case that only hands on a number go straight to where that goes."""
+    simplify_regions([region])
+    lift_numbers(region)
+    (switch,) = (block for block in region.blocks if isinstance(block.last_op, cf.SwitchOp))
+    for edge in successor_edges(switch):
+        if isinstance(edge.successor.first_op, cf.BranchOp):
+            (way,) = successor_edges(edge.successor)
+            edge.set_successor(way.successor)
+            edge.assign(way.operands)
+
+
 # The form of a function as it is, and after a change to its blocks.
 CHANGED = {
     # What every way hands on alike is not set on any.
@@ -337,6 +438,20 @@ CHANGED = {
         made_equal,
         "-",
         "if (t || t) {. if t {return}} . if t {.} else {.} return",
+    ),
+    # Ways that hand numbers of their own to what comes after a `switch` are not one,
+    "switch (a) { case 1: b = 2; break; case 5: b = 3; break; case 100: b++; break; default:"
+    " b = 4; } " + LONG: (
+        handed_straight,
+        "switch {1: . break; 5: . break; 100: . break; else: .} . if t {.} else {.} return",
+        "switch {1: . break; 5: . break; 100: . break; else: .} . if t {.} else {.} return",
+    ),
+    # so that where they go to is what comes after it.
+    "switch (a) { case 1: b = 2; goto x; case 5: b = 3; break; case 100: b++; break; default:"
+    " b = 4; goto x; } " + LONG + " x: b ^= b >> 5; b *= b; b ^= b >> 7; b *= b; return b;": (
+        handed_straight,
+        ". switch {5: . break; 100: . break; 1: .; else: . return} . if t {.} else {.} return",
+        ". switch {1: . break; 100: .; 5: . if t {.} else {.} return; else: .} . return",
     ),
     # A number nothing reads is no statement.
     "static const int s = 3; if (a > 1) { int n = s; if (b > 1) b += n; } return b;": (

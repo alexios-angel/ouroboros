@@ -37,89 +37,33 @@ int32_t looped(int32_t param_1)
 
 int32_t cased(int32_t param_1)
 {
-    uint32_t local_1;
+    uint32_t local_1 = 0;
     uint32_t local_2;
-    uint32_t local_3;
-
     switch (param_1) {
     case 0:
-        local_3 = 0xffffffff;
-        local_2 = 1;
-        break;
+        return 0xffffffff;
     case 97:
-        local_2 = 2;
-        break;
     case 98:
-        local_2 = 2;
-        break;
     case 99:
-        local_2 = 2;
-        break;
     case 100:
-        local_2 = 2;
-        break;
     case 101:
-        local_2 = 2;
-        break;
     case 102:
-        local_2 = 2;
-        break;
+        local_1 = 0xffffffa9;
     case 5:
-        local_2 = 3;
+        local_2 = local_1 + param_1;
         break;
     case -2:
-        local_2 = 4;
-        break;
     case 7:
-        local_2 = 4;
+        local_2 = 1;
         break;
     default:
-        local_1 = 99;
-        local_2 = 0;
+        local_2 = 99;
     }
-    uint32_t local_4;
-    uint32_t local_5;
-    uint32_t local_6;
-    switch (local_2) {
-    case 0:
-        local_4 = local_1;
-        local_5 = 0;
-        break;
+    switch (local_2 & 0x1) {
     case 1:
-        local_5 = 1;
-        break;
-    case 2:
-        local_6 = 0xffffffa9;
-        local_5 = 2;
-        break;
-    case 3:
-        local_6 = 0;
-        local_5 = 2;
-        break;
+        return local_2 * 2;
     default:
-        local_4 = 1;
-        local_5 = 0;
-    }
-    uint32_t local_7;
-    bool local_8;
-    switch (local_5) {
-    case 0:
-        local_7 = local_4;
-        local_8 = false;
-        break;
-    case 1:
-        local_8 = true;
-        break;
-    default:
-        local_7 = local_6 + param_1;
-        local_8 = false;
-    }
-    if (local_8) return local_3;
-    switch (local_7 & 0x1) {
-    case 1:
-        return local_7 * 2;
-    default:
-        return local_7;
+        return local_2;
     }
 }
 
