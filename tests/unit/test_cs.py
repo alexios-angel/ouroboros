@@ -215,6 +215,58 @@ def test_a_choice_not_of_its_arms_type_is_left_where_no_place_converts_it() -> N
     assert "a < b ? a : b" in changed(f)[1]
 
 
+# What `v` is in `m = (int32_t)v < m ? v : m;`, and values of it on either side of `m`.
+WIDER = [(v + high, m) for v, m in PAIRS for high in (0, 1 << 32)]
+
+
+@pytest.mark.parametrize(("symbol", "left", "name"), CHOICES)
+def test_a_value_the_place_it_is_set_to_casts_may_lack_the_cast_its_test_has(
+    symbol: str, left: bool, name: str, basic: Analysis
+) -> None:
+    """`m = (int32_t)v < m ? v : m;` for a `v` of 64 bits, and with `m` first."""
+    for first in (True, False):
+        f = Built(I32)
+        v, m = param(f, "v", U64), param(f, "m", I32)
+        sides = (cast(f, f.read(v), I32), f.read(m))
+        test = operation(f, symbol, *(sides if first else sides[::-1]))
+        arms = (f.read(v), f.read(m)) if left == first else (f.read(m), f.read(v))
+        f.statement(f.assign(m, choice(f, test, arms, U64)))
+        f.returning(f.read(m))
+        before, text = changed(f)
+        shown = "(int32_t)v, m" if first else "m, (int32_t)v"
+        assert f"m = {name}({shown});" in text
+        assert agrees(before, f.function, basic, map(given, WIDER)) == len(WIDER)
+
+
+@pytest.mark.parametrize("case", ["another place", "returned", "another cast", "another value"])
+def test_a_value_no_place_casts_as_its_test_did_keeps_its_choice(case: str) -> None:
+    f = Built(I32)
+    v, m = param(f, "v", U64), param(f, "m", I32)
+    n = f.local("n", U64)
+    cut = cast(f, f.read(v), I16 if case == "another cast" else I32)
+    test = operation(f, "<", cut, f.read(m))
+    other = f.read(n) if case == "another value" else f.read(v)
+    value = choice(f, test, (other, f.read(m)), U64)
+    if case == "returned":
+        f.returning(value)
+    else:
+        f.statement(f.assign(n if case == "another place" else m, value))
+        f.returning(f.read(m))
+    assert "min(" not in changed(f)[1]
+
+
+def test_arms_cast_already_are_not_cast_as_their_test_was_first() -> None:
+    """`m = (int32_t)v < (int32_t)w ? (bool)v : (bool)w;`: a `v` of `1 << 32` is true, and
+    its low half is not."""
+    f = Built(I32)
+    v, w, m = param(f, "v", U64), param(f, "w", U64), f.local("m", I32)
+    test = operation(f, "<", *(cast(f, f.read(side), I32) for side in (v, w)))
+    arms = (cast(f, f.read(v), c.BOOL), cast(f, f.read(w), c.BOOL))
+    f.statement(f.assign(m, choice(f, test, arms, c.BOOL)))
+    f.returning(f.read(m))
+    assert "min(" not in changed(f)[1]
+
+
 @pytest.mark.parametrize("case", ["one twice", "another", "truths", "mixed", "equal"])
 def test_a_choice_of_other_values_than_its_test_compares_is_left(case: str) -> None:
     kinds = {"truths": (c.BOOL, c.BOOL), "mixed": (I32, U32)}.get(case, (I32, I32))

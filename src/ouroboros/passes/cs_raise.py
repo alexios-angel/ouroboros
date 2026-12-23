@@ -115,10 +115,12 @@ def recast(value: SSAValue, casts: list[c.CastOp], before: c.SelectOp) -> SSAVal
     return value
 
 
-def converted(select: c.SelectOp) -> bool:
-    """Whether a choice is only set to a place, which C converts to the place's type."""
+def set_as(select: c.SelectOp) -> Attribute | None:
+    """The type of the place a choice is set to and to nothing else, which C converts it
+    to."""
     use = select.result.get_unique_use()
-    return use is not None and isinstance(use.operation, c.AssignOp) and use.index == 1
+    user = None if use is None else use.operation
+    return c.held(user.place) if isinstance(user, c.AssignOp) else None
 
 
 def extreme(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
@@ -206,16 +208,28 @@ def absolute(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
     return ("abs", [plain]) if same(negation.operand, x) and same(plain, x) else None
 
 
+def as_tested(arm: SSAValue, test: c.BinaryOp) -> SSAValue:
+    """The side of `test` that is `arm` cast, or else `arm`."""
+    for side in (test.lhs, test.rhs):
+        cut = side.owner
+        if isinstance(cut, c.CastOp) and same(cut.operand, arm):
+            return side
+    return arm
+
+
 def chosen(select: c.SelectOp) -> None:
     """A choice that is a `min`, a `max` or an `abs`, as that, under the casts both its
-    arms had."""
+    arms had. An arm may lack the cast its side of the test has where the choice is set to
+    a place of that type, which casts it: `m = (int32_t)v <= m ? m : v;`."""
     test = select.cond.owner
     if not isinstance(test, c.BinaryOp) or test.op.data not in SMALLER:
         return
     then, otherwise, casts = peeled(select.then, select.otherwise)
     outer = casts[0].result.type if casts else then.type
-    if outer != select.result.type and not converted(select):
+    if outer != select.result.type and set_as(select) is None:
         return
+    if not casts and set_as(select) == test.lhs.type:
+        then, otherwise = as_tested(then, test), as_tested(otherwise, test)
     found = extreme(test, then, otherwise) or absolute(test, then, otherwise)
     if found is None:
         return
