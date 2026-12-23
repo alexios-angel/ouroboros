@@ -178,6 +178,9 @@ WAYS_OUT = {
     + LONG: (
         "if t {if t {.} else {. return}} else {if t {.} else {. return}} . if t {.} else {.} return"
     ),
+    # Nothing goes on from a call that never comes back, so that no loop is entered there.
+    "void exit(int); if (a == 77) goto x; while (a < b) { if (b == 1234) x: exit(1); a += 3; }"
+    " return a * 5;": "if t {. while t {if t {. return} else {.}} return} . return",
     # Written again, it has variables of its own, and the end of the function keeps its own.
     "if (a > 5) return 9; if (b > 1) { if (a < -5) return 3; b++; } b *= 7; return b ? 4 : 5;": (
         "if t {.} else {if t {if t {. return} else {.}} else {.} if t {.} else {.} return} return"

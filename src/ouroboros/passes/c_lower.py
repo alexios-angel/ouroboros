@@ -28,6 +28,7 @@ from xdsl.dialects.builtin import (
 from xdsl.dialects.builtin import i1 as TRUTH
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
+from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, high
@@ -669,6 +670,9 @@ class Lowering(Values):
         size = width if said.get("returns", True) else 0
         values = [value for value, _ in given]
         made = self.called(callee, values, size, (reals, size > 0 and is_real(returns)))
+        if isinstance(callee, str) and not comes_back(self.program, callee):
+            # What is written after it is never reached.
+            self.leave(None)
         # A function that gives nothing where its type says it does is asked for in vain.
         return made or (self.const(0, width) if width else None)
 

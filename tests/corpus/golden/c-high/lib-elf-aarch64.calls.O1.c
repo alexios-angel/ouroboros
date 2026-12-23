@@ -38,8 +38,9 @@ uint64_t fresh(void)
 
 void stops(uint32_t param_1)
 {
-    if (param_1 != 7) return;
-    exit(1);
+    if (param_1 == 7) {
+        exit(1);
+    }
 }
 
 int main(int argc, char **argv)

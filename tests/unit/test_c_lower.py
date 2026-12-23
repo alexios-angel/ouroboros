@@ -358,6 +358,32 @@ def test_a_function_gives_what_is_said_of_it_on_every_way_out(tmp_path: Path) ->
 
 @needs_clang
 @pytest.mark.parametrize(
+    ("source", "way_out"),
+    [
+        ("void abort(void); int f(int a) { abort(); return g(a); }", ["abort", 1]),
+        ("void abort(void); void f(int a) { abort(); g(a); }", ["abort", 0]),
+        (
+            "void abort(void); int f(int a) { return a ? g(a) : (abort(), 5); }",
+            ["g", "abort", 1, 1],
+        ),
+        # One of the program's own that has a library function's name does come back.
+        ("int err(int x) { return x; } int f(int a) { err(a); return g(a); }", ["err", "g", 1]),
+    ],
+)
+def test_nothing_goes_on_from_a_call_that_never_comes_back(
+    tmp_path: Path, source: str, way_out: list[str | int]
+) -> None:
+    with written(tmp_path, f"int g(int x) {{ return x; }} {source}") as program:
+        ops = operations(program, "f")
+    assert [
+        op.callee.data if isinstance(op, high.CallOp) else len(op.values)
+        for op in ops
+        if isinstance(op, high.CallOp | ReturnOp)
+    ] == way_out
+
+
+@needs_clang
+@pytest.mark.parametrize(
     ("source", "name"),
     [
         ("#include <stdlib.h>\nint f(int a) { return div(a, 3).quot; }", "div"),

@@ -967,21 +967,34 @@ def test_an_arm_whose_last_if_goes_elsewhere_both_ways_goes_elsewhere() -> None:
 def test_a_call_that_never_comes_back_is_a_statement_not_a_value_returned() -> None:
     f = Built(returns=U32)
     y, z, p = f.local("y"), f.local("z"), f.local("p", c.PointerType(U32))
-    for test, callee in ((y, "exit"), (z, "fail")):
+    for test, callee in ((y, "exit"), (z, "fail"), (y, "stub"), (z, "err")):
         with f.branch(f.read(test)):
             f.returning(f.call(callee, f.const(1)))
+    with f.branch(f.read(z)):
+        # What comes after such a call is never reached.
+        f.statement(f.call("exit", f.const(2)))
+        f.returning(f.const(0))
     with f.branch(f.read(y)):
         # A call by address is of no function known by name.
         f.returning(f.add(c.CallOp(operands=[[f.read(p)]], result_types=[U32])))
     f.returning(f.call("g"))
-    found = {"fail": SimpleNamespace(noreturn=True), "g": SimpleNamespace(noreturn=False)}
+    found = {
+        "fail": SimpleNamespace(noreturn=True, thunk=None),
+        "g": SimpleNamespace(noreturn=False, thunk=None),
+        "stub": SimpleNamespace(noreturn=True, thunk="exit"),
+        "err": SimpleNamespace(noreturn=False, thunk=None),
+    }
     context = SimpleNamespace(
         analysis=SimpleNamespace(program=SimpleNamespace(function_named=found.get))
     )
-    # `exit` is the C library's, and `fail` one of the program's found not to come back.
+    # `exit` is the C library's, `fail` one of the program's found not to come back, `stub`
+    # one that only goes on to `exit`, and `err` one of the program's that comes back.
     assert f.printed("c_returns", context=context).split("\n\n")[1] == (
         "    if (y) {\n        exit(1);\n    }\n"
         "    if (z) {\n        fail(1);\n    }\n"
+        "    if (y) {\n        stub(1);\n    }\n"
+        "    if (z) return err(1);\n"
+        "    if (z) {\n        exit(2);\n    }\n"
         "    if (y) return (*p)();\n"
         "    return g();\n}\n"
     )

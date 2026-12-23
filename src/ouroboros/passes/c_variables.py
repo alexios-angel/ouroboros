@@ -16,7 +16,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.analysis.flow import NORETURN_NAMES
+from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
@@ -680,10 +680,11 @@ def hoisted(branch: c.IfOp, ends: Set[Operation]) -> None:
 def never_returns(op: Operation | None, program: ProgramDB) -> bool:
     """Whether `op` is a call of a function that never comes back: one of the C library's
     (`exit`, `abort`) or one of the program's found not to."""
-    if not isinstance(op, c.CallOp) or op.callee is None:
-        return False
-    function = program.function_named(op.callee.data)
-    return op.callee.data in NORETURN_NAMES or (function is not None and function.noreturn)
+    return (
+        isinstance(op, c.CallOp)
+        and op.callee is not None
+        and not comes_back(program, op.callee.data)
+    )
 
 
 def returned_call(op: Operation, program: ProgramDB) -> None:
@@ -694,12 +695,24 @@ def returned_call(op: Operation, program: ProgramDB) -> None:
         Rewriter.replace_op(op, made)
 
 
+def last_calls(module: ModuleOp, program: ProgramDB) -> set[Operation]:
+    """The calls that never come back, each made a statement that no `return` follows."""
+    for op in list(module.walk()):
+        returned_call(op, program)
+    calls = (op for op in module.walk() if isinstance(op, c.ExprOp))
+    found: set[Operation] = {op for op in calls if never_returns(expression(op.value), program)}
+    for op in found:
+        if isinstance(op.next_op, c.ReturnOp):
+            Rewriter.erase_op(op.next_op)
+    return found
+
+
 @register_pass
 class Returns:
     """Returns a value from each arm that sets it where a variable only carries it to a
     `return`, takes away the `else` after an arm that goes elsewhere, and the `return;`
     that ends a function. A call that never comes back is a statement, not a value
-    returned."""
+    returned, and no `return` follows it."""
 
     name = "c_returns"
 
@@ -707,16 +720,7 @@ class Returns:
         if any(isinstance(op, c.LabelOp | c.GotoOp) for op in module.walk()):
             return  # a jump could reach a statement these move
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
-        ends: set[Operation] = set()
-        if context is not None:
-            program = context.analysis.program
-            for op in list(module.walk()):
-                returned_call(op, program)
-            ends.update(
-                op
-                for op in module.walk()
-                if isinstance(op, c.ExprOp) and never_returns(expression(op.value), program)
-            )
+        ends = set() if context is None else last_calls(module, context.analysis.program)
         for op in list(module.walk()):
             if isinstance(op, c.ReturnOp):
                 returned(op, function.returns, ends)

@@ -38,6 +38,15 @@ def never_returns(name: str | None) -> bool:
     return name in NORETURN_NAMES or mangled.never_returns(name or "")
 
 
+def comes_back(program: ProgramDB, name: str) -> bool:
+    """Whether a call of a function by its name returns to the caller. One of the program's
+    own goes by what was found of it, whatever a library's function of that name does."""
+    function = program.function_named(name)
+    if function is not None and (function.noreturn or not function.thunk):
+        return not function.noreturn
+    return not never_returns(name)
+
+
 def import_tag(pointer_size: int) -> int:
     return 0xF << (8 * pointer_size - IMPORT_TAG_SHIFT)
 
