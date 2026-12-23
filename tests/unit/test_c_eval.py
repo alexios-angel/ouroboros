@@ -312,6 +312,33 @@ def test_a_watched_operation_is_seen_with_the_variables_and_memory_it_met(
     assert seen.load(0x2000, 4) == value - 5 and found.reads == [(loaded.owner, 0x2000, 4)]
 
 
+def summed() -> tuple[Built, SSAValue, SSAValue]:
+    """`x = DAT_00003000; return DAT_00002000 + x;`, with `x` and the sum."""
+    f = Built(U32)
+    x = f.local("x")
+    f.statement(f.assign(x, f.read(name(f, "DAT_00003000", c.LValueType(U32)))))
+    total = operation(f, "+", f.read(name(f, "DAT_00002000", c.LValueType(U32))), f.read(x))
+    f.returning(total)
+    return f, x, total
+
+
+def test_an_expression_is_worked_out_again_with_what_a_run_noted(basic: Analysis) -> None:
+    """The sum with an `x` and a memory of another run, and the four bytes it reads; no
+    number where `x` is not known, where the expression holds an operation a run does not
+    follow, or where it calls something."""
+    f, x, total = summed()
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    machine.run(lambda key, kind: 7, Memory(basic.program, False, 1))
+    ops = list(total.owner.parent_block().ops)[:-1]
+    memory, read = Memory(basic.program, False, 1), set(range(0x2000, 0x2004))
+    memory.store(0x2000, 4, 1000)
+    assert machine.again(ops, {x: 5}, memory) == (1005, read)
+    assert machine.again(ops, {x: None}, memory) == (None, read)
+    for kind in (c.IntrinsicOp, c.CallOp):
+        made = kind(operands=[[total]], properties={"callee": StringAttr("g")}, result_types=[U32])
+        assert machine.again([*ops, made], {x: 5}, memory) == (None, read), kind.name
+
+
 def test_a_watched_statement_or_block_is_marked_where_it_is_first_come_to(
     basic: Analysis,
 ) -> None:

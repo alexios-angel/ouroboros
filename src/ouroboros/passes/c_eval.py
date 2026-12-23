@@ -419,6 +419,23 @@ class Machine:
             self.ran.why = "a jump out of no loop"
         return self.ran
 
+    def again(
+        self, ops: Iterable[Operation], variables: dict[Any, int | None], memory: Memory
+    ) -> tuple[int | None, set[int]]:
+        """What the operations of an expression that changes nothing come to where a run of
+        this machine noted `variables` and `memory`, and the bytes they read; no number
+        where one of them does what a run does not follow."""
+        self.answer = lambda key, kind: None
+        self.env, self.memory, self.ran = variables, memory, Ran()
+        value = None
+        try:
+            for op in ops:
+                value = self.OPS[type(op)](self, op)
+                self.at[op.results[0]] = value
+        except Stuck:
+            value = None
+        return value, {byte for _, at, size in self.ran.reads for byte in range(at, at + size)}
+
     # Types
 
     def kind(self, kind: Attribute) -> Kind:

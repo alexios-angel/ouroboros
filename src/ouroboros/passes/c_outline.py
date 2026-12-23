@@ -71,7 +71,7 @@ from ouroboros.passes.c_eval import (
     own,
 )
 from ouroboros.passes.c_idioms import LOOPS, drop, jumps, target
-from ouroboros.passes.c_variables import Copies, effects, emptied, variable
+from ouroboros.passes.c_variables import Copies, assignment, effects, emptied, variable
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.lift import spans_of
 from ouroboros.sleigh.language import DecodeError
@@ -579,12 +579,26 @@ def copied(top: Operation, dead: set[Operation], function: c.FuncOp) -> bool:
 
 @dataclass(slots=True)
 class Atom:
-    """An argument a call could be given: how it is written, its value in each test, and
-    how likely it is, 0 the likeliest."""
+    """An argument a call could be given: how it is written, its value in each test, how
+    likely it is, 0 the likeliest, and the bytes it reads itself in each test, where it
+    may read any."""
 
     recipe: tuple[Any, ...]
     values: tuple[int, ...]
     rank: int
+    reads: tuple[set[int], ...] = ()
+
+    def places(self) -> list[SSAValue]:
+        """The variables it reads."""
+        if self.recipe[0] == "start":
+            return [place for op in self.recipe[1:] for place in read_places(op)]
+        return [self.recipe[1]] if self.recipe[0] in ("read", "op", "cast") else []
+
+    def size(self) -> int:
+        """How many operations a call pays for it."""
+        if self.recipe[0] == "start":
+            return len(self.recipe) - 1
+        return 1 if self.recipe[0] in ("read", "const") else 3
 
 
 @dataclass(slots=True)
@@ -605,6 +619,10 @@ class Seen:
     )
     events: list[list[tuple[Any, ...]]] = field(default_factory=list)
     after: list[dict[int, int | None]] = field(default_factory=list)
+
+    def unread(self, given: tuple[Atom, ...], index: int) -> set[int]:
+        """The bytes the work read in one of the tests but those its arguments read."""
+        return self.reads[index].difference(*(atom.reads[index] for atom in given if atom.reads))
 
 
 class Inputs:
@@ -855,7 +873,7 @@ class Outliner:
             value, touched = seen.memo[key]
             if value is None or fit(value, kind) != seen.values[index]:
                 return False
-            if not seen.reads[index] <= touched:
+            if not seen.unread(given, index) <= touched:
                 return False
         return True
 
@@ -931,14 +949,13 @@ class Outliner:
 
     def saves(self, work: Work, given: tuple[Atom, ...], needs: Needs) -> bool:
         """Whether the call saves enough, with the variables its arguments read kept."""
-        read = [atom.recipe[1] for atom in given if atom.recipe[0] in ("read", "op", "cast")]
+        read = [place for atom in given for place in atom.places()]
         # Where the work is all the function does, its arguments read the parameters as
         # given, and keep nothing that sets them.
         after = needs.needed(set(work.gone), [] if work.whole else read)
         kept = [op for op in work.dead if op in after or any(o in after for o in op.walk())]
         saved = work.size - sum(1 for op in kept for _ in op.walk())
-        made = 1 + sum(1 if atom.recipe[0] in ("read", "const") else 3 for atom in given)
-        return saved - made >= GAIN
+        return saved - 1 - sum(atom.size() for atom in given) >= GAIN
 
     def replace(self, work: Work, function: Function | str, given: tuple[Atom, ...]) -> None:
         """Write `work` as a call of `function`, or as the abstraction it names."""
@@ -968,18 +985,20 @@ def works_out(row: cs.Abstraction, seen: Seen, kind: Kind, given: tuple[Atom, ..
     the work read memory a test made up only if `row` reads memory. A value given twice,
     or 0 in every test, makes an abstraction of a copy (`gcd(x, x)` and `gcd(x, 0)` are
     `x`), and is refused."""
-    if any(seen.reads) != row.reads or len({atom.values for atom in given}) < len(given):
+    tests = range(len(seen.values))
+    if any(seen.unread(given, index) for index in tests) != row.reads:
+        return False
+    if len({atom.values for atom in given}) < len(given):
         return False
     if not all(any(atom.values) for atom in given):
         return False
-    return all(
-        worked(row, [atom.values[index] for atom in given], seen, index, kind)
-        for index in range(len(seen.values))
-    )
+    return all(worked(row, given, seen, index, kind) for index in tests)
 
 
-def worked(row: cs.Abstraction, values: list[int], seen: Seen, index: int, kind: Kind) -> bool:
-    """Whether `row` of `values` gives the value seen in the test `index`, reading memory
+def worked(
+    row: cs.Abstraction, given: tuple[Atom, ...], seen: Seen, index: int, kind: Kind
+) -> bool:
+    """Whether `row` of `given` gives the value seen in the test `index`, reading memory
     as the test left it, and every byte the work read there."""
     touched: set[int] = set()
 
@@ -991,10 +1010,10 @@ def worked(row: cs.Abstraction, values: list[int], seen: Seen, index: int, kind:
     # target; only an algorithm that reads memory asks, to wrap an address. On a 32-bit
     # target a test whose string runs past the top of memory refuses the match; give each
     # argument its width if one needs it.
-    found = row.work(values, 64, load)
+    found = row.work([atom.values[index] for atom in given], 64, load)
     if found is None or fit(found, kind) != seen.values[index]:
         return False
-    return seen.reads[index] <= touched
+    return seen.unread(given, index) <= touched
 
 
 def unfixed(program: ProgramDB, address: int) -> bool:
@@ -1046,6 +1065,9 @@ def built(recipe: tuple[Any, ...]) -> list[Operation]:
             return [name, c.AddrOp(operands=[name.result], result_types=[c.PointerType(kind)])]
         start = c.PointerType(kind.element)
         return [name, c.ReadOp(operands=[name.result], result_types=[start])]
+    if recipe[0] == "start":
+        copies: dict[SSAValue, SSAValue] = {}
+        return [op.clone(copies) for op in recipe[1:]]
     place = recipe[1]
     held = c.held(place)
     kind = c.PointerType(held.element) if isinstance(held, c.ArrayType) else held
@@ -1066,8 +1088,8 @@ class Atoms:
     """The arguments a call standing for a piece of work could be given: the variables
     and arrays of the function, the addresses of the globals it names, its constants and
     small numbers, a variable the work reads with an operation and a constant the work
-    uses, and one it reads cast to a narrower whole number. Two that are equal in every
-    test are tried as one."""
+    uses, one it reads cast to a narrower whole number, and what the work first sets a
+    variable to. Two that are equal in every test are tried as one."""
 
     def __init__(
         self, outliner: Outliner, work: Work, seen: Seen, machine: Machine, needs: Needs
@@ -1107,7 +1129,7 @@ class Atoms:
             known = [self.value(recipe, index) for index in range(len(self.seen.tests))]
             values = tuple(value for value in known if value is not None)
             if len(values) == len(known) and values not in found:
-                found[values] = Atom(recipe, values, rank)
+                found[values] = Atom(recipe, values, rank, self.read_by(recipe))
         return list(found.values())[:ATOMS]
 
     def recipes(self) -> list[tuple[tuple[Any, ...], int]]:
@@ -1122,6 +1144,7 @@ class Atoms:
             for symbol, number in sorted(self.pairs | self.other_pairs)
         ]
         found += [(("read", place), 0 if place in self.inputs else 2) for place in places]
+        found += [(("start", *ops), 1) for ops in self.starts()]
         found += [
             (("cast", place, kind), 1)
             for place in self.inputs
@@ -1139,6 +1162,13 @@ class Atoms:
         }
         return found + [(("addr", op), 2) for op in names.values()]
 
+    def starts(self) -> list[list[Operation]]:
+        """What works out each value the work sets a variable to outside a loop: a walk
+        along a string starts at what its function was given, and moves the variable on."""
+        made = [assignment(op) for op in self.work.dead]
+        found = [subtree(cast(Operation, op.value.owner))[::-1] for op in made if op is not None]
+        return [ops for ops in found if not effects(ops)]
+
     @staticmethod
     def all_constants(function: c.FuncOp) -> set[int]:
         return {
@@ -1153,6 +1183,8 @@ class Atoms:
             return recipe[1]
         if recipe[0] == "addr":
             return machine.name(recipe[1])[0]
+        if recipe[0] == "start":
+            return self.again(recipe, index)[0]
         number = self.read(recipe[1], index)
         if recipe[0] == "read":
             return number
@@ -1162,6 +1194,20 @@ class Atoms:
         return machine.operated(
             recipe[2], number, kind, recipe[3], machine.kind(int_type(recipe[3]))
         )
+
+    def read_by(self, recipe: tuple[Any, ...]) -> tuple[set[int], ...]:
+        """The bytes an argument reads in each test, where it is more than a variable."""
+        if recipe[0] != "start":
+            return ()
+        return tuple(self.again(recipe, index)[1] for index in range(len(self.seen.tests)))
+
+    def again(self, recipe: tuple[Any, ...], index: int) -> tuple[int | None, set[int]]:
+        """What the operations of a `start` come to where the call is written, and the bytes
+        they read."""
+        variables = self.seen.variables[index]
+        if self.work.whole:
+            variables = {place: self.entry(place, index) for place in self.given}
+        return self.machine.again(recipe[1:], variables, self.seen.memories[index])
 
     def read(self, place: SSAValue, index: int) -> int | None:
         """A variable's value, or an array's address, where the work was worked out."""
@@ -1363,8 +1409,7 @@ def own_bytes(memory: Memory) -> dict[int, int | None]:
 
 def spares(span: Span, given: tuple[Atom, ...]) -> bool:
     """Whether a call saves enough operations over the statements it stands for."""
-    made = 2 + (span.live is not None)
-    made += sum(1 if atom.recipe[0] in ("read", "const") else 3 for atom in given)
+    made = 2 + (span.live is not None) + sum(atom.size() for atom in given)
     return span.size - made >= GAIN
 
 
@@ -1446,12 +1491,9 @@ class Replayed:
 
     def agrees(self, function: Function, given: tuple[Atom, ...]) -> bool:
         """Whether `function` given `given` does what the statements did in every test."""
-        return all(
-            self.does(function, [atom.values[index] for atom in given], index)
-            for index in range(len(self.seen.tests))
-        )
+        return all(self.does(function, given, index) for index in range(len(self.seen.tests)))
 
-    def does(self, function: Function, arguments: list[int], index: int) -> bool:
+    def does(self, function: Function, given: tuple[Atom, ...], index: int) -> bool:
         """Whether `function` does what the statements did in one test: the same calls and
         stores outside the run's own memory, in order; the run's own memory as they left
         it; what they set the variable read after them to; and a read of every byte they
@@ -1460,6 +1502,7 @@ class Replayed:
         vm = Replay(self.outliner.analysis)
         vm.events, vm.at, vm.homes = seen.events[index], 0, self.homes
         budget = FLOOR + PER_STATEMENT * seen.spent[index]
+        arguments = [atom.values[index] for atom in given]
         vm.memory = self.outliner.started(vm, arguments, seen.memories[index], budget)
         vm.on_call, vm.on_store = answered, matched
         try:
@@ -1475,7 +1518,9 @@ class Replayed:
                 why = RETURNED if answered(vm, vm.target) else why
         except _Impure:
             return False
-        if why != RETURNED or vm.at < len(vm.events) or not seen.reads[index] <= vm.read:
+        if why != RETURNED or vm.at < len(vm.events):
+            return False
+        if not seen.unread(given, index) <= vm.read:
             return False
         if own_bytes(vm.memory) != seen.after[index]:
             return False

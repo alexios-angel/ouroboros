@@ -780,10 +780,20 @@ def test_a_function_stands_for_statements_that_make_its_calls_and_stores(arm: An
             seen, events=[[new for event in each for new in change(event)] for each in seen.events]
         )
         assert not Replayed(found.outliner, span, other, machine).agrees(apply, given), why
-    other = replace(seen, reads=[reads | {0x10} for reads in seen.reads])
-    assert not Replayed(found.outliner, span, other, machine).agrees(apply, given), "a read more"
     runs = found.outliner.tested(machine, frozenset([span.statements[0], span.end]))
     assert span_seen(span, runs[: ENOUGH - 1], arm.program) is None, "too few tests"
+
+
+def test_a_function_reads_what_the_statements_read_but_for_what_an_argument_reads(
+    arm: Analysis,
+) -> None:
+    found, span, seen, machine = replayed(arm, lambda span: span.calls == {"*"})
+    first, *rest = argc_and(seen, machine, 6, 7)
+    more = replace(seen, reads=[reads | {0x10} for reads in seen.reads])
+    replay = Replayed(found.outliner, span, more, machine)
+    assert not replay.agrees(named_in(arm, "apply"), (first, *rest))
+    reading = replace(first, reads=({0x10},) * len(seen.tests))
+    assert replay.agrees(named_in(arm, "apply"), (reading, *rest))
 
 
 def raised_after_the_first_test(given: tuple[Atom, ...]) -> tuple[Atom, ...]:
@@ -1147,11 +1157,9 @@ def measured() -> Built:
     return f
 
 
-def hashed() -> Built:
-    """`h = 0x811c9dc5; while (*p != 0) { h = (h ^ *p) * 0x1000193; p++; } return h;`, the
-    FNV-1a hash of 32 bits of the string `p`."""
-    f = Built(U32)
-    p = param(f, "p", BYTES)
+def hashing(f: Built, p: SSAValue) -> SSAValue:
+    """`h = 0x811c9dc5; while (*p != 0) { h = (h ^ *p) * 0x1000193; p++; }`, which leaves
+    the FNV-1a hash of 32 bits of the string `p` in the variable this gives."""
     h = f.local("h", U32)
     f.statement(f.assign(h, number(f, 0x811C9DC5, U32)))
     first = f.add(c.DerefOp(operands=[f.read(p)], result_types=[c.LValueType(U8)]))
@@ -1161,7 +1169,14 @@ def hashed() -> Built:
         mixed = f.binary("^", f.read(h), widened)
         f.statement(f.assign(h, f.binary("*", mixed, number(f, 0x01000193, U32))))
         stepped(f, p)
-    f.returning(f.read(h))
+    return h
+
+
+def hashed() -> Built:
+    """`return` of the hash of `p`, a parameter."""
+    f = Built(U32)
+    p = param(f, "p", BYTES)
+    f.returning(f.read(hashing(f, p)))
     return f
 
 
@@ -1182,18 +1197,133 @@ def test_a_string_walked_to_its_zero_is_the_algorithm_of_it_where_the_output_ask
         assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted), options
     (made,) = applied_in(f.function)
     assert made.abstraction.data == name and given_names(made) == [given]
-    machines = [Machine(g.function, data.program, data.pointer_size, {}) for g in (built(), f)]
+    answer_alike(data, built(), f)
+
+
+def answer_alike(data: Analysis, *built: Built) -> None:
+    """Whether functions of a pointer give one number for the memory each test makes up."""
+    machines = [Machine(f.function, data.program, data.pointer_size, {}) for f in built]
     for seed in range(4):
         pointer = {("param", 0): 0x10_0000_0000 + seed * 0x1000}
         runs = [
             machine.run(
-                lambda key, kind, pointer=pointer: pointer[key],
+                lambda key, kind, pointer=pointer: pointer.get(key),
                 Memory(data.program, False, seed),
                 200_000,
             )
             for machine in machines
         ]
-        assert all(run.finished for run in runs) and runs[0].value == runs[1].value, seed
+        assert all(run.finished for run in runs) and len({run.value for run in runs}) == 1, seed
+
+
+def hashed_first(noted: bool, moved: bool) -> Built:
+    """`p = *names;` and the hash of `p`; where `noted`, after a call of `note`, so that the
+    hash is not all the function does; where `moved`, with `names++;` after `p` is set."""
+    f = Built(U32)
+    names = param(f, "names", c.PointerType(BYTES))
+    p = f.local("p", BYTES)
+    if noted:
+        f.statement(f.call("note"))
+    first = f.add(c.DerefOp(operands=[f.read(names)], result_types=[c.LValueType(BYTES)]))
+    f.statement(f.assign(p, f.read(first)))
+    if moved:
+        stepped(f, names)
+    f.returning(f.read(hashing(f, p)))
+    return f
+
+
+@pytest.mark.parametrize(
+    ("noted", "moved", "wanted"),
+    [(False, False, 1), (False, True, 1), (True, False, 1), (True, True, 0)],
+)
+def test_a_string_walked_in_place_is_given_as_what_the_walk_starts_at(
+    data: Analysis, noted: bool, moved: bool, wanted: int
+) -> None:
+    """The walk leaves `p` at the string's end, so the hash is of `*names`, which the call
+    then reads itself. `*names` is another string once `names` has moved on, unless the hash
+    is all the function does, and nothing is left that moves it."""
+    f = hashed_first(noted, moved)
+    context = FunctionContext(data, named_in(data, "main").entry, ABSTRACT)
+    c_outline.Outline().apply(ModuleOp([f.function]), context)
+    loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+    assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted)
+    for made in applied_in(f.function):
+        (read,) = (cast(c.ReadOp, value.owner) for value in made.arguments)
+        assert isinstance(read.place.owner, c.DerefOp), "of `*names`"
+    answer_alike(data, hashed_first(noted, moved), f)
+
+
+def arguments_of(basic: Analysis, f: Built, top: SSAValue) -> Atoms:
+    """The arguments for all that `f` does before it returns `top`."""
+    needs, gone = Needs(f.function), subtree(top.owner)
+    work = Work(top.owner, gone, needs.statements[:-1], len(gone))
+    outliner = outliner_of(basic, f)
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    seen = outliner.seen(work, outliner.tested(machine, frozenset([top.owner])))
+    assert seen is not None
+    return Atoms(outliner, work, seen, machine, needs)
+
+
+def test_an_operation_on_a_variable_is_tried_before_what_a_variable_starts_at(
+    basic: Analysis,
+) -> None:
+    """`y = x * 12;` makes `x * 12` an argument both ways; the first has no cast a compiler
+    put around it."""
+    f = Built(U32)
+    x, y = param(f, "x", U32), f.local("y", U32)
+    f.statement(f.assign(y, f.binary("*", f.read(x), f.const(12))))
+    top = f.binary("%", f.read(y), f.const(7))
+    f.returning(top)
+    atoms = arguments_of(basic, f, top)
+    kinds = [recipe[0] for recipe, _ in atoms.recipes() if atoms.value(recipe, 0) not in (None, 0)]
+    assert "start" in kinds and "start" not in {atom.recipe[0] for atom in atoms.made()}
+
+
+def test_what_a_variable_starts_at_is_no_argument_where_it_changes_something(
+    basic: Analysis,
+) -> None:
+    """Of `y = x + 1; y = x++; y = g();` the first alone can be worked out once more."""
+    f = Built(U32)
+    x, y = param(f, "x", U32), f.local("y", U32)
+    first = f.binary("+", f.read(x), f.const(1))
+    f.statement(f.assign(y, first))
+    properties = {"op": StringAttr("+"), "post": IntAttr(1)}
+    moved = f.add(c.StepOp(operands=[x], properties=properties, result_types=[U32]))
+    f.statement(f.assign(y, moved))
+    f.statement(f.assign(y, f.call("g")))
+    top = f.read(y)
+    f.returning(top)
+    assert [ops[-1] for ops in arguments_of(basic, f, top).starts()] == [first.owner]
+
+
+def test_an_argument_costs_what_it_works_out_and_keeps_what_it_reads() -> None:
+    f = Built(U32)
+    x, y = f.local("x"), f.local("y")
+    ops = tuple(made(f, f.binary("+", f.read(x), f.binary("*", f.read(y), f.const(3))))[:-1])
+    recipes: list[tuple[tuple[Any, ...], list[SSAValue], int]] = [
+        (("start", *ops), [x, y], 5),
+        (("read", x), [x], 1),
+        (("op", x, "+", 1), [x], 3),
+        (("cast", x, U8), [x], 3),
+        (("const", 1, U32), [], 1),
+        (("addr", kept(U32)), [], 3),
+    ]
+    for recipe, places, size in recipes:
+        atom = Atom(recipe, (1,), 0)
+        assert (atom.places(), atom.size()) == (places, size), recipe[0]
+
+
+def test_a_byte_an_argument_reads_itself_is_not_asked_of_what_it_is_given_to(
+    basic: Analysis,
+) -> None:
+    """Work that reads a byte is no `gcd`, which reads none, of the program or as an
+    algorithm, unless the byte is one that an argument of the call reads."""
+    memory = Memory(basic.program, False, 0)
+    seen, kind = Seen([0], [6], [{}], [memory], [{0x10}], [1]), (32, False, 0)
+    a, b = constants(12, 18)
+    for first, wanted in ((a, False), (replace(a, reads=({0x10},)), True)):
+        found = outliner_of(basic).agrees(named_in(basic, "gcd"), (first, b), seen, kind)
+        assert found == wanted == works_out(cs.ABSTRACTIONS["gcd"], seen, kind, (first, b))
 
 
 def counted(asking: Callable[[Built, SSAValue], SSAValue] | None = None) -> Built:
@@ -1304,6 +1434,8 @@ def test_an_algorithm_that_reads_memory_reads_every_byte_the_work_read(data: Ana
     assert not works_out(length, replace(seen, reads=[set(), set()]), kind, (s,))
     past = [seen.reads[0] | {STARTS[0] + 9}, seen.reads[1]]
     assert not works_out(length, replace(seen, reads=past), kind, (s,))
+    reading = replace(s, reads=({STARTS[0] + 9}, set()))
+    assert works_out(length, replace(seen, reads=past), kind, (reading,)), "its argument did"
     # Bytes read up to one nobody knows, where `strlen` stops with no answer.
     seen.memories[1][STARTS[1] + 2] = None
     cut = [seen.reads[0], set(range(STARTS[1], STARTS[1] + 3))]
