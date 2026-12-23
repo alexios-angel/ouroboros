@@ -343,8 +343,9 @@ class CSyntax(Printer):
         return f"{declared} {name};"
 
     def switch(self, op: scf.IndexSwitchOp) -> None:
-        self.line(f"switch ({self.wrap(op.arg, LOOSEST)}) {{")
-        for value, region in zip(op.cases.get_values(), op.case_regions, strict=True):
+        text, numbers = self.cases(op)
+        self.line(f"switch ({text}) {{")
+        for value, region in zip(numbers, op.case_regions, strict=True):
             self.line(f"case {value}:")
             self.lines += self.nested(region, op.results)
             self.line(INDENT + "break;")
@@ -379,11 +380,11 @@ class CSyntax(Printer):
             self.depth -= 1
             self.line("}")
         elif isinstance(op, cf.SwitchOp):
-            self.line(f"switch ({self.wrap(op.flag, LOOSEST)}) {{")
+            text, numbers = self.cases(op)
+            self.line(f"switch ({text}) {{")
             taken = 0
-            values = op.case_values.get_values() if op.case_values is not None else ()
             sizes = op.case_operand_segments.get_values() if op.case_values is not None else ()
-            for value, block, size in zip(values, op.case_blocks, sizes, strict=True):
+            for value, block, size in zip(numbers, op.case_blocks, sizes, strict=True):
                 self.line(f"case {value}:")
                 self.depth += 1
                 self.go(block, op.case_operands[taken : taken + size])

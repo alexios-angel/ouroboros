@@ -12,9 +12,10 @@ rev.ng's `SwitchToStatements` decides it before its C dialect is made: one
 set of rules, so that both say the same.
 
 Which variables are signed is decided here too, from how they are compared,
-divided and widened: a variable read as signed and never as unsigned is. So is
-which hold floating-point numbers: those worked out or read by an operation on
-such numbers, and every variable one of them is copied to or from.
+divided and widened, and from the cases of a `switch` on one: a variable read
+as signed and never as unsigned is. So is which hold floating-point numbers:
+those worked out or read by an operation on such numbers, and every variable
+one of them is copied to or from.
 """
 
 from __future__ import annotations
@@ -100,6 +101,34 @@ _COMPUTES = fits(Compute)
 def bits_of(value: SSAValue) -> int:
     kind = value.type
     return kind.width.data if isinstance(kind, IntegerType) else 64
+
+
+def numbered(op: cf.SwitchOp | scf.IndexSwitchOp) -> tuple[SSAValue, bool | None, list[int]]:
+    """What a `switch` goes by, whether it is a signed number, and the number of each case read
+    the same way. What was meant is the reading that has the cases closer together, or nearer
+    to zero; None says that both readings are the same."""
+    flag = op.operands[0]
+    if isinstance(flag.owner, IndexCastUIOp):
+        flag = flag.owner.operands[0]
+    held = op.case_values if isinstance(op, cf.SwitchOp) else op.cases
+    signed = [int(number) for number in held.get_values()] if held is not None else []
+    plain = [number % (1 << bits_of(flag)) for number in signed]
+    if signed == plain:
+        return flag, None, plain
+    keeps = max(signed) < 0 or max(signed) - min(signed) < max(plain) - min(plain)
+    return flag, keeps, signed if keeps else plain
+
+
+def read_as(op: Operation) -> tuple[Sequence[SSAValue], bool | None]:
+    """The values that `op` reads as signed numbers, or as unsigned ones where this says False."""
+    if isinstance(op, cf.SwitchOp | scf.IndexSwitchOp):
+        flag, keeps, _ = numbered(op)
+        return (flag,), keeps
+    name = OPCODES[opcode_of(op) or 0] if _COMPUTES(type(op)) else ""
+    if name not in SIGNED_READS and name not in UNSIGNED_READS:
+        return (), None
+    inputs = cast(Compute, op).inputs
+    return inputs[:1] if name in ("INT_SRIGHT", "INT_RIGHT") else inputs, name in SIGNED_READS
 
 
 def fork_sides(cond: SSAValue, forks: Container[str]) -> tuple[str, str] | None:
@@ -233,14 +262,9 @@ class Statements:
         signed: set[object] = set()
         unsigned: set[object] = set()
         for op in ops:
-            if not _COMPUTES(type(op)):
-                continue
-            name = OPCODES[opcode_of(op) or 0]
-            if name in SIGNED_READS or name in UNSIGNED_READS:
-                inputs = cast(Compute, op).inputs
-                read = inputs[:1] if name in ("INT_SRIGHT", "INT_RIGHT") else inputs
-                into = signed if name in SIGNED_READS else unsigned
-                into.update(self.sign_key(value) for value in read)
+            read, keeps = read_as(op)
+            if keeps is not None:
+                (signed if keeps else unsigned).update(map(self.sign_key, read))
         webs = self.webs(ops)
         self.signed_keys = webs.spread(signed) - webs.spread(unsigned)
 

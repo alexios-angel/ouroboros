@@ -63,6 +63,7 @@ from ouroboros.passes.statements import (
     Statements,
     bits_of,
     fork_sides,
+    numbered,
     real_places,
 )
 from ouroboros.passes.types import called_as
@@ -415,6 +416,11 @@ class Printer(Statements, ABC):
                 return f"({text})" if own > level else text
         text, own = self.cast(kind, self.wrap(inner, UNARY))
         return f"({text})" if own > level else text
+
+    def cases(self, op: cf.SwitchOp | scf.IndexSwitchOp) -> tuple[str, list[int]]:
+        """What a `switch` goes by, as text, and the number of each case."""
+        flag, signed, numbers = numbered(op)
+        return self.signed(flag, LOOSEST) if signed else self.wrap(flag, LOOSEST), numbers
 
     def condition(self, value: SSAValue, negate: bool = False) -> tuple[str, int]:
         """A value as a truth, optionally the other way round."""

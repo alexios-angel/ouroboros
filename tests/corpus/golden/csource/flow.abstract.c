@@ -35,7 +35,7 @@ int32_t looped(int32_t param_1)
     return local_3;
 }
 
-int32_t cased(uint32_t param_1)
+int32_t cased(int32_t param_1)
 {
     uint32_t local_1;
     uint32_t local_2;

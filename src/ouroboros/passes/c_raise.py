@@ -54,6 +54,7 @@ from ouroboros.passes.statements import (
     bits_of,
     fork_sides,
     handed_on,
+    numbered,
     real_places,
 )
 from ouroboros.passes.types import called_as
@@ -834,15 +835,20 @@ class Raiser(TreeBuilder, Statements):
         if tuple(op.cases.get_values()) == (0,):
             self.zero_or_not(op)
             return
-        test = self.expressed(partial(self.value, op.arg))
+        test, numbers = self.choice(op)
         cases = []
         for region in op.case_regions:
             case = self.nested(region, op.results)
             case.add_op(c.BreakOp())
             cases.append(Region(case))
         default = Region(self.nested(op.default_region, op.results))
-        values = ArrayAttr([IntAttr(value) for value in op.cases.get_values()])
-        self.emit(c.SwitchOp(properties={"values": values}, regions=[test, default, cases]))
+        self.emit(c.SwitchOp(properties=numbers, regions=[test, default, cases]))
+
+    def choice(self, op: cf.SwitchOp | scf.IndexSwitchOp) -> tuple[Region, dict[str, Attribute]]:
+        """What a `switch` goes by, and the number of each case."""
+        flag, signed, numbers = numbered(op)
+        test = self.expressed(partial(self.signed if signed else self.value, flag))
+        return test, {"values": ArrayAttr([IntAttr(number) for number in numbers])}
 
     def zero_or_not(self, op: scf.IndexSwitchOp) -> None:
         """A `switch` with one case, for 0, as an `if` on its value as a truth: what the
@@ -950,8 +956,7 @@ class Raiser(TreeBuilder, Statements):
             self.switched(op)
 
     def switched(self, op: cf.SwitchOp) -> None:
-        test = self.expressed(partial(self.value, op.flag))
-        values = op.case_values.get_values() if op.case_values is not None else ()
+        test, numbers = self.choice(op)
         sizes = op.case_operand_segments.get_values() if op.case_values is not None else ()
         cases = []
         taken = 0
@@ -960,7 +965,6 @@ class Raiser(TreeBuilder, Statements):
             cases.append(Region(self.collected(partial(self.go, block, handed))))
             taken += size
         default = Region(self.collected(partial(self.go, op.default_block, op.default_operands)))
-        numbers = {"values": ArrayAttr([IntAttr(value) for value in values])}
         self.emit(c.SwitchOp(properties=numbers, regions=[test, default, cases]))
 
     # The whole function

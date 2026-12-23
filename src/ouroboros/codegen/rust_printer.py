@@ -18,7 +18,6 @@ from ouroboros.codegen.printer import (
     BINARY,
     EQUALITY,
     INDENT,
-    LOOSEST,
     OPPOSITE,
     PRIMARY,
     UNARY,
@@ -176,9 +175,10 @@ class RustSyntax(Printer):
         return f"let mut {name}: {declared} = {start};"
 
     def switch(self, op: scf.IndexSwitchOp) -> None:
-        self.line(f"match {self.wrap(op.arg, LOOSEST)} {{")
+        text, numbers = self.cases(op)
+        self.line(f"match {text} {{")
         self.depth += 1
-        for value, region in zip(op.cases.get_values(), op.case_regions, strict=True):
+        for value, region in zip(numbers, op.case_regions, strict=True):
             self.line(f"{value} => {{")
             self.lines += self.nested(region, op.results)
             self.line("}")
@@ -222,12 +222,12 @@ class RustSyntax(Printer):
             self.depth -= 1
             self.line("}")
         elif isinstance(op, cf.SwitchOp):
-            self.line(f"match {self.wrap(op.flag, LOOSEST)} {{")
+            text, numbers = self.cases(op)
+            self.line(f"match {text} {{")
             self.depth += 1
             taken = 0
-            values = op.case_values.get_values() if op.case_values is not None else ()
             sizes = op.case_operand_segments.get_values() if op.case_values is not None else ()
-            for value, block, size in zip(values, op.case_blocks, sizes, strict=True):
+            for value, block, size in zip(numbers, op.case_blocks, sizes, strict=True):
                 self.arm(str(value), block, op.case_operands[taken : taken + size])
                 taken += size
             self.arm("_", op.default_block, op.default_operands)
