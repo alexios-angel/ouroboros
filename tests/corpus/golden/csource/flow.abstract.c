@@ -10,56 +10,29 @@ uint32_t numbers[6] = {4, 15, 27, 38, 0, 6};
 
 int32_t looped(int32_t param_1)
 {
-    uint32_t local_1 = 0;
-    int32_t local_2 = 0;
-    uint32_t local_3;
-    bool local_4;
-    bool local_5;
-    uint32_t local_6;
-    while (1) {
-        if (local_2 < param_1) {
-            if ((uint32_t)(local_2 % 3) == 1) {
-                local_3 = local_1;
-                local_4 = false;
-            } else if (local_2 > 20) {
-                local_4 = true;
-            } else {
-                local_3 = local_1 + local_2;
-                local_4 = false;
-            }
-            if (local_4) {
-                local_5 = false;
-            } else {
-                local_6 = local_2 + 1;
-                local_5 = true;
-            }
-        } else {
-            local_5 = false;
+    int32_t local_1 = 0;
+    for (int32_t local_2 = 0; local_2 < param_1; local_2++) {
+        if ((uint32_t)(local_2 % 3) != 1) {
+            if (local_2 > 20) break;
+            local_1 += local_2;
         }
-        if (!local_5) break;
-        local_1 = local_3;
-        local_2 = local_6;
     }
-    int32_t local_7 = local_1;
-    uint32_t local_8;
-    bool local_9;
-    do {
-        local_8 = local_7 - 1;
-        local_9 = local_7 >= 10;
-        local_7 = local_8;
-    } while (local_9);
-    uint32_t local_10 = param_1;
+    int32_t local_3;
     while (1) {
-        uint32_t local_11 = local_10 - 1;
-        if (local_10 == 0) break;
-        local_8 += local_11;
-        local_10 = local_11;
+        local_3 = local_1 - 1;
+        if (local_1 < 10) break;
+        local_1 = local_3;
     }
-    int32_t local_12 = local_8;
+    while (1) {
+        int32_t local_4 = param_1 - 1;
+        if (param_1 == 0) break;
+        local_3 += local_4;
+        param_1 = local_4;
+    }
     do {
-        local_12 = ((local_12 & 0x1) != 0 ? local_12 : (uint32_t)(local_12 / 2)) - 1;
-    } while (local_12 > 100);
-    return local_12;
+        local_3 = ((local_3 & 0x1) != 0 ? local_3 : (uint32_t)(local_3 / 2)) - 1;
+    } while (local_3 > 100);
+    return local_3;
 }
 
 int32_t cased(uint32_t param_1)
@@ -267,82 +240,17 @@ void copied(uint8_t *param_1, uint8_t *param_2, int32_t param_3)
 int32_t searched(uint32_t param_1)
 {
     int32_t local_1 = 0;
-    uint32_t local_4;
-    bool local_5;
-    uint32_t local_6;
-    uint32_t local_7;
-    uint32_t local_8;
-    uint32_t local_9;
-    bool local_10;
-    uint32_t local_11;
-    uint32_t local_12;
-    bool local_13;
-    uint32_t local_14;
-    uint32_t local_15;
-    do {
-        int32_t local_2 = 1;
-        do {
-            if (local_2 < 10) {
-                int32_t local_3 = local_2;
-                do {
-                    if (local_3 < 10) {
-                        if (local_2 * local_3 == param_1) {
-                            local_4 = 1;
-                            local_5 = false;
-                        } else {
-                            local_6 = local_3 + 1;
-                            local_4 = 0;
-                            local_5 = true;
-                        }
-                    } else {
-                        local_4 = 2;
-                        local_5 = false;
-                    }
-                    local_7 = local_3;
-                    local_3 = local_6;
-                } while (local_5);
-                switch (local_4) {
-                case 1:
-                    local_9 = 1;
-                    local_10 = false;
-                    break;
-                default:
-                    local_8 = local_2 + 1;
-                    local_9 = 0;
-                    local_10 = true;
-                }
-            } else {
-                local_9 = 2;
-                local_10 = false;
+    while (1) {
+        for (int32_t local_2 = 1; local_2 < 10; local_2++) {
+            for (int32_t local_3 = local_2; local_3 < 10; local_3++) {
+                if (local_2 * local_3 == param_1) return local_1 * 100 + local_2 * 10 + local_3;
             }
-            local_11 = local_2;
-            local_2 = local_8;
-        } while (local_10);
-        switch (local_9) {
-        case 1:
-            local_12 = 2;
-            local_13 = false;
-            break;
-        default:
-            if (local_1 < 3) {
-                param_1++;
-                local_12 = 0;
-                local_13 = true;
-            } else {
-                local_12 = 1;
-                local_13 = false;
-            }
-            local_14 = local_1 + 1;
         }
-        local_15 = local_1;
-        local_1 = local_14;
-    } while (local_13);
-    switch (local_12) {
-    case 1:
-        return 0xffffffff;
-    default:
-        return local_15 * 100 + local_11 * 10 + local_7;
+        if (local_1 >= 3) break;
+        local_1++;
+        param_1++;
     }
+    return 0xffffffff;
 }
 
 int32_t called(int32_t param_1)
@@ -363,70 +271,26 @@ void reported(uint32_t param_1)
 int32_t left(uint32_t *param_1, int32_t param_2)
 {
     uint32_t local_1 = 0;
-    int32_t local_2 = 0;
-    uint32_t local_5;
-    uint32_t local_6;
-    bool local_7;
-    uint32_t local_8;
-    uint32_t local_9;
-    uint32_t local_10;
-    uint32_t local_11;
-    bool local_12;
-    uint32_t local_13;
-    do {
-        if (local_2 < param_2) {
-            uint32_t local_3 = param_1[local_2];
-            if (local_3 != 0) {
-                int32_t local_4 = local_3;
-                do {
-                    if (local_4 > 9) {
-                        local_5 = local_4 - 10;
-                        if (local_4 == 15) {
-                            local_6 = 2;
-                            local_7 = false;
-                        } else if (local_4 == 17) {
-                            local_6 = 1;
-                            local_7 = false;
-                        } else {
-                            local_6 = 0;
-                            local_7 = true;
-                        }
-                        local_8 = local_5;
-                    } else {
-                        local_8 = local_4;
-                        local_6 = 1;
-                        local_7 = false;
-                    }
-                    local_4 = local_5;
-                } while (local_7);
-                switch (local_6) {
-                case 1:
-                    local_9 = local_1 + local_8;
-                    break;
-                default:
-                    local_9 = local_1;
+    int32_t local_4;
+    for (int32_t local_2 = 0; local_2 < param_2; local_2++) {
+        int32_t local_3 = param_1[local_2];
+        if (local_3 == 0) return local_1;
+        while (1) {
+            if (local_3 > 9) {
+                local_4 = local_3 - 10;
+                if (local_3 == 15) break;
+                if (local_3 != 17) {
+                    local_3 = local_4;
+                    continue;
                 }
-                local_10 = local_2 + 1;
-                local_11 = 0;
-                local_12 = true;
             } else {
-                local_11 = 1;
-                local_12 = false;
+                local_4 = local_3;
             }
-        } else {
-            local_11 = 2;
-            local_12 = false;
+            local_1 += local_4;
+            break;
         }
-        local_2 = local_10;
-        local_13 = local_1;
-        local_1 = local_9;
-    } while (local_12);
-    switch (local_11) {
-    case 1:
-        return local_13;
-    default:
-        return -local_13;
     }
+    return -local_1;
 }
 
 int own_main(int argc, uint64_t *argv)

@@ -13,15 +13,16 @@ volatile uint64_t total; /* shared by main, worker; written without a lock */
 
 uint64_t worker(int64_t param_1)
 {
-    if (param_1 > 0) {
-        uint64_t local_1 = 0;
-        uint64_t local_2 = total;
-        do {
-            local_2 += local_1;
-            local_1++;
-        } while (param_1 != local_1);
-        total = local_2;
+    if (param_1 <= 0) return 0;
+    uint64_t local_1 = 0;
+    uint64_t local_2 = total;
+    while (1) {
+        uint64_t local_3 = local_1 + 1;
+        local_2 += local_1;
+        if (param_1 == local_3) break;
+        local_1 = local_3;
     }
+    total = local_2;
     return 0;
 }
 

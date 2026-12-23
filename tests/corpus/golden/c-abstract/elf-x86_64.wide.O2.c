@@ -47,37 +47,28 @@ uint128_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t 
 
 double average(double *param_1, int32_t param_2)
 {
-    bool local_1;
-    double local_2;
+    double local_1;
 
     if (param_2 <= 0) {
-        local_1 = param_2 == 0;
-        local_2 = 0.0;
+        if (param_2 == 0) return 0.0;
+        local_1 = 0.0;
     } else {
-        double *local_3 = param_1 + (int64_t)param_2;
-        double local_4;
-        bool local_5;
+        double *local_2 = param_1 + (int64_t)param_2;
         if ((param_2 & 0x1) == 0) {
-            local_4 = 0.0;
-            local_5 = false;
+            local_1 = 0.0;
         } else {
-            local_4 = 0.0 + *param_1;
+            local_1 = 0.0 + *param_1;
             param_1++;
-            local_5 = param_1 == local_3;
-            local_2 = local_4;
+            if (param_1 == local_2) return local_1 / (double)param_2;
         }
-        if (!local_5) {
-            while (1) {
-                double *local_6 = param_1 + 2;
-                local_4 = local_4 + *param_1 + param_1[1];
-                if (local_6 == local_3) break;
-                param_1 = local_6;
-            }
-            local_2 = local_4;
+        while (1) {
+            double *local_3 = param_1 + 2;
+            local_1 = local_1 + *param_1 + param_1[1];
+            if (local_3 == local_2) break;
+            param_1 = local_3;
         }
-        local_1 = false;
     }
-    return local_1 ? 0.0 : local_2 / (double)param_2;
+    return local_1 / (double)param_2;
 }
 
 float scale(float param_1, int32_t param_2)

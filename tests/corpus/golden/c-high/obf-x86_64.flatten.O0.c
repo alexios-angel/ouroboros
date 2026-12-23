@@ -21,20 +21,12 @@ uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 
 uint32_t flat_gcd(uint32_t param_1, uint32_t param_2)
 {
-    bool local_1;
-    uint32_t local_2;
-    uint32_t local_3;
-
-    do {
-        local_1 = param_2 == 0;
-        if (!local_1) {
-            local_2 = param_1 % param_2;
-        }
-        local_3 = param_1;
+    while (param_2 != 0) {
+        uint32_t local_1 = param_1 % param_2;
         param_1 = param_2;
-        param_2 = local_2;
-    } while (!local_1);
-    return local_3;
+        param_2 = local_1;
+    }
+    return param_1;
 }
 
 uint32_t plain_steps(uint32_t param_1)

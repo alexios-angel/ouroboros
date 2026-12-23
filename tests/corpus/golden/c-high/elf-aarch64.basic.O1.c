@@ -14,38 +14,24 @@ uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     if (param_2 == 0) return param_1;
     uint32_t local_1 = param_1;
-    uint64_t local_3;
     while (1) {
         uint32_t local_2 = param_2 == 0 ? 0 : local_1 / param_2;
-        local_3 = param_2;
-        uint32_t local_4 = local_2 * param_2;
-        uint32_t local_5 = local_1 - local_4;
-        if (local_1 == local_4) break;
+        uint32_t local_3 = local_1 - local_2 * param_2;
+        if (local_1 == local_2 * param_2) break;
         local_1 = param_2;
-        param_2 = local_5;
+        param_2 = local_3;
     }
-    return local_3;
+    return param_2;
 }
 
 uint64_t fib(int32_t param_1)
 {
-    uint64_t local_2;
-
-    if (param_1 >= 2) {
-        uint32_t local_1 = param_1;
-        local_2 = 0;
-        bool local_4;
-        do {
-            uint64_t local_3 = fib(local_1 - 1);
-            local_4 = local_1 >= 4;
-            local_1 -= 2;
-            local_2 += local_3;
-        } while (local_4);
-        param_1 = local_1;
-    } else {
-        local_2 = 0;
+    uint64_t local_1 = 0;
+    while (param_1 >= 2) {
+        local_1 += fib(param_1 - 1);
+        param_1 -= 2;
     }
-    return local_2 + (int64_t)param_1;
+    return local_1 + (int64_t)param_1;
 }
 
 uint32_t classify(uint32_t param_1)
@@ -64,8 +50,8 @@ uint32_t collatz(uint64_t param_1)
 {
     uint32_t local_1 = 0;
     while (param_1 != 1) {
-        local_1++;
         param_1 = (param_1 & 0x1) == 0 ? param_1 >> 1 : param_1 * 3 + 1;
+        local_1++;
     }
     return local_1;
 }

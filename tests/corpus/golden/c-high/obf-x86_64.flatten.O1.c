@@ -12,9 +12,9 @@
 uint32_t plain_gcd(uint32_t param_1, uint32_t param_2)
 {
     while (param_2 != 0) {
-        uint32_t local_1 = param_1 % param_2;
-        param_1 = param_2;
-        param_2 = local_1;
+        uint32_t local_1 = param_2;
+        param_2 = param_1 % param_2;
+        param_1 = local_1;
     }
     return param_1;
 }
@@ -23,27 +23,17 @@ uint64_t flat_gcd(uint32_t param_1, uint32_t param_2)
 {
     uint64_t local_1 = param_1;
     uint32_t local_2 = 0;
-    bool local_3;
-    uint64_t local_4;
-    uint32_t local_5;
-    uint64_t local_6;
-    do {
-        local_3 = local_2 == 0xffffffff;
-        if (!local_3) {
-            if (local_2 == 1) {
-                local_4 = param_2;
-                local_5 = 0;
-                param_2 = (uint32_t)local_1 % param_2;
-            } else {
-                local_5 = local_2 == 2 ? 0xffffffff : (uint32_t)(param_2 == 0) + 1;
-                local_4 = local_1;
-            }
+    while (local_2 != 0xffffffff) {
+        if (local_2 == 1) {
+            local_2 = 0;
+            uint64_t local_3 = param_2;
+            param_2 = (uint32_t)local_1 % param_2;
+            local_1 = local_3;
+        } else {
+            local_2 = local_2 == 2 ? 0xffffffff : (uint32_t)(param_2 == 0) + 1;
         }
-        local_2 = local_5;
-        local_6 = local_1;
-        local_1 = local_4;
-    } while (!local_3);
-    return local_6;
+    }
+    return local_1;
 }
 
 uint32_t plain_steps(uint32_t param_1)

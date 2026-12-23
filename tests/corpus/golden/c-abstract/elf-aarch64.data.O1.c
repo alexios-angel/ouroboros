@@ -96,11 +96,8 @@ uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
 uint64_t reverse(uint8_t *param_1)
 {
     uint64_t local_1 = strlen(param_1);
-    uint64_t local_2 = local_1 >> 1;
-    if (local_2 != 0) {
-        for (uint64_t i = 0; i < local_2; i++) {
-            swap(param_1[i], param_1[local_1 - i - 1]);
-        }
+    for (uint64_t i = 0; i < local_1 >> 1; i++) {
+        swap(param_1[i], param_1[local_1 - i - 1]);
     }
     return local_1;
 }
@@ -129,11 +126,9 @@ uint32_t mul(uint32_t param_1, uint32_t param_2)
 
 uint32_t max_of(uint64_t param_1, uint32_t param_2)
 {
-    uint32_t local_1 = *(uint32_t *)param_1;
+    int32_t local_1 = *(uint32_t *)param_1;
     if ((int32_t)param_2 < 2) return local_1;
-    uint32_t local_11;
-    bool local_12;
-    uint64_t local_13;
+    uint64_t local_10;
     if (param_2 >= 9) {
         uint128_t local_2 = ((uint128_t)local_1 << 96) | (((uint128_t)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
         uint64_t local_3 = (uint64_t)param_2 - 1;
@@ -143,37 +138,29 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
         uint128_t local_7 = local_2;
         while (1) {
             uint128_t local_8 = *(uint128_t *)local_5;
-            uint64_t local_9 = local_6 - 8;
-            uint64_t local_10 = local_5 + 32;
             local_2 = NEON_smax(*(uint128_t *)(local_5 - 16), local_2, 4);
             local_7 = NEON_smax(local_8, local_7, 4);
+            local_5 += 32;
+            uint64_t local_9 = local_6 - 8;
             if (local_6 == 8) break;
-            local_5 = local_10;
             local_6 = local_9;
         }
-        local_11 = NEON_smaxv(NEON_smax(local_2, local_7, 4), 4);
-        local_12 = local_3 != local_4;
-        local_1 = local_11;
-        local_13 = local_4 | 0x1;
+        local_1 = NEON_smaxv(NEON_smax(local_2, local_7, 4), 4);
+        if (local_3 == local_4) return local_1;
+        local_10 = local_4 | 0x1;
     } else {
-        local_13 = 1;
-        local_12 = true;
+        local_10 = 1;
     }
-    if (!local_12) return local_11;
-    int32_t local_14 = local_1;
-    uint64_t local_15 = param_2 - local_13;
-    uint64_t local_16 = param_1 + (local_13 << 2);
-    uint32_t local_19;
+    uint64_t local_11 = param_2 - local_10;
+    uint64_t local_12 = param_1 + (local_10 << 2);
     while (1) {
-        uint64_t local_17 = local_16 + 4;
-        local_19 = max(local_14, (int32_t)*(uint32_t *)local_16);
-        uint64_t local_20 = local_15 - 1;
-        if (local_15 == 1) break;
-        local_14 = local_19;
-        local_15 = local_20;
-        local_16 = local_17;
+        local_1 = max(local_1, (int32_t)*(uint32_t *)local_12);
+        uint64_t local_14 = local_11 - 1;
+        local_12 += 4;
+        if (local_11 == 1) break;
+        local_11 = local_14;
     }
-    return local_19;
+    return local_1;
 }
 
 int main(int argc)

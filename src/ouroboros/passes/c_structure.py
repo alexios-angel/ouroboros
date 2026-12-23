@@ -1,5 +1,5 @@
-"""Raises a function's blocks and branches straight to the statements of C, with no variable
-that says which way to go on.
+"""Raises a function's blocks and branches straight to the statements of C: `if`, loops,
+`break`, `continue` and `return`, with no variable that says which way to go on.
 
 The blocks are taken along the dominator tree, after Ramsey's "Beyond Relooper" (ICFP
 2022), read for its idea: what is reached from one place is written there, and what several
@@ -7,9 +7,9 @@ ways meet at, after the block all of them come through. Before that, tests that 
 out are joined as `&&` and `||` join them. A short way out of the function is written again
 wherever a jump goes to it.
 
-A function with a loop or a `switch`, or a jump that only a `goto` could write, is left to
-the lifting the default output has (`structuring` and `merge`), which numbers the ways on,
-and is raised from that.
+A function with a `switch`, or a jump that only a `goto` could write, is left to the lifting
+the default output has (`structuring` and `merge`), which numbers the ways on, and is raised
+from that.
 """
 
 from __future__ import annotations
@@ -27,10 +27,12 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.dialects.pcode import BranchIndOp, constant
+from ouroboros.passes.c_idioms import jumps
 from ouroboros.passes.c_raise import Raiser
 from ouroboros.passes.cfg_to_scf import successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.dominance import Dominators, DominatorTree
+from ouroboros.passes.loop_tests import restore
 from ouroboros.passes.merge import Merge
 from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.statements import Joined, handed_on
@@ -159,7 +161,7 @@ def taken_in(node: Node, entering: Counter[Node]) -> bool:
 
 
 class Graph:
-    """The ways through a function, and what each block alone leads to."""
+    """The ways through a function, with its loops and what each block alone leads to."""
 
     def __init__(self, region: Region, work_of: Callable[[Block], int]) -> None:
         nodes = nodes_of(region, work_of)
@@ -169,17 +171,53 @@ class Graph:
                 pass
         self.entry = nodes[0]
         self.tree = Dominators(self.entry, following)
-        # How many ways lead to a node.
-        self.entering = Counter(to for node in self.tree.order for to in following(node))
+        self.place = {node: index for index, node in enumerate(self.tree.order)}
+        # How many ways lead to a node, those back to the start of a loop left out.
+        self.entering: Counter[Node] = Counter()
+        # The nodes of each loop, by the one it starts with.
+        self.loops: dict[Node, set[Node]] = {}
+        self._find_loops()
+
+    def _find_loops(self) -> None:
+        ways = [(node, to) for node in self.tree.order for to in following(node)]
+        before: dict[Node, list[Node]] = {node: [] for node in self.tree.order}
+        for node, to in ways:
+            before[to].append(node)
+        for node, to in ways:
+            if self.place[to] > self.place[node]:
+                self.entering[to] += 1
+            else:
+                self._add_turn(node, to, before)
+
+    def _add_turn(self, last: Node, first: Node, before: dict[Node, list[Node]]) -> None:
+        """Add what lies between `first` and `last`, which goes back to it, to its loop."""
+        if last is not first and not self.tree.properly_dominates(first, last):
+            raise Unshaped("a loop is entered in more than one place")
+        body = self.loops.setdefault(first, {first})
+        work = [last]
+        while work:
+            node = work.pop()
+            if node not in body:
+                body.add(node)
+                work += before[node]
 
     def held(self, nodes: Iterable[Node]) -> set[Node]:
         """`nodes` and everything only reached through one of them."""
         return {inner for node in nodes for inner in self.tree.subtree(node)}
 
+    def left(self, body: set[Node]) -> list[Node]:
+        """What a loop is left to and only its nodes lead to, in order."""
+        found = {child for node in body for child in self.tree.children[node]} - body
+        return sorted(found, key=self.place.__getitem__)
+
     def ways_out(self, nodes: set[Node]) -> set[Node]:
         """Where control goes from `nodes` that is none of them, a short way out of the
         function left aside."""
         return {to for node in nodes for to in following(node) if to not in nodes and not to.short}
+
+    def weight(self, node: Node) -> int:
+        """How many choices are made in what is only reached through `node`."""
+        return sum(len(inner.exits) > 1 for inner in self.tree.subtree(node))
 
 
 # Statements
@@ -187,9 +225,14 @@ class Graph:
 
 @dataclass(frozen=True, slots=True)
 class Where:
-    """Where control goes from the end of the statements being made."""
+    """Where control goes from the end of the statements being made, by `break`, and by
+    `continue`. A `break` that is one of `settled` sets nothing: every way out of the loop
+    hands on the same, which is set after it."""
 
     next: Node | None = None
+    stop: Node | None = None
+    again: Node | None = None
+    settled: Sequence[Edge] = ()
 
 
 class Shaper(Raiser):
@@ -199,7 +242,9 @@ class Shaper(Raiser):
 
     def __init__(self, context: FunctionContext, function: func.FuncOp) -> None:
         super().__init__(context, function)
-        # Nodes that control gets to by going on.
+        # Nodes that are written after a loop, so that no jump writes them where it stands,
+        # and those that control gets to by `break` or by going on.
+        self.placed: set[Node] = set()
         self.reached: set[Node] = set()
 
     def webs(self, ops: Sequence[Operation]) -> Joined:
@@ -225,23 +270,38 @@ class Shaper(Raiser):
 
     def tree(self, node: Node, where: Where) -> None:
         """`node` and everything only reached through it."""
+        if node in self.graph.loops:
+            self.turns(node, where)
+        else:
+            self.onto(node, where)
+
+    def onto(self, node: Node, where: Where, side: int | None = None) -> None:
+        """A node's own statements and its ways on, or the one at `side` where the other is
+        seen to, then what those meet at."""
         for op in node.block.ops:
             if not isinstance(op, _GOES_ON):
                 self.statement(op)
         meets = self.meets(node)
         inner = replace(where, next=meets[0]) if meets else where
-        if node.test is not None:
+        if node.test is not None and side is None:
             self.fork(node.test, node.exits, inner)
         elif node.exits:
-            self.follow(node.exits[0], inner)
+            self.follow(node.exits[side or 0], inner)
         self.chain(meets, where)
 
     def meets(self, node: Node) -> list[Node]:
         """The nodes that several ways through `node` lead to, in order. A short way out of
-        the function is one where nothing goes on past `node`, and comes last."""
+        the function is one where nothing goes on past `node`, as a loop does from its start,
+        and comes last."""
         graph = self.graph
-        found = [child for child in graph.tree.children[node] if graph.entering[child] > 1]
-        if any(child.short for child in found) and graph.ways_out(graph.held([node])):
+        found = [
+            child
+            for child in graph.tree.children[node]
+            if graph.entering[child] > 1 and child not in self.placed
+        ]
+        if any(child.short for child in found) and (
+            node in graph.loops or graph.ways_out(graph.held([node]))
+        ):
             found = [child for child in found if not child.short]
         return sorted(found, key=lambda child: child.short)
 
@@ -254,16 +314,22 @@ class Shaper(Raiser):
     def follow(self, edge: Edge, where: Where) -> None:
         """The jump an edge is, or what it leads to where nothing else does."""
         to = edge.to
-        if to.short and to is not where.next:
+        if to.short and to is not where.next and to is not where.stop:
             self.again(edge)
             return
-        self.hand_on(edge)
+        if edge not in where.settled:
+            self.hand_on(edge)
         self.reached.add(to)
         if to is where.next:
             return
-        if self.graph.entering[to] > 1:
-            raise Unshaped("a jump passes what comes next")
-        self.tree(to, where)
+        if to is where.stop:
+            self.emit(c.BreakOp())
+        elif to is where.again:
+            self.emit(c.ContinueOp())
+        elif to in self.placed or self.graph.entering[to] > 1:
+            raise Unshaped("a jump leaves more than one loop, or passes what comes next")
+        else:
+            self.tree(to, where)
 
     def hand_on(self, edge: Edge) -> None:
         self.copies(list(zip(edge.to.block.args, edge.values, strict=True)))
@@ -292,6 +358,48 @@ class Shaper(Raiser):
             made = self.binary(symbol, made, self.tested(part, negate), c.BOOL)
         return made
 
+    # Loops
+
+    def turns(self, head: Node, where: Where) -> None:
+        """A loop, left to the first of what comes after it by `break`, or by its test where
+        it begins with one that sets nothing as it leaves."""
+        after = self.after(head, where)
+        self.placed.update(after)
+        stop = after[0] if after else where.next
+        inside = self.graph.held([head]) - self.graph.held(after)
+        out = [edge for node in inside for edge in node.exits if edge.to is stop]
+        settled = out if all(alike(out[0], edge) for edge in out) else []
+        test, side = partial(self.const, 1, 32), None
+        if head.test is not None and head.work == 0:
+            leaving = [edge in settled for edge in head.exits]
+            if any(leaving):
+                side = leaving.index(False)
+                test = partial(self.tested, head.test, side == 1)
+                self.reached.add(out[0].to)
+        body = self.collected(partial(self.onto, head, Where(head, stop, head, settled), side))
+        loop = c.WhileOp(regions=[self.expressed(test), Region(body)])
+        self.emit(loop)
+        if settled and (side is not None or jumps(loop, c.BreakOp)):
+            self.hand_on(settled[0])
+        self.chain(after, where)
+
+    def after(self, head: Node, where: Where) -> list[Node]:
+        """What is written after the loop that starts with `head`, of what only it leads to:
+        where its ways out meet, or else the way out with the most to follow. Every other
+        way out is written where it leaves."""
+        graph, body = self.graph, self.graph.loops[head]
+        left, own = graph.left(body), {edge.to for edge in head.exits}
+
+        def rank(node: Node) -> tuple[bool, int, bool]:
+            alone = graph.entering[node] < 2 or node.short
+            return alone, -graph.weight(node), node not in own
+
+        for after in [*([node] for node in sorted(left, key=rank)), []]:
+            inside = body | graph.held(node for node in left if node not in after)
+            if graph.ways_out(inside) <= {after[0] if after else where.next}:
+                return after
+        raise Unshaped("the ways out of a loop meet in more than one place")
+
 
 def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     """The function with its blocks written as statements, or None where that is not done
@@ -301,6 +409,7 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     if any(isinstance(op, BranchIndOp | cf.SwitchOp) for op in body.walk()):
         return None
     straighten(body)
+    restore(body)
     try:
         return Shaper(context, function).raised()
     except Unshaped:

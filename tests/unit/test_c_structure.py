@@ -20,6 +20,7 @@ from ouroboros.dialects.pcode import BranchIndOp, ConstOp, InputOp, LoadOp, Retu
 from ouroboros.passes.c_eval import Machine, Memory
 from ouroboros.passes.c_lower import LowerC
 from ouroboros.passes.c_structure import shaped
+from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.straighten import straighten
@@ -42,14 +43,26 @@ def choice(op: c.IfOp) -> str:
     return f"{said} else {{{otherwise}}}" if otherwise else said
 
 
+def loop(op: c.WhileOp) -> str:
+    test = c.expression_of(op.cond)
+    assert test is not None
+    endless = isinstance(test.owner, c.ConstOp)
+    return f"while {'' if endless else f'{asked(test)} '}{{{form(op.body.block)}}}"
+
+
+JUMPS = {c.ReturnOp: "return", c.BreakOp: "break", c.ContinueOp: "continue"}
+
+
 def form(block: Block) -> str:
-    """The choices and the jumps of a block of statements, with a `.` for any others."""
+    """The choices, loops and jumps of a block of statements, with a `.` for any others."""
     parts: list[str] = []
     for op in block.ops:
         if isinstance(op, c.IfOp):
             parts.append(choice(op))
-        elif isinstance(op, c.ReturnOp):
-            parts.append("return")
+        elif isinstance(op, c.WhileOp):
+            parts.append(loop(op))
+        elif type(op) in JUMPS:
+            parts.append(JUMPS[type(op)])
         elif isinstance(op, c.ExprOp) and parts[-1:] != ["."]:
             parts.append(".")
     return " ".join(parts)
@@ -160,20 +173,113 @@ WAYS_OUT = {
     "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a;"
     " x: b *= b; b *= b; b *= b; return b;": "if t {if t {. return} else {.}} else {.} . return",
 }
+LOOPS = {
+    "while (a < b) a += 3; return a * 5;": ". while t {.} return",
+    "while (!(a < b)) a -= 40; return a * 5;": ". while t {.} return",
+    "while (b < 90 && b > -90) { if (b & 4) b *= 3; b += a | 1; } return b;": (
+        ". while (t && t) {if t {.} else {.} .} return"
+    ),
+    "do { a++; b += 3; } while (a & 7); return b;": ". while {. if t {.} else {break}} return",
+    # The test before a loop and the one at its end are one.
+    "if (a < b) do a += 3; while (a < b); return a * 5;": ". while t {.} . return",
+    # Neither side of the first test leaves the loop.
+    "for (;;) { if (b & 1) a += 3; else a += 5; b = b * 3 + 1; if (a > 50) break; } return b;": (
+        ". while {if t {.} else {.} . if t {break} else {.}} return"
+    ),
+    "while (a < b) { a++; if (a & 1) { if (b & 2) continue; b -= 3; } b += a & 3; } return b;": (
+        ". while t {. if t {if t {. continue} else {.}} else {.} .} return"
+    ),
+    "while (a < 50) { a++; if (a & 1) { b += 9; if (b & 4) { b ^= 3; continue; } b *= 3; }"
+    " b += a & 3; } return b;": (
+        ". while t {. if t {. if t {. continue} else {.}} else {.} .} return"
+    ),
+    "while (a < 50) { b += a; a += 7; } while (b > 100) b -= a | 1; return b;": (
+        ". while t {.} . while t {.} return"
+    ),
+    "for (int i = 0; i < 5; i++) for (int j = i; j < 5; j++) if (i * j == a) return i * 10 + j;"
+    " return b;": ". while t {. while t {if t {return} else {.}} .} return",
+    "for (int i = 0; i < 5; i++) { for (int j = i; j < 5; j++) { if (i * j == a) goto x; b += j; }"
+    " b *= 3; x: b++; } return b;": (
+        ". while t {. while {if t {if t {. break} else {.}} else {. break}} .} return"
+    ),
+    # What every way out hands on is set once, after the loop.
+    "long x = b; if (a > 1) { while (a < 50) { x += a; a += 7; } } else x = 7; return x * 3;": (
+        "if t {. while t {.} .} else {.} return"
+    ),
+    "long x = b; if (a > 1) { for (;;) { x += a; if (x > 90) break; a++; } } else x = 7;"
+    " return x * 3;": "if t {. while {. if t {break} else {.}} .} else {.} return",
+    # Nothing is set after a loop that is only left by returning from the one in it.
+    "long x = a; for (;;) { while (x < 10) { if (x == b) return x; x++; } x -= 7;"
+    " b = x / 2 + 3; }": ". while {. while t {if t {. return} else {.}} .}",
+}
+# What comes after a loop, and what is written where the loop is left.
+AFTER = {
+    # A loop is left to where its ways out meet,
+    "while (a < b) { a += 3; if (a == 7) break; b -= 2; } return b * a;": (
+        ". while {if t {. if t {. break} else {.}} else {. break}} return"
+    ),
+    "while (a < b) { a += 3; if (a == 7) break; b -= 2; } " + LONG: (
+        ". while {if t {. if t {. break} else {.}} else {. break}} . if t {.} else {.} return"
+    ),
+    "if (b > 3) { while (a < 50) { a += 3; if (b == a) { b *= 3; break; } b += a & 1; } } "
+    + LONG: (
+        "if t {. while {if t {. if t {. break} else {.}} else {. break}}} else {.}"
+        " . if t {.} else {.} return"
+    ),
+    # however much there is to do elsewhere,
+    "while (a < 50) { a += 3; if (b == a) { b *= 3; if (b & 1) b++; b ^= a; if (b & 4) b *= 5;"
+    " b += 77; return b; } if (b & 64) break; b += a & 1; } " + LONG: (
+        ". while {if t {. if t {. if t {.} else {.} . if t {.} else {.} return}"
+        " else {if t {. break} else {.}}} else {. break}} . if t {.} else {.} return"
+    ),
+    # or else to the way out with the most to follow,
+    "while (a < 50) { a += 3; if (b == a) { " + LONG + " } b += a & 1; } return b * a;": (
+        ". while {if t {. if t {break} else {.}} else {return}} . if t {.} else {.} return"
+    ),
+    # or the one the loop's own test has,
+    "while (!(a > 50)) { a += 3; if (b == a) return b * 7; b += a & 1; } return b * a;": (
+        ". while t {. if t {return} else {.}} return"
+    ),
+    "while (a < 50) { a += 3; if (b == a) { if (b & 1) b ^= 3; else b *= 5; return b + 1; }"
+    " b += a & 1; } if (b & 2) b++; return b * a;": (
+        ". while t {. if t {if t {.} else {.} return} else {.}} if t {.} else {.} return"
+    ),
+    # or the last.
+    "for (;;) { if (b & 1) a += 3; else a += 5; if (b == a) return b * 7; b += a & 1;"
+    " if (a > 50) return b * a; }": (
+        ". while {if t {.} else {.} if t {return} else {. if t {break} else {.}}} return"
+    ),
+    # One that goes on somewhere else comes after it all the same.
+    "while (a < 50) { a += 7; if (b & 2) { if (b & 8) { while (b < a) { if (b == 77) { b ^= 9;"
+    " goto again; } b += 3; } return b * a; } b++; } b -= 9; again: ; } return b;": (
+        ". while t {. if t {if t {. while {if t {if t {break} else {.}} else {return}} . continue}"
+        " else {.}} else {.} .} return"
+    ),
+    # A short one with several ways to it is no end of the loop's own statements.
+    "for (;;) { a += 3; if (a > 50) goto x; b++; if (b > 90) goto x; if (b == a) { " + LONG + " }"
+    " b += a & 1; } x: return b * a;": (
+        ". while {. if t {. return} else {. if t {. return} else {if t {break} else {.}}}}"
+        " . if t {.} else {.} return"
+    ),
+}
 # What only a jump could write, or is not written here.
 LEFT = [
     "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a;"
     " x: b *= b; b *= b; b *= b; b *= b; return b;",
     "if (a > 5) { if (b > 5) goto x; b++; } b *= 3; x: " + LONG,
-    "do b += a | 1; while (b < 90 && b > -90); return b;",
-    "while (b < 90 && b > -90) { if (b & 4) b *= 3; b += a | 1; } return b;",
+    "if (a & 1) goto in; while (a < 50) { b += 3; in: a += 7; } return b;",
+    "x: if (a & 1) goto y; z: b += 3; y: a += 7; if (b & 4) goto x; if (a < 50) goto z; return b;",
+    "for (;;) { a += 3; while (b < a) { if (b & 1) goto x; b += 5; } b -= 40; } x: " + LONG,
+    "while (a < 50) { a += 7; if (b & 1) { while (b < a) { if (b & 4) goto again; b += 3; } }"
+    " b -= 9; again: ; } return b;",
+    "for (int i = 0; i < 9; i++) { if (i & 1) { if (b & 2) continue; b--; } b += i; } return b;",
     "switch (a) { case 1: b = 2; break; case 5: b = 3; break; case 100: b++; } return b;",
 ]
 
 
 @needs_clang
-@pytest.mark.parametrize("wanted", [CHOICES, WAYS_OUT, dict.fromkeys(LEFT, "-")])
-def test_a_function_is_written_as_its_choices(tmp_path: Path, wanted: dict[str, str]) -> None:
+@pytest.mark.parametrize("wanted", [CHOICES, WAYS_OUT, LOOPS, AFTER, dict.fromkeys(LEFT, "-")])
+def test_a_function_is_written_as_statements(tmp_path: Path, wanted: dict[str, str]) -> None:
     assert forms(tmp_path, wanted) == wanted
 
 
@@ -193,8 +299,25 @@ def unread(region: Region) -> None:
     load.result.replace_all_uses_with(number.result)
 
 
+def handed_on(region: Region) -> None:
+    """Have every way to the last block hand it the first number, which it reads itself."""
+    last = region.blocks.last
+    number = next(op for op in region.walk() if isinstance(op, InputOp)).result
+    assert last is not None
+    for edge in predecessors(last):
+        edge.append(number)
+    given = last.insert_arg(number.type, len(last.args))
+    number.replace_uses_with_if(given, lambda use: use.operation.parent is last)
+
+
 # The form of a function as it is, and after a change to its blocks.
 CHANGED = {
+    # What every way hands on alike is not set on any.
+    "static int s; if (a > 1) s = b; return a * b;": (
+        handed_on,
+        "if t {.} return",
+        "if t {.} return",
+    ),
     # Ways that hand on equal numbers are alike, whatever operations those come from.
     "int n; if (a > 1) n = 77; else n = 78; return n * b;": (
         made_equal,
@@ -266,6 +389,12 @@ def test_variables_have_the_sign_of_what_they_are_handed_on_to(tmp_path: Path, b
         )
         == SIGNS[body]
     )
+
+
+@needs_clang
+def test_a_block_that_goes_back_to_itself_is_a_loop(tmp_path: Path) -> None:
+    with written(tmp_path, "long f(int a, int b) { for (;;) b++; }") as program:
+        assert said(shaped(*in_blocks(program, "f"))) == "while {}"
 
 
 @needs_clang
