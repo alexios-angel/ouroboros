@@ -51,11 +51,23 @@ int32_t before(uint32_t *param_1, int32_t param_2, uint32_t param_3)
     return local_1;
 }
 
+int32_t enough(uint32_t param_1, int32_t param_2)
+{
+    int32_t local_1 = 0;
+    while (param_2 >= (int32_t)(param_1 * param_1)) {
+        local_1 += param_1 * param_1;
+        if ((int32_t)(param_2 * 2) < local_1) break;
+        param_1++;
+    }
+    return local_1 * 100 + param_1;
+}
+
 int main(void)
 {
     printf("%d %d\n", hashed("loops"), hashed(""));
     printf("%d %d\n", first("  two"), first(""));
     printf("%d %d %d\n", halved(12), halved(3), halved(0));
     printf("%d %d %d\n", before(numbers, 8, 9), before(numbers, 8, 7), before(numbers, 0, 3));
+    printf("%d %d %d\n", enough(1, 100), enough(9, 100), enough(11, 100));
     return 0;
 }

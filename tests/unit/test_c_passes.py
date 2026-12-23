@@ -318,18 +318,20 @@ def test_a_step_and_a_start_nothing_else_touches_move_to_where_a_for_has_them() 
     assert "        y += g(x);\n        x++;\n" in summing("starts from y").printed(*passes)
 
 
-def leaving(first: bool, extra: type[c.BreakOp | c.ContinueOp] | None = None) -> Built:
-    """`while (1)` that begins (or ends) with `if (x >= 10) { y = 1; break; }`."""
+def leaving(
+    first: bool, extra: type[c.BreakOp | c.ContinueOp] | None = None, sets: bool = True
+) -> Built:
+    """`while (1)` that begins (or ends) with `if (x >= 10) { y = 1; break; }`, or where
+    nothing `sets` y there, with `if (x >= 10) break;`."""
     f = Built()
     x, y = f.local("x"), f.local("y")
+    leave = (lambda: guard(f, x, y)) if sets else (lambda: jumping(f, x, c.BreakOp))
+    steps = [leave, lambda: f.statement(f.assign(x, f.binary("+", f.read(x), f.const(2))))]
     with f.loop(f.const(1)):
-        if first:
-            guard(f, x, y)
+        steps[not first]()
         if extra is not None:
             jumping(f, y, extra)
-        f.statement(f.assign(x, f.binary("+", f.read(x), f.const(2))))
-        if not first:
-            guard(f, x, y)
+        steps[first]()
     return f
 
 
@@ -346,10 +348,32 @@ def test_a_loop_that_begins_or_ends_by_leaving_tests_there() -> None:
     )
     # A `continue` goes on with a loop that tests first, so it may stay.
     assert "while (x < 10)" in leaving(first=True, extra=c.ContinueOp).printed("c_loops")
-    # Another way out, or a `continue` that would go to the test of a `do`, keeps
-    # the loop as it was.
+    # Another way out does without what is set on this one, and a `continue` would go to
+    # the test of a `do`: they keep the loop as it was.
     for f in (leaving(True, c.BreakOp), leaving(False, c.BreakOp), leaving(False, c.ContinueOp)):
         assert "while (1)" in f.printed("c_loops")
+    assert "while (1)" in leaving(False, c.ContinueOp, sets=False).printed("c_loops")
+    # Where nothing is set, the ways out are alike.
+    assert (
+        leaving(True, c.BreakOp, sets=False)
+        .printed("c_loops")
+        .endswith("    while (!x) {\n        if (y) break;\n        x = x + 2;\n    }\n}\n")
+    )
+    assert (
+        leaving(False, c.BreakOp, sets=False)
+        .printed("c_loops")
+        .endswith("    do {\n        x = x + 2;\n        if (y) break;\n    } while (!x);\n}\n")
+    )
+
+
+def test_a_loop_that_begins_with_a_way_out_of_the_function_stays_as_it_is() -> None:
+    f = Built()
+    x = f.local("x")
+    with f.loop(f.const(1)):
+        with f.branch(f.read(x)):
+            f.returning()
+        f.statement(f.assign(x, f.binary("+", f.read(x), f.const(2))))
+    assert "    while (1) {\n        if (x) return;\n" in f.printed("c_loops")
 
 
 def compared(

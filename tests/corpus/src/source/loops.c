@@ -52,11 +52,27 @@ int before(const int *numbers, int n, int wanted) {
     return sum;
 }
 
+/* Left by its own test, or once there is enough. */
+int enough(int i, int most) {
+    int sum = 0;
+    for (;;) {
+        int square = i * i;
+        if (square > most)
+            break;
+        sum += square;
+        if (sum > 2 * most)
+            break;
+        i++;
+    }
+    return sum * 100 + i;
+}
+
 int main(void) {
     static const int numbers[] = {3, 1, 4, 1, 5, 9, 2, 6};
     printf("%d %d\n", hashed("loops"), hashed(""));
     printf("%d %d\n", first("  two"), first(""));
     printf("%d %d %d\n", halved(12), halved(3), halved(0));
     printf("%d %d %d\n", before(numbers, 8, 9), before(numbers, 8, 7), before(numbers, 0, 3));
+    printf("%d %d %d\n", enough(1, 100), enough(9, 100), enough(11, 100));
     return 0;
 }

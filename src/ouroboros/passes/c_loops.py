@@ -27,7 +27,8 @@ from ouroboros.passes.statements import OPPOSITE
 
 
 def guard_of(loop: c.WhileOp, last: bool) -> c.IfOp | None:
-    """The `if (!t) { ...; break; }` a `while (1)` begins, or with `last` ends, with."""
+    """The `if (!t) { ...; break; }` a `while (1)` begins, or with `last` ends, with. What it
+    does before it leaves is done by every other way out as well, so there is none."""
     test = expression(loop.cond)
     if not isinstance(test, c.ConstOp) or not test.value.data:
         return None
@@ -36,7 +37,9 @@ def guard_of(loop: c.WhileOp, last: bool) -> c.IfOp | None:
     if not isinstance(guard, c.IfOp) or guard.otherwise.block.first_op is not None:
         return None
     leaving = guard.then.block.last_op
-    if not isinstance(leaving, c.BreakOp) or jumps(loop, c.BreakOp) != [leaving]:
+    if not isinstance(leaving, c.BreakOp):
+        return None
+    if leaving.prev_op is not None and jumps(loop, c.BreakOp) != [leaving]:
         return None
     if last and (guard is block.first_op or jumps(loop, c.ContinueOp)):
         # A `continue` in a `do` goes to the test, which in the `while (1)` it skips.
@@ -46,8 +49,8 @@ def guard_of(loop: c.WhileOp, last: bool) -> c.IfOp | None:
 
 def promoted(loop: c.WhileOp) -> None:
     """`while (1) { if (!t) { a; break; } ... }` as `while (t) { ... } a;`, and
-    `while (1) { ...; if (!t) { a; break; } }` as `do { ... } while (t); a;`, where
-    nothing else leaves the loop."""
+    `while (1) { ...; if (!t) { a; break; } }` as `do { ... } while (t); a;`. Where
+    something else leaves the loop too, `a` has to be nothing."""
     guard = guard_of(loop, False)
     last = guard is None
     if last:
