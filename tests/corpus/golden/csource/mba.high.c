@@ -38,7 +38,8 @@ uint32_t mba_three(uint32_t param_1, uint32_t param_2, uint32_t param_3)
 
 int32_t opaque_even(uint32_t param_1)
 {
-    return (uint32_t)((int32_t)(param_1 * (param_1 + 1)) % 2) == 0 ? 1 : param_1 * 7 + 3;
+    if ((uint32_t)((int32_t)(param_1 * (param_1 + 1)) % 2) == 0) return 1;
+    return param_1 * 7 + 3;
 }
 
 int32_t opaque_square(uint64_t param_1)

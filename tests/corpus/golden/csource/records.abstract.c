@@ -7,6 +7,9 @@
 
 static inline uint32_t as_uint32(float from) { union { float from; uint32_t to; } both = { from }; return both.to; }
 
+#define max(a, b) \
+    ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+
 struct s_82ad38 {
     uint32_t field_0;
     uint8_t pad_4[4];
@@ -79,8 +82,7 @@ int32_t deepest(struct s_e9f739 *param_1)
 {
     if (param_1 == 0) return 0;
     int32_t local_1 = deepest((struct s_e9f739 *)param_1->field_8);
-    int32_t local_2 = deepest((struct s_e9f739 *)param_1->field_10);
-    uint32_t local_3 = (local_2 < local_1 ? local_1 : local_2) + 1;
+    uint32_t local_3 = max(deepest((struct s_e9f739 *)param_1->field_10), local_1) + 1;
     param_1->field_18 = local_3;
     return local_3;
 }

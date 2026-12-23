@@ -30,9 +30,8 @@ int main(void)
 uint64_t worker(int64_t param_1)
 {
     uint64_t local_1 = param_1 - 1;
-    if (param_1 >= 1) {
-        uint64_t local_2 = param_1 - 2;
-        total += param_1 + (((local_1 * local_2) >> 1) | ((uint64_t)(((uint128_t)local_1 * (uint128_t)local_2) >> 64) << 63)) - 1;
-    }
+    if (param_1 < 1) return 0;
+    uint64_t local_2 = param_1 - 2;
+    total += param_1 + (((local_1 * local_2) >> 1) | ((uint64_t)(((uint128_t)local_1 * (uint128_t)local_2) >> 64) << 63)) - 1;
     return 0;
 }

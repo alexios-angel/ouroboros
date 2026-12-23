@@ -16,11 +16,10 @@ from functools import partial
 from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import Constants, interfaces
-from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, high
 from ouroboros.dialects.pcode import (
     NUMBER_OF,
@@ -973,17 +972,3 @@ class Raiser(TreeBuilder, Statements):
         moved(statements, body)
         properties = {"sym_name": self.function.sym_name, "returns": self.returns(ops)}
         return c.FuncOp(properties=properties, regions=[Region(body)])
-
-
-@register_pass
-class RaiseToC:
-    """Raises the structured function to the `c` dialect."""
-
-    name = "c"
-
-    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        function = next(op for op in module.ops if isinstance(op, func.FuncOp))
-        raised = Raiser(context, function).raised()
-        block = module.body.block
-        block.insert_op_before(raised, function)
-        block.erase_op(function, safe_erase=False)

@@ -85,7 +85,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.shared",
     "ouroboros.passes.structuring",
     "ouroboros.passes.merge",
-    "ouroboros.passes.c_raise",
+    "ouroboros.passes.c_structure",
     "ouroboros.passes.c_idioms",
     "ouroboros.passes.c_variables",
     "ouroboros.passes.c_outline",

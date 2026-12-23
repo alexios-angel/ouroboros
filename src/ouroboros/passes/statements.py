@@ -19,7 +19,7 @@ such numbers, and every variable one of them is copied to or from.
 
 from __future__ import annotations
 
-from collections.abc import Container, Iterator, Sequence
+from collections.abc import Container, Iterable, Iterator, Sequence
 from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
@@ -204,6 +204,11 @@ class Joined:
     def join(self, a: object, b: object) -> None:
         self.parent[self.find(a)] = self.find(b)
 
+    def spread(self, keys: Iterable[object]) -> set[object]:
+        """`keys` and all that is in one set with any of them."""
+        roots = {self.find(key) for key in keys}
+        return {key for key in self.parent if self.find(key) in roots}
+
 
 class Statements:
     """What is written in place (`inline`) and which variables are signed, for one function."""
@@ -236,7 +241,13 @@ class Statements:
                 read = inputs[:1] if name in ("INT_SRIGHT", "INT_RIGHT") else inputs
                 into = signed if name in SIGNED_READS else unsigned
                 into.update(self.sign_key(value) for value in read)
-        self.signed_keys = signed - unsigned
+        webs = self.webs(ops)
+        self.signed_keys = webs.spread(signed) - webs.spread(unsigned)
+
+    def webs(self, ops: Sequence[Operation]) -> Joined:
+        """Which values are one variable without having one key. Here there are none, as
+        `merge` gives those one name."""
+        return Joined()
 
     def is_signed(self, value: SSAValue) -> bool:
         """Whether a value is printed as a variable of a signed type."""
@@ -273,8 +284,7 @@ class Statements:
             real.update(self.sign_key(value) for value in reals_of(op, parameters))
             for one, other in self.hold_the_same(op):
                 group.join(one, other)
-        roots = {group.find(key) for key in real}
-        self.real_keys = {key for key in (*group.parent, *real) if group.find(key) in roots}
+        self.real_keys = group.spread(real)
         self.signed_keys -= self.real_keys
 
     def is_real(self, value: SSAValue) -> bool:

@@ -16,7 +16,6 @@ int32_t looped(int32_t param_1)
     bool local_4;
     bool local_5;
     uint32_t local_6;
-    bool local_7;
     while (1) {
         if (local_2 < param_1) {
             if ((uint32_t)(local_2 % 3) == 1) {
@@ -34,47 +33,33 @@ int32_t looped(int32_t param_1)
                 local_6 = local_2 + 1;
                 local_5 = true;
             }
-            local_7 = true;
         } else {
-            local_7 = false;
             local_5 = false;
         }
         if (!local_5) break;
         local_1 = local_3;
         local_2 = local_6;
     }
-    int32_t local_8 = local_1;
+    int32_t local_7 = local_1;
+    uint32_t local_8;
     bool local_9;
-    uint32_t local_10;
-    bool local_11;
-    uint32_t local_12;
-    while (1) {
-        if (local_7) {
-            local_7 = false;
-            local_9 = true;
-        } else {
-            local_10 = local_8 - 1;
-            local_9 = local_8 >= 10;
-            local_7 = true;
-            local_11 = true;
-            local_12 = 0xffffffff;
-        }
-        if (!local_9) break;
-        local_8 = local_1;
-        local_1 = local_10;
-    }
-    uint32_t local_13 = param_1;
-    while (1) {
-        uint32_t local_14 = local_13 + local_12;
-        if (local_13 == 0) break;
-        local_10 += local_14;
-        local_13 = local_14;
-    }
-    int32_t local_15 = local_10;
     do {
-        local_15 = ((local_15 & local_11) != 0 ? local_15 : (uint32_t)(local_15 / 2)) + local_12;
-    } while (local_15 > 100);
-    return local_15;
+        local_8 = local_7 - 1;
+        local_9 = local_7 >= 10;
+        local_7 = local_8;
+    } while (local_9);
+    uint32_t local_10 = param_1;
+    while (1) {
+        uint32_t local_11 = local_10 - 1;
+        if (local_10 == 0) break;
+        local_8 += local_11;
+        local_10 = local_11;
+    }
+    int32_t local_12 = local_8;
+    do {
+        local_12 = ((local_12 & 0x1) != 0 ? local_12 : (uint32_t)(local_12 / 2)) - 1;
+    } while (local_12 > 100);
+    return local_12;
 }
 
 int32_t cased(uint32_t param_1)
@@ -370,9 +355,9 @@ void reported(uint32_t param_1)
 {
     if ((param_1 & 0x1) != 0) {
         printf("odd ");
-    } else {
-        printf("even ");
+        return;
     }
+    printf("even ");
 }
 
 int32_t left(uint32_t *param_1, int32_t param_2)
@@ -384,12 +369,10 @@ int32_t left(uint32_t *param_1, int32_t param_2)
     bool local_7;
     uint32_t local_8;
     uint32_t local_9;
-    bool local_10;
+    uint32_t local_10;
     uint32_t local_11;
-    uint32_t local_12;
+    bool local_12;
     uint32_t local_13;
-    bool local_14;
-    uint32_t local_15;
     do {
         if (local_2 < param_2) {
             uint32_t local_3 = param_1[local_2];
@@ -408,46 +391,41 @@ int32_t left(uint32_t *param_1, int32_t param_2)
                             local_6 = 0;
                             local_7 = true;
                         }
+                        local_8 = local_5;
                     } else {
-                        local_6 = 3;
+                        local_8 = local_4;
+                        local_6 = 1;
                         local_7 = false;
                     }
-                    local_8 = local_4;
                     local_4 = local_5;
                 } while (local_7);
                 switch (local_6) {
                 case 1:
-                    local_9 = local_5;
-                    local_10 = false;
-                    break;
-                case 2:
-                    local_10 = true;
+                    local_9 = local_1 + local_8;
                     break;
                 default:
-                    local_9 = local_8;
-                    local_10 = false;
+                    local_9 = local_1;
                 }
-                local_11 = local_10 ? local_1 : local_1 + local_9;
-                local_12 = local_2 + 1;
-                local_13 = 0;
-                local_14 = true;
+                local_10 = local_2 + 1;
+                local_11 = 0;
+                local_12 = true;
             } else {
-                local_13 = 1;
-                local_14 = false;
+                local_11 = 1;
+                local_12 = false;
             }
         } else {
-            local_13 = 2;
-            local_14 = false;
+            local_11 = 2;
+            local_12 = false;
         }
-        local_2 = local_12;
-        local_15 = local_1;
-        local_1 = local_11;
-    } while (local_14);
-    switch (local_13) {
+        local_2 = local_10;
+        local_13 = local_1;
+        local_1 = local_9;
+    } while (local_12);
+    switch (local_11) {
     case 1:
-        return local_15;
+        return local_13;
     default:
-        return -local_15;
+        return -local_13;
     }
 }
 

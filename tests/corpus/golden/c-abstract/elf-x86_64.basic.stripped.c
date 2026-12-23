@@ -145,20 +145,20 @@ uint64_t FUN_001012e0(int32_t param_1)
         uint32_t local_48;
         uint32_t local_49;
         bool local_50;
-        uint32_t local_53;
+        uint32_t local_54;
         uint32_t local_58;
         uint32_t local_59;
-        uint32_t local_60;
-        uint32_t local_61;
-        bool local_62;
+        bool local_60;
+        uint64_t local_61;
+        uint64_t local_62;
         uint64_t local_63;
         uint32_t local_64;
-        uint64_t local_65;
+        uint32_t local_65;
         uint32_t local_66;
         uint64_t local_67;
-        uint64_t local_68;
+        uint32_t local_68;
         uint64_t local_69;
-        uint64_t local_70;
+        uint32_t local_70;
         uint64_t local_71;
         uint32_t local_72;
         uint32_t local_73;
@@ -236,7 +236,7 @@ uint64_t FUN_001012e0(int32_t param_1)
                                                     uint32_t local_41 = local_28 - 3;
                                                     uint64_t local_42 = 0;
                                                     uint32_t local_43 = local_28 - 5;
-                                                    uint64_t local_44 = local_40;
+                                                    uint32_t local_44 = local_40;
                                                     do {
                                                         if (local_36 == *(uint32_t *)(local_5 + 40)) {
                                                             local_29 = local_5;
@@ -258,82 +258,84 @@ uint64_t FUN_001012e0(int32_t param_1)
                                                             } else {
                                                                 local_48 = local_25;
                                                                 uint32_t local_51 = local_43 + 2;
+                                                                uint64_t local_52 = 0;
                                                                 local_49 = local_35;
-                                                                uint32_t local_52 = local_32;
-                                                                local_53 = local_43;
-                                                                uint32_t local_54 = local_44;
-                                                                while (1) {
-                                                                    uint64_t local_55 = 0;
-                                                                    while (1) {
-                                                                        *(uint32_t *)(local_5 + 124) = local_54;
-                                                                        uint32_t local_56 = local_51 - 2;
-                                                                        *(uint32_t *)(local_5 + 120) = local_48;
-                                                                        *(uint32_t *)(local_5 + 116) = local_49;
-                                                                        *(uint32_t *)(local_5 + 112) = local_43;
-                                                                        *(uint32_t *)(local_5 + 108) = local_53;
-                                                                        *(uint32_t *)(local_5 + 104) = local_52;
-                                                                        *(uint64_t *)(local_5 + 96) = local_42;
-                                                                        uint64_t local_57 = FUN_001012e0(local_51 - 1);
-                                                                        local_42 = *(uint64_t *)(local_5 + 96);
-                                                                        local_52 = *(uint32_t *)(local_5 + 104);
-                                                                        local_32 = local_52;
-                                                                        local_55 += local_57;
-                                                                        local_53 = *(uint32_t *)(local_5 + 108);
-                                                                        local_58 = *(uint32_t *)(local_5 + 112);
-                                                                        local_49 = *(uint32_t *)(local_5 + 116);
-                                                                        local_59 = local_49;
-                                                                        local_48 = *(uint32_t *)(local_5 + 120);
-                                                                        local_60 = local_48;
-                                                                        local_54 = *(uint32_t *)(local_5 + 124);
-                                                                        local_44 = local_54;
-                                                                        if (local_51 == 3 || sborrow32(local_56, 1) != ((int32_t)(local_51 - 3) < 0)) break;
+                                                                uint32_t local_53 = local_32;
+                                                                local_54 = local_43;
+                                                                uint32_t local_55 = local_44;
+                                                                do {
+                                                                    *(uint32_t *)(local_5 + 124) = local_55;
+                                                                    uint32_t local_56 = local_51 - 2;
+                                                                    *(uint32_t *)(local_5 + 120) = local_48;
+                                                                    *(uint32_t *)(local_5 + 116) = local_49;
+                                                                    *(uint32_t *)(local_5 + 112) = local_43;
+                                                                    *(uint32_t *)(local_5 + 108) = local_54;
+                                                                    *(uint32_t *)(local_5 + 104) = local_53;
+                                                                    *(uint64_t *)(local_5 + 96) = local_42;
+                                                                    uint64_t local_57 = FUN_001012e0(local_51 - 1);
+                                                                    local_42 = *(uint64_t *)(local_5 + 96);
+                                                                    local_53 = *(uint32_t *)(local_5 + 104);
+                                                                    local_52 += local_57;
+                                                                    local_54 = *(uint32_t *)(local_5 + 108);
+                                                                    local_58 = *(uint32_t *)(local_5 + 112);
+                                                                    local_49 = *(uint32_t *)(local_5 + 116);
+                                                                    local_48 = *(uint32_t *)(local_5 + 120);
+                                                                    local_55 = *(uint32_t *)(local_5 + 124);
+                                                                    if (local_51 != 3 && sborrow32(local_56, 1) == ((int32_t)(local_51 - 3) < 0)) {
                                                                         local_43 = local_58;
-                                                                        local_51 = local_56;
-                                                                    }
-                                                                    *(uint64_t *)(local_5 + 8) += (local_58 & 0x1) + local_55;
-                                                                    local_43 = local_58 - 2;
-                                                                    if (*(uint32_t *)(local_5 + 44) == local_43) {
-                                                                        local_61 = 2;
-                                                                        local_62 = false;
-                                                                    } else if (*(uint32_t *)(local_5 + 20) != local_43) {
-                                                                        local_61 = 0;
-                                                                        local_62 = true;
+                                                                        local_59 = 0;
+                                                                        local_60 = true;
                                                                     } else {
-                                                                        local_61 = 1;
-                                                                        local_62 = false;
+                                                                        *(uint64_t *)(local_5 + 8) += (local_58 & 0x1) + local_52;
+                                                                        local_43 = local_58 - 2;
+                                                                        if (*(uint32_t *)(local_5 + 44) == local_43) {
+                                                                            local_59 = 2;
+                                                                            local_60 = false;
+                                                                        } else if (*(uint32_t *)(local_5 + 20) != local_43) {
+                                                                            local_59 = 0;
+                                                                            local_60 = true;
+                                                                        } else {
+                                                                            local_59 = 1;
+                                                                            local_60 = false;
+                                                                        }
+                                                                        local_56 = local_58;
+                                                                        local_52 = 0;
                                                                     }
-                                                                    if (!local_62) break;
-                                                                    local_51 = local_58;
-                                                                }
-                                                                switch (local_61) {
+                                                                    local_51 = local_56;
+                                                                    local_61 = local_5;
+                                                                    local_62 = local_42;
+                                                                    local_63 = local_53;
+                                                                    local_64 = local_49;
+                                                                    local_65 = local_48;
+                                                                    local_66 = local_55;
+                                                                    local_32 = local_53;
+                                                                    local_44 = local_55;
+                                                                } while (local_60);
+                                                                switch (local_59) {
                                                                 case 1:
                                                                     local_50 = false;
                                                                     break;
                                                                 default:
-                                                                    local_63 = (int64_t)(int32_t)(local_58 + 1) + *(uint64_t *)(local_5 + 8);
-                                                                    local_64 = *(uint32_t *)(local_5 + 32);
-                                                                    local_65 = *(uint64_t *)(local_5 + 24);
-                                                                    local_66 = *(uint32_t *)(local_5 + 36);
+                                                                    local_67 = (int64_t)(int32_t)(local_58 + 1) + *(uint64_t *)(local_61 + 8);
+                                                                    local_68 = *(uint32_t *)(local_61 + 32);
+                                                                    local_69 = *(uint64_t *)(local_61 + 24);
+                                                                    local_70 = *(uint32_t *)(local_61 + 36);
                                                                     local_50 = true;
                                                                 }
-                                                                local_43 = local_53;
-                                                                local_67 = local_5;
-                                                                local_68 = local_42;
-                                                                local_69 = local_32;
-                                                                local_70 = local_44;
+                                                                local_43 = local_54;
                                                             }
                                                             if (local_50) {
-                                                                local_71 = local_63;
-                                                                local_72 = local_64;
-                                                                local_25 = local_60;
-                                                                local_5 = local_67;
-                                                                local_3 = local_65;
-                                                                local_42 = local_68;
-                                                                local_32 = local_69;
-                                                                local_43 = local_53;
-                                                                local_44 = local_70;
-                                                                local_34 = local_66;
-                                                                local_35 = local_59;
+                                                                local_71 = local_67;
+                                                                local_72 = local_68;
+                                                                local_25 = local_65;
+                                                                local_5 = local_61;
+                                                                local_3 = local_69;
+                                                                local_42 = local_62;
+                                                                local_32 = local_63;
+                                                                local_43 = local_54;
+                                                                local_44 = local_66;
+                                                                local_34 = local_70;
+                                                                local_35 = local_64;
                                                             } else {
                                                                 local_71 = *(uint64_t *)(local_5 + 8) + 1;
                                                                 local_72 = *(uint32_t *)(local_5 + 32);

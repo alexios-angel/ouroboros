@@ -32,53 +32,51 @@ double average(double *param_1, uint32_t param_2)
 {
     bool local_1;
     double local_2;
-    double local_3;
 
     if ((int32_t)param_2 < 1) {
         local_1 = param_2 == 0;
         local_2 = 0.0;
-        local_3 = 0.0;
     } else {
-        uint64_t local_4;
-        double local_7;
-        bool local_10;
+        uint64_t local_3;
+        double local_6;
+        bool local_9;
         if (param_2 >= 4) {
-            local_4 = (uint64_t)param_2 & 0x7ffffffc;
-            double *local_5 = param_1 + 2;
-            uint64_t local_6 = local_4;
-            local_7 = 0.0;
+            local_3 = (uint64_t)param_2 & 0x7ffffffc;
+            double *local_4 = param_1 + 2;
+            uint64_t local_5 = local_3;
+            local_6 = 0.0;
             while (1) {
-                uint64_t local_8 = local_6 - 4;
-                double *local_9 = local_5 + 4;
-                local_7 = local_7 + local_5[-2] + local_5[-1] + *local_5 + local_5[1];
-                if (local_6 == 4) break;
-                local_5 = local_9;
-                local_6 = local_8;
+                uint64_t local_7 = local_5 - 4;
+                double *local_8 = local_4 + 4;
+                local_6 = local_6 + local_4[-2] + local_4[-1] + *local_4 + local_4[1];
+                if (local_5 == 4) break;
+                local_4 = local_8;
+                local_5 = local_7;
             }
-            local_10 = local_4 != param_2;
-            local_2 = local_7;
+            local_9 = local_3 != param_2;
+            local_2 = local_6;
         } else {
-            local_4 = 0;
+            local_3 = 0;
             local_2 = 0.0;
-            local_10 = true;
+            local_9 = true;
         }
-        if (local_10) {
-            uint64_t local_11 = param_2 - local_4;
-            double *local_12 = param_1 + local_4;
+        if (local_9) {
+            uint64_t local_10 = param_2 - local_3;
+            double *local_11 = param_1 + local_3;
             while (1) {
-                double *local_13 = local_12 + 1;
-                uint64_t local_14 = local_11 - 1;
-                local_2 += *local_12;
-                if (local_11 == 1) break;
-                local_11 = local_14;
-                local_12 = local_13;
+                double *local_12 = local_11 + 1;
+                uint64_t local_13 = local_10 - 1;
+                local_2 += *local_11;
+                if (local_10 == 1) break;
+                local_10 = local_13;
+                local_11 = local_12;
             }
         } else {
-            local_2 = local_7;
+            local_2 = local_6;
         }
         local_1 = false;
     }
-    return local_1 ? local_3 : local_2 / (double)(int32_t)param_2;
+    return local_1 ? 0.0 : local_2 / (double)(int32_t)param_2;
 }
 
 float scale(float param_1, int32_t param_2)

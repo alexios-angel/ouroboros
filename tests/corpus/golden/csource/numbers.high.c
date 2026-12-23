@@ -60,23 +60,11 @@ int32_t back(double param_1, float param_2)
 int32_t chosen(int32_t param_1, int32_t param_2)
 {
     bool local_1 = param_1 != 0;
-    uint32_t local_2 = local_1 ? param_1 : param_2;
+    int32_t local_2 = local_1 ? param_1 : param_2;
     bool local_3 = param_1 > 2;
-    uint32_t local_4 = local_3 ? local_3 ? param_2 : 0 : 9;
-    bool local_5;
-    bool local_6;
-    if (local_1) {
-        if (param_2 != 0) {
-            local_5 = true;
-            local_6 = true;
-        } else {
-            local_6 = false;
-        }
-    } else {
-        local_6 = false;
-    }
-    uint32_t local_7 = local_2 + (local_6 ? local_5 : local_2 == 0);
-    return param_2 < param_1 ? local_7 + local_4 : (uint32_t)((int32_t)(param_2 + 1) % 5) - local_7;
+    int32_t local_4 = local_3 ? local_3 ? param_2 : 0 : 9;
+    uint32_t local_5 = local_2 + (uint32_t)(local_1 && param_2 != 0 || local_2 == 0);
+    return param_2 < param_1 ? local_5 + local_4 : (uint32_t)((int32_t)(param_2 + 1) % 5) - local_5;
 }
 
 uint64_t top(uint64_t param_1, int64_t param_2)
@@ -92,20 +80,7 @@ int32_t sized(int32_t param_1)
 
 int32_t letter(int8_t param_1)
 {
-    uint32_t local_1;
-    bool local_2;
-
-    if ((int32_t)param_1 >= 97) {
-        if ((int32_t)param_1 <= 122) {
-            local_1 = (int32_t)param_1 - 32;
-            local_2 = true;
-        } else {
-            local_2 = false;
-        }
-    } else {
-        local_2 = false;
-    }
-    if (local_2) return local_1;
+    if ((int32_t)param_1 >= 97 && (int32_t)param_1 <= 122) return (int32_t)param_1 - 32;
     return (int32_t)param_1 == 10 ? 1 : 92;
 }
 

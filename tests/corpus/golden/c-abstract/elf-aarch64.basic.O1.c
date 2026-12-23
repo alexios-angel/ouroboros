@@ -55,12 +55,14 @@ uint32_t classify(uint32_t param_1)
 {
     static const uint32_t DAT_0100046c[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
 
-    return param_1 > 7 ? 0xffffffff : DAT_0100046c[param_1];
+    if (param_1 > 7) return 0xffffffff;
+    return DAT_0100046c[param_1];
 }
 
 uint32_t sum_to(int32_t param_1)
 {
-    return param_1 < 1 ? 0 : (param_1 << 1) + (uint32_t)(((uint64_t)(uint32_t)(param_1 - 1) * (uint64_t)(uint32_t)(param_1 - 2)) >> 1) - 1;
+    if (param_1 < 1) return 0;
+    return (param_1 << 1) + (uint32_t)(((uint64_t)(uint32_t)(param_1 - 1) * (uint64_t)(uint32_t)(param_1 - 2)) >> 1) - 1;
 }
 
 uint32_t collatz(uint64_t param_1)

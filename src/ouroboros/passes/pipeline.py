@@ -76,7 +76,7 @@ HIGH_PASSES = (
 _DECLARE = HIGH_PASSES.index("c_declare")
 ABSTRACT_PASSES = (*HIGH_PASSES[:_DECLARE], "cs", *HIGH_PASSES[_DECLARE:])
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 56
+PASS_SET_VERSION = 57
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -177,8 +177,10 @@ class PassPipeline:
         because it changes the C of committed goldens."""
         if not self.emitter.endswith(("-high", "-abstract")):
             return self.passes
-        # A pipeline kept from before these were added here names the tree's already.
-        named = [name for name in self.passes if name not in ABSTRACT_PASSES]
+        # A pipeline kept from before these were added here names the tree's already, and
+        # the first of the tree's passes makes statements of blocks itself.
+        done = {*ABSTRACT_PASSES, "structuring", "merge"}
+        named = [name for name in self.passes if name not in done]
         if "known_bits" in named and "idioms" not in named:
             named.insert(named.index("known_bits") + 1, "idioms")
         return (*named, *(HIGH_PASSES if self.emitter.endswith("-high") else ABSTRACT_PASSES))
