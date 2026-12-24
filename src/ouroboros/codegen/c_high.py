@@ -446,8 +446,8 @@ class Writer:
 
 
 def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
-    function = next((op for op in module.ops if isinstance(op, c.FuncOp)), None)
-    if function is None:
+    functions = [op for op in module.ops if isinstance(op, c.FuncOp)]
+    if not functions:
         raise PluginError(
             "the high-level printer prints what the pass `c` raises; "
             "`ouro decompile --high` runs it"
@@ -457,7 +457,10 @@ def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
     def taken(name: str) -> bool:
         return (program.function_named(name) or program.symbol_named(name)) is not None
 
-    return Writer(function, cplusplus, context.version, taken).text(context.notes)
+    # The function stands last, after those that were taken out of it.
+    function, *parts = (Writer(op, cplusplus, context.version, taken).text({}) for op in functions)
+    structures = "\n".join([*structure_lines(context.notes), ""])
+    return structures + "\n".join([*(f"static {part}" for part in parts), function])
 
 
 @register_emitter

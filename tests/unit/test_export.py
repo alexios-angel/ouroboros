@@ -17,7 +17,7 @@ from tests.support import CORPUS, EXPORT_GOLDENS, export_sample, golden_c, golde
 
 from ouroboros.__main__ import main
 from ouroboros.analysis.session import Analysis
-from ouroboros.api.export import TABLES, left_out, listing, startup, write
+from ouroboros.api.export import TABLES, demangled, left_out, listing, startup, write
 from ouroboros.codegen.names import Naming
 from ouroboros.db.program import ProgramDB
 
@@ -205,6 +205,19 @@ def test_a_script_exports(tmp_path: Path) -> None:
     words = ["-import", str(BASIC), "-postScript", "ExportProgram.py", "sarif", str(out)]
     assert main(["headless", str(tmp_path), "p", *words]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["runs"][0]["results"]
+
+
+def test_the_name_a_language_writes_stands_right_above_its_function() -> None:
+    program = SimpleNamespace(meta={"mangled.area": "_ZNK6Square4areaEv"}.get)
+    analysis = cast(Any, SimpleNamespace(program=program))
+    area = "uint32_t area(void)\n{\n    return area_part_1();\n}\n"
+    part = "static uint32_t area_part_1(void)\n{\n    return 1;\n}\n\n"
+    pair = "struct pair {\n    uint32_t low;\n};\n\n"
+    for name, comment in (("area", "/* Square::area() const */\n"), ("other", "")):
+        function = cast(Any, SimpleNamespace(name=name))
+        for before in ("", pair, pair + pair, part, pair + part):
+            text = demangled(analysis, function, before + area, "c")
+            assert text == before + comment + area
 
 
 def test_start_up_code_is_known_by_its_section_its_name_and_the_entry(tmp_path: Path) -> None:

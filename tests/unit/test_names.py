@@ -101,6 +101,15 @@ def test_answers_for_other_text_or_in_no_format_are_ignored() -> None:
         assert all(naming.apply(entry, text) == text for entry, text in TEXTS.items())
 
 
+def test_a_text_is_of_the_last_function_in_it() -> None:
+    pair = "struct pair {\n    int low;\n};\n\n"
+    part = "static int f_part_1(int a)\n{\n    return a;\n}\n"
+    whole = "int f(int a)\n{\n    return f_part_1(a);\n}\n"
+    assert names.functions(whole) == [whole]
+    assert names.functions(f"{pair}{part}\n{part}\n{whole}") == [pair + part, part, whole]
+    assert names.defined_name(f"{part}\n{whole}") == "f"
+
+
 @pytest.mark.parametrize("comment", ["", "two\nlines", "ends */ early", "x" * 201, " padded "])
 def test_bad_comments_are_dropped(comment: str) -> None:
     naming = decide(TEXTS, [proposal(0x2000, {"names": {}, "comment": comment})])

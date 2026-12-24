@@ -89,10 +89,17 @@ def is_slot(name: str) -> bool:
     return made_up and rest != "" and all(c in "0123456789abcdef" for c in rest)
 
 
+def functions(text: str) -> list[str]:
+    """The functions of a text, which ends with the one it is of. What was taken out of that
+    stands before it, and the structures it uses before the first."""
+    *before, last = text.split("\n}\n\n")
+    return [*(f"{one}\n}}\n" for one in before), last]
+
+
 def defined_name(text: str) -> str | None:
     """The name of the function a piece of C defines: the identifier before the first `(`."""
     last = None
-    for kind, piece in tokens(text):
+    for kind, piece in tokens(functions(text)[-1]):
         if kind == "IDENT":
             last = piece
         elif piece == "(":

@@ -348,6 +348,25 @@ def test_what_is_named_before_it_is_defined_is_declared(
     assert accepted(text, language, tmp_path)
 
 
+def test_what_was_taken_out_of_a_function_stands_before_it(
+    program: ProgramDB, tmp_path: Path
+) -> None:
+    """It may call the function it was taken out of, which is declared then."""
+    texts = [
+        PAIR + "static uint32_t f_part_1(struct pair *a)\n{\n    return a->low ? f(a) : 1;\n}\n\n"
+        "uint32_t f(struct pair *a)\n{\n    return f_part_1(a) + g(2);\n}\n",
+        "static uint32_t g_part_1(uint32_t a)\n{\n    return a;\n}\n\n"
+        "uint32_t g(uint32_t a)\n{\n    return g_part_1(a);\n}\n",
+        "static void main_part_1(void)\n{\n}\n\nint main(void)\n{\n    main_part_1();\n}\n",
+        "static void h_part_1(void)\n{\n}\n\nvoid h(void)\n{\n    h_part_1();\n}\n",
+    ]
+    text = written(program, *texts)
+    declared = "uint32_t f(struct pair *a);\nuint32_t g(uint32_t a);\n"
+    parts = [texts[0].removeprefix(PAIR), *texts[1:]]
+    assert text.endswith("\n".join([PAIR.rstrip("\n") + "\n", declared, *parts]))
+    assert accepted(text, "c", tmp_path)
+
+
 def test_the_headers_of_other_libraries_come_last_in_the_order_they_are_needed(
     program: ProgramDB,
 ) -> None:

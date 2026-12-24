@@ -16,11 +16,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from tests.unit.test_c_passes import COMPARES, Built
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
+from tests.unit.test_c_passes import COMPARES, Built, param
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Region, SSAValue
 
 from ouroboros.codegen.c_printer import c_type
+from ouroboros.core.registry import registry
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_convert import literal, literal_type, written_type
 from ouroboros.passes.c_eval import COMPARE, Kind, common, divided, fit, promoted
@@ -760,6 +761,27 @@ def test_a_statement_asks_for_no_more_of_its_value_than_there_is() -> None:
         "f((uint32_t *)x);",
         "goto *(void *)x;",
     ]
+
+
+def test_functions_written_together_know_what_each_takes() -> None:
+    """The first is the one the text is of: it stands last, and the others are its own."""
+    made = []
+    for name, callee, kind in (("f", "f_part_1", NUMBERS_AT), ("f_part_1", "f", BYTES)):
+        f = Built()
+        f.function.properties["sym_name"] = StringAttr(name)
+        f.statement(f.call(callee, f.read(param(f, "a", kind))))
+        made.append(f.function)
+    analysis = SimpleNamespace(program=Program(), pointer_size=8)
+    context = cast(Any, SimpleNamespace(analysis=analysis, options={}, notes={}, version=""))
+    module = ModuleOp(made)
+    registry.get("passes", "c_convert").apply(module, context)
+    assert registry.get("emitters", "c-high").emit(module, context) == (
+        "static void f_part_1(uint8_t *a)\n{\n    f((uint32_t *)a);\n}\n\n"
+        "void f(uint32_t *a)\n{\n    f_part_1((uint8_t *)a);\n}\n"
+    )
+    assert context.notes["signature"]["type"] == str(
+        c.FunctionType(c.VoidType(), ArrayAttr([NUMBERS_AT]))
+    )
 
 
 def test_the_types_a_function_was_written_with_are_kept_for_its_callers() -> None:

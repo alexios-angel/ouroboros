@@ -21,7 +21,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.codegen import elements
 from ouroboros.codegen.c_printer import c_literal, identifier, thread_local
 from ouroboros.codegen.helpers import REALS, helpers, is_defined
-from ouroboros.codegen.names import RESERVED, defined_name, rename, tokens
+from ouroboros.codegen.names import RESERVED, defined_name, functions, rename, tokens
 from ouroboros.codegen.printer import INDENT, decimal, quote
 from ouroboros.core.languages import Target
 from ouroboros.db.program import LIBRARY
@@ -110,7 +110,7 @@ class Unit:
         the language has a use for the name."""
         taken = self.taken_names() | self.declared_names() | self.plain_names()
         main = self.own.get("main")
-        heading = "int main(void)" if main is None else _heading(tokens(texts[main]))
+        heading = "int main(void)" if main is None else _heading(texts[main])
         if not _is_allowed(heading):
             taken["main"] = OWN_MAIN
         # A header may be called what a function is, as that of `time` is.
@@ -159,8 +159,8 @@ class Unit:
             declared, rest = _structures(text)
             self.structures += [whole for whole in declared if whole not in self.structures]
             self.texts[entry] = rest
-            if (name := defined_name(rest)) is not None:
-                self.own[name] = entry
+            names = map(defined_name, functions(rest))
+            self.own |= {name: entry for name in names if name is not None}
 
     def mention(self, pieces: list[Piece]) -> None:
         for at, (kind, piece) in enumerate(pieces):
@@ -433,18 +433,27 @@ class Unit:
             # What is passed at some calls only is left open.
             taken = ["uint64_t"] * min(counts) + ["..."] * (len(counts) > 1)
             yield f"{outside} uint64_t {name}({', '.join(taken) or 'void'});"
-        early = {
+        for entry in sorted(self.early(pieces)):
+            yield f"{_heading(self.texts[entry])};"
+
+    def early(self, pieces: dict[int, list[Piece]]) -> set[int]:
+        """The functions that are named before they are defined."""
+        found = {
             self.own[piece]
             for entry, listed in pieces.items()
             for kind, piece in listed
             if kind == "IDENT" and self.own.get(piece, -1) > entry
         }
         # The objects stand before all functions.
-        early |= {
+        found |= {
             self.own[n] for name in self.objects for n in self.pointed(name) & self.own.keys()
         }
-        for entry in sorted(early):
-            yield f"{_heading(pieces[entry])};"
+        # What was taken out of a function stands before it, and may call it.
+        for entry, text in self.texts.items():
+            *before, whole = functions(text)
+            if any(("IDENT", defined_name(whole)) in tokens(one) for one in before):
+                found.add(entry)
+        return found
 
 
 def _structures(text: str) -> tuple[list[str], str]:
@@ -469,10 +478,11 @@ def _arguments(pieces: list[Piece], at: int) -> int:
     return commas + filled
 
 
-def _heading(pieces: list[Piece]) -> str:
-    """The line that says what a function takes and gives: all before its body."""
+def _heading(text: str) -> str:
+    """The line that says what the function a text is of takes and gives: all before its
+    body."""
     out = []
-    for kind, piece in pieces:
+    for kind, piece in tokens(functions(text)[-1]):
         if piece == "{":
             break
         out.append("" if kind == "COMMENT" else piece)

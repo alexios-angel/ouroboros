@@ -15,7 +15,7 @@ needs none. It runs last, as the casts would hide what the passes before it look
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import cache, reduce
 from typing import Any, ClassVar, NamedTuple
 
@@ -205,30 +205,35 @@ def header_types(described: Function) -> c.FunctionType:
     return c.FunctionType(header_type(described.returns, described.gives), ArrayAttr(taken))
 
 
+def type_of(function: c.FuncOp) -> c.FunctionType:
+    """What a function takes and gives."""
+    taken = [c.held(op.result) for op in function.walk() if isinstance(op, c.ParamOp)]
+    return c.FunctionType(function.returns, ArrayAttr(taken))
+
+
 class Converter:
     """Goes over the expressions of one function."""
 
-    def __init__(self, function: c.FuncOp, context: FunctionContext) -> None:
+    def __init__(
+        self, function: c.FuncOp, context: FunctionContext, beside: Mapping[str, c.FunctionType]
+    ) -> None:
         self.function = function
+        # What the functions written with this one take and give, by name.
+        self.beside = beside
         self.context = context
         self.program = context.analysis.program
         self.word = 8 * context.analysis.pointer_size
         self.cplusplus: bool = context.options.get("c_convert", {}).get("cplusplus", False)
         self.given: dict[SSAValue, Given] = {}
 
-    def convert(self) -> c.FunctionType:
-        """Write the casts, and say what the function takes and gives."""
+    def convert(self) -> None:
+        """Write the casts."""
         for op in list(self.function.walk()):
             handler = self.HANDLERS.get(type(op))
             if handler is not None:
                 self.given[op.results[0]] = handler(self, op)
             elif isinstance(op, c.YieldOp):
                 self.yielded(op)
-        return self.own_type()
-
-    def own_type(self) -> c.FunctionType:
-        taken = [c.held(op.result) for op in self.function.walk() if isinstance(op, c.ParamOp)]
-        return c.FunctionType(self.function.returns, ArrayAttr(taken))
 
     # Writing casts
 
@@ -601,9 +606,7 @@ class Converter:
         described = library_function(self.program, name)
         if described is not None:
             return header_types(described)
-        if name == self.function.sym_name.data:
-            return self.own_type()
-        return written_type(self.program, name)
+        return self.beside.get(name) or written_type(self.program, name)
 
     def through(self, op: c.CallOp) -> Given:
         """A call of an address: it is cast to a pointer to a function of these types."""
@@ -724,7 +727,9 @@ class Convert:
     name = "c_convert"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        function = next(op for op in module.ops if isinstance(op, c.FuncOp))
-        kind = Converter(function, context).convert()
+        functions = [op for op in module.ops if isinstance(op, c.FuncOp)]
+        kinds = {function.sym_name.data: type_of(function) for function in functions}
+        for function in functions:
+            Converter(function, context, kinds).convert()
         signature = context.notes.setdefault("signature", {"params": 0, "returns": False})
-        signature["type"] = str(kind)
+        signature["type"] = str(kinds[functions[0].sym_name.data])

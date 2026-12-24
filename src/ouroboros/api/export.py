@@ -190,7 +190,9 @@ def demangled(analysis: Analysis, function: Function, text: str, language: str) 
     readable = mangled.read(written) if written and language in ("c", "c++", "rust") else None
     if readable is None:
         return text
-    cut = text.rfind("};\n\n") + 4 if text.startswith("struct ") else 0
+    whole = names.functions(text)[-1]
+    cut = len(text) - len(whole)
+    cut += whole.rfind("};\n\n") + 4 if whole.startswith("struct ") else 0
     return f"{text[:cut]}/* {readable.demangled} */\n{text[cut:]}"
 
 
