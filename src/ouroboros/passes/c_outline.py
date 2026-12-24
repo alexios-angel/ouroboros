@@ -982,15 +982,13 @@ class Outliner:
 
 def works_out(row: cs.Abstraction, seen: Seen, kind: Kind, given: tuple[Atom, ...]) -> bool:
     """Whether the abstraction `row` of `given` gives the value seen in every test, where
-    the work read memory a test made up only if `row` reads memory. A value given twice,
-    or 0 in every test, makes an abstraction of a copy (`gcd(x, x)` and `gcd(x, 0)` are
-    `x`), and is refused."""
+    the work read memory a test made up only if `row` reads memory. One that only gives
+    back what it is given makes an abstraction of a copy (`gcd(x, x)` and `gcd(x, 0)` are
+    `x`, and the count of the ones of a truth is the truth), and is refused."""
     tests = range(len(seen.values))
     if any(seen.unread(given, index) for index in tests) != row.reads:
         return False
-    if len({atom.values for atom in given}) < len(given):
-        return False
-    if not all(any(atom.values) for atom in given):
+    if any([fit(value, kind) for value in atom.values] == seen.values for atom in given):
         return False
     return all(worked(row, given, seen, index, kind) for index in tests)
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from math import gcd
 from pathlib import Path
@@ -1114,19 +1114,28 @@ def test_a_flattened_gcd_is_the_algorithm_of_what_it_reads_of_its_parameters(
         assert found.finished and found.value == gcd(a, b % (1 << 32)), (a, b)
 
 
+def agreed(name: str, values: list[int], *given: tuple[int, int], read: Sequence[int] = ()) -> bool:
+    """Whether an algorithm of numbers that are `given` in two tests gives these values, where
+    the work `read` memory in the first."""
+    seen = Seen([0, 1], values, [{}, {}], [], [set(read), set()], [1, 1])
+    atoms = tuple(Atom(("const", 0, U64), each, 0) for each in given)
+    return works_out(cs.ABSTRACTIONS[name], seen, (32, False, 0), atoms)
+
+
 def test_an_algorithm_agrees_on_the_values_seen_and_stands_for_no_copy() -> None:
-    gcd = cs.ABSTRACTIONS["gcd"]
-    kind = (32, False, 0)
-    a, b, zero = (Atom(("const", 0, U32), values, 0) for values in ((12, 8), (18, 12), (0, 0)))
-    seen = Seen([0, 1], [6, 4], [{}, {}], [], [set(), set()], [1, 1])
-    assert works_out(gcd, seen, kind, (a, b))
-    assert not works_out(gcd, replace(seen, values=[6, 5]), kind, (a, b))
-    assert not works_out(gcd, replace(seen, reads=[{0x1000}, set()]), kind, (a, b))
+    a, b = (12, 8), (18, 12)
+    assert agreed("gcd", [6, 4], a, b)
+    assert not agreed("gcd", [6, 5], a, b)
+    assert not agreed("gcd", [6, 4], a, b, read=[0x1000])
     # `a` itself in each test: what a copy of `a` gives, which gcd of `a` and `a` or of `a`
     # and 0 would give as well.
-    copy = replace(seen, values=[12, 8])
-    assert not works_out(gcd, copy, kind, (a, a))
-    assert not works_out(gcd, copy, kind, (a, zero))
+    assert not agreed("gcd", [12, 8], a, a)
+    assert not agreed("gcd", [12, 8], a, (0, 0))
+    # A copy may leave out the high half.
+    assert not agreed("gcd", [12, 8], (12, (1 << 32) + 8), (0, 0))
+    # A truth has as many ones as it is.
+    assert agreed("popcount", [1, 0], (2, 0))
+    assert not agreed("popcount", [1, 0], (1, 0))
 
 
 BYTES = c.PointerType(U8)
