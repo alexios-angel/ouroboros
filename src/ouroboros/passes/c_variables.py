@@ -13,7 +13,7 @@ from collections.abc import Iterable, Iterator, Set
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue, Use
 from xdsl.rewriter import Rewriter
 
 from ouroboros.analysis.flow import comes_back
@@ -29,6 +29,7 @@ from ouroboros.passes.c_idioms import (
     negated,
     number,
     sunk,
+    tree,
     turned_test,
     variable,
 )
@@ -46,8 +47,8 @@ def assignment(statement: Operation | None) -> c.AssignOp | None:
     return found if isinstance(found, c.AssignOp) and not found.op.data else None
 
 
-def work_of(assign: c.AssignOp) -> list[Operation]:
-    """What works out the value an assignment of a variable sets."""
+def work_of(assign: c.AssignOp | c.StepOp) -> list[Operation]:
+    """What works out the value a statement sets a place to, and which place that is."""
     block = assign.parent_block()
     assert block is not None
     return [op for op in block.ops if op is not assign and not isinstance(op, c.YieldOp)]
@@ -125,24 +126,49 @@ def worked_out_first(statement: Operation) -> Region | None:
     return statement.cond if isinstance(statement, c.IfOp) else None
 
 
-def path(read: c.ReadOp | c.AssignOp) -> tuple[set[Operation], bool]:
-    """The operations from `read` up to what its region yields, and whether `read` is
-    worked out on some ways through them only (a side of `&&`, `||` or `?:`)."""
-    found: set[Operation] = set()
-    sometimes = False
-    value = read.result
+def readers(value: SSAValue) -> Iterator[Use]:
+    """What reads a value of an expression, what reads the value that gives, and so on up to
+    what the expression yields."""
     while True:
         use = value.get_unique_use()
         assert use is not None
-        user = use.operation
-        if isinstance(user, c.YieldOp):
-            return found, sometimes
-        sometimes = sometimes or (
-            isinstance(user, c.BinaryOp) and user.op.data in ("&&", "||") and use.index == 1
-        )
-        sometimes = sometimes or (isinstance(user, c.SelectOp) and use.index > 0)
-        found.add(user)
-        value = user.results[0]
+        if isinstance(use.operation, c.YieldOp):
+            return
+        yield use
+        value = use.operation.results[0]
+
+
+def decides(op: Operation) -> bool:
+    """Whether an operation works out its first operand before the others, and by that
+    whether it comes to them."""
+    if isinstance(op, c.BinaryOp):
+        return op.op.data in ("&&", "||")
+    return isinstance(op, c.SelectOp)
+
+
+def path(read: c.ReadOp | c.AssignOp) -> tuple[set[Operation], bool]:
+    """The operations from `read` up to what its region yields, and whether `read` is
+    worked out on some ways through them only (a side of `&&`, `||` or `?:`)."""
+    uses = list(readers(read.result))
+    return {use.operation for use in uses}, any(
+        use.index and decides(use.operation) for use in uses
+    )
+
+
+def waiting(read: c.ReadOp) -> set[Operation] | None:
+    """What an expression comes to only once all of `read` is done, effects and all: that is
+    what a `&&`, a `||`, a `?:` or a call that reads it has after it. None where it does not
+    always come to `read`."""
+    found: set[Operation] = set()
+    for use in readers(read.result):
+        op = use.operation
+        if decides(op) and use.index:
+            return None
+        sides = op.operands[1:] if decides(op) else ()
+        found.update(later for side in sides for later in tree(side))
+        if found or isinstance(op, c.CallOp):
+            found.add(op)
+    return found
 
 
 def movable(assign: c.AssignOp, read: c.ReadOp, region: Region) -> bool:

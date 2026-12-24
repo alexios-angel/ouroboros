@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import takewhile
+from typing import cast
 
-from xdsl.dialects.builtin import ModuleOp
+from xdsl.dialects.builtin import IntAttr, ModuleOp
 from xdsl.ir import Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
@@ -14,16 +16,29 @@ from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.passes.c_idioms import (
     STEPS,
+    bits,
+    compound,
+    drop,
     expression,
     jumps,
     number,
+    reads,
     same,
+    stepped,
     tree,
     turned_test,
     untouched,
     variable,
 )
-from ouroboros.passes.c_variables import assignment
+from ouroboros.passes.c_variables import (
+    assignment,
+    effects,
+    memory,
+    movable,
+    waiting,
+    work_of,
+    written_at,
+)
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.statements import OPPOSITE
 
@@ -94,6 +109,135 @@ def set_before(loop: c.WhileOp) -> None:
             return
         first.detach()
         block.insert_op_before(first, loop)
+
+
+def gathered(loop: c.WhileOp) -> None:
+    """`while (1) { x = f(); if (x < 0) break; ... }` as `while (1) { if ((x = f()) < 0)
+    break; ... }`, which begins with its test. A variable that does no more than carry a
+    value to the test goes: `v = f(); *p = v; if (v < 0) break;` is `if ((*p = f()) < 0)
+    break;`, and `v = *p; *p = v - 1; if (v < 1) break;` is `if ((*p)-- < 1) break;`."""
+    guard = early_way_out(loop)
+    if guard is None:
+        return
+    before = list(takewhile(lambda op: op is not guard, loop.body.block.ops))
+    if len(before) == 1:
+        kept(before[0], guard.cond)
+    elif len(before) == 2:
+        carried(*before, guard.cond)
+
+
+def kept(setting: Operation, test: Region) -> None:
+    """Take `x = e;` or `x++;` into the test after it, as `x = e` or `++x` where that reads
+    `x`."""
+    made = expression(setting.value) if isinstance(setting, c.ExprOp) else None
+    if not isinstance(made, c.AssignOp | c.StepOp):
+        return
+    read = settable(made.place, made.place, work_of(made), test)
+    if read is None:
+        return
+    if isinstance(made, c.StepOp):
+        made.properties["post"] = IntAttr(0)
+    set_at(made, read)
+
+
+def carried(keeping: Operation, setting: Operation, test: Region) -> None:
+    """Take `v = e; x = v;` or `v = x; x = v - 1;` into the test after it, which alone reads
+    `v` besides, as `x = e`, or as `x--` or `--x`, in the place of `v`."""
+    keep, assign = assignment(keeping), assignment(setting)
+    if keep is None or assign is None:
+        return
+    v, x = keep.place, assign.place
+    if not isinstance(v.owner, c.LocalOp) or len(list(v.uses)) != 3:
+        return
+    read, top = settable(x, v, work_of(keep), test), assign.value.owner
+    if read is None:
+        return
+    if isinstance(top, c.ReadOp) and top.place is v:
+        if not holds(x, v) or not movable(keep, top, cast(c.ExprOp, setting).value):
+            return
+        written_at(work_of(keep), keep.value, top)
+        made = assign
+    elif isinstance(top, c.BinaryOp) and reads(top.lhs, v) and number(top.rhs) == 1:
+        if top.op.data not in ("+", "-") or not reads(keep.value, x) or not holds(v, x):
+            return
+        given = {"op": top.op, "post": IntAttr(int(not asks_after(read, top.op.data)))}
+        made = c.StepOp(operands=[x], properties=given, result_types=[assign.result.type])
+        Rewriter.replace_op(assign, made)
+        drop(top.result)
+    else:
+        return
+    Rewriter.erase_op(keeping)
+    set_at(made, read)
+    Rewriter.erase_op(v.owner)
+    if isinstance(made, c.AssignOp):
+        compound(made)
+        stepped(made)
+
+
+def asks_after(read: c.ReadOp, step: str) -> bool:
+    """Whether a test asks `v == 1` of a value about to become one less, or `v != 1`: it then
+    asks `v == 0` of the new value instead."""
+    use = read.result.get_unique_use()
+    test = None if use is None else use.operation
+    if step != "-" or not isinstance(test, c.BinaryOp) or test.op.data not in ("==", "!="):
+        return False
+    if number(test.rhs) != 1:
+        return False
+    cast(c.ConstOp, test.rhs.owner).properties["value"] = IntAttr(0)
+    return True
+
+
+def settable(x: SSAValue, v: SSAValue, work: list[Operation], test: Region) -> c.ReadOp | None:
+    """The read of `v` in a test in the place of which `x` can be set, with the work done for
+    it: the test always comes to it, and what it does before that or beside it has no effect
+    and reads nothing this may change."""
+    ops = list(test.block.ops)
+    for read in ops:
+        later = waiting(read) if isinstance(read, c.ReadOp) and same(read.place, v) else None
+        if later is None:
+            continue
+        own = later.union(tree(read.results[0]))
+        beside = [op for op in ops if op not in own]
+
+        if not effects(beside) and not any(meets(op, x, effects(work)) for op in beside):
+            return cast(c.ReadOp, read)
+    return None
+
+
+def meets(op: Operation, x: SSAValue, calls: bool) -> bool:
+    """Whether an operation may read a place, or, with `calls`, what a call changes."""
+    if isinstance(op, c.ReadOp) and same(op.place, x):
+        return True
+    if not memory([op]):
+        return False
+    return calls or not (variable(x) or (isinstance(op, c.ReadOp) and apart(op.place, x)))
+
+
+def apart(a: SSAValue, b: SSAValue) -> bool:
+    """Whether two places are whole numbers the program names, of which neither reaches into
+    the other."""
+    x, y = a.owner, b.owner
+    if not isinstance(x, c.NameOp) or not isinstance(y, c.NameOp) or not bits(a) or not bits(b):
+        return False
+    if x.address is None or y.address is None:
+        return False
+    first, second = sorted([(x.address.data * 8, bits(a)), (y.address.data * 8, bits(b))])
+    return sum(first) <= second[0]
+
+
+def holds(place: SSAValue, other: SSAValue) -> bool:
+    """Whether a place can hold whatever `other` does: it is of the same type, or both hold
+    whole numbers and it is as wide."""
+    return c.bare(c.held(place)) == c.bare(c.held(other)) or 0 < bits(other) <= bits(place)
+
+
+def set_at(made: c.AssignOp | c.StepOp, read: c.ReadOp) -> None:
+    """Have what a statement sets set where an expression has `read`, for the value it
+    gives."""
+    statement = made.parent_op()
+    assert statement is not None
+    written_at([*work_of(made), made], made.result, read)
+    Rewriter.erase_op(statement)
 
 
 def promoted(loop: c.WhileOp) -> None:
@@ -268,6 +412,7 @@ class Loops:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 set_before(op)
+                gathered(op)
                 promoted(op)
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):

@@ -377,19 +377,47 @@ def test_a_loop_that_begins_with_a_way_out_of_the_function_stays_as_it_is() -> N
 
 
 class Turning(Built):
-    """`while (1) { ...; if (...) break; y = y + x; }`: x, y and v are variables, p a
-    pointer."""
+    """`while (1) { ...; if (...) break; y = y + x; }`: x, y and v are variables, b a byte,
+    p and q pointers, r a pointer to a pointer."""
 
     def __init__(self) -> None:
         super().__init__()
         self.x, self.y, self.v = (self.local(name) for name in "xyv")
-        self.p = self.local("p", c.PointerType(U32))
+        self.b = self.local("b", c.IntType.of(8))
+        self.p, self.q = (self.local(name, c.PointerType(U32)) for name in "pq")
+        self.r = self.local("r", c.PointerType(c.PointerType(U32)))
+        self.w = self.local("w", c.PointerType(U32))
+        self.n = param(self, "n")
 
     def put(self, place: SSAValue, value: SSAValue) -> None:
         self.statement(self.assign(place, value))
 
-    def plus(self, place: SSAValue, more: int) -> SSAValue:
-        return self.binary("+", self.read(place), self.const(more))
+    def plus(self, place: SSAValue, more: int, symbol: str = "+") -> SSAValue:
+        return self.binary(symbol, self.read(place), self.const(more))
+
+    def over(self, value: SSAValue) -> SSAValue:
+        return self.binary(">=", value, self.const(10))
+
+    def at(self, address: SSAValue) -> SSAValue:
+        """`*address`, read."""
+        place = c.DerefOp(operands=[address], result_types=[c.LValueType(U32)])
+        return self.read(self.add(place))
+
+    def near(self) -> SSAValue:
+        """`*r`, a pointer in memory."""
+        kind = c.LValueType(c.PointerType(U32))
+        return self.add(c.DerefOp(operands=[self.read(self.r)], result_types=[kind]))
+
+    def far(self) -> SSAValue:
+        """`**r`."""
+        return self.deref(self.near())
+
+    def own(self, text: str, address: int | None, kind: Attribute = U32) -> SSAValue:
+        """A whole number of the program's, or something else, and where it is if known."""
+        properties: dict[str, Attribute] = {"text": StringAttr(text)}
+        if address is not None:
+            properties["address"] = IntAttr(address)
+        return self.add(c.NameOp(properties=properties, result_types=[c.LValueType(kind)]))
 
     def turned(self, before: Making, test: Making) -> str:
         with self.loop(self.const(1)):
@@ -442,6 +470,226 @@ def test_what_is_the_same_on_every_turn_is_set_before_the_loop() -> None:
     ]
     for before, test in changing:
         assert Turning().turned(before, test).startswith("    while (")
+
+
+def relayed(f: Turning, value: Callable[[], SSAValue], place: Callable[[], SSAValue]) -> None:
+    """`v = value; place = v;`."""
+    f.put(f.v, value())
+    f.put(place(), f.read(f.v))
+
+
+def stepping(f: Turning, place: Callable[[], SSAValue], symbol: str = "-", by: int = 1) -> None:
+    """`v = place; place = v - 1;`."""
+    f.put(f.v, f.read(place()))
+    f.put(place(), f.plus(f.v, by, symbol))
+
+
+# What a loop does before the `if` that leaves it, what that asks, and what the loop then asks
+# itself.
+TAKEN: list[tuple[Making, Making, str]] = [
+    (lambda f: f.put(f.x, f.call("g")), lambda f: f.over(f.read(f.x)), "(x = g()) < 10"),
+    (lambda f: f.put(f.x, f.plus(f.x, 2)), lambda f: f.over(f.read(f.x)), "(x += 2) < 10"),
+    (lambda f: f.put(f.x, f.plus(f.x, 1)), lambda f: f.over(f.read(f.x)), "++x < 10"),
+    # What waits for a `&&`, a `||`, a `?:` or a call comes after it all the same.
+    (
+        lambda f: f.put(f.x, f.call("g")),
+        lambda f: f.binary("||", f.over(f.read(f.x)), f.read(f.deref(f.p))),
+        "(x = g()) < 10 && !*p",
+    ),
+    (
+        lambda f: f.put(f.deref(f.p), f.call("g")),
+        lambda f: f.call("h", f.read(f.deref(f.p))),
+        "!h(*p = g())",
+    ),
+    (
+        lambda f: f.put(f.x, f.call("g")),
+        lambda f: f.select(f.over(f.read(f.x)), f.read(f.deref(f.p)), f.read(f.x)),
+        "!((x = g()) >= 10 ? *p : x)",
+    ),
+    (
+        lambda f: f.put(f.deref(f.p), f.call("g")),
+        lambda f: f.over(f.at(f.call("h", f.read(f.deref(f.p))))),
+        "*h(*p = g()) < 10",
+    ),
+    # What is beside it is read as it was: a variable, or memory it cannot reach.
+    (
+        lambda f: f.put(f.deref(f.p), f.call("g")),
+        lambda f: f.binary(">=", f.read(f.deref(f.p)), f.read(f.x)),
+        "(*p = g()) < x",
+    ),
+    (
+        lambda f: f.put(f.x, f.read(f.deref(f.p))),
+        lambda f: f.binary("==", f.read(f.x), f.read(f.deref(f.q))),
+        "(x = *p) != *q",
+    ),
+    (
+        lambda f: stepping(f, lambda: f.own("i", 64), "+"),
+        lambda f: f.binary(">=", f.read(f.v), f.read(f.own("n", 68))),
+        "i++ < n",
+    ),
+    (
+        lambda f: stepping(f, lambda: f.own("i", 68), "+"),
+        lambda f: f.binary(">=", f.read(f.v), f.read(f.own("n", 64))),
+        "i++ < n",
+    ),
+    # A variable that only carries the value to the test goes.
+    (
+        lambda f: relayed(f, lambda: f.call("g"), lambda: f.deref(f.p)),
+        lambda f: f.over(f.read(f.v)),
+        "(*p = g()) < 10",
+    ),
+    (
+        lambda f: relayed(f, lambda: f.read(f.deref(f.q)), f.far),
+        lambda f: f.over(f.read(f.v)),
+        "(**r = *q) < 10",
+    ),
+    (
+        lambda f: (f.put(f.w, f.call("g")), f.put(f.near(), f.read(f.w)))[1],
+        lambda f: f.unary("!", f.read(f.w)),
+        "*r = (uint32_t *)g()",
+    ),
+    (
+        lambda f: relayed(f, lambda: f.plus(f.x, 3), lambda: f.x),
+        lambda f: f.over(f.read(f.v)),
+        "(x += 3) < 10",
+    ),
+    (
+        lambda f: relayed(f, lambda: f.plus(f.x, 1), lambda: f.x),
+        lambda f: f.over(f.read(f.v)),
+        "++x < 10",
+    ),
+    (
+        lambda f: stepping(f, lambda: f.deref(f.p)),
+        lambda f: f.binary("<", f.read(f.v), f.const(1)),
+        "(*p)-- >= 1",
+    ),
+    (
+        lambda f: stepping(f, lambda: f.b, "+"),
+        lambda f: f.over(f.read(f.v)),
+        "(uint32_t)b++ < 10",
+    ),
+    # A count down to 0 is asked of the value it comes to.
+    (lambda f: stepping(f, lambda: f.x), lambda f: compared(f, "==", f.v, number=1), "--x != 0"),
+    (lambda f: stepping(f, lambda: f.x), lambda f: compared(f, "==", f.v, number=2), "x-- != 2"),
+    (
+        lambda f: stepping(f, lambda: f.x, "+"),
+        lambda f: compared(f, "==", f.v, number=1),
+        "x++ != 1",
+    ),
+]
+
+
+@pytest.mark.parametrize("row", range(len(TAKEN)))
+def test_what_a_loop_first_sets_is_set_in_its_test(row: int) -> None:
+    before, test, asked = TAKEN[row]
+    text = Turning().turned(before, test)
+    assert text == f"    while ({asked}) {{\n        y += x;\n    }}\n}}\n"
+
+
+# The same where the test cannot hold what is set: each says why.
+STAYS: dict[str, tuple[Making, Making]] = {
+    "the call may change what is beside it": (
+        lambda f: f.put(f.x, f.call("g")),
+        lambda f: f.binary("==", f.read(f.x), f.read(f.deref(f.p))),
+    ),
+    "it may be what is beside it": (
+        lambda f: f.put(f.deref(f.p), f.read(f.x)),
+        lambda f: f.binary("==", f.read(f.deref(f.p)), f.read(f.deref(f.q))),
+    ),
+    "it reaches into what is beside it": (
+        lambda f: stepping(f, lambda: f.own("i", 64), "+"),
+        lambda f: f.binary(">=", f.read(f.v), f.read(f.own("n", 66))),
+    ),
+    "what is beside it reaches further than a whole number's bits": (
+        lambda f: stepping(f, lambda: f.own("i", 68), "+"),
+        lambda f: f.binary("==", f.read(f.v), f.read(f.own("n", 64, c.PointerType(U32)))),
+    ),
+    "it reaches further than a whole number's bits": (
+        lambda f: f.put(f.own("i", 64, c.PointerType(U32)), f.read(f.q)),
+        lambda f: f.binary(
+            "==", f.read(f.own("i", 64, c.PointerType(U32))), f.read(f.own("n", 68))
+        ),
+    ),
+    "where it is, is not known": (
+        lambda f: stepping(f, lambda: f.own("i", None), "+"),
+        lambda f: f.binary(">=", f.read(f.v), f.read(f.own("n", 64))),
+    ),
+    "where the other is, is not known": (
+        lambda f: stepping(f, lambda: f.own("i", 64), "+"),
+        lambda f: f.binary(">=", f.read(f.v), f.read(f.own("n", None))),
+    ),
+    "it is a parameter": (
+        lambda f: (f.put(f.n, f.call("g")), f.put(f.x, f.read(f.n)))[1],
+        lambda f: f.over(f.read(f.n)),
+    ),
+    "the place is of another kind than the variable": (
+        lambda f: (f.put(f.w, f.call("g")), f.put(f.x, f.read(f.w)))[1],
+        lambda f: f.unary("!", f.read(f.w)),
+    ),
+    "it may be what its own value leads to": (
+        lambda f: f.put(f.near(), f.read(f.q)),
+        lambda f: f.over(f.read(f.far())),
+    ),
+    "it is beside itself": (
+        lambda f: f.put(f.x, f.call("g")),
+        lambda f: f.over(f.binary("+", f.read(f.x), f.read(f.x))),
+    ),
+    "the place set is beside the variable": (
+        lambda f: relayed(f, lambda: f.call("g"), lambda: f.x),
+        lambda f: f.over(f.binary("+", f.read(f.v), f.read(f.x))),
+    ),
+    "a call is beside it": (
+        lambda f: f.put(f.x, f.read(f.y)),
+        lambda f: f.binary("==", f.read(f.x), f.call("h")),
+    ),
+    "the test does not always come to it": (
+        lambda f: f.put(f.x, f.call("g")),
+        lambda f: f.binary("&&", f.read(f.y), f.over(f.read(f.x))),
+    ),
+    "the test does not read it": (
+        lambda f: f.put(f.x, f.call("g")),
+        lambda f: f.over(f.read(f.y)),
+    ),
+    "the variable is read twice": (
+        lambda f: relayed(f, lambda: f.call("g"), lambda: f.x),
+        lambda f: f.binary("||", f.over(f.read(f.v)), f.read(f.v)),
+    ),
+    "the place is narrower than the variable": (
+        lambda f: relayed(f, lambda: f.call("g"), lambda: f.b),
+        lambda f: f.over(f.read(f.v)),
+    ),
+    "the variable is narrower than the place": (
+        lambda f: (f.put(f.b, f.read(f.x)), f.put(f.x, f.plus(f.b, 1, "-")))[1],
+        lambda f: f.over(f.read(f.b)),
+    ),
+    "the call may change where the value goes": (
+        lambda f: relayed(f, lambda: f.call("g"), f.far),
+        lambda f: f.over(f.read(f.v)),
+    ),
+    "it steps by two": (
+        lambda f: stepping(f, lambda: f.x, by=2),
+        lambda f: f.over(f.read(f.v)),
+    ),
+    "it is no step": (
+        lambda f: stepping(f, lambda: f.x, "&"),
+        lambda f: f.over(f.read(f.v)),
+    ),
+    "it steps from another place": (
+        lambda f: (f.put(f.v, f.read(f.deref(f.q))), f.put(f.deref(f.p), f.plus(f.v, 1)))[1],
+        lambda f: f.over(f.read(f.v)),
+    ),
+    "a call stands alone before it": (
+        lambda f: (f.statement(f.call("h")), f.put(f.x, f.call("g")))[1],
+        lambda f: f.over(f.read(f.x)),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", STAYS)
+def test_what_a_test_cannot_hold_is_set_before_it(case: str) -> None:
+    before, test = STAYS[case]
+    text = Turning().turned(before, test)
+    assert text.startswith("    while (1) {\n") and ") break;\n        y += x;\n" in text
 
 
 def compared(

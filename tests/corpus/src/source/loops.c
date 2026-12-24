@@ -67,6 +67,40 @@ int enough(int i, int most) {
     return sum * 100 + i;
 }
 
+const char *input;
+int letter, left, most;
+
+int next(void) {
+    return *input ? *input++ : -1;
+}
+
+/* Each turn begins by setting what its test asks about. */
+int spaces(const char *text) {
+    int found = 0;
+    input = text;
+    while ((letter = next()) != -1 && letter != '.')
+        if (letter == ' ')
+            found++;
+    return found * 1000 + letter;
+}
+
+int down(int from) {
+    int sum = 0;
+    left = from;
+    while (--left)
+        sum += left * left;
+    return sum;
+}
+
+int up(int to) {
+    int sum = 0;
+    left = 0;
+    most = to;
+    while (left++ < most)
+        sum += left * 3;
+    return sum * 10 + left;
+}
+
 /* The bound is worked out on every turn, and is the same on each. */
 int pairs(int n) {
     int i = 0, sum = 0, half;
@@ -87,6 +121,8 @@ int main(void) {
     printf("%d %d %d\n", halved(12), halved(3), halved(0));
     printf("%d %d %d\n", before(numbers, 8, 9), before(numbers, 8, 7), before(numbers, 0, 3));
     printf("%d %d %d\n", enough(1, 100), enough(9, 100), enough(11, 100));
+    printf("%d %d\n", spaces("one more word. two"), spaces("no end"));
+    printf("%d %d %d\n", down(5), up(4), up(-2));
     printf("%d %d\n", pairs(4), pairs(9));
     return 0;
 }
