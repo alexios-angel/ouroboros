@@ -376,6 +376,74 @@ def test_a_loop_that_begins_with_a_way_out_of_the_function_stays_as_it_is() -> N
     assert "    while (1) {\n        if (x) return;\n" in f.printed("c_loops")
 
 
+class Turning(Built):
+    """`while (1) { ...; if (...) break; y = y + x; }`: x, y and v are variables, p a
+    pointer."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.x, self.y, self.v = (self.local(name) for name in "xyv")
+        self.p = self.local("p", c.PointerType(U32))
+
+    def put(self, place: SSAValue, value: SSAValue) -> None:
+        self.statement(self.assign(place, value))
+
+    def plus(self, place: SSAValue, more: int) -> SSAValue:
+        return self.binary("+", self.read(place), self.const(more))
+
+    def turned(self, before: Making, test: Making) -> str:
+        with self.loop(self.const(1)):
+            before(self)
+            with self.branch(cast(SSAValue, test(self))):
+                self.jump(c.BreakOp)
+            self.put(self.y, self.binary("+", self.read(self.y), self.read(self.x)))
+        return self.printed("c_operators", "c_loops").split("\n\n")[1]
+
+
+type Making = Callable[[Turning], SSAValue | None]
+
+
+def reached(f: Turning) -> SSAValue:
+    """`y >= x`."""
+    return f.binary(">=", f.read(f.y), f.read(f.x))
+
+
+def reached_past(f: Turning) -> SSAValue:
+    """`y >= x || g(&x)`."""
+    address = f.add(c.AddrOp(operands=[f.x], result_types=[c.PointerType(U32)]))
+    return f.binary("||", reached(f), f.call("g", address))
+
+
+def test_what_is_the_same_on_every_turn_is_set_before_the_loop() -> None:
+    def both(f: Turning) -> None:
+        f.put(f.v, f.const(3))
+        f.put(f.x, f.plus(f.v, 2))
+
+    def one_after_a_call(f: Turning) -> None:
+        f.statement(f.call("g"))
+        f.put(f.x, f.plus(f.v, 2))
+
+    def one_set_again(f: Turning) -> None:
+        f.put(f.x, f.plus(f.v, 2))
+        f.put(f.x, f.plus(f.v, 3))
+
+    def one(f: Turning) -> None:
+        f.put(f.x, f.plus(f.v, 2))
+
+    loop = "    while (y < x) {\n        y += x;\n    }\n}\n"
+    assert Turning().turned(one, reached) == "    x = v + 2;\n" + loop
+    assert Turning().turned(both, reached) == "    v = 3;\n    x = v + 2;\n" + loop
+    changing: list[tuple[Making, Making]] = [
+        (lambda f: f.put(f.x, f.plus(f.y, 2)), reached),
+        (lambda f: f.put(f.x, f.read(f.deref(f.p))), reached),
+        (one, reached_past),
+        (one_after_a_call, reached),
+        (one_set_again, reached),
+    ]
+    for before, test in changing:
+        assert Turning().turned(before, test).startswith("    while (")
+
+
 def compared(
     f: Built, symbol: str, place: SSAValue, floating: bool = False, number: int = 0
 ) -> SSAValue:

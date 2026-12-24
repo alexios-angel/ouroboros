@@ -62,6 +62,18 @@ int32_t enough(uint32_t param_1, int32_t param_2)
     return local_1 * 100 + param_1;
 }
 
+int32_t pairs(int32_t param_1)
+{
+    uint32_t local_1 = 0;
+    int32_t local_2 = 0;
+    int32_t local_3 = (uint32_t)((int32_t)(param_1 * param_1 + param_1 * 7) / 3) - (uint32_t)(param_1 % 5) * 2 + (param_1 ^ 0x15);
+    while (local_3 > local_2) {
+        local_2++;
+        local_1 += (uint32_t)(local_3 / local_2);
+    }
+    return local_1 * 10 + local_3;
+}
+
 int main(void)
 {
     printf("%d %d\n", hashed("loops"), hashed(""));
@@ -69,5 +81,6 @@ int main(void)
     printf("%d %d %d\n", halved(12), halved(3), halved(0));
     printf("%d %d %d\n", before(numbers, 8, 9), before(numbers, 8, 7), before(numbers, 0, 3));
     printf("%d %d %d\n", enough(1, 100), enough(9, 100), enough(11, 100));
+    printf("%d %d\n", pairs(4), pairs(9));
     return 0;
 }

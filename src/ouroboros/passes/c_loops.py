@@ -18,22 +18,40 @@ from ouroboros.passes.c_idioms import (
     jumps,
     number,
     same,
+    tree,
     turned_test,
     untouched,
     variable,
 )
+from ouroboros.passes.c_variables import assignment
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.statements import OPPOSITE
 
 
-def guard_of(loop: c.WhileOp, last: bool) -> c.IfOp | None:
-    """The `if (!t) { ...; break; }` a `while (1)` begins, or with `last` ends, with. What it
-    does before it leaves is done by every other way out as well, so there is none."""
+def sets(place: SSAValue, within: Operation) -> list[Operation]:
+    """The assignments and steps of `place` inside `within`."""
+    return [
+        use.operation
+        for use in place.uses
+        if isinstance(use.operation, c.AssignOp | c.StepOp) and within.is_ancestor(use.operation)
+    ]
+
+
+def invariant(value: SSAValue, loop: Operation) -> bool:
+    """Whether `value` is worked out of numbers and of variables `loop` does not set."""
+    return all(
+        isinstance(op, c.ConstOp | c.CastOp | c.BinaryOp)
+        or (isinstance(op, c.ReadOp) and variable(op.place) and not sets(op.place, loop))
+        for op in tree(value)
+    )
+
+
+def way_out(loop: c.WhileOp, guard: Operation | None) -> c.IfOp | None:
+    """`guard`, a statement of a `while (1)`, where it is an `if (!t) { ...; break; }`. What
+    it does before it leaves is done by every other way out as well, so there is none."""
     test = expression(loop.cond)
     if not isinstance(test, c.ConstOp) or not test.value.data:
         return None
-    block = loop.body.block
-    guard = block.last_op if last else block.first_op
     if not isinstance(guard, c.IfOp) or guard.otherwise.block.first_op is not None:
         return None
     leaving = guard.then.block.last_op
@@ -41,10 +59,41 @@ def guard_of(loop: c.WhileOp, last: bool) -> c.IfOp | None:
         return None
     if leaving.prev_op is not None and jumps(loop, c.BreakOp) != [leaving]:
         return None
+    return guard
+
+
+def guard_of(loop: c.WhileOp, last: bool) -> c.IfOp | None:
+    """The `if (!t) { ...; break; }` a `while (1)` begins, or with `last` ends, with."""
+    block = loop.body.block
+    guard = way_out(loop, block.last_op if last else block.first_op)
     if last and (guard is block.first_op or jumps(loop, c.ContinueOp)):
         # A `continue` in a `do` goes to the test, which in the `while (1)` it skips.
         return None
     return guard
+
+
+def early_way_out(loop: c.WhileOp) -> c.IfOp | None:
+    """The first `if` of a `while (1)`, where that is a way out and more of the loop follows
+    it: with nothing before it, it is the loop's test."""
+    body = loop.body.block
+    guard = way_out(loop, next((op for op in body.ops if isinstance(op, c.IfOp)), None))
+    return None if guard is body.last_op else guard
+
+
+def set_before(loop: c.WhileOp) -> None:
+    """`while (1) { x = e; if (!t) break; ... }` as `x = e; while (1) { if (!t) break; ... }`
+    where the loop sets `x` only there, and to the same on every turn."""
+    guard, block = early_way_out(loop), loop.parent_block()
+    if guard is None or block is None:
+        return
+    while (first := loop.body.block.first_op) is not guard:
+        assign = assignment(first)
+        if first is None or assign is None or not variable(assign.place):
+            return
+        if len(sets(assign.place, loop)) != 1 or not invariant(assign.value, loop):
+            return
+        first.detach()
+        block.insert_op_before(first, loop)
 
 
 def promoted(loop: c.WhileOp) -> None:
@@ -218,6 +267,7 @@ class Loops:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
+                set_before(op)
                 promoted(op)
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):

@@ -33,7 +33,7 @@ from ouroboros.passes.c_idioms import (
     tree,
     variable,
 )
-from ouroboros.passes.c_loops import as_for
+from ouroboros.passes.c_loops import as_for, invariant, sets
 from ouroboros.passes.c_variables import assignment
 
 # Names an index takes: the first one the function does not use. ponytail: a fourth loop
@@ -196,24 +196,6 @@ def ended(
     if narrow and any(abs(by) != 1 for by, _ in steps.values()):
         return None
     return count, found[1], found[2]
-
-
-def sets(place: SSAValue, within: Operation) -> list[Operation]:
-    """The assignments and steps of `place` inside `within`."""
-    return [
-        use.operation
-        for use in place.uses
-        if isinstance(use.operation, c.AssignOp | c.StepOp) and within.is_ancestor(use.operation)
-    ]
-
-
-def invariant(value: SSAValue, loop: Operation) -> bool:
-    """Whether `value` is worked out of numbers and of variables `loop` does not set."""
-    return all(
-        isinstance(op, c.ConstOp | c.CastOp | c.BinaryOp)
-        or (isinstance(op, c.ReadOp) and variable(op.place) and not sets(op.place, loop))
-        for op in tree(value)
-    )
 
 
 def added(value: SSAValue, place: SSAValue) -> int | None:

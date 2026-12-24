@@ -67,6 +67,19 @@ int enough(int i, int most) {
     return sum * 100 + i;
 }
 
+/* The bound is worked out on every turn, and is the same on each. */
+int pairs(int n) {
+    int i = 0, sum = 0, half;
+    for (;;) {
+        half = (n * n + 7 * n) / 3 - n % 5 * 2 + (n ^ 21);
+        if (i >= half)
+            break;
+        sum += half / (i + 1);
+        i++;
+    }
+    return sum * 10 + half;
+}
+
 int main(void) {
     static const int numbers[] = {3, 1, 4, 1, 5, 9, 2, 6};
     printf("%d %d\n", hashed("loops"), hashed(""));
@@ -74,5 +87,6 @@ int main(void) {
     printf("%d %d %d\n", halved(12), halved(3), halved(0));
     printf("%d %d %d\n", before(numbers, 8, 9), before(numbers, 8, 7), before(numbers, 0, 3));
     printf("%d %d %d\n", enough(1, 100), enough(9, 100), enough(11, 100));
+    printf("%d %d\n", pairs(4), pairs(9));
     return 0;
 }
