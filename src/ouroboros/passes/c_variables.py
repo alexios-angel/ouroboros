@@ -28,6 +28,7 @@ from ouroboros.passes.c_idioms import (
     jumps,
     negated,
     number,
+    onward,
     sunk,
     tree,
     turned_test,
@@ -382,6 +383,8 @@ class Lives:
         self.sets: Sets = {}
         # What is read after each statement before it is set again.
         self.after: dict[Operation, Live] = {}
+        # What is read from each label on.
+        self.labels: dict[str, Live] = {}
         # What each loop needed at its start in the walk before, and whether this walk
         # found more.
         self.starts: dict[Operation, Live] = {}
@@ -422,6 +425,11 @@ class Lives:
             found = jumps[isinstance(op, c.ContinueOp)]
             if found is not None:
                 return found
+        elif isinstance(op, c.GotoOp) and op.label.data in self.labels:
+            return self.labels[op.label.data]
+        elif isinstance(op, c.LabelOp):
+            self.labels[op.label.data] = live
+            return live
         elif isinstance(op, c.CommentOp | c.ParamOp):
             return live
         raise Unfollowed
@@ -629,7 +637,7 @@ class Coalesce:
 
 # Returns
 
-_AWAY = (c.ReturnOp, c.BreakOp, c.ContinueOp)
+_AWAY = (c.ReturnOp, c.BreakOp, c.ContinueOp, c.GotoOp)
 
 
 def away(op: Operation | None, ends: Set[Operation]) -> bool:
@@ -797,7 +805,7 @@ class Returns:
     name = "c_returns"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        if any(isinstance(op, c.LabelOp | c.GotoOp) for op in module.walk()):
+        if not onward(module):
             return  # a jump could reach a statement these move
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
         ends = set() if context is None else last_calls(module, context.analysis.program)
@@ -912,9 +920,8 @@ class Declarations:
     name = "c_declare"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        if any(isinstance(op, c.LabelOp | c.GotoOp) for op in module.walk()):
-            # A jump may pass a declaration, which C++ forbids where it sets a value.
-            return
+        if not onward(module):
+            return  # a jump back could begin a block again that is no loop
         for op in list(module.walk()):
             if isinstance(op, c.LocalOp) and isinstance(op.parent_op(), c.FuncOp):
                 declared(op)

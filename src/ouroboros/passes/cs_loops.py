@@ -497,7 +497,7 @@ def entered(loop: Operation, count: SSAValue) -> bool:
         made = assignment(before)
         if made is not None and made.place is place:
             place = source(made.value)
-        elif sets(place, before):
+        elif isinstance(before, c.LabelOp) or sets(place, before):
             return False
         statement = before
     return False

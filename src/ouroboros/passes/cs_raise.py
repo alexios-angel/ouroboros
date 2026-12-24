@@ -1591,9 +1591,10 @@ def arms_around(op: Operation) -> list[tuple[c.SelectOp, bool]]:
 
 def not_left_by(statement: Operation) -> Iterator[Operation | Block | None]:
     """The test of each `if` before a statement of its block that goes elsewhere where it
-    holds, as `if (i > 7) return -1;` does."""
+    holds, as `if (i > 7) return -1;` does, back to a label, which a jump past them may go
+    to."""
     before = statement.prev_op
-    while before is not None:
+    while before is not None and not isinstance(before, c.LabelOp):
         if isinstance(before, c.IfOp) and away(before.then.block.last_op, set()):
             yield expression(before.cond)
         before = before.prev_op
@@ -1700,7 +1701,7 @@ def tables(function: c.FuncOp, program: ProgramDB | None, bigendian: bool) -> No
     """Each table of whole numbers in data of the program nothing writes, that the function
     reads only at indices it bounds, declared as a constant array of what the program
     holds there and read as one: `static const uint32_t DAT_00102040[8] = {10, 21, 32};`."""
-    if program is None or any(isinstance(op, c.LabelOp) for op in function.walk()):
+    if program is None:
         return
     found: dict[int, list[c.SubscriptOp]] = {}
     for op in function.walk():

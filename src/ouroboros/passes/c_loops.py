@@ -25,6 +25,7 @@ from ouroboros.passes.c_idioms import (
     reads,
     same,
     stepped,
+    target,
     tree,
     turned_test,
     untouched,
@@ -403,6 +404,20 @@ def as_for(start: c.ExprOp, loop: c.WhileOp, step: c.ExprOp) -> None:
     Rewriter.replace_op(loop, c.ForOp(regions=regions))
 
 
+def gone_on(loop: c.WhileOp | c.DoOp | c.ForOp) -> None:
+    """`goto L;` as `continue;` where `L` is the last statement of the loop it is in, and
+    no other loop stands between: past `L` comes the step of a `for`, or the test."""
+    last = loop.body.block.last_op
+    if not isinstance(last, c.LabelOp):
+        return
+    leaps = [op for op in loop.walk() if isinstance(op, c.GotoOp) and op.label == last.label]
+    own = [op for op in leaps if target(op) is loop]
+    for op in own:
+        Rewriter.replace_op(op, c.ContinueOp())
+    if len(own) == len(leaps):
+        Rewriter.erase_op(last)
+
+
 @register_pass
 class Loops:
     """Writes loops as `for`, `while (t)` and `do ... while (t)` where their shape allows."""
@@ -425,3 +440,6 @@ class Loops:
             elif isinstance(op, c.ReturnOp):
                 # What a way out of a loop sets may stand right before it by now.
                 returned(op, function.returns, frozenset())
+        for op in list(module.walk()):
+            if isinstance(op, c.WhileOp | c.DoOp | c.ForOp):
+                gone_on(op)

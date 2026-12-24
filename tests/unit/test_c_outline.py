@@ -216,6 +216,36 @@ def test_a_statement_is_needed_when_what_a_caller_sees_depends_on_it() -> None:
     assert [op for op in f.body.ops if isinstance(op, c.LocalOp)] == [x.owner]
 
 
+def jumping_on(case: str) -> Built:
+    """`if (x) goto L1; y = 2; g = 1; L1: return;`, the same with `g = 1` left out where
+    nothing is to be "passed", or before the `goto` where it is "beside", or
+    `while (x) { g = 1; goto L1; } L1: return;`."""
+    f = Built()
+    x, y = f.local("x"), f.local("y")
+    with f.loop(f.read(x)) if case == "a loop left" else f.branch(f.read(x)):
+        if case in ("a loop left", "beside"):
+            f.statement(f.assign(global_place(f), f.const(1)))
+        f.leap("L1")
+    if case != "a loop left":
+        f.statement(f.assign(y, f.const(2)))
+    if case == "passed":
+        f.statement(f.assign(global_place(f), f.const(1)))
+    f.label("L1")
+    f.returning()
+    return f
+
+
+def test_a_jump_is_needed_with_its_label_where_it_passes_what_is_needed() -> None:
+    for case in ("passed", "nothing passed", "a loop left", "beside"):
+        f = jumping_on(case)
+        needed, stays = Needs(f.function).needed(set()), case in ("passed", "a loop left")
+        jumps = [op for op in f.function.walk() if isinstance(op, c.GotoOp | c.LabelOp)]
+        assert [op in needed for op in jumps] == [stays] * 2, case
+        swept(f.function, set(Needs(f.function).statements))
+        left = [op for op in f.function.walk() if isinstance(op, c.GotoOp | c.LabelOp)]
+        assert left == (jumps if stays else []), case
+
+
 def test_an_if_a_sweep_leaves_empty_is_taken_out() -> None:
     """`if (x) y = 2; return;`"""
     f = Built()
@@ -589,7 +619,7 @@ def test_the_outlined_main_prints_what_its_source_works_out(basic: Analysis) -> 
         assert found.finished and values == [*printed(n)[:1], 77, *printed(n)[1:]], (argc, n)
 
 
-def test_a_function_with_a_goto_is_left_as_it_is(
+def test_a_function_with_a_jump_back_is_left_as_it_is(
     basic: Analysis, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Made(Exception):
@@ -601,12 +631,14 @@ def test_a_function_with_a_goto_is_left_as_it_is(
     monkeypatch.setattr(c_outline, "Outliner", made_one)
     context = FunctionContext(basic, named_in(basic, "main").entry, {})
     f = Built()
+    f.leap("L1")
+    f.label("L1")
     f.returning()
     with pytest.raises(Made):
         c_outline.Outline().apply(ModuleOp([f.function]), context)
     g = Built()
-    g.block.add_op(c.LabelOp(properties={"label": StringAttr("out")}))
-    g.returning()
+    g.label("L1")
+    g.leap("L1")
     c_outline.Outline().apply(ModuleOp([g.function]), context)
 
 
@@ -719,6 +751,22 @@ def test_a_run_that_sets_two_variables_read_after_it_or_is_in_a_loop_is_no_span(
     loop = statements[2]
     body = [inner for op in loop.regions[1].block.ops for inner in op.walk()]
     assert leaves(body, set(body)) and not leaves(list(loop.walk()), set(loop.walk()))
+
+
+def test_a_run_a_jump_enters_or_leaves_is_no_span() -> None:
+    """`if (g(1)) goto L1; h(); L1: k(); m(); return;`. All before the `return` is all the
+    function does."""
+    f = Built()
+    with f.branch(f.call("g", f.const(1))):
+        f.leap("L1")
+    f.statement(f.call("h"))
+    f.label("L1")
+    f.statement(f.call("k"))
+    f.statement(f.call("m"))
+    f.returning()
+    statements = list(f.body.ops)
+    found = {tuple(statements.index(op) for op in span.statements) for span in spans(f.function)}
+    assert found == {(0, 1, 2), (0, 1, 2, 3), (1,), (3,), (3, 4), (4,)}
 
 
 def test_a_call_must_save_more_than_it_costs_over_the_statements() -> None:

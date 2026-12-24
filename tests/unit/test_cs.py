@@ -1967,7 +1967,7 @@ def text_given(f: Built, case: str) -> None:
         value = f.read(x) if case == "a value" else number(f, 0x636261, U32)
         f.statement(f.assign(through(f, t, 0, U32), value, "|" if case == "compound" else ""))
     if case == "a label":
-        f.block.add_op(c.LabelOp(properties={"label": StringAttr("next")}))
+        f.label("L1")
     if case == "read as a number":
         f.statement(f.call("g", f.read(element(f, t, 0))))
     f.statement(f.call("g", decayed(f, t)))
@@ -2380,7 +2380,8 @@ def walking(f: Built, case: str = "") -> None:
     """`if (n <= 0) return 0; q = p; while (1) { t = q + 2; g(*(q + 1)); if (t == p +
     ((int64_t)n << 1)) break; q = t; } return n;`: the second word of each of `n` pairs
     handed to `g` by a pointer walked over them, as a compiler walks one. A `case` changes
-    one thing: `names taken` declares `i`, `j` and `k`, `walks a parameter` walks a
+    one thing: `names taken` declares `i`, `j` and `k`, `label before` puts a label after the
+    `if`, which a jump past that may go to, `walks a parameter` walks a
     parameter `q`, `walks from memory` starts from `*p`, which `g` may change, `walks
     another type` from a `uint8_t *p`, `count narrowed` counts the low half of an `int64_t
     n`, `unguarded unsigned` a `uint32_t n`, `base escapes`, `walker escapes` and `temp
@@ -2423,6 +2424,8 @@ def walk(f: Built, places: tuple[SSAValue, ...], m: SSAValue, case: str) -> None
     if case == "walks in a loop":
         f.statement(f.call("g", loaded(f, f.read(q), U64)))
     guarded(f, m, case)
+    if case == "label before":
+        f.label("L1")
     f.statement(f.assign(q, base(f, p, case)))
     if case == "start stepped":
         f.statement(f.assign(q, number(f, 2, I64), "+"))
@@ -2484,13 +2487,13 @@ def walk_body(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     """`t = q + 2; g(*(q + 1)); if (t == p + ((int64_t)n << 1)) break; q = t;`, the body
     of `walking`'s loop: `labelled` puts a label first, `temp read first` hands `t` to `g`
     first, `reads ahead` hands `*(t - 1)` to `g` too, `continues`, `breaks twice` and
-    `goes to` add `if (n == 3) continue;`, `break;` or `goto out;`, `end moves` adds
+    `goes to` add `if (n == 3) continue;`, `break;` or `goto L1;`, `end moves` adds
     `n++;`, `temp set after` sets `q = t` before the test and `t` after it, `works after`
     adds `g(0);` after the test, `walked twice` sets `q = t` twice, and `ahead` and
     `ended` say the others."""
     _, n, q, t = places
     if case == "labelled":
-        f.block.add_op(c.LabelOp(properties={"label": StringAttr("out")}))
+        f.label("L1")
     if case == "temp read first":
         f.statement(f.call("g", f.read(t)))
     if case != "temp set after":
@@ -2498,9 +2501,14 @@ def walk_body(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     f.statement(f.call("g", loaded(f, operation(f, "+", f.read(q), number(f, 1, I64)), U64)))
     if case == "reads ahead":
         f.statement(f.call("g", loaded(f, operation(f, "-", f.read(t), number(f, 1, I64)), U64)))
-    if case in ("continues", "breaks twice", "goes to"):
+    jumps = {
+        "continues": lambda: f.jump(c.ContinueOp),
+        "breaks twice": lambda: f.jump(c.BreakOp),
+        "goes to": lambda: f.leap("L1"),
+    }
+    if case in jumps:
         with f.branch(f.binary("==", f.read(n), number(f, 3, I32))):
-            f.block.add_op(jump(case))
+            jumps[case]()
     if case == "end moves":
         step(f, n)
     if case == "temp set after":
@@ -2528,14 +2536,6 @@ def ahead(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
         return
     stored = c.DerefOp(operands=[f.assign(t, f.read(p))], result_types=[c.LValueType(U64)])
     f.statement(f.assign(f.add(stored), value))
-
-
-def jump(case: str) -> Operation:
-    """`continue;`, `break;` or `goto out;`, for `continues`, `breaks twice` and `goes
-    to`."""
-    if case == "goes to":
-        return c.GotoOp(properties={"label": StringAttr("out")}, regions=[Region()])
-    return c.ContinueOp() if case == "continues" else c.BreakOp()
 
 
 def ended(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
@@ -2745,6 +2745,7 @@ def test_a_loop_that_walks_an_array_by_a_pointer_is_a_for_over_an_index(
         "guard unsigned",
         "guard negative",
         "guard sets in else",
+        "label before",
         "count moved",
         # The count is cut to fewer bits than its variable has.
         "count narrowed",
@@ -3445,7 +3446,7 @@ def test_a_table_in_read_only_data_read_at_bounded_indices_is_declared_with_its_
 
 # How the branches before a read of the table bound its index in each case, and the cases
 # where they do not.
-BRANCHED = ["left", "an arm", "the other arm", "an outer arm", "left a loop"]
+BRANCHED = ["left", "an arm", "the other arm", "an outer arm", "left a loop", "a label before"]
 UNBRANCHED = ["set between", "a label", "the wrong way", "stays", "another index"]
 
 
@@ -3477,6 +3478,8 @@ def looked_up_past(f: Built, case: str) -> None:
     with the lookup in an arm of the `if`, in a loop that the `if` ends by `break`, or with
     what else the case says."""
     x, y = param(f, "x", U32), param(f, "y", U32)
+    if case == "a label before":
+        f.label("L1")
     once = operation(f, "==", f.read(y), number(f, 1, U32)) if case == "left a loop" else None
     with contextlib.nullcontext() if once is None else f.loop(once):
         symbol = "<=" if case in ("an arm", "an outer arm", "the wrong way") else ">"
@@ -3484,7 +3487,7 @@ def looked_up_past(f: Built, case: str) -> None:
         two_way(f, operation(f, symbol, tested, number(f, 7, U32)), *arms_of(f, x, y, case))
         f.statement(f.assign(x if case == "set between" else y, f.read(y)))
         if case == "a label":
-            f.block.add_op(c.LabelOp(properties={"label": StringAttr("next")}))
+            f.label("L1")
         if "arm" not in case:
             lookup(f, x, y)
     f.returning(f.read(y))

@@ -157,6 +157,22 @@ def jumping(kind: type[c.BreakOp | c.ContinueOp], inside: bool) -> Work:
     return made
 
 
+def leaping(inside: bool) -> Work:
+    """A `goto` past a call, to right after that or to after all of it."""
+
+    def made(f: Deep) -> None:
+        with f.deep():
+            with f.branch(f.read(f.t)):
+                f.leap("L1")
+            f.tell()
+            if inside:
+                f.label("L1")
+        if not inside:
+            f.label("L1")
+
+    return made
+
+
 def returning(f: Deep) -> None:
     with f.deep():
         f.returning(f.const(0))
@@ -282,6 +298,7 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "branches alone in an `else`": (choosing(True, more=True), choosing(True)),
     "a jump out of a loop": (jumping(c.BreakOp, True), jumping(c.BreakOp, False)),
     "a jump on to the next turn": (jumping(c.ContinueOp, True), jumping(c.ContinueOp, False)),
+    "a jump to a label": (leaping(True), leaping(False)),
     "a return": (told("a"), returning),
     "a call that is about its caller": (calling("jump"), calling("setjmp")),
     "a register nobody set": (naming("in_use", 0x1000), naming("in_RDI", None)),
@@ -482,10 +499,27 @@ def test_a_function_that_is_made_is_left_more_than_a_test_and_a_call() -> None:
     ]
 
 
-def test_nothing_is_taken_out_of_a_function_that_jumps_to_a_label() -> None:
+def test_nothing_is_taken_out_of_a_function_that_jumps_back() -> None:
     f = Deep()
     with f.deep():
         f.tell()
-    f.block.add_op(c.LabelOp(properties={"label": StringAttr("out")}))
-    f.block.add_op(c.GotoOp(properties={"label": StringAttr("out")}, regions=[Region()]))
+    f.label("L1")
+    f.leap("L1")
     assert len(split(f)) == 1
+
+
+def test_a_label_stays_with_what_jumps_to_it() -> None:
+    """Of `if (t) goto L1; work L1: work` the work is taken out, before the label and after."""
+    f = Deep()
+    with f.loops(3):
+        with f.branch(f.read(f.t)):
+            f.leap("L1")
+        with f.branches(3):
+            f.tell()
+        f.label("L1")
+        with f.branches(3):
+            f.tell()
+        f.returning(f.const(0))
+    whole, *parts = split(f)
+    assert len(parts) == 2 and not any("L1" in part for part in parts)
+    assert whole.count("goto L1;") == whole.count("L1:") == 1

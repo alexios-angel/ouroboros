@@ -101,7 +101,10 @@ def leaves(op: Operation, statement: Operation) -> bool:
         return op.callee is not None and op.callee.data in CALLER
     if isinstance(op, c.NameOp):
         return op.address is None and op.text.data.startswith(UNSET)
-    return isinstance(op, c.ReturnOp)
+    if isinstance(op, c.GotoOp):
+        labels = (to.label.data for to in statement.walk() if isinstance(to, c.LabelOp))
+        return op.label.data not in labels
+    return isinstance(op, c.ReturnOp) or (op is statement and isinstance(op, c.LabelOp))
 
 
 @dataclass(frozen=True, slots=True)

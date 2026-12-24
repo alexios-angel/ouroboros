@@ -336,6 +336,74 @@ def test_a_global_is_where_the_program_keeps_it_whatever_its_name_says(basic: An
     assert ran(f, basic).value == 0x2000
 
 
+def leap_out(f: Built, x: SSAValue) -> None:
+    """`while (1) { while (1) { x = 2; goto L1; } x = 3; } x = 4; L1:`"""
+    with f.loop(number(f, 1)):
+        with f.loop(number(f, 1)):
+            f.statement(f.assign(x, number(f, 2)))
+            f.leap("L1")
+        f.statement(f.assign(x, number(f, 3)))
+    f.statement(f.assign(x, number(f, 4)))
+    f.label("L1")
+
+
+def leap_past(f: Built, x: SSAValue) -> None:
+    """`if (1) { if (1) goto L1; x = 3; L1: x += 1; } x += 1;`, with `x` 1 at first."""
+    with f.branch(number(f, 1)):
+        with f.branch(number(f, 1)):
+            f.leap("L1")
+        f.statement(f.assign(x, number(f, 3)))
+        f.label("L1")
+        f.statement(f.assign(x, number(f, 1), "+"))
+    f.statement(f.assign(x, number(f, 1), "+"))
+
+
+def leap_to_the_next_turn(f: Built, x: SSAValue) -> None:
+    """`while (x < 5) { x += 1; while (1) goto L1; x = 9; L1: }`"""
+    with f.loop(operation(f, "<", f.read(x), number(f, 5))):
+        f.statement(f.assign(x, number(f, 1), "+"))
+        with f.loop(number(f, 1)):
+            f.leap("L1")
+        f.statement(f.assign(x, number(f, 9)))
+        f.label("L1")
+
+
+def leap_past_a_label(f: Built, x: SSAValue) -> None:
+    """`goto L2; L1: x = 3; L2:`"""
+    f.leap("L2")
+    f.label("L1")
+    f.statement(f.assign(x, number(f, 3)))
+    f.label("L2")
+
+
+def leap_into(f: Built, x: SSAValue) -> None:
+    f.leap("L1")
+    with f.branch(f.read(x)):
+        f.label("L1")
+
+
+@pytest.mark.parametrize(
+    ("build", "value"),
+    [
+        (leap_out, 2),
+        (leap_past, 3),
+        (leap_to_the_next_turn, 5),
+        (leap_past_a_label, 1),
+        (leap_into, None),
+    ],
+)
+def test_a_jump_goes_on_from_its_label(
+    basic: Analysis, build: Callable[[Built, SSAValue], None], value: int | None
+) -> None:
+    f = Built(U32)
+    x = f.local("x")
+    f.statement(f.assign(x, number(f, 1)))
+    build(f, x)
+    f.returning(f.read(x))
+    found = ran(f, basic)
+    assert (found.finished, found.value) == (value is not None, value)
+
+
 def test_a_run_spends_a_step_on_each_statement_and_operation(basic: Analysis) -> None:
     """Five steps come before the last statement: two statements, two operations and the
     `return` itself."""

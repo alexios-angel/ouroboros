@@ -102,8 +102,9 @@ def expression(region: Region) -> Operation | None:
 
 
 def target(jump: Operation) -> Operation | None:
-    """The loop or `switch` a `break` leaves, or the loop a `continue` goes on with."""
-    catches = LOOPS if isinstance(jump, c.ContinueOp) else (*LOOPS, c.SwitchOp)
+    """The loop or `switch` a `break` leaves, or the loop a `continue` goes on with, or any
+    other statement stands in."""
+    catches = (*LOOPS, c.SwitchOp) if isinstance(jump, c.BreakOp) else LOOPS
     holder = jump.parent_op()
     while holder is not None and not isinstance(holder, catches):
         holder = holder.parent_op()
@@ -113,6 +114,19 @@ def target(jump: Operation) -> Operation | None:
 def jumps(loop: Operation, kind: type[Operation]) -> list[Operation]:
     """The `break`s or `continue`s (`kind`) that leave or go on with `loop`."""
     return [op for op in loop.walk() if isinstance(op, kind) and target(op) is loop]
+
+
+def onward(within: Operation) -> bool:
+    """Whether each `goto` within goes to a label further down, as those the pass `c` writes
+    do. Such a `goto` is a `break` that may leave more than one statement: it goes neither
+    back nor into a block."""
+    passed: set[str] = set()
+    for op in within.walk():
+        if isinstance(op, c.LabelOp):
+            passed.add(op.label.data)
+        elif isinstance(op, c.GotoOp) and (op.value.blocks or op.label.data in passed):
+            return False
+    return True
 
 
 # Operators

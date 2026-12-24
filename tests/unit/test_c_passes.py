@@ -280,6 +280,55 @@ LOOPING: dict[str, Callable[[Built], AbstractContextManager[None]]] = {
 }
 
 
+def leap_in(f: Built, case: str) -> None:
+    """`if (h()) goto L1;`, or that where the case says."""
+    if case in ("in an inner loop", "in both"):
+        with f.loop(f.call("t")), f.branch(f.call("h")):
+            f.leap("L1")
+    if case == "in a switch":
+        with f.inside(Block()):
+            f.leap("L1")
+            arm = f.block
+        regions = [f.region(f.call("h")), Region(Block()), [Region(arm)]]
+        f.block.add_op(c.SwitchOp(properties={"values": ArrayAttr([IntAttr(0)])}, regions=regions))
+    if case == "out of the loop":
+        with f.branch(f.call("h")):
+            f.leap("L2")
+    if case in ("", "in both", "out of the loop", "work after the label"):
+        with f.branch(f.call("h")):
+            f.leap("L1")
+
+
+def ending_early(kind: str, case: str) -> Built:
+    """A loop whose turns are `if (h()) goto L1; g(); L1:;`, or that and what the case says."""
+    f = Built()
+    with LOOPING[kind](f):
+        leap_in(f, case)
+        f.statement(f.call("g"))
+        f.label("L1")
+        if case == "work after the label":
+            f.statement(f.call("g"))
+    if case == "out of the loop":
+        f.label("L2")
+    return f
+
+
+@pytest.mark.parametrize("kind", LOOPING)
+def test_a_jump_to_the_end_of_its_loop_is_a_continue(kind: str) -> None:
+    text = ending_early(kind, "").printed("c_loops")
+    assert "        if (h()) continue;\n        g();\n    }" in text and "L1" not in text
+    text = ending_early(kind, "in a switch").printed("c_loops")
+    assert "        case 0:\n            continue;\n" in text and "L1" not in text
+    text = ending_early(kind, "out of the loop").printed("c_loops")
+    assert "        if (h()) goto L2;\n        if (h()) continue;\n        g();\n    }" in text
+    # `continue` in an inner loop goes on with that, and the label stays for its jump.
+    text = ending_early(kind, "in both").printed("c_loops")
+    assert "            if (h()) goto L1;\n        }\n        if (h()) continue;\n" in text
+    assert "        g();\n    L1:;\n    }" in text
+    for case in ("in an inner loop", "work after the label"):
+        assert ending_early(kind, case).printed("c_loops") == ending_early(kind, case).printed()
+
+
 def summing(case: str = "") -> Built:
     """`x = 0; y = 0; while (x < 10) { t = g(x); x = x + 1; y = y + t; }`: the step of
     `x` a statement before the end, and its start one before the loop. `case` puts in what
@@ -1013,8 +1062,8 @@ def test_a_function_that_sets_only_its_own_places_changes_nothing() -> None:
     f.statement(f.assign(element(f, f.read(frame)), f.const(2)))
     f.statement(f.assign(member(f, s), f.const(3)))
     f.statement(f.assign(n, f.const(4)))
-    f.block.add_op(c.GotoOp(properties={"label": StringAttr("next")}, regions=[Region()]))
-    f.block.add_op(c.LabelOp(properties={"label": StringAttr("next")}))
+    f.leap("next")
+    f.label("next")
     f.statement(f.add(c.StepOp(operands=[n], properties=STEP, result_types=[U32])))
     f.statement(f.assign(x, f.call("f")))
     f.returning(f.read(x))
@@ -1041,9 +1090,7 @@ SEEN: dict[str, Callable[[Built, SSAValue], SSAValue]] = {
 
 def test_a_function_that_sets_memory_or_calls_another_changes_what_its_caller_sees() -> None:
     def jump(f: Built) -> None:
-        f.block.add_op(
-            c.GotoOp(properties={"label": StringAttr("")}, regions=[f.region(f.const(64))])
-        )
+        f.leap("", f.const(64))
 
     ways: dict[str, Callable[[Built, SSAValue], object]] = {
         **{
@@ -1469,17 +1516,45 @@ def test_a_computed_jump_could_go_back() -> None:
     assert text.endswith("    /* not structured: a computed jump is not resolved */\n" + work)
 
 
+def test_a_way_that_ends_in_a_jump_goes_elsewhere() -> None:
+    f = Built(returns=U32)
+    x, y = f.local("x"), f.local("y")
+    either(f, f.read(y), lambda: f.leap("L1"), lambda: f.statement(f.assign(x, f.const(2))))
+    f.returning(f.read(x))
+    f.label("L1")
+    f.returning(f.const(3))
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        f"{WHY}    if (y) goto L1;\n    return 2;\nL1:\n    return 3;\n}}\n"
+    )
+    # What is set before a label is not all that comes to what follows it.
+    f = Built(returns=U32)
+    x, y = f.local("x"), f.local("y")
+    with f.branch(f.read(y)):
+        f.leap("L1")
+    f.statement(f.assign(x, f.const(2)))
+    f.label("L1")
+    f.returning(f.read(x))
+    assert f.printed("c_returns").endswith("    x = 2;\nL1:\n    return x;\n}\n")
+
+
 def test_a_label_stands_before_a_statement() -> None:
-    """Before C23 it could not stand before `}`."""
+    """Before C23 it could stand neither before `}` nor before a declaration."""
     f = Built()
-    with f.branch(f.read(f.local("x"))):
+    x, y = f.local("x"), f.local("y")
+    with f.branch(f.read(x)):
         with f.branch(f.call("h")):
             f.leap("L1")
         f.statement(f.call("g"))
         f.label("L1")
-    assert f.printed() == (
+    f.label("L2")
+    f.statement(f.assign(y, f.call("h")))
+    f.statement(f.call("g", f.read(y)))
+    f.label("L3")
+    f.returning()
+    assert f.printed("c_returns", "c_declare") == (
         f"void f(void)\n{{\n    uint32_t x;\n\n{WHY}    if (x) {{\n"
-        "        if (h()) goto L1;\n        g();\n    L1:;\n    }\n}\n"
+        "        if (h()) goto L1;\n        g();\n    L1:;\n    }\n"
+        "L2:;\n    uint32_t y = h();\n    g(y);\nL3:;\n}\n"
     )
 
 
@@ -1522,13 +1597,53 @@ def test_a_variable_is_declared_where_it_is_first_set() -> None:
     )
 
 
-def test_no_declaration_moves_where_a_jump_could_pass_it() -> None:
+def jumped_past(back: bool) -> Built:
+    """`x = h(); if (x) goto L1; y = h(); g(y); L1: z = h(); g(z);`, or with the label first
+    where the jump goes `back`."""
+    f = Built()
+    x, y, z = (f.local(name) for name in "xyz")
+    if back:
+        f.label("L1")
+    f.statement(f.assign(x, f.call("h")))
+    with f.branch(f.read(x)):
+        f.leap("L1")
+    f.statement(f.assign(y, f.call("h")))
+    f.statement(f.call("g", f.read(y)))
+    if not back:
+        f.label("L1")
+    f.statement(f.assign(z, f.call("h")))
+    f.statement(f.call("g", f.read(z)))
+    return f
+
+
+def test_a_declaration_moves_where_a_jump_goes_on_past_it() -> None:
+    f = jumped_past(back=False)
+    before = f"void f(void)\n{{\n{WHY}    uint32_t x = h();\n    if (x) goto L1;\n"
+    after = "    g(y);\nL1:;\n    uint32_t z = h();\n    g(z);\n}\n"
+    assert f.printed("c_declare") == f"{before}    uint32_t y = h();\n{after}"
+    # C++ forbids to jump past a declaration with a value.
+    text = Writer(f.function, cplusplus=True).text({}).replace("f(void)", "f()")
+    assert text == f"{before.replace('f(void)', 'f()')}    uint32_t y;\n    y = h();\n{after}"
+    assert jumped_past(back=True).printed("c_declare") == jumped_past(back=True).printed()
+
+
+def test_a_jump_out_of_a_block_passes_no_declaration_of_it() -> None:
     f = Built()
     x = f.local("x")
-    f.statement(f.assign(x, f.call("f")))
-    f.block.add_op(c.LabelOp(properties={"label": StringAttr("L1")}))
-    f.statement(f.call("g", f.read(x)))
-    assert f.printed("c_declare").startswith("void f(void)\n{\n    uint32_t x;\n\n    x = f();\n")
+    with f.branch(f.call("t")):
+        with f.branch(f.call("h")):
+            f.leap("L2")
+        f.statement(f.assign(x, f.call("h")))
+        # Nor does one that comes after it.
+        with f.branch(f.read(x)):
+            f.leap("L1")
+        f.statement(f.call("g", f.read(x)))
+        f.label("L1")
+        f.statement(f.call("g"))
+    f.statement(f.call("g"))
+    f.label("L2")
+    f.printed("c_declare")
+    assert "        uint32_t x = h();\n" in Writer(f.function, cplusplus=True).text({})
 
 
 def test_a_number_reads_in_the_base_whose_digits_are_rounder() -> None:
@@ -1994,12 +2109,26 @@ def address_taken(f: Built) -> None:
     f.statement(f.call("g", f.read(x)))
 
 
-def labelled(f: Built) -> None:
+def gone_back(f: Built) -> None:
+    """A jump back, which the walk does not follow."""
     x, y = f.local("x"), f.local("y")
+    f.label("L1")
     f.statement(f.assign(y, f.call("h")))
-    f.block.add_op(c.LabelOp(properties={"label": StringAttr("L1")}))
     f.statement(f.assign(x, f.read(y)))
     f.statement(f.call("g", f.read(x)))
+    f.leap("L1")
+
+
+def read_where_a_jump_goes(f: Built) -> None:
+    """`x = h(); y = x; g(y); if (t) { y = 5; goto L1; } return; L1: g(x); g(y);`."""
+    x, y = copied_first(f)
+    with f.branch(f.read(f.local("t"))):
+        f.statement(f.assign(y, f.const(5)))
+        f.leap("L1")
+    f.returning()
+    f.label("L1")
+    f.statement(f.call("g", f.read(x)))
+    f.statement(f.call("g", f.read(y)))
 
 
 def copied_first(f: Built) -> tuple[SSAValue, SSAValue]:
@@ -2161,7 +2290,8 @@ def test_variables_that_hold_two_wanted_values_at_once_are_not_merged() -> None:
         set_on_one_side,
         other_types,
         address_taken,
-        labelled,
+        gone_back,
+        read_where_a_jump_goes,
         read_next_turn,
         read_next_turn_after_test,
         continued_to_test,
@@ -2181,6 +2311,21 @@ def test_variables_that_hold_two_wanted_values_at_once_are_not_merged() -> None:
         assert after.printed("c_coalesce") == before.printed(), shape.__name__
 
 
+def test_a_variable_is_merged_past_a_label() -> None:
+    f = Built()
+    x, y = f.local("x"), f.local("y")
+    f.statement(f.assign(y, f.call("h")))
+    with f.branch(f.call("t")):
+        f.leap("L1")
+    f.statement(f.call("g", f.read(y)))
+    f.label("L1")
+    f.statement(f.assign(x, f.read(y)))
+    f.statement(f.call("g", f.read(x)))
+    assert f.printed("c_coalesce").split("\n\n")[1] == (
+        f"{WHY}    x = h();\n    if (t()) goto L1;\n    g(x);\nL1:\n    g(x);\n}}\n"
+    )
+
+
 def here(f: Built) -> None:
     f.statement(f.call("here"))
 
@@ -2196,6 +2341,17 @@ def read_first(f: Built, x: SSAValue) -> None:
 
 def in_one_arm(f: Built, x: SSAValue, other: Callable[[], object]) -> None:
     either(f, f.call("t"), lambda: set_one(f, x), other)
+
+
+def passed_over(f: Built, x: SSAValue, before: bool) -> None:
+    """`if (t()) goto L1; x = 1; L1:`, or the jump after `x` is set where that comes `before`."""
+    if before:
+        set_one(f, x)
+    with f.branch(f.call("t")):
+        f.leap("L1")
+    if not before:
+        set_one(f, x)
+    f.label("L1")
 
 
 def in_a_turn(f: Built, x: SSAValue, kind: str) -> None:
@@ -2232,6 +2388,8 @@ SOME_WAY: dict[str, tuple[Callable[[Built, SSAValue], object], bool]] = {
     "both arms": (lambda f, x: in_one_arm(f, x, lambda: set_one(f, x)), False),
     "one arm": (lambda f, x: in_one_arm(f, x, lambda: None), True),
     "the arm that goes on": (lambda f, x: in_one_arm(f, x, f.returning), False),
+    "what a jump passes": (partial(passed_over, before=False), True),
+    "what comes before a jump": (partial(passed_over, before=True), False),
     "the turns of a while": (partial(in_a_turn, kind="while"), True),
     "the turns of a do": (partial(in_a_turn, kind="do"), False),
     "a turn that may be left before": (in_a_turn_that_may_end_before, True),

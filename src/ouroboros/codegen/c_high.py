@@ -126,6 +126,16 @@ def declares(op: Operation) -> bool:
     return not op.init.blocks or isinstance(c.held(op.result), c.ArrayType)
 
 
+def passed(statement: Operation) -> bool:
+    """Whether a `goto` before a statement goes on to a label after it in its block."""
+    block = statement.parent_block()
+    ops = [] if block is None else list(block.ops)
+    at = ops.index(statement)
+    labels = {op.label for op in ops[at:] if isinstance(op, c.LabelOp)}
+    before = (op for earlier in ops[:at] for op in earlier.walk()) if labels else ()
+    return any(isinstance(op, c.GotoOp) and op.label in labels for op in before)
+
+
 class Writer:
     """Writes one raised function as text."""
 
@@ -310,6 +320,15 @@ class Writer:
         start = c.expression_of(op.init)
         return f"{text};" if start is None else f"{text} = {self.wrap(start, ASSIGN)};"
 
+    def declare(self, op: c.LocalOp) -> None:
+        """A declaration, without its value where a `goto` passes it, which C++ forbids: that
+        is set after it."""
+        if self.cplusplus and op.init.blocks and passed(op):
+            self.line(f"{declared(c.held(op.result), op.sym_name.data)};")
+            self.line(f"{op.sym_name.data} = {self.loose(op.init)};")
+        else:
+            self.line(self.declaration(op))
+
     def jump(self, op: Operation | None) -> str | None:
         """The text of a statement that goes elsewhere: `break;`, `continue;`, a `goto` or a
         `return`."""
@@ -332,12 +351,12 @@ class Writer:
         elif isinstance(op, c.IfOp):
             self.branch(op)
         elif isinstance(op, c.LocalOp):
-            self.line(self.declaration(op))
+            self.declare(op)
         elif isinstance(op, c.WhileOp | c.DoOp | c.ForOp | c.SwitchOp):
             self.loop(op)
         elif isinstance(op, c.LabelOp):
-            # Before C23 a label stands before a statement.
-            alone = op.next_op is None
+            # Before C23 a label stands before a statement, which a declaration is not.
+            alone = op.next_op is None or isinstance(op.next_op, c.LocalOp)
             self.lines.append(INDENT * (self.depth - 1) + f"{op.label.data}:{';' * alone}")
         elif isinstance(op, c.CommentOp):
             self.line(f"/* {op.text.data} */")

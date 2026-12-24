@@ -7,7 +7,7 @@ of a sum of two bytes, the text is given a cast. For the rest a run keeps to C's
 two sides of a comparison or a division are converted to one type as C's usual arithmetic
 conversions say, a pointer moves in steps of what it points at, and what a `?:`, `&&` or
 `||` does not need is not worked out. A value nothing gave is unknown; a test, a store or
-an index that needs it ends the run. So does what a run does not follow: a `goto`, a
+an index that needs it ends the run. So does what a run does not follow: a computed jump, a
 structure read as a value, a call through a pointer nothing gave, a step budget spent. Every
 call is answered, not followed: what it gives back is the test's, and a call through a
 pointer is of the function of the program it points at, or else of the address. A call may
@@ -88,6 +88,11 @@ class _Break(Exception):
 
 class _Continue(Exception):
     pass
+
+
+class _Goto(Exception):
+    def __init__(self, label: str) -> None:
+        self.label = label
 
 
 class _Return(Exception):
@@ -416,8 +421,8 @@ class Machine:
             self.ran.value = returned.value
         except Stuck as stuck:
             self.ran.why = str(stuck)
-        except (_Break, _Continue):
-            self.ran.why = "a jump out of no loop"
+        except (_Break, _Continue, _Goto):
+            self.ran.why = "a jump that is not followed"
         return self.ran
 
     def again(
@@ -510,10 +515,22 @@ class Machine:
     # Statements
 
     def block(self, block: Block) -> None:
-        for op in block.ops:
-            self.statement(op)
+        op = block.first_op
+        while op is not None:
+            op = self.done(op, block).next_op
         if block in self.watched and block not in self.ran.marks:
             self.ran.marks[block] = self.marked()
+
+    def done(self, op: Operation, block: Block) -> Operation:
+        """Run a statement of a block. Gives it, or the label there that it jumps to."""
+        try:
+            self.statement(op)
+        except _Goto as jump:
+            label = label_in(block, jump.label)
+            if label is None:
+                raise  # it is further out
+            return label
+        return op
 
     def marked(self) -> Mark:
         return Mark(len(self.ran.events), self.calls, dict(self.env), self.memory.copied())
@@ -542,9 +559,11 @@ class Machine:
                 raise _Break
             case c.ContinueOp():
                 raise _Continue
+            case c.GotoOp():
+                raise _Goto(op.label.data)
             case c.LocalOp() if op.init.blocks:
                 self.started(op)
-            case c.LocalOp() | c.ParamOp() | c.CommentOp():
+            case c.LocalOp() | c.ParamOp() | c.CommentOp() | c.LabelOp():
                 pass
             case _:
                 raise Stuck(f"a {op.name} statement")
@@ -947,6 +966,12 @@ def left_out(value: SSAValue, holds: bool) -> list[Operation]:
         if settles:
             return tree(reader.rhs)
     return []
+
+
+def label_in(block: Block, name: str) -> Operation | None:
+    """The label of that name among the statements of a block."""
+    labels = (op for op in block.ops if isinstance(op, c.LabelOp))
+    return next((op for op in labels if op.label.data == name), None)
 
 
 def text_of(value: SSAValue) -> str | None:

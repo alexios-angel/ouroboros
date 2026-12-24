@@ -18,7 +18,7 @@ cannot stand in for one that reads all of it.
 
 Only a function that calls nothing and stores nothing outside its own stack is taken, so
 that the call can stand where the value was worked out. Work inside a loop is left
-alone, and so is a function with a `goto`.
+alone, and so is a function with a `goto` that goes back.
 
 Where the output asks for abstractions, work no function of the program gives is tried
 against the algorithms of `ALGORITHMS` too, worked out in Python on the same inputs, and
@@ -41,7 +41,7 @@ import math
 import random
 import zlib
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain, combinations, product
@@ -70,7 +70,7 @@ from ouroboros.passes.c_eval import (
     fit,
     own,
 )
-from ouroboros.passes.c_idioms import LOOPS, drop, jumps, target
+from ouroboros.passes.c_idioms import LOOPS, drop, jumps, onward, target
 from ouroboros.passes.c_variables import Copies, assignment, effects, emptied, unset_at, variable
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.lift import spans_of
@@ -132,7 +132,7 @@ _BRANCHES = {code for code, name in OPCODES.items() if name in ("BRANCH", "CBRAN
 
 _STATEMENTS = (
     c.ExprOp, c.ReturnOp, c.IfOp, c.WhileOp, c.DoOp, c.SwitchOp, c.BreakOp, c.ContinueOp,
-    c.CommentOp,
+    c.GotoOp, c.LabelOp, c.CommentOp,
 )  # fmt: skip
 _TRIVIAL = (c.ConstOp, c.NameOp, c.StringOp, c.AddrOp, c.UndefinedOp, c.CallOp)
 # What work must hold to be worth a call: a branch, a loop or a read of memory. A call
@@ -414,20 +414,38 @@ def read_places(op: Operation) -> list[SSAValue]:
     return [op.place] if isinstance(op, c.StepOp) else []
 
 
+def passed(jump: c.GotoOp) -> Iterator[Operation]:
+    """What a `goto` to a label further down passes: each statement on the way to the label,
+    and each loop or `switch` it leaves; then the label."""
+    at: Operation | None = jump
+    while at is not None and not (isinstance(at, c.LabelOp) and at.label == jump.label):
+        later = at.next_op
+        at = later or at.parent_op()
+        if at is not None and (at is later or isinstance(at, (*LOOPS, c.SwitchOp))):
+            yield at
+
+
 class Needs:
     """Which statements of a function are needed: a `return`, one that changes what a
     caller could see, one that sets a variable a needed statement reads, one a needed
-    statement is inside, and a `break` or `continue` of a needed loop or `switch`. Where
-    a variable is set and read is not looked at, so a statement may be kept that is not
-    needed, never the other way round."""
+    statement is inside, a `break` or `continue` of a needed loop or `switch`, and a `goto`
+    that passes a needed statement, with its label. Where a variable is set and read is not
+    looked at, so a statement may be kept that is not needed, never the other way round."""
 
     def __init__(self, function: c.FuncOp) -> None:
         self.function = function
         self.statements = [op for op in function.walk() if statement(op)]
         self.setters: dict[SSAValue, list[Operation]] = {}
+        # The `goto`s that pass each statement, and the label each goes to.
+        self.passing: dict[Operation, list[Operation]] = {}
+        self.labels: dict[Operation, Operation] = {}
         for op in self.statements:
             for place in set_places(op):
                 self.setters.setdefault(place, []).append(op)
+        for jump in (op for op in self.statements if isinstance(op, c.GotoOp)):
+            *between, self.labels[jump] = passed(jump)
+            for op in between:
+                self.passing.setdefault(op, []).append(jump)
 
     def needed(self, gone: set[Operation], read: Iterable[SSAValue] = ()) -> set[Operation]:
         """The needed statements, were the operations `gone` taken away and the
@@ -455,7 +473,9 @@ class Needs:
                 found += [s for place in read_places(inner) for s in self.setters.get(place, [])]
         if isinstance(op, (*LOOPS, c.SwitchOp)):
             found += jumps(op, c.BreakOp) + jumps(op, c.ContinueOp)
-        return found
+        if op in self.labels:
+            found.append(self.labels[op])
+        return found + self.passing.get(op, [])
 
     def sweep(self, among: Iterable[Operation], every: bool = False) -> None:
         """Take away the statements of `among` that are not needed, or `every` one of them,
@@ -1299,11 +1319,12 @@ class Span:
 def spans(function: c.FuncOp) -> list[Span]:
     """Each run of statements of a block outside a loop that a call could stand for."""
     whole = [op for op in function.body.block.ops if statement(op)]
+    leaps = [op for op in function.walk() if isinstance(op, c.GotoOp)]
     return [
         span
         for block in outside_loops(function)
         for run in runs_of(block)
-        if (span := span_of(run, block)) is not None and not alone(run, whole)
+        if (span := span_of(run, block, leaps)) is not None and not alone(run, whole)
     ]
 
 
@@ -1327,12 +1348,16 @@ def runs_of(block: Block) -> Iterable[list[Operation]]:
             yield statements[start:stop]
 
 
-def span_of(run: list[Operation], block: Block) -> Span | None:
-    """A run of statements as a span, where it acts, leaves only at its end, and sets at
-    most one variable read after it."""
+def span_of(run: list[Operation], block: Block, leaps: Sequence[c.GotoOp]) -> Span | None:
+    """A run of statements as a span, where it acts, leaves only at its end, is come to only
+    at its start by the `goto`s of the function too, and sets at most one variable read after
+    it."""
     ops = [inner for op in run for inner in op.walk()]
     inside = set(ops)
     if leaves(ops, inside) or not acts(ops):
+        return None
+    labels = {op.label for op in ops if isinstance(op, c.LabelOp)}
+    if any((leap in inside) != (leap.label in labels) for leap in leaps):
         return None
     set_here = dict.fromkeys(place for op in ops if statement(op) for place in set_places(op))
     live = [place for place in set_here if read_outside(place, inside)]
@@ -1589,7 +1614,7 @@ class Outline:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next((op for op in module.ops if isinstance(op, c.FuncOp)), None)
-        if function is None or any(isinstance(op, c.GotoOp | c.LabelOp) for op in function.walk()):
+        if function is None or not onward(function):
             return
         outliner = Outliner(function, context)
         rounds = 0
