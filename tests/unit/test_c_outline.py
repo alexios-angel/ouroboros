@@ -1288,6 +1288,23 @@ def test_an_operation_on_a_variable_is_tried_before_what_a_variable_starts_at(
     assert "start" in kinds and "start" not in {atom.recipe[0] for atom in atoms.made()}
 
 
+@pytest.mark.parametrize("always", [True, False])
+def test_a_variable_some_way_leaves_unset_is_no_argument(basic: Analysis, always: bool) -> None:
+    """`if (x != 0x12345678) y = g();` sets `y` in every test there is, and with `y = 1`
+    before it on every way."""
+    f = Built(U32)
+    x, y = param(f, "x", U32), f.local("y", U32)
+    if always:
+        f.statement(f.assign(y, f.const(1)))
+    with f.branch(f.binary("!=", f.read(x), f.const(0x12345678))):
+        f.statement(f.assign(y, f.call("g")))
+    top = f.binary("%", f.read(x), f.const(7))
+    f.returning(top)
+    atoms = arguments_of(basic, f, top)
+    assert atoms.value(("read", y), 0) is not None
+    assert any(y in atom.places() for atom in atoms.made()) == always
+
+
 def test_an_operation_on_a_narrow_variable_makes_an_argument_as_narrow(basic: Analysis) -> None:
     """`x + 255` of an 8-bit `x` is written as 8 bits, so it is never more than they hold."""
     f = Built(U32)

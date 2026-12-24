@@ -472,6 +472,36 @@ class Lives:
         return self.expression(op.value, starts)
 
 
+class Unset(Lives):
+    """Which variables some way to a statement leaves unset: those the function would need
+    at its start if all of them were read there, and none anywhere else."""
+
+    def __init__(self, places: Live, at: Operation) -> None:
+        super().__init__(places)
+        self.at = at
+
+    def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
+        start = super().statement(op, live, jumps)
+        return self.places if op is self.at else start
+
+    def expression(self, region: Region, live: Live) -> Live:
+        ops = region.block.ops if region.blocks else ()
+        return live.difference(
+            op.place for op in ops if isinstance(op, c.AssignOp) and not (op.op.data or path(op)[1])
+        )
+
+
+def unset_at(function: c.FuncOp, at: Operation) -> Live:
+    """The variables that are not set on every way to a statement."""
+    body = function.body.block
+    declared = (op.result for op in body.ops if isinstance(op, c.LocalOp))
+    places = frozenset(place for place in declared if variable(place))
+    try:
+        return Unset(places, at).walked(list(body.ops))
+    except Unfollowed:
+        return places
+
+
 def lived(function: c.FuncOp) -> Sets | None:
     """What `Lives` finds of a function, a parameter set where it starts; None where it
     has a statement the walk does not follow."""

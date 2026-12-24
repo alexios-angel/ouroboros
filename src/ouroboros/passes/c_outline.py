@@ -71,7 +71,7 @@ from ouroboros.passes.c_eval import (
     own,
 )
 from ouroboros.passes.c_idioms import LOOPS, drop, jumps, target
-from ouroboros.passes.c_variables import Copies, assignment, effects, emptied, variable
+from ouroboros.passes.c_variables import Copies, assignment, effects, emptied, unset_at, variable
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.lift import spans_of
 from ouroboros.sleigh.language import DecodeError
@@ -382,6 +382,13 @@ def statement(op: Operation) -> bool:
     return isinstance(op, _STATEMENTS)
 
 
+def holder(op: Operation) -> Operation:
+    """The statement an operation is part of, or itself if it is one."""
+    while not statement(op):
+        op = cast(Operation, op.parent_op())
+    return op
+
+
 def own_ops(op: Operation) -> list[Operation]:
     """The operations of a statement's own expressions: its test, its value."""
     return [
@@ -590,15 +597,20 @@ class Atom:
 
     def places(self) -> list[SSAValue]:
         """The variables it reads."""
-        if self.recipe[0] == "start":
-            return [place for op in self.recipe[1:] for place in read_places(op)]
-        return [self.recipe[1]] if self.recipe[0] in ("read", "op", "cast") else []
+        return places_of(self.recipe)
 
     def size(self) -> int:
         """How many operations a call pays for it."""
         if self.recipe[0] == "start":
             return len(self.recipe) - 1
         return 1 if self.recipe[0] in ("read", "const") else 3
+
+
+def places_of(recipe: tuple[Any, ...]) -> list[SSAValue]:
+    """The variables an argument written so reads."""
+    if recipe[0] == "start":
+        return [place for op in recipe[1:] for place in read_places(op)]
+    return [recipe[1]] if recipe[0] in ("read", "op", "cast") else []
 
 
 @dataclass(slots=True)
@@ -1123,7 +1135,11 @@ class Atoms:
 
     def made(self) -> list[Atom]:
         found: dict[tuple[int, ...], Atom] = {}
+        # The tests may take no way on which a variable is not set.
+        unset = unset_at(self.machine.function, holder(self.work.top))
         for recipe, rank in sorted(self.recipes(), key=lambda pair: pair[1]):
+            if not unset.isdisjoint(places_of(recipe)):
+                continue
             known = [self.value(recipe, index) for index in range(len(self.seen.tests))]
             values = tuple(value for value in known if value is not None)
             if len(values) == len(known) and values not in found:

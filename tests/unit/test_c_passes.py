@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
@@ -34,7 +34,7 @@ from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.c_eval import fit
 from ouroboros.passes.c_idioms import keeps_every, straight
 from ouroboros.passes.c_pointers import INT
-from ouroboros.passes.c_variables import Lives
+from ouroboros.passes.c_variables import Lives, unset_at
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
@@ -112,6 +112,13 @@ class Built:
 
     def jump(self, kind: type[c.BreakOp | c.ContinueOp]) -> None:
         self.block.add_op(kind())
+
+    def leap(self, label: str) -> None:
+        """`goto label;`."""
+        self.block.add_op(c.GotoOp(properties={"label": StringAttr(label)}, regions=[Region()]))
+
+    def label(self, name: str) -> None:
+        self.block.add_op(c.LabelOp(properties={"label": StringAttr(name)}))
 
     def returning(self, value: SSAValue | None = None) -> None:
         made = Region() if value is None else self.region(value)
@@ -263,6 +270,13 @@ def test_a_loop_with_a_start_a_test_and_a_step_is_a_for() -> None:
     # counter does not count.
     for f in (counting(c.ContinueOp), counting(tested=False)):
         assert "for (" not in f.printed("c_operators", "c_loops")
+
+
+LOOPING: dict[str, Callable[[Built], AbstractContextManager[None]]] = {
+    "while": lambda f: f.loop(f.call("t")),
+    "do": lambda f: f.repeat(f.call("t")),
+    "for": lambda f: each(f, f.region(f.call("s"))),
+}
 
 
 def summing(case: str = "") -> Built:
@@ -2132,6 +2146,84 @@ def test_variables_that_hold_two_wanted_values_at_once_are_not_merged() -> None:
         shape(before)
         shape(after)
         assert after.printed("c_coalesce") == before.printed(), shape.__name__
+
+
+def here(f: Built) -> None:
+    f.statement(f.call("here"))
+
+
+def set_one(f: Built, x: SSAValue) -> None:
+    f.statement(f.assign(x, f.const(1)))
+
+
+def read_first(f: Built, x: SSAValue) -> None:
+    f.statement(f.call("g", f.read(x)))
+    set_one(f, x)
+
+
+def in_one_arm(f: Built, x: SSAValue, other: Callable[[], object]) -> None:
+    either(f, f.call("t"), lambda: set_one(f, x), other)
+
+
+def in_a_turn(f: Built, x: SSAValue, kind: str) -> None:
+    with LOOPING[kind](f):
+        set_one(f, x)
+
+
+def in_a_turn_that_may_end_before(f: Built, x: SSAValue) -> None:
+    with f.repeat(f.call("t")):
+        with f.branch(f.call("h")):
+            f.jump(c.BreakOp)
+        set_one(f, x)
+
+
+def on_the_next_turn(f: Built, x: SSAValue) -> None:
+    with f.loop(f.const(1)):
+        here(f)
+        set_one(f, x)
+
+
+def after_a_jump_back(f: Built, x: SSAValue) -> None:
+    set_one(f, x)
+    f.label("L1")
+    here(f)
+    f.leap("L1")
+
+
+# What sets `x` before a statement or not, and whether some way comes there without it.
+SOME_WAY: dict[str, tuple[Callable[[Built, SSAValue], object], bool]] = {
+    "nothing": (lambda f, x: None, True),
+    "an assignment": (set_one, False),
+    "a read and an assignment": (read_first, False),
+    "a sum in place": (lambda f, x: f.statement(f.assign(x, f.const(1), "+")), True),
+    "both arms": (lambda f, x: in_one_arm(f, x, lambda: set_one(f, x)), False),
+    "one arm": (lambda f, x: in_one_arm(f, x, lambda: None), True),
+    "the arm that goes on": (lambda f, x: in_one_arm(f, x, f.returning), False),
+    "the turns of a while": (partial(in_a_turn, kind="while"), True),
+    "the turns of a do": (partial(in_a_turn, kind="do"), False),
+    "a turn that may be left before": (in_a_turn_that_may_end_before, True),
+    "one side of a test": (
+        lambda f, x: f.statement(f.binary("&&", f.call("t"), f.assign(x, f.const(1)))),
+        True,
+    ),
+    "what comes after it": (on_the_next_turn, True),
+    "what is not followed": (after_a_jump_back, True),
+}
+
+
+@pytest.mark.parametrize("case", SOME_WAY)
+def test_a_variable_is_unset_where_some_way_does_not_set_it(case: str) -> None:
+    build, unset = SOME_WAY[case]
+    f = Built()
+    p, x = param(f, "p"), f.local("x")
+    build(f, x)
+    if case not in ("what comes after it", "what is not followed"):
+        here(f)
+    f.returning(f.binary("+", f.read(x), f.read(p)))
+    calls = (op for op in f.function.walk() if isinstance(op, c.CallOp))
+    at = next(op for op in calls if op.callee == StringAttr("here")).parent_op()
+    assert isinstance(at, c.ExprOp)
+    assert unset_at(f.function, at) == ({x} if unset else set())
 
 
 def test_a_parameter_keeps_its_name_where_a_copy_of_it_is_merged() -> None:
