@@ -19,29 +19,15 @@ uint32_t CSWTCH_6[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
 
 int main(int argc, char **argv)
 {
-    bool local_2;
-    int32_t local_3;
-    uint32_t local_4;
+    int32_t local_1;
 
     if (argc > 1) {
-        uint32_t local_1 = atoi(argv[1]);
-        local_2 = local_1 == 0;
-        local_3 = local_1;
-        local_4 = local_1;
+        local_1 = atoi(argv[1]);
     } else {
-        local_3 = 10;
-        local_2 = false;
+        local_1 = 10;
     }
-    uint32_t local_5;
-    if (local_2) {
-        local_5 = 0;
-    } else {
-        local_5 = local_3 <= 0 && (uint32_t)(local_3 % 8) > 7;
-        local_4 = local_3;
-    }
-    uint32_t local_6 = local_5 ? local_3 : local_4;
-    uint64_t local_7 = fib(local_6);
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_6 * 12, 18), local_7, (uint32_t)classify(local_3 % 8), sum_to(local_3), (uint32_t)collatz(local_3 + 1));
+    uint64_t local_2 = fib(local_1);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), local_2, (uint32_t)classify(local_1 % 8), sum_to(local_1), (uint32_t)collatz(local_1 + 1));
     return 0;
 }
 
@@ -374,10 +360,10 @@ uint32_t sum_to(int32_t param_1)
         local_1 = 1;
         local_2 = 0;
     } else {
-        if (param_1 == 1) return 1;
         local_1 = 2;
         local_2 = 1;
     }
+    if (param_1 == 1) return 1;
     do {
         local_2 = (uint32_t)(local_2 + 1 + local_1 * 2);
         local_1 = (uint32_t)local_1 + 2;

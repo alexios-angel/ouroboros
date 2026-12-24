@@ -33,7 +33,6 @@ double average(double *param_1, uint32_t param_2)
     double local_1;
 
     if ((int32_t)param_2 < 1) {
-        if (param_2 == 0) return 0.0;
         local_1 = 0.0;
     } else {
         uint64_t local_2;
@@ -49,21 +48,23 @@ double average(double *param_1, uint32_t param_2)
                 if (local_4 == 4) break;
                 local_4 = local_5;
             }
-            if (local_2 == param_2) return local_1 / (double)(int32_t)param_2;
         } else {
             local_2 = 0;
             local_1 = 0.0;
         }
-        uint64_t local_6 = param_2 - local_2;
-        double *local_7 = param_1 + local_2;
-        while (1) {
-            uint64_t local_8 = local_6 - 1;
-            local_1 += *local_7;
-            local_7++;
-            if (local_6 == 1) break;
-            local_6 = local_8;
+        if (local_2 != param_2) {
+            uint64_t local_6 = param_2 - local_2;
+            double *local_7 = param_1 + local_2;
+            while (1) {
+                uint64_t local_8 = local_6 - 1;
+                local_1 += *local_7;
+                local_7++;
+                if (local_6 == 1) break;
+                local_6 = local_8;
+            }
         }
     }
+    if (param_2 == 0) return 0.0;
     return local_1 / (double)(int32_t)param_2;
 }
 

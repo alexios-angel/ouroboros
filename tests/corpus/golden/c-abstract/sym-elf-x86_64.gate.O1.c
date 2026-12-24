@@ -30,23 +30,19 @@ uint64_t never(uint32_t param_1)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_2;
-    uint32_t local_3;
+    uint32_t local_1;
 
     if (argc > 1) {
-        uint32_t local_1 = atoi(argv[1]);
-        if (argc <= 2) {
-            local_2 = local_1;
-            local_3 = 0;
-        } else {
-            uint32_t local_4 = atoi(argv[2]);
-            local_2 = local_1;
-            local_3 = local_4;
-        }
+        local_1 = atoi(argv[1]);
     } else {
-        local_2 = 0;
-        local_3 = 0;
+        local_1 = 0;
     }
-    printf("%d %d %d\n", gate(local_2, local_3), low_bits(local_2), (uint32_t)never(local_2));
+    uint32_t local_2;
+    if (argc <= 2) {
+        local_2 = 0;
+    } else {
+        local_2 = atoi(argv[2]);
+    }
+    printf("%d %d %d\n", gate(local_1, local_2), low_bits(local_1), (uint32_t)never(local_1));
     return 0;
 }

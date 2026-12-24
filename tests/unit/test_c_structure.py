@@ -134,7 +134,11 @@ CHOICES = {
     "if (!(a > 1 && (b > 1 || a < b))) b += a; return b;": (
         "if (t && (t || t)) {.} else {.} return"
     ),
-    "if (a > 1 && !(b > 1 && a < b)) b += a; return b;": ("if (t && (t || t)) {.} else {.} return"),
+    "if (a > 1 && !(b > 1 && (a & 1))) b += a; return b;": (
+        "if (t && (t || t)) {.} else {.} return"
+    ),
+    # One that the others settle is not done.
+    "if (a > 1 && !(b > 1 && a < b)) b += a; return b;": "if (t && t) {.} else {.} return",
     "if (a > 1 && b > 1 || a < b) b += a; return b;": "if ((t && t) || t) {.} else {.} return",
     "if ((a > 1 || b > 1) && (a < 9 || b < 7) && a != b) b += a; return b;": (
         "if (((t || t) && (t || t)) && t) {.} else {.} return"
@@ -145,9 +149,23 @@ CHOICES = {
     "if (a > 1) if (b > 1) b += a; else b -= a; return b;": (
         "if t {if t {.} else {.}} else {.} return"
     ),
-    # One that is come to from somewhere else as well stays a test of its own.
-    "static int s; if (a < -5) s = a; else if (a > 5) goto x; if (b > 1) goto x; b -= 9;"
+    # One that is come to from somewhere else as well stays a test of its own,
+    "static int s; if (a < -5) s = a; else if (b & 4) goto x; if (b > 1) goto x; b -= 9;"
     " x: return b;": "if t {.} else {if t {. return}} if t {.} else {.} return",
+    # but where the one before it is known to come out one way there.
+    "static int s; if (a < -5) s = a; else if (a > 5) goto x; if (b > 1) goto x; b -= 9;"
+    " x: return b;": "if t {.} if (t || t) {.} else {.} return",
+}
+# A test that is left to one way, as its outcome is known on the other, is done after both.
+KNOWN = {
+    "int n; if (a > 5) { n = b & 7; if (n == 0) b += 3; } else n = 10; return n * b;": (
+        "if t {.} else {.} if t {.} else {.} return"
+    ),
+    # Of some in a row the last is moved first, and the one before it once that is out of the way.
+    "int n; if (a > 5) { n = b & 7; if (n == 1) b += 3; if (n == 2) b ^= 9; if (n == 4) b -= a; }"
+    " else n = 10; return n * b;": (
+        "if t {.} else {.} if t {.} else {.} if t {.} else {.} if t {.} else {.} return"
+    ),
 }
 # What is too much to be written again at each jump to it.
 LONG = "b = b * 3 + a; b ^= b >> 3; b *= b; if (b > 9) b += 5; return b;"
@@ -434,7 +452,7 @@ LEFT = [
 
 @needs_clang
 @pytest.mark.parametrize(
-    "wanted", [CHOICES, WAYS_OUT, LOOPS, ALONE, AFTER, SWITCHES, dict.fromkeys(LEFT, "-")]
+    "wanted", [CHOICES, KNOWN, WAYS_OUT, LOOPS, ALONE, AFTER, SWITCHES, dict.fromkeys(LEFT, "-")]
 )
 def test_a_function_is_written_as_statements(tmp_path: Path, wanted: dict[str, str]) -> None:
     assert forms(tmp_path, wanted) == wanted

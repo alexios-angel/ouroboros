@@ -50,22 +50,22 @@ double average(double *param_1, int32_t param_2)
     double local_1;
 
     if (param_2 <= 0) {
-        if (param_2 == 0) return 0.0;
         local_1 = 0.0;
     } else {
-        double *local_2 = param_1 + (int64_t)param_2;
+        double *local_2;
         if ((param_2 & 0x1) == 0) {
+            local_2 = param_1;
             local_1 = 0.0;
         } else {
+            local_2 = param_1 + 1;
             local_1 = 0.0 + *param_1;
-            param_1++;
-            if (param_1 == local_2) return local_1 / (double)param_2;
         }
-        do {
-            local_1 = local_1 + *param_1 + param_1[1];
-            param_1 += 2;
-        } while (param_1 != local_2);
+        while (local_2 != param_1 + (int64_t)param_2) {
+            local_1 = local_1 + *local_2 + local_2[1];
+            local_2 += 2;
+        }
     }
+    if (param_2 == 0) return 0.0;
     return local_1 / (double)param_2;
 }
 

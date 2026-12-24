@@ -507,7 +507,7 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     if any(isinstance(op, BranchIndOp) for op in body.walk()):
         return None
     straighten(body)
-    if unthread(body):
+    while unthread(body):
         straighten(body)
     restore(body)
     free_tests(body)

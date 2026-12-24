@@ -3,13 +3,16 @@
 Past `if (n == 0)` it writes 0 for `n`, so that what goes on as `n` seems to be a variable of
 its own there. Here `n` is handed on again.
 
-Where one of the ways that meet somewhere hands on 10 for `n`, it hands on 11 for `n + 1`.
-Here the sum is worked out where the ways meet.
+Of ways that meet before a test, those on which its outcome is known go straight on, which
+leaves the test to the others: `n = a ? f() : 10; if (n == 0) x; y` is made
+`if (a) { n = f(); if (n == 0) x; } else n = 10; y`. Here the test is done where the ways
+meet, once more. So is a sum such as `n + 1`, of which the way with 10 hands on 11, and so is
+a test that each of several ways ends with.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence, Set
+from collections.abc import Iterable, Sequence, Set
 from itertools import chain
 from typing import cast
 
@@ -20,7 +23,19 @@ from ouroboros.dialects.pcode import BoolOp, ReturnOp, constant
 from ouroboros.passes.cfg_to_scf import Edge, predecessors, successor_edges
 from ouroboros.passes.dataflow import fold
 from ouroboros.passes.dominance import DominatorTree
-from ouroboros.passes.loop_tests import needs
+from ouroboros.passes.loop_tests import (
+    Gate,
+    Loop,
+    Meaning,
+    Way,
+    harmless,
+    home,
+    near,
+    needs,
+    surely,
+    turned,
+    way_of,
+)
 from ouroboros.passes.rules import match
 from ouroboros.passes.simplify_regions import (
     drop_redundant_arguments,
@@ -34,8 +49,10 @@ type Known = tuple[tuple[SSAValue, int], ...]
 
 
 def unthread(region: Region) -> bool:
-    """Undo both in a region that is straightened; whether there was anything."""
-    changed = recall(region)
+    """Undo all of it in a region that is straightened; whether there was anything."""
+    changed = recall(region) | share_tests(region)
+    while move_test(region):
+        changed = True
     if join_work(region) or changed:
         # Blocks that have come to do the same stay apart, as they are in different places.
         run_region_dce([region])
@@ -112,6 +129,178 @@ def variable_for(value: SSAValue, target: BlockArgument, known: Known, webs: Joi
         return value
     number, web = constant(value), webs.find(target)
     return next((v for v, known_as in known if known_as == number and webs.find(v) is web), value)
+
+
+# Tests that are done on several ways
+
+
+def share_tests(region: Region) -> bool:
+    """Do a test that each of several ways ends with where they meet; whether there was one."""
+    tree = DominatorTree(region)
+    return any([joins(to, ways, tree) for to in tree.order for ways in from_tests(to, tree)])
+
+
+def joins(to: Block, ways: list[Way], tree: DominatorTree) -> bool:
+    """Do the test that some ways to a block end with where those meet; whether it is one."""
+    sources = [way.side.source for way in ways]
+    # What only some of the ways come through is not to be had where they meet.
+    apart = {
+        block
+        for block in tree.order
+        if not all(tree.properly_dominates(block, source) for source in sources)
+    }
+    return Gate(Loop(to, apart, [way.side for way in ways], []), ways).joins()
+
+
+def from_tests(to: Block, tree: DominatorTree) -> list[list[Way]]:
+    """The ways to a block from tests whose other side leads to one place as well. One that
+    goes back to the start of a loop does not meet one that enters it. A block the tree does
+    not have is one where such ways meet already."""
+    found: dict[object, list[Way]] = {}
+    for edge in predecessors(to):
+        way = way_of(edge) if edge.source in tree else None
+        if way is not None and way.past.successor is not to:
+            kind = (way.past.successor, goes_back(edge, tree), goes_back(way.past, tree))
+            found.setdefault(kind, []).append(way)
+    return [ways for ways in found.values() if len(ways) > 1]
+
+
+# Tests that are left to one way
+
+
+def move_test(region: Region) -> bool:
+    """Do a test that is left to one of several ways, as its outcome is known on the others,
+    where they meet; whether there was one."""
+    tree = DominatorTree(region)
+    tests = [block for block in tree.order if isinstance(block.last_op, cf.ConditionalBranchOp)]
+    sides = [successor_edges(block) for block in tests]
+    return any(moved(one, other, tree) or moved(other, one, tree) for one, other in sides)
+
+
+def moved(way: Edge, other: Edge, tree: DominatorTree) -> bool:
+    """Move the test that chooses between `way` and `other` to where `way` meets others, on
+    all of which it is known to come out for `way`; whether it was."""
+    ways = meeting(way, other, tree)
+    # A loop the other side goes round in has to begin before the test and end after it.
+    if way not in ways or len(ways) < 2:
+        return False
+    test = cast("Operation", way.source.last_op)
+    handed = {value for value in way.operands if constant(value) is None}
+    work = work_for(test.operands[0], way.source, handed)
+    past = [block for block in tree.subtree(way.source) if block is not way.source]
+    later = [op for block in past for op in block.ops]
+    # What is read from there on has to be handed on by `way`, or be made before all of them.
+    read = {test.operands[0], *other.operands}.union(*(op.operands for op in (*work, *later)))
+    made = {value for op in work for value in op.results}
+    fits = (
+        all(value in handed or value in made or had(value, way, past, tree) for value in read)
+        and all(map(harmless, work))
+        and all(comes_out(way, edge, work, tree) for edge in ways if edge != way)
+    )
+    if fits:
+        put(way, ways, work, past)
+    return fits
+
+
+def meeting(way: Edge, other: Edge, tree: DominatorTree) -> list[Edge]:
+    """The ways to where `way` goes, but for those of a loop's next turn. What comes there from
+    `other` has the test behind it."""
+    to = way.successor
+    if to is other.successor or len(predecessors(to)) < 2:
+        return []
+    behind = reached(other.successor, to, tree)
+    ways = [edge for edge in predecessors(to) if edge.source not in behind]
+    return [edge for edge in ways if not goes_back(edge, tree)]
+
+
+def had(value: SSAValue, way: Edge, past: Sequence[Block], tree: DominatorTree) -> bool:
+    """Whether a value is made after a test, or before all that meet where `way` goes."""
+    at = cast("Block", home(value))
+    return at in past or tree.properly_dominates(at, way.successor)
+
+
+def comes_out(way: Edge, edge: Edge, work: Sequence[Operation], tree: DominatorTree) -> bool:
+    """Whether the test that leads to `way` would lead there from `edge` too, with `work` done
+    on what that hands on, going by the tests it has behind it."""
+    test, *before = [
+        (cast("Operation", side.source.last_op).operands[0], side.index)
+        for side in (way, *taken(edge, tree))
+    ]
+    meaning = Meaning([])
+    meaning.followed = near([*edge.operands, *(value for value, _ in (test, *before))])
+    read = meaning.reader(None, {})
+    # What was worked out before does not change with what is handed on.
+    made = {value for op in work for value in op.results}
+    taken_in = {test[0], *(value for op in work for value in op.operands)} - made
+    given = {value: read(value) for value in taken_in}
+    pairs = zip(way.operands, edge.operands, strict=True)
+    given.update((value, read(there)) for value, there in pairs if constant(value) is None)
+    claim = turned(meaning.reader(None, given)(test[0]), test[1])
+    return surely(claim, [turned(read(value), side) for value, side in before])
+
+
+def taken(edge: Edge, tree: DominatorTree) -> list[Edge]:
+    """The sides of tests that control has gone by where it takes an edge."""
+    source = edge.source
+    sides = [
+        side
+        for block in tree.order
+        if tree.properly_dominates(block, source)
+        for side in successor_edges(block)
+        if len(predecessors(side.successor)) == 1
+        and (side.successor is source or tree.properly_dominates(side.successor, source))
+    ]
+    tests = [*sides, edge]
+    return [side for side in tests if isinstance(side.source.last_op, cf.ConditionalBranchOp)]
+
+
+def reached(start: Block, to: Block, tree: DominatorTree) -> set[Block]:
+    """The blocks that control comes to from `start` before the last block that every way to
+    `to` comes through."""
+    *_, last = (block for block in tree.order if tree.properly_dominates(block, to))
+    found, work = {last}, [start]
+    while work:
+        block = work.pop()
+        if block not in found:
+            found.add(block)
+            work += [edge.successor for edge in successor_edges(block)]
+    return found - {last}
+
+
+def goes_back(edge: Edge, tree: DominatorTree) -> bool:
+    """Whether an edge goes back to the start of a loop."""
+    to, source = edge.successor, edge.source
+    return to is source or tree.properly_dominates(to, source)
+
+
+def put(way: Edge, ways: Sequence[Edge], work: Sequence[Operation], past: Sequence[Block]) -> None:
+    """Do the test that leads to `way` in a block where `ways` meet. The blocks `past` its other
+    side read what is handed on to there."""
+    to, handed, test = way.successor, way.operands, cast("Operation", way.source.last_op)
+    meet = Block(arg_types=[argument.type for argument in to.args])
+    cast("Region", to.parent).insert_block_before(meet, to)
+    made: dict[SSAValue, SSAValue] = {}
+    pairs = zip(handed, meet.args, strict=True)
+    made.update((value, at) for value, at in pairs if constant(value) is None)
+    meet.add_ops([op.clone(made) for op in (*work, test)])
+    Edge(meet, way.index).assign(meet.args)
+    for op in (op for block in past for op in block.ops):
+        op.set_operands([made.get(value, value) for value in op.operands])
+    for edge in ways:
+        edge.set_successor(meet)
+    way.source.erase_op(test)
+    way.source.add_op(cf.BranchOp(meet, *handed))
+    recall_past(Edge(meet, 1 - way.index), handed, past)
+
+
+def recall_past(side: Edge, handed: Sequence[SSAValue], past: Iterable[Block]) -> None:
+    """Hand on variables for numbers past a side of a test that is only taken by the way that
+    comes to the test with what is `handed`."""
+    numbers = zip(side.source.args, map(constant, handed), strict=True)
+    known = tuple((variable, number) for variable, number in numbers if number is not None)
+    webs = webs_of(cast("Region", side.source.parent))
+    for edge in (side, *(edge for block in past for edge in successor_edges(block))):
+        handed_back(edge, known, webs)
 
 
 # Work that is left to one way
