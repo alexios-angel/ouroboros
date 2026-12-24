@@ -23,31 +23,28 @@ uint8_t CSWTCH_6[32] = {
 int main(int argc, char **argv)
 {
     bool local_2;
-    uint64_t local_3;
-    int32_t local_4;
+    int32_t local_3;
+    uint32_t local_4;
 
     if (argc > 1) {
         uint32_t local_1 = atoi(argv[1]);
         local_2 = local_1 == 0;
-        local_3 = (int32_t)(local_1 + 1);
+        local_3 = local_1;
         local_4 = local_1;
     } else {
-        local_3 = 11;
-        local_4 = 10;
+        local_3 = 10;
         local_2 = false;
     }
     uint32_t local_5;
-    uint32_t local_6;
     if (local_2) {
         local_5 = 0;
-        local_6 = 0;
     } else {
-        local_6 = local_4 <= 0 && (uint32_t)(local_4 % 8) > 7;
-        local_5 = local_4;
+        local_5 = local_3 <= 0 && (uint32_t)(local_3 % 8) > 7;
+        local_4 = local_3;
     }
-    uint32_t local_7 = local_6 ? local_4 : local_5;
-    uint64_t local_8 = fib(local_7);
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_7 * 12, 18), local_8, (uint32_t)classify(local_4 % 8), sum_to(local_4), (uint32_t)collatz(local_3));
+    uint32_t local_6 = local_5 ? local_3 : local_4;
+    uint64_t local_7 = fib(local_6);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_6 * 12, 18), local_7, (uint32_t)classify(local_3 % 8), sum_to(local_3), (uint32_t)collatz(local_3 + 1));
     return 0;
 }
 

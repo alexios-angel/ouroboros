@@ -38,6 +38,7 @@ from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.statements import Joined, handed_on, numbered
 from ouroboros.passes.straighten import straighten
 from ouroboros.passes.structuring import Structuring
+from ouroboros.passes.unthread import unthread
 
 # The most statements of a way out of the function that is written again at each jump to it.
 SHORT = 3
@@ -506,6 +507,8 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     if any(isinstance(op, BranchIndOp) for op in body.walk()):
         return None
     straighten(body)
+    if unthread(body):
+        straighten(body)
     restore(body)
     free_tests(body)
     try:

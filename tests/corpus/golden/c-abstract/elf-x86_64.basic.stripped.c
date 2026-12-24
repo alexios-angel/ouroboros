@@ -23,17 +23,17 @@ uint64_t FUN_001012e0(int32_t param_1);
 
 uint32_t DAT_00102040[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
 
-static uint32_t main_part_1(uint64_t local_3, int32_t local_4)
+static uint32_t main_part_1(int32_t local_3, uint64_t local_9)
 {
     uint64_t local_12;
     bool local_13;
 
-    if (((uint8_t)local_4 & 0x1) == 0) {
+    if (((uint8_t)local_3 & 0x1) == 0) {
         local_12 = 0;
         local_13 = false;
     } else {
-        local_13 = local_4 == 1;
-        local_3 = 2;
+        local_13 = local_3 == 1;
+        local_9 = 2;
         local_12 = 1;
     }
     uint32_t local_7;
@@ -41,10 +41,10 @@ static uint32_t main_part_1(uint64_t local_3, int32_t local_4)
         local_7 = 1;
     } else {
         do {
-            local_12 = (uint32_t)(local_12 + 1 + local_3 * 2);
-            local_3 = (uint32_t)local_3 + 2;
+            local_12 = (uint32_t)(local_12 + 1 + local_9 * 2);
+            local_9 = (uint32_t)local_9 + 2;
             local_7 = local_12;
-        } while ((uint32_t)local_3 != local_4 + 1);
+        } while ((uint32_t)local_9 != local_3 + 1);
     }
     return local_7;
 }
@@ -52,68 +52,66 @@ static uint32_t main_part_1(uint64_t local_3, int32_t local_4)
 int main(int argc, char **argv)
 {
     bool local_2;
-    uint64_t local_3;
-    int32_t local_4;
+    int32_t local_3;
+    uint32_t local_4;
 
     if (argc > 1) {
         uint32_t local_1 = atoi(argv[1]);
         local_2 = local_1 == 0;
-        local_3 = (int32_t)(local_1 + 1);
+        local_3 = local_1;
         local_4 = local_1;
     } else {
-        local_3 = 11;
-        local_4 = 10;
+        local_3 = 10;
         local_2 = false;
     }
     uint64_t local_5;
     uint32_t local_6;
     uint32_t local_7;
-    uint32_t local_8;
-    bool local_9;
+    bool local_8;
     uint32_t local_14;
     if (local_2) {
         local_5 = 0;
         local_6 = 0;
         local_7 = 0;
-        local_8 = 0;
-        local_9 = false;
+        local_8 = false;
     } else {
+        uint64_t local_9 = (int32_t)(local_3 + 1);
         local_6 = 0;
         bool local_11;
         do {
-            if (((uint8_t)local_3 & 0x1) != 0) {
-                uint64_t local_10 = local_3 * 3;
-                local_3 = local_10 + 1;
+            if (((uint8_t)local_9 & 0x1) != 0) {
+                uint64_t local_10 = local_9 * 3;
+                local_9 = local_10 + 1;
                 local_6++;
                 local_11 = local_10 != 0;
             } else {
-                local_3 >>= 1;
+                local_9 >>= 1;
                 local_6++;
-                local_11 = local_3 != 1;
+                local_11 = local_9 != 1;
             }
         } while (local_11);
-        if (local_4 <= 0) {
-            local_9 = (uint32_t)(local_4 % 8) > 7;
+        if (local_3 <= 0) {
+            local_8 = (uint32_t)(local_3 % 8) > 7;
             local_5 = 0;
             local_7 = 0;
         } else {
-            local_7 = main_part_1(local_3, local_4);
-            local_5 = local_4 & 0x7;
-            local_9 = false;
+            local_7 = main_part_1(local_3, local_9);
+            local_5 = local_3 & 0x7;
+            local_8 = false;
         }
-        local_8 = local_4;
+        local_4 = local_3;
         local_14 = local_6;
     }
     uint32_t local_15;
-    if (local_9) {
+    if (local_8) {
         local_15 = 0xffffffff;
         local_7 = 0;
-        local_8 = local_4;
+        local_4 = local_3;
     } else {
         local_15 = DAT_00102040[local_5];
         local_14 = local_6;
     }
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint32_t)gcd(local_8 * 12, 18), FUN_001012e0(local_8), local_15, local_7, local_14);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint32_t)gcd(local_4 * 12, 18), FUN_001012e0(local_4), local_15, local_7, local_14);
     return 0;
 }
 
