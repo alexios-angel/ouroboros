@@ -99,7 +99,7 @@ def analysed(scratch: Path, binary: Path) -> Iterator[Analysis]:
 C_FIXTURES = {
     name: CORPUS / "src" / folder / f"{name}.c"
     for folder, names in (
-        ("source", ("flow", "loops", "numbers", "objects", "old", "records")),
+        ("source", ("flow", "loops", "numbers", "objects", "old", "parts", "records")),
         ("obf", ("mba",)),
     )
     for name in names

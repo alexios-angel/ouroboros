@@ -300,7 +300,7 @@ def holds_statements(block: Block) -> bool:
     return isinstance(holder, c.SwitchOp) and region is not holder.value
 
 
-def statement_blocks(module: ModuleOp) -> list[Block]:
+def statement_blocks(module: Operation) -> list[Block]:
     return [
         block
         for op in module.walk()
@@ -373,10 +373,12 @@ Sets = dict[Operation, tuple[SSAValue, Live, SSAValue | None]]
 class Lives:
     """What each setting of a variable leaves to be read later: walks back over statements
     from the last, for the variables in `places`, each loop starting from what the walk
-    before found it needs at its start, until a walk finds no such need grown."""
+    before found it needs at its start, until a walk finds no such need grown. Nothing is
+    read after one of `ends`, the calls that never come back."""
 
-    def __init__(self, places: Live) -> None:
+    def __init__(self, places: Live, ends: Set[Operation] = frozenset()) -> None:
         self.places = places
+        self.ends = ends
         self.sets: Sets = {}
         # What is read after each statement before it is set again.
         self.after: dict[Operation, Live] = {}
@@ -405,10 +407,10 @@ class Lives:
         return self.run(block.ops, live, jumps)
 
     def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
+        if isinstance(op, c.ReturnOp) or op in self.ends:
+            return self.expression(op.regions[0], NOTHING)
         if isinstance(op, c.ExprOp | c.LocalOp):
             return self.expression(op.regions[0], live)
-        if isinstance(op, c.ReturnOp):
-            return self.expression(op.value, frozenset())
         if isinstance(op, c.IfOp):
             arms = self.block(op.then.block, live, jumps)
             return self.expression(op.cond, arms | self.block(op.otherwise.block, live, jumps))

@@ -1,0 +1,415 @@
+"""Takes the deep parts of a function out of it, each to be a function of its own.
+
+Work that stands several loops and branches deep is hard to follow where it stands, as
+whoever reads it has to keep all that is around it in mind. People give such work a name
+and a function. This pass does so where the work is told little and tells little: it is
+handed a few variables at the most, and sets at most one that is read after it. The work
+becomes a function that takes the first and gives the last back, and a call of that
+stands in its place.
+
+What this saves is counted as cognitive complexity counts it: each loop, choice and
+branch costs one more for each other it stands in, so work taken out of three of them
+saves three for each it holds. The work that saves the most, less one for each variable
+the call names, is taken first, and what is left and what was taken are then looked
+through again.
+
+The work is a run of statements that control enters at the first and leaves at the last:
+no jump in it goes elsewhere. An array, a structure, and a variable whose address is taken
+are handed over by address.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Set
+from dataclasses import dataclass
+from itertools import count
+from typing import cast
+
+from xdsl.dialects.builtin import ModuleOp, StringAttr
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue, Use
+from xdsl.rewriter import Rewriter
+
+from ouroboros.core.registry import register_pass
+from ouroboros.db.program import ProgramDB
+from ouroboros.dialects import c
+from ouroboros.passes.c_build import TreeBuilder
+from ouroboros.passes.c_convert import UNSET
+from ouroboros.passes.c_idioms import LOOPS, target, variable
+from ouroboros.passes.c_variables import (
+    NOTHING,
+    Live,
+    Lives,
+    Unfollowed,
+    fold,
+    hoisted,
+    last_calls,
+    returned,
+    statement_blocks,
+)
+from ouroboros.passes.context import FunctionContext
+
+# The most variables a function made here is handed.
+HANDED = 4
+# What taking work out has to save at the least, less one for each variable the call names,
+# and what the work has to cost at the least as a function by itself.
+SAVED = 3
+ALONE = 4
+# Functions that are about the one that calls them: its stack, or a place in it to come back
+# to.
+CALLER = {"alloca", "setjmp", "_setjmp", "__sigsetjmp", "vfork"}
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """Statements in a row that could be a function."""
+
+    ops: list[Operation]
+    # The variables it is handed, and the one it gives back, if any.
+    handed: list[SSAValue]
+    given: SSAValue | None
+    saved: int
+
+
+def nests(op: Operation) -> bool:
+    """Whether an operation costs one more for each it stands in, and what it holds stands
+    one deeper. The `if` of an `else if` does not: it goes on with the first."""
+    if isinstance(op, c.IfOp):
+        block = op.parent_block()
+        holder = None if block is None else block.parent_op()
+        alone = op.prev_op is None and op.next_op is None
+        return not (alone and isinstance(holder, c.IfOp) and block is holder.otherwise.block)
+    return isinstance(op, (*LOOPS, c.SwitchOp, c.SelectOp))
+
+
+def depth(block: Block) -> int:
+    """How many loops, choices and branches a block of statements stands in."""
+    found = 0
+    holder = block.parent_op()
+    while holder is not None:
+        found += nests(holder)
+        holder = holder.parent_op()
+    return found
+
+
+def leaves(op: Operation, statement: Operation) -> bool:
+    """Whether an operation of a statement may go elsewhere than on to the next, or is about
+    the very function it stands in."""
+    if isinstance(op, c.BreakOp | c.ContinueOp):
+        caught = target(op)
+        return caught is None or not statement.is_ancestor(caught)
+    if isinstance(op, c.CallOp):
+        return op.callee is not None and op.callee.data in CALLER
+    if isinstance(op, c.NameOp):
+        return op.address is None and op.text.data.startswith(UNSET)
+    return isinstance(op, c.ReturnOp)
+
+
+@dataclass(frozen=True, slots=True)
+class Told:
+    """What statements in a row are told, and what they do with it."""
+
+    # The variables they use at all, those they may set, those they read before they set
+    # them, and those they set on each way through.
+    used: Live = NOTHING
+    sets: Live = NOTHING
+    asked: Live = NOTHING
+    sure: Live = NOTHING
+    # How many loops, choices and branches they hold, and what these cost in a function of
+    # their own.
+    held: int = 0
+    cost: int = 0
+
+    def then(self, after: Told) -> Told:
+        """These statements and those right after them."""
+        return Told(
+            self.used | after.used,
+            self.sets | after.sets,
+            self.asked | (after.asked - self.sure),
+            self.sure | after.sure,
+            self.held + after.held,
+            self.cost + after.cost,
+        )
+
+
+class Parts:
+    """Looks for the parts of one function. One that was `made` here has to stay worth a
+    function without the part, so that none is left with a test and a call alone. `ends`
+    are the calls that never come back."""
+
+    def __init__(self, function: c.FuncOp, made: bool, ends: Set[Operation]) -> None:
+        self.function = function
+        self.ends = ends
+        self.order = [
+            op.results[0] for op in function.body.block.ops if isinstance(op, c.ParamOp | c.LocalOp)
+        ]
+        self.places = frozenset(self.order)
+        self.apart = frozenset(place for place in self.order if stays(place))
+        self.lives = Lives(frozenset(place for place in self.order if variable(place)), ends)
+        self.most = sum(costs(op, 0)[1] for op in function.body.block.ops) - made * ALONE
+
+    def best(self) -> Part | None:
+        """The part that saves the most, and of those that save as much the shortest."""
+        try:
+            self.lives.walked(list(self.function.body.block.ops))
+            found = [
+                part for block in statement_blocks(self.function) for part in self.parts(block)
+            ]
+        except Unfollowed:
+            return None
+        return max(found, key=lambda part: (part.saved, -len(part.ops)), default=None)
+
+    def parts(self, block: Block) -> Iterator[Part]:
+        """The runs of statements of a block that could be functions."""
+        deep = depth(block)
+        ops = list(block.ops) if deep else []
+        told = [self.told(op, deep) for op in ops]
+        for first in range(len(ops)):
+            yield from self.begun(ops[first:], told[first:], deep)
+
+    def begun(self, ops: list[Operation], told: list[Told | None], deep: int) -> Iterator[Part]:
+        """Those that begin with the first of these statements."""
+        run = Told()
+        for last, one in enumerate(told, 1):
+            if one is None:
+                return
+            run = run.then(one)
+            handed = run.asked | (run.used & self.apart)
+            # What stands after them only adds to both.
+            if len(handed) > HANDED or run.cost + deep * run.held > self.most:
+                return
+            part = self.part(ops[:last], run, handed, deep * run.held)
+            if part is not None:
+                yield part
+
+    def told(self, statement: Operation, deep: int) -> Told | None:
+        """What a statement is told and does; None for one that has to stay."""
+        ops = list(statement.walk())
+        if any(leaves(op, statement) for op in ops):
+            return None
+        used = self.places.intersection(value for op in ops for value in op.operands)
+        sets = used.intersection(
+            value for op in ops if not isinstance(op, c.ReadOp) for value in op.operands
+        )
+        # What is read after a statement is needed before it where some way through does not
+        # set it.
+        places = self.lives.places
+        asked, onward = (
+            Lives(places, self.ends).walked([statement], live) for live in (NOTHING, places)
+        )
+        return Told(used, sets, asked, places - onward, *costs(statement, deep))
+
+    def part(self, ops: list[Operation], run: Told, handed: Live, saved: int) -> Part | None:
+        """Statements in a row as a part, where they are told and tell little enough and
+        that saves enough."""
+        given = run.sets & self.lives.after[ops[-1]]
+        handed |= {place for place in given if by_address(place) or place not in run.sure}
+        given = frozenset(place for place in given if not by_address(place))
+        saved -= len(handed) + len(given)
+        if saved < SAVED or run.cost < ALONE or len(handed) > HANDED or len(given) > 1:
+            return None
+        inside = {op for statement in ops for op in statement.walk()}
+        if any(is_table(place) and read_outside(place, inside) for place in run.used):
+            return None
+        in_order: list[SSAValue] = [place for place in self.order if place in handed]
+        return Part(ops, in_order, next(iter(given), None), saved)
+
+
+def costs(statement: Operation, deep: int) -> tuple[int, int]:
+    """How many loops, choices and branches a statement holds, and what these cost where it
+    begins a function, which stands in `deep` of them now."""
+    found = [depth(block) for op in statement.walk() if nests(op) and (block := op.parent_block())]
+    return len(found), sum(found) + len(found) * (1 - deep)
+
+
+def is_table(place: SSAValue) -> bool:
+    return isinstance(place.owner, c.LocalOp) and place.owner.constant is not None
+
+
+def read_outside(place: SSAValue, inside: set[Operation]) -> bool:
+    return any(use.operation not in inside for use in place.uses)
+
+
+def stays(place: SSAValue) -> bool:
+    """Whether a variable has to stay in the function it is in, whoever uses it: an array,
+    or one whose address may be kept somewhere."""
+    return not variable(place) and not is_table(place)
+
+
+def by_address(place: SSAValue) -> bool:
+    """Whether a variable that is handed over is handed by where it is. A structure is as
+    well, which would be copied there and back."""
+    return stays(place) or isinstance(c.bare(c.held(place)), c.StructType)
+
+
+class Maker(TreeBuilder):
+    """Makes a function of a part, and a call of it where the part was."""
+
+    def __init__(self, part: Part) -> None:
+        super().__init__()
+        self.part = part
+        self.ops = [op for statement in part.ops for op in statement.walk()]
+        self.inside = set(self.ops)
+        self.returns: Attribute = c.VoidType() if part.given is None else c.held(part.given)
+
+    def made(self) -> tuple[c.FuncOp, c.CallOp]:
+        part, first = self.part, self.part.ops[0]
+        block = first.parent_block()
+        assert block is not None
+        region = self.expressed(self.called)
+        block.insert_op_before(c.ExprOp(regions=[region]), first)
+        # In the order they are first used in, which is the order they are declared in.
+        used = dict.fromkeys(value for op in self.ops for value in op.operands)
+        inner = {place: self.parameter(place) for place in part.handed}
+        for place in used:
+            if place not in inner and isinstance(place.owner, c.ParamOp | c.LocalOp):
+                inner[place] = self.own(place)
+        for statement in part.ops:
+            statement.detach()
+            self.emit(statement)
+        if part.given is not None:
+            place = inner[part.given]
+            self.emit(c.ReturnOp(regions=[self.expressed(lambda: self.read(place))]))
+        properties = {"sym_name": StringAttr(""), "returns": self.returns}
+        function = c.FuncOp(properties=properties, regions=[Region(self.statements)])
+        return function, next(op for op in region.walk() if isinstance(op, c.CallOp))
+
+    def called(self) -> SSAValue:
+        """The call, set to the variable that is given back."""
+        handed = [
+            self.address(place) if by_address(place) and not is_array(place) else self.read(place)
+            for place in self.part.handed
+        ]
+        properties = {"callee": StringAttr("")}
+        call = c.CallOp(operands=[handed], properties=properties, result_types=[self.returns])
+        value = self.add(call)
+        return value if self.part.given is None else self.assignment(self.part.given, value)
+
+    def parameter(self, place: SSAValue) -> SSAValue:
+        """A parameter that is what the part has as `place`, or holds where that is."""
+        kind = c.held(place)
+        if isinstance(kind, c.ArrayType):
+            kind = c.PointerType(kind.element)
+        elif by_address(place):
+            kind = c.PointerType(kind)
+        properties = {"sym_name": cast(c.ParamOp | c.LocalOp, place.owner).sym_name}
+        param = c.ParamOp(properties=properties, result_types=[c.LValueType(kind)])
+        self.emit(param)
+        if by_address(place):
+            for use in [use for use in place.uses if use.operation in self.inside]:
+                self.reached(use, param.result)
+        else:
+            self.moved(place, param.result)
+        return param.result
+
+    def moved(self, place: SSAValue, to: SSAValue) -> None:
+        """Have the part use a variable of the function that is made in place of `place`."""
+        place.replace_uses_with_if(to, lambda use: use.operation in self.inside)
+
+    def reached(self, use: Use, pointer: SSAValue) -> None:
+        """Have what uses a variable of the calling function reach it through `pointer`."""
+        op, block = use.operation, use.operation.parent_block()
+        assert block is not None
+        whole = isinstance(op, c.AddrOp) or is_array(op.operands[use.index])
+
+        def through() -> SSAValue:
+            return self.read(pointer) if whole else self.deref(self.read(pointer))
+
+        made, value = self.built(through)
+        ops = list(made.ops)
+        for new in ops:
+            new.detach()
+        block.insert_ops_before(ops, op)
+        if not whole:
+            op.operands[use.index] = value
+            return
+        if value.type != op.results[0].type:
+            shaped = c.CastOp(operands=[value], result_types=[op.results[0].type])
+            block.insert_op_before(shaped, op)
+            value = shaped.result
+        op.results[0].replace_all_uses_with(value)
+        Rewriter.erase_op(op)
+
+    def own(self, place: SSAValue) -> SSAValue:
+        """A variable of the function that is made: a table that only the part reads as it is,
+        or a new one for a variable whose value does not come from outside."""
+        local = cast(c.ParamOp | c.LocalOp, place.owner)
+        if is_table(place):
+            local.detach()
+        else:
+            properties = {"sym_name": local.sym_name}
+            local = c.LocalOp(properties=properties, regions=[Region()], result_types=[place.type])
+            self.moved(place, local.result)
+        self.emit(local)
+        return local.results[0]
+
+
+def is_array(place: SSAValue) -> bool:
+    return isinstance(place.type, c.LValueType) and isinstance(c.held(place), c.ArrayType)
+
+
+def taken_out(part: Part, ends: Set[Operation]) -> tuple[c.FuncOp, c.CallOp]:
+    """Make a function of a part, which gives back what each way through it sets last, and
+    put a call of it where the part was."""
+    block = part.ops[0].parent_block()
+    assert block is not None
+    function, call = Maker(part).made()
+    fold(block)
+    last = function.body.block.last_op
+    if isinstance(last, c.ReturnOp):
+        returned(last, function.returns, ends)
+    for op in list(function.walk(region_first=True)):
+        if isinstance(op, c.IfOp):
+            hoisted(op, ends)
+    return function, call
+
+
+def in_order(
+    function: c.FuncOp, calls: dict[Operation, c.FuncOp]
+) -> Iterator[tuple[c.CallOp, c.FuncOp]]:
+    """The functions taken out of one, each after those it calls itself, in the order they
+    are called."""
+    for op in function.walk():
+        if isinstance(op, c.CallOp) and op in calls:
+            yield from in_order(calls[op], calls)
+            yield op, calls[op]
+
+
+def names(function: c.FuncOp, program: ProgramDB) -> Iterator[str]:
+    """Names for what is taken out of a function that nothing in the program has."""
+    for number in count(1):
+        name = f"{function.sym_name.data}_part_{number}"
+        if not (program.function_named(name) or program.symbol_named(name)):
+            yield name
+
+
+def split(function: c.FuncOp, ends: Set[Operation]) -> dict[Operation, c.FuncOp]:
+    """Take the parts out of a function, and out of what is made of them: gives the functions
+    made, by the calls of them."""
+    calls: dict[Operation, c.FuncOp] = {}
+    waiting = [function]
+    while waiting:
+        looked = waiting.pop()
+        part = Parts(looked, looked is not function, ends).best()
+        if part is not None:
+            made, call = taken_out(part, ends)
+            calls[call] = made
+            waiting += [made, looked]
+    return calls
+
+
+@register_pass
+class Split:
+    """Takes the deep parts of a function out of it, each to be a function of its own that is
+    called where the part stood. The functions made come after the one they are called by, in
+    the order they are to be written: each after those it calls."""
+
+    name = "cs_parts"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        program = context.analysis.program
+        function = next(op for op in module.ops if isinstance(op, c.FuncOp))
+        parts = in_order(function, split(function, last_calls(module, program)))
+        for (call, made), name in list(zip(parts, names(function, program), strict=False)):
+            call.properties["callee"] = StringAttr(name)
+            made.properties["sym_name"] = StringAttr(name)
+            module.body.block.add_op(made)

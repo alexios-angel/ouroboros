@@ -23,6 +23,32 @@ uint64_t FUN_001012e0(int32_t param_1);
 
 uint32_t DAT_00102040[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
 
+static uint32_t main_part_1(uint64_t local_3, int32_t local_4)
+{
+    uint64_t local_12;
+    bool local_13;
+
+    if (((uint8_t)local_4 & 0x1) == 0) {
+        local_12 = 0;
+        local_13 = false;
+    } else {
+        local_13 = local_4 == 1;
+        local_3 = 2;
+        local_12 = 1;
+    }
+    uint32_t local_7;
+    if (local_13) {
+        local_7 = 1;
+    } else {
+        do {
+            local_12 = (uint32_t)(local_12 + 1 + local_3 * 2);
+            local_3 = (uint32_t)local_3 + 2;
+            local_7 = local_12;
+        } while ((uint32_t)local_3 != local_4 + 1);
+    }
+    return local_7;
+}
+
 int main(int argc, char **argv)
 {
     bool local_2;
@@ -71,25 +97,7 @@ int main(int argc, char **argv)
             local_5 = 0;
             local_7 = 0;
         } else {
-            uint64_t local_12;
-            bool local_13;
-            if (((uint8_t)local_4 & 0x1) == 0) {
-                local_12 = 0;
-                local_13 = false;
-            } else {
-                local_13 = local_4 == 1;
-                local_3 = 2;
-                local_12 = 1;
-            }
-            if (local_13) {
-                local_7 = 1;
-            } else {
-                do {
-                    local_12 = (uint32_t)(local_12 + 1 + local_3 * 2);
-                    local_3 = (uint32_t)local_3 + 2;
-                    local_7 = local_12;
-                } while ((uint32_t)local_3 != local_4 + 1);
-            }
+            local_7 = main_part_1(local_3, local_4);
             local_5 = local_4 & 0x7;
             local_9 = false;
         }

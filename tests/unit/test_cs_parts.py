@@ -1,0 +1,491 @@
+"""Deep parts of a function made functions of their own, on functions built by hand."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, nullcontext
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from tests.unit.test_c_passes import U32, Built, either, element, member
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
+
+from ouroboros.codegen.c_high import Writer
+from ouroboros.core.registry import registry
+from ouroboros.dialects import c
+
+
+class Deep(Built):
+    """A function with work that stands in loops on `n` and branches on `t`."""
+
+    def __init__(self) -> None:
+        super().__init__(U32)
+        self.n, self.t = self.local("n"), self.local("t")
+
+    @contextmanager
+    def branches(self, count: int) -> Generator[None]:
+        if not count:
+            yield
+            return
+        with self.branch(self.read(self.t)), self.branches(count - 1):
+            yield
+
+    @contextmanager
+    def loops(self, count: int) -> Generator[None]:
+        if not count:
+            yield
+            return
+        with self.loop(self.read(self.n)), self.loops(count - 1):
+            yield
+
+    @contextmanager
+    def deep(self, branches: int = 3, loops: int = 3, reads: Sequence[SSAValue] = ()) -> Generator:
+        """`while (n) { while (n) { while (n) { if (t) { if (t) { if (t) { ... } } } return
+        seen(reads); } } }`: the `return` keeps all but what the branches hold in place."""
+        with self.loops(loops):
+            with self.branches(branches):
+                yield
+            self.returning(self.call("seen", *(self.read(place) for place in reads)))
+
+    def set(self, *places: SSAValue) -> None:
+        for place in places:
+            self.statement(self.assign(place, self.const(1)))
+
+    def tell(self, *places: SSAValue, callee: str = "g") -> None:
+        """A call that is given what each of these variables holds."""
+        self.statement(self.call(callee, *(self.read(place) for place in places)))
+
+    def locals(self, names: str, kind: Attribute = U32) -> list[SSAValue]:
+        return [self.local(name, kind) for name in names.split()]
+
+    def table(self, name: str) -> SSAValue:
+        """A table of constants, which the function declares."""
+        kind = c.LValueType(c.ArrayType(U32, IntAttr(4)))
+        properties = {"sym_name": StringAttr(name), "constant": IntAttr(1)}
+        made = c.LocalOp(properties=properties, regions=[Region()], result_types=[kind])
+        self.body.add_op(made)
+        return made.result
+
+    def item(self, table: SSAValue) -> SSAValue:
+        """`table[1]`."""
+        kinds = [c.PointerType(U32)]
+        return element(self, self.add(c.ReadOp(operands=[table], result_types=kinds)))
+
+    def address(self, place: SSAValue) -> SSAValue:
+        return self.add(c.AddrOp(operands=[place], result_types=[c.PointerType(U32)]))
+
+
+def split(f: Built, function: str | None = None, symbol: str | None = None) -> list[str]:
+    """The function, and after it those taken out of it, as they are printed; the program
+    has `exit`, and a function and a symbol of these names."""
+    module = ModuleOp([f.function])
+    own = {"exit": SimpleNamespace(noreturn=True, thunk=None), function: True}
+    program = SimpleNamespace(
+        function_named=own.get, symbol_named=lambda name: name == symbol or None
+    )
+    context = SimpleNamespace(analysis=SimpleNamespace(program=program))
+    registry.get("passes", "cs_parts").apply(module, cast(Any, context))
+    module.verify()
+    functions = [op for op in module.ops if isinstance(op, c.FuncOp)]
+    return [Writer(op, cplusplus=False).text({}) for op in functions]
+
+
+def test_deep_work_is_told_what_it_reads_and_gives_back_what_it_sets() -> None:
+    f = Deep()
+    x, y = f.locals("x y")
+    with f.deep(reads=[y]):
+        f.statement(f.assign(y, f.binary("+", f.read(x), f.const(1))))
+    whole, part = split(f)
+    assert whole.split("\n\n")[1] == (
+        "    while (n) {\n"
+        "        while (n) {\n"
+        "            while (n) {\n"
+        "                y = f_part_1(t, x, y);\n"
+        "                return seen(y);\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    assert part == (
+        "uint32_t f_part_1(uint32_t t, uint32_t x, uint32_t y)\n"
+        "{\n"
+        "    if (t) {\n"
+        "        if (t) {\n"
+        "            if (t) {\n"
+        "                y = x + 1;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    return y;\n"
+        "}\n"
+    )
+
+
+# What stands in the loops and branches of `Deep.deep`, with the variables read right after.
+# Each that is taken out stands beside one that is not, for one reason alone.
+Work = Callable[[Deep], None]
+
+
+def told(names: str, **deep: int) -> Work:
+    def made(f: Deep) -> None:
+        places = f.locals(names)
+        with f.deep(**deep):
+            f.tell(*places)
+
+    return made
+
+
+def giving(names: str, read: int) -> Work:
+    """Sets these variables, the first `read` of which are read after it."""
+
+    def made(f: Deep) -> None:
+        places = f.locals(names)
+        with f.deep(reads=places[:read]):
+            f.set(*places)
+
+    return made
+
+
+def jumping(kind: type[c.BreakOp | c.ContinueOp], inside: bool) -> Work:
+    def made(f: Deep) -> None:
+        with f.deep(), f.loop(f.read(f.t)) if inside else nullcontext():
+            f.jump(kind)
+
+    return made
+
+
+def returning(f: Deep) -> None:
+    with f.deep():
+        f.returning(f.const(0))
+
+
+def calling(callee: str) -> Work:
+    def made(f: Deep) -> None:
+        with f.deep():
+            f.tell(callee=callee)
+
+    return made
+
+
+def naming(text: str, address: int | None) -> Work:
+    def made(f: Deep) -> None:
+        properties = {"text": StringAttr(text)}
+        if address is not None:
+            properties["address"] = IntAttr(address)
+        with f.deep():
+            place = c.NameOp(properties=properties, result_types=[c.LValueType(U32)])
+            f.statement(f.call("g", f.read(f.add(place))))
+
+    return made
+
+
+def handing(names: str) -> Work:
+    """Works out a variable, which is read after it, from these."""
+
+    def made(f: Deep) -> None:
+        places = f.locals(names)
+        (y,) = f.locals("y")
+        with f.deep(loops=4, reads=[y]):
+            f.statement(f.assign(y, f.call("g", *(f.read(place) for place in places))))
+
+    return made
+
+
+def reading_a_table(after: bool) -> Work:
+    """In the first of two statements that are taken out together."""
+
+    def made(f: Deep) -> None:
+        table = f.table("table")
+        with f.deep(branches=0):
+            with f.branches(3):
+                f.statement(f.call("g", f.read(f.item(table))))
+            with f.branches(1):
+                f.tell()
+        if after:
+            f.returning(f.read(f.item(table)))
+
+    return made
+
+
+def branched(f: Deep, count: int, chained: bool, more: bool) -> None:
+    """`if (t) { g(); }` some times, one after another or each in the `else` of the last,
+    alone there or with more after it."""
+    if not count:
+        return
+    with f.branch(f.read(f.t)):
+        f.tell()
+    with f.inside(cast(c.IfOp, f.block.last_op).otherwise.block if chained else f.block):
+        branched(f, count - 1, chained, more)
+        if more:
+            f.tell()
+
+
+def choosing(chained: bool, more: bool = False) -> Work:
+    def made(f: Deep) -> None:
+        with f.deep(branches=0):
+            branched(f, 4, chained, more)
+
+    return made
+
+
+def choices(count: int) -> Work:
+    """`g(t ? 1 : 0);` some times over."""
+
+    def made(f: Deep) -> None:
+        with f.deep(branches=0):
+            for _ in range(count):
+                chosen = f.select(f.read(f.t), f.const(1), f.const(0))
+                f.statement(f.call("g", chosen))
+
+    return made
+
+
+def nested(f: Deep, kind: type[Operation], count: int) -> None:
+    """`count` loops or branches of one kind, each in the one before, around `g();`."""
+    if not count:
+        f.tell()
+        return
+    test, inside = f.region(f.read(f.t)), Block()
+    with f.inside(inside):
+        nested(f, kind, count - 1)
+    held = Region(inside)
+    regions: list[Region | list[Region]] = {
+        c.IfOp: [test, held, Region(Block())],
+        c.WhileOp: [test, held],
+        c.DoOp: [held, test],
+        c.ForOp: [Region(), test, Region(), held],
+        c.SwitchOp: [test, held, []],
+    }[kind]
+    properties = {"values": ArrayAttr([])} if kind is c.SwitchOp else {}
+    f.block.add_op(kind(regions=regions, properties=properties))
+
+
+def nesting(kind: type[Operation], count: int) -> Work:
+    def made(f: Deep) -> None:
+        with f.deep(branches=0):
+            nested(f, kind, count)
+
+    return made
+
+
+PAIRS: dict[str, tuple[Work, Work]] = {
+    # A function of three in one another costs 1 + 2 + 3, one of two 1 + 2.
+    **{
+        f"too few of `{kind.name}`": (nesting(kind, 3), nesting(kind, 2))
+        for kind in (c.IfOp, c.WhileOp, c.DoOp, c.ForOp, c.SwitchOp)
+    },
+    "too few choices": (choices(4), choices(3)),
+    "branches that go on with one another": (choosing(False), choosing(True)),
+    "branches alone in an `else`": (choosing(True, more=True), choosing(True)),
+    "a jump out of a loop": (jumping(c.BreakOp, True), jumping(c.BreakOp, False)),
+    "a jump on to the next turn": (jumping(c.ContinueOp, True), jumping(c.ContinueOp, False)),
+    "a return": (told("a"), returning),
+    "a call that is about its caller": (calling("jump"), calling("setjmp")),
+    "a register nobody set": (naming("in_use", 0x1000), naming("in_RDI", None)),
+    "a table read elsewhere": (reading_a_table(False), reading_a_table(True)),
+    "two variables that go on": (giving("a b", 1), giving("a b", 2)),
+    "more than four variables": (told("a b c", loops=4), told("a b c d", loops=4)),
+    "more than four with the one that goes on": (handing("a b"), handing("a b c")),
+    "too little saved": (told("a b", loops=2), told("a b c", loops=2)),
+    "too little work": (told("", branches=3), told("", branches=2)),
+}
+
+
+@pytest.mark.parametrize(("taken", "kept"), PAIRS.values(), ids=PAIRS)
+def test_what_is_taken_out_and_what_stays(taken: Work, kept: Work) -> None:
+    for work, functions in ((taken, 2), (kept, 1)):
+        f = Deep()
+        work(f)
+        assert len(split(f)) == functions, work
+
+
+def test_what_only_it_reads_goes_along_and_what_it_always_sets_is_not_handed_to_it() -> None:
+    """A call of `h` that has nothing to do with it stays, and what is given back is read
+    where the call stands, as it is read once."""
+    f = Deep()
+    x, y, z = f.locals("x y z")
+    with f.deep(branches=0, reads=[z]):
+        f.tell(callee="h")
+        f.set(x, y, z)
+        with f.branches(3):
+            f.statement(f.assign(z, f.binary("+", f.read(x), f.read(y))))
+    whole, part = split(f)
+    assert "                h();\n                return seen(f_part_1(t));\n" in whole
+    assert part.startswith(
+        "uint32_t f_part_1(uint32_t t)\n"
+        "{\n"
+        "    uint32_t x;\n"
+        "    uint32_t y;\n"
+        "    uint32_t z;\n"
+        "\n"
+        "    x = 1;\n"
+        "    y = 1;\n"
+        "    z = 1;\n"
+        "    if (t) {\n"
+    )
+    assert part.endswith("    }\n    return z;\n}\n")
+
+
+def test_a_way_that_ends_the_program_gives_nothing_back() -> None:
+    """Nor is the function told what the value was, as if one could go on from there."""
+    f = Deep()
+    (y,) = f.locals("y")
+
+    def ending() -> None:
+        f.tell(callee="exit")
+
+    def setting() -> None:
+        either(f, f.read(f.t), lambda: f.set(y), ending)
+
+    with f.deep(branches=0, reads=[y]):
+        either(f, f.read(f.t), setting, lambda: (f.tell(), setting()))
+    _, part = split(f)
+    assert part == (
+        "uint32_t f_part_1(uint32_t t)\n"
+        "{\n"
+        "    if (t) {\n"
+        "        if (!t) {\n"
+        "            exit();\n"
+        "        }\n"
+        "        return 1;\n"
+        "    }\n"
+        "    g();\n"
+        "    if (!t) {\n"
+        "        exit();\n"
+        "    }\n"
+        "    return 1;\n"
+        "}\n"
+    )
+
+
+def test_what_is_read_only_past_the_end_of_the_program_is_not_given_back() -> None:
+    f = Deep()
+    (x,) = f.locals("x")
+    with f.deep(branches=0, reads=[x]), f.branches(1):
+        with f.branches(4):
+            f.set(x)
+            f.tell(x)
+        f.tell(callee="exit")
+    whole, part = split(f)
+    assert "                    f_part_1(t);\n                    exit();\n" in whole
+    assert part.startswith("void f_part_1(uint32_t t)\n")
+
+
+def body(text: str) -> str:
+    """What a function's three branches hold, and what stands after them."""
+    return text.partition("            if (t) {\n")[2].replace("    ", "")
+
+
+def test_an_array_a_structure_and_what_an_address_is_taken_of_are_handed_by_address() -> None:
+    f = Deep()
+    table = f.local("table", c.ArrayType(U32, IntAttr(4)))
+    pair = f.local("pair", c.StructType(StringAttr("pair")))
+    (x,) = f.locals("x")
+    with f.deep(loops=4):
+        f.statement(f.assign(f.item(table), f.const(1)))
+        f.statement(f.assign(member(f, pair), f.read(x)))
+        f.statement(f.call("g", f.address(x), f.address(pair)))
+    whole, part = split(f)
+    assert "f_part_1(t, table, &pair, &x);" in whole
+    heading, _, _ = part.partition("\n")
+    assert heading == ("void f_part_1(uint32_t t, uint32_t *table, struct pair *pair, uint32_t *x)")
+    assert body(part) == "table[1] = 1;\npair->x = *x;\ng(x, (uint32_t *)pair);\n}\n}\n}\n}\n"
+
+
+def test_a_structure_that_is_read_after_it_is_set_where_it_lies() -> None:
+    """Handed by address, it does not count as what the function gives back."""
+    f = Deep()
+    pair, other = f.locals("pair other", c.StructType(StringAttr("pair")))
+    (x,) = f.locals("x")
+    with f.loop(f.read(f.n)), f.loop(f.read(f.n)), f.loop(f.read(f.n)):
+        with f.branches(2):
+            f.set(x)
+        # Whatever way is taken, so that nothing asks what it was before.
+        f.statement(f.assign(pair, f.read(other)))
+        with f.branches(2):
+            f.set(x)
+        f.returning(f.call("seen", f.read(pair), f.read(x)))
+    whole, part = split(f)
+    assert "x = f_part_1(t, &pair, &other, x);" in whole
+    assert "    *pair = *other;\n" in part
+
+
+def test_what_the_next_turn_goes_on_with_is_given_back() -> None:
+    f = Deep()
+    x, y = f.locals("x y")
+    with f.loop(f.read(f.n)), f.loop(f.read(f.n)), f.loop(f.read(f.n)), f.branches(3):
+        f.statement(f.assign(y, f.binary("+", f.read(x), f.const(1))))
+        f.statement(f.assign(x, f.binary("*", f.read(y), f.read(y))))
+    whole, part = split(f)
+    assert "x = f_part_1(t, x);" in whole
+    assert part.startswith("uint32_t f_part_1(uint32_t t, uint32_t x)\n{\n    uint32_t y;\n\n")
+    assert body(part) == "y = x + 1;\nx = y * y;\n}\n}\n}\nreturn x;\n}\n"
+
+
+def test_a_function_that_is_made_declares_what_only_it_uses() -> None:
+    """In the order it uses them in, and with the numbers of a table."""
+    f = Deep()
+    x, y, z = f.locals("x y z")
+    table = f.table("table")
+    with f.deep():
+        f.statement(f.assign(z, f.read(f.item(table))))
+        f.statement(f.assign(x, f.read(z)))
+        f.statement(f.assign(y, f.read(x)))
+        f.tell(y)
+    whole, part = split(f)
+    assert "table" not in whole
+    assert part.split("\n\n")[0] == (
+        "void f_part_1(uint32_t t)\n"
+        "{\n"
+        "    static const uint32_t table[4];\n"
+        "    uint32_t z;\n"
+        "    uint32_t x;\n"
+        "    uint32_t y;"
+    )
+
+
+def called(texts: Sequence[str]) -> list[tuple[str, int, list[str]]]:
+    """Each function by its name, with how many branches it holds and which it calls."""
+    found = []
+    for text in texts:
+        name, _, rest = text.partition(" ")[2].partition("(")
+        calls = [line.strip().partition("(")[0] for line in rest.split("\n") if line[-1:] == ";"]
+        found.append((name, rest.count("if (t)"), [one for one in calls if "_part_" in one]))
+    return found
+
+
+def test_a_part_of_a_part_comes_before_it_and_has_a_name_of_its_own() -> None:
+    f = Deep()
+    with f.deep(branches=8):
+        f.tell()
+    assert called(split(f, function="f_part_1", symbol="f_part_3")) == [
+        ("f", 2, ["f_part_4"]),
+        ("f_part_2", 3, []),
+        ("f_part_4", 3, ["f_part_2"]),
+    ]
+
+
+def test_a_function_that_is_made_is_left_more_than_a_test_and_a_call() -> None:
+    """Ten branches are cut in the middle. The five the function keeps are cut once more,
+    which leaves it two. The five that are a function by now would be left two as well,
+    and stay together."""
+    f = Deep()
+    with f.branches(10):
+        f.tell()
+    assert called(split(f)) == [
+        ("f", 2, ["f_part_2"]),
+        ("f_part_1", 5, []),
+        ("f_part_2", 3, ["f_part_1"]),
+    ]
+
+
+def test_nothing_is_taken_out_of_a_function_that_jumps_to_a_label() -> None:
+    f = Deep()
+    with f.deep():
+        f.tell()
+    f.block.add_op(c.LabelOp(properties={"label": StringAttr("out")}))
+    f.block.add_op(c.GotoOp(properties={"label": StringAttr("out")}, regions=[Region()]))
+    assert len(split(f)) == 1
