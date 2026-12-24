@@ -17,9 +17,9 @@ int32_t compared(uint32_t param_1, uint32_t param_2, int64_t param_3)
     return (uint32_t)(param_1 < param_2) + (uint32_t)((int32_t)param_1 < param_3) * 2 + (uint32_t)(param_3 <= param_2) * 4 + (uint32_t)(param_1 == param_2) * 8 + (uint32_t)((int32_t)param_1 <= 7) * 16 + (uint32_t)(param_3 != (int32_t)param_1) * 32;
 }
 
-int32_t cut(uint16_t param_1)
+int32_t cut(uint32_t param_1)
 {
-    return (uint32_t)(uint8_t)((uint8_t)param_1 - 56) + (int32_t)(int16_t)(param_1 - 1) * 3 + 5 + (uint32_t)(uint8_t)param_1 * 7;
+    return (uint32_t)(uint8_t)((uint8_t)param_1 - 56) + (int32_t)(int16_t)((uint16_t)param_1 - 1) * 3 + 5 + (uint32_t)(uint8_t)param_1 * 7;
 }
 
 int32_t stepped(uint8_t param_1, uint32_t param_2)
@@ -39,9 +39,9 @@ int32_t divided(uint32_t param_1, int32_t param_2, uint32_t param_3)
     return (uint32_t)((int32_t)param_1 / param_2) * 100 + (uint32_t)((int32_t)param_1 % param_2) - param_1 / param_3 % 1000;
 }
 
-uint8_t assigned(uint8_t param_1, uint8_t param_2)
+int32_t assigned(uint8_t param_1, uint8_t param_2)
 {
-    return (int32_t)(uint8_t)((int32_t)(uint8_t)((int32_t)(uint8_t)((uint32_t)(((((param_1 + param_2) * 3 - 7) ^ param_2) | 0x11) & 0xfd) << 1) / 3) % 50) >> 1;
+    return (uint8_t)((int32_t)(uint8_t)((int32_t)(uint8_t)((int32_t)(uint8_t)((uint32_t)(((((param_1 + param_2) * 3 - 7) ^ param_2) | 0x11) & 0xfd) << 1) / 3) % 50) >> 1);
 }
 
 double real(float param_1, int32_t param_2, uint64_t param_3)
@@ -88,9 +88,9 @@ int main(int argc, char **argv)
 {
     for (int32_t local_1 = -2; local_1 < 4; local_1++) {
         int32_t local_2 = local_1 * 77 * argc;
-        printf("%d %d %d %d\n", widened((uint8_t)local_2, (uint8_t)local_2, (uint16_t)local_2), compared(local_2, local_2, (int64_t)local_2), compared(0xffffffff, local_1, 0x10000000000), cut((uint16_t)local_2));
+        printf("%d %d %d %d\n", widened((uint8_t)local_2, (uint8_t)local_2, (uint16_t)local_2), compared(local_2, local_2, (int64_t)local_2), compared(0xffffffff, local_1, 0x10000000000), cut(local_2));
         printf("%d %ld %d\n", stepped((uint8_t)local_2, local_2), shifted(local_2, local_2, local_1 & 0x3), divided(local_2, 7, 1000));
-        printf("%d %f %d\n", assigned((uint8_t)local_2, (uint8_t)local_1), real((float)local_2, local_1, (int64_t)argc), back((double)argc * 1.75, (float)local_1 * 2.5f));
+        printf("%d %f %d\n", assigned((uint8_t)local_2, local_1), real((float)local_2, local_1, (int64_t)argc), back((double)argc * 1.75, (float)local_1 * 2.5f));
         printf("%d %d %lu\n", chosen(local_1, argc), chosen(argc, local_1), top(0xffffffffffffffff - (int64_t)local_2, -((uint64_t)3 << ((uint32_t)(local_1 + 40)))));
         printf("%d %d %d\n", sized(local_2), letter((uint8_t)local_1 + 98), letter(argc > 1 ? 10 : 65));
     }

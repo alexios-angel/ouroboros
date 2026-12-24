@@ -563,12 +563,14 @@ class Types:
         if changed:
             # The sums the addresses were made of have nothing left to do.
             simplify(region)
-        narrowed = narrow_parameters(region, context)
-        # The width of a floating-point result was settled when its register was.
-        if not context.notes["signature"].get("returns_real"):
-            narrowed |= narrow_returns(region, context)
-        if narrowed:
-            simplify(region)
+        # C source says how wide the parameters and the result are.
+        if analysis.frontend != "c":
+            narrowed = narrow_parameters(region, context)
+            # The width of a floating-point result was settled when its register was.
+            if not context.notes["signature"].get("returns_real"):
+                narrowed |= narrow_returns(region, context)
+            if narrowed:
+                simplify(region)
         function = next(op for op in module.ops if isinstance(op, func.FuncOp))
         # C's standard says what `main` is passed, and that is no structure.
         if told.get("structures") and function.sym_name.data != "main":

@@ -45,7 +45,7 @@ int32_t mixed(uint8_t *param_1)
 int main(int argc, char **argv)
 {
     if (argc < 0) return argc + 5;
-    printf("%s %d\n", "joined(300, 2.5, c)", joined(44, 2.5, argc));
+    printf("%s %d\n", "joined(300, 2.5, c)", joined(300, 2.5, argc));
     printf("%s %d\n", "twice(next, 5)", twice((uint64_t)next, 5));
     printf("%s %d\n", "mixed(\"aaca\")", mixed("aaca"));
     printf("%s %d\n", "mixed(s)", mixed("bab"));

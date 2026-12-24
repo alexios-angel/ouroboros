@@ -28,7 +28,7 @@ LOOPS = {
             param_1 += param_2;
             param_2++;
         } while (param_2 < 50);
-        return local_1 - param_1;
+        return (int32_t)(local_1 - param_1);
     """,
     # Where each is read by the other there is no such order.
     "do { int t = a; a = b; b = t + b; } while (b < 50 && b > -50); return a;": """\
