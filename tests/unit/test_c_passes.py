@@ -26,7 +26,7 @@ from xdsl.dialects.builtin import (
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 import ouroboros.abi.printf as printf
-from ouroboros.codegen.c_high import Writer, named
+from ouroboros.codegen.c_high import Writer, named, written
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute, int_type
@@ -113,9 +113,10 @@ class Built:
     def jump(self, kind: type[c.BreakOp | c.ContinueOp]) -> None:
         self.block.add_op(kind())
 
-    def leap(self, label: str) -> None:
-        """`goto label;`."""
-        self.block.add_op(c.GotoOp(properties={"label": StringAttr(label)}, regions=[Region()]))
+    def leap(self, label: str, to: SSAValue | None = None) -> None:
+        """`goto label;`, or `goto *to;` where the label has no name."""
+        regions = [Region() if to is None else self.region(to)]
+        self.block.add_op(c.GotoOp(properties={"label": StringAttr(label)}, regions=regions))
 
     def label(self, name: str) -> None:
         self.block.add_op(c.LabelOp(properties={"label": StringAttr(name)}))
@@ -1440,14 +1441,46 @@ def test_a_way_that_ends_in_a_call_that_never_comes_back_goes_elsewhere() -> Non
     )
 
 
-def test_a_function_with_a_label_keeps_its_statements() -> None:
+WHY = "    /* not structured: a jump leaves several loops or passes what comes next */\n"
+
+
+def test_a_function_with_a_jump_back_keeps_its_statements() -> None:
     f = Built()
-    f.statement(f.call("g"))
-    f.block.add_op(c.LabelOp(properties={"label": StringAttr("L1")}))
+    f.label("L1")
+    with f.branch(f.call("h")):
+        f.leap("L1")
     f.returning()
-    # A jump could reach what would move, and before C23 a label needs a statement
-    # after it.
-    assert f.printed("c_returns").endswith("L1:\n    return;\n}\n")
+    # The jump could reach what would move.
+    text = f"void f(void)\n{{\n{WHY}L1:\n    if (h()) goto L1;\n    return;\n}}\n"
+    assert f.printed("c_returns") == text
+
+
+def test_a_computed_jump_could_go_back() -> None:
+    f = Built()
+    with f.branch(f.call("h")):
+        f.leap("", f.const(64))
+    f.returning()
+    work = "    if (h()) goto *64;\n    return;\n}\n"
+    assert f.printed("c_returns").endswith(work)
+    program = SimpleNamespace(function_named=lambda name: None, symbol_named=lambda name: None)
+    why = {"structured": "a computed jump is not resolved"}
+    context = SimpleNamespace(analysis=SimpleNamespace(program=program), version="", notes=why)
+    text = written(cast(ModuleOp, f.function.parent_op()), cast(Any, context), cplusplus=False)
+    assert text.endswith("    /* not structured: a computed jump is not resolved */\n" + work)
+
+
+def test_a_label_stands_before_a_statement() -> None:
+    """Before C23 it could not stand before `}`."""
+    f = Built()
+    with f.branch(f.read(f.local("x"))):
+        with f.branch(f.call("h")):
+            f.leap("L1")
+        f.statement(f.call("g"))
+        f.label("L1")
+    assert f.printed() == (
+        f"void f(void)\n{{\n    uint32_t x;\n\n{WHY}    if (x) {{\n"
+        "        if (h()) goto L1;\n        g();\n    L1:;\n    }\n}\n"
+    )
 
 
 def test_a_variable_is_declared_where_it_is_first_set() -> None:

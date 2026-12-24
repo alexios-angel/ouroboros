@@ -135,9 +135,12 @@ class Writer:
         cplusplus: bool,
         version: str = "",
         taken: Callable[[str], bool] = lambda name: False,
+        unstructured: str = "",
     ) -> None:
         self.function = function
         self.cplusplus = cplusplus
+        # Why the function has a `goto`, where it has one.
+        self.unstructured = unstructured or "a jump leaves several loops or passes what comes next"
         # Whether the program has something of its own by a name.
         self.taken = taken
         self.target = Target.of("c++" if cplusplus else "c", version)
@@ -308,10 +311,13 @@ class Writer:
         return f"{text};" if start is None else f"{text} = {self.wrap(start, ASSIGN)};"
 
     def jump(self, op: Operation | None) -> str | None:
-        """The text of a statement that goes elsewhere: `break;`, `continue;` or a
+        """The text of a statement that goes elsewhere: `break;`, `continue;`, a `goto` or a
         `return`."""
         if isinstance(op, c.BreakOp | c.ContinueOp):
             return "break;" if isinstance(op, c.BreakOp) else "continue;"
+        if isinstance(op, c.GotoOp):
+            label = op.label.data
+            return f"goto {label};" if label else f"goto *{self.wrap_region(op.value)};"
         if isinstance(op, c.ReturnOp):
             value = self.loose(op.value)
             return f"return {value};" if value else "return;"
@@ -329,11 +335,10 @@ class Writer:
             self.line(self.declaration(op))
         elif isinstance(op, c.WhileOp | c.DoOp | c.ForOp | c.SwitchOp):
             self.loop(op)
-        elif isinstance(op, c.GotoOp):
-            label = op.label.data
-            self.line(f"goto {label};" if label else f"goto *{self.wrap_region(op.value)};")
         elif isinstance(op, c.LabelOp):
-            self.lines.append(INDENT * (self.depth - 1) + f"{op.label.data}:")
+            # Before C23 a label stands before a statement.
+            alone = op.next_op is None
+            self.lines.append(INDENT * (self.depth - 1) + f"{op.label.data}:{';' * alone}")
         elif isinstance(op, c.CommentOp):
             self.line(f"/* {op.text.data} */")
         elif not isinstance(op, c.ParamOp):
@@ -440,6 +445,8 @@ class Writer:
         if self.lines and work < len(ops):
             # A blank line between the declarations and the work.
             self.lines.append("")
+        if any(isinstance(op, c.GotoOp) for op in self.function.walk()):
+            self.line(f"/* not structured: {self.unstructured} */")
         for op in ops[work:]:
             self.statement(op)
         return "\n".join([*structure_lines(notes), heading, "{", *self.lines, "}"]) + "\n"
@@ -457,8 +464,11 @@ def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
     def taken(name: str) -> bool:
         return (program.function_named(name) or program.symbol_named(name)) is not None
 
+    why = context.notes.get("structured", "")
     # The function stands last, after those that were taken out of it.
-    function, *parts = (Writer(op, cplusplus, context.version, taken).text({}) for op in functions)
+    function, *parts = (
+        Writer(op, cplusplus, context.version, taken, why).text({}) for op in functions
+    )
     structures = "\n".join([*structure_lines(context.notes), ""])
     return structures + "\n".join([*(f"static {part}" for part in parts), function])
 

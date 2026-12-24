@@ -43,10 +43,14 @@ def read(program: ProgramDB, name: str) -> c.FuncOp:
 
 
 def shape(folder: Path, body: str) -> str:
-    """The statements of a function as C again, on one line."""
+    """The statements of a function as C again, on one line.
+
+    What the writer says of a function with a `goto` is left out.
+    """
     with written(folder, AROUND.format(body)) as program:
         lines = Writer(read(program, "f"), cplusplus=False).text({}).splitlines()
-    return " ".join(line.strip() for line in lines[2:-1] if line)
+    said = [line.strip() for line in lines[2:-1] if line]
+    return " ".join(line for line in said if not line.startswith("/* not structured: "))
 
 
 def steps(folder: Path, body: str) -> list[str]:
@@ -85,24 +89,24 @@ SHAPES = {
         "case_2: n = 2; goto case_1; case_3: n = 3; case_4: n = 5; case_1: return n;"
     ),
     "switch (n) { case 1: n = 2; }": (
-        "switch (n) { case 1: goto case_2; default: goto case_1; } case_2: n = 2; case_1:"
+        "switch (n) { case 1: goto case_2; default: goto case_1; } case_2: n = 2; case_1:;"
     ),
     "switch (n) { case 0: do { n = 1; case 1: n = 2; } while (n > 5); }": (
         "switch (n) { case 0: goto case_2; case 1: goto case_3; default: goto case_1; } "
-        "case_2: do { n = 1; case_3: n = 2; } while (n > 5); case_1:"
+        "case_2: do { n = 1; case_3: n = 2; } while (n > 5); case_1:;"
     ),
     # A `break` leaves the innermost of the two, a `continue` the loop alone.
     "switch (n) { case 0: for (;;) { if (n) continue; break; } break; }": (
         "switch (n) { case 0: goto case_2; default: goto case_1; } "
-        "case_2: for (; ; ) { if (n != 0) continue; break; } goto case_1; case_1:"
+        "case_2: for (; ; ) { if (n != 0) continue; break; } goto case_1; case_1:;"
     ),
     "for (;;) switch (n) { case 1: continue; case 2: switch (p->x) { case 3: break; } break; }": (
         "for (; ; ) { switch (n) { case 1: goto case_2; case 2: goto case_3; default: goto case_1; "
         "} case_2: continue; case_3: switch (p->x) { case 3: goto case_5; default: goto case_4; } "
-        "case_5: goto case_4; case_4: goto case_1; case_1: }"
+        "case_5: goto case_4; case_4: goto case_1; case_1:; }"
     ),
     "on: if (n) goto out; n = 1; goto on; out: return n;": (
-        "label_0: if (n != 0) { goto label_1; } n = 1; goto label_0; label_1: return n;"
+        "label_0: if (n != 0) goto label_1; n = 1; goto label_0; label_1: return n;"
     ),
     "return ask(n, p) + (ask)(n, p);": "return ask(n, p) + ask(n, p);",
     "int (*how)(int, struct p *) = ask; return how(n, p) + (*how)(n, p);": (

@@ -989,9 +989,6 @@ class Raiser(TreeBuilder, Statements):
         self.make_parameters(ops)
         statements = self.nested(region)
         body = Block([*self.params, *self.declared])
-        note = self.context.notes.get("structured")
-        if note:
-            body.add_op(c.CommentOp(properties={"text": StringAttr(f"not structured: {note}")}))
         moved(statements, body)
         properties = {"sym_name": self.function.sym_name, "returns": self.returns(ops)}
         return c.FuncOp(properties=properties, regions=[Region(body)])
