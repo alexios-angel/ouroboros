@@ -2829,8 +2829,9 @@ def test_an_unsigned_argc_that_is_only_read_is_an_int() -> None:
     f, (argc,) = main_of(U32, U32)
     f.returning(f.read(argc))
     assert f.printed("c_main", context=WORD) == "int main(int argc)\n{\n    return argc;\n}\n"
-    signed = [op.result.type for op in f.function.walk() if isinstance(op, c.ReadOp)]
-    assert signed == [c.IntType.of(32, True)], "its reads are too"
+    (read,) = [op for op in f.function.walk() if isinstance(op, c.ReadOp)]
+    assert read.result.type == c.IntType.of(32, True), "its reads are too"
+    assert read.place.owner is f.body.first_op and read.place in f.body.first_op.results
     g, (argc,) = main_of(U32, U32)
     g.statement(g.assign(argc, g.const(0)))
     assert g.printed("c_main", context=WORD).startswith("int main(uint32_t argc)\n")

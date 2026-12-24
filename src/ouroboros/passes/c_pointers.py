@@ -566,9 +566,12 @@ def counts(place: SSAValue) -> bool:
 
 def retyped_count(place: SSAValue) -> None:
     """`argc` made an `int`, with its reads."""
+    param = place.owner
+    assert isinstance(param, c.ParamOp)
     if c.held(place) != INT.canonical:
         reads_retyped(place, INT.canonical)
-    Rewriter.replace_value_with_new_type(place, c.LValueType(INT))
+    # Each new type is a new value, which the reads follow.
+    Rewriter.replace_value_with_new_type(param.result, c.LValueType(INT))
 
 
 def retyped_strings(place: SSAValue) -> None:
