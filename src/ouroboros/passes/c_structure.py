@@ -41,7 +41,7 @@ from ouroboros.passes.structuring import Structuring
 from ouroboros.passes.unthread import unthread
 
 # The most statements of a way out of the function that is written again at each jump to it.
-SHORT = 3
+SHORT = 4
 # How a block goes on, which is not written as a statement of its own.
 _GOES_ON = (cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp)
 
@@ -111,8 +111,10 @@ class Node:
 
     @property
     def short(self) -> bool:
-        """Whether it leaves the function after next to no work."""
-        return not self.exits and self.work <= SHORT
+        """Whether it leaves the function after next to no work, what it is handed being set
+        before that."""
+        handed = sum(bool(argument.uses) for argument in self.block.args)
+        return not self.exits and self.work + handed <= SHORT
 
 
 def following(node: Node) -> list[Node]:

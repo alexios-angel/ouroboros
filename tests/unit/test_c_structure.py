@@ -205,6 +205,11 @@ WAYS_OUT = {
     ),
     "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a;"
     " x: b *= b; b *= b; b *= b; return b;": "if t {if t {. return} else {.}} else {.} . return",
+    # What it is handed counts as well, as each jump to it sets that.
+    "int p = a, q = b, r = 3; if (a > 5) { if (b > 5) { p = b; q = a; r = 7; goto x; } b = a * 3; }"
+    " b = b * 5 + a; p = b * 3; q = b ^ a; r = b & a; x: return p * q + r;": (
+        "if t {if t {. return} else {.}} else {.} . return"
+    ),
 }
 LOOPS = {
     "while (a < b) a += 3; return a * 5;": ". while t {.} return",
@@ -432,6 +437,9 @@ LEFT = [
     "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a;"
     " x: b *= b; b *= b; b *= b; b *= b; return b;",
     "if (a > 5) { if (b > 5) goto x; b++; } b *= 3; x: " + LONG,
+    "int p = a, q = b, r = 3, s = 4; if (a > 5) { if (b > 5) { p = b; q = a; r = 7; s = 9;"
+    " goto x; } b = a * 3; } b = b * 5 + a; p = b * 3; q = b ^ a; r = b & a; s = b | a;"
+    " x: return p * q + r * s;",
     "if (a & 1) goto in; while (a < 50) { b += 3; in: a += 7; } return b;",
     "x: if (a & 1) goto y; z: b += 3; y: a += 7; if (b & 4) goto x; if (a < 50) goto z; return b;",
     "while (a < 50) { a += 7; if (b & 1) { while (b < a) { if (b & 4) goto again; b += 3; } }"
@@ -475,7 +483,9 @@ def unread(region: Region) -> None:
 
 
 def handed_on(region: Region) -> None:
-    """Have every way to the last block hand it the first number, which it reads itself."""
+    """Have every way to the last block hand it the first number, which it may read itself."""
+    simplify_regions([region])
+    straighten(region)
     last = region.blocks.last
     number = next(op for op in region.walk() if isinstance(op, InputOp)).result
     assert last is not None
@@ -524,6 +534,14 @@ CHANGED = {
         handed_straight,
         "switch {1: . break; 5: . break; 100: . break; else: .} . if t {.} else {.} return",
         "switch {1: . break; 5: . break; 100: . break; else: .} . if t {.} else {.} return",
+    ),
+    # A short way out is no longer for being handed what nothing there reads.
+    "int p = a, q = b, r = 3; if (a > 5) { switch (b) { case 7: goto x; case 8: a++; break;"
+    " default: a += 7; } b = a * 3; } b = b * 5 + a; p = b * 3; q = b ^ a; r = b & a;"
+    " x: return p * q + r;": (
+        handed_on,
+        "if t {switch {7: . return; 8: . break; else: .} .} else {.} . return",
+        "if t {switch {7: . return; 8: . break; else: .} .} else {.} . return",
     ),
     # so that where they go to is what comes after it.
     "switch (a) { case 1: b = 2; goto x; case 5: b = 3; break; case 100: b++; break; default:"
