@@ -491,7 +491,7 @@ CHANGED = {
     "int n; if (a > 1) n = 77; else n = 78; return n * b;": (
         made_equal,
         "if t {.} else {.} return",
-        ". return",
+        "return",
     ),
     # What is handed a number has a variable to be set before its test.
     "int n; if (a > 1) { if (b > 1) goto x; n = 77; } else n = 78; if (n < b) goto x;"

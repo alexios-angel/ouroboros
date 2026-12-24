@@ -4,8 +4,9 @@ What is lifted or lowered has blocks that only hand values on to another, blocks
 more than follow one another, and a return for each place the function ends at. Here every
 way to a block that does nothing goes on to where that does, so that ways that meet in the
 end are seen to, and blocks that only follow one another become one. Those that only return
-become one for each kind of return, which is handed what is returned. A `switch` keeps what
-a case hands on where another case hands the same place something else.
+become one for each kind of return, which is handed what is returned. A test that both sides
+of lead to the same is left out. A `switch` keeps what a case hands on where another case
+hands the same place something else.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.dialects.pcode import ConstOp, ReturnOp
 from ouroboros.passes.cfg_to_scf import Edge, predecessors, successor_edges
+from ouroboros.passes.simplify_regions import is_trivially_dead
 
 
 def straighten(region: Region) -> None:
@@ -32,7 +34,9 @@ def straighten(region: Region) -> None:
         if isinstance(last, ReturnOp) and last.prev_op is None:
             skip(block, leave_as(last, exits, region))
         else:
+            leave_test_out(block)
             leave_out(block)
+    leave_test_out(region.blocks[0])
     for block in [block for block in region.blocks if isinstance(block.last_op, cf.SwitchOp)]:
         gather(block)
     for block in tuple(region.blocks)[1:]:
@@ -73,6 +77,21 @@ def only_jump(block: Block) -> cf.BranchOp | None:
         return None
     read = (use.operation for argument in block.args for use in argument.uses)
     return last if all(reader is last for reader in read) else None
+
+
+def leave_test_out(block: Block) -> None:
+    """Leave out the test a block ends with where it changes nothing."""
+    last = block.last_op
+    if not isinstance(last, cf.ConditionalBranchOp):
+        return
+    one, other = successor_edges(block)
+    if (one.successor, *one.operands) != (other.successor, *other.operands):
+        return
+    jump = cf.BranchOp(one.successor, *one.operands)
+    Rewriter.replace_op(last, [jump], [])
+    for op in reversed(tuple(block.ops)):
+        if is_trivially_dead(op):
+            block.erase_op(op)
 
 
 def leave_out(block: Block) -> None:

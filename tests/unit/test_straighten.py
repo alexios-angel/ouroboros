@@ -12,7 +12,7 @@ from xdsl.dialects.builtin import DenseIntElementsAttr, UnitAttr, VectorType, i3
 from xdsl.ir import Block, Operation, Region
 
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, opcode_of, size_of
+from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, StoreOp, opcode_of, size_of
 from ouroboros.passes.cfg_to_scf import successor_edges
 from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.straighten import straighten
@@ -51,11 +51,19 @@ def answers(program: ProgramDB, region: Region) -> list[object]:
     return found
 
 
+def read_elsewhere(region: Region) -> bool:
+    """Whether an operation that is not in a region reads a value of it."""
+    ops = set(region.walk())
+    made = [value for op in ops for value in op.results]
+    given = [argument for block in region.blocks for argument in block.args]
+    return any(use.operation not in ops for value in (*made, *given) for use in value.uses)
+
+
 def changed(
     folder: Path, bodies: Iterable[str], change: Callable[[Region], object]
 ) -> dict[str, str]:
     """The form of each function with one of these bodies after a change to its blocks, which
-    must leave what it gives as it was."""
+    must leave what it gives as it was, and nothing that reads its values lying about."""
     bodies = list(bodies)
     functions = (f"long f{at}(int a, int b) {{ {body} }}\n" for at, body in enumerate(bodies))
     found = {}
@@ -66,6 +74,7 @@ def changed(
             simplify_regions([region])
             change(region)
             assert answers(program, region) == before, body
+            assert not read_elsewhere(region), body
             found[body] = form(region)
     return found
 
@@ -101,6 +110,11 @@ STRAIGHT = {
         "1 | INT_SLESS 1 2 | return"
     ),
     "goto two; one: return a; two: b++; three: return b;": "return",
+    # A test that both sides of lead to one place with the same goes, and one that is left
+    # with such sides by that.
+    "int n; if (a > 1) n = 7; else n = 7; return n * b;": "return",
+    "int n = 7; if (b & 1) { if (a > 1) { if (b > 1) n = 7; } } return n * b;": "return",
+    "int n; if (a > 1) n = 7; else n = 8; return n * b;": "INT_SLESS 1 1 | return",
     # Two ways that end at returns of their own meet in one.
     "if (a > 5) return 1; if (b) return 2; return 3;": (
         "INT_SLESS 2 1 | INT_NOTEQUAL 2 2 | return"
@@ -123,6 +137,33 @@ def test_a_number_is_made_once_where_the_function_begins(tmp_path: Path) -> None
     numbers = [op for op in region.walk() if isinstance(op, ConstOp)]
     assert sorted((op.number, size_of(op.result)) for op in numbers) == [(7, 4), (7, 8), (9, 4)]
     assert {op.parent for op in numbers} == {region.blocks[0]}
+
+
+@needs_clang
+def test_what_only_a_test_that_goes_reads_goes_with_it(tmp_path: Path) -> None:
+    """What is worked out for it does, and what is stored on the way stays."""
+    body = "int s[2] = {a, b}; if (a > 1) { if ((b ^ 7) > (s[1] = a)) ; } return s[a & 1];"
+    with written(tmp_path, f"long f(int a, int b) {{ {body} }}") as program:
+        region = lowered(program, "f")
+        before = answers(program, region)
+        simplify_regions([region])
+        stores = [op for op in region.walk() if isinstance(op, StoreOp)]
+        straighten(region)
+        assert answers(program, region) == before
+    assert form(region) == "INT_SLESS 1 2 | 2 | return"
+    assert "INT_XOR" not in [OPCODES[opcode_of(op) or 0] for op in region.walk()]
+    assert [op for op in region.walk() if isinstance(op, StoreOp)] == stores
+
+
+@needs_clang
+def test_a_test_that_changes_nothing_goes_from_the_first_block_too(tmp_path: Path) -> None:
+    with written(tmp_path, "long f(int a, int b) { return a > 5 ? b : 3; }") as program:
+        region = lowered(program, "f")
+    straighten(region)
+    one, other = successor_edges(region.blocks[0])
+    other.assign(one.operands)
+    straighten(region)
+    assert form(region) == "return"
 
 
 def test_a_return_of_another_kind_has_a_block_of_its_own() -> None:

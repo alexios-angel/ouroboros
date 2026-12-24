@@ -138,9 +138,7 @@ def nodes_of(region: Region, work_of: Callable[[Block], int]) -> list[Node]:
     for block, node in found.items():
         node.exits = [Edge(found[edge.successor], edge.operands) for edge in successor_edges(block)]
         last = block.last_op
-        if isinstance(last, cf.ConditionalBranchOp) and alike(*node.exits):
-            node.exits.pop()
-        elif isinstance(last, cf.ConditionalBranchOp):
+        if isinstance(last, cf.ConditionalBranchOp):
             node.test = Truth(last.cond)
         elif isinstance(last, cf.SwitchOp):
             node.exits = told_apart(node.exits, last)
