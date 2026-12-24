@@ -5,13 +5,14 @@ part of it with what another function's machine code works out in the emulator f
 same. Every value is of the type it has in the tree: where C would make another of it, as
 of a sum of two bytes, the text is given a cast. For the rest a run keeps to C's rules: the
 two sides of a comparison or a division are converted to one type as C's usual arithmetic
-conversions say, and a pointer moves in steps of what it points at. A value nothing gave
-is unknown; a test, a store or an index that needs it ends the run. So does what a run
-does not follow: a `goto`, a structure read as a value, a call through a pointer nothing
-gave, a step budget spent. Every call is answered, not followed: what it gives back is
-the test's, and a call through a pointer is of the function of the program it points at,
-or else of the address. A call may change any memory but the run's own, and what it is
-handed a pointer into, unless it is known to change nothing.
+conversions say, a pointer moves in steps of what it points at, and what a `?:`, `&&` or
+`||` does not need is not worked out. A value nothing gave is unknown; a test, a store or
+an index that needs it ends the run. So does what a run does not follow: a `goto`, a
+structure read as a value, a call through a pointer nothing gave, a step budget spent. Every
+call is answered, not followed: what it gives back is the test's, and a call through a
+pointer is of the function of the program it points at, or else of the address. A call may
+change any memory but the run's own, and what it is handed a pointer into, unless it is
+known to change nothing.
 
 Memory is a dictionary of bytes that the emulator reads and writes too: a byte nobody
 wrote is the file's where its segment is read-only, is made up from its address, the
@@ -35,7 +36,7 @@ from ouroboros.core import floating
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes.c_variables import variable
+from ouroboros.passes.c_idioms import tree, variable
 from ouroboros.sleigh.types import OPCODES
 
 # A C type as a run needs it: its width in bits, whether it is signed, and for a pointer
@@ -426,12 +427,9 @@ class Machine:
         this machine noted `variables` and `memory`, and the bytes they read; no number
         where one of them does what a run does not follow."""
         self.answer = lambda key, kind: None
-        self.env, self.memory, self.ran = variables, memory, Ran()
-        value = None
+        self.env, self.memory, self.ran, self.watched = variables, memory, Ran(), frozenset()
         try:
-            for op in ops:
-                value = self.OPS[type(op)](self, op)
-                self.at[op.results[0]] = value
+            value = self.last_of(ops)
         except Stuck:
             value = None
         return value, {byte for _, at, size in self.ran.reads for byte in range(at, at + size)}
@@ -642,11 +640,20 @@ class Machine:
         return value
 
     def worked(self, region: Region) -> int | None:
-        """What an expression region works out, its operations worked out in order."""
-        at = self.at
-        for op in region.block.ops:
-            if type(op) is c.YieldOp:
-                return at[op.operands[0]]
+        """What an expression region works out."""
+        *ops, last = region.block.ops
+        self.last_of(ops)
+        return self.at[last.operands[0]]
+
+    def last_of(self, ops: Iterable[Operation]) -> int | None:
+        """What the last of some operations comes to, all worked out in order but those that C
+        leaves out: the side a choice does not take, and what a `&&` or `||` is settled
+        without."""
+        at, value = self.at, None
+        idle: set[Operation] = set()
+        for op in ops:
+            if op in idle:
+                continue
             self.left -= 1
             handler = self.OPS.get(type(op))
             if handler is None:
@@ -655,7 +662,9 @@ class Machine:
             at[op.results[0]] = value
             if op in self.watched and op not in self.ran.seen:
                 self.ran.seen[op] = (value, dict(self.env), self.memory.copied())
-        raise Stuck("an expression that ends in no value")
+            if value is not None:
+                idle.update(left_out(op.results[0], value != 0))
+        return value
 
     # Places
 
@@ -787,10 +796,13 @@ class Machine:
         return old if op.post.data else new
 
     def binary(self, op: c.BinaryOp) -> int | None:
-        a, b = self.at[op.lhs], self.at[op.rhs]
-        symbol = op.op.data
+        a, symbol = self.at[op.lhs], op.op.data
         if symbol in ("&&", "||"):
-            return joined(symbol, self.asked(op.lhs, a), self.asked(op.rhs, b))
+            settled = joined(symbol, self.asked(op.lhs, a), None)
+            if settled is not None:
+                return settled
+            return joined(symbol, a, self.asked(op.rhs, self.at[op.rhs]))
+        b = self.at[op.rhs]
         ka, kb = self.kind_of(op.lhs), self.kind_of(op.rhs)
         value = self.operated(symbol, a, ka, b, kb, self.kind_of(op.result))
         return self.asked(op.result, value) if symbol in COMPARE else value
@@ -814,13 +826,13 @@ class Machine:
     def select(self, op: c.SelectOp) -> int | None:
         test = self.asked(op.cond, self.at[op.cond])
         kind = self.kind_of(op.result)
-        then, otherwise = (
+        sides = (op.then, op.otherwise) if test is None else (op.then if test else op.otherwise,)
+        # Where the test is not known, the sides may still come to the same.
+        found = {
             None if self.at[side] is None else converted(self.at[side], self.kind_of(side), kind)
-            for side in (op.then, op.otherwise)
-        )
-        if test is None:
-            return then if then == otherwise else None
-        return then if test else otherwise
+            for side in sides
+        }
+        return found.pop() if len(found) == 1 else None
 
     def call(self, op: c.CallOp) -> int | None:
         callee, values = self.callee(op)
@@ -923,6 +935,18 @@ class Machine:
         c.UnaryOp: unary, c.CastOp: cast, c.SelectOp: select, c.CallOp: call,
         c.IntrinsicOp: intrinsic, c.CompoundOp: compound, cs.ApplyOp: apply, cs.SwapOp: swap,
     }  # fmt: skip
+
+
+def left_out(value: SSAValue, holds: bool) -> list[Operation]:
+    """The operations C does not work out where a value holds, or where it does not."""
+    for use in value.uses:
+        reader = use.operation
+        if isinstance(reader, c.SelectOp) and reader.cond is value:
+            return tree(reader.otherwise if holds else reader.then)
+        settles = isinstance(reader, c.BinaryOp) and reader.op.data == ("||" if holds else "&&")
+        if settles:
+            return tree(reader.rhs)
+    return []
 
 
 def text_of(value: SSAValue) -> str | None:

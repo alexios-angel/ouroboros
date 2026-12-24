@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from tests.support import CORPUS, analysed
-from tests.unit.test_c_passes import U32, Built
+from tests.unit.test_c_passes import U32, Built, param
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
 from xdsl.ir import Attribute, Block, Region, SSAValue
 
@@ -96,7 +96,9 @@ WORKED = [
     (lambda f: operation(f, "+", number(f, 1 << 40, I64), number(f, 1), I64), (1 << 40) + 1),
     (lambda f: operation(f, "-", negated(f, number(f, 5, U64)), number(f, 1), I32), -1),
     (lambda f: f.select(number(f, 1), number(f, -1, U32), number(f, 0)), 0xFFFF_FFFF),
+    (lambda f: f.select(number(f, 1), number(f, -1, I8), number(f, 0)), 0xFFFF_FFFF),
     (lambda f: f.select(unknown(f), number(f, 4), number(f, 4)), 4),
+    (lambda f: f.select(unknown(f), number(f, 4), number(f, 5)), None),
     (lambda f: changed(f, "-", number(f, 5), I32), -5),
     # What an operator gives is of the operator's own type, whatever C would make of it:
     # what goes past a narrow one is lost, and a wide one keeps what an `int` would lose.
@@ -406,6 +408,50 @@ def test_an_expression_is_worked_out_again_with_what_a_run_noted(basic: Analysis
     for kind in (c.IntrinsicOp, c.CallOp):
         made = kind(operands=[[total]], properties={"callee": StringAttr("g")}, result_types=[U32])
         assert machine.again([*ops, made], {x: 5}, memory) == (None, read), kind.name
+
+
+def loaded(f: Built, address: int) -> SSAValue:
+    pointer = number(f, address, POINTER)
+    return f.read(f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(U32)])))
+
+
+ONE, TWO = 0x2000, 0x3000
+# What is worked out from a test and two reads of memory, and which of them C does where the
+# test is 1, 0, or not known, when both sides count.
+LAZY: list[tuple[Callable[[Built, SSAValue], SSAValue], list[list[int]]]] = [
+    (lambda f, t: f.select(t, loaded(f, ONE), loaded(f, TWO)), [[ONE], [TWO], [ONE, TWO]]),
+    (
+        lambda f, t: f.select(t, number(f, 3), f.binary("+", loaded(f, ONE), loaded(f, TWO))),
+        [[], [ONE, TWO], [ONE, TWO]],
+    ),
+    (lambda f, t: f.binary("&&", t, loaded(f, ONE)), [[ONE], [], [ONE]]),
+    (lambda f, t: f.binary("||", t, loaded(f, ONE)), [[], [ONE], [ONE]]),
+    # The right side is worked out where it settles the left as well.
+    (
+        lambda f, t: f.binary("||", f.binary("&&", t, loaded(f, ONE)), loaded(f, TWO)),
+        [[ONE], [TWO], [ONE, TWO]],
+    ),
+]
+
+
+@pytest.mark.parametrize("build, wanted", LAZY)
+def test_what_c_leaves_out_is_not_worked_out(
+    basic: Analysis, build: Callable[[Built, SSAValue], SSAValue], wanted: list[list[int]]
+) -> None:
+    f = Built(U32)
+    x = param(f, "x")
+    f.returning(build(f, f.read(x)))
+    machine = Machine(f.function, basic.program, basic.pointer_size, {})
+    memory = Memory(basic.program, False, 1)
+    ops = list(f.body.last_op.value.block.ops)[:-1]
+    for value, addresses in zip((1, 0, None), wanted, strict=True):
+        found = machine.run(lambda key, kind, value=value: value, memory, watched=frozenset(ops))
+        assert [at for _, at, _ in found.reads] == addresses, value
+        # Nothing that a side left out is made of is worked out either.
+        numbers = [op.value.data for op in found.seen if isinstance(op, c.ConstOp)]
+        assert set(numbers) & {ONE, TWO} == set(addresses), value
+        read = {at + byte for at in addresses for byte in range(4)}
+        assert machine.again(ops, {x: value}, memory)[1] == read, value
 
 
 def test_a_watched_statement_or_block_is_marked_where_it_is_first_come_to(
