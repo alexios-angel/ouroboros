@@ -172,6 +172,11 @@ KEPT = {
     " if (i >= (a & 63)) break; } return n + i;": (
         "1 | INT_NOTEQUAL 2 3 | 1 | INT_SLESSEQUAL 4 1 | return"
     ),
+    # It goes round from a `switch`, whose cases leave it.
+    "int i = b & 7; if (i > 0) for (;;) { b += i; if (--i <= 0) break;"
+    " switch (a & 3) { case 1: return i; case 2: return b; } } return b * 3;": (
+        "INT_SLESS 1 5 | INT_SLESSEQUAL 5 2 | switch 1 3 4 | return | return | return"
+    ),
     # A jump into its middle makes it no loop with one start.
     "int i = 0, n = 0; if (b) goto in; while (i < a) { n += i; in: i++; } return n * i;": (
         "INT_NOTEQUAL 3 1 | INT_SLESS 2 4 | 3 | 1 | return"

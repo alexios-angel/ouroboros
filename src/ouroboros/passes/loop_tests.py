@@ -228,6 +228,8 @@ def way_of(edge: Edge) -> Way | None:
     block = edge.source
     if isinstance(block.last_op, cf.ConditionalBranchOp):
         return Way(edge, None, edge.operands)
+    if not isinstance(block.last_op, cf.BranchOp):
+        return None
     before = predecessors(block)
     alone = len(before) == 1 and isinstance(before[0].source.last_op, cf.ConditionalBranchOp)
     if not alone or not all(op is block.last_op or harmless(op) for op in block.ops):
