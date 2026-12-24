@@ -62,6 +62,12 @@ def reads(value: SSAValue, place: SSAValue) -> bool:
     return isinstance(owner, c.ReadOp) and same(owner.place, place)
 
 
+def bits(value: SSAValue) -> int:
+    """How wide a whole number, or a place that holds one, is; 0 for anything else."""
+    kind = c.bare(c.held(value))
+    return kind.bits.data if isinstance(kind, c.IntType) else 0
+
+
 def number(value: SSAValue) -> int | None:
     """The whole number a constant is."""
     owner = value.owner

@@ -22,6 +22,7 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_idioms import (
     LOOPS,
+    bits,
     drop,
     expression,
     jumps,
@@ -159,6 +160,32 @@ def movable(assign: c.AssignOp, read: c.ReadOp, region: Region) -> bool:
     return not (memory(work) and effects(rest))
 
 
+def cut(value: SSAValue, read: c.ReadOp) -> bool:
+    """Whether what a variable is read for is to set a place that takes no more bits than the
+    variable has, and so takes the same ones of the whole number `value` it was given."""
+    use = read.result.get_unique_use()
+    assign = None if use is None else use.operation
+    if not isinstance(assign, c.AssignOp) or assign.op.data:
+        return False
+    return bits(value) > 0 and 1 < bits(assign.place) <= bits(read.result)
+
+
+def written_at(ops: list[Operation], value: SSAValue, read: c.ReadOp) -> None:
+    """Work out `value`, which `ops` do, where an expression has `read`, and in its place."""
+    block = read.parent_block()
+    assert block is not None
+    for op in ops:
+        op.detach()
+        block.insert_op_before(op, read)
+    if value.type != read.result.type and not cut(value, read):
+        # The assignment changed the value's type; written in place, a cast does.
+        cast = c.CastOp(operands=[value], result_types=[read.result.type])
+        block.insert_op_before(cast, read)
+        value = cast.result
+    read.result.replace_all_uses_with(value)
+    drop(read.result)
+
+
 def folded(before: Operation, statement: Operation) -> bool:
     """Write the value `before` sets where `statement` reads it, when nothing else reads
     the variable and the move changes nothing either does."""
@@ -175,17 +202,7 @@ def folded(before: Operation, statement: Operation) -> bool:
         return False
     if not movable(assign, read, region):
         return False
-    for op in work_of(assign):
-        op.detach()
-        region.block.insert_op_before(op, read)
-    value = assign.value
-    if value.type != read.result.type:
-        # The assignment changed the value's type; written in place, a cast does.
-        cast = c.CastOp(operands=[value], result_types=[read.result.type])
-        region.block.insert_op_before(cast, read)
-        value = cast.result
-    read.result.replace_all_uses_with(value)
-    Rewriter.erase_op(read)
+    written_at(work_of(assign), assign.value, read)
     Rewriter.erase_op(before)
     Rewriter.erase_op(place.owner)
     return True

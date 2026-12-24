@@ -93,10 +93,10 @@ class Built:
 
     def assign(self, place: SSAValue, value: SSAValue, op: str = "") -> SSAValue:
         """`place = value`, or `place op= value`."""
+        properties = {"op": StringAttr(op)}
+        kind = c.held(place)
         return self.add(
-            c.AssignOp(
-                operands=[place, value], properties={"op": StringAttr(op)}, result_types=[U32]
-            )
+            c.AssignOp(operands=[place, value], properties=properties, result_types=[kind])
         )
 
     def region(self, value: SSAValue) -> Region:
@@ -614,6 +614,29 @@ def test_a_loop_whose_guard_asks_or_gives_back_otherwise_stays() -> None:
         assert "do {" in f.printed("c_loops")
 
 
+def given_to(place: Attribute, variable: Attribute, value: str = "call", op: str = "") -> str:
+    """The text of `v = f(); x = v;`, with both of the types given, once `v` is gone."""
+    f = Built()
+    x, v = f.local("x", place), f.local("v", variable)
+    p = f.local("p", c.PointerType(U32))
+    f.statement(f.assign(v, f.call("f") if value == "call" else f.read(p)))
+    f.statement(f.assign(x, f.read(v), op))
+    return f.printed("c_copies").split("\n\n")[1].splitlines()[0].strip()
+
+
+def test_a_cast_that_storing_makes_anyway_is_left_out() -> None:
+    """A place takes the low bits of a whole number, which one as wide as the place or wider
+    has kept; a truth takes whether it is 0."""
+    signed, byte, wide = c.IntType.of(32, True), c.IntType.of(8), c.IntType.of(64)
+    assert given_to(U32, signed) == "x = f();"
+    assert given_to(byte, signed) == "x = f();"
+    assert given_to(wide, signed) == "x = (int32_t)f();"
+    assert given_to(U32, byte) == "x = (uint8_t)f();"
+    assert given_to(c.BOOL, byte) == "x = (uint8_t)f();"
+    assert given_to(U32, signed, op="/") == "x /= (int32_t)f();"
+    assert given_to(wide, wide, "address") == "x = (uint64_t)p;"
+
+
 def test_a_value_read_once_by_the_next_statement_is_written_there() -> None:
     f = Built()
     a, b, v, w, r, x = (f.local(name) for name in ("a", "b", "v", "w", "r", "x"))
@@ -636,7 +659,7 @@ def test_a_value_read_once_by_the_next_statement_is_written_there() -> None:
     assert f.printed("c_copies").split("\n\n")[1] == (
         "    x = f();\n"
         "    x = x + 1;\n"
-        "    x = (int32_t)f();\n"
+        "    x = f();\n"
         "    v = f();\n"
         "    x = *p + v;\n"
         "    w = *p;\n"

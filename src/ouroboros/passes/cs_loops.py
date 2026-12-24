@@ -24,6 +24,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.dialects import c
 from ouroboros.passes.c_idioms import (
     LOOPS,
+    bits,
     drop,
     expression,
     jumps,
@@ -737,12 +738,6 @@ def flattened(op: c.DerefOp | c.SubscriptOp) -> None:
     Rewriter.replace_op(op, c.SubscriptOp(operands=[base, index], result_types=[op.result.type]))
     for value in old:
         drop(value)
-
-
-def bits(value: SSAValue) -> int:
-    """How wide a whole number is."""
-    kind = c.bare(value.type)
-    return kind.bits.data if isinstance(kind, c.IntType) else 0
 
 
 def summed(value: SSAValue) -> tuple[SSAValue, list[tuple[str, SSAValue]]]:
