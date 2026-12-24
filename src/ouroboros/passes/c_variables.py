@@ -9,7 +9,7 @@ initializers and terminal branches), read for their ideas; none of their code is
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Set
+from collections.abc import Iterable, Iterator, Sequence, Set
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -361,6 +361,8 @@ def copied(op: Operation | None) -> SSAValue | None:
 
 # What a set of variables is: those read before they are set again.
 Live = frozenset[SSAValue]
+NOTHING: Live = frozenset()
+type Loop = c.WhileOp | c.DoOp | c.ForOp
 # Where `break` and `continue` go on, as what is read from there; None outside a loop.
 Jumps = tuple[Live | None, Live | None]
 # For each operation that sets a variable: the variable, those read after it before they
@@ -369,35 +371,38 @@ Sets = dict[Operation, tuple[SSAValue, Live, SSAValue | None]]
 
 
 class Lives:
-    """What each setting of a variable leaves to be read later: walks back from a
-    function's end over the variables in `places`, each loop starting from what the walk
+    """What each setting of a variable leaves to be read later: walks back over statements
+    from the last, for the variables in `places`, each loop starting from what the walk
     before found it needs at its start, until a walk finds no such need grown."""
 
     def __init__(self, places: Live) -> None:
         self.places = places
         self.sets: Sets = {}
+        # What is read after each statement before it is set again.
+        self.after: dict[Operation, Live] = {}
         # What each loop needed at its start in the walk before, and whether this walk
         # found more.
         self.starts: dict[Operation, Live] = {}
         self.grown = False
 
-    def walked(self, body: Block) -> Live | None:
-        """What a function whose statements are `body` needs at its start, walked again
+    def walked(self, ops: Sequence[Operation], live: Live = NOTHING) -> Live:
+        """What statements need at their start, where `live` is read after them, walked again
         until no loop needs more at its start than the walk before found. Each walk but
-        the last finds a loop needing one more variable, so the walks are counted; None
-        where there would be more."""
-        loops = sum(isinstance(op, c.WhileOp | c.DoOp) for op in body.walk())
-        for _ in range(loops * len(self.places) + 1):
+        the last finds a loop needing one more variable, so there is a last."""
+        while True:
             self.grown = False
-            start = self.block(body, frozenset(), (None, None))
+            start = self.run(ops, live, (None, None))
             if not self.grown:
                 return start
-        return None
 
-    def block(self, block: Block, live: Live, jumps: Jumps) -> Live:
-        for op in reversed(list(block.ops)):
+    def run(self, ops: Iterable[Operation], live: Live, jumps: Jumps) -> Live:
+        for op in reversed(list(ops)):
+            self.after[op] = live
             live = self.statement(op, live, jumps)
         return live
+
+    def block(self, block: Block, live: Live, jumps: Jumps) -> Live:
+        return self.run(block.ops, live, jumps)
 
     def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
         if isinstance(op, c.ExprOp | c.LocalOp):
@@ -407,7 +412,7 @@ class Lives:
         if isinstance(op, c.IfOp):
             arms = self.block(op.then.block, live, jumps)
             return self.expression(op.cond, arms | self.block(op.otherwise.block, live, jumps))
-        if isinstance(op, c.WhileOp | c.DoOp):
+        if isinstance(op, LOOPS):
             return self.loop(op, live)
         if isinstance(op, c.SwitchOp):
             return self.switch(op, live, jumps[1])
@@ -421,35 +426,37 @@ class Lives:
 
     def expression(self, region: Region, live: Live) -> Live:
         for op in reversed(list(region.block.ops) if region.blocks else []):
-            if not isinstance(op, c.ReadOp | c.AssignOp) or op.operands[0] not in self.places:
+            met = self.places.intersection(op.operands)
+            if not met:
                 continue
-            place = op.operands[0]
-            if isinstance(op, c.ReadOp):
-                live = live | {place}
+            if not isinstance(op, c.AssignOp) or op.op.data:
+                # What changes a variable by what it holds reads it too.
+                live = live | met
                 continue
             if path(op)[1]:
                 raise Unfollowed  # Set on some ways through the expression only.
-            self.sets[op] = (place, live, copied(op))
-            live = live - {place}
+            self.sets[op] = (op.place, live, copied(op))
+            live = live - met
         return live
 
-    def loop(self, op: c.WhileOp | c.DoOp, live: Live) -> Live:
+    def loop(self, op: Loop, live: Live) -> Live:
         """What a loop needs at its start, `live` being what is read after it and the
-        next turn needing what the walk before found. A loop whose test is a number other
-        than 0 is left by `break` alone."""
+        next turn needing what the walk before found. A loop with no test, or whose test is
+        a number other than 0, is left by `break` alone."""
         test = c.expression_of(op.cond)
-        out = frozenset() if test is not None and number(test) not in (None, 0) else live
-        start = self.starts.get(op, frozenset())
-        if isinstance(op, c.WhileOp):
-            body = self.block(op.body.block, start, (live, start))
-            found = self.expression(op.cond, out | body)
-        else:
+        out = NOTHING if test is None or number(test) not in (None, 0) else live
+        start = self.starts.get(op, NOTHING)
+        if isinstance(op, c.DoOp):
             tested = self.expression(op.cond, out | start)
             found = self.block(op.body.block, tested, (live, tested))
+        else:
+            onward = self.expression(op.step, start) if isinstance(op, c.ForOp) else start
+            body = self.block(op.body.block, onward, (live, onward))
+            found = self.expression(op.cond, out | body)
         if found != start:
             self.starts[op] = found
             self.grown = True
-        return found
+        return self.expression(op.init, found) if isinstance(op, c.ForOp) else found
 
     def switch(self, op: c.SwitchOp, live: Live, onward: Live | None) -> Live:
         """A case that does not end in `break` goes on into the next, and the last into
@@ -471,10 +478,8 @@ def lived(function: c.FuncOp) -> Sets | None:
         frozenset(op.results[0] for op in body.ops if op.results and followed(op.results[0]))
     )
     try:
-        start = lives.walked(body)
+        start = lives.walked(list(body.ops))
     except Unfollowed:
-        return None
-    if start is None:
         return None
     for op in body.ops:
         if isinstance(op, c.ParamOp) and op.result in lives.places:

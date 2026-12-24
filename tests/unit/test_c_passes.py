@@ -34,6 +34,7 @@ from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.c_eval import fit
 from ouroboros.passes.c_idioms import keeps_every, straight
 from ouroboros.passes.c_pointers import INT
+from ouroboros.passes.c_variables import Lives
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
@@ -2184,6 +2185,53 @@ def test_a_loop_that_tests_after_its_turn_is_followed() -> None:
     assert f.printed("c_coalesce").split("\n\n")[1] == (
         "    do {\n        x = x * 3;\n    } while (x < t);\n    g(x);\n}\n"
     )
+
+
+@contextmanager
+def each(
+    f: Built, step: Region, start: Region | None = None, test: Region | None = None
+) -> Generator[None]:
+    """`for (start; test; step)`, whose body is what is made inside the `with`."""
+    body = Block()
+    with f.inside(body):
+        yield
+    f.block.add_op(c.ForOp(regions=[start or Region(), test or Region(), step, Region(body)]))
+
+
+def test_what_is_read_after_each_statement_is_followed_through_a_for() -> None:
+    """`y = 0; for (x = 0; x < n; x = z) { y += x; w++; } y += n; g(y);`."""
+    f = Built()
+    n, w, x, y, z = (f.local(name) for name in "nwxyz")
+    f.statement(f.assign(y, f.const(0)))
+    step = f.region(f.assign(x, f.read(z)))
+    with each(
+        f, step, f.region(f.assign(x, f.const(0))), f.region(f.binary("<", f.read(x), f.read(n)))
+    ):
+        f.statement(f.assign(y, f.read(x), "+"))
+        f.statement(f.add(c.StepOp(operands=[w], properties=STEP, result_types=[U32])))
+    f.statement(f.assign(y, f.read(n), "+"))
+    f.statement(f.call("g", f.read(y)))
+    lives = Lives(frozenset([n, w, x, y, z]))
+    # A sum in place reads what it adds to, and a step what it goes on from.
+    assert lives.walked(list(f.body.ops)) == {n, w, z}
+    statements = [op for op in f.function.walk() if isinstance(op, c.ExprOp | c.ForOp)]
+    every = {n, w, y, z}
+    assert [lives.after[op] for op in statements] == [every, {n, y}, every, every, {y}, set()]
+
+
+@pytest.mark.parametrize("leaves", [False, True])
+def test_a_for_with_no_test_is_left_by_its_ways_out_alone(leaves: bool) -> None:
+    """`for (;; x = z) { if (x) continue; break; } g(y);`, and the same without `break`. A
+    turn that is cut short takes the step as well."""
+    f = Built()
+    x, y, z = (f.local(name) for name in "xyz")
+    with each(f, f.region(f.assign(x, f.read(z)))):
+        jumping(f, x, c.ContinueOp)
+        if leaves:
+            f.jump(c.BreakOp)
+    f.statement(f.call("g", f.read(y)))
+    needed = Lives(frozenset([x, y, z])).walked(list(f.body.ops))
+    assert needed == ({x, y, z} if leaves else {x, z})
 
 
 def test_variables_are_numbered_again_in_the_order_they_are_used() -> None:
