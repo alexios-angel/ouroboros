@@ -69,7 +69,7 @@ pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, 
     Ok(!dead.is_empty())
 }
 
-/// `_drop_redundant_arguments_in`: an argument that every branch into its
+/// `drop_redundant_arguments`: an argument that every branch into its
 /// block hands the same value is that value. True if one went.
 fn drop_redundant_arguments(function: &mut Function) -> Result<bool, Stop> {
     let mut changed = false;

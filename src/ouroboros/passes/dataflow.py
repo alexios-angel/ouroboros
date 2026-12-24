@@ -209,7 +209,7 @@ def _incoming_edges(block: Block) -> Iterator[tuple[Block, int]]:
                 yield predecessor, index
 
 
-def _fold(op: Operation, inputs: Sequence[int | None]) -> int | None:
+def fold(op: Operation, inputs: Sequence[int | None]) -> int | None:
     if isinstance(op, ConstOp):
         return op.number
     if None in inputs:
@@ -262,7 +262,7 @@ class ConstantPropagation(DataFlowAnalysis):
             state.use_def.add(self)
         if any(state.value is UNSEEN for state in operands):
             return
-        folded = _fold(op, [state.value for state in operands])
+        folded = fold(op, [state.value for state in operands])
         if folded is None:
             self._unknown(results)
         else:

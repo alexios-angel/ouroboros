@@ -488,34 +488,38 @@ def _for_each_region(regions: Sequence[Region], step, *, repeat: bool) -> bool:
     return changed
 
 
-def _drop_redundant_arguments_in(region: Region) -> bool:
+def drop_redundant_arguments(region: Region) -> bool:
+    """Drop what every way to a block hands it alike."""
     changed = False
     for block in region.blocks:
         edges = predecessors(block)
-        erase: list[int] = []
-        for index, argument in enumerate(block.args):
-            common: SSAValue | None = None
-            for edge in edges:
-                if not _is_branch(edge.source.last_op):
-                    common = None
-                    break
-                operand = edge.operands[index]
-                if common is None:
-                    common = operand
-                elif operand is not common:
-                    common = None
-                    break
-            if common is not None:
-                erase.append(index)
-                argument.replace_all_uses_with(common)
-        for index in reversed(erase):
-            block.erase_arg(block.args[index])
-            for edge in predecessors(block):
-                operands = list(edge.operands)
-                del operands[index]
-                edge.assign(operands)
-        changed |= bool(erase)
+        redundant = [argument for argument in block.args if _is_replaced(argument, edges)]
+        for argument in redundant:
+            erase_argument(argument)
+        changed |= bool(redundant)
     return changed
+
+
+def _is_replaced(argument: BlockArgument, edges: Sequence[Edge]) -> bool:
+    """Read the one value that all of the ways to its block hand an argument in its place;
+    whether there is one. That may change what is handed for the arguments after it."""
+    if not all(_is_branch(edge.source.last_op) for edge in edges):
+        return False
+    handed = {edge.operands[argument.index] for edge in edges}
+    if len(handed) != 1:
+        return False
+    argument.replace_all_uses_with(handed.pop())
+    return True
+
+
+def erase_argument(argument: BlockArgument) -> None:
+    """Take an argument that nothing reads from its block, and what each way hands on for it."""
+    block, index = argument.block, argument.index
+    block.erase_arg(argument)
+    for edge in predecessors(block):
+        operands = list(edge.operands)
+        del operands[index]
+        edge.assign(operands)
 
 
 def clean_regions(regions: Sequence[Region]) -> tuple[bool, bool]:
@@ -531,7 +535,7 @@ def clean_regions(regions: Sequence[Region]) -> tuple[bool, bool]:
     live = _Liveness(regions)
     changed |= _delete_dead(regions, live)
     changed |= _for_each_region(regions, _merge_identical_blocks_in, repeat=True)
-    changed |= _for_each_region(regions, _drop_redundant_arguments_in, repeat=False)
+    changed |= _for_each_region(regions, drop_redundant_arguments, repeat=False)
     return changed, live.dropped and not changed
 
 

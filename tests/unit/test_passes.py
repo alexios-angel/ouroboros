@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from tests.support import CORPUS, analysed
 from xdsl.dialects import cf, func, scf
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
@@ -52,6 +52,7 @@ from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.simplify_regions import (
     clean_regions,
+    drop_redundant_arguments,
     fed_argument,
     post_order,
     successor_operands,
@@ -531,6 +532,24 @@ def test_cleaning_says_when_an_unread_argument_went_uncounted() -> None:
     region.blocks[0].insert_op_before(ConstOp.of(7, 4), cast("Operation", region.blocks[0].last_op))
     assert clean_regions([region]) == (True, False)
     assert clean_regions([region]) == (False, False)
+
+
+def test_what_every_branch_to_a_block_hands_it_alike_is_dropped() -> None:
+    wide = int_type(4)
+    entry, after = Block(arg_types=[i1, wide, wide]), Block(arg_types=[wide, wide])
+    test, x, y = entry.args
+    branch = cf.ConditionalBranchOp(test, after, [x, x], after, [x, y])
+    entry.add_op(branch)
+    end = func.ReturnOp(*after.args)
+    after.add_op(end)
+    region = Region([entry, after])
+    assert [drop_redundant_arguments(region) for _ in range(2)] == [True, False]
+    assert list(branch.operands) == [test, x, y]
+    assert len(after.args) == 1 and list(end.operands) == [x, after.args[0]]
+    # What a `switch` hands on stays an argument.
+    entry, after = Block(arg_types=[wide]), Block([func.ReturnOp()], arg_types=[wide])
+    entry.add_op(cf.SwitchOp(entry.args[0], after, [entry.args[0]]))
+    assert not drop_redundant_arguments(Region([entry, after])) and after.args
 
 
 def test_simplify_is_at_rest_only_when_its_last_round_touched_nothing() -> None:

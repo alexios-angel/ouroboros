@@ -247,7 +247,8 @@ def turned(test: Expr, side: int) -> Expr:
 
 class Gate:
     """The block of a loop's one test. It reads what the loop goes round with, and where it
-    comes `after` the loop's last block, what is worked out in the loop as well."""
+    comes `after` the loop's last block, what is worked out in the loop as well. A place that
+    several ways come to is seen as a loop that nothing goes back to the start of."""
 
     test: SSAValue
     # The side of the test the loop is on, and what is known where control leaves the loop.
@@ -305,7 +306,8 @@ class Gate:
             side = found.side.index
             # A turn began with the test holding.
             turn = turned(self.seen(test, None), side)
-            assumed = [[turn] if way.side.source in self.loop.body else [] for way in self.ways]
+            turns = self.loop.body if self.loop.back else ()
+            assumed = [[turn] if way.side.source in turns else [] for way in self.ways]
             if self.agrees(test, [turned(on, side) for on in onward], assumed):
                 self.test, self.side = test, side
                 self.left = [[*a, E.not_(on)] for a, on in zip(assumed, onward, strict=True)]
@@ -324,15 +326,22 @@ class Gate:
             found.append(made)
         return found
 
+    def joins(self) -> bool:
+        """Do the tests of all ways in the block, where they are the same; whether they are."""
+        past = self.finds_past() if self.finds_test() else None
+        if past is None:
+            self.forget()
+            return False
+        self.put(past)
+        return True
+
     def put(self, past: Sequence[SSAValue]) -> None:
         """Send every way through the block, and from there on into the loop or past it."""
         head = self.loop.head
         region = head.parent
         assert region is not None
-        ends = [
-            (head, self.block.args if self.after else ()),
-            (self.ways[0].past.successor, past),
-        ]
+        kept = self.after or not self.loop.back
+        ends = [(head, self.block.args if kept else ()), (self.ways[0].past.successor, past)]
         (then, given), (otherwise, others) = reversed(ends) if self.side else ends
         branch = cf.ConditionalBranchOp(self.test, then, given, otherwise, others)
         self.block.add_ops([*self.ops, branch])
@@ -432,11 +441,8 @@ def one_test(loop: Loop) -> bool:
     if len(ways) != len(edges) or len({way.past.successor for way in ways}) != 1:
         return False
     gate = Gate(loop, ways)
-    found = gate.finds_past() if gate.finds_test() else None
-    if found is None:
-        gate.forget()
+    if not gate.joins():
         return False
-    gate.put(found)
     for old, new in zip(loop.head.args, gate.block.args, strict=True):
         old.replace_all_uses_with(new)
     for old in reversed(loop.head.args):
