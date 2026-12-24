@@ -10,7 +10,7 @@ from tests.unit.test_c_source import needs_clang, written
 from tests.unit.test_straighten import answers
 from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntegerAttr, ModuleOp
-from xdsl.ir import Block, Region, SSAValue
+from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.analysis.session import Analysis
@@ -71,6 +71,9 @@ def form(block: Block) -> str:
             parts.append(several(op))
         elif type(op) in JUMPS:
             parts.append(JUMPS[type(op)])
+        elif isinstance(op, c.GotoOp | c.LabelOp):
+            name = op.label.data
+            parts.append(f"goto {name}" if isinstance(op, c.GotoOp) else f"{name}:")
         elif isinstance(op, c.ExprOp) and parts[-1:] != ["."]:
             parts.append(".")
     return " ".join(parts)
@@ -85,6 +88,14 @@ def in_blocks(program: ProgramDB, name: str) -> tuple[func.FuncOp, FunctionConte
     return next(op for op in module.ops if isinstance(op, func.FuncOp)), context
 
 
+def goes_on(jump: c.GotoOp) -> bool:
+    """Whether the label of `jump` stands further down in a block around it."""
+    at: Operation | None = jump
+    while at is not None and not (isinstance(at, c.LabelOp) and at.label == jump.label):
+        at = at.next_op or at.parent_op()
+    return at is not None
+
+
 def made_of(
     program: ProgramDB, name: str, change: Callable[[Region], object] = lambda _: None
 ) -> c.FuncOp | None:
@@ -96,6 +107,9 @@ def made_of(
     if made is None:
         return None
     made.verify()
+    labels = [op.label for op in made.walk() if isinstance(op, c.LabelOp)]
+    assert len(labels) == len(set(labels))
+    assert all(goes_on(op) for op in made.walk() if isinstance(op, c.GotoOp))
     machine = Machine(made, program, 8, {})
     for pair, (wanted, _) in zip(GIVEN, before, strict=True):
         ran = machine.run(lambda key, _, pair=pair: pair[key[1]], Memory(program, False, 0))
@@ -205,11 +219,15 @@ WAYS_OUT = {
     ),
     "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a;"
     " x: b *= b; b *= b; b *= b; return b;": "if t {if t {. return} else {.}} else {.} . return",
-    # What it is handed counts as well, as each jump to it sets that.
+    # What it is handed counts as well, as each jump to it sets that: here three values,
     "int p = a, q = b, r = 3; if (a > 5) { if (b > 5) { p = b; q = a; r = 7; goto x; } b = a * 3; }"
     " b = b * 5 + a; p = b * 3; q = b ^ a; r = b & a; x: return p * q + r;": (
         "if t {if t {. return} else {.}} else {.} . return"
     ),
+    # and here four.
+    "int p = a, q = b, r = 3, s = 4; if (a > 5) { if (b > 5) { p = b; q = a; r = 7; s = 9;"
+    " goto x; } b = a * 3; } b = b * 5 + a; p = b * 3; q = b ^ a; r = b & a; s = b | a;"
+    " x: return p * q + r * s;": "if t {if t {. goto L1} else {.}} else {.} . L1: return",
 }
 LOOPS = {
     "while (a < b) a += 3; return a * 5;": ". while t {.} return",
@@ -431,36 +449,120 @@ SWITCHES = {
     ),
     "for (;;) { switch (a) { case 0: b += 5; break; case 1: b += 7; break; default: return b; }"
     " a++; }": ". while {switch {0: . break; 1: . break; else: return} .}",
+    # What comes after an `if` around one is no jump away from its cases.
+    "if (b > 3) { switch (a) { case 0: b += 5; case 1: b += 7; break; default: b = 3; } } "
+    + LONG: "if t {. switch {0: .; 1: . break; else: .}} else {.} . if t {.} else {.} return",
 }
-# What only a jump could write, or is not written here.
-LEFT = [
+# What only a `goto` can write.
+LEAPS = {
+    # One that passes what comes next goes to where that is over,
     "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a;"
-    " x: b *= b; b *= b; b *= b; b *= b; return b;",
-    "if (a > 5) { if (b > 5) goto x; b++; } b *= 3; x: " + LONG,
-    "int p = a, q = b, r = 3, s = 4; if (a > 5) { if (b > 5) { p = b; q = a; r = 7; s = 9;"
-    " goto x; } b = a * 3; } b = b * 5 + a; p = b * 3; q = b ^ a; r = b & a; s = b | a;"
-    " x: return p * q + r * s;",
+    " x: b *= b; b *= b; b *= b; b *= b; return b;": (
+        "if t {if t {. goto L1} else {.}} else {.} . L1: . return"
+    ),
+    "if (a > 5) { if (b > 5) goto x; b++; } b *= 3; x: " + LONG: (
+        "if t {if t {. goto L1} else {.}} else {.} . L1: . if t {.} else {.} return"
+    ),
+    # or to the end of a loop's statements, where the next turn begins,
+    "for (int i = 0; i < 9; i++) { if (i & 1) { if (b & 2) continue; b--; } b += i; } return b;": (
+        ". while t {if t {if t {. goto L1} else {.}} else {.} . L1: .} return"
+    ),
+    "for (int i = 0; i < 9; i++) { switch (a) { case 0: b += 5; break; case 1: b += 7; continue;"
+    " default: b += 50; } b += 9; } return b;": (
+        ". while t {switch {0: . break; 1: . goto L1; else: .} . L1: .} return"
+    ),
+    # out of a loop within it too.
+    "while (a < 50) { a += 7; if (b & 1) { while (b < a) { if (b & 4) goto again; b += 3; } }"
+    " b -= 9; again: ; } return b;": (
+        ". while t {. if t {. while t {if t {. goto L1} else {.}} .} else {.} . L1:} return"
+    ),
+    # One out of two loops, or out of a loop and a `switch`, goes to what follows both.
+    "while (a < 90) { a += 7; while (b < a) { b += 3; if (b & 4) goto out; } b -= 9; } b += 5;"
+    " out: " + LONG: (
+        ". while {if t {. while t {. if t {. goto L1} else {.}} .} else {. break}}"
+        " L1: . if t {.} else {.} return"
+    ),
+    "while (a < 90) { a += 7; switch (b & 3) { case 0: goto out; case 1: b += 3; break; default:"
+    " b++; } } b += 5; out: " + LONG: (
+        ". while {if t {. switch {0: . goto L1; 1: . break; else: .}} else {. break}}"
+        " L1: . if t {.} else {.} return"
+    ),
+    # though a short one is written where it leaves.
+    "if (a > 5) { while (b < a) { b += 3; if (b & 4) goto far; } b ^= 9; goto end; far:"
+    " return b * 7 ^ a; } b -= 5; end: " + LONG: (
+        "if t {. while t {. if t {return} else {.}} .} else {.} . if t {.} else {.} return"
+    ),
+    # Each place that is jumped to has a label of its own.
+    "if (a > 5) { if (b > 5) goto x; b = a * 3; } b = b * 5 + a; x: b *= b; b ^= b >> 3; b *= b;"
+    " b++; if (a > 1) { if (b & 1) goto y; b = a * 5; } b = b * 7 + a; y: " + LONG: (
+        "if t {if t {. goto L1} else {.}} else {.} . L1: . if t {if t {. goto L2} else {.}}"
+        " else {.} . L2: . if t {.} else {.} return"
+    ),
+    # What a loop around has after it is not what the loop in it goes on to.
+    "int i = 0, j = 0, n = b & 7; do { do { while (n-- > 0) { switch (a & 3) { case 1: goto x; }"
+    " } } while (++i < 2); x: ; } while (++j < 3); return b + i * 9 + n;": (
+        ". while {. while {. while t {switch {1: . goto L1; else: .}} . if t {.} else {. break}}"
+        " L1: . if t {.} else {break}} return"
+    ),
+    # A way out of a loop that another comes to in the end stands after it with that one.
+    "while (a < 90) { a += 7; while (b < a) { b += 3; if (b & 4) goto far; } b ^= 9;"
+    " if (b & 8) continue; b *= 3; if (b & 16) continue; far: b -= 5; b ^= b >> 2; b *= 3; b++;"
+    " if (b & 32) break; } " + LONG: (
+        ". while {if t {. while t {. if t {. goto L1} else {.}} . if t {. continue}"
+        " else {. if t {. continue} else {.}} L1: . if t {. break} else {.}} else {. break}}"
+        " . if t {.} else {.} return"
+    ),
+    # Cases that go on into one another in no order go to what they share, after the `switch`.
+    "switch (a) { default: b += 5; if (b > 9) break; case 1: b *= 3; break; case 5: b = 2; } "
+    + LONG: (
+        "switch {1: . break; 5: . goto L1; else: . if t {. goto L1} else {.}}"
+        " . L1: . if t {.} else {.} return"
+    ),
+    "switch (a) { case 0: b += 5; goto x; case 1: b += 7; goto x; case 5: b = 2; break; default:"
+    " b = 3; break; x: b *= 9; b ^= 5; b *= b; b++; } " + LONG: (
+        "switch {0: . break; 1: . break; 5: . goto L1; else: . goto L1}"
+        " . L1: . if t {.} else {.} return"
+    ),
+    "switch (a) { case 0: b += 5; goto x; case 1: b += 7; case 5: x: b *= 9; b ^= 5; b *= b; b++;"
+    " break; default: b = 3; } " + LONG: (
+        "switch {0: . break; 1: . break; 5: . break; else: . goto L1}"
+        " . L1: . if t {.} else {.} return"
+    ),
+    "switch (a) { case 0: b += 5; goto x; case 1: b++; goto x; case 5: x: b ^= b >> 3; b *= b;"
+    " b ^= b >> 5; b *= b; return b; case 100: b += 4; break; default: b ^= 5; } " + LONG: (
+        "switch {0: . break; 1: . break; 5: . break; 100: . goto L1; else: . goto L1}"
+        " . return L1: . if t {.} else {.} return"
+    ),
+    # Of the ways to write one the way with the fewest jumps is taken: a case goes on into the
+    # next though another leaves for elsewhere,
+    "if (b > 3) { switch (a & 7) { case 0: b += 5; goto out; case 1: b ^= 3; case 2: b += 7;"
+    " break; default: b++; } b ^= a; if (b & 1) b += 3; else b *= 5; } b++; out: " + LONG: (
+        "if t {. switch {0: . goto L1; 1: .; 2: . break; else: .} . if t {.} else {.}} else {.}"
+        " . L1: . if t {.} else {.} return"
+    ),
+    "for (;;) { switch (a & 7) { case 0: b = 5; goto out; case 1: b = 7; goto out; case 5: b += 3;"
+    " case 6: b += 50; break; default: b += 9; } a += 3; } out: " + LONG: (
+        ". while {. switch {0: . goto L1; 1: . goto L1; 5: .; 6: . break; else: .} .}"
+        " L1: . if t {.} else {.} return"
+    ),
+    # and what two cases share is in one of them.
+    "switch (a & 7) { case 0: b += 5; if (b & 1) goto two; b ^= a; break; case 1: b ^= 3; case 2:"
+    " b += 7; two: b *= 3; break; case 3: b -= 9; default: b++; } " + LONG: (
+        ". switch {0: . if t {.} else {. goto L1} break; 1: .; 2: . break; 3: .; else: . goto L1}"
+        " . L1: . if t {.} else {.} return"
+    ),
+}
+# A loop that is entered in more than one place is not written here.
+LEFT = [
     "if (a & 1) goto in; while (a < 50) { b += 3; in: a += 7; } return b;",
     "x: if (a & 1) goto y; z: b += 3; y: a += 7; if (b & 4) goto x; if (a < 50) goto z; return b;",
-    "while (a < 50) { a += 7; if (b & 1) { while (b < a) { if (b & 4) goto again; b += 3; } }"
-    " b -= 9; again: ; } return b;",
-    "for (int i = 0; i < 9; i++) { if (i & 1) { if (b & 2) continue; b--; } b += i; } return b;",
-    "for (int i = 0; i < 9; i++) { switch (a) { case 0: b += 5; break; case 1: b += 7; continue;"
-    " default: b += 50; } b += 9; } return b;",
-    "switch (a) { default: b += 5; if (b > 9) break; case 1: b *= 3; break; case 5: b = 2; } "
-    + LONG,
-    "switch (a) { case 0: b += 5; goto x; case 1: b += 7; goto x; case 5: b = 2; break; default:"
-    " b = 3; break; x: b *= 9; b ^= 5; b *= b; b++; } " + LONG,
-    "switch (a) { case 0: b += 5; goto x; case 1: b += 7; case 5: x: b *= 9; b ^= 5; b *= b; b++;"
-    " break; default: b = 3; } " + LONG,
-    "switch (a) { case 0: b += 5; goto x; case 1: b++; goto x; case 5: x: b ^= b >> 3; b *= b;"
-    " b ^= b >> 5; b *= b; return b; case 100: b += 4; break; default: b ^= 5; } " + LONG,
 ]
 
 
 @needs_clang
 @pytest.mark.parametrize(
-    "wanted", [CHOICES, KNOWN, WAYS_OUT, LOOPS, ALONE, AFTER, SWITCHES, dict.fromkeys(LEFT, "-")]
+    "wanted",
+    [CHOICES, KNOWN, WAYS_OUT, LOOPS, ALONE, AFTER, SWITCHES, LEAPS, dict.fromkeys(LEFT, "-")],
 )
 def test_a_function_is_written_as_statements(tmp_path: Path, wanted: dict[str, str]) -> None:
     assert forms(tmp_path, wanted) == wanted
@@ -525,7 +627,7 @@ CHANGED = {
     "int n; if (a > 1) { if (b > 1) goto x; n = 77; } else n = 78; if (n < b) goto x;"
     " return b * 7; x: " + LONG: (
         made_equal,
-        "-",
+        "if t {if t {goto L1} else {.}} else {.} if t {return} L1: . if t {.} else {.} return",
         "if (t || t) {. if t {return}} . if t {.} else {.} return",
     ),
     # Ways that hand numbers of their own to what comes after a `switch` are not one,
@@ -535,6 +637,22 @@ CHANGED = {
         "switch {1: . break; 5: . break; 100: . break; else: .} . if t {.} else {.} return",
         "switch {1: . break; 5: . break; 100: . break; else: .} . if t {.} else {.} return",
     ),
+    # so that where they go to is what comes after it.
+    "switch (a) { case 1: b = 2; goto x; case 5: b = 3; break; case 100: b++; break; default:"
+    " b = 4; goto x; } " + LONG + " x: b ^= b >> 5; b *= b; b ^= b >> 7; b *= b; return b;": (
+        handed_straight,
+        ". switch {5: . break; 100: . break; 1: .; else: . return} . if t {.} else {.} return",
+        ". switch {1: . break; 100: .; 5: . if t {.} else {.} return; else: .} . return",
+    ),
+    # Nor do such ways make a case one that others go on into.
+    "if (b > 3) { switch (a) { case 0: b += 5; case 1: b += 7; break; case 2: b = 5; goto out;"
+    " case 3: b = 9; goto out; default: b = 3; } } " + LONG + " out: return b * 7 ^ a;": (
+        handed_straight,
+        "if t {. switch {0: .; 1: . break; 2: . return; 3: . return; else: .}} else {.}"
+        " . if t {.} else {.} return",
+        "if t {. switch {0: .; 1: . break; 2: . return; 3: . return; else: .}} else {.}"
+        " . if t {.} else {.} return",
+    ),
     # A short way out is no longer for being handed what nothing there reads.
     "int p = a, q = b, r = 3; if (a > 5) { switch (b) { case 7: goto x; case 8: a++; break;"
     " default: a += 7; } b = a * 3; } b = b * 5 + a; p = b * 3; q = b ^ a; r = b & a;"
@@ -542,13 +660,6 @@ CHANGED = {
         handed_on,
         "if t {switch {7: . return; 8: . break; else: .} .} else {.} . return",
         "if t {switch {7: . return; 8: . break; else: .} .} else {.} . return",
-    ),
-    # so that where they go to is what comes after it.
-    "switch (a) { case 1: b = 2; goto x; case 5: b = 3; break; case 100: b++; break; default:"
-    " b = 4; goto x; } " + LONG + " x: b ^= b >> 5; b *= b; b ^= b >> 7; b *= b; return b;": (
-        handed_straight,
-        ". switch {5: . break; 100: . break; 1: .; else: . return} . if t {.} else {.} return",
-        ". switch {1: . break; 100: .; 5: . if t {.} else {.} return; else: .} . return",
     ),
     # A number nothing reads is no statement.
     "static const int s = 3; if (a > 1) { int n = s; if (b > 1) b += n; } return b;": (

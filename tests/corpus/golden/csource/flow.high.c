@@ -67,34 +67,25 @@ int32_t cased(int32_t param_1)
 
 int32_t scanned(uint8_t *param_1)
 {
+    /* not structured: a jump leaves several loops or passes what comes next */
     uint32_t local_1 = 0;
     uint32_t local_2 = 0;
-    uint32_t local_3;
-    bool local_4;
-    uint32_t local_5;
     while (*param_1 != 0) {
         switch ((int32_t)(int8_t)*param_1) {
         case 40:
-            local_5 = local_2 + 1;
-            local_4 = true;
-            break;
+            local_2++;
+            goto L1;
         case 41:
-            local_5 = local_2 != 0 ? local_2 - 1 : local_2;
-            local_4 = true;
-            break;
+            if (local_2 == 0) goto L1;
+            local_2--;
+            goto L1;
         case 32:
-            local_3 = local_1;
-            local_4 = false;
             break;
         default:
-            local_3 = local_1 + local_2;
-            local_4 = false;
+            local_1 += local_2;
         }
-        if (local_4) {
-            local_2 = local_5;
-        } else {
-            local_1 = local_3 + 1;
-        }
+        local_1++;
+    L1:
         param_1++;
     }
     return local_1 * 10 + local_2;

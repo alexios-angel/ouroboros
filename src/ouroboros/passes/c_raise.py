@@ -11,7 +11,7 @@ raised and printed as it is reads as the C printer prints it.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import cast
@@ -153,7 +153,7 @@ class Raiser(TreeBuilder, Statements):
         self.params: list[c.ParamOp] = []
         # The widest each parameter is read as, in bits.
         self.widest: dict[int, int] = {}
-        self.labels: dict[Block, str] = {}
+        self.labels: dict[Hashable, str] = {}
         self.counter = 0
 
     # Variables
@@ -928,10 +928,9 @@ class Raiser(TreeBuilder, Statements):
 
     # Control flow that was not structured
 
-    def label(self, block: Block) -> str:
-        if block not in self.labels:
-            self.labels[block] = f"L{len(self.labels) + 1}"
-        return self.labels[block]
+    def label(self, to: Hashable) -> str:
+        """The name of where a jump goes: a block, or what else stands for a place."""
+        return self.labels.setdefault(to, f"L{len(self.labels) + 1}")
 
     def blocks(self, region: Region) -> None:
         for index, block in enumerate(region.blocks):

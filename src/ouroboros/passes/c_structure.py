@@ -7,20 +7,25 @@ ways meet at, after the block all of them come through. Before that, tests that 
 out are joined as `&&` and `||` join them. A short way out of the function is written again
 wherever a jump goes to it.
 
-A function with a jump that only a `goto` could write is left to the lifting the default
-output has (`structuring` and `merge`), which numbers the ways on, and is raised from that.
+A jump that leaves more than one loop, or passes what comes next, is a `goto`. Each goes on
+to a statement further down, in a block that the `goto` stands in: none goes back, and none
+goes into a block.
+
+A function with a loop entered in more than one place, or a computed jump, is left to the
+lifting the default output has (`structuring` and `merge`), which numbers the ways on, and
+is raised from that.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import chain
 
 from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core.registry import register_pass
@@ -47,7 +52,7 @@ _GOES_ON = (cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp)
 
 
 class Unshaped(Exception):
-    """A jump that is not written as statements here."""
+    """A function that is not written as statements here."""
 
 
 # Tests
@@ -226,6 +231,12 @@ class Graph:
         function left aside."""
         return {to for node in nodes for to in following(node) if to not in nodes and not to.short}
 
+    def leaps(self, nodes: set[Node], known: Container[Node | None]) -> int:
+        """How many jumps from `nodes` go to none of them nor of `known`, a short way out of
+        the function left aside."""
+        ways = (to for node in nodes for to in following(node) if to not in nodes)
+        return sum(to not in known and not to.short for to in ways)
+
     def onward(self, nodes: Sequence[Node]) -> list[Node]:
         """The first of `nodes`, which are in order, and those that control comes to from it."""
         found = list(nodes[:1])
@@ -278,6 +289,8 @@ class Shaper(Raiser):
         # own ways meet at, and those that control gets to by `break` or by going on.
         self.placed: set[Node] = set()
         self.reached: set[Node] = set()
+        # The first nodes of the loops that have begun.
+        self.begun: set[Node] = set()
 
     def webs(self, ops: Sequence[Operation]) -> Joined:
         """What a value is handed on to is one variable with it, and has the sign it has."""
@@ -346,6 +359,7 @@ class Shaper(Raiser):
         """Nodes one after another, each going on to the next."""
         for node, after in zip(nodes, [*nodes[1:], where.next], strict=False):
             if node in self.reached:
+                self.labelled(node.block)
                 self.tree(node, replace(where, next=after))
 
     def follow(self, edge: Edge, where: Where) -> None:
@@ -356,14 +370,26 @@ class Shaper(Raiser):
             return
         if edge not in where.settled:
             self.hand_on(edge)
-        if to not in (where.next, where.stop, where.again):
-            if self.graph.entering[to] > 1:
-                raise Unshaped("a jump leaves more than one loop, or passes what comes next")
+        turns = to in self.begun
+        if to is where.next or to is where.stop or to is where.again:
+            if to is not where.next:
+                self.emit(c.BreakOp() if to is where.stop else c.ContinueOp())
+        elif turns or self.graph.entering[to] > 1:
+            self.leap(to if turns else to.block)
+        else:
             self.tree(to, where)
             return
         self.reached.add(to)
-        if to is not where.next:
-            self.emit(c.BreakOp() if to is where.stop else c.ContinueOp())
+
+    def leap(self, to: Node | Block) -> None:
+        """A `goto` to where a block is written after this, or, given the first node of a
+        loop, to the end of that loop's statements, from where its next turn begins."""
+        self.emit(c.GotoOp(properties={"label": StringAttr(self.label(to))}, regions=[Region()]))
+
+    def labelled(self, to: Node | Block) -> None:
+        """The label of where the statements before this jump to, if any do."""
+        if to in self.labels:
+            self.emit(c.LabelOp(properties={"label": StringAttr(self.label(to))}))
 
     def hand_on(self, edge: Edge) -> None:
         self.copies(list(zip(edge.to.block.args, edge.values, strict=True)))
@@ -410,29 +436,42 @@ class Shaper(Raiser):
                 side = leaving.index(False)
                 test = partial(self.tested, head.test, side == 1)
                 self.reached.add(out[0].to)
-        body = self.collected(partial(self.onto, head, Where(head, stop, head, settled), side))
+        body = self.collected(partial(self.turn, head, Where(head, stop, head, settled), side))
         loop = c.WhileOp(regions=[self.expressed(test), Region(body)])
         self.emit(loop)
         if settled and (side is not None or jumps(loop, c.BreakOp)):
             self.hand_on(settled[0])
         self.chain(after, where)
 
+    def turn(self, head: Node, where: Where, side: int | None) -> None:
+        """The statements of a loop."""
+        self.begun.add(head)
+        self.onto(head, where, side)
+        self.labelled(head)
+
     def after(self, head: Node, where: Where) -> list[Node]:
         """What is written after the loop that starts with `head`, of what only it leads to:
-        where its ways out meet, or else the way out with the most to follow. Every other
-        way out is written where it leaves."""
+        what leaves the fewest jumps to elsewhere, which is where its ways out meet, or else
+        the way out with the most to follow. What that leads to of the others follows it.
+        Every other way out is written where it leaves."""
         graph, body = self.graph, self.graph.loops[head]
-        left, own = graph.left(body), {edge.to for edge in head.exits}
+        left = [node for node in graph.left(body) if node not in self.placed]
+        own = {edge.to for edge in head.exits}
 
-        def rank(node: Node) -> tuple[bool, int, bool]:
+        def rank(after: list[Node]) -> tuple[bool, int, bool]:
+            node = after[0]
             alone = graph.entering[node] < 2 or node.short
             return alone, -graph.weight(node), node not in own
 
-        for after in [*([node] for node in sorted(left, key=rank)), []]:
+        def leaps(after: list[Node]) -> int:
             inside = body | graph.held(node for node in left if node not in after)
-            if graph.ways_out(inside) <= {after[0] if after else where.next}:
-                return after
-        raise Unshaped("the ways out of a loop meet in more than one place")
+            return graph.leaps(inside, [after[0] if after else where.next])
+
+        found = [
+            graph.onward([node, *(later for later in left[at:] if not later.short)])
+            for at, node in enumerate(left, 1)
+        ]
+        return min([*sorted(found, key=rank), []], key=leaps)
 
     # A choice of several
 
@@ -474,26 +513,35 @@ class Shaper(Raiser):
     def laid_out(
         self, node: Node, meets: Sequence[Node], where: Where
     ) -> tuple[Sequence[Node], dict[Node, Node]]:
-        """What is written after a `switch`, and which case goes on into which."""
-        for start in range(len(meets) + 1):
-            after = self.graph.onward(meets[start:])
-            falls = self.falls(node, after, where)
-            if falls is not None:
-                return after, falls
-        raise Unshaped("the cases of a `switch` go on into one another in no order")
-
-    def falls(self, node: Node, after: Sequence[Node], where: Where) -> dict[Node, Node] | None:
-        """Which case goes on into which with `after` written after the `switch`, by where
-        each starts. None where a jump would need more than `break` and `continue`."""
+        """What is written after a `switch`, and which case goes on into which: what leaves
+        the fewest jumps to elsewhere. All that several cases lead to can always be written
+        after it."""
         graph = self.graph
-        known = {after[0] if after else where.next, where.again}
-        starts = [edge.to for edge in node.exits if edge.to not in known and not edge.to.short]
-        inside = set(graph.tree.children[node]) - set(after)
-        if len(starts) > len(set(starts)) or not inside.issuperset(starts):
+        own = set(graph.tree.children[node]) - self.placed
+        found: list[tuple[Sequence[Node], dict[Node, Node]]] = []
+        for start in range(len(meets) + 1):
+            after = graph.onward(meets[start:])
+            falls = self.falls(node, own - set(after))
+            if falls is not None:
+                found.append((after, falls))
+
+        def leaps(layout: tuple[Sequence[Node], dict[Node, Node]]) -> int:
+            after = layout[0]
+            inside = {node} | graph.held(own - set(after))
+            return graph.leaps(inside, [after[0] if after else where.next, where.again])
+
+        return min([*found, (meets, {})], key=leaps)
+
+    def falls(self, node: Node, inside: set[Node]) -> dict[Node, Node] | None:
+        """Which case goes on into which with `inside` written in the `switch`, by where each
+        starts. None where a jump from one to another needs more than that."""
+        graph = self.graph
+        starts = [edge.to for edge in node.exits if edge.to in inside and not edge.to.short]
+        if len(starts) > len(set(starts)):
             return None
         found: dict[Node, Node] = {}
         for to in starts:
-            ways = graph.ways_out(graph.held([to])) - known
+            ways = inside & graph.ways_out(graph.held([to]))
             if len(ways) > 1 or not ways.issubset(starts) or (ways and to is node.exits[0].to):
                 return None
             if ways:
