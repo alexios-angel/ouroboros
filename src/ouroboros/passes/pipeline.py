@@ -77,7 +77,7 @@ HIGH_PASSES = (
 _MAIN = HIGH_PASSES.index("c_main")
 ABSTRACT_PASSES = (*HIGH_PASSES[:_MAIN], "cs", "c_main", "cs_parts", *HIGH_PASSES[_MAIN + 1 :])
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 79
+PASS_SET_VERSION = 80
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at

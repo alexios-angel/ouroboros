@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from xdsl.dialects import func
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -45,6 +45,7 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
+from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.prototype import by_header, c_string, library_function
@@ -403,53 +404,47 @@ def _walked(value: SSAValue) -> list[high.SymbolOp]:
 
 
 def narrow_returns(region: Region, context: FunctionContext) -> bool:
-    """Hand back the narrow value when every way out widens one of the same width.
+    """Hand back the narrow value when every way out widens one of the same width, and all in
+    the same way: a caller may read what a negative number is widened to.
 
     A function that returns `int` leaves it in the low half of a register,
     and what the caller is given is that half.
     """
     exits = [op for op in ops_of(region) if isinstance(op, ReturnOp) and op.values]
-    widths: set[int] = set()
-    signs: set[str] = set()
-    for op in exits:
-        value = op.values[0]
-        widened = match(value, "INT_ZEXT") or match(value, "INT_SEXT")
-        if widened is not None:
-            widths.add(size_of(widened[0]))
-            signs.add(name_of(value) or "")
-        elif constant(value) is None:
-            return False
-    numbers = [k for op in exits if (k := constant(op.values[0])) is not None]
-    if not widths and numbers and max(numbers) >> 32 == 0 and max(numbers) >> 31:
-        # Only constants, one of them a negative `int`: 32 bits, signed.
-        widths, signs = {4}, {"INT_SEXT"}
-    if len(widths) != 1:
+    numbers = {op: known for op in exits if (known := constant(op.values[0])) is not None}
+    ways = {_widened(op.values[0]) for op in exits if op not in numbers}
+    # Only constants, one of them a negative `int`: 32 bits, signed.
+    negative = not ways and any(known >> 31 for known in numbers.values())
+    way = ("INT_ZEXT", 4) if negative else ways.pop() if len(ways) == 1 else None
+    if way is None:
         return False
-    (width,) = widths
-    for op in exits:
-        value = op.values[0]
-        known = constant(value)
-        if known is not None and known >> (8 * width) not in (
-            0,
-            (1 << 8 * (size_of(value) - width)) - 1,
-        ):
+    name, width = way
+    for op, known in numbers.items():
+        low = known & (1 << 8 * width) - 1
+        if known != evaluate(OPCODE_NUMBERS[name], [low], [width], size_of(op.values[0])):
             return False
     for op in exits:
-        value = op.values[0]
-        known = constant(value)
-        if known is None:
-            narrow = (match(value, "INT_ZEXT") or match(value, "INT_SEXT") or [value])[0]
-        else:
-            made = ConstOp.of(known, width)
+        if op in numbers:
+            made = ConstOp.of(numbers[op], width)
             block = op.parent_block()
             assert block is not None
             block.insert_op_before(made, op)
-            narrow = made.result
-        op.operands[0] = narrow
+            op.operands[0] = made.result
+        else:
+            op.operands[0] = cast(Operation, op.values[0].owner).operands[0]
     signature = context.notes.setdefault("signature", {"params": 0, "returns": True})
-    signature["return_size"] = width
-    signature["return_signed"] = signs == {"INT_SEXT"}
+    signature |= {"return_size": width, "return_signed": negative or name == "INT_SEXT"}
+    if negative:
+        signature["return_widened"] = name
     return True
+
+
+def _widened(value: SSAValue) -> tuple[str, int] | None:
+    """How a value is widened, and from how many bytes."""
+    name = name_of(value)
+    if name not in ("INT_ZEXT", "INT_SEXT"):
+        return None
+    return name, size_of(cast(Operation, value.owner).operands[0])
 
 
 def narrow_parameters(region: Region, context: FunctionContext) -> bool:
@@ -541,6 +536,7 @@ def narrow_calls(region: Region, program: ProgramDB) -> bool:
             result_types=[[int_type(width), *(r.type for r in op.res[1:])]],
         )
         name = "INT_SEXT" if signature.get("return_signed") else "INT_ZEXT"
+        name = signature.get("return_widened", name)
         wide = compute(OPCODE_NUMBERS[name], [made.res[0]], size_of(op.res[0]))
         block.insert_ops_before([made, wide], op)
         op.res[0].replace_all_uses_with(wide.result)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import random
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,24 +10,27 @@ from typing import Any, cast
 import pytest
 from tests.support import CORPUS, analysed
 from xdsl.dialects import cf, func, scf
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
+from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     COMPUTE,
     BoolOp,
     CallOp,
     ConstOp,
     LoadOp,
+    ReturnOp,
     StoreOp,
     VarnodeAttr,
     compute,
     constant,
     int_type,
+    size_of,
 )
 from ouroboros.passes import double_prec, known_bits, mba, simplify_regions
 from ouroboros.passes.context import FunctionContext, body_of
@@ -43,7 +47,7 @@ from ouroboros.passes.prototype import (
     stacked_of,
 )
 from ouroboros.passes.reals import Reals
-from ouroboros.passes.rules import Builder, any_fits, match, rules_in
+from ouroboros.passes.rules import Builder, any_fits, match, name_of, rules_in
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.simplify_regions import (
@@ -52,6 +56,7 @@ from ouroboros.passes.simplify_regions import (
     post_order,
     successor_operands,
 )
+from ouroboros.passes.types import narrow_calls, narrow_returns
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 
@@ -794,3 +799,54 @@ def test_a_printf_call_is_given_the_floating_point_numbers_its_format_asks_for()
     # On Windows the first four arguments are in registers, of whichever kind.
     passed = _off_the_stack("printf", FORMATTED, b"%f %d %f %d %f\0", windows, 4, reals=4)
     assert passed == [(0x28, int_type(4)), (0x30, int_type(8))]
+
+
+ZEXT, SEXT = "INT_ZEXT", "INT_SEXT"
+# What each way out of a function returns in a register of 8 bytes: a number, or a value of so
+# many bytes that is widened. Then what its callers find there, if it is given a width: how
+# many bytes are widened and how, and whether they are shown as a signed number.
+RETURNED: list[tuple[list[int | tuple[str, int]], tuple[str, int, bool] | None]] = [
+    ([(ZEXT, 1), (ZEXT, 1), 0xFE], (ZEXT, 1, False)),
+    ([(SEXT, 1), -2, 0x7F], (SEXT, 1, True)),
+    ([(ZEXT, 1), -2], None),
+    ([(ZEXT, 4), -1], None),
+    ([(SEXT, 1), 0xFE], None),
+    ([(SEXT, 4), (ZEXT, 4)], None),
+    ([(ZEXT, 4), 0xFFFFFFFF], (ZEXT, 4, False)),
+    ([(SEXT, 4), 0xFFFFFFFF], None),
+    ([(ZEXT, 1), (ZEXT, 2)], None),
+    ([(ZEXT, 4), ("INT_NEGATE", 8)], None),
+    ([0, 0xFFFFFFFF], (ZEXT, 4, True)),
+    ([0, -1], None),
+    ([0, 1], None),
+]
+
+
+def seen_by_a_caller(signature: dict[str, Any]) -> str | None:
+    """How the result of a function with this signature is widened where it is called."""
+    function = SimpleNamespace(thunk="", signature=json.dumps(signature))
+    program = cast(Any, SimpleNamespace(function_named=lambda name: function))
+    named = {"callee": StringAttr("f"), "address": IntAttr(0)}
+    call = high.CallOp.build(operands=[[]], properties=named, result_types=[[int_type(8)]])
+    caller = Block([call, ReturnOp.create(operands=call.res)])
+    assert narrow_calls(Region([caller]), program)
+    return name_of(caller.last_op.operands[0])
+
+
+@pytest.mark.parametrize("ways, wanted", RETURNED)
+def test_a_result_is_narrow_where_its_callers_can_widen_it_again(
+    ways: list[int | tuple[str, int]], wanted: tuple[str, int, bool] | None
+) -> None:
+    given = [
+        const(way, 8) if isinstance(way, int) else op(way[0], unknown(way[1]), size=8)
+        for way in ways
+    ]
+    region = Region([Block([ReturnOp.create(operands=[value])]) for value in given])
+    context = cast(Any, SimpleNamespace(notes={}))
+    assert narrow_returns(region, context) == (wanted is not None)
+    if wanted is not None:
+        name, width, signed = wanted
+        signature = context.notes["signature"]
+        assert (signature["return_size"], signature["return_signed"]) == (width, signed)
+        assert {size_of(block.last_op.operands[0]) for block in region.blocks} == {width}
+        assert seen_by_a_caller(signature) == name
