@@ -99,8 +99,10 @@ class Made(Built):
             value = self.made(depth - 1, None if symbol == "!" else kind)
             return self.operated(c.UnaryOp, symbol, c.BOOL if symbol == "!" else kind, value)
         if pick < 0.35:
-            parts = self.made(depth - 1), self.made(depth - 1, kind), self.made(depth - 1, kind)
-            return self.add(c.SelectOp(operands=list(parts), result_types=[kind]))
+            # An arm may be of another type than the choice, which converts it.
+            kinds = (None, *self.random.choices((None, kind), k=2))
+            parts = [self.made(depth - 1, asked) for asked in kinds]
+            return self.add(c.SelectOp(operands=parts, result_types=[kind]))
         if pick < 0.47:
             sides = self.made(depth - 1), self.made(depth - 1)
             symbol = self.random.choice([*COMPARES, "&&", "||"])
@@ -151,7 +153,7 @@ def meaning(value: SSAValue, given: dict[SSAValue, int]) -> int:
     if isinstance(op, c.CastOp):
         return fit(sides[0], kind)
     if isinstance(op, c.SelectOp):
-        return sides[1] if sides[0] else sides[2]
+        return fit(sides[1] if sides[0] else sides[2], kind)
     assert isinstance(op, c.UnaryOp | c.BinaryOp)
     symbol = op.op.data
     if isinstance(op, c.UnaryOp):
@@ -295,9 +297,10 @@ class Term:
         place = c.SubscriptOp(operands=sides, result_types=kinds)
         return Term(self.f, self.f.read(self.f.add(place)))
 
-    def select(self, then: Term, otherwise: Term) -> Term:
-        operands = [self.value, then.value, otherwise.value]
-        return Term(self.f, self.f.add(c.SelectOp(operands=operands, result_types=[then.kind])))
+    def select(self, then: Term, otherwise: Term, kind: Attribute | None = None) -> Term:
+        """A choice, of the type of its first arm where no `kind` is given."""
+        operands, kinds = [self.value, then.value, otherwise.value], [kind or then.kind]
+        return Term(self.f, self.f.add(c.SelectOp(operands=operands, result_types=kinds)))
 
     @property
     def kind(self) -> Attribute:
@@ -533,6 +536,31 @@ WRITTEN: dict[str, tuple[Callable[[Terms], Term], str, str]] = {
     "a choice that would lose a sign": (
         lambda v: v.let("y", (v.s < 1).select(v.n.left_out(I64), v.number(-1, I64))),
         "y = s < 1 ? (int64_t)n : -1;", "",
+    ),
+    # Choices of another type than their arms
+    "bytes chosen as numbers of a sign": (
+        lambda v: v.let("y", (v.s < 1).select(v.byte, v.byte, I8).left_out(I64)),
+        "y = (int8_t)(s < 1 ? byte : byte);", "",
+    ),
+    "bytes chosen as wider numbers": (
+        lambda v: v.let("y", (v.s < 1).select(v.byte, v.byte, I32).left_out(I64)),
+        "y = s < 1 ? byte : byte;", "",
+    ),
+    "numbers of a sign chosen as wider ones of none": (
+        lambda v: v.let("x", (v.s < 1).select(v.low, v.low, U32).left_out(U64)),
+        "x = (uint32_t)(s < 1 ? low : low);", "",
+    ),
+    "a sum of bytes chosen as a wider number": (
+        lambda v: v.let("n", (v.s < 1).select(v.byte + 1, v.n, U32)),
+        "n = s < 1 ? (uint8_t)(byte + 1) : n;", "",
+    ),
+    "a constant of a sign chosen as one of none": (
+        lambda v: v.let("x", (v.s < 1).select(v.number(5, I8), v.byte, U8).left_out(U64)),
+        "x = s < 1 ? 5 : byte;", "",
+    ),
+    "a constant below 0 chosen as a number of no sign": (
+        lambda v: v.let("x", (v.s < 1).select(v.number(-5, I8), v.byte, U8).left_out(U64)),
+        "x = (uint8_t)(s < 1 ? -5 : byte);", "",
     ),
     # Numbers of another type than C has for what they are read from
     "equal whatever their sign": (

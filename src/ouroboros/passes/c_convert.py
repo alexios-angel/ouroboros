@@ -479,6 +479,14 @@ class Converter:
         owner = value.owner
         return not is_signed(value.type) or (isinstance(owner, c.ConstOp) and owner.value.data >= 0)
 
+    def fits(self, op: Operation, index: int, kind: Attribute) -> bool:
+        """Whether a `kind` can hold every number an operand can be."""
+        size, signed, _ = shape(op.operands[index].type)
+        wide, sign, _ = shape(kind)
+        if signed == sign or (self.positive(op, index) and signed):
+            return size <= wide
+        return size < wide and not signed
+
     def shift(self, op: c.BinaryOp) -> Given:
         kind = op.result.type
         self.exact(op, 1)
@@ -564,14 +572,15 @@ class Converter:
     def select(self, op: c.SelectOp) -> Given:
         kind = op.result.type
         self.truth(op, 0)
-        arms = [self.of(op, index) for index in (1, 2)]
-        if is_pointer(kind) or any(is_pointer(arm.kind) for arm in arms):
-            for index in (1, 2):
-                self.fit(op, index, kind)
+        for index in (1, 2):
+            self.fit(op, index, kind)
+        if is_pointer(kind):
             return Given(kind)
+        arms = [self.of(op, index) for index in (1, 2)]
         shared = common(*(shape(arm.kind) for arm in arms))
         kept = shared[1] or all(self.positive(op, index) for index in (1, 2))
-        if shared[2] == REAL or (kept and all(arm.exact for arm in arms)):
+        exact = all(arm.exact and self.fits(op, index, kind) for index, arm in enumerate(arms, 1))
+        if shared[2] == REAL or (kept and exact):
             return Given(number_type(shared))
         if shared[0] < bits(kind):
             shared = common(shape(self.cast(op, 1, kind).kind), shape(arms[1].kind))
