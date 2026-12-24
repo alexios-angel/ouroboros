@@ -322,6 +322,12 @@ AFTER = {
         ". while t {. if t {if t {. while {if t {if t {break} else {.}} else {return}} . continue}"
         " else {.}} else {.} .} return"
     ),
+    # What a case alone leads to is written there and not once more, even if it is a loop.
+    "int n = b & 7, i = 0, k = 0; while (i < n) { b += 3; switch (a & 3) { case 2: while (k < 4)"
+    " { b ^= k; k++; } b += 7; case 1: return b; case 3: b++; break; } i++; } return a;": (
+        ". while {if t {. switch {2: . while t {.} . return; 1: . return; 3: . break; else: .} .}"
+        " else {return}}"
+    ),
     # One that only a jump out of two loops leads to is written where that jump is.
     "for (;;) { a += 3; while (b < a) { if (b & 1) goto x; b += 5; } b -= 40; } x: " + LONG: (
         ". while {. while t {if t {. if t {.} else {.} return} else {.}} .}"

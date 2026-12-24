@@ -305,6 +305,8 @@ class Shaper(Raiser):
             self.turns(node, where)
         else:
             self.onto(node, where)
+        # A loop's way back to its start asks for no second copy of it.
+        self.reached.discard(node)
 
     def onto(self, node: Node, where: Where, side: int | None = None) -> None:
         """A node's own statements and its ways on, or the one at `side` where the other is
