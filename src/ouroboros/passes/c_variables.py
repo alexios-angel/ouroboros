@@ -668,12 +668,12 @@ def to_return(statement: Operation, returns: Attribute) -> None:
 
 def returned(ret: c.ReturnOp, returns: Attribute, ends: Set[Operation]) -> None:
     """`if (t) { x = a; } else { x = b; } return x;` as `if (t) { return a; } else {
-    return b; }`, where `x` has the function's type or both are whole numbers. Nothing
-    runs between where each way sets `x` last and the `return`, so no other read of `x`
-    can tell."""
+    return b; }`, and `x = a; return x;` as `return a;`, where `x` has the function's type
+    or both are whole numbers. Nothing runs between where each way sets `x` last and the
+    `return`, so no other read of `x` can tell."""
     value = c.expression_of(ret.value) if ret.value.blocks else None
     read = None if value is None else value.owner
-    if not isinstance(read, c.ReadOp) or not isinstance(ret.prev_op, c.IfOp | c.SwitchOp):
+    if not isinstance(read, c.ReadOp):
         return
     place = read.place
     found = settings(ret.prev_op, place, ends)

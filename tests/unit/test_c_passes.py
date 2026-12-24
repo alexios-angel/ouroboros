@@ -366,6 +366,18 @@ def test_a_loop_that_begins_or_ends_by_leaving_tests_there() -> None:
     )
 
 
+def test_a_value_a_loop_is_left_with_is_returned_where_it_is_set() -> None:
+    f = Built(returns=U32)
+    x, y = f.local("x"), f.local("y")
+    with f.loop(f.const(1)):
+        guard(f, x, y)
+        f.statement(f.assign(x, f.binary("+", f.read(x), f.const(2))))
+    f.returning(f.read(y))
+    assert f.printed("c_loops").split("\n\n")[1] == (
+        "    while (x < 10) {\n        x = x + 2;\n    }\n    return 1;\n}\n"
+    )
+
+
 def test_a_loop_that_begins_with_a_way_out_of_the_function_stays_as_it_is() -> None:
     f = Built()
     x = f.local("x")
@@ -1169,6 +1181,15 @@ def test_a_value_carried_to_a_return_is_returned_where_it_is_set() -> None:
         "        return 0;\n"
         "    }\n"
         "}\n"
+    )
+    f = Built(returns=U32)
+    x = f.local("x")
+    f.statement(f.assign(x, f.call("h")))
+    f.statement(f.call("g", f.read(x)))
+    f.statement(f.assign(x, f.binary("+", f.read(x), f.const(1))))
+    f.returning(f.read(x))
+    assert f.printed("c_returns").split("\n\n")[1] == (
+        "    x = h();\n    g(x);\n    return x + 1;\n}\n"
     )
 
 

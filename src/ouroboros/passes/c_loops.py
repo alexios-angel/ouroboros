@@ -35,6 +35,7 @@ from ouroboros.passes.c_variables import (
     effects,
     memory,
     movable,
+    returned,
     waiting,
     work_of,
     written_at,
@@ -409,6 +410,7 @@ class Loops:
     name = "c_loops"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        function = next(op for op in module.ops if isinstance(op, c.FuncOp))
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 set_before(op)
@@ -420,3 +422,6 @@ class Loops:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 counted(op)
+            elif isinstance(op, c.ReturnOp):
+                # What a way out of a loop sets may stand right before it by now.
+                returned(op, function.returns, frozenset())
