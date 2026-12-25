@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from tests.unit.test_c_lower import lowered
+from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang, written
 from tests.unit.test_straighten import answers, changed, form
 from xdsl.dialects import cf
@@ -392,3 +393,45 @@ def test_an_address_is_the_sum_it_stands_for() -> None:
     assert worked_out(cast, [start], 64) is start
     assert worked_out(field, [start], 64) is E.add(start, E.const(24, 64))
     assert worked_out(element, given, 64) is E.add(start, E.mul(count, E.const(12, 64)))
+
+
+# Loops a compiler tests first with what it knows there: what follows reads the counter as it
+# was a turn before, or gets there through blocks of its own. And ones that only look so.
+ONE_TEST = {
+    "int x = a, last; if (x >= b) last = a - 1; else do { g += x; last = x; x++; } while (x <"
+    " b); h = last; return 0;": (
+        "while (param_1 < param_2) { g += param_1; param_1++; } h = param_1 - 1; return 0;"
+    ),
+    "int x = a, last; if (x >= b) last = a - 2; else do { g += x; last = x; x++; } while (x <"
+    " b); h = last; return 0;": (
+        "uint32_t local_1; if (param_2 <= param_1) { local_1 = param_1 - 2; } else { do { g "
+        "+= param_1; param_1++; } while (param_1 < param_2); local_1 = param_1 - 1; } h = "
+        "local_1; return 0;"
+    ),
+    "int x = a, last; if (x >= b) { last = a - 1; h = 4; } else do { g += x; last = x; x++; }"
+    " while (x < b); h = last; return 0;": (
+        "if (param_2 <= param_1) { h = 4; } else { do { g += param_1; param_1++; } while "
+        "(param_1 < param_2); } uint32_t local_1 = param_1 - 1; h = local_1; return 0;"
+    ),
+    "int x = a, last; if (x >= b) last = a / 7 - 1; else { do { g += x; x++; } while (x < b);"
+    " last = x / 7 - 1; } h = last; return 0;": (
+        "while (param_1 < param_2) { g += param_1; param_1++; } h = (uint32_t)(param_1 / 7) -"
+        " 1; return 0;"
+    ),
+    "int *p = m, *q; if (a >= b) q = m - 1; else { int i = a; do { q = p; p++; i++; } while "
+    "(i < b); } h = q == m + 2; return 0;": (
+        "uint64_t local_1 = (uint64_t)m; while (param_1 < param_2) { local_1 += 4; param_1++;"
+        " } h = local_1 - 4 == (uint64_t)m + 8; return 0;"
+    ),
+    "int *p = m, *q; if (a >= b) q = m - 2; else { int i = a; do { q = p; p++; i++; } while "
+    "(i < b); } h = q == m + 2; return 0;": (
+        "uint64_t local_1; if (param_2 <= param_1) { local_1 = (uint64_t)m + -8; } else { "
+        "uint64_t local_2 = (uint64_t)m; do { param_1++; local_2 += 4; } while (param_1 < "
+        "param_2); local_1 = local_2 - 4; } h = local_1 == (uint64_t)m + 8; return 0;"
+    ),
+}
+
+
+@needs_clang
+def test_what_follows_may_read_what_the_last_turn_began_with(tmp_path: Path) -> None:
+    assert high(tmp_path, ONE_TEST) == ONE_TEST

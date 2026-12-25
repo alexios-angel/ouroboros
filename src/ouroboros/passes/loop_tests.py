@@ -27,7 +27,7 @@ from xdsl.dialects import cf
 from xdsl.ir import Block, Operation, Region, SSAValue, Use
 from xdsl.traits import Pure
 
-from ouroboros.dialects.high import ArrayIndexOp, FieldAccessOp, PtrCastOp
+from ouroboros.dialects.high import ArrayIndexOp, FieldAccessOp, PtrCastOp, SymbolOp
 from ouroboros.dialects.pcode import (
     NUMBER_OF,
     BoolOp,
@@ -142,6 +142,8 @@ class Meaning:
         op, bits = value.owner, bits_of(value)
         if isinstance(op, ConstOp):
             return E.const(op.number, bits)
+        if isinstance(op, SymbolOp):
+            return E.const(op.address.data, bits)
         # An operation in no block is one made for a new one.
         if isinstance(op, Block) or (op.parent is not None and op not in self.followed):
             return self.unknown(value, bits)
@@ -193,16 +195,29 @@ def loop_of(head: Block, tree: DominatorTree) -> Loop | None:
 @dataclass(eq=False, slots=True)
 class Way:
     """A way from a test to the start of a loop: the side of the test it is, a block that is
-    on no other way, if there is one between, and what the loop is handed."""
+    on no other way, if there is one between, and what the loop is handed. The way past the
+    loop may go through a block of its own as well."""
 
     side: Edge
     passed: Block | None
     handed: tuple[SSAValue, ...]
+    out: Block | None = None
 
     @property
     def past(self) -> Edge:
         """The other side of the test."""
+        if self.out is not None:
+            return Edge(self.out, 0)
         return Edge(self.side.source, 1 - self.side.index)
+
+    @property
+    def ends(self) -> dict[Block, Block | None]:
+        """Where the other side of the test leads, by the block it goes through, if any."""
+        first = Edge(self.side.source, 1 - self.side.index).successor
+        found: dict[Block, Block | None] = {first: None}
+        if isinstance(first.last_op, cf.BranchOp) and gone_through(first):
+            found.setdefault(first.last_op.successor, first)
+        return found
 
     @property
     def numbers(self) -> list[int]:
@@ -232,11 +247,27 @@ def way_of(edge: Edge) -> Way | None:
         return Way(edge, None, edge.operands)
     if not isinstance(block.last_op, cf.BranchOp):
         return None
+    return Way(predecessors(block)[0], block, edge.operands) if gone_through(block) else None
+
+
+def gone_through(block: Block) -> bool:
+    """Whether a block is only come to from one side of a test, and what it works out may be
+    worked out before that."""
     before = predecessors(block)
     alone = len(before) == 1 and isinstance(before[0].source.last_op, cf.ConditionalBranchOp)
-    if not alone or not all(op is block.last_op or harmless(op) for op in block.ops):
-        return None
-    return Way(before[0], block, edge.operands)
+    return alone and all(op is block.last_op or harmless(op) for op in block.ops)
+
+
+def meet(ways: Sequence[Way]) -> bool:
+    """Whether what the ways go to past the loop is one block, each through a block of its
+    own where it takes that."""
+    ends = [way.ends for way in ways]
+    shared = next((block for block in ends[0] if all(block in each for each in ends)), None)
+    if shared is None:
+        return False
+    for way, each in zip(ways, ends, strict=True):
+        way.out = each[shared]
+    return True
 
 
 # The block of the test
@@ -357,14 +388,15 @@ class Gate:
         source = way.side.source
         last = source.last_op
         assert last is not None
-        for op in tuple(way.passed.ops)[:-1] if way.passed is not None else ():
+        own = [block for block in (way.passed, way.out) if block is not None]
+        for op in [op for block in own for op in tuple(block.ops)[:-1]]:
             op.detach()
             source.insert_op_before(op, last)
         source.erase_op(last)
         source.add_op(cf.BranchOp(self.block, *way.handed))
-        if way.passed is not None:
-            region.detach_block(way.passed)
-            way.passed.erase(safe_erase=False)
+        for block in own:
+            region.detach_block(block)
+            block.erase(safe_erase=False)
 
     def clear(self, way: Way) -> None:
         """Take what nothing reads any more out of the block a way begins in. A load that only
@@ -386,6 +418,15 @@ class Gate:
         return late or harmless(op) or (self.after and op.has_trait(Pure))
 
 
+def step_from(value: SSAValue) -> tuple[SSAValue, int] | None:
+    """What a value is one step on from, and the number that adds."""
+    step = value.owner
+    if not isinstance(step, Compute) or named(step) != "INT_ADD":
+        return None
+    by = constant(step.inputs[1])
+    return None if by is None else (step.inputs[0], by)
+
+
 class Guess:
     """Values on a way written anew for a gate, from what the gate is handed there. A number
     may well stand somewhere else for something else, so of the numbers it is handed only the
@@ -397,12 +438,16 @@ class Guess:
         self.read = gate.read[way]
         self.known: dict[Expr, SSAValue] = {}
         self.done: dict[SSAValue, SSAValue | None] = {}
+        # What the loop is handed one step on from, with what it is handed and the step.
+        self.before: dict[Expr, tuple[SSAValue, int]] = {}
         for at, (value, argument) in enumerate(zip(way.handed, gate.block.args, strict=True)):
             if constant(value) is not None and at != number:
                 continue
             self.known.setdefault(self.read(value), argument)
             if isinstance(value.owner, Operation) and named(value.owner) in _WIDENS:
                 self.known.setdefault(self.read(value.owner.operands[0]), argument)
+            if (stepped := step_from(value)) is not None and stepped[0] in gate.loop.head.args:
+                self.before.setdefault(self.read(stepped[0]), (argument, stepped[1]))
 
     def of(self, value: SSAValue) -> SSAValue | None:
         """`value` in the gate, or None where that takes what is not to be had there."""
@@ -415,6 +460,8 @@ class Guess:
         argument = self.known.get(self.read(value))
         if argument is not None:
             return argument if argument.type == value.type else self.low(argument, size_of(value))
+        if (stepped := self.before.get(self.read(value))) is not None:
+            return self.stepped_back(*stepped)
         kept = value if gate.after or home(value) not in gate.loop.body else None
         if isinstance(op, Block) or op not in gate.meaning.followed or not gate.again(op, self.way):
             return kept
@@ -429,6 +476,12 @@ class Guess:
         self.gate.ops.append(op)
         return op.results[0]
 
+    def stepped_back(self, argument: SSAValue, by: int) -> SSAValue:
+        """What the gate is handed as it was before the loop's last step."""
+        size = size_of(argument)
+        back = self.add(ConstOp.of(-by, size))
+        return self.add(compute(OPCODE_NUMBERS["INT_ADD"], (argument, back), size))
+
     def low(self, argument: SSAValue, size: int) -> SSAValue:
         """The low bytes of what the gate is handed, where that was widened."""
         nothing = self.add(ConstOp.of(0, 4))
@@ -440,7 +493,7 @@ def one_test(loop: Loop) -> bool:
     they are not the same."""
     edges = (*loop.back, *loop.into)
     ways = [way for edge in edges if (way := way_of(edge)) is not None]
-    if len(ways) != len(edges) or len({way.past.successor for way in ways}) != 1:
+    if len(ways) != len(edges) or not meet(ways):
         return False
     gate = Gate(loop, ways)
     if not gate.joins():
@@ -450,6 +503,19 @@ def one_test(loop: Loop) -> bool:
     for old in reversed(loop.head.args):
         loop.head.erase_arg(old)
     return True
+
+
+def asked_after(gate: Gate, way: Way) -> tuple[SSAValue, list[SSAValue]]:
+    """A test at a loop's end, and what is handed past the loop, by what the next turn goes on
+    with."""
+    guess = Guess(gate, way)
+    steps, guess.before = guess.before, {}
+    # What the last block of a loop has is there after it, so nothing is out of reach. Only
+    # what a turn began with goes, as it would be kept for this alone.
+    test, *past = (guess.of(value) or value for value in (way.test, *way.past.operands))
+    began = [steps.get(guess.read(value)) for value in way.past.operands]
+    past = [guess.stepped_back(*b) if b else value for b, value in zip(began, past, strict=True)]
+    return test, past
 
 
 def test_after(loop: Loop, tree: DominatorTree) -> bool:
@@ -463,9 +529,7 @@ def test_after(loop: Loop, tree: DominatorTree) -> bool:
     if way.past.successor in loop.body or all(home(value) is not source for value in way.handed):
         return False
     gate = Gate(loop, [way], after=True)
-    guess = Guess(gate, way)
-    # What the last block of a loop has is there after it, so nothing is out of reach.
-    test, *past = (guess.of(value) or value for value in (way.test, *way.past.operands))
+    test, past = asked_after(gate, way)
     gate.test, gate.side = test, edge.index
     for old, new in zip(way.handed, gate.block.args, strict=True):
         for use in uses_after(old, loop, tree):
