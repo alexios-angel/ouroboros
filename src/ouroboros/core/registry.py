@@ -82,6 +82,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.atomics",
     "ouroboros.passes.system",
     "ouroboros.passes.results",
+    "ouroboros.passes.unread",
     "ouroboros.passes.types",
     "ouroboros.passes.shared",
     "ouroboros.passes.structuring",

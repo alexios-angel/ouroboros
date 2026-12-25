@@ -508,15 +508,22 @@ def trim_calls(
     return targets
 
 
+def registers_read(region: Region, registers: list[Key]) -> int:
+    """How many of `registers`, in their order, there are up to the last one the function
+    reads as its caller left it."""
+    read = [op.varnode.key for op in region.walk() if isinstance(op, InputOp) and op.result.uses]
+    held = (
+        index + 1
+        for index, (space, start, size) in enumerate(registers)
+        for key in read
+        if space == key[0] and start <= key[1] and key[1] + key[2] <= start + size
+    )
+    return max(held, default=0)
+
+
 def own_signature(region: Region, integers: list[Key], result: Key | None) -> dict[str, Any]:
     """Count the parameters the function reads and see whether it hands a value back."""
-    params = 0
-    for op in region.walk():
-        if isinstance(op, InputOp) and op.result.uses:
-            space, offset, size = op.varnode.key
-            for index, key in enumerate(integers):
-                if space == key[0] and key[1] <= offset and offset + size <= key[1] + key[2]:
-                    params = max(params, index + 1)
+    params = registers_read(region, integers)
     returns = False
     exits = [op for op in region.walk() if isinstance(op, ReturnOp)]
     for op in exits:

@@ -19,6 +19,12 @@ from ouroboros.passes.rules import match, name_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 WIDE, HALF = 16, 8
+# The computations each low byte of whose result is made of no higher byte of what they
+# are given. A shift to the left is one in what it shifts.
+CARRY_UP = (
+    "COPY", "INT_ZEXT", "INT_SEXT", "INT_ADD", "INT_SUB", "INT_MULT", "INT_2COMP",
+    "INT_NEGATE", "INT_AND", "INT_OR", "INT_XOR",
+)  # fmt: skip
 
 
 def edge_demand(op: Operation, index: int, need: dict[SSAValue, int]) -> int:
@@ -48,7 +54,9 @@ def demand(op: Operation, index: int, need: dict[SSAValue, int]) -> int:
         return edge_demand(op, index, need)
     whole = size_of_operand(op, index)
     name = name_of(op.results[0]) if op.results else None
-    if name not in ("SUBPIECE", "INT_ZEXT", "COPY", "PIECE") or (name == "SUBPIECE" and index):
+    if name not in ("SUBPIECE", "PIECE", "INT_LEFT", *CARRY_UP) or (
+        name in ("SUBPIECE", "INT_LEFT") and index
+    ):
         return whole
     wanted = need.get(op.results[0], 0)
     if name == "SUBPIECE":

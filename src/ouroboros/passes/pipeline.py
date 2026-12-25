@@ -87,7 +87,7 @@ ABSTRACT_PASSES = (
     *HIGH_PASSES[_MAIN + 3 :],
 )
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 133
+PASS_SET_VERSION = 134
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -185,10 +185,10 @@ class PassPipeline:
 
     def steps(self) -> tuple[str, ...]:
         """The passes that run: those named, and for output printed from C's syntax
-        tree, `idioms` after `known_bits`, `results` before `types` and the passes over the
-        tree after them all. `idioms` reads division by a constant back and `results` takes
-        results away that are none; the default list leaves them out because they change
-        the C of committed goldens."""
+        tree, `idioms` after `known_bits`, `unread` and `results` before `types` and the
+        passes over the tree after them all. `idioms` reads division by a constant back, and
+        the other two take away parameters and results that are none; the default list
+        leaves them out because they change the C of committed goldens."""
         if not self.emitter.endswith(("-high", "-abstract")):
             return self.passes
         # A pipeline kept from before these were added here names the tree's already, and
@@ -199,6 +199,8 @@ class PassPipeline:
             named.insert(named.index("known_bits") + 1, "idioms")
         if "types" in named and "results" not in named:
             named.insert(named.index("types"), "results")
+        if "results" in named and "unread" not in named:
+            named.insert(named.index("results"), "unread")
         return (*named, *(HIGH_PASSES if self.emitter.endswith("-high") else ABSTRACT_PASSES))
 
     def given(self) -> dict[str, dict[str, Any]]:
