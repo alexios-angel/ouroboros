@@ -58,16 +58,15 @@ static double average_part_1(double *param_1, uint32_t param_2)
         local_2 = 0;
         local_1 = 0.0;
     }
-    if (local_2 != param_2) {
-        uint64_t local_6 = param_2 - local_2;
-        double *local_7 = param_1 + local_2;
-        while (1) {
-            uint64_t local_8 = local_6 - 1;
-            local_1 += *local_7;
-            local_7++;
-            if (local_6 == 1) break;
-            local_6 = local_8;
-        }
+    if (local_2 == param_2) return local_1;
+    uint64_t local_6 = param_2 - local_2;
+    double *local_7 = param_1 + local_2;
+    while (1) {
+        uint64_t local_8 = local_6 - 1;
+        local_1 += *local_7;
+        local_7++;
+        if (local_6 == 1) break;
+        local_6 = local_8;
     }
     return local_1;
 }

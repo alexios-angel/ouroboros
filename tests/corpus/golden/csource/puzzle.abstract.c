@@ -206,14 +206,14 @@ int32_t summed(uint32_t *param_1, int32_t param_2)
     for (int32_t local_2 = 0; local_2 < param_2; local_2++) {
         if ((int32_t)param_1[local_2] <= 0) {
             local_1--;
-        } else {
-            for (int32_t local_3 = 0; local_3 < (int32_t)param_1[local_2]; local_3++) {
-                if ((local_3 & 0x1) != 0) {
-                    local_1 += local_3;
-                }
-            }
-            g += local_1;
+            continue;
         }
+        for (int32_t local_3 = 0; local_3 < (int32_t)param_1[local_2]; local_3++) {
+            if ((local_3 & 0x1) != 0) {
+                local_1 += local_3;
+            }
+        }
+        g += local_1;
     }
     return local_1;
 }

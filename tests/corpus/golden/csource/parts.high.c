@@ -43,12 +43,11 @@ int32_t spelled(uint8_t *param_1)
     while (*param_1 != 0) {
         if ((int32_t)(int8_t)*param_1 != 32) {
             for (uint8_t *local_3 = param_1; (int32_t)(int8_t)*local_3 != 0 && (int32_t)(int8_t)*local_3 != 32; local_3++) {
-                if ((int32_t)(int8_t)*local_3 >= 97 && (int32_t)(int8_t)*local_3 <= 122) {
-                    int8_t local_4 = *local_3;
-                    frame_80[(int32_t)((int32_t)local_4 - 97)]++;
-                    if (local_2 < (int32_t)frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)]) {
-                        local_2 = frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)];
-                    }
+                if ((int32_t)(int8_t)*local_3 < 97 || (int32_t)(int8_t)*local_3 > 122) continue;
+                int8_t local_4 = *local_3;
+                frame_80[(int32_t)((int32_t)local_4 - 97)]++;
+                if (local_2 < (int32_t)frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)]) {
+                    local_2 = frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)];
                 }
             }
         }
@@ -78,15 +77,14 @@ int32_t widest(uint32_t *param_1, int32_t param_2, int32_t param_3)
         frame_60[2] = 0;
         for (int32_t local_3 = 0; local_3 < param_2; local_3++) {
             int32_t local_4 = param_1[(int32_t)(local_1 * param_2 + local_3)];
-            if ((uint32_t)(local_4 % 3) != 0) {
-                if (local_4 < (int32_t)frame_60[0]) {
-                    frame_60[0] = local_4;
-                }
-                if ((int32_t)frame_60[1] < local_4) {
-                    frame_60[1] = local_4;
-                }
-                note(frame_60, local_4);
+            if ((uint32_t)(local_4 % 3) == 0) continue;
+            if (local_4 < (int32_t)frame_60[0]) {
+                frame_60[0] = local_4;
             }
+            if ((int32_t)frame_60[1] < local_4) {
+                frame_60[1] = local_4;
+            }
+            note(frame_60, local_4);
         }
         if (frame_60[2] != 0 && local_2 < (int32_t)(frame_60[1] - frame_60[0])) {
             local_2 = frame_60[1] - frame_60[0];
@@ -108,12 +106,11 @@ int32_t worked(uint8_t *param_1, int32_t param_2)
             break;
         case 40:
             for (local_1 = 0; local_1 < 3; local_1++) {
-                if (param_2 < 1000) {
-                    if ((uint32_t)(param_2 % 3) != 0) {
-                        param_2 = worked(param_1 + 1, param_2);
-                    } else {
-                        param_2 += 2;
-                    }
+                if (param_2 >= 1000) continue;
+                if ((uint32_t)(param_2 % 3) != 0) {
+                    param_2 = worked(param_1 + 1, param_2);
+                } else {
+                    param_2 += 2;
                 }
             }
             while ((int32_t)(int8_t)param_1[1] != 0 && (int32_t)(int8_t)*param_1 != 41) {
@@ -134,14 +131,13 @@ int32_t squares(int32_t param_1)
     for (int32_t local_1 = 1; local_1 < param_1; local_1++) {
         for (int32_t local_3 = local_1; local_3 < param_1; local_3++) {
             for (int32_t local_4 = local_3; local_4 < param_1; local_4++) {
-                if (local_1 * local_1 + local_3 * local_3 == local_4 * local_4) {
-                    for (int32_t local_5 = local_1; local_5 > 1; local_5--) {
-                        if ((uint32_t)(local_1 % local_5) == 0 && (uint32_t)(local_3 % local_5) == 0 && (uint32_t)(local_4 % local_5) == 0) {
-                            local_2 += 100;
-                        }
+                if (local_1 * local_1 + local_3 * local_3 != local_4 * local_4) continue;
+                for (int32_t local_5 = local_1; local_5 > 1; local_5--) {
+                    if ((uint32_t)(local_1 % local_5) == 0 && (uint32_t)(local_3 % local_5) == 0 && (uint32_t)(local_4 % local_5) == 0) {
+                        local_2 += 100;
                     }
-                    local_2++;
                 }
+                local_2++;
             }
         }
     }
@@ -153,10 +149,9 @@ int32_t first(uint32_t *param_1, int32_t param_2, int32_t param_3, uint32_t para
     for (int32_t local_1 = 0; local_1 < param_3; local_1++) {
         for (int32_t local_3 = 0; local_3 < param_2; local_3++) {
             int32_t local_4 = local_1 * param_2 + local_3;
-            if (param_1[local_4] == param_4) {
-                if ((local_3 & 0x1) != 0) return local_4;
-                if ((local_1 & 0x1) != 0) break;
-            }
+            if (param_1[local_4] != param_4) continue;
+            if ((local_3 & 0x1) != 0) return local_4;
+            if ((local_1 & 0x1) != 0) break;
         }
     }
     return -1;
@@ -186,11 +181,10 @@ void checked(uint32_t *param_1, int32_t param_2, int32_t param_3)
     for (int32_t local_1 = 0; local_1 < param_2; local_1++) {
         if (param_3 <= (int32_t)param_1[local_1]) {
             for (int32_t local_2 = local_1 + 1; local_2 < param_2; local_2++) {
-                if (param_1[local_1] == param_1[local_2]) {
-                    printf("%d twice\n", param_1[local_1]);
-                    if (local_2 > 8) {
-                        exit(3);
-                    }
+                if (param_1[local_1] != param_1[local_2]) continue;
+                printf("%d twice\n", param_1[local_1]);
+                if (local_2 > 8) {
+                    exit(3);
                 }
             }
         }

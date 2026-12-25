@@ -194,17 +194,17 @@ uint64_t FUN_001012e0(int32_t param_1)
                                         if (local_39 > 1) {
                                             local_29 = local_33;
                                             local_33 = local_39;
-                                        } else {
-                                            *(uint64_t *)(local_3 + 8) += (local_33 & 0x1) + local_34;
-                                            local_29 = local_33 - 2;
-                                            if (*(uint32_t *)(local_3 + 44) == local_29) break;
-                                            if (*(uint32_t *)(local_3 + 20) == local_29) {
-                                                local_21 = local_36;
-                                                local_30 = local_38;
-                                                goto L1;
-                                            }
-                                            local_34 = 0;
+                                            continue;
                                         }
+                                        *(uint64_t *)(local_3 + 8) += (local_33 & 0x1) + local_34;
+                                        local_29 = local_33 - 2;
+                                        if (*(uint32_t *)(local_3 + 44) == local_29) break;
+                                        if (*(uint32_t *)(local_3 + 20) == local_29) {
+                                            local_21 = local_36;
+                                            local_30 = local_38;
+                                            goto L1;
+                                        }
+                                        local_34 = 0;
                                     }
                                     local_41 = (int64_t)(int32_t)(local_33 + 1) + *(uint64_t *)(local_3 + 8);
                                     local_42 = *(uint32_t *)(local_3 + 32);

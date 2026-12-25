@@ -29,26 +29,26 @@ ASKED = {
     ),
     # but not where one of the two has more to do,
     "h = 1; if (a > 3) { g = b * 3; if (g > 9) h = a; else g = 5; } return h;": (
-        "h = 1; if (param_1 > 3) { g = param_2 * 3; if ((int32_t)g > 9) { h = param_1; } else"
-        " { g = 5; } } return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) return (int32_t)h; g = param_2 * 3; if ((int32_t)g > 9) { h"
+        " = param_1; } else { g = 5; } return (int32_t)h;"
     ),
     "h = 1; if (a > 3) { g = b * 3; if (g > 9) h = a; h += g; } return h;": (
-        "h = 1; if (param_1 > 3) { g = param_2 * 3; if ((int32_t)g > 9) { h = param_1; } h +="
-        " g; } return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) return (int32_t)h; g = param_2 * 3; if ((int32_t)g > 9) { h"
+        " = param_1; } h += g; return (int32_t)h;"
     ),
     # nor where the test cannot do what comes before it.
     "h = 1; if (a > 3) { g = b * 3; if (b > 2 && g < 99) h = a; } return h;": (
-        "h = 1; if (param_1 > 3) { g = param_2 * 3; if (param_2 > 2 && (int32_t)g < 99) { h ="
-        " param_1; } } return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) return (int32_t)h; g = param_2 * 3; if (param_2 > 2 && "
+        "(int32_t)g < 99) { h = param_1; } return (int32_t)h;"
     ),
     "h = 1; if (a > 3) { g = b * 3; h = a * 5; if (g > 9) h = a; } return h;": (
-        "h = 1; if (param_1 > 3) { g = param_2 * 3; h = param_1 * 5; if ((int32_t)g > 9) { h "
-        "= param_1; } } return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) return (int32_t)h; g = param_2 * 3; h = param_1 * 5; if "
+        "((int32_t)g > 9) { h = param_1; } return (int32_t)h;"
     ),
     # What adds to a sum is work, and stays a statement.
     "h = g = 1; if (a > 3) { g += b * 3; if (g > 9) h = a; } return h;": (
-        "g = 1; h = 1; if (param_1 > 3) { g += param_2 * 3; if ((int32_t)g > 9) { h = "
-        "param_1; } } return (int32_t)h;"
+        "g = 1; h = 1; if (param_1 <= 3) return (int32_t)h; g += param_2 * 3; if ((int32_t)g "
+        "> 9) { h = param_1; } return (int32_t)h;"
     ),
     # The way out a loop begins with is a part of its test,
     "g = a; h = 0; while (h < b) { g = h ^ a; if (g > 90) break; h += 3; } return h;": (
@@ -128,25 +128,25 @@ ROWS = {
     ),
     # unless there is more to do.
     "h = 1; if (a > 3) { if (b > 4) h = a; else g = 5; h += b; } else h = b; return h;": (
-        "h = 1; if (param_1 > 3) { if (param_2 > 4) { h = param_1; } else { g = 5; } h += "
-        "param_2; } else { h = param_2; } return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) { h = param_2; return (int32_t)h; } if (param_2 > 4) { h = "
+        "param_1; } else { g = 5; } h += param_2; return (int32_t)h;"
     ),
     "h = 1; if (a > 3) { g = 9; if (b > 4) h = a; else g = 5; } else h = b; return h;": (
-        "h = 1; if (param_1 > 3) { g = 9; if (param_2 > 4) { h = param_1; } else { g = 5; } }"
-        " else { h = param_2; } return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) { h = param_2; return (int32_t)h; } g = 9; if (param_2 > 4)"
+        " { h = param_1; } else { g = 5; } return (int32_t)h;"
     ),
     # Where both ask, the one that holds more comes second.
     "h = 1; if (a > 3) { if (b > 4) { h = a; if (b > 60) { g = 2; h++; } } else g = 5; } "
     "else { if (b > 9) h = 8; else g = 6; } return h;": (
-        "h = 1; if (param_1 <= 3) { if (param_2 > 9) { h = 8; } else { g = 6; } } else if "
-        "(param_2 > 4) { h = param_1; if (param_2 > 60) { g = 2; h++; } } else { g = 5; } "
-        "return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) { if (param_2 > 9) { h = 8; } else { g = 6; } return "
+        "(int32_t)h; } if (param_2 <= 4) { g = 5; return (int32_t)h; } h = param_1; if "
+        "(param_2 > 60) { g = 2; h++; } return (int32_t)h;"
     ),
     "h = 1; if (a > 3) { if (b > 4) h = 8; else g = 5; } "
     "else { if (b > 9) { h = a; if (b > 60) { g = 2; h++; } } else g = 6; } return h;": (
-        "h = 1; if (param_1 > 3) { if (param_2 > 4) { h = 8; } else { g = 5; } } else if "
-        "(param_2 > 9) { h = param_1; if (param_2 > 60) { g = 2; h++; } } else { g = 6; } "
-        "return (int32_t)h;"
+        "h = 1; if (param_1 > 3) { if (param_2 > 4) { h = 8; } else { g = 5; } return "
+        "(int32_t)h; } if (param_2 <= 9) { g = 6; return (int32_t)h; } h = param_1; if "
+        "(param_2 > 60) { g = 2; h++; } return (int32_t)h;"
     ),
     "h = 1; if (a > 3) { if (b > 4) h = 8; else g = 5; } "
     "else { if (b > 9) h = a; else g = 6; } return h;": (
@@ -195,15 +195,16 @@ CHOICES = {
     ),
     # but not with something else to do, or in an `if` with one arm.
     "g = 1; if (a > 3) { g = 4; h = b; } else { h = b > 7 ? a : 9; g = 2; } return g;": (
-        "g = 1; if (param_1 > 3) { g = 4; h = param_2; } else { h = param_2 > 7 ? param_1 : "
-        "9; g = 2; } return (int32_t)g;"
+        "g = 1; if (param_1 > 3) { g = 4; h = param_2; return (int32_t)g; } h = param_2 > 7 ?"
+        " param_1 : 9; g = 2; return (int32_t)g;"
     ),
     "g = 1; if (a > 3) { g = 4; h = b; } else { g = 2; h = b > 7 ? a : 9; } return g;": (
-        "g = 1; if (param_1 > 3) { g = 4; h = param_2; } else { g = 2; h = param_2 > 7 ? "
-        "param_1 : 9; } return (int32_t)g;"
+        "g = 1; if (param_1 > 3) { g = 4; h = param_2; return (int32_t)g; } g = 2; h = "
+        "param_2 > 7 ? param_1 : 9; return (int32_t)g;"
     ),
     "h = 1; if (a > 3) h = b > 7 ? a * 3 : 9; return h;": (
-        "h = 1; if (param_1 > 3) { h = param_2 > 7 ? param_1 * 3 : 9; } return (int32_t)h;"
+        "h = 1; if (param_1 <= 3) return (int32_t)h; h = param_2 > 7 ? param_1 * 3 : 9; "
+        "return (int32_t)h;"
     ),
 }
 ALIKE = {

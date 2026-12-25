@@ -68,6 +68,7 @@ HIGH_PASSES = (
     "c_loops",
     "c_main",
     "c_flat",
+    "c_guards",
     "c_declare",
     "c_convert",
 )
@@ -82,10 +83,11 @@ ABSTRACT_PASSES = (
     "c_main",
     "c_flat",
     "cs_parts",
-    *HIGH_PASSES[_MAIN + 2 :],
+    "c_guards",
+    *HIGH_PASSES[_MAIN + 3 :],
 )
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 95
+PASS_SET_VERSION = 96
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
