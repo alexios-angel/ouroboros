@@ -1,13 +1,14 @@
 """Branches made fewer and shallower, with every function run to see that it still does what
 its blocks did."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from tests.unit.test_c_passes import Built, either
 from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang
-from xdsl.ir import Block, Region
+from xdsl.ir import Block, Region, SSAValue
 
 from ouroboros.dialects import c
 
@@ -322,7 +323,46 @@ SAME = {
         "return (int32_t)g;"
     ),
 }
-TABLES = {"asked": ASKED, "rows": ROWS, "choices": CHOICES, "alike": ALIKE, "same": SAME}
+KNOWN = {
+    # A number a compiler worked out where it knew `a` is what the other arm works out,
+    "int v; if (a != 448) { h = b; v = a - 1; } else v = 447; g = v; return v * v;": (
+        "if (param_1 != 448) { h = param_2; } uint32_t local_1 = param_1 - 1; g = local_1; "
+        "return (int32_t)(local_1 * local_1);"
+    ),
+    "int v; if (a == 448) { h = b; v = 447; } else { m[1] = 3; v = a - 1; } g = v; return v * v;": (
+        "if (param_1 == 448) { h = param_2; } else { ((uint32_t *)m)[1] = 3; } uint32_t "
+        "local_1 = param_1 - 1; g = local_1; return (int32_t)(local_1 * local_1);"
+    ),
+    "int v; if (a != 7) { h = b; v = (a ^ 5) * 3 + 1; } else v = 7; g = v; return v * v;": (
+        "if (param_1 != 7) { h = param_2; } uint32_t local_1 = (param_1 ^ 0x5) * 3 + 1; g = "
+        "local_1; return (int32_t)(local_1 * local_1);"
+    ),
+    "int v; if (a != -1) { h = b; v = (unsigned char)a; } else v = 255; g = v; return v * v;": (
+        "if (param_1 != 0xffffffff) { h = param_2; } uint32_t local_1 = (uint8_t)param_1; g ="
+        " local_1; return (int32_t)(local_1 * local_1);"
+    ),
+    # but not another number, one known of another test, or one made of more than `a`.
+    "int v; if (a != 448) { h = b; v = a - 1; } else v = 446; g = v; return v * v;": (
+        "uint32_t local_1; if (param_1 != 448) { h = param_2; local_1 = param_1 - 1; } else {"
+        " local_1 = 446; } g = local_1; return (int32_t)(local_1 * local_1);"
+    ),
+    "int v; if (a < 448) { h = b; v = a - 1; } else v = 447; g = v; return v * v;": (
+        "uint32_t local_1; if (param_1 < 448) { h = param_2; local_1 = param_1 - 1; } else { "
+        "local_1 = 447; } g = local_1; return (int32_t)(local_1 * local_1);"
+    ),
+    "int v; if (a != 448) { h = b; v = a - b; } else v = 0; g = v; return v * v;": (
+        "uint32_t local_1; if (param_1 != 448) { h = param_2; local_1 = param_1 - param_2; } "
+        "else { local_1 = 0; } g = local_1; return (int32_t)(local_1 * local_1);"
+    ),
+}
+TABLES = {
+    "asked": ASKED,
+    "rows": ROWS,
+    "choices": CHOICES,
+    "alike": ALIKE,
+    "same": SAME,
+    "known": KNOWN,
+}
 
 
 @needs_clang
@@ -331,6 +371,30 @@ def test_what_stands_one_in_another_stands_side_by_side(
     tmp_path: Path, wanted: dict[str, str]
 ) -> None:
     assert high(tmp_path, wanted) == wanted
+
+
+def known_arm(between: Callable[[Built, SSAValue], object]) -> str:
+    """`if (x == 7) { ...; v = 6; } else { g(); v = x - 1; }`, printed flat."""
+    f = Built()
+    x, v = f.local("x"), f.local("v")
+
+    def equal() -> None:
+        between(f, x)
+        f.statement(f.assign(v, f.const(6)))
+
+    def other() -> None:
+        f.statement(f.call("g"))
+        f.statement(f.assign(v, f.binary("-", f.read(x), f.const(1))))
+
+    either(f, f.binary("==", f.read(x), f.const(7)), equal, other)
+    f.statement(f.call("h", f.read(v)))
+    return f.printed("c_flat")
+
+
+def test_a_number_known_only_where_nothing_sets_the_variable_or_jumps_in() -> None:
+    assert "v = 6" not in known_arm(lambda f, x: f.statement(f.call("g", f.read(x))))
+    assert "v = 6" in known_arm(lambda f, x: f.statement(f.assign(x, f.call("g"))))
+    assert "v = 6" in known_arm(lambda f, x: f.label("L"))
 
 
 def ways_out() -> Built:

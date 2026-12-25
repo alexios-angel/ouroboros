@@ -13,11 +13,12 @@ from collections.abc import Set
 from typing import TypeGuard, cast
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
-from xdsl.ir import Block, IRNode, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, IRNode, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
+from ouroboros.passes.c_eval import ARITHMETIC, fit
 from ouroboros.passes.c_idioms import (
     bits,
     compound,
@@ -120,6 +121,65 @@ def ended_alike(branch: c.IfOp) -> bool:
     Rewriter.insert_op(last, InsertPoint.after(branch))
     emptied(branch.then.block)
     return True
+
+
+def whole(value: int, kind: Attribute) -> int | None:
+    """`value` as C keeps it in the type `kind`, where that is one of whole numbers."""
+    held = c.bare(kind)
+    if not isinstance(held, c.IntType):
+        return None
+    return fit(value, (held.bits.data, bool(held.signed.data), 0))
+
+
+def worked_out(value: SSAValue, place: SSAValue, known: int) -> int | None:
+    """What a value comes to where `place` holds `known`. None where it reads another."""
+    top, found = value.owner, number(value)
+    if reads(value, place):
+        found = known
+    elif isinstance(top, c.CastOp):
+        found = worked_out(top.operands[0], place, known)
+    elif isinstance(top, c.BinaryOp) and top.op.data in ARITHMETIC:
+        lhs, rhs = (worked_out(side, place, known) for side in (top.lhs, top.rhs))
+        found = None if lhs is None or rhs is None else ARITHMETIC[top.op.data](lhs, rhs)
+    return None if found is None else whole(found, value.type)
+
+
+def equal_arm(branch: c.IfOp) -> tuple[SSAValue, int, Block, Block] | None:
+    """The variable `x` and the number 7 of `if (x == 7) { a; } else { b; }`, with the arm
+    where `x` is that all along and the other one."""
+    test = expression(branch.cond)
+    if not isinstance(test, c.BinaryOp) or test.op.data not in ("==", "!="):
+        return None
+    read, known = test.lhs.owner, number(test.rhs)
+    if not isinstance(read, c.ReadOp) or not variable(read.place) or known is None:
+        return None
+    arms = branch.then.block, branch.otherwise.block
+    equal, other = arms if test.op.data == "==" else reversed(arms)
+    for op in equal.walk():
+        # A jump to a label comes from where `x` may be anything.
+        if isinstance(op, c.LabelOp):
+            return None
+        if isinstance(op, c.AssignOp | c.StepOp) and op.operands[0] is read.place:
+            return None
+    return read.place, known, equal, other
+
+
+def one_value(branch: c.IfOp) -> bool:
+    """`if (x != 7) { a; v = x - 1; } else { v = 6; }` as `if (x != 7) { a; } v = x - 1;`: a
+    compiler puts the number in where it knows `x`."""
+    found = equal_arm(branch)
+    if found is None or not nests(branch):
+        return False
+    place, known, equal, other = found
+    given, worked = assignment(equal.last_op), assignment(other.last_op)
+    if given is None or worked is None or given.place is not worked.place:
+        return False
+    value, wanted = worked_out(worked.value, place, known), number(given.value)
+    kind = c.held(given.place)
+    if value is None or wanted is None or whole(value, kind) != whole(wanted, kind):
+        return False
+    Rewriter.replace_op(cast(Operation, equal.last_op), cast(Operation, other.last_op).clone())
+    return ended_alike(branch)
 
 
 def either(branch: c.IfOp, ends: Set[Operation]) -> bool:
@@ -378,7 +438,7 @@ def flattened(op: Operation, ends: Set[Operation]) -> bool:
     if isinstance(op, c.ExprOp):
         return kept_else(op) or passed_on(op)
     if isinstance(op, c.IfOp):
-        return joined(op) or ended_alike(op) or either(op, ends) or second(op)
+        return joined(op) or ended_alike(op) or one_value(op) or either(op, ends) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):
         return asked_first(op)
     return isinstance(op, c.DoOp) and asked_last(op)

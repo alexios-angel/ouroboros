@@ -61,7 +61,7 @@ OWN_END = 0x8000_0000_0000
 Answer = Callable[[tuple[Any, ...], Kind], int | None]
 _CODES = {name: code for code, name in OPCODES.items()}
 _WORD = (1 << 64) - 1
-_ARITHMETIC = {
+ARITHMETIC = {
     "+": operator.add, "-": operator.sub, "*": operator.mul,
     "&": operator.and_, "|": operator.or_, "^": operator.xor,
 }  # fmt: skip
@@ -504,13 +504,13 @@ class Machine:
         if kind[2]:
             # A pointer and a number: the number counts what the pointer points at.
             start, count = (b, a) if kb[2] else (a, b)
-            return fit(_ARITHMETIC[symbol](start, count * kind[2]), kind)
+            return fit(ARITHMETIC[symbol](start, count * kind[2]), kind)
         if ka[2] and kb[2] and symbol == "-":
             return fit((a - b) // ka[2], kind)
         if symbol in ("/", "%"):
             found = divided(fit(a, shared), fit(b, shared), symbol)
             return None if found is None else fit(found, kind)
-        return fit(_ARITHMETIC[symbol](a, b), kind)
+        return fit(ARITHMETIC[symbol](a, b), kind)
 
     # Statements
 
