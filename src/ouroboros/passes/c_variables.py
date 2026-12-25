@@ -416,8 +416,8 @@ class Lives:
         if isinstance(op, c.ExprOp | c.LocalOp):
             return self.expression(op.regions[0], live)
         if isinstance(op, c.IfOp):
-            arms = self.block(op.then.block, live, jumps)
-            return self.expression(op.cond, arms | self.block(op.otherwise.block, live, jumps))
+            then = self.block(op.then.block, live, jumps)
+            return self.expression(op.cond, then, self.block(op.otherwise.block, live, jumps))
         if isinstance(op, LOOPS):
             return self.loop(op, live)
         if isinstance(op, c.SwitchOp):
@@ -435,19 +435,51 @@ class Lives:
             return live
         raise Unfollowed
 
-    def expression(self, region: Region, live: Live) -> Live:
-        for op in reversed(list(region.block.ops) if region.blocks else []):
-            met = self.places.intersection(op.operands)
-            if not met:
-                continue
-            if not isinstance(op, c.AssignOp) or op.op.data:
-                # What changes a variable by what it holds reads it too.
-                live = live | met
-                continue
-            self.sets[op] = (op.place, live, copied(op))
-            if not path(op)[1]:
-                live = live - met
+    def expression(self, region: Region, live: Live, other: Live | None = None) -> Live:
+        """What an expression needs, with `live` read after it, or `other` where it is a test
+        that fails."""
+        ops = list(region.block.ops) if region.blocks else []
+        fails = live if other is None else other
+        if any(isinstance(op, c.AssignOp) and path(op)[1] for op in ops):
+            whole = c.expression_of(region)
+            assert whole is not None
+            return self.value(whole, live, fails)
+        live |= fails
+        for op in reversed(ops):
+            live = self.done(op, live)
         return live
+
+    def value(self, value: SSAValue, holds: Live, fails: Live) -> Live:
+        """What it takes to work a value out, where `holds` is read next if it is not 0, and
+        `fails` if it is. What the right side of a `&&` sets is set wherever the whole
+        holds."""
+        op = value.owner
+        if not isinstance(op, Operation):
+            return holds | fails
+        if isinstance(op, c.BinaryOp) and decides(op):
+            right = self.value(op.rhs, holds, fails)
+            ways = (right, fails) if op.op.data == "&&" else (holds, right)
+            return self.value(op.lhs, *ways)
+        if isinstance(op, c.SelectOp):
+            then, otherwise = (self.value(v, holds, fails) for v in (op.then, op.otherwise))
+            return self.value(op.cond, then, otherwise)
+        if isinstance(op, c.UnaryOp) and op.op.data == "!":
+            return self.value(op.operands[0], fails, holds)
+        live = self.done(op, holds | fails)
+        for operand in reversed(op.operands):
+            live = self.value(operand, live, live)
+        return live
+
+    def done(self, op: Operation, live: Live) -> Live:
+        """What is needed before one operation of an expression, with `live` read after it."""
+        met = self.places.intersection(op.operands)
+        if not met:
+            return live
+        if not isinstance(op, c.AssignOp) or op.op.data:
+            # What changes a variable by what it holds reads it too.
+            return live | met
+        self.sets[op] = (op.place, live, copied(op))
+        return live - met
 
     def loop(self, op: Loop, live: Live) -> Live:
         """What a loop needs at its start, `live` being what is read after it and the
@@ -457,12 +489,12 @@ class Lives:
         out = NOTHING if test is None or number(test) not in (None, 0) else live
         start = self.starts.get(op, NOTHING)
         if isinstance(op, c.DoOp):
-            tested = self.expression(op.cond, out | start)
+            tested = self.expression(op.cond, start, out)
             found = self.block(op.body.block, tested, (live, tested))
         else:
             onward = self.expression(op.step, start) if isinstance(op, c.ForOp) else start
             body = self.block(op.body.block, onward, (live, onward))
-            found = self.expression(op.cond, out | body)
+            found = self.expression(op.cond, body, out)
         if found != start:
             self.starts[op] = found
             self.grown = True
@@ -492,9 +524,9 @@ class Unset(Lives):
         start = super().statement(op, live, jumps)
         return self.places if op is self.at else start
 
-    def expression(self, region: Region, live: Live) -> Live:
+    def expression(self, region: Region, live: Live, other: Live | None = None) -> Live:
         ops = region.block.ops if region.blocks else ()
-        return live.difference(
+        return (live | (other or NOTHING)).difference(
             op.place for op in ops if isinstance(op, c.AssignOp) and not (op.op.data or path(op)[1])
         )
 
