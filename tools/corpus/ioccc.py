@@ -388,7 +388,8 @@ def taken_apart(lab: Path, repo: Path, name: str, route: str) -> None:
     shutil.copy(folder / ("prog.c" if route == "source" else f"prog.{route}"), source)
     line = [
         "systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=1500M", "-p", "MemorySwapMax=0",
-        "uv", "run", "-q", "--project", str(repo),
+        # What `uv` started outlives it when it is stopped, and this ends them all.
+        "-p", "RuntimeMaxSec=590", "uv", "run", "-q", "--project", str(repo),
         "ouro", "decompile", str(source), "--abstract", "-o", str(to / "out.c"),
     ]  # fmt: skip
     begun = time.monotonic()
