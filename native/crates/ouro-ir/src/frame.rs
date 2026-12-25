@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 use crate::Stop;
 use crate::carried::{Carried, More, Place};
 use crate::dialect::{compute, constant_of, write_of};
-use crate::frame_sums::{Steps, both, gather_constants, steps_from};
+use crate::frame_sums::{Steps, both, filled, gather_constants, steps_from};
 use crate::function::{Function, NewOp, Use, ValueId};
 use crate::kinds::opcode::INT_ADD;
 use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
@@ -249,7 +249,14 @@ impl Slots {
     /// `whole_objects`: spans whose addresses are used, as where each starts
     /// and stops, those that are parts of one object made to reach into each
     /// other. `steps` says how an address at each start is moved on.
-    fn whole_objects(&self, spans: &mut [(i64, i64)], steps: &FxHashMap<i64, (i64, i64)>) {
+    /// What starts at one of `goes_on` is known to go on with the object
+    /// before it.
+    fn whole_objects(
+        &self,
+        spans: &mut [(i64, i64)],
+        steps: &FxHashMap<i64, (i64, i64)>,
+        goes_on: &BTreeSet<i64>,
+    ) {
         let stops: FxHashMap<i64, i64> = spans.iter().copied().collect();
         let ends: BTreeSet<i64> = stops.values().copied().collect();
         // Where each inside of an object that was found stops. What comes
@@ -271,7 +278,7 @@ impl Slots {
                 }
             }
             let long = stop.saturating_sub(*start) >= ARRAY;
-            let inside = least < 0 || (long && *start % self.word != 0);
+            let inside = least < 0 || (long && *start % self.word != 0) || goes_on.contains(start);
             if inside && ends.contains(start) {
                 within.insert(*start, *stop);
                 *start -= 1;
@@ -283,24 +290,26 @@ impl Slots {
     /// many bytes it is: the slots whose address escaped, as far as each may
     /// reach, and those loaded from or stored to that lie within such an
     /// object. Where two overlap they are one: `joined`.
-    /// `written` is how many bytes calls may write from each start on.
+    /// `written` is how many bytes calls and loops may write from each start
+    /// on, and `goes_on` is as [`Slots::whole_objects`] takes it.
     fn objects(
         &self,
         steps: &FxHashMap<i64, (i64, i64)>,
         written: &FxHashMap<i64, i64>,
+        goes_on: &BTreeSet<i64>,
     ) -> Result<Vec<(i64, i64)>, Stop> {
         let too_far = Stop::NotRepeated("an object in the frame of too many bytes");
         // Each as where it starts and where it stops.
         let mut spans = Vec::with_capacity(self.escaped.len());
         for start in &self.escaped {
             let after = start.checked_add(1).ok_or(too_far.clone())?;
-            // What a call may write is of one object, as far as to what is
-            // kept for the caller.
-            let size = written.get(start).copied().unwrap_or(0);
-            let end = start.saturating_add(size).min(next_of(&self.kept, *start));
+            // What a call or a loop may write is of one object, as far as to
+            // what is kept for the caller.
+            let far = start.saturating_add(known(written, *start));
+            let end = far.min(next_of(&self.kept, *start));
             spans.push((*start, self.reach(*start).max(end).max(after)));
         }
-        self.whole_objects(&mut spans, steps);
+        self.whole_objects(&mut spans, steps, goes_on);
         for (offset, size) in &self.direct {
             if self.in_memory(*offset, *size) {
                 let stop = offset.checked_add(i64::from(*size));
@@ -330,8 +339,9 @@ fn next_of<'a>(offsets: impl IntoIterator<Item = &'a i64>, offset: i64) -> i64 {
     later.copied().unwrap_or(if offset < 0 { 0 } else { FAR })
 }
 
-/// `written`, for the addresses at each offset: how many bytes from there on
-/// the calls they are given to say they may write.
+/// `written` and `filled`, for the addresses at each offset: how many bytes
+/// from there on the calls they are given to say they may write, or a loop
+/// does.
 fn written_from(
     function: &Function,
     addresses: &Addresses,
@@ -339,6 +349,10 @@ fn written_from(
 ) -> Result<FxHashMap<i64, i64>, Stop> {
     let mut found: FxHashMap<i64, i64> = FxHashMap::default();
     for (value, offset) in &addresses.found {
+        found.insert(
+            *offset,
+            filled(function, *value)?.max(known(&found, *offset)),
+        );
         for reader in function.readers(*value) {
             let More::Named(name) = function.carried(reader.op)?.more else {
                 continue;
@@ -351,9 +365,43 @@ fn written_from(
             let size = handed.get(*size).and_then(|size| function.constant(*size));
             if let Some(size) = size.filter(|_| reader.index as usize == *address) {
                 let size = i64::try_from(size).unwrap_or(i64::MAX);
-                let widest = found.entry(*offset).or_insert(0);
-                *widest = size.max(*widest);
+                found.insert(*offset, size.max(known(&found, *offset)));
             }
+        }
+    }
+    Ok(found)
+}
+
+/// How many bytes are known to be written from `offset` on.
+fn known(written: &FxHashMap<i64, i64>, offset: i64) -> i64 {
+    written.get(&offset).copied().unwrap_or(0)
+}
+
+/// `goes_on` of `objects_of`: where a loop fills memory from right after
+/// zeros that were stored in what is left in memory. It goes on with
+/// clearing the rest of one array.
+fn cleared_on(
+    function: &Function,
+    addresses: &Addresses,
+    slots: &Slots,
+) -> Result<BTreeSet<i64>, Stop> {
+    let mut cleared = BTreeSet::new();
+    for (value, offset) in &addresses.found {
+        let zeros = function.readers(*value).any(|reader| {
+            let op = &function[reader.op];
+            op.kind == STORE
+                && reader.index == 0
+                && function.constant(op.operands[1]) == Some(Number::ZERO)
+        });
+        let size = slots.direct.get(offset).copied().unwrap_or(0);
+        if zeros && slots.in_memory(*offset, size) {
+            cleared.insert(offset.saturating_add(i64::from(size)));
+        }
+    }
+    let mut found = BTreeSet::new();
+    for (value, offset) in &addresses.found {
+        if cleared.contains(offset) && filled(function, *value)? > 0 {
+            found.insert(*offset);
         }
     }
     Ok(found)
@@ -462,7 +510,8 @@ fn name_objects(
         .first()
         .map(|(value, _)| function[*value].ty);
     let written = written_from(function, addresses, conventions)?;
-    let frame = slots.objects(&steps_of(function, addresses)?, &written)?;
+    let goes_on = cleared_on(function, addresses, slots)?;
+    let frame = slots.objects(&steps_of(function, addresses)?, &written, &goes_on)?;
     for (start, size) in frame.iter().copied() {
         let ty = ty.ok_or(Stop::Malformed("an object in a frame with no address"))?;
         let carried = function.records.id_of(Carried {
@@ -540,8 +589,8 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
     use crate::function::{BlockId, OpId};
-    use crate::kinds::{HIGH_CALL, RETURN};
     use crate::kinds::opcode::INT_SUB;
+    use crate::kinds::{HIGH_CALL, RETURN};
     use crate::number::ONE;
     use crate::testing::{WRITER, conventions, register};
 
@@ -733,7 +782,8 @@ mod tests {
                 kept: BTreeSet::new(),
                 word: 8,
             };
-            slots.objects(&steps, &FxHashMap::default()).unwrap()
+            let nothing = (FxHashMap::default(), BTreeSet::new());
+            slots.objects(&steps, &nothing.0, &nothing.1).unwrap()
         };
         assert_eq!(objects(&[-40, -39], &[-40, -39, -8]), [(-40, 32)]);
         // One at a word's start, and one too short to be placed at one.
@@ -778,6 +828,43 @@ mod tests {
         // The address is no place to write to, or nothing says how much.
         assert_eq!(objects(40, true, WRITER), apart);
         assert_eq!(objects(40, false, WRITER + 1), apart);
+    }
+
+    #[test]
+    fn a_loop_that_fills_so_many_words_says_what_is_one_object() {
+        let objects = |times: u64, stored: u64, down: i64| {
+            let (mut build, block, pointer) = entered();
+            let [line, last, rest, other, saved] =
+                [-96, -88, -80, -48, -16].map(|at| slot(&mut build, block, pointer, at));
+            let kept = input(&mut build, block, register(16, 8));
+            store(&mut build, block, saved, kept);
+            build.op(block, INT_ADD, &[line, kept], QUAD);
+            build.op(block, INT_ADD, &[other, kept], QUAD);
+            let stored = build.constant(block, stored, QUAD);
+            store(&mut build, block, last, stored);
+            let (times, eight) = (
+                build.constant(block, times, QUAD),
+                build.constant(block, 8, QUAD),
+            );
+            let down = build.constant(block, down as u64, QUAD);
+            let (head, done) = (build.block(&[QUAD, QUAD]), build.block(&[]));
+            build.branch(block, head, &[rest, times]);
+            let (walk, count) = (build.argument(head, 0), build.argument(head, 1));
+            store(&mut build, head, walk, kept);
+            let next = build.op(head, INT_ADD, &[walk, eight], QUAD);
+            let left = build.op(head, INT_ADD, &[count, down], QUAD);
+            build.split(head, left, (head, &[next, left]), (done, &[]));
+            ret(&mut build, done, &[kept]);
+            recovered(&mut build.done(), &conventions()).unwrap()
+        };
+        // From after the zero on it clears the rest of what the zero is in.
+        assert_eq!(objects(4, 0, -1), [(-96, 48), (-48, 32)]);
+        let apart = [(-96, 16), (-80, 32), (-48, 32)];
+        assert_eq!(objects(4, 1, -1), apart);
+        // It reaches into the next object, or as far as nothing says.
+        assert_eq!(objects(5, 0, -1), [(-96, 80)]);
+        assert_eq!(objects(5, 1, -1), [(-96, 16), (-80, 64)]);
+        assert_eq!(objects(5, 1, -2), apart);
     }
 
     #[test]

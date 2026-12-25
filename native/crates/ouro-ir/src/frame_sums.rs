@@ -238,6 +238,41 @@ fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
     Ok(found)
 }
 
+/// `filled`: how many bytes a loop fills that moves on from `address` while
+/// another number counts down, as x86's `rep stos` does.
+pub(crate) fn filled(function: &Function, address: ValueId) -> Result<i64, Stop> {
+    let mut most = 0;
+    for walk in carried(function, address)? {
+        most = run(function, walk, address)?.max(most);
+    }
+    Ok(most)
+}
+
+/// `_run`: how far `walk`, an argument of a block, moves on from `address`
+/// until an argument beside it that is counted down is 0.
+fn run(function: &Function, walk: ValueId, address: ValueId) -> Result<i64, Stop> {
+    let Def::Argument { block, index } = function[walk].def else {
+        return Err(Stop::Malformed("an argument of no block"));
+    };
+    let step = strides(function, walk)?.map_or(0, |(_, most)| most.max(0));
+    let mut times = 0;
+    for (count, argument) in function[block].args.iter().enumerate() {
+        if strides(function, *argument)? != Some((-1, -1)) {
+            continue;
+        }
+        for edge in function.predecessors(block)? {
+            let handed = function.edge_operands(edge)?;
+            if at(&handed, index as usize)? == address {
+                let begun = function
+                    .constant(at(&handed, count)?)
+                    .unwrap_or(Number::ZERO);
+                times = times.max(i64::try_from(begun).unwrap_or(i64::MAX));
+            }
+        }
+    }
+    Ok(step.saturating_mul(times))
+}
+
 /// `weights`: by how much `value` grows with each thing it is worked out
 /// from, `base` left out: `8 * k + k` by nine with `k`.
 fn weights(

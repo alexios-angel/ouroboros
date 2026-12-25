@@ -131,6 +131,29 @@ def test_a_call_that_says_how_much_it_writes_says_what_is_one_object() -> None:
     assert framed(far + called("fgets", "line", "much", "rax")) == whole
 
 
+def filling(times: int, zero: int = 0, down: int = -1) -> list[tuple[int, int]]:
+    """The frame of a function that uses the addresses 96 and 48 bytes down, stores `zero` 88
+    bytes down, and from 80 bytes down on fills `times` words in a loop."""
+    slots = at("line", -96) + at("last", -88) + at("rest", -80) + at("other", -48)
+    slots += at("saved", -16) + store("saved", "rdi") + called("puts", "line", "other")
+    slots += number("z", zero, 8) + store("last", "z") + number("down", down, 8)
+    slots += number("n", times, 8) + "cf.br ^head(%rest, %n : i64, i64)\n"
+    loop = "^head(%p : i64, %c : i64):\n" + store("p", "rdi") + add("next", "p", "eight")
+    loop += add("left", "c", "down") + '%flag = "pcode.trunc"(%left) : (i64) -> i1\n'
+    loop += "cf.cond_br %flag, ^head(%next, %left : i64, i64), ^done\n^done:\n"
+    return framed(slots + loop)
+
+
+def test_a_loop_that_fills_so_many_words_says_what_is_one_object() -> None:
+    # From after the zero on it clears the rest of what the zero is in.
+    assert filling(4) == [(-96, 48), (-48, 32)]
+    assert filling(4, zero=1) == [(-96, 16), (-80, 32), (-48, 32)]
+    # It reaches into the next object, or as far as nothing says.
+    assert filling(5) == [(-96, 80)]
+    assert filling(5, zero=1) == [(-96, 16), (-80, 64)]
+    assert filling(5, zero=1, down=-2) == filling(4, zero=1)
+
+
 def is_pointer(op: Operation) -> bool:
     return isinstance(op, InputOp) and op.varnode.key == RSP
 

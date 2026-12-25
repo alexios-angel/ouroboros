@@ -11,7 +11,7 @@ may reach that far. What stays in memory is named by a `high.var`.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Set
 
 from xdsl.dialects.builtin import IntAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue, Use
@@ -233,8 +233,25 @@ def written(address: SSAValue) -> int:
     return found
 
 
+def filled(address: SSAValue) -> int:
+    """How many bytes a loop fills that moves on from an address while another number counts
+    down, as x86's `rep stos` does."""
+    return max((_run(walk, address) for walk in _carried(address)), default=0)
+
+
+def _run(walk: SSAValue, address: SSAValue) -> int:
+    """How far `walk`, an argument of a block, moves on from `address` until an argument
+    beside it that is counted down is 0."""
+    assert isinstance(walk, BlockArgument)
+    counts = [one for one in walk.block.args if set(_strides(one)) == {-1}]
+    begun = [edge.operands for edge in predecessors(walk.block)]
+    begun = [handed for handed in begun if handed[walk.index] is address]
+    times = [constant(handed[one.index]) or 0 for handed in begun for one in counts]
+    return max([*_strides(walk), 0]) * max(times, default=0)
+
+
 def whole_objects(
-    stops: dict[int, int], steps: dict[int, set[int]], word: int
+    stops: dict[int, int], steps: dict[int, set[int]], word: int, goes_on: Set[int] = frozenset()
 ) -> list[tuple[int, int]]:
     """The objects whose addresses are used, by where each starts and may reach to, as
     (start, extent), those that are parts of one object reaching into each other.
@@ -243,7 +260,8 @@ def whole_objects(
     of `line`, which begins where its first byte is set. So is one that is counted down from.
     One that an index is added to is two steps of the index long at the least, and goes on to
     where another array can begin: what is before that is a later row of the same table. One
-    that the inside of an object follows is of that object, and as long as it."""
+    that the inside of an object follows is of that object, and as long as it. What is known
+    to go on with the object before it is in `goes_on`."""
     ends = set(stops.values())
     found, within = [], {}
     for start in sorted(stops, reverse=True):
@@ -251,6 +269,7 @@ def whole_objects(
         while stop in stops and taken and (stop % word or stop - start < 2 * max(taken)):
             stop = stops[stop]
         inside = min(taken, default=0) < 0 or (stop - start >= ARRAY and start % word != 0)
+        inside |= start in goes_on
         first = start
         if inside and start in ends:
             first, within[start] = start - 1, stop
@@ -262,11 +281,20 @@ def objects_of(
     stops: dict[int, int], addresses: dict[SSAValue, int], held: dict[int, int], word: int
 ) -> list[tuple[int, int]]:
     """The objects of the frame: those whose addresses are used, by where each may reach to,
-    and with them what is `held` in their memory."""
+    and with them what is `held` in their memory. A loop that fills memory from right after
+    zeros that were stored there goes on with clearing the rest of one array."""
     steps: dict[int, set[int]] = {}
     for value, offset in addresses.items():
         steps[offset] = steps.get(offset, set()) | steps_from(value)
-    return joined([*whole_objects(stops, steps, word), *held.items()])
+    cleared = {at + held[at] for value, at in addresses.items() if at in held and _cleared(value)}
+    goes_on = {at for value, at in addresses.items() if at in cleared and filled(value)}
+    return joined([*whole_objects(stops, steps, word, goes_on), *held.items()])
+
+
+def _cleared(address: SSAValue) -> bool:
+    """Whether a zero is stored at an address."""
+    stores = [use.operation for use in address.uses if use.index == 0]
+    return any(isinstance(op, StoreOp) and constant(op.value) == 0 for op in stores)
 
 
 def joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -359,11 +387,13 @@ class Slots:
         """What is left in memory, once `into_variables` is done."""
         held = {at: size for at, size in self.direct.items() if self.in_memory(at, size)}
         stops = {at: self.reach(at) for at in self.escaped}
-        # What a call may write is of one object, as far as to what is kept for the caller.
+        # What a call or a loop may write is of one object, as far as to what is kept for the
+        # caller.
         kept = sorted(self.kept)
         for value, at in self.addresses.items():
             if at in stops:
-                stops[at] = max(stops[at], min(at + written(value), self.next_of(kept, at)))
+                size = max(written(value), filled(value))
+                stops[at] = max(stops[at], min(at + size, self.next_of(kept, at)))
         return objects_of(stops, self.addresses, held, word)
 
 
