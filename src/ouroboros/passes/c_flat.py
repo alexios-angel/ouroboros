@@ -1,16 +1,19 @@
 """Branches kept few and shallow, as a person writes them.
 
-A machine, a macro or a puzzle nests what can stand side by side. Here two tests of which
-one stands in the other, and which choose nothing else, are one `a && b`, and a way out that
-a loop begins with, or a `do` ends with, is a part of the loop's test.
+A machine, a macro or a puzzle nests what can stand side by side, and writes twice what can
+stand once. Here two tests of which one stands in the other, and which choose nothing else,
+are one `a && b`, and a way out that a loop begins with, or a `do` ends with, is a part of
+the loop's test. Two tests that lead to the same are one `a || b`, and what both arms of an
+`if` end with comes after it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Set
 from typing import TypeGuard
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.ir import Block, IRNode, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
@@ -27,7 +30,7 @@ from ouroboros.passes.c_idioms import (
     turned_test,
 )
 from ouroboros.passes.c_loops import set_inside, statements_before
-from ouroboros.passes.c_variables import assignment, emptied, swapped
+from ouroboros.passes.c_variables import assignment, away, emptied, last_calls, swapped
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import nests
 
@@ -85,6 +88,42 @@ def joined(branch: c.IfOp) -> bool:
     held = taken(inner.then.block)
     Rewriter.erase_op(inner)
     branch.then.block.add_ops(held)
+    return True
+
+
+def equal(one: Operation, other: Operation) -> bool:
+    """Whether two statements, each in a block of its own, are one written twice."""
+    block, beside = one.parent_block(), other.parent_block()
+    assert block is not None and beside is not None
+    known: dict[IRNode | SSAValue, IRNode | SSAValue] = {block: beside}
+    return one.is_structurally_equivalent(other, known)
+
+
+def ended_alike(branch: c.IfOp) -> bool:
+    """`if (t) { a; s; } else { b; s; }` as `if (t) { a; } else { b; } s;`."""
+    last, other = branch.then.block.last_op, branch.otherwise.block.last_op
+    if last is None or other is None or not nests(branch) or not equal(last, other):
+        return False
+    Rewriter.erase_op(other)
+    last.detach()
+    Rewriter.insert_op(last, InsertPoint.after(branch))
+    emptied(branch.then.block)
+    return True
+
+
+def either(branch: c.IfOp, ends: Set[Operation]) -> bool:
+    """`if (a) { s; } else if (b) { s; } else { r; }` as `if (a || b) { s; } else { r; }`, and
+    `if (a) { s; return; } if (b) { s; return; }` as `if (a || b) { s; return; }`."""
+    then, otherwise = branch.then.block, branch.otherwise.block
+    after = otherwise.first_op is None and away(then.last_op, ends)
+    other = branch.next_op if after else c.lone(otherwise)
+    if not isinstance(other, c.IfOp) or len(then.ops) != len(other.then.block.ops):
+        return False
+    if not all(map(equal, then.ops, other.then.block.ops)):
+        return False
+    both(branch.cond, "||", other.cond)
+    Rewriter.insert_op(taken(other.otherwise.block), InsertPoint.before(other))
+    Rewriter.erase_op(other)
     return True
 
 
@@ -218,12 +257,12 @@ def asked_last(loop: c.DoOp) -> bool:
     return True
 
 
-def flattened(op: Operation) -> bool:
+def flattened(op: Operation, ends: Set[Operation]) -> bool:
     """Whether a statement could be written flatter, as it is now."""
     if isinstance(op, c.ExprOp):
         return kept_else(op)
     if isinstance(op, c.IfOp):
-        return joined(op) or second(op)
+        return joined(op) or ended_alike(op) or either(op, ends) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):
         return asked_first(op)
     return isinstance(op, c.DoOp) and asked_last(op)
@@ -236,7 +275,8 @@ class Flat:
     name = "c_flat"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        # Each comes after those it holds, which are all that these take away.
-        for op in list(module.walk(region_first=True)):
-            while flattened(op):
+        ends = set() if context is None else last_calls(module, context.analysis.program)
+        # Each comes after those it holds and those that follow it, as they are then.
+        for op in list(module.walk(reverse=True, region_first=True)):
+            while flattened(op, ends):
                 pass

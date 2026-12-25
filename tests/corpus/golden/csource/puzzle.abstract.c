@@ -94,13 +94,11 @@ int32_t both(int32_t param_1, int32_t param_2)
     }
     if (param_2 < param_1) {
         printf("%d\n", param_1);
-        g = param_1;
-        h++;
     } else {
         puts("less");
-        g = param_1;
-        h++;
     }
+    g = param_1;
+    h++;
     return g;
 }
 

@@ -206,10 +206,77 @@ CHOICES = {
         "h = 1; if (param_1 > 3) { h = param_2 > 7 ? param_1 * 3 : 9; } return (int32_t)h;"
     ),
 }
+ALIKE = {
+    # What both arms end with comes after them,
+    "g = 1; if (a > 3) { g = 4; h = b * 3; } else { m[1] = b; g = a * 5; h = b * 3; } return g;": (
+        "g = 1; if (param_1 > 3) { g = 4; } else { ((uint32_t *)m)[1] = param_2; g = param_1 "
+        "* 5; } h = param_2 * 3; return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) { g = 4; m[2] = 7; h = b * 3; } else { m[1] = b; m[2] = 7; h = b * 3; } "
+    "return g;": (
+        "g = 1; if (param_1 > 3) { g = 4; } else { ((uint32_t *)m)[1] = param_2; } ((uint32_t"
+        " *)m)[2] = 7; h = param_2 * 3; return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) h = b * 3; else { m[1] = b; h = b * 3; } return g;": (
+        "g = 1; if (param_1 <= 3) { ((uint32_t *)m)[1] = param_2; } h = param_2 * 3; return "
+        "(int32_t)g;"
+    ),
+    # but not where that would take an `else if` a level deeper.
+    "g = 1; if (a > 3) h = 2; else if (a < 1) { m[2] = b; g = 6; h = b * 3; } "
+    "else { g = 7; h = b * 3; } return g;": (
+        "g = 1; if (param_1 > 3) { h = 2; } else if (param_1 < 1) { ((uint32_t *)m)[2] = "
+        "param_2; g = 6; h = param_2 * 3; } else { g = 7; h = param_2 * 3; } return "
+        "(int32_t)g;"
+    ),
+    # Two tests that lead to the same are one,
+    "g = 1; if (a > 3) { m[1] = b; h = b * 3; } else if (b < 1) { m[1] = b; h = b * 3; } "
+    "else { g = 6; } return g;": (
+        "g = 1; if (param_1 > 3 || param_2 < 1) { ((uint32_t *)m)[1] = param_2; h = param_2 *"
+        " 3; } else { g = 6; } return (int32_t)g;"
+    ),
+    # and so are those of which the second is asked where the first did not leave,
+    "int abs(int); if (a != 77) return b; h = 0; while (h < 90) { if (h == b) break; "
+    "if (abs(h - b) == 5) break; h += 2; } return h;": (
+        "if (param_1 != 77) return param_2; h = 0; while ((int32_t)h < 90 && h != param_2 && "
+        "(uint32_t)abs(h - param_2) != 5) { h += 2; } return (int32_t)h;"
+    ),
+    "void exit(int); int abs(int); g = 4; while (a == 77) { if (b > g) { h = 3; exit(3); } "
+    "if (b < 9) { if (abs(b) == 5) { h = 3; exit(3); } } g++; } return g;": (
+        "g = 4; while (param_1 == 77) { if ((int32_t)g < param_2 || param_2 < 9 && "
+        "(uint32_t)abs(param_2) == 5) { h = 3; exit(3); } g++; } return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) { h = 7; return 4; } if (b < 1) { h = 7; return 4; } "
+    "if (a + b == 0) { h = 7; return 4; } g = 6; return g;": (
+        "g = 1; if (param_1 > 3 || param_2 < 1 || param_1 + param_2 == 0) { h = 7; return 4; "
+        "} g = 6; return (int32_t)g;"
+    ),
+    # but not where it is asked in any case, or more comes before it,
+    "g = 1; if (a > 3) { g += b; h = g; } if (b < 1) { g += b; h = g; } return g;": (
+        "g = 1; if (param_1 > 3) { g += param_2; h = g; } if (param_2 < 1) { g += param_2; h "
+        "= g; } return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) { h = 7; return 4; } g = 2; if (b < 1) { h = 7; return 4; } g = 6; "
+    "return g;": (
+        "g = 1; if (param_1 <= 3) { g = 2; if (param_2 >= 1) { g = 6; return (int32_t)g; } } "
+        "h = 7; return 4;"
+    ),
+    # or where they do not do quite the same.
+    "g = 1; if (a > 3) { h = 7; return 4; } if (b < 1) { g = 5; h = 7; return 4; } g = 6; "
+    "return g;": (
+        "g = 1; if (param_1 > 3) { h = 7; return 4; } if (param_2 >= 1) { g = 6; return "
+        "(int32_t)g; } g = 5; h = 7; return 4;"
+    ),
+    "g = 1; if (a > 3) { h = 7; m[1] = 4; } else if (b < 1) { h = 7; m[1] = 4; g = 3; } "
+    "else g = 6; return g;": (
+        "g = 1; if (param_1 > 3) { h = 7; ((uint32_t *)m)[1] = 4; } else if (param_2 < 1) { h"
+        " = 7; ((uint32_t *)m)[1] = 4; g = 3; } else { g = 6; } return (int32_t)g;"
+    ),
+}
+TABLES = {"asked": ASKED, "rows": ROWS, "choices": CHOICES, "alike": ALIKE}
 
 
 @needs_clang
-@pytest.mark.parametrize("wanted", [ASKED, ROWS, CHOICES], ids=["asked", "rows", "choices"])
+@pytest.mark.parametrize("wanted", TABLES.values(), ids=TABLES)
 def test_what_stands_one_in_another_stands_side_by_side(
     tmp_path: Path, wanted: dict[str, str]
 ) -> None:

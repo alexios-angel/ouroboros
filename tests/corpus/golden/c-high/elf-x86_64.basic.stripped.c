@@ -31,11 +31,10 @@ int main(int argc, char **argv)
         do {
             if (((uint8_t)local_2 & 0x1) != 0) {
                 local_2 = local_2 * 3 + 1;
-                local_3++;
             } else {
                 local_2 >>= 1;
-                local_3++;
             }
+            local_3++;
         } while (local_2 != 1);
         if (local_1 <= 0) {
             local_4 = 0;
