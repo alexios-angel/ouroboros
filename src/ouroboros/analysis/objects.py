@@ -26,6 +26,8 @@ from ouroboros.sleigh.decoder import DecodeError
 PAGE = 0xFFF
 # How far before an object an address may lie that an index is added to.
 NEAR = 64
+# What the C library's start-up code puts before the read-only data of a program.
+MARK = "_IO_stdin_used"
 
 
 class Object(NamedTuple):
@@ -99,7 +101,9 @@ def counted_from(analysis: Analysis, address: int, step: int, made: Set[int]) ->
         found = holder is None or not any(
             holder.address <= one < holder.stop for one in made if one != address
         )
-    return object_at(analysis, after) if found else None
+    whole = object_at(analysis, after) if found else None
+    # No code of the program's own counts from the mark: what it counts from lies behind.
+    return object_at(analysis, whole.stop) if whole and whole.name == MARK else whole
 
 
 def _beside(analysis: Analysis, address: int) -> Object | None:

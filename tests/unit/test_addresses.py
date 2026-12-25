@@ -121,6 +121,15 @@ def test_an_address_before_an_array_is_counted_from_the_array(
         assert (found and found.name) == name
 
 
+def test_no_address_is_counted_from_what_the_start_up_code_brings(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "data.ouro") as program:
+        program.add_segment(".rodata", 0x2000, 0x20, 0, 0)
+        program.add_symbol(0x2000, "_IO_stdin_used", "object", 4)
+        analysis: Any = SimpleNamespace(program=program, frontend="p-code", laid_out={})
+        # `"text"[c - '0']`, where the text has no name and lies behind the mark.
+        assert counted_from(analysis, 0x2004 - 48, 1, set()) == (0x2004, 0x1C, "DAT_00002004")
+
+
 def indexed(address: int, times: int) -> Block:
     """A block that adds `times` its argument to `address`, last of all."""
     block = Block(arg_types=[int_type(8)])
