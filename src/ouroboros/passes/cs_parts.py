@@ -48,8 +48,8 @@ from ouroboros.passes.c_variables import (
 )
 from ouroboros.passes.context import FunctionContext
 
-# The most variables a function made here is handed.
-HANDED = 4
+# The most variables a function made here is handed: as many as fit in registers on x86-64.
+HANDED = 6
 # What taking work out has to save at the least, less one for each variable the call names,
 # and what the work has to cost at the least as a function by itself.
 SAVED = 3

@@ -304,8 +304,8 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "a register nobody set": (naming("in_use", 0x1000), naming("in_RDI", None)),
     "a table read elsewhere": (reading_a_table(False), reading_a_table(True)),
     "two variables that go on": (giving("a b", 1), giving("a b", 2)),
-    "more than four variables": (told("a b c", loops=4), told("a b c d", loops=4)),
-    "more than four with the one that goes on": (handing("a b"), handing("a b c")),
+    "more than six variables": (told("a b c d e", loops=5), told("a b c d e f", loops=6)),
+    "more than six with the one that goes on": (handing("a b c d"), handing("a b c d e")),
     "too little saved": (told("a b", loops=2), told("a b c", loops=2)),
     "too little work": (told("", branches=3), told("", branches=2)),
 }
