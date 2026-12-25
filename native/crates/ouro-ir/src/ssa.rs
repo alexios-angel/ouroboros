@@ -72,6 +72,10 @@ pub struct Conventions {
     /// The numbers `flat.py` writes the names of `GUARD_FAILURES` as: the
     /// functions a compiler calls when its stack guard was overwritten.
     pub guards: Vec<u32>,
+    /// `WRITES` of `abi/prototypes.py`: the functions that are told how many
+    /// bytes they may write, each as the number `flat.py` writes its name as,
+    /// which argument says where to, and which says how many.
+    pub writes: Vec<(u32, usize, usize)>,
     /// Whether the most significant byte comes first in memory, which is
     /// where the stack frame is.
     pub memory_bigendian: bool,

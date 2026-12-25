@@ -37,6 +37,7 @@ from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
+from ouroboros.abi import prototypes
 from ouroboros.abi.profiles import Conventions, Prototype
 from ouroboros.core import native
 from ouroboros.core.registry import registry
@@ -1324,6 +1325,7 @@ def test_what_the_twin_is_told_is_what_the_python_reads(tmp_path: Path) -> None:
         assert len(told.integers) < len(told.arguments) and len(told.results) == 3
         assert told.memory_bigendian is language.default_space.bigendian
         assert [flat._TEXTS[number] for number in told.guards] == sorted(heritage.GUARD_FAILURES)
+        assert {flat._TEXTS[name]: tuple(at) for name, *at in told.writes} == prototypes.WRITES
     # The corpus has programs for two processors.
     assert len(seen) == 2, seen
 

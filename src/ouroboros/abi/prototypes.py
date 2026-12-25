@@ -33,6 +33,15 @@ LIBRARY: dict[str, Known] = {
 }  # fmt: skip
 
 
+# Of the functions that are told how many bytes they may write, which argument says where
+# to, and which says how many.
+WRITES: dict[str, tuple[int, int]] = {
+    "bzero": (0, 1), "fgets": (0, 1), "getcwd": (0, 1), "memcpy": (0, 2), "memmove": (0, 2),
+    "memset": (0, 2), "read": (1, 2), "recv": (1, 2), "snprintf": (0, 1), "strncpy": (0, 2),
+    "vsnprintf": (0, 1),
+}  # fmt: skip
+
+
 # The last argument a header names of a function that takes a format.
 FORMATS = {("const char *", name) for name in ("format", "fmt", "zFormat")}
 

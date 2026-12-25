@@ -451,6 +451,9 @@ pub(crate) mod testing {
     /// The number the name of the function that reports an overwritten
     /// stack guard is written as.
     pub(crate) const GUARD: u32 = 9;
+    /// The name of a function that writes where its first argument says as
+    /// many bytes as its second says.
+    pub(crate) const WRITER: u32 = 11;
     /// The number the name of an instruction with no p-code is written as.
     pub(crate) const UNIMPLEMENTED: u32 = 8;
 
@@ -480,6 +483,7 @@ pub(crate) mod testing {
             integer_result: Some(register(0, 8)),
             reals: vec![register(64, 16)],
             guards: vec![GUARD],
+            writes: vec![(WRITER, 0, 1)],
             memory_bigendian: false,
             entered: vec![],
             unimplemented: UNIMPLEMENTED,

@@ -234,8 +234,7 @@ impl Slots {
     /// `reach`: where the object whose address escaped at `offset` may
     /// extend to.
     fn reach(&self, offset: i64) -> i64 {
-        let later = self.ordered.iter().find(|other| **other > offset);
-        later.copied().unwrap_or(if offset < 0 { 0 } else { FAR })
+        next_of(&self.ordered, offset)
     }
 
     /// `in_memory`: whether `size` bytes at `offset` lie within an object
@@ -284,13 +283,22 @@ impl Slots {
     /// many bytes it is: the slots whose address escaped, as far as each may
     /// reach, and those loaded from or stored to that lie within such an
     /// object. Where two overlap they are one: `joined`.
-    fn objects(&self, steps: &FxHashMap<i64, (i64, i64)>) -> Result<Vec<(i64, i64)>, Stop> {
+    /// `written` is how many bytes calls may write from each start on.
+    fn objects(
+        &self,
+        steps: &FxHashMap<i64, (i64, i64)>,
+        written: &FxHashMap<i64, i64>,
+    ) -> Result<Vec<(i64, i64)>, Stop> {
         let too_far = Stop::NotRepeated("an object in the frame of too many bytes");
         // Each as where it starts and where it stops.
         let mut spans = Vec::with_capacity(self.escaped.len());
         for start in &self.escaped {
             let after = start.checked_add(1).ok_or(too_far.clone())?;
-            spans.push((*start, self.reach(*start).max(after)));
+            // What a call may write is of one object, as far as to what is
+            // kept for the caller.
+            let size = written.get(start).copied().unwrap_or(0);
+            let end = start.saturating_add(size).min(next_of(&self.kept, *start));
+            spans.push((*start, self.reach(*start).max(end).max(after)));
         }
         self.whole_objects(&mut spans, steps);
         for (offset, size) in &self.direct {
@@ -313,6 +321,42 @@ impl Slots {
             .map(|span| sized(span).ok_or(too_far.clone()))
             .collect()
     }
+}
+
+/// `next_of`: the first of `offsets`, which are in order, after `offset`, or
+/// where the frame's own part of the stack ends.
+fn next_of<'a>(offsets: impl IntoIterator<Item = &'a i64>, offset: i64) -> i64 {
+    let later = offsets.into_iter().find(|other| **other > offset);
+    later.copied().unwrap_or(if offset < 0 { 0 } else { FAR })
+}
+
+/// `written`, for the addresses at each offset: how many bytes from there on
+/// the calls they are given to say they may write.
+fn written_from(
+    function: &Function,
+    addresses: &Addresses,
+    conventions: &Conventions,
+) -> Result<FxHashMap<i64, i64>, Stop> {
+    let mut found: FxHashMap<i64, i64> = FxHashMap::default();
+    for (value, offset) in &addresses.found {
+        for reader in function.readers(*value) {
+            let More::Named(name) = function.carried(reader.op)?.more else {
+                continue;
+            };
+            let Some((_, address, size)) = conventions.writes.iter().find(|one| one.0 == name)
+            else {
+                continue;
+            };
+            let handed = &function[reader.op].operands;
+            let size = handed.get(*size).and_then(|size| function.constant(*size));
+            if let Some(size) = size.filter(|_| reader.index as usize == *address) {
+                let size = i64::try_from(size).unwrap_or(i64::MAX);
+                let widest = found.entry(*offset).or_insert(0);
+                *widest = size.max(*widest);
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Slots nothing else can reach become variables: a load from one becomes a
@@ -403,6 +447,7 @@ fn name_objects(
     function: &mut Function,
     addresses: &Addresses,
     slots: &Slots,
+    conventions: &Conventions,
 ) -> Result<Vec<(i64, i64)>, Stop> {
     let nothing_first = Stop::NotRepeated("the first block holds nothing");
     let entry = function
@@ -416,7 +461,8 @@ fn name_objects(
         .found
         .first()
         .map(|(value, _)| function[*value].ty);
-    let frame = slots.objects(&steps_of(function, addresses)?)?;
+    let written = written_from(function, addresses, conventions)?;
+    let frame = slots.objects(&steps_of(function, addresses)?, &written)?;
     for (start, size) in frame.iter().copied() {
         let ty = ty.ok_or(Stop::Malformed("an object in a frame with no address"))?;
         let carried = function.records.id_of(Carried {
@@ -486,7 +532,7 @@ pub(crate) fn recover_frame(
         simplify(function)?;
         (addresses, slots) = with_variables(function, conventions, slots.kept)?;
     }
-    name_objects(function, &addresses, &slots)
+    name_objects(function, &addresses, &slots, conventions)
 }
 
 #[cfg(test)]
@@ -494,10 +540,10 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
     use crate::function::{BlockId, OpId};
-    use crate::kinds::RETURN;
+    use crate::kinds::{HIGH_CALL, RETURN};
     use crate::kinds::opcode::INT_SUB;
     use crate::number::ONE;
-    use crate::testing::{conventions, register};
+    use crate::testing::{WRITER, conventions, register};
 
     /// The types these functions have, each by its place: 64 bits and 32.
     const WIDTHS: &[i32] = &[64, 32];
@@ -687,7 +733,7 @@ mod tests {
                 kept: BTreeSet::new(),
                 word: 8,
             };
-            slots.objects(&steps).unwrap()
+            slots.objects(&steps, &FxHashMap::default()).unwrap()
         };
         assert_eq!(objects(&[-40, -39], &[-40, -39, -8]), [(-40, 32)]);
         // One at a word's start, and one too short to be placed at one.
@@ -702,6 +748,36 @@ mod tests {
         assert_eq!(objects(&[-88, -80, -40], &[-88, -80, -40, 0]), [(-88, 88)]);
         assert_eq!(objects(&[-64, -60], &[-64, -60, -56]), [(-64, 8)]);
         assert_eq!(objects(&[-20, -15], &[-20, -15, -8]), [(-20, 12)]);
+    }
+
+    #[test]
+    fn a_call_that_says_how_much_it_writes_says_what_is_one_object() {
+        let objects = |size: u64, swapped: bool, name: u32| {
+            let (mut build, block, pointer) = entered();
+            let line = slot(&mut build, block, pointer, -96);
+            let other = slot(&mut build, block, pointer, -64);
+            let saved = slot(&mut build, block, pointer, -16);
+            let kept = input(&mut build, block, register(16, 8));
+            store(&mut build, block, saved, kept);
+            build.op(block, INT_ADD, &[other, kept], QUAD);
+            let size = build.constant(block, size, QUAD);
+            let named = Carried {
+                at: None,
+                more: More::Named(name),
+            };
+            let handed = if swapped { [size, line] } else { [line, size] };
+            build.carrying(block, HIGH_CALL, named, &handed, &[], &[]);
+            ret(&mut build, block, &[kept]);
+            recovered(&mut build.done(), &conventions()).unwrap()
+        };
+        let (apart, whole) = ([(-96, 32), (-64, 48)], [(-96, 80)]);
+        assert_eq!(objects(40, false, WRITER), whole);
+        assert_eq!(objects(32, false, WRITER), apart);
+        // What is kept for the caller is in no object.
+        assert_eq!(objects(u64::MAX, false, WRITER), whole);
+        // The address is no place to write to, or nothing says how much.
+        assert_eq!(objects(40, true, WRITER), apart);
+        assert_eq!(objects(40, false, WRITER + 1), apart);
     }
 
     #[test]

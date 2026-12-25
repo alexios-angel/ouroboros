@@ -148,6 +148,7 @@ pub struct Facts {
     integer_result: Option<Told>,
     reals: Vec<Told>,
     guards: Vec<u32>,
+    writes: Vec<(u32, usize, usize)>,
     memory_bigendian: bool,
     entered: Vec<(Told, u64)>,
     unimplemented: u32,
@@ -169,6 +170,7 @@ impl From<Facts> for Conventions {
             integer_result: facts.integer_result.map(place),
             reals: places(facts.reals),
             guards: facts.guards,
+            writes: facts.writes,
             memory_bigendian: facts.memory_bigendian,
             entered: facts
                 .entered

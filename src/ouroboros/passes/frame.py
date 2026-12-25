@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from xdsl.dialects.builtin import IntAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue, Use
 
+from ouroboros.abi.prototypes import WRITES
 from ouroboros.analysis.session import Analysis
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -220,6 +221,18 @@ def weights(value: SSAValue, base: SSAValue, depth: int = 12) -> dict[SSAValue, 
     return found
 
 
+def written(address: SSAValue) -> int:
+    """How many bytes from an address on the calls it is given to say they may write."""
+    found = 0
+    for use in address.uses:
+        call = use.operation
+        name = call.callee.data if isinstance(call, high.CallOp) else ""
+        where, size = WRITES.get(name, (-1, 0))
+        if use.index == where and size < len(call.operands):
+            found = max(found, constant(call.operands[size]) or 0)
+    return found
+
+
 def whole_objects(
     stops: dict[int, int], steps: dict[int, set[int]], word: int
 ) -> list[tuple[int, int]]:
@@ -329,7 +342,12 @@ class Slots:
 
     def reach(self, offset: int) -> int:
         """Where the object whose address escaped at `offset` may extend to."""
-        later = [other for other in self.ordered if other > offset]
+        return self.next_of(self.ordered, offset)
+
+    def next_of(self, offsets: list[int], offset: int) -> int:
+        """The first of `offsets`, which are in order, after `offset`, or where the frame's own
+        part of the stack ends."""
+        later = [other for other in offsets if other > offset]
         return later[0] if later else (0 if offset < 0 else FAR)
 
     def in_memory(self, offset: int, size: int) -> bool:
@@ -341,6 +359,11 @@ class Slots:
         """What is left in memory, once `into_variables` is done."""
         held = {at: size for at, size in self.direct.items() if self.in_memory(at, size)}
         stops = {at: self.reach(at) for at in self.escaped}
+        # What a call may write is of one object, as far as to what is kept for the caller.
+        kept = sorted(self.kept)
+        for value, at in self.addresses.items():
+            if at in stops:
+                stops[at] = max(stops[at], min(at + written(value), self.next_of(kept, at)))
         return objects_of(stops, self.addresses, held, word)
 
 

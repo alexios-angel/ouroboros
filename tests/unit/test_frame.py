@@ -97,6 +97,40 @@ def test_an_address_put_by_in_a_slot_is_worked_out_whole() -> None:
     assert context.notes["frame"] == [(-120, 120)]
 
 
+def framed(body: str) -> list[tuple[int, int]]:
+    """The objects of the frame of a function."""
+    context: Any = SimpleNamespace(
+        analysis=SimpleNamespace(language=LANGUAGE, conventions=POINTER), notes={}
+    )
+    recover_frame(function(body + back("rax")), context, lambda _: None)
+    return context.notes["frame"]
+
+
+def at(name: str, offset: int) -> str:
+    """The address `offset` bytes from the stack pointer."""
+    return number(f"to_{name}", offset, 8) + add(name, "rsp", f"to_{name}")
+
+
+def called(name: str, *arguments: str) -> str:
+    types = ", ".join(["i64"] * len(arguments))
+    given = ", ".join(f"%{one}" for one in arguments)
+    return f'"high.call"({given}) <{{callee = "{name}"}}> : ({types}) -> ()\n'
+
+
+def test_a_call_that_says_how_much_it_writes_says_what_is_one_object() -> None:
+    slots = at("line", -96) + at("other", -64) + at("saved", -16) + number("size", 40, 8)
+    others = slots + store("saved", "rdi") + store("rdi", "other")
+    apart, whole = [(-96, 32), (-64, 48)], [(-96, 80)]
+    assert framed(others + called("fgets", "line", "size", "rax")) == whole
+    assert framed(others + called("puts", "line", "size", "rax")) == apart
+    assert framed(others + called("fgets", "line", "rax", "size")) == apart
+    assert framed(others + called("read", "line", "rdi", "size")) == apart
+    assert framed(others + called("read", "rdi", "line", "size")) == whole
+    # What is kept for the caller is in no object.
+    far = others + number("much", 4096, 8)
+    assert framed(far + called("fgets", "line", "much", "rax")) == whole
+
+
 def is_pointer(op: Operation) -> bool:
     return isinstance(op, InputOp) and op.varnode.key == RSP
 

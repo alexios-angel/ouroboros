@@ -31,7 +31,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Region
 from xdsl.rewriter import Rewriter
 
-from ouroboros.abi import printf
+from ouroboros.abi import printf, prototypes
 from ouroboros.abi.profiles import Conventions
 from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core import native
@@ -165,6 +165,8 @@ class Told(NamedTuple):
     reals: list[Place]
     # The numbers `flat.py` writes the names of `GUARD_FAILURES` as.
     guards: tuple[int, ...]
+    # `WRITES` of `abi/prototypes.py`, each name as the number `flat.py` writes it as.
+    writes: list[tuple[int, int, int]]
     # Whether memory holds the highest byte of a number first.
     memory_bigendian: bool
     # The registers known to hold a number when a function starts, each with the number.
@@ -204,6 +206,7 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         next(iter(places([prototype.integer_result])), None),
         places(prototype.float_arguments),
         tuple(flat.text_number(name) for name in sorted(GUARD_FAILURES)),
+        [(flat.text_number(name), *arguments) for name, arguments in prototypes.WRITES.items()],
         language.default_space.bigendian,
         [(places([name])[0], held) for name, held in conventions.entered.items()],
         flat.text_number(NO_PCODE),
@@ -217,9 +220,8 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
     # one name are not for the twin. With no stack pointer the Python has its say.
     if len(set(names)) != len(names) or not pointer or not held or abs(extra_pop) >= 1 << 63:
         return None
-    # ponytail: the twin keeps the slots of a stack frame apart from every space of the
-    # language, and the Python knows them by the name `stack`. A language with a space of
-    # that name is left to the Python; none of Ghidra's has one.
+    # ponytail: a language with a space named `stack`, as the Python calls the slots of a
+    # frame, is left to the Python; none of Ghidra's has one.
     return None if STACK in names else told
 
 
