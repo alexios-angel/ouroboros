@@ -32,6 +32,7 @@ from ouroboros.passes.c_idioms import (
     turned_test,
     variable,
 )
+from ouroboros.passes.c_leaps import leapt
 from ouroboros.passes.c_loops import apart, meets, set_inside, statements_before
 from ouroboros.passes.c_variables import (
     assignment,
@@ -438,7 +439,9 @@ def flattened(op: Operation, ends: Set[Operation]) -> bool:
     if isinstance(op, c.ExprOp):
         return kept_else(op) or passed_on(op)
     if isinstance(op, c.IfOp):
-        return joined(op) or ended_alike(op) or one_value(op) or either(op, ends) or second(op)
+        if leapt(op) or joined(op) or ended_alike(op):
+            return True
+        return one_value(op) or either(op, ends) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):
         return asked_first(op)
     return isinstance(op, c.DoOp) and asked_last(op)
