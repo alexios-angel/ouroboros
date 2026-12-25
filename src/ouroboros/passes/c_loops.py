@@ -9,7 +9,7 @@ from itertools import takewhile
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp
-from xdsl.ir import Operation, Region, SSAValue
+from xdsl.ir import IRNode, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
@@ -100,6 +100,45 @@ def early_way_out(loop: c.WhileOp) -> c.IfOp | None:
     body = loop.body.block
     guard = way_out(loop, next((op for op in body.ops if isinstance(op, c.IfOp)), None))
     return None if guard is body.last_op else guard
+
+
+def equal(one: Operation, other: Operation) -> bool:
+    """Whether two statements, each in a block of its own, are one written twice."""
+    block, beside = one.parent_block(), other.parent_block()
+    assert block is not None and beside is not None
+    known: dict[IRNode | SSAValue, IRNode | SSAValue] = {block: beside}
+    return one.is_structurally_equivalent(other, known)
+
+
+def stays_in(statement: Operation) -> bool:
+    """Whether no `break` or `continue` in a statement is about a loop around it."""
+    return not any(
+        isinstance(op, c.BreakOp | c.ContinueOp)
+        and ((to := target(op)) is None or not statement.is_ancestor(to))
+        for op in statement.walk()
+    )
+
+
+def unrotated(loop: c.WhileOp) -> None:
+    """`a; while (1) { b; a; }` as `while (1) { a; b; }`, as was written before a compiler
+    had the loop begin with its second half."""
+    test, before = expression(loop.cond), statements_before(loop)
+    if not isinstance(test, c.ConstOp) or not test.value.data or jumps(loop, c.ContinueOp):
+        return
+    body = list(loop.body.block.ops)
+    twice = list(
+        takewhile(
+            lambda pair: equal(*pair) and stays_in(pair[1]),
+            zip(reversed(before), reversed(body), strict=False),
+        )
+    )
+    first = loop.body.block.first_op
+    if not twice or first is None or len(twice) == len(body):
+        return
+    for once, again in reversed(twice):
+        Rewriter.erase_op(once)
+        again.detach()
+        loop.body.block.insert_op_before(again, first)
 
 
 def set_before(loop: c.WhileOp) -> None:
@@ -587,6 +626,10 @@ class Loops:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
+        # A loop comes before those it holds and those ahead of it, which may be written twice.
+        for op in list(module.walk(reverse=True)):
+            if isinstance(op, c.WhileOp) and op.parent is not None:
+                unrotated(op)
         lives = lives_of(function, steps=True)
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):

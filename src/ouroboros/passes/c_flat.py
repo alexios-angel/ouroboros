@@ -13,7 +13,7 @@ from collections.abc import Set
 from typing import TypeGuard, cast
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
-from xdsl.ir import Attribute, Block, IRNode, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
@@ -33,7 +33,7 @@ from ouroboros.passes.c_idioms import (
     variable,
 )
 from ouroboros.passes.c_leaps import leapt
-from ouroboros.passes.c_loops import apart, meets, set_inside, statements_before
+from ouroboros.passes.c_loops import apart, equal, meets, set_inside, statements_before
 from ouroboros.passes.c_variables import (
     assignment,
     away,
@@ -102,14 +102,6 @@ def joined(branch: c.IfOp) -> bool:
     Rewriter.erase_op(inner)
     branch.then.block.add_ops(held)
     return True
-
-
-def equal(one: Operation, other: Operation) -> bool:
-    """Whether two statements, each in a block of its own, are one written twice."""
-    block, beside = one.parent_block(), other.parent_block()
-    assert block is not None and beside is not None
-    known: dict[IRNode | SSAValue, IRNode | SSAValue] = {block: beside}
-    return one.is_structurally_equivalent(other, known)
 
 
 def ended_alike(branch: c.IfOp) -> bool:

@@ -193,6 +193,96 @@ def test_a_test_turned_round_asks_the_same() -> None:
     assert nine(">=").startswith("if (x < 9) {")
 
 
+def twice(
+    begins: Callable[[Turn], None], ends: Callable[[Turn], None], first: Made | None = None
+) -> str:
+    """`begins; while (1) { if (x) return 1; s(); ends; }`, printed after the loop pass."""
+    f = Turn()
+    begins(f)
+    with f.loop(f.const(1)):
+        with f.branch(first(f) if first else f.read(f.x)):
+            f.returning(f.const(1))
+        f.statement(f.call("s"))
+        ends(f)
+    return " ".join(f.printed("c_loops").split()).partition("uint32_t y; ")[2]
+
+
+def reading(f: Turn) -> None:
+    """`x = t(); while (1) { if (y) break; u(); }`, which ends in a loop of its own."""
+    f.statement(f.assign(f.x, f.call("t")))
+    with f.loop(f.const(1)):
+        with f.branch(f.read(f.y)):
+            f.jump(c.BreakOp)
+        f.statement(f.call("u"))
+
+
+def test_what_a_loop_begins_with_is_written_once() -> None:
+    once = twice(reading, reading)
+    assert once.count("t()") == once.count("u()") == 1
+    assert once.startswith("while (1) { x = t(); while (!y) { u(); } if (x) return 1; s(); }")
+
+
+def test_a_loop_ahead_is_compared_as_it_was_written() -> None:
+    """`x = t(); while (1) { if (y) break; x = t(); }` before a loop that ends with the
+    `while` alone, which the one ahead is no longer once its own first line is in it."""
+
+    def skipping(f: Turn) -> None:
+        with f.loop(f.const(1)):
+            with f.branch(f.read(f.y)):
+                f.jump(c.BreakOp)
+            f.statement(f.assign(f.x, f.call("t")))
+
+    def first(f: Turn) -> None:
+        f.statement(f.assign(f.x, f.call("t")))
+        skipping(f)
+
+    text = twice(first, skipping)
+    assert text.startswith("x = t(); while (1) { while (!y) { x = t(); }"), text
+
+
+def test_only_what_stands_right_before_a_loop_and_ends_it_is_written_once() -> None:
+    def other(f: Turn) -> None:
+        f.statement(f.call("v"))
+
+    def setting(f: Turn) -> None:
+        f.statement(f.assign(f.y, f.const(3)))
+
+    def more(f: Turn) -> None:
+        other(f)
+        setting(f)
+
+    assert twice(setting, other).startswith("y = 3; while (1) {")
+    assert twice(more, setting).startswith("v(); while (1) { y = 3;")
+    assert twice(more, lambda f: (setting(f), other(f))).startswith("v(); y = 3; while (1) {")
+
+
+def test_a_loop_that_goes_on_past_its_end_stays() -> None:
+
+    def going_on(f: Turn) -> SSAValue:
+        with f.branch(f.read(f.y)):
+            f.jump(c.ContinueOp)
+        return f.read(f.x)
+
+    assert twice(reading, reading, first=going_on).startswith("x = t();")
+
+
+def test_a_way_out_is_not_written_once_for_two_loops() -> None:
+    """Both read `if (x) break;`, and leave another loop each."""
+
+    def leaving(f: Turn) -> None:
+        f.statement(f.call("s"))
+        with f.branch(f.read(f.x)):
+            f.jump(c.BreakOp)
+
+    f = Turn()
+    with f.loop(f.const(1)):
+        leaving(f)
+        with f.loop(f.const(1)):
+            f.statement(f.call("u"))
+            leaving(f)
+    assert f.printed("c_loops").count("s()") == 2
+
+
 def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
     """`while (1) { *(p + a) = x; if (*(p + a) == *(q + b)) break; s(); }`, whose first two
     statements are one where neither place reaches into the other."""
