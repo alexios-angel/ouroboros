@@ -19,9 +19,7 @@ uint32_t v[5] = {3, 0xffffffff, 6, 0, 9};
 int32_t next(void)
 {
     if ((int32_t)(int8_t)*(uint8_t *)left == 0) return 0xffffffff;
-    uint64_t local_1 = left;
-    left = local_1 + 1;
-    return (int8_t)*(uint8_t *)local_1;
+    return (int8_t)*(uint8_t *)left++;
 }
 
 int32_t counted(uint32_t param_1)

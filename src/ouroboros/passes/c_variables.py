@@ -30,6 +30,7 @@ from ouroboros.passes.c_idioms import (
     negated,
     number,
     onward,
+    same,
     sunk,
     tree,
     turned_test,
@@ -285,6 +286,68 @@ def folded(before: Operation, statement: Operation) -> bool:
     return True
 
 
+def low(value: SSAValue, wide: int) -> Operation:
+    """What works out the lowest `wide` bits of a whole number, past the casts that keep
+    those."""
+    while (
+        isinstance(made := value.owner, c.CastOp) and min(bits(value), bits(made.operand)) >= wide
+    ):
+        value = made.operand
+    return cast(Operation, value.owner)
+
+
+def stepped_from(value: SSAValue, wide: int) -> tuple[c.ReadOp, StringAttr] | None:
+    """What `value` is one more or one less than, in its lowest `wide` bits, and which."""
+    total = low(value, wide)
+    if not isinstance(total, c.BinaryOp) or total.op.data not in ("+", "-"):
+        return None
+    read = low(total.lhs, wide)
+    return (read, total.op) if isinstance(read, c.ReadOp) and number(total.rhs) == 1 else None
+
+
+def stepped_past(before: Operation | None, statement: Operation) -> None:
+    """`t = p; p = t + 1;` as `t = p++;`, and `t = p + 1; p = t;` as `t = ++p;`, where `p`
+    is not a variable of the function's own: the steps of those tell what a loop counts."""
+    first, second = assignment(before), assignment(statement)
+    wide = 0 if second is None else bits(second.place)
+    if first is None or second is None or not wide or bits(first.place) < wide:
+        return
+    read, again = low(first.value, wide), low(second.value, wide)
+    post = stepped_from(second.value, wide)
+    found = post or stepped_from(first.value, wide)
+    if found is None or (post is None and bits(first.place) > wide):
+        return
+    read, again = (read, found[0]) if post else (found[0], again)
+    if not isinstance(read, c.ReadOp) or own(read.place) or not same(read.place, second.place):
+        return
+    if not isinstance(again, c.ReadOp) or again.place is not first.place:
+        return
+    step = c.StepOp(
+        operands=[read.place],
+        properties={"op": found[1], "post": IntAttr(int(post is not None))},
+        result_types=[read.result.type],
+    )
+    if post:
+        Rewriter.replace_op(read, step)
+    else:
+        put(first, step)
+    Rewriter.erase_op(statement)
+
+
+def put(assign: c.AssignOp, step: c.StepOp) -> None:
+    """Have a statement set its place to what `step` gives, as a number of its own type."""
+    old, block = assign.value, assign.parent_block()
+    assert block is not None
+    made: Operation = step
+    block.insert_op_before(made, assign)
+    if old.type != step.result.type:
+        made = c.CastOp(operands=[step.result], result_types=[old.type])
+        block.insert_op_before(made, assign)
+    # What works out the place stays with the step.
+    assign.set_operands([assign.place, made.results[0]])
+    drop(old)
+
+
 def fold(block: Block) -> None:
     """Fold each statement into the next where `folded` allows, first to last."""
     statement = block.first_op
@@ -380,6 +443,8 @@ class Copies:
             elif isinstance(op, c.WhileOp):
                 sunk(op)
         for block in statement_blocks(module):
+            for statement in list(block.ops)[1:]:
+                stepped_past(statement.prev_op, statement)
             fold(block)
 
 

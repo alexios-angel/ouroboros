@@ -184,6 +184,19 @@ def stepped(assign: c.AssignOp) -> None:
     drop(one.results[0])
 
 
+def stepped_first(total: c.BinaryOp) -> None:
+    """`p++ + 1` as `++p`, and `p-- - 1` as `--p`."""
+    step = total.lhs.owner
+    if not isinstance(step, c.StepOp) or not step.post.data or total.op != step.op:
+        return
+    if number(total.rhs) == 1 and total.result.type == step.result.type:
+        one = total.rhs
+        step.properties["post"] = IntAttr(0)
+        total.result.replace_all_uses_with(step.result)
+        Rewriter.erase_op(total)
+        drop(one)
+
+
 def logical(select: c.SelectOp) -> None:
     """`t ? 1 : u` as `t || u` and `t ? u : 0` as `t && u`, and `t ? 0 : u` and
     `t ? u : 1` as the same with `t` turned over, where `u` is a truth: each works out
@@ -420,6 +433,7 @@ class Operators:
                 pushed(op)
             elif isinstance(op, c.BinaryOp):
                 mirrored(op)
+                stepped_first(op)
             elif isinstance(op, c.CastOp) and through(op):
                 implied(op, returns)
             elif isinstance(op, c.SubscriptOp):

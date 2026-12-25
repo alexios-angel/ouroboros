@@ -69,9 +69,7 @@ int32_t enough(uint32_t param_1, int32_t param_2)
 int32_t next(void)
 {
     if ((int32_t)(int8_t)*(uint8_t *)input == 0) return 0xffffffff;
-    uint64_t local_1 = input;
-    input = local_1 + 1;
-    return (int8_t)*(uint8_t *)local_1;
+    return (int8_t)*(uint8_t *)input++;
 }
 
 int32_t spaces(uint64_t param_1)
