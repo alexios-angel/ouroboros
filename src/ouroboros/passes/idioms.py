@@ -22,17 +22,25 @@ one more than that floor, and a compiler adds the one back: from the sign of
 negative number. A power of two needs no multiplier: a negative `x` is raised
 by one less than the power before the shift.
 
+Another family is the comparison of floating point numbers. A processor
+answers one in several flags, and one of them says that a side is no number,
+so C's `!(b <= a)` comes out as `isnan(a) || isnan(b) || a < b`. Two sides
+stand in one of six ways to each other, and a value made of such flags is
+known by the ways it is true in.
 The pass is not in the default list, because it changes the C of committed
 goldens. Name it after `known_bits` in a pipeline file to use it.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from itertools import product
 
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import SSAValue
 
+from ouroboros.core.floating import decode
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import Compute, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
@@ -527,6 +535,92 @@ def narrow_division(op: Compute, b: Builder) -> SSAValue | None:
         d = narrow_number(sides[1], b.size)
         if d is not None:
             return b.op(name, x[0], b.const(d))
+    return None
+
+
+# The ways two floating point numbers can stand to each other, one bit for each.
+_LESS, _EQUAL, _GREATER, _FIRST_NAN, _SECOND_NAN, _BOTH_NAN = (1 << way for way in range(6))
+_EVERY_WAY = 63
+# The ways each comparison of `a` with `b` is true in, and with the sides exchanged.
+_WAYS = {
+    "FLOAT_LESS": (_LESS, _GREATER),
+    "FLOAT_LESSEQUAL": (_LESS | _EQUAL, _GREATER | _EQUAL),
+    "FLOAT_EQUAL": (_EQUAL, _EQUAL),
+    "FLOAT_NOTEQUAL": (_EVERY_WAY & ~_EQUAL, _EVERY_WAY & ~_EQUAL),
+}
+_JOINS = frozenset({"BOOL_OR", "INT_OR", "BOOL_AND", "INT_AND"})
+# How far up a value is read. What compilers write for one comparison is five deep.
+_DEEPEST = 6
+
+
+def _compared(value: SSAValue, depth: int = _DEEPEST) -> tuple[SSAValue, SSAValue] | None:
+    """The two sides of the first floating point comparison `value` is made of."""
+    name, owner = name_of(value), value.owner
+    if not isinstance(owner, Compute) or not depth:
+        return None
+    if name in _WAYS:
+        return owner.inputs[0], owner.inputs[1]
+    if name in _JOINS or name == "BOOL_NEGATE":
+        return next(filter(None, (_compared(each, depth - 1) for each in owner.inputs)), None)
+    return None
+
+
+def _ways(value: SSAValue, sides: tuple[SSAValue, SSAValue], depth: int = _DEEPEST) -> int | None:
+    """The ways `sides` can stand in for which `value` is true, if they alone decide it."""
+    name, owner = name_of(value), value.owner
+    if not isinstance(owner, Compute) or not depth:
+        return None
+    a, b = sides
+    first = owner.inputs[0]
+    if name == "FLOAT_NAN":
+        found = _FIRST_NAN | _BOTH_NAN if same(first, a) else 0
+        return found | (_SECOND_NAN | _BOTH_NAN if same(first, b) else 0) or None
+    if name in _WAYS:
+        second = owner.inputs[1]
+        if same(first, a) and same(second, b):
+            return _WAYS[name][0]
+        return _WAYS[name][1] if same(first, b) and same(second, a) else None
+    if name != "BOOL_NEGATE" and name not in _JOINS:
+        return None
+    found = [_ways(each, sides, depth - 1) for each in owner.inputs]
+    parts = [ways for ways in found if ways is not None]
+    if len(parts) < len(found):
+        return None
+    if name == "BOOL_NEGATE":
+        return _EVERY_WAY & ~parts[0]
+    return parts[0] | parts[1] if name in ("BOOL_OR", "INT_OR") else parts[0] & parts[1]
+
+
+def _is_number(value: SSAValue) -> bool:
+    """Whether a value is a constant that is no NaN."""
+    bits = constant(value)
+    number = None if bits is None else decode(bits, size_of(value))
+    return number is not None and not math.isnan(number)
+
+
+@rule(GROUP, "FLOAT_NAN")
+def nan_of_number(op: Compute, b: Builder) -> SSAValue | None:
+    """A constant that is a number is no NaN."""
+    return b.const(0) if _is_number(op.inputs[0]) else None
+
+
+@rule(GROUP, *sorted(_JOINS))
+def one_comparison(op: Compute, b: Builder) -> SSAValue | None:
+    """Several flags of one floating point comparison, as the comparison they come to."""
+    sides = _compared(op.result) if b.size == 1 else None
+    ways = None if sides is None else _ways(op.result, sides)
+    if sides is None or ways is None:
+        return None
+    possible = _EVERY_WAY
+    if _is_number(sides[0]):
+        possible &= ~(_FIRST_NAN | _BOTH_NAN)
+    if _is_number(sides[1]):
+        possible &= ~(_SECOND_NAN | _BOTH_NAN)
+    for (name, true_in), at in product(_WAYS.items(), (0, 1)):
+        if not (ways ^ true_in[at]) & possible:
+            return b.op(name, sides[at], sides[1 - at])
+        if not (ways ^ ~true_in[at]) & possible:
+            return b.op("BOOL_NEGATE", b.op(name, sides[at], sides[1 - at]))
     return None
 
 
