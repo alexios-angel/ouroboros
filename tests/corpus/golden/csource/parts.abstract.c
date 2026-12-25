@@ -106,17 +106,20 @@ int32_t widest(uint32_t *param_1, int32_t param_2, int32_t param_3)
     return local_2;
 }
 
-static int32_t worked_part_1(uint8_t *param_1, int32_t param_2)
+static uint8_t * worked_part_1(uint8_t *param_1, int32_t *param_2)
 {
     for (int32_t local_1 = 0; local_1 < 3; local_1++) {
-        if (param_2 >= 1000) continue;
-        if ((uint32_t)(param_2 % 3) != 0) {
-            param_2 = worked(param_1 + 1, param_2);
+        if (*param_2 >= 1000) continue;
+        if ((uint32_t)(*param_2 % 3) != 0) {
+            *param_2 = worked(param_1 + 1, *param_2);
         } else {
-            param_2 += 2;
+            *param_2 += 2;
         }
     }
-    return param_2;
+    while ((int32_t)(int8_t)param_1[1] != 0 && (int32_t)(int8_t)*param_1 != 41) {
+        param_1++;
+    }
+    return param_1;
 }
 
 int32_t worked(uint8_t *param_1, int32_t param_2)
@@ -131,10 +134,7 @@ int32_t worked(uint8_t *param_1, int32_t param_2)
             param_2 *= 2;
             break;
         case 40:
-            param_2 = worked_part_1(param_1, param_2);
-            while ((int32_t)(int8_t)param_1[1] != 0 && (int32_t)(int8_t)*param_1 != 41) {
-                param_1++;
-            }
+            param_1 = worked_part_1(param_1, &param_2);
             break;
         case 41:
             return param_2;

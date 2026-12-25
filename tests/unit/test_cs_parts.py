@@ -303,10 +303,10 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "a call that is about its caller": (calling("jump"), calling("setjmp")),
     "a register nobody set": (naming("in_use", 0x1000), naming("in_RDI", None)),
     "a table read elsewhere": (reading_a_table(False), reading_a_table(True)),
-    "two variables that go on": (giving("a b", 1), giving("a b", 2)),
+    "more than three variables that go on": (giving("a b c d", 3), giving("a b c d", 4)),
     "more than six variables": (told("a b c d e", loops=5), told("a b c d e f", loops=6)),
     "more than six with the one that goes on": (handing("a b c d"), handing("a b c d e")),
-    "too little saved": (told("a b", loops=2), told("a b c", loops=2)),
+    "too little saved": (told("a b c", loops=2), told("a b c d", loops=2)),
     "too little work": (told("", branches=3), told("", branches=2)),
 }
 
@@ -389,6 +389,80 @@ def test_what_is_read_only_past_the_end_of_the_program_is_not_given_back() -> No
     whole, part = split(f)
     assert "                    f_part_1(t);\n                    exit();\n" in whole
     assert part.startswith("void f_part_1(uint32_t t)\n")
+
+
+def test_all_but_one_of_what_goes_on_are_set_where_they_lie() -> None:
+    """What is given back is one that need not be told, where there is such a one."""
+    f = Deep()
+    x, y = f.locals("x y")
+    with f.deep(branches=0, reads=[x, y]):
+        f.set(y)
+        with f.branches(3):
+            f.statement(f.assign(x, f.binary("+", f.read(x), f.const(1))))
+            f.set(y)
+    whole, part = split(f)
+    assert "y = f_part_1(t, &x);\n                return seen(x, y);\n" in whole
+    assert part.startswith("uint32_t f_part_1(uint32_t t, uint32_t *x)\n{\n    uint32_t y;\n")
+    assert "                *x = *x + 1;\n" in part and part.endswith("    return y;\n}\n")
+
+
+def test_what_it_sets_on_every_way_and_never_reads_is_still_told_where_to_lie() -> None:
+    f = Deep()
+    x, y = f.locals("x y")
+
+    def setting() -> None:
+        f.set(x, y)
+        with f.branches(2):
+            f.tell()
+
+    with f.deep(branches=0, reads=[x, y]):
+        either(f, f.read(f.t), setting, lambda: f.set(x, y))
+    whole, part = split(f)
+    assert "x = f_part_1(t, &y);\n                return seen(x, y);\n" in whole
+    assert part.startswith("uint32_t f_part_1(uint32_t t, uint32_t *y)\n{\n    uint32_t x;\n")
+    assert part.count("*y = 1;") == 2
+
+
+def clearing(size: int, first: bool = True, after: bool = False, kept: bool = False) -> list[str]:
+    """What becomes of an array of 16 bytes that is cleared in part or whole and then read,
+    or the other way round, with an item read after it or its address handed on."""
+    f = Deep()
+    table = f.local("table", c.ArrayType(U32, IntAttr(4)))
+
+    def start() -> SSAValue:
+        return f.add(c.ReadOp(operands=[table], result_types=[c.PointerType(U32)]))
+
+    def clear() -> None:
+        f.statement(f.call("memset", start(), f.const(0), f.const(size)))
+
+    with f.deep(branches=0):
+        if first:
+            clear()
+        with f.branches(3):
+            used = [f.read(f.item(table)), *([start()] if kept else [])]
+            f.statement(f.call("g", *used))
+        if not first:
+            clear()
+    if after:
+        f.returning(f.read(f.item(table)))
+    return split(f)
+
+
+def test_an_array_it_clears_first_and_alone_uses_is_its_own() -> None:
+    whole, part = clearing(16)
+    assert "f_part_1(t);" in whole
+    assert part.startswith(
+        "void f_part_1(uint32_t t)\n{\n    uint32_t table[4];\n\n    memset(table, 0, 16);\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [clearing(12), clearing(16, first=False), clearing(16, after=True), clearing(16, kept=True)],
+    ids=["cleared in part", "read before", "read after", "its address kept"],
+)
+def test_any_other_array_is_handed_to_it(parts: list[str]) -> None:
+    assert "f_part_1(t, table);" in parts[0]
 
 
 def body(text: str) -> str:

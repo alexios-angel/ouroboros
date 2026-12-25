@@ -3,9 +3,9 @@
 Work that stands several loops and branches deep is hard to follow where it stands, as
 whoever reads it has to keep all that is around it in mind. People give such work a name
 and a function. This pass does so where the work is told little and tells little: it is
-handed a few variables at the most, and sets at most one that is read after it. The work
-becomes a function that takes the first and gives the last back, and a call of that
-stands in its place.
+handed a few variables at the most, and sets few that are read after it. The work becomes
+a function that takes the first and gives one of the last back, and a call of that stands
+in its place. The others it sets it is told the address of.
 
 What this saves is counted as cognitive complexity counts it: each loop, choice and
 branch costs one more for each other it stands in, so work taken out of three of them
@@ -15,7 +15,8 @@ through again.
 
 The work is a run of statements that control enters at the first and leaves at the last:
 no jump in it goes elsewhere. An array, a structure, and a variable whose address is taken
-are handed over by address.
+are handed over by address. An array that only the work uses, and clears before it does,
+is declared in the function that is made.
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c
 from ouroboros.passes.c_build import TreeBuilder
 from ouroboros.passes.c_convert import UNSET
-from ouroboros.passes.c_idioms import LOOPS, target, variable
+from ouroboros.passes.c_idioms import LOOPS, expression, number, target, variable
+from ouroboros.passes.c_pointers import size_of
 from ouroboros.passes.c_variables import (
     NOTHING,
     Live,
@@ -50,9 +52,11 @@ from ouroboros.passes.context import FunctionContext
 
 # The most variables a function made here is handed: as many as fit in registers on x86-64.
 HANDED = 6
+# The most of them that are handed over by where they are, for the part to set.
+POINTED = 2
 # What taking work out has to save at the least, less one for each variable the call names,
 # and what the work has to cost at the least as a function by itself.
-SAVED = 3
+SAVED = 2
 ALONE = 4
 # Functions that are about the one that calls them: its stack, or a place in it to come back
 # to.
@@ -67,6 +71,8 @@ class Part:
     # The variables it is handed, and the one it gives back, if any.
     handed: list[SSAValue]
     given: SSAValue | None
+    # The other variables it sets that are read after it: handed over by where they are.
+    pointed: Live
     saved: int
 
 
@@ -147,6 +153,7 @@ class Parts:
         ]
         self.places = frozenset(self.order)
         self.apart = frozenset(place for place in self.order if stays(place))
+        self.cleared = frozenset(place for place in self.apart if indexed(place))
         self.lives = Lives(frozenset(place for place in self.order if variable(place)), ends)
         self.most = sum(costs(op, 0)[1] for op in function.body.block.ops) - made * ALONE
 
@@ -201,20 +208,34 @@ class Parts:
         )
         return Told(used, sets, asked, places - onward, *costs(statement, deep))
 
+    def begins(self, place: SSAValue, ops: list[Operation]) -> bool:
+        """Whether an array is used by these statements alone, the first of which to do so
+        clears it, so that it can as well be theirs."""
+        if place not in self.cleared:
+            return False
+        using = [op for op in ops if any(op.is_ancestor(use.operation) for use in place.uses)]
+        held = all(any(op.is_ancestor(use.operation) for op in using) for use in place.uses)
+        return held and clears(using[0], place)
+
     def part(self, ops: list[Operation], run: Told, handed: Live, saved: int) -> Part | None:
         """Statements in a row as a part, where they are told and tell little enough and
         that saves enough."""
-        given = run.sets & self.lives.after[ops[-1]]
-        handed |= {place for place in given if by_address(place) or place not in run.sure}
-        given = frozenset(place for place in given if not by_address(place))
-        saved -= len(handed) + len(given)
-        if saved < SAVED or run.cost < ALONE or len(handed) > HANDED or len(given) > 1:
+        set_here = run.sets & self.lives.after[ops[-1]]
+        handed |= {place for place in set_here if by_address(place) or place not in run.sure}
+        # Best given back is one that need not be handed over as well.
+        back = [place for place in self.order if place in set_here and not by_address(place)]
+        given = min(back, key=lambda place: place in handed, default=None)
+        pointed = frozenset(place for place in back if place is not given)
+        handed |= pointed
+        handed -= {place for place in handed if self.begins(place, ops)}
+        saved -= len(handed) + (given is not None)
+        if saved < SAVED or run.cost < ALONE or len(handed) > HANDED or len(pointed) > POINTED:
             return None
         inside = {op for statement in ops for op in statement.walk()}
         if any(is_table(place) and read_outside(place, inside) for place in run.used):
             return None
         in_order: list[SSAValue] = [place for place in self.order if place in handed]
-        return Part(ops, in_order, next(iter(given), None), saved)
+        return Part(ops, in_order, given, pointed, saved)
 
 
 def costs(statement: Operation, deep: int) -> tuple[int, int]:
@@ -230,6 +251,43 @@ def is_table(place: SSAValue) -> bool:
 
 def read_outside(place: SSAValue, inside: set[Operation]) -> bool:
     return any(use.operation not in inside for use in place.uses)
+
+
+def cleared_by(use: Use) -> int:
+    """How many bytes from the start of an array a call sets that is handed the array, by a
+    use of its address."""
+    call = use.operation
+    while isinstance(call, c.CastOp) and call.result.uses.get_length() == 1:
+        use = next(iter(call.result.uses))
+        call = use.operation
+    if not isinstance(call, c.CallOp) or call.callee is None or use.index:
+        return 0
+    return (number(call.arguments[2]) or 0) if call.callee.data == "memset" else 0
+
+
+def indexed(place: SSAValue) -> bool:
+    """Whether an array is only ever indexed or cleared, so that nothing keeps its address."""
+    return is_array(place) and all(
+        isinstance(op := use.operation, c.ReadOp)
+        and all(
+            (isinstance(at.operation, c.SubscriptOp) and not at.index) or cleared_by(at)
+            for at in op.result.uses
+        )
+        for use in place.uses
+    )
+
+
+def clears(statement: Operation, place: SSAValue) -> bool:
+    """Whether all a statement does is to set the whole of an array."""
+    if not isinstance(statement, c.ExprOp) or not isinstance(
+        expression(statement.regions[0]), c.CallOp
+    ):
+        return False
+    reads = [use.operation for use in place.uses if statement.is_ancestor(use.operation)]
+    kind = c.held(place)
+    assert isinstance(kind, c.ArrayType)
+    size = kind.count.data * (size_of(kind.element) or 0)
+    return len(reads) == 1 and any(cleared_by(use) >= size > 0 for use in reads[0].results[0].uses)
 
 
 def stays(place: SSAValue) -> bool:
@@ -279,7 +337,7 @@ class Maker(TreeBuilder):
     def called(self) -> SSAValue:
         """The call, set to the variable that is given back."""
         handed = [
-            self.address(place) if by_address(place) and not is_array(place) else self.read(place)
+            self.address(place) if self.far(place) and not is_array(place) else self.read(place)
             for place in self.part.handed
         ]
         properties = {"callee": StringAttr("")}
@@ -287,17 +345,21 @@ class Maker(TreeBuilder):
         value = self.add(call)
         return value if self.part.given is None else self.assignment(self.part.given, value)
 
+    def far(self, place: SSAValue) -> bool:
+        """Whether the part is told where a variable is, and not what it holds."""
+        return by_address(place) or place in self.part.pointed
+
     def parameter(self, place: SSAValue) -> SSAValue:
         """A parameter that is what the part has as `place`, or holds where that is."""
         kind = c.held(place)
         if isinstance(kind, c.ArrayType):
             kind = c.PointerType(kind.element)
-        elif by_address(place):
+        elif self.far(place):
             kind = c.PointerType(kind)
         properties = {"sym_name": cast(c.ParamOp | c.LocalOp, place.owner).sym_name}
         param = c.ParamOp(properties=properties, result_types=[c.LValueType(kind)])
         self.emit(param)
-        if by_address(place):
+        if self.far(place):
             for use in [use for use in place.uses if use.operation in self.inside]:
                 self.reached(use, param.result)
         else:
@@ -379,8 +441,8 @@ def in_order(
 
 def names(function: c.FuncOp, program: ProgramDB) -> Iterator[str]:
     """Names for what is taken out of a function that nothing in the program has."""
-    for number in count(1):
-        name = f"{function.sym_name.data}_part_{number}"
+    for nth in count(1):
+        name = f"{function.sym_name.data}_part_{nth}"
         if not (program.function_named(name) or program.symbol_named(name)):
             yield name
 
