@@ -33,8 +33,9 @@ from ouroboros.passes.c_idioms import (
     variable,
 )
 from ouroboros.passes.c_leaps import leapt
-from ouroboros.passes.c_loops import apart, equal, meets, set_inside, statements_before
+from ouroboros.passes.c_loops import equal, meets, set_inside, statements_before
 from ouroboros.passes.c_variables import (
+    apart,
     assignment,
     away,
     effects,

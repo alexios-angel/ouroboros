@@ -16,9 +16,9 @@ from xdsl.rewriter import Rewriter
 from ouroboros.dialects import c
 from ouroboros.passes.c_build import TreeBuilder
 from ouroboros.passes.c_idioms import bits, expression, number, reads, tree, variable
-from ouroboros.passes.c_loops import always_works, sets, uncast
+from ouroboros.passes.c_loops import always_works, sets
 from ouroboros.passes.c_pointers import INT
-from ouroboros.passes.c_variables import assignment
+from ouroboros.passes.c_variables import assignment, uncast
 from ouroboros.passes.cs_loops import copy_of, positive, times
 
 

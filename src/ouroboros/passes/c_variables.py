@@ -20,6 +20,7 @@ from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
+from ouroboros.passes.c_eval import fit
 from ouroboros.passes.c_idioms import (
     LOOPS,
     bits,
@@ -172,6 +173,55 @@ def waiting(read: c.ReadOp) -> set[Operation] | None:
     return found
 
 
+def uncast(address: SSAValue) -> SSAValue:
+    """What an address is made of by casts that keep all of it."""
+    while isinstance(made := address.owner, c.CastOp) and bits(made.operand) in (0, 64):
+        address = made.operand
+    return address
+
+
+def spot(place: SSAValue) -> tuple[SSAValue | None, int] | None:
+    """Where a place is: how many bytes past what a variable holds or an array starts at, or,
+    with None for that, its address."""
+    owner = place.owner
+    if isinstance(owner, c.NameOp):
+        return None if owner.address is None else (None, owner.address.data)
+    if not isinstance(owner, c.DerefOp):
+        return None
+    base, past = uncast(owner.pointer), 0
+    if isinstance(total := base.owner, c.BinaryOp) and total.op.data == "+" and bits(base) == 64:
+        base, past = uncast(total.lhs), fit(number(total.rhs) or 0, (64, True, 0))
+        if number(total.rhs) is None:
+            return None
+    read = base.owner
+    own = isinstance(read, c.ReadOp) and isinstance(read.place.owner, c.LocalOp | c.ParamOp)
+    return (read.place, past) if own else None
+
+
+def apart(a: SSAValue, b: SSAValue) -> bool:
+    """Whether two places are whole numbers at addresses the program names, or at so many
+    bytes from the same one, of which neither reaches into the other."""
+    x, y = spot(a), spot(b)
+    if x is None or y is None or x[0] is not y[0] or not bits(a) or not bits(b):
+        return False
+    first, second = sorted([(x[1] * 8, bits(a)), (y[1] * 8, bits(b))])
+    return sum(first) <= second[0]
+
+
+def told(op: Operation, work: list[Operation]) -> bool:
+    """Whether an operation may read what `work` changes: any memory where that calls
+    something, and else not what is certainly elsewhere than the places it sets."""
+    if not memory([op]):
+        return False
+    made = [each for each in work if effects([each])]
+    return not (
+        isinstance(op, c.ReadOp)
+        and all(
+            isinstance(each, c.AssignOp | c.StepOp) and apart(op.place, each.place) for each in made
+        )
+    )
+
+
 def movable(assign: c.AssignOp, read: c.ReadOp, region: Region) -> bool:
     """Whether the value `assign` sets can be worked out where `read` reads it: moved,
     nothing it does or reads may change places with what the statement does."""
@@ -182,7 +232,7 @@ def movable(assign: c.AssignOp, read: c.ReadOp, region: Region) -> bool:
         for op in region.block.ops
         if op is not read and op not in on_path and not isinstance(op, c.YieldOp)
     ]
-    if effects(work) and (sometimes or effects(rest) or memory(rest)):
+    if effects(work) and (sometimes or effects(rest) or any(told(op, work) for op in rest)):
         return False
     return not (memory(work) and effects(rest))
 

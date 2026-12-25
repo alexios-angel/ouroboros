@@ -1027,6 +1027,32 @@ def test_a_value_read_once_by_the_next_statement_is_written_there() -> None:
     )
 
 
+def named_place(f: Built, name: str, address: int | None) -> SSAValue:
+    """The global `name`, at an address where that is known."""
+    given = {} if address is None else {"address": IntAttr(address)}
+    properties = {"text": StringAttr(name)} | given
+    return f.add(c.NameOp(properties=properties, result_types=[c.LValueType(U32)]))
+
+
+def test_a_step_moves_past_what_is_certainly_elsewhere() -> None:
+    def beside(address: int | None, call: bool = False) -> str:
+        """`t = left++; h(other, t);`, with `left` at 0x100 and `other` at `address`."""
+        f = Built()
+        t = f.local("t")
+        if call:
+            f.statement(f.assign(t, f.call("f")))
+        else:
+            left = named_place(f, "left", 0x100)
+            made = c.StepOp(operands=[left], properties=STEP, result_types=[U32])
+            f.statement(f.assign(t, f.add(made)))
+        f.statement(f.call("h", f.read(named_place(f, "other", address)), f.read(t)))
+        return f.printed("c_copies")
+
+    assert "    h(other, left++);\n" in beside(0x104)
+    for text in (beside(0x102), beside(None), beside(0x104, call=True)):
+        assert "    h(other, t);\n" in text
+
+
 def test_a_call_moves_past_the_name_of_an_array() -> None:
     f = Built()
     t = f.local("t")
