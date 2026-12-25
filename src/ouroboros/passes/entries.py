@@ -3,7 +3,8 @@
 C has no loop that begins in its middle, but for a `goto` into it. A compiler makes one of
 `for (;;) { if (a) x; y; }` where it knows on the way in that `a` does not hold: control goes
 straight to `y`. Here such a loop gets a block that all ways in go through, and each turn
-too. It is handed a flag that says where to go on, and what either place is handed.
+too. It is handed a flag that says where to go on, and what either place is handed. Where the
+way in and the end of a turn choose by the same test, the block does that test instead.
 """
 
 from __future__ import annotations
@@ -17,7 +18,9 @@ from xdsl.ir import Attribute, Block, Region, SSAValue
 from ouroboros.dialects.pcode import BoolOp, ConstOp, UndefOp, int_type
 from ouroboros.passes.cfg_to_scf import Edge, predecessors
 from ouroboros.passes.dominance import DominatorTree, successors
+from ouroboros.passes.loop_tests import way_of
 from ouroboros.passes.simplify_regions import drop_redundant_arguments
+from ouroboros.passes.unthread import joins
 
 
 def reached(
@@ -108,12 +111,26 @@ def enter_once(region: Region, loop: set[Block], first: Block, other: Block) -> 
     region.blocks[0].insert_ops_before([*numbers, *nothing.values()], begin)
 
 
+def enter_by_test(region: Region, loop: set[Block], first: Block, other: Block) -> bool:
+    """Do the test that chooses between the two places on the way in and the one that does so
+    in the loop as one, where they are the same: `while (1) { if (!n) n = f(); ... }`. What
+    they test has to be handed to `first`."""
+    ways = [way for edge in predecessors(first) if (way := way_of(edge)) is not None]
+    ways = [way for way in ways if way.past.successor is other]
+    if len({way.side.source in loop for way in ways}) < 2:
+        return False
+    return joins(first, ways, DominatorTree(region))
+
+
 def single_entries(region: Region) -> None:
     """Give each loop of a region one place it is entered in."""
     changed = False
     while (found := entered_twice(region)) is not None:
         loop, (first, other, *_) = found
-        enter_once(region, loop, first, other)
+        ways = (first, other), (other, first)
+        if not any(enter_by_test(region, loop, *way) for way in ways):
+            enter_once(region, loop, first, other)
+        # A loop with three such places comes here once more.
         changed = True
     if changed:
         drop_redundant_arguments(region)
