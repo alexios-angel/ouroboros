@@ -4,8 +4,11 @@ could tell, and stays where something could."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from tests.unit.test_c_passes import U32, Built, jumping
+from tests.unit.test_c_raise import high
+from tests.unit.test_c_source import needs_clang
 from xdsl.ir import SSAValue
 
 from ouroboros.dialects import c
@@ -96,3 +99,95 @@ def test_a_loop_that_begins_with_its_test_has_one_already() -> None:
         jumping(f, f.y, c.BreakOp)
         f.statement(f.assign(f.x, f.const(5)))
     assert "while (!y) { if (y) break; x = 5; }" in " ".join(f.printed("c_loops").split())
+
+
+# A loop its own test guards, which needs no guard as a `while`, and those near it that do.
+RESTED = {
+    "if (a < 50) { int t = g; do { t = t * 3 + a; g = t; a++; } while (a < 50); } return a;": (
+        "uint32_t local_1 = g; while (param_1 < 50) { local_1 = local_1 * 3 + param_1; g = "
+        "local_1; param_1++; } return param_1;"
+    ),
+    "if (a < b) { int t = g; do { t = t * 3 + a; h = t; a++; } while (b > a); } return a;": (
+        "uint32_t local_1 = g; while (param_1 < param_2) { local_1 = local_1 * 3 + param_1; h"
+        " = local_1; param_1++; } return param_1;"
+    ),
+    "if (a < b) { int t = m[a & 3]; do { t = t * 3 + a; h = t; a++; } while (a < b); } return a;": (
+        "if (param_1 >= param_2) return param_1; uint32_t local_1 = ((uint32_t *)m)[param_1 &"
+        " 0x3]; do { local_1 = local_1 * 3 + param_1; h = local_1; param_1++; } while "
+        "(param_1 < param_2); return param_1;"
+    ),
+    "if (a < b) { int t = g; h = 4; do { t = t * 3 + a; h = t; a++; } while (a < b); } return a;": (
+        "if (param_1 >= param_2) return param_1; h = 4; uint32_t local_1 = g; do { local_1 = "
+        "local_1 * 3 + param_1; h = local_1; param_1++; } while (param_1 < param_2); return "
+        "param_1;"
+    ),
+    "if (a < b) { int t = g; do { t = t * 3 + a; h = t; a++; } while (a < b); } else h = 4; "
+    "return a;": (
+        "if (param_1 >= param_2) { h = 4; return param_1; } uint32_t local_1 = g; do { "
+        "local_1 = local_1 * 3 + param_1; h = local_1; param_1++; } while (param_1 < "
+        "param_2); return param_1;"
+    ),
+    "if (a < b) { int t = g; do { t = t * 3 + a; h = t; a++; } while (a < b); h = 4; } return a;": (
+        "if (param_1 >= param_2) return param_1; uint32_t local_1 = g; do { local_1 = local_1"
+        " * 3 + param_1; h = local_1; param_1++; } while (param_1 < param_2); h = 4; return "
+        "param_1;"
+    ),
+    "if (a < b) { int t = g; do { t = t * 3 + a; h = t; a++; } while (a <= b); } return a;": (
+        "if (param_1 >= param_2) return param_1; uint32_t local_1 = g; do { local_1 = local_1"
+        " * 3 + param_1; h = local_1; param_1++; } while (param_1 <= param_2); return "
+        "param_1;"
+    ),
+    "int t = 5; if (a < b) { t = b * 7; do { t = t * 3 + a; h = t; a++; } while (a < b); } "
+    "return t;": (
+        "int32_t local_1; if (param_1 >= param_2) { local_1 = 5; return local_1; } local_1 = "
+        "param_2 * 7; do { local_1 = local_1 * 3 + param_1; h = local_1; param_1++; } while "
+        "(param_1 < param_2); return local_1;"
+    ),
+    "if (a < b) { a = b - 3; do { h = a; a++; } while (a < b); } return b;": (
+        "if (param_1 >= param_2) return param_2; int32_t local_1 = param_2 - 3; do { h = "
+        "local_1; local_1++; } while (local_1 < param_2); return param_2;"
+    ),
+}
+
+
+@needs_clang
+def test_a_guard_that_asks_what_the_loop_does_goes(tmp_path: Path) -> None:
+    assert high(tmp_path, RESTED) == RESTED
+
+
+def guarded_loop(f: Turn, first: Made, after: str = "", last: Made | None = None) -> str:
+    """`if (x < 9) { y = ...; do { s(y); x++; } while (x < 9); } return ...;`."""
+    x, y = f.x, f.y
+    with f.branch(f.binary("<", f.read(x), f.const(9))):
+        f.statement(first(f))
+        with f.repeat(last(f) if last else f.binary("<", f.read(x), f.const(9))):
+            f.statement(f.call("s", f.read(y)))
+            f.statement(f.assign(x, f.const(1), "+"))
+    f.returning(f.read(y) if after == "y" else f.const(0))
+    return " ".join(f.printed("c_loops").split()).partition("uint32_t y; ")[2]
+
+
+def test_a_guard_stays_where_what_it_guards_is_asked_for_elsewhere() -> None:
+    def set_to_five(f: Turn) -> SSAValue:
+        return f.assign(f.y, f.const(5))
+
+    gone = "y = 5; while (x < 9) { s(y); x += 1; } return 0; }"
+    assert guarded_loop(Turn(), set_to_five) == gone
+    assert guarded_loop(Turn(), set_to_five, after="y").startswith("if (x < 9) {")
+    # The loop starts with another `x` than the guard asked about.
+    assert guarded_loop(Turn(), lambda f: f.call("u")).startswith("if (x < 9) {")
+    moved = guarded_loop(Turn(), lambda f: f.assign(f.x, f.const(5)))
+    assert "if (x < 9) {" in moved
+
+
+def test_a_test_turned_round_asks_the_same() -> None:
+    def nine(symbol: str) -> str:
+        test = guarded_loop(
+            Turn(),
+            lambda f: f.assign(f.y, f.const(5)),
+            last=lambda f: f.binary(symbol, f.const(9), f.read(f.x)),
+        )
+        return test.partition(" s(y)")[0]
+
+    assert nine(">") == "y = 5; while (9 > x) {"
+    assert nine(">=").startswith("if (x < 9) {")

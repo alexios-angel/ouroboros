@@ -16,6 +16,7 @@ from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import COMPARE, fit
 from ouroboros.passes.c_idioms import (
+    MIRRORED,
     STEPS,
     bits,
     compound,
@@ -127,11 +128,11 @@ def gathered(loop: c.WhileOp) -> None:
         set_inside(statements_before(guard), guard.cond)
 
 
-def statements_before(branch: c.IfOp) -> list[Operation]:
-    """The statements that come before an `if` in its block."""
-    block = branch.parent_block()
+def statements_before(statement: Operation) -> list[Operation]:
+    """The statements that come before one in its block."""
+    block = statement.parent_block()
     assert block is not None
-    return list(takewhile(lambda op: op is not branch, block.ops))
+    return list(takewhile(lambda op: op is not statement, block.ops))
 
 
 def set_inside(before: list[Operation], test: Region) -> None:
@@ -411,6 +412,48 @@ def uninverted(loop: c.DoOp) -> None:
         as_while(loop, alias)
 
 
+def alike(a: SSAValue, b: SSAValue, alias: Mapping[SSAValue, SSAValue]) -> bool:
+    """Whether two tests ask the same of the same values, `y < x` the same as `x > y`."""
+    if same(a, b, alias):
+        return True
+    x, y = a.owner, b.owner
+    if not isinstance(x, c.BinaryOp) or not isinstance(y, c.BinaryOp) or x.floating or y.floating:
+        return False
+    turned = MIRRORED.get(x.op.data) == y.op.data
+    return turned and same(x.lhs, y.rhs, alias) and same(x.rhs, y.lhs, alias)
+
+
+def rested(loop: c.DoOp, lives: Lives | None) -> None:
+    """`if (t) { x = e; do { ... } while (t); }` as `x = e; while (t) { ... }`, where `e`
+    can be worked out whether or not it is needed, and nothing else reads `x`."""
+    block = loop.parent_block()
+    guard = None if block is None else block.parent_op()
+    if block is None or not isinstance(guard, c.IfOp) or guard.then.block is not block:
+        return
+    if lives is None or loop.next_op is not None or guard.otherwise.block.first_op is not None:
+        return
+    before = statements_before(loop)
+    made = {assign.place: assign for op in before if (assign := assignment(op)) is not None}
+    if len(made) != len(before) or not all(always_works(work_of(op)) for op in made.values()):
+        return
+    test, tested = c.expression_of(loop.cond), c.expression_of(guard.cond)
+    if test is None or tested is None or effects(guard.cond.walk()):
+        return
+    if any(isinstance(op, c.ReadOp) and op.place in made for op in guard.cond.walk()):
+        return
+    if not made.keys() <= lives.places - lives.after.get(guard, lives.places):
+        return
+    alias = copied(loop)
+    if alike(test, tested, alias):
+        for op in [*before, loop]:
+            op.detach()
+        holder = guard.parent_block()
+        assert holder is not None
+        holder.insert_ops_before([*before, loop], guard)
+        Rewriter.erase_op(guard)
+        as_while(loop, alias)
+
+
 def entered(loop: c.DoOp) -> None:
     """`x = 0; do { ... } while (x != 7);` as `x = 0; while (x != 7) { ... }`, as the test
     holds of the number the loop starts with."""
@@ -531,6 +574,9 @@ class Loops:
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):
                 uninverted(op)
+        for op in list(module.walk()):
+            if isinstance(op, c.DoOp):
+                rested(op, lives)
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):
                 entered(op)
