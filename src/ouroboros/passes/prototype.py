@@ -49,11 +49,12 @@ from ouroboros.passes.pairs import (
     before_call,
     do_arithmetic,
     find_pairs,
+    is_leftover,
     join_returns,
     settle,
+    without_leftovers,
 )
 from ouroboros.passes.reals import (
-    ANY_CALL,
     NO_REALS,
     Reals,
     cut,
@@ -260,9 +261,7 @@ def _is_set(value: SSAValue, seen: set[SSAValue] | None = None) -> bool:
         seen.add(value)
         coming = [edge.operands[value.index] for edge in predecessors(value.block)]
         return bool(coming) and all(_is_set(other, seen) for other in coming)
-    # The second register of a result holds nothing a call is known to have put there.
-    left = isinstance(value.owner, ANY_CALL) and value in value.owner.results[2:]
-    return not left and not isinstance(value.owner, UndefOp | InputOp)
+    return not is_leftover(value) and not isinstance(value.owner, UndefOp | InputOp)
 
 
 def argument_count(calls: Calls, called: Called, values: list[SSAValue]) -> int:
@@ -497,6 +496,8 @@ def trim_calls(
         if operation is not None and len(kept) == 4:
             do_arithmetic(op, operation, kept)
             continue
+        if called.way != EXACTLY:
+            kept = without_leftovers(op, kept)
         made = with_arguments(op, called, kept, reals)
         if isinstance(op, CallOp):
             targets[made] = op.target.data

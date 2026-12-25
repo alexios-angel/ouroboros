@@ -87,6 +87,27 @@ def forget(op: Operation, results: Any) -> None:
             result.replace_all_uses_with(nothing.results[0])
 
 
+def is_leftover(value: SSAValue) -> bool:
+    """Whether a value is what a call left in the second register of a result, which it is
+    not known to have put there."""
+    return isinstance(value.owner, ANY_CALL) and value in value.owner.results[2:]
+
+
+def without_leftovers(op: Operation, kept: list[SSAValue]) -> list[SSAValue]:
+    """What the call `op` is thought to pass, where nothing says so but the registers that
+    are set: one between them that an earlier call left something in is not read by that."""
+    block = op.parent
+    assert block is not None
+    given = []
+    for value in kept:
+        if is_leftover(value):
+            nothing = UndefOp.build(result_types=[value.type])
+            block.insert_op_before(nothing, op)
+            value = nothing.results[0]
+        given.append(value)
+    return given
+
+
 def do_arithmetic(op: Operation, operation: int, words: list[SSAValue]) -> None:
     """Write a call that does arithmetic on two numbers, each given as its low word and its
     high one, as that arithmetic."""
