@@ -216,6 +216,13 @@ class Elf:
         return found
 
 
+def is_cold(name: str) -> bool:
+    """Whether a symbol names the part of a function its compiler moved away, as gcc's
+    `main.cold`. The function jumps there and is jumped back to, so that is no other one."""
+    _, found, number = name.rpartition(".cold")
+    return bool(found) and not number.strip(".0123456789")
+
+
 def _note_thread_data(program: ProgramDB, sections: list[Section], base: int) -> None:
     """Notes how long each thread's own copy of its variables is, and where the file keeps
     their first values."""
@@ -325,7 +332,7 @@ class ElfLoader:
                         continue
                     kind = SYMBOL_KINDS.get(symbol.type, "label")
                     program.add_symbol(base + symbol.value, symbol.name, kind, symbol.size)
-                    if kind == "function":
+                    if kind == "function" and not is_cold(symbol.name):
                         program.add_entry(base + symbol.value, symbol.name)
                     # A weak symbol is one too, as Ghidra has it, so others may link to it.
                     if symbol.bind in (STB_GLOBAL, STB_WEAK):

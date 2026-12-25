@@ -15,6 +15,7 @@ from ouroboros.loaders.elf import (
     SHT_NOBITS,
     Section,
     _note_thread_data,
+    is_cold,
 )
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus"
@@ -216,6 +217,15 @@ def test_a_librarys_variable_is_told_from_the_programs_own(tmp_path: Path) -> No
     with load(tmp_path, "lang-elf-x86_64/shapes.cpp.O1") as program:
         copied = {symbol.name for symbol in program.symbols() if symbol.source == LIBRARY}
     assert copied == {"_ZTISt12out_of_range"}
+
+
+def test_a_part_the_compiler_moved_away_is_no_function(tmp_path: Path) -> None:
+    with load_binary(CORPUS / "elf-x86_64" / "basic.static", tmp_path / "static.ouro") as program:
+        begun = dict(program.entries())
+        names = {name: at for at, name in program.execute("SELECT address, name FROM symbols")}
+        assert names["_IO_fputs"] in begun and names["_IO_fputs.cold"] not in begun
+    assert all(map(is_cold, ["main.cold", "f.part.0.cold", "f.cold.12"]))
+    assert not any(map(is_cold, ["cold", "main.colder", "main.cold.x", "main"]))
 
 
 def test_where_an_elf_file_keeps_what_each_thread_starts_with(tmp_path: Path) -> None:
