@@ -1597,6 +1597,42 @@ def test_a_variable_is_declared_where_it_is_first_set() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("first", "more", "wanted"),
+    [
+        (
+            False,
+            False,
+            "    uint32_t x;\n\n    if (t()) {\n        g();\n    } else if ((x = h()) < 9) {\n",
+        ),
+        (
+            False,
+            True,
+            "    } else {\n        g();\n        uint32_t x;\n        if ((x = h()) < 9) {\n",
+        ),
+        (True, False, "    if (t()) {\n        uint32_t x;\n        if ((x = h()) < 9) {\n"),
+    ],
+    ids=["else-if", "second-arm", "first-arm"],
+)
+def test_a_declaration_makes_no_else_of_an_else_if(first: bool, more: bool, wanted: str) -> None:
+    """What the test of the `if` in one arm sets is declared in that arm, unless the arm is no
+    more than that `if` and comes second."""
+    f = Built()
+    x = f.local("x")
+
+    def other() -> None:
+        f.statement(f.call("g"))
+
+    def tested() -> None:
+        if more:
+            other()
+        test = f.binary("<", f.assign(x, f.call("h")), f.const(9))
+        either(f, test, *(lambda name=name: f.statement(f.call(name, f.read(x))) for name in "gk"))
+
+    either(f, f.call("t"), *((tested, other) if first else (other, tested)))
+    assert wanted in f.printed("c_declare")
+
+
 def jumped_past(back: bool) -> Built:
     """`x = h(); if (x) goto L1; y = h(); g(y); L1: z = h(); g(z);`, or with the label first
     where the jump goes `back`."""

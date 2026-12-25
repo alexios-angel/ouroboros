@@ -844,6 +844,13 @@ def looped(block: Block) -> bool:
     )
 
 
+def follows(block: Block) -> bool:
+    """Whether a block is no more than the `else if` of the `if` it is an arm of."""
+    holder = block.parent_op()
+    second = isinstance(holder, c.IfOp) and block is holder.otherwise.block
+    return second and isinstance(c.lone(block), c.IfOp)
+
+
 def first_holding(block: Block, users: list[Operation]) -> Operation:
     """The first statement of `block` that holds one of `users`."""
     return next(op for op in block.ops if any(op.is_ancestor(user) for user in users))
@@ -903,8 +910,9 @@ def declared(local: c.LocalOp) -> None:
     statement = first_holding(block, users)
     if started(local, statement, users) or counter(local, statement, users):
         return
-    while looped(block):
-        # Set on some turns only, it keeps its value from one turn to the next.
+    while looped(block) or follows(block):
+        # Set on some turns only, it keeps its value from one turn to the next. Before the
+        # `if` of an `else if` a declaration would make it an `else { ... }`.
         holder = block.parent_op()
         assert holder is not None
         block = scopes(holder)[0]
