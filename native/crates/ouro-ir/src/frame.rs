@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 use crate::Stop;
 use crate::carried::{Carried, More, Place};
 use crate::dialect::{compute, constant_of, write_of};
-use crate::frame_sums::{Steps, both, steps_from};
+use crate::frame_sums::{Steps, both, gather_constants, steps_from};
 use crate::function::{Function, NewOp, Use, ValueId};
 use crate::kinds::opcode::INT_ADD;
 use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
@@ -191,6 +191,8 @@ struct Slots {
     /// guard are kept, in order. No object of the function's own reaches
     /// past the next of these: the compiler puts them above the locals.
     ordered: Vec<i64>,
+    /// The offsets of what is kept.
+    kept: BTreeSet<i64>,
     /// How many bytes an address is.
     word: i64,
 }
@@ -200,10 +202,10 @@ impl Slots {
         function: &Function,
         addresses: &Addresses,
         conventions: &Conventions,
+        mut kept: BTreeSet<i64>,
     ) -> Result<Self, Stop> {
         let mut direct: FxHashMap<i64, u32> = FxHashMap::default();
         let mut escaped = BTreeSet::new();
-        let mut kept = BTreeSet::new();
         for (value, offset) in &addresses.found {
             if keeps(function, *value, conventions)? {
                 kept.insert(*offset);
@@ -224,6 +226,7 @@ impl Slots {
             direct,
             escaped,
             ordered,
+            kept,
             word: i64::from(conventions.pointer.size),
         })
     }
@@ -444,6 +447,21 @@ fn name_objects(
     Ok(frame)
 }
 
+/// What the function does with its slots, those nothing else can reach made
+/// variables. `kept` is what is known to be kept already.
+fn with_variables(
+    function: &mut Function,
+    conventions: &Conventions,
+    kept: BTreeSet<i64>,
+) -> Result<(Addresses, Slots), Stop> {
+    let addresses = stack_addresses(function, conventions)?;
+    let slots = Slots::of(function, &addresses, conventions, kept)?;
+    into_variables(function, &addresses, &slots)?;
+    let places = cover(function, Variables::stack(conventions))?;
+    promote(function, conventions, &places)?;
+    Ok((addresses, slots))
+}
+
 /// `recover_frame`: make variables of the stack slots nothing else can
 /// reach, and name what is left in memory. Gives the frame: where each named
 /// object starts, counted from the stack pointer on entry, and how many
@@ -451,12 +469,18 @@ fn name_objects(
 pub(crate) fn recover_frame(
     function: &mut Function,
     conventions: &Conventions,
+    simplify: &mut dyn FnMut(&mut Function) -> Result<bool, Stop>,
 ) -> Result<Vec<(i64, i64)>, Stop> {
-    let addresses = stack_addresses(function, conventions)?;
-    let slots = Slots::of(function, &addresses, conventions)?;
-    into_variables(function, &addresses, &slots)?;
-    let places = cover(function, Variables::stack(conventions))?;
-    promote(function, conventions, &places)?;
+    if gather_constants(function, conventions)? {
+        simplify(function)?;
+    }
+    let (mut addresses, mut slots) = with_variables(function, conventions, BTreeSet::new())?;
+    // An address may have been kept in such a slot before the last was added
+    // to it.
+    if gather_constants(function, conventions)? {
+        simplify(function)?;
+        (addresses, slots) = with_variables(function, conventions, slots.kept)?;
+    }
     name_objects(function, &addresses, &slots)
 }
 
@@ -474,6 +498,14 @@ mod tests {
     const WIDTHS: &[i32] = &[64, 32];
     const QUAD: usize = 0;
     const HALF: usize = 1;
+
+    /// The frame of a function nothing is left to simplify in.
+    fn recovered(
+        function: &mut Function,
+        conventions: &Conventions,
+    ) -> Result<Vec<(i64, i64)>, Stop> {
+        recover_frame(function, conventions, &mut |_| Ok(false))
+    }
 
     /// What a register held when the function was entered.
     fn input(build: &mut Build, block: BlockId, place: Place) -> ValueId {
@@ -617,6 +649,7 @@ mod tests {
             direct: FxHashMap::default(),
             escaped: escaped.iter().copied().collect(),
             ordered: ordered.to_vec(),
+            kept: BTreeSet::new(),
             word: 8,
         };
         let bounded = slots(&[-16, 8], &[-16, -8, 8]);
@@ -646,6 +679,7 @@ mod tests {
                 direct: FxHashMap::default(),
                 escaped: escaped.iter().copied().collect(),
                 ordered: ordered.to_vec(),
+                kept: BTreeSet::new(),
                 word: 8,
             };
             slots.objects(&steps).unwrap()
@@ -676,7 +710,7 @@ mod tests {
         ret(&mut build, block, &[back]);
         let mut function = build.done();
 
-        let frame = recover_frame(&mut function, &conventions()).unwrap();
+        let frame = recovered(&mut function, &conventions()).unwrap();
         // The buffer ends where the caller's register is kept.
         assert_eq!(frame, [(-16, 8)]);
         let expected = "^0(): v9 = high.var[frame:-16:8](); v0 = input[2:20:8](); \
@@ -703,7 +737,7 @@ mod tests {
     fn part_of_a_slot_is_read_out_of_all_of_it() {
         let after = |conventions: &Conventions| {
             let mut function = loading_half();
-            assert_eq!(recover_frame(&mut function, conventions), Ok(Vec::new()));
+            assert_eq!(recovered(&mut function, conventions), Ok(Vec::new()));
             text(&function).remove(0)
         };
         let head = "^0(): v0 = input[2:20:8](); v1 = const 18446744073709551608; \
@@ -734,7 +768,7 @@ mod tests {
         let back = build.op(block, LOAD, &[local], QUAD);
         ret(&mut build, block, &[back]);
         let mut function = build.done();
-        assert_eq!(recover_frame(&mut function, &conventions()), Ok(Vec::new()));
+        assert_eq!(recovered(&mut function, &conventions()), Ok(Vec::new()));
         let expected = "^0(): v5 = input[stack:-8:8](); v0 = input[2:20:8](); \
                         v1 = const 18446744073709551608; v2 = INT_ADD(v0, v1); return(v5)";
         assert_eq!(text(&function), [expected]);
@@ -755,7 +789,7 @@ mod tests {
         ret(&mut build, block, &[first, second]);
         let mut function = build.done();
 
-        let frame = recover_frame(&mut function, &conventions()).unwrap();
+        let frame = recovered(&mut function, &conventions()).unwrap();
         // The slot in the middle is stored to as far as into the object
         // after it, so the two are one, which goes on to the next object.
         // The last has no known end.
@@ -783,10 +817,7 @@ mod tests {
         build.op(block, INT_ADD, &[far, seven], QUAD);
         ret(&mut build, block, &[]);
         let mut function = build.done();
-        assert_eq!(
-            recover_frame(&mut function, &conventions()),
-            Ok(vec![(FAR, 1)])
-        );
+        assert_eq!(recovered(&mut function, &conventions()), Ok(vec![(FAR, 1)]));
     }
 
     #[test]
@@ -799,7 +830,7 @@ mod tests {
         let mut function = build.done();
         // The store reads the address to store to after the one it stores.
         function.set_operand(stored, 0, far);
-        let found = recover_frame(&mut function, &conventions());
+        let found = recovered(&mut function, &conventions());
         let stop = Stop::NotRepeated("a stack address read by what was taken out");
         assert_eq!(found, Err(stop));
     }
@@ -808,7 +839,7 @@ mod tests {
     fn a_function_whose_first_block_holds_nothing_is_left_to_the_python() {
         let mut build = Build::new(WIDTHS);
         build.block(&[]);
-        let found = recover_frame(&mut build.done(), &conventions());
+        let found = recovered(&mut build.done(), &conventions());
         assert!(matches!(found, Err(Stop::NotRepeated(_))), "{found:?}");
     }
 }

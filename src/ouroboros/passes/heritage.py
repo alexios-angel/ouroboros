@@ -41,7 +41,7 @@ from ouroboros.dialects.pcode import COMPUTE, NO_PCODE
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes import flat
 from ouroboros.passes.context import FunctionContext, laid_out
-from ouroboros.passes.frame import gather_constants, recover_frame
+from ouroboros.passes.frame import recover_frame
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.lift import Facts, module_of, spans_of
 from ouroboros.passes.pairs import KEPT, PAIR, arithmetic_of
@@ -457,8 +457,6 @@ class Heritage:
             context.notes["signature"]["overwrites"] = own
         drop_stack_checks(region)
         simplify(region)
-        if gather_constants(region, analysis):
-            simplify(region)
-        recover_frame(region, context)
+        recover_frame(region, context, simplify)
         if simplify(region):
             context.left_at_rest = frozenset((SIMPLIFY,))

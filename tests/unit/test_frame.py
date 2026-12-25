@@ -10,7 +10,7 @@ from xdsl.ir import Operation, Region
 
 from ouroboros.dialects.pcode import InputOp, StoreOp, constant
 from ouroboros.passes import frame
-from ouroboros.passes.frame import joined, steps_from, weights, whole_objects
+from ouroboros.passes.frame import joined, recover_frame, steps_from, weights, whole_objects
 from ouroboros.passes.rules import match
 
 APART: dict[int, set[int]] = {}
@@ -48,12 +48,17 @@ TIMES = '%times = "pcode.int_mult"(%rsi, %eight) : (i64, i64) -> i64\n' + add("n
 TABLE = BASE + TIMES + add("row", "base", "n") + add("at", "row", "back")
 
 
+LANGUAGE = SimpleNamespace(
+    register=lambda _: (0, 32, 8),
+    spaces=[SimpleNamespace(name="register")],
+    default_space=SimpleNamespace(bigendian=False),
+)
+POINTER = SimpleNamespace(stack_pointer="RSP")
+
+
 def gathered(body: str) -> tuple[bool, Region]:
-    spaces = [SimpleNamespace(name="register")]
-    language = SimpleNamespace(register=lambda _: (0, 32, 8), spaces=spaces)
-    pointer = SimpleNamespace(stack_pointer="RSP")
     region = function(body)
-    analysis = cast(Any, SimpleNamespace(language=language, conventions=pointer))
+    analysis = cast(Any, SimpleNamespace(language=LANGUAGE, conventions=POINTER))
     return frame.gather_constants(region, analysis), region
 
 
@@ -77,6 +82,17 @@ def test_a_loop_moves_an_address_on() -> None:
     region = function(nine + loop + store("p", "rdi") + onward + back("rax"))
     entry = next(op.results[0] for op in region.walk() if is_pointer(op))
     assert steps_from(entry) == {9}
+
+
+def test_an_address_put_by_in_a_slot_is_worked_out_whole() -> None:
+    kept = number("far", -200, 8) + add("slot", "rsp", "far") + store("slot", "row")
+    again = '%again = "pcode.load"(%slot) : (i64) -> i64\n' + add("at", "again", "back")
+    body = BASE + TIMES + add("row", "base", "n") + kept + again + store("at", "rdi")
+    region = function(body + back("rax"))
+    analysis = SimpleNamespace(language=LANGUAGE, conventions=POINTER)
+    context: Any = SimpleNamespace(analysis=analysis, notes={})
+    recover_frame(region, context, lambda _: None)
+    assert context.notes["frame"] == [(-120, 120)]
 
 
 def is_pointer(op: Operation) -> bool:

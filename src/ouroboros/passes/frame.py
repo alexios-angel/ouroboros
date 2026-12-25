@@ -11,10 +11,10 @@ may reach that far. What stays in memory is named by a `high.var`.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from xdsl.dialects.builtin import IntAttr
-from xdsl.ir import BlockArgument, Operation, Region, SSAValue
+from xdsl.ir import BlockArgument, Operation, Region, SSAValue, Use
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.dialects import high
@@ -299,68 +299,85 @@ def name_frame(
             value.replace_all_uses_with(added(made, delta, value) if delta else made.result)
 
 
-def recover_frame(region: Region, context: FunctionContext) -> None:
+class Slots:
+    """What a function does with the slots of its stack frame."""
+
+    def __init__(self, region: Region, pointer: Key, kept: set[int]) -> None:
+        self.addresses = stack_addresses(region, pointer)
+        # Offsets loaded from or stored to directly, with the widest access of each.
+        self.direct: dict[int, int] = {}
+        self.escaped: set[int] = set()
+        for use, offset in self.uses():
+            op = use.operation
+            if isinstance(op, LoadOp) and use.index == 0:
+                self.direct[offset] = max(self.direct.get(offset, 0), size_of(op.result))
+            elif isinstance(op, StoreOp) and use.index == 0:
+                self.direct[offset] = max(self.direct.get(offset, 0), size_of(op.value))
+            elif not (op.results and op.results[0] in self.addresses):
+                self.escaped.add(offset)
+        # Where the caller's registers and the stack guard are kept, no object of
+        # the function's own reaches: the compiler puts them above the locals.
+        self.kept = kept | {at for value, at in self.addresses.items() if _keeps(value, pointer)}
+        self.ordered = sorted(self.escaped | self.kept)
+
+    def uses(self) -> list[tuple[Use, int]]:
+        """Each use of an address in the frame, with where that is."""
+        return [(use, at) for value, at in self.addresses.items() for use in value.uses]
+
+    def reach(self, offset: int) -> int:
+        """Where the object whose address escaped at `offset` may extend to."""
+        later = [other for other in self.ordered if other > offset]
+        return later[0] if later else (0 if offset < 0 else FAR)
+
+    def in_memory(self, offset: int, size: int) -> bool:
+        return any(
+            start < offset + size and offset < self.reach(start) for start in sorted(self.escaped)
+        )
+
+    def objects(self, word: int) -> list[tuple[int, int]]:
+        """What is left in memory, once `into_variables` is done."""
+        held = {at: size for at, size in self.direct.items() if self.in_memory(at, size)}
+        stops = {at: self.reach(at) for at in self.escaped}
+        return objects_of(stops, self.addresses, held, word)
+
+
+def into_variables(region: Region, slots: Slots, bigendian: bool) -> None:
+    """Make variables of the slots nothing else can reach."""
+    for use, offset in slots.uses():
+        op = use.operation
+        if not isinstance(op, LoadOp | StoreOp) or use.index != 0:
+            continue
+        size = size_of(op.result if isinstance(op, LoadOp) else op.value)
+        if slots.in_memory(offset, size):
+            continue
+        where = {"varnode": VarnodeAttr.of(STACK, offset, size)}
+        block = op.parent
+        assert block is not None
+        if isinstance(op, LoadOp):
+            made: Operation = ReadOp.build(properties=where, result_types=[op.result.type])
+            op.result.replace_all_uses_with(made.results[0])
+        else:
+            made = WriteOp.build(operands=[op.value], properties=where)
+        block.insert_op_before(made, op)
+        block.erase_op(op)
+    promote(region, cover(region, lambda space: space == STACK, bigendian))
+
+
+def recover_frame(
+    region: Region, context: FunctionContext, simplify: Callable[[Region], object]
+) -> None:
     analysis = context.analysis
     pointer = register_key(analysis.language, analysis.conventions.stack_pointer)
     assert pointer is not None
-    addresses = stack_addresses(region, pointer)
-    # Offsets loaded from or stored to directly, with the widest access of each.
-    direct: dict[int, int] = {}
-    escaped: set[int] = set()
-    for value, offset in addresses.items():
-        for use in value.uses:
-            op = use.operation
-            if isinstance(op, LoadOp) and use.index == 0:
-                direct[offset] = max(direct.get(offset, 0), size_of(op.result))
-            elif isinstance(op, StoreOp) and use.index == 0:
-                direct[offset] = max(direct.get(offset, 0), size_of(op.value))
-            elif not (op.results and op.results[0] in addresses):
-                escaped.add(offset)
-
-    # Where the caller's registers and the stack guard are kept, no object of
-    # the function's own reaches: the compiler puts them above the locals.
-    kept = {offset for value, offset in addresses.items() if _keeps(value, pointer)}
-    ordered = sorted(escaped | kept)
-
-    def reach(offset: int) -> int:
-        """Where the object whose address escaped at `offset` may extend to."""
-        later = [other for other in ordered if other > offset]
-        return later[0] if later else (0 if offset < 0 else FAR)
-
-    def in_memory(offset: int, size: int) -> bool:
-        return any(start < offset + size and offset < reach(start) for start in sorted(escaped))
-
-    # Slots nothing else can reach become variables.
-    for value, offset in addresses.items():
-        for use in tuple(value.uses):
-            op = use.operation
-            block = op.parent
-            assert block is not None
-            if isinstance(op, LoadOp) and use.index == 0:
-                size = size_of(op.result)
-                if in_memory(offset, size):
-                    continue
-                where = VarnodeAttr.of(STACK, offset, size)
-                made: Operation = ReadOp.build(
-                    properties={"varnode": where}, result_types=[op.result.type]
-                )
-                block.insert_op_before(made, op)
-                op.result.replace_all_uses_with(made.results[0])
-            elif isinstance(op, StoreOp) and use.index == 0:
-                size = size_of(op.value)
-                if in_memory(offset, size):
-                    continue
-                where = VarnodeAttr.of(STACK, offset, size)
-                made = WriteOp.build(operands=[op.value], properties={"varnode": where})
-                block.insert_op_before(made, op)
-            else:
-                continue
-            block.erase_op(op)
-    places = cover(region, lambda space: space == STACK, analysis.language.default_space.bigendian)
-    promote(region, places)
-
-    # What is left in memory gets a name.
-    held = {offset: size for offset, size in direct.items() if in_memory(offset, size)}
-    frame = objects_of({at: reach(at) for at in escaped}, addresses, held, pointer[2])
-    name_frame(region, addresses, frame)
+    if gather_constants(region, analysis):
+        simplify(region)
+    slots = Slots(region, pointer, set())
+    into_variables(region, slots, analysis.language.default_space.bigendian)
+    # An address may have been kept in such a slot before the last was added to it.
+    if gather_constants(region, analysis):
+        simplify(region)
+        slots = Slots(region, pointer, slots.kept)
+        into_variables(region, slots, analysis.language.default_space.bigendian)
+    frame = slots.objects(pointer[2])
+    name_frame(region, slots.addresses, frame)
     context.notes["frame"] = frame

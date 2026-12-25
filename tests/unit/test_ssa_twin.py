@@ -854,8 +854,23 @@ def rows() -> ModuleOp:
 ROWS = [(-120, 32), (-88, 24), (-64, 64)]
 
 
+def put_by() -> ModuleOp:
+    """An address in a table that is kept in the frame before the last is added to it, by a
+    function that keeps a register for its caller too."""
+    pointer, index, saved = (ReadOp.of(REG, at, 8) for at in (32, 8, 16))
+    ops: list[Operation] = [pointer, index, saved]
+    ops.append(StoreOp.of(off(ops, pointer.result, -24), saved.result))
+    row = compute(ADD, (off(ops, pointer.result, -16), index.result), 8)
+    slot = off(ops, pointer.result, -200)
+    again = LoadOp.of(slot, 8)
+    ops += [row, StoreOp.of(slot, row.result), again]
+    ops.append(StoreOp.of(off(ops, again.result, -104), index.result))
+    return function(Block(noted(0x1000, *ops, leave())))
+
+
 BUILT_BY_HAND = [
     rows,
+    put_by,
     parts_of_a_register,
     places_that_overlap,
     calls,
@@ -1113,6 +1128,11 @@ def test_the_rows_of_a_table_are_one_object() -> None:
     named = [op for op in body_of(module).walk() if isinstance(op, high.VarOp)]
     table = next(op for op in named if op.offset.data == -120)
     assert any(isinstance(use.operation, Compute) for use in table.result.uses)
+
+
+def test_an_address_put_by_is_still_one_of_its_table() -> None:
+    # The table ends where the caller's register is kept, though that is a variable by then.
+    assert by_python(put_by, machine(), FRAME)[1] == [(-120, 96)]
 
 
 def test_objects_an_access_reaches_across_are_one() -> None:
