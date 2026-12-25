@@ -60,11 +60,11 @@ from ouroboros.passes.ssa import (
     STACK,
     UNIQUE,
     Changes,
-    Key,
     Runs,
     call_effects,
     clobber,
     cover,
+    entered,
     overwritten,
     promote,
     register_key,
@@ -135,12 +135,6 @@ def into_ssa(
     clobber(region, language, conventions, places, changes)
     promote(region, places, entered(language, conventions))
     simplify(region)
-
-
-def entered(language: Language, conventions: Conventions) -> dict[Key, int]:
-    """The registers known to hold a number when any function starts, with the number."""
-    keys = {register_key(language, name): held for name, held in conventions.entered.items()}
-    return {key: held for key, held in keys.items() if key is not None}
 
 
 class Told(NamedTuple):

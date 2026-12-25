@@ -64,7 +64,7 @@ from ouroboros.passes.simplify_regions import (
     post_order,
     successor_operands,
 )
-from ouroboros.passes.ssa import call_effects, clobber, overwritten
+from ouroboros.passes.ssa import call_effects, clobber, overwritten, register_key
 from ouroboros.passes.types import narrow_calls, narrow_returns
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
@@ -999,6 +999,19 @@ LEFT_ALONE: list[tuple[list[tuple[int, int]] | None, bool, list[int]]] = [
     ([(7, 8), (16, 96), (104, 105)], True, []),
     ([(0, 1), (103, 104)], True, [96]),
 ]
+
+
+def test_a_register_known_as_a_function_starts_is_known_after_a_call() -> None:
+    analysis = machine()
+    language, conventions = analysis.language, analysis.conventions
+    conventions.entered = {"r0": 5}
+    held, other = register_key(language, "r0"), register_key(language, "a1")
+    assert held is not None and other is not None
+    region = Region(Block([call_of(0x2000)]))
+    clobber(region, language, conventions, [held, other], {0x2000: None})
+    left = {op.varnode.key: op.value.owner for op in region.walk() if isinstance(op, WriteOp)}
+    assert isinstance(left[other], UndefOp)
+    assert isinstance(known := left[held], ConstOp) and known.number == 5
 
 
 @pytest.mark.parametrize("runs, taken, lost", LEFT_ALONE)

@@ -296,6 +296,20 @@ def cover(region: Region, wanted: Callable[[str], bool], bigendian: bool) -> lis
     return [(space, start, stop - start) for space, runs in places.items() for start, stop in runs]
 
 
+def entered(language: Language, conventions: Conventions) -> dict[Key, int]:
+    """The registers known to hold a number when any function starts, with the number."""
+    keys = {register_key(language, name): held for name, held in conventions.entered.items()}
+    return {key: held for key, held in keys.items() if key is not None}
+
+
+def held_after(place: Key, known: Mapping[Key, int]) -> ConstOp | UndefOp:
+    """What a call leaves in a register it may change: the number `known` has for it, or
+    nothing known."""
+    if place in known:
+        return ConstOp.of(known[place], place[2])
+    return UndefOp.build(result_types=[int_type(place[2])])
+
+
 def clobber(
     region: Region,
     language: Language,
@@ -304,7 +318,8 @@ def clobber(
     changes: Changes,
 ) -> None:
     """After each call, forget the registers the callee is free to overwrite, but for those
-    it is known to leave alone."""
+    it is known to leave alone. One that holds a number wherever a function starts, as the
+    direction flag of x86 is 0, holds it again when a call returns."""
     kept = [key for name in conventions.kept if (key := register_key(language, name))]
 
     def survives(place: Key) -> bool:
@@ -314,6 +329,7 @@ def clobber(
         )
 
     lost = [place for place in places if place[0] == REGISTER and not survives(place)]
+    known = entered(language, conventions)
     for block in region.blocks:
         for op in tuple(block.ops):
             if not isinstance(op, CallOp | CallIndOp):
@@ -328,8 +344,8 @@ def clobber(
                     continue
                 if _leaves(op, place, changes):
                     continue
-                nothing = UndefOp.build(result_types=[int_type(place[2])])
-                after += [nothing, _write(place, nothing.result)]
+                held = held_after(place, known)
+                after += [held, _write(place, held.result)]
             block.insert_ops_after(after, op)
 
 

@@ -572,7 +572,8 @@ fn overlap(a: Place, b: Place) -> bool {
 }
 
 /// `clobber`: after each call, forget the registers the callee is free to
-/// overwrite, but for those it is known to leave alone.
+/// overwrite, but for those it is known to leave alone. One that holds a
+/// number wherever a function starts holds it again when a call returns.
 pub(crate) fn clobber(
     function: &mut Function,
     conventions: &Conventions,
@@ -610,10 +611,15 @@ pub(crate) fn clobber(
                 if leaves(function, op, *place, changes)? {
                     continue;
                 }
-                let ty = int_type(function, u64::from(place.size))?;
-                let nothing = function.create(NewOp::reading(UNDEF, &[]).making(&[ty]));
-                let write = write_of(function, *place, function.result(nothing));
-                after.extend([nothing, write]);
+                let known = conventions.entered.iter().find(|it| it.0 == *place);
+                let made = if let Some((_, held)) = known {
+                    constant_of(function, Number::from(*held), place.size)?
+                } else {
+                    let ty = int_type(function, u64::from(place.size))?;
+                    function.create(NewOp::reading(UNDEF, &[]).making(&[ty]))
+                };
+                let write = write_of(function, *place, function.result(made));
+                after.extend([made, write]);
             }
             function.insert_all_after(&after, op)?;
         }
@@ -1313,6 +1319,32 @@ mod tests {
             "callind[in() out() @1005](v0); ",
         );
         assert!(lost(&known).starts_with(after));
+    }
+
+    #[test]
+    fn a_register_known_on_entry_is_its_number_after_a_call() {
+        let mut build = Build::new(WIDTHS);
+        let block = build.block(&[]);
+        let called = More::Registers {
+            target: Some(0x2000),
+            registers: Registers::default(),
+        };
+        build.carrying(block, CALL, at(0x1000, called), &[], &[], &[]);
+        leave(&mut build, block, &[]);
+        let mut function = build.done();
+        let known = Conventions {
+            entered: vec![(register(40, 1), 0)],
+            ..conventions()
+        };
+        let places = [register(40, 1), register(41, 1)];
+        clobber(&mut function, &known, &places, &Changes::default()).unwrap();
+        assert_eq!(
+            text(&function),
+            [concat!(
+                "^0(): call[->2000 in() out() @1000](); v0 = const 0; write[2:28:1](v0); ",
+                "v1 = undef(); write[2:29:1](v1); return()",
+            )]
+        );
     }
 
     #[test]
