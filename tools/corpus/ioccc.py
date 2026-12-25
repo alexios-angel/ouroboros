@@ -49,7 +49,6 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
-LAB = REPO.parents[1] / "reverse-engineering" / "ioccc-lab"
 IMAGE = "docker.io/library/gcc:15"
 # Where this file is in the container: as deep as it is in the repo.
 HERE = "/home/lab/ouroboros/tools/corpus/ioccc.py"
@@ -447,7 +446,7 @@ def show(route: str, told: dict[str, dict[str, Any]], held: bool) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
-    parser.add_argument("--lab", type=Path, default=LAB)
+    parser.add_argument("--lab", type=Path, default=Path(), help="the folder `winner` lies in")
     parser.add_argument("--repo", type=Path, default=REPO, help="the tree `ouro` is run from")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("survey")
