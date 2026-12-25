@@ -12,7 +12,7 @@ from xdsl.dialects.builtin import IntAttr, i64
 from xdsl.ir import Block, Region
 
 from ouroboros.dialects.high import ArrayIndexOp, FieldAccessOp, PtrCastOp
-from ouroboros.dialects.pcode import BoolOp, ConstOp
+from ouroboros.dialects.pcode import BoolOp, ConstOp, constant
 from ouroboros.passes import loop_tests
 from ouroboros.passes.loop_tests import free_tests, restore, worked_out
 from ouroboros.passes.straighten import straighten
@@ -155,6 +155,40 @@ TWICE = {
 @needs_clang
 def test_tests_that_differ_stay_two(tmp_path: Path) -> None:
     assert changed(tmp_path, TWICE, restored) == TWICE
+
+
+# Loops left where a counter is some number, which is stepped after that, with the number a
+# loop is left at instead: the counter then has its next step.
+STEPPED = {
+    "unsigned i = 1, n = 0; for (;;) { n += i * b; if (i == 6) break; i++; } return n;": 7,
+    "unsigned i = 9, n = 0; for (;;) { n += i * b; if (i == 1) break; i -= 1; } return n;": 0,
+    "unsigned i = 3, n = 0; for (;;) { n += i * b; if (i == 0) break; i -= 1; } return n;": (
+        0xFFFFFFFF
+    ),
+    "unsigned i = 0, n = 0; for (;;) { n ^= i + b; if (i == 12) break; i += 3; } return n;": 15,
+    # The counter is read after the loop as well, or the step is by no number or of another.
+    "unsigned i = 1, n = 0; for (;;) { n += i * b; if (i == 6) break; i++; } return n + i;": 6,
+    "unsigned i = 0, n = b & 1, j = n + 1; for (;;) { n ^= i + b; if (i == j * 4) break;"
+    " i += j; } return n;": None,
+    "unsigned i = 1, j = 3, n = 0; for (;;) { n += i * b; if (i == 6) break; i = j + 1; j++; }"
+    " return n;": 6,
+    "unsigned i = 1, n = 0; for (;;) { n += b; if (i == 6) break; i = n * 2 + 6; if (n > 40)"
+    " i = 6; } return n;": 6,
+}
+
+
+@needs_clang
+def test_a_counter_is_tested_after_its_step(tmp_path: Path) -> None:
+    found = []
+
+    def change(region: Region) -> None:
+        restored(region)
+        asked = [op for op in region.walk() if op.name in ("pcode.int_equal", "pcode.int_notequal")]
+        numbers = [constant(op.operands[1]) for op in asked]
+        found.append(numbers[-1])
+
+    changed(tmp_path, STEPPED, change)
+    assert dict(zip(STEPPED, found, strict=True)) == STEPPED
 
 
 # Loops whose test stays where it is, but for the last one's inner loop.

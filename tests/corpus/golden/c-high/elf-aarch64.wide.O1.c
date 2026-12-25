@@ -41,27 +41,21 @@ double average(double *param_1, uint32_t param_2)
             double *local_3 = param_1 + 2;
             uint64_t local_4 = local_2;
             local_1 = 0.0;
-            while (1) {
-                uint64_t local_5 = local_4 - 4;
+            do {
+                local_4 -= 4;
                 local_1 = local_1 + local_3[-2] + local_3[-1] + *local_3 + local_3[1];
                 local_3 += 4;
-                if (local_4 == 4) break;
-                local_4 = local_5;
-            }
+            } while (local_4 != 0);
         } else {
             local_2 = 0;
             local_1 = 0.0;
         }
-        if (local_2 != param_2) {
-            uint64_t local_6 = param_2 - local_2;
-            double *local_7 = param_1 + local_2;
-            while (1) {
-                uint64_t local_8 = local_6 - 1;
-                local_1 += *local_7;
-                local_7++;
-                if (local_6 == 1) break;
-                local_6 = local_8;
-            }
+        uint64_t local_5 = param_2 - local_2;
+        double *local_6 = param_1 + local_2;
+        while (local_5 != 0) {
+            local_1 += *local_6;
+            local_6++;
+            local_5--;
         }
     }
     if (param_2 == 0) return 0.0;

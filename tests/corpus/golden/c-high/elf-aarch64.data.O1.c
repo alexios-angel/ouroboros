@@ -83,13 +83,11 @@ uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
     uint64_t local_1 = 0;
     uint64_t local_2 = (uint32_t)param_2;
     uint64_t *local_3 = param_1 + 1;
-    while (1) {
+    do {
         local_1 += strlen((const char *)*local_3);
-        uint64_t local_4 = local_2 - 1;
+        local_2--;
         local_3 += 2;
-        if (local_2 == 1) break;
-        local_2 = local_4;
-    }
+    } while (local_2 != 0);
     return local_1;
 }
 
@@ -135,7 +133,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
 {
     int32_t local_1 = *(uint32_t *)param_1;
     if ((int32_t)param_2 < 2) return local_1;
-    uint64_t local_10;
+    uint64_t local_9;
     if (param_2 >= 9) {
         uint128_t local_2 = ((uint128_t)(uint32_t)local_1 << 96) | (((uint128_t)(uint32_t)local_1 << 64) | (((uint64_t)(uint32_t)local_1 << 32) | ((uint32_t)local_1)));
         uint64_t local_3 = (uint64_t)param_2 - 1;
@@ -143,33 +141,29 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
         uint64_t local_5 = param_1 + 20;
         uint64_t local_6 = local_4;
         uint128_t local_7 = local_2;
-        while (1) {
+        do {
             uint128_t local_8 = *(uint128_t *)local_5;
             local_2 = NEON_smax(*(uint128_t *)(local_5 - 16), local_2, 4);
             local_7 = NEON_smax(local_8, local_7, 4);
             local_5 += 32;
-            uint64_t local_9 = local_6 - 8;
-            if (local_6 == 8) break;
-            local_6 = local_9;
-        }
+            local_6 -= 8;
+        } while (local_6 != 0);
         local_1 = NEON_smaxv(NEON_smax(local_2, local_7, 4), 4);
         if (local_3 == local_4) return local_1;
-        local_10 = local_4 | 0x1;
+        local_9 = local_4 | 0x1;
     } else {
-        local_10 = 1;
+        local_9 = 1;
     }
-    uint64_t local_11 = param_2 - local_10;
-    uint64_t local_12 = param_1 + (local_10 << 2);
-    while (1) {
-        int32_t local_13 = *(uint32_t *)local_12;
-        if (local_1 < local_13) {
-            local_1 = local_13;
+    uint64_t local_10 = param_2 - local_9;
+    uint64_t local_11 = param_1 + (local_9 << 2);
+    do {
+        int32_t local_12 = *(uint32_t *)local_11;
+        if (local_1 < local_12) {
+            local_1 = local_12;
         }
-        uint64_t local_14 = local_11 - 1;
-        local_12 += 4;
-        if (local_11 == 1) break;
-        local_11 = local_14;
-    }
+        local_10--;
+        local_11 += 4;
+    } while (local_10 != 0);
     return local_1;
 }
 

@@ -93,7 +93,7 @@ uint64_t virt_steps(uint32_t param_1)
 uint32_t plain_triple(uint32_t param_1)
 {
     uint32_t local_1 = 0;
-    for (uint32_t local_2 = 3; local_2 != 0; local_2--) {
+    for (uint32_t local_2 = 3; local_2 - 1 != 0xffffffff; local_2--) {
         local_1 += param_1;
     }
     return local_1;

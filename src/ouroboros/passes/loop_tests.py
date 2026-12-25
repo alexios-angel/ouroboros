@@ -31,6 +31,7 @@ from ouroboros.dialects.high import ArrayIndexOp, FieldAccessOp, PtrCastOp
 from ouroboros.dialects.pcode import (
     NUMBER_OF,
     BoolOp,
+    Compute,
     ConstOp,
     LoadOp,
     compute,
@@ -51,6 +52,7 @@ FOLLOWED = 200
 # How many operations may be worked out again so that a loop's test stands alone.
 AGAIN = 10
 _DIVIDES = frozenset({"INT_DIV", "INT_SDIV", "INT_REM", "INT_SREM"})
+_EQUALS = frozenset({"INT_EQUAL", "INT_NOTEQUAL"})
 _WIDENS = frozenset({"INT_ZEXT", "INT_SEXT"})
 
 # Says what a value is to the solver.
@@ -498,9 +500,51 @@ def restore_next(region: Region, seen: set[Block]) -> bool:
     return False
 
 
+def stepped_by(loop: Loop, way: Way, counter: SSAValue) -> int | None:
+    """The number a turn adds to `counter`, which the loop goes round with, for the next one.
+    None where it does something else, or where what follows the loop reads the counter."""
+    if counter not in loop.head.args:
+        return None
+    step = way.handed[loop.head.args.index(counter)].owner
+    if not isinstance(step, Compute) or named(step) != "INT_ADD" or step.inputs[0] is not counter:
+        return None
+    read_in = {use.operation.parent for use in counter.uses}
+    if counter in way.past.operands or not read_in <= loop.body:
+        return None
+    return constant(step.inputs[1])
+
+
+def ask_of_next(loop: Loop) -> None:
+    """`x != 6` at the end of a loop, of which the next turn goes on with `x + 1`, as
+    `x + 1 != 7`, so that the counter is stepped before it is tested and not after."""
+    way = way_of(loop.back[0]) if len(loop.back) == 1 else None
+    flag = None if way is None else way.test.owner
+    test = flag.input.owner if isinstance(flag, BoolOp) else None
+    if way is None or not isinstance(test, Compute) or named(test) not in _EQUALS:
+        return
+    counter, last = test.inputs[0], constant(test.inputs[1])
+    by = stepped_by(loop, way, counter)
+    if last is None or by is None:
+        return
+    size = size_of(counter)
+    ops: list[Operation] = [ConstOp.of(by, size), ConstOp.of(last + by, size)]
+    ops.append(compute(OPCODE_NUMBERS["INT_ADD"], (counter, ops[0].results[0]), size))
+    after = ops[-1].results[0]
+    ops.append(compute(OPCODE_NUMBERS[named(test)], (after, ops[1].results[0]), 1))
+    ops.append(BoolOp.build(operands=[ops[-1].results[0]], result_types=[way.test.type]))
+    way.side.source.insert_ops_before(ops, cast("Operation", way.side.source.last_op))
+    cast("Operation", way.side.source.last_op).operands[0] = ops[-1].results[0]
+    handed = zip(loop.head.args, loop.back[0].operands, strict=True)
+    loop.back[0].assign([after if argument is counter else old for argument, old in handed])
+
+
 def restore(region: Region) -> None:
     """Give each loop of a region its one test back. The region is as `simplify_regions` leaves
     it, so that no block is handed anything where a single way leads to it."""
+    tree = DominatorTree(region)
+    for loop in [loop_of(head, tree) for head in tree.order]:
+        if loop is not None:
+            ask_of_next(loop)
     seen: set[Block] = set()
     while restore_next(region, seen):
         pass

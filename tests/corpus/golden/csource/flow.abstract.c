@@ -22,9 +22,9 @@ int32_t looped(int32_t param_1)
         if (local_1 < 10) break;
         local_1 = local_3;
     }
-    while (param_1 != 0) {
+    while (param_1 - 1 != 0xffffffff) {
+        local_3 += param_1 - 1;
         param_1--;
-        local_3 += param_1;
     }
     do {
         local_3 = ((local_3 & 0x1) != 0 ? local_3 : (uint32_t)(local_3 / 2)) - 1;
@@ -202,22 +202,16 @@ void reported(uint32_t param_1)
 int32_t left(uint32_t *param_1, int32_t param_2)
 {
     uint32_t local_1 = 0;
-    int32_t local_4;
     for (int32_t local_2 = 0; local_2 < param_2; local_2++) {
         int32_t local_3 = param_1[local_2];
         if (local_3 == 0) return local_1;
         while (1) {
             if (local_3 > 9) {
-                local_4 = local_3 - 10;
                 if (local_3 == 15) break;
-                if (local_3 != 17) {
-                    local_3 = local_4;
-                    continue;
-                }
-            } else {
-                local_4 = local_3;
+                local_3 -= 10;
+                if (local_3 != 7) continue;
             }
-            local_1 += local_4;
+            local_1 += local_3;
             break;
         }
     }

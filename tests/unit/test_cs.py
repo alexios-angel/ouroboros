@@ -3594,7 +3594,7 @@ FOUND = {
     "elf-aarch64/data.O1": {"max": 1, "swap": 1, "for": 2},
     "elf-x86_64/wide.O0": {"rotl": 1, "popcount": 1, "clz": 1, "fnv1a32": 1},
     "elf-x86_64/wide.O2": {"rotl": 2, "popcount": 1, "clz": 1, "fnv1a32": 1},
-    "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4, "fnv1a32": 1},
+    "elf-aarch64/wide.O1": {"rotl": 2, "popcount": 9, "clz": 4, "fnv1a32": 1, "for": 1},
 }
 
 

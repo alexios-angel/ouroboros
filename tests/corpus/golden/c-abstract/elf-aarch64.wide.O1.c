@@ -37,40 +37,6 @@ uint128_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t 
     return (((uint128_t)param_4 << 64) | param_3) + (((uint128_t)param_2 << 64) | param_1);
 }
 
-static double average_part_1(double *param_1, uint32_t param_2)
-{
-    uint64_t local_2;
-    double local_1;
-
-    if (param_2 >= 4) {
-        local_2 = (uint64_t)param_2 & 0x7ffffffc;
-        double *local_3 = param_1 + 2;
-        uint64_t local_4 = local_2;
-        local_1 = 0.0;
-        while (1) {
-            uint64_t local_5 = local_4 - 4;
-            local_1 = local_1 + local_3[-2] + local_3[-1] + *local_3 + local_3[1];
-            local_3 += 4;
-            if (local_4 == 4) break;
-            local_4 = local_5;
-        }
-    } else {
-        local_2 = 0;
-        local_1 = 0.0;
-    }
-    if (local_2 == param_2) return local_1;
-    uint64_t local_6 = param_2 - local_2;
-    double *local_7 = param_1 + local_2;
-    while (1) {
-        uint64_t local_8 = local_6 - 1;
-        local_1 += *local_7;
-        local_7++;
-        if (local_6 == 1) break;
-        local_6 = local_8;
-    }
-    return local_1;
-}
-
 double average(double *param_1, uint32_t param_2)
 {
     double local_1;
@@ -78,7 +44,24 @@ double average(double *param_1, uint32_t param_2)
     if ((int32_t)param_2 < 1) {
         local_1 = 0.0;
     } else {
-        local_1 = average_part_1(param_1, param_2);
+        uint64_t local_2;
+        if (param_2 >= 4) {
+            local_2 = (uint64_t)param_2 & 0x7ffffffc;
+            double *local_3 = param_1 + 2;
+            uint64_t local_4 = local_2;
+            local_1 = 0.0;
+            do {
+                local_4 -= 4;
+                local_1 = local_1 + local_3[-2] + local_3[-1] + *local_3 + local_3[1];
+                local_3 += 4;
+            } while (local_4 != 0);
+        } else {
+            local_2 = 0;
+            local_1 = 0.0;
+        }
+        for (uint64_t i = 0; i < param_2 - local_2; i++) {
+            local_1 += param_1[local_2 + i];
+        }
     }
     if (param_2 == 0) return 0.0;
     return local_1 / (double)(int32_t)param_2;
