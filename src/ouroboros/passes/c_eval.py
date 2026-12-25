@@ -569,6 +569,17 @@ class Machine:
                 raise Stuck(f"a {op.name} statement")
 
     def started(self, op: c.LocalOp) -> None:
+        """A variable declared with a value, which it takes in its own type."""
+        given, held = c.expression_of(op.init), c.held(op.result)
+        if given is None or isinstance(c.bare(held), c.ArrayType | c.StructType):
+            self.filled(op)
+            return
+        value = self.worked(op.init)
+        if value is not None:
+            value = converted(value, self.kind_of(given), self.kind(held))
+        self.put(self.at[op.result], held, value)
+
+    def filled(self, op: c.LocalOp) -> None:
         """An array declared with text or a list of values: its bytes, or its elements, then
         zeros to its end."""
         given = c.expression_of(op.init)

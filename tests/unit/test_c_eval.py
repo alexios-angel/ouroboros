@@ -286,6 +286,20 @@ def test_an_assignment_leaves_a_value_of_the_variables_type(
     assert ran(f, basic).value == value
 
 
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_variable_declared_with_a_value_has_it_in_its_type(basic: Analysis, taken: bool) -> None:
+    """`uint8_t x = 508; return x * 1000;`, where `x` may have its address taken."""
+    f = Built(I32)
+    x = f.local("x", U8)
+    declared = x.owner
+    assert isinstance(declared, c.LocalOp)
+    f.region(number(f, 508)).move_blocks(declared.init)
+    if taken:
+        f.statement(f.call("g", f.add(c.AddrOp(operands=[x], result_types=[c.PointerType(U8)]))))
+    f.returning(operation(f, "*", f.read(x), number(f, 1000)))
+    assert ran(f, basic).value == (None if taken else 252 * 1000)
+
+
 def test_assignments_and_steps_keep_to_their_variables_type(basic: Analysis) -> None:
     """`x = 508; x += 3; return x++ * 1000 + x;` for an 8-bit `x`."""
     f = Built(I32)
