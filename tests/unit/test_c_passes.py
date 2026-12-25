@@ -1354,6 +1354,23 @@ def set_through(f: Built, x: SSAValue, y: SSAValue) -> None:
     cases(f, f.read(y), x, partial(f.const, 1), partial(f.const, 2), through=True)
 
 
+def left_unset(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A loop is left by one `break` that sets `x`, and by one that does not."""
+    with f.loop(f.const(1)):
+        with f.branch(f.read(y)):
+            f.statement(f.assign(x, f.const(1)))
+            f.jump(c.BreakOp)
+        with f.branch(f.call("h")):
+            f.jump(c.BreakOp)
+        f.statement(f.call("s"))
+
+
+def left_by_its_test(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A loop is left by a `break` that sets `x`, and by its test."""
+    with f.loop(f.read(y)):
+        left_with(f, x, 1)
+
+
 def set_both_ways(f: Built, x: SSAValue, y: SSAValue) -> None:
     """Both ways set `x`."""
     arms(f, f.read(y), x, partial(f.const, 1), partial(f.const, 2))
@@ -1368,6 +1385,37 @@ def test_a_value_read_or_set_elsewhere_is_still_returned_from_its_variable() -> 
         shape(f, x, y)
         f.returning(f.read(x))
         assert f.printed("c_returns").endswith("    return x;\n}\n"), shape.__name__
+
+
+def left_with(f: Built, x: SSAValue, value: int) -> None:
+    """`if (h()) { x = value; break; }`"""
+    with f.branch(f.call("h")):
+        f.statement(f.assign(x, f.const(value)))
+        f.jump(c.BreakOp)
+
+
+def test_a_value_a_loop_is_left_with_is_returned_from_the_loop() -> None:
+    def text(name: str) -> str:
+        f = Built(returns=U32)
+        x = f.local("x")
+        with f.loop(f.const(1)):
+            left_with(f, x, 3)
+            left_with(f, x, 4)
+        f.returning(f.read(x))
+        return " ".join(f.printed(name).split())
+
+    assert text("c_loops").endswith("{ while (1) { if (h()) return 3; if (h()) return 4; } }")
+    # Before a loop has its test, a `break` may yet be that.
+    assert "break;" in text("c_returns")
+
+
+def test_a_value_not_every_way_out_of_a_loop_sets_is_returned_after_it() -> None:
+    for shape in (left_unset, left_by_its_test):
+        f = Built(returns=U32)
+        x, y = f.local("x"), f.local("y")
+        shape(f, x, y)
+        f.returning(f.read(x))
+        assert f.printed("c_loops").endswith("    return x;\n}\n"), shape.__name__
 
 
 def test_a_value_returned_where_it_is_set_is_what_its_variable_would_have_held() -> None:

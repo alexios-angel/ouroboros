@@ -711,11 +711,18 @@ def closed(switch: c.SwitchOp, ends: Set[Operation]) -> bool:
     )
 
 
+def endless(loop: c.WhileOp) -> bool:
+    """Whether a loop is `while (1)`."""
+    test = c.expression_of(loop.cond)
+    return test is not None and bool(number(test))
+
+
 def settings(
-    statement: Operation | None, place: SSAValue, ends: Set[Operation]
+    statement: Operation | None, place: SSAValue, ends: Set[Operation], loops: bool = False
 ) -> list[Operation] | None:
     """The assignments of `place` that each way through `statement` to its end does
-    last, or None where a way gets there without one."""
+    last, or None where a way gets there without one, or with `loops` false may do so out
+    of a loop."""
     found = assignment(statement)
     if found is not None and found.place is place:
         assert statement is not None
@@ -726,9 +733,15 @@ def settings(
         arms = [statement.then.block, statement.otherwise.block]
     elif isinstance(statement, c.SwitchOp) and closed(statement, ends):
         arms = [*(case.block for case in statement.cases), statement.default.block]
+    elif loops and isinstance(statement, c.WhileOp) and endless(statement):
+        # It is left by `break` alone, and each has to come right after an assignment.
+        set_last = [assignment(jump.prev_op) for jump in jumps(statement, c.BreakOp)]
+        if not all(assign is not None and assign.place is place for assign in set_last):
+            return None
+        return [jump.prev_op for jump in jumps(statement, c.BreakOp) if jump.prev_op is not None]
     else:
         return None
-    each = [settings(closing(arm), place, ends) for arm in arms]
+    each = [settings(closing(arm), place, ends, loops) for arm in arms]
     if any(arm is None for arm in each):
         return None
     return [setting for arm in each for setting in arm or ()]
@@ -755,17 +768,19 @@ def to_return(statement: Operation, returns: Attribute) -> None:
     Rewriter.replace_op(statement, made)
 
 
-def returned(ret: c.ReturnOp, returns: Attribute, ends: Set[Operation]) -> None:
+def returned(ret: c.ReturnOp, returns: Attribute, ends: Set[Operation], loops: bool = True) -> None:
     """`if (t) { x = a; } else { x = b; } return x;` as `if (t) { return a; } else {
-    return b; }`, and `x = a; return x;` as `return a;`, where `x` has the function's type
-    or both are whole numbers. Nothing runs between where each way sets `x` last and the
-    `return`, so no other read of `x` can tell."""
+    return b; }`, `x = a; return x;` as `return a;`, and `while (1) { ...; x = a; break; }
+    return x;` as `while (1) { ...; return a; }`, where `x` has the function's type or both
+    are whole numbers. Nothing runs between where each way sets `x` last and the
+    `return`, so no other read of `x` can tell. A loop is looked into with `loops`, once a
+    `break` is not what its test may yet be made of."""
     value = c.expression_of(ret.value) if ret.value.blocks else None
     read = None if value is None else value.owner
     if not isinstance(read, c.ReadOp):
         return
     place = read.place
-    found = settings(ret.prev_op, place, ends)
+    found = settings(ret.prev_op, place, ends, loops)
     kinds = {c.held(place), returns}
     if not found or (len(kinds) > 1 and not all(isinstance(kind, c.IntType) for kind in kinds)):
         return
@@ -855,7 +870,7 @@ class Returns:
         ends = set() if context is None else last_calls(module, context.analysis.program)
         for op in list(module.walk()):
             if isinstance(op, c.ReturnOp):
-                returned(op, function.returns, ends)
+                returned(op, function.returns, ends, loops=False)
         # Inner first, so that an arm ending in an `if` whose arms both go elsewhere
         # ends in a statement that does by the time its own `if` is seen.
         for op in list(module.walk(region_first=True)):
