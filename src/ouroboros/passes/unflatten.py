@@ -24,6 +24,7 @@ from __future__ import annotations
 import operator
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import chain
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp
@@ -203,27 +204,77 @@ def _route(
 
 
 def _reaching_constants(
-    term: Operation, index: int, arg: int, hub: Block, depth: int
-) -> list[tuple[Operation, int, int]] | None:
-    """The (terminator, successor, state) triples that feed this edge's state.
+    term: Operation, index: int, values: Sequence[SSAValue], arg: int, depth: int = 0
+) -> list[tuple[Operation, int, int, Sequence[SSAValue]]] | None:
+    """The states that an edge handing `values` to the dispatcher leaves in its `arg`-th.
 
     A handler with a branch inside it merges two next-state constants before
     the back-edge; this follows the merge back to the blocks that set the
-    constants, so each can be wired to its own target.
+    constants, so each can be wired to its own target. A merge that does more
+    than hand its arguments on cannot be left out, and is not followed.
+
+    Each is a terminator, the successor of it that is taken, the state and
+    what is handed on along that way.
     """
-    value = _successor_args(term, index)[arg]
-    number = constant(value)
+    number = constant(values[arg])
     if number is not None:
-        return [(term, index, number)]
-    if isinstance(value, BlockArgument) and value.owner is not hub and depth < _DEPTH:
-        found: list[tuple[Operation, int, int]] = []
-        for pred_term, pred_index in _edges_into(value.owner):
-            sub = _reaching_constants(pred_term, pred_index, value.index, hub, depth + 1)
-            if sub is None:
-                return None
-            found += sub
-        return found
-    return None
+        return [(term, index, number, values)]
+    merge = term.parent_block()
+    if merge is None or values[arg] not in merge.args or depth >= _DEPTH:
+        return None
+    if not all(isinstance(op, ConstOp | cf.BranchOp) for op in merge.ops):
+        return None
+    found: list[tuple[Operation, int, int, Sequence[SSAValue]]] = []
+    for before, slot in _edges_into(merge):
+        given = dict(zip(merge.args, _successor_args(before, slot), strict=True))
+        handed = [given.get(value, value) for value in values]
+        sub = _reaching_constants(before, slot, handed, arg, depth + 1)
+        if sub is None:
+            return None
+        found += sub
+    return found
+
+
+def _resolved(
+    hub: Block, state: BlockArgument, routers: dict[Block, _Router]
+) -> list[tuple[Operation, int, Block, Sequence[SSAValue]]] | None:
+    """The edges that enter the dispatcher from outside its own tree, the entry and the
+    handlers' back-edges: each with the block that really runs next, and the values it
+    carries there. None if one of them is not understood."""
+    # A router's own default edge, and a forwarder that hands the same state back, go with
+    # the tree.
+    entered = [
+        _reaching_constants(term, index, _successor_args(term, index), state.index)
+        for term, index in _edges_into(hub)
+        if term.parent_block() not in routers
+        and _successor_args(term, index)[state.index] is not state
+    ]
+    if None in entered:
+        return None
+    found = []
+    for producer, slot, number, handed in chain.from_iterable(ways or () for ways in entered):
+        target = _route(hub, routers, size_of(state), number)
+        if target is None or target in routers:
+            return None
+        live = [*handed[: state.index], *handed[state.index + 1 :]]
+        found.append((producer, slot, target, live))
+    return found
+
+
+def _apart(hub: Block, routers: dict[Block, _Router], targets: set[Block]) -> bool:
+    """Whether each handler is entered from the dispatcher alone and shares no block with
+    another: only then is what the dispatcher holds one handler's own copy in each block."""
+    seen: set[Block] = set()
+    for target in targets:
+        if target.args or any(
+            term.parent_block() not in routers for term, _ in _edges_into(target)
+        ):
+            return False
+        inside = _region(target, frozenset({hub, *(targets - {target})}))
+        if inside & seen:
+            return False
+        seen |= inside
+    return True
 
 
 def _region(start: Block, stop: frozenset[Block]) -> set[Block]:
@@ -262,30 +313,11 @@ def _unflatten(region: Region) -> bool:
     routers = _routers(hub, state)
     if routers is None:
         return False
-    width = size_of(state)
-    state_index = state.index
-    live_indices = [i for i in range(len(hub.args)) if i != state_index]
-
-    # The edges that re-enter the dispatcher from outside its own tree: the
-    # entry and the handlers' back-edges. Resolve each to the constants it
-    # leaves in the state, and so to the block that really runs next.
-    rewires: list[tuple[Operation, int, Block]] = []
-    for term, index in _edges_into(hub):
-        if term.parent_block() in routers:
-            continue  # a router's own default edge, part of the tree
-        if _successor_args(term, index)[state_index] is state:
-            continue  # a default forwarder that re-dispatches the same state: dies with the tree
-        constants = _reaching_constants(term, index, state_index, hub, 0)
-        if constants is None:
-            return False
-        for producer, slot, number in constants:
-            target = _route(hub, routers, width, number)
-            if target is None or target in routers or target.args:
-                return False  # unresolved, inside the tree, or a target with its own phi
-            rewires.append((producer, slot, target))
-    if not rewires:
+    live_indices = [i for i in range(len(hub.args)) if i != state.index]
+    resolved = _resolved(hub, state, routers)
+    targets = {target for _, _, target, _ in resolved or ()}
+    if not targets or not _apart(hub, routers, targets):
         return False
-    targets = {target for _, _, target in rewires}
 
     # Give each real target block the loop-carried values as fresh arguments,
     # and point the handler's reads of the hub's values at its own copy.
@@ -304,16 +336,8 @@ def _unflatten(region: Region) -> bool:
     # The live values each edge carries are now the handler's own arguments;
     # read them and wire every producer straight to its target.
     grouped: dict[Operation, dict[int, tuple[Block, Sequence[SSAValue]]]] = {}
-    for term, index in _edges_into(hub):
-        if term.parent_block() in routers:
-            continue
-        if _successor_args(term, index)[state_index] is state:
-            continue
-        live = [v for j, v in enumerate(_successor_args(term, index)) if j != state_index]
-        for producer, slot, number in _reaching_constants(term, index, state_index, hub, 0) or []:
-            target = _route(hub, routers, width, number)
-            assert target is not None
-            grouped.setdefault(producer, {})[slot] = (target, live)
+    for producer, slot, target, live in _resolved(hub, state, routers) or ():
+        grouped.setdefault(producer, {})[slot] = (target, live)
     for term, successors in grouped.items():
         _rewire(term, successors)
 
