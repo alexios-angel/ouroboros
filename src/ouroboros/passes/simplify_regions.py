@@ -489,27 +489,45 @@ def _for_each_region(regions: Sequence[Region], step, *, repeat: bool) -> bool:
 
 
 def drop_redundant_arguments(region: Region) -> bool:
-    """Drop what every way to a block hands it alike."""
-    changed = False
+    """Drop what every way to a block hands it alike, and what blocks hand one another in a
+    circle that only one value enters, as a loop does with what it leaves as it is."""
+    fed: dict[SSAValue, list[SSAValue]] = {}
     for block in region.blocks:
         edges = predecessors(block)
-        redundant = [argument for argument in block.args if _is_replaced(argument, edges)]
-        for argument in redundant:
-            erase_argument(argument)
-        changed |= bool(redundant)
+        if block.args and edges and all(_is_branch(edge.source.last_op) for edge in edges):
+            handed = [edge.operands for edge in edges]
+            fed.update((one, [each[one.index] for each in handed]) for one in block.args)
+    same = _one_value(fed)
+    redundant = [one for one, value in same.items() if value is not one]
+    for argument in redundant:
+        argument.replace_all_uses_with(same[argument])
+    for argument in redundant:
+        assert isinstance(argument, BlockArgument)
+        erase_argument(argument)
+    return bool(redundant)
+
+
+def _one_value(fed: dict[SSAValue, list[SSAValue]]) -> dict[SSAValue, SSAValue]:
+    """The one value each argument has on every way to it, by what it is handed: itself where
+    there are more. One that nothing is handed yet is taken to be like the others."""
+    # ponytail: an argument may be given up for a value that was still being followed. It
+    # then stays, which is right but no shorter. Begin again at each one found to have more.
+    same: dict[SSAValue, SSAValue] = {}
+    while _followed(same, fed):
+        pass
+    return same
+
+
+def _followed(same: dict[SSAValue, SSAValue], fed: dict[SSAValue, list[SSAValue]]) -> bool:
+    """Go over the arguments once, by what is known of each so far; whether more is known."""
+    changed = False
+    for argument, handed in fed.items():
+        known = {same.get(one, one) for one in handed if one in same or one not in fed}
+        value = next(iter(known)) if len(known) == 1 else argument
+        if known and same.get(argument) not in (argument, value):
+            same[argument] = value
+            changed = True
     return changed
-
-
-def _is_replaced(argument: BlockArgument, edges: Sequence[Edge]) -> bool:
-    """Read the one value that all of the ways to its block hand an argument in its place;
-    whether there is one. That may change what is handed for the arguments after it."""
-    if not all(_is_branch(edge.source.last_op) for edge in edges):
-        return False
-    handed = {edge.operands[argument.index] for edge in edges}
-    if len(handed) != 1:
-        return False
-    argument.replace_all_uses_with(handed.pop())
-    return True
 
 
 def erase_argument(argument: BlockArgument) -> None:

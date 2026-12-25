@@ -560,6 +560,30 @@ def test_what_every_branch_to_a_block_hands_it_alike_is_dropped() -> None:
     assert not drop_redundant_arguments(Region([entry, after])) and after.args
 
 
+def test_what_blocks_hand_round_a_loop_is_dropped_where_one_value_enters() -> None:
+    def looped(entering: tuple[int, int, int]) -> tuple[bool, list[int], list[SSAValue]]:
+        """A loop of two blocks that changes the places of the first two values it carries and
+        starts the third anew: the value each is at the end, by its place in the entry."""
+        wide = int_type(4)
+        entry = Block(arg_types=[i1, wide, wide])
+        head, tail = Block(arg_types=[wide] * 3), Block(arg_types=[wide] * 3)
+        out = Block(arg_types=[wide] * 3)
+        entry.add_op(cf.BranchOp(head, *(entry.args[one] for one in entering)))
+        head.add_op(cf.ConditionalBranchOp(entry.args[0], tail, head.args, out, head.args))
+        tail.add_op(cf.BranchOp(head, tail.args[1], tail.args[0], entry.args[2]))
+        end = func.ReturnOp(*out.args)
+        out.add_op(end)
+        dropped = drop_redundant_arguments(Region([entry, head, tail, out]))
+        places = [entry.args.index(one) if one in entry.args else -1 for one in end.operands]
+        return dropped, places, list(head.args)
+
+    dropped, places, left = looped((1, 1, 1))
+    assert dropped and places == [1, 1, -1] and len(left) == 1
+    # Two values enter the circle, so each place holds now the one and now the other.
+    dropped, places, left = looped((1, 2, 2))
+    assert dropped and places == [-1, -1, 2] and len(left) == 2
+
+
 def test_simplify_is_at_rest_only_when_its_last_round_touched_nothing() -> None:
     module, region = with_an_unread_argument()
     # The round that takes the argument away ends the rounds, yet no rule saw what it left.
