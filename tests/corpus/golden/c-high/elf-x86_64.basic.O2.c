@@ -120,32 +120,19 @@ uint64_t fib(int32_t param_1)
                                         local_38 += (local_36 & 0x1) + local_39;
                                         int32_t local_41 = local_36 - 2;
                                         if (local_30 - 6 - (local_34 & 0xfffffffe) == local_41) break;
-                                        if (local_35 == local_41) {
-                                            local_23 = local_23;
-                                            local_33 = local_33;
-                                            goto L1;
-                                        }
+                                        if (local_35 == local_41) goto L1;
                                         local_37 = local_36;
                                         local_36 = local_41;
                                     }
                                     local_42 = (int64_t)(int32_t)(local_36 + 1) + local_38;
-                                    local_18 = local_18;
-                                    local_23 = local_23;
-                                    local_33 = local_33;
-                                    local_25 = local_25;
-                                    local_26 = local_26;
                                     goto L2;
                                 }
                                 local_38 = 0;
                             L1:
                                 local_42 = local_38 + 1;
-                                local_18 = local_18;
-                                local_25 = local_25;
-                                local_26 = local_26;
                             L2:
                                 local_29 -= 2;
                                 local_30 -= 2;
-                                local_19 = local_19;
                                 local_31 += local_42;
                                 local_32 -= 2;
                                 local_34 -= 2;

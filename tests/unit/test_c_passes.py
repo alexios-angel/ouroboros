@@ -3196,6 +3196,18 @@ def test_a_variable_only_read_cut_narrower_is_the_narrower_number() -> None:
     )
 
 
+def test_a_variable_that_was_cut_itself_is_not_copied_to_itself() -> None:
+    f = Built()
+    x, y = f.local("x", U64), f.local("y")
+    f.statement(f.assign(x, converted(f, U64, f.read(y))))
+    with f.branch(f.call("t")):
+        f.statement(f.assign(x, converted(f, U64, converted(f, U32, f.read(x)))))
+        f.statement(f.call("s"))
+    f.statement(f.call("h", converted(f, U32, f.read(x))))
+    text = " ".join(f.printed("c_narrow").split())
+    assert text.endswith("uint32_t x; uint32_t y; x = y; if (t()) { s(); } h(x); }")
+
+
 def test_a_variable_uncut_or_cut_two_ways_or_to_a_truth_or_wider_stays_as_wide() -> None:
     f = Built()
     a, b, d, e = (f.local(name, U64) for name in "abde")

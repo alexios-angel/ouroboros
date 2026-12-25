@@ -14,7 +14,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_idioms import drop, number
-from ouroboros.passes.c_variables import emptied
+from ouroboros.passes.c_variables import emptied, never_itself
 from ouroboros.passes.context import FunctionContext
 
 COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
@@ -449,6 +449,8 @@ def narrow(place: SSAValue, kind: Attribute) -> None:
         assert cut is not None
         cut.results[0].replace_all_uses_with(read)
         Rewriter.erase_op(cut)
+    # What cut the variable to that number copies it to itself by now.
+    never_itself(made)
 
 
 def truth(value: SSAValue) -> bool:

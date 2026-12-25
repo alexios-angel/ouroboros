@@ -608,6 +608,16 @@ def emptied(block: Block | None) -> None:
         emptied(outer)
 
 
+def never_itself(place: SSAValue) -> None:
+    """Take out each statement that only copies a variable to itself."""
+    for use in list(place.uses):
+        statement = use.operation.parent_op()
+        if copied(use.operation) is place and assignment(statement) is use.operation:
+            block = cast(Operation, statement).parent_block()
+            Rewriter.erase_op(cast(Operation, statement))
+            emptied(block)
+
+
 def merged(keep: SSAValue, gone: SSAValue, sets: Sets) -> None:
     """`gone` read and set as `keep`, and the copies between them taken out. In `sets`,
     `gone` becomes `keep`: two variables that never hold two wanted values at once are,
@@ -616,12 +626,7 @@ def merged(keep: SSAValue, gone: SSAValue, sets: Sets) -> None:
     is, which can keep a merge from being made but never makes a wrong one."""
     gone.replace_all_uses_with(keep)
     Rewriter.erase_op(cast(Operation, gone.owner))
-    for use in list(keep.uses):
-        statement = use.operation.parent_op()
-        if copied(use.operation) is keep and assignment(statement) is use.operation:
-            block = cast(Operation, statement).parent_block()
-            Rewriter.erase_op(cast(Operation, statement))
-            emptied(block)
+    never_itself(keep)
     for op, (place, live, source) in sets.items():
         if gone in live:
             live = live - {gone} | {keep}

@@ -43,17 +43,72 @@ uint32_t gcd(uint32_t param_1, uint32_t param_2)
     return param_1;
 }
 
-static uint64_t fib_part_1(uint32_t *local_6, uint32_t local_14, uint32_t *local_16)
+static uint64_t fib_part_1(uint32_t *local_21, uint32_t local_27)
 {
     /* not structured: a jump leaves several loops or passes what comes next */
+    uint32_t local_28 = *local_21 - 2;
+    uint32_t local_29 = *local_21 - 3;
+    uint32_t local_30 = local_27;
+    uint64_t local_31 = 0;
+    int32_t local_32 = *local_21 - 5;
+    uint32_t local_33 = local_28;
+    uint32_t local_34 = *local_21 - 4;
+    uint64_t local_38;
+    uint64_t local_42;
+    while (1) {
+        if (local_30 == local_27 - (local_28 & 0xfffffffe)) {
+            *local_21 = local_33;
+            break;
+        }
+        uint32_t local_35 = local_30 - 4 - (local_29 & 0xfffffffe);
+        if (local_35 != local_32) {
+            int32_t local_36 = local_32;
+            int32_t local_37 = local_32 + 2;
+            local_38 = 0;
+            while (1) {
+                uint64_t local_39 = 0;
+                do {
+                    uint64_t local_40 = fib(local_37 - 1);
+                    local_37 -= 2;
+                    local_39 += local_40;
+                } while (local_37 > 1);
+                local_38 += (local_36 & 0x1) + local_39;
+                int32_t local_41 = local_36 - 2;
+                if (local_30 - 6 - (local_34 & 0xfffffffe) == local_41) break;
+                if (local_35 == local_41) goto L1;
+                local_37 = local_36;
+                local_36 = local_41;
+            }
+            local_42 = (int64_t)(int32_t)(local_36 + 1) + local_38;
+            goto L2;
+        }
+        local_38 = 0;
+    L1:
+        local_42 = local_38 + 1;
+    L2:
+        local_29 -= 2;
+        local_30 -= 2;
+        local_31 += local_42;
+        local_32 -= 2;
+        local_34 -= 2;
+        if (local_30 == 1) {
+            *local_21 = local_33;
+            break;
+        }
+    }
+    return local_31;
+}
+
+static uint64_t fib_part_2(uint32_t *local_6, uint32_t local_14, uint32_t *local_16)
+{
+    uint32_t local_21;
+
     uint32_t local_17 = local_14 - 1;
     uint32_t local_18 = *local_16;
     uint32_t local_19 = local_17 - ((local_14 - 2) & 0xfffffffe);
     uint64_t local_20 = 0;
-    uint64_t local_38;
-    uint64_t local_42;
     while (1) {
-        uint32_t local_21 = local_17 - 1;
+        local_21 = local_17 - 1;
         if (local_17 == local_19) {
             *local_16 = local_18;
             break;
@@ -70,68 +125,7 @@ static uint64_t fib_part_1(uint32_t *local_6, uint32_t local_14, uint32_t *local
                 local_17 = local_26;
                 break;
             }
-            uint32_t local_28 = local_21 - 2;
-            uint32_t local_29 = local_21 - 3;
-            uint32_t local_30 = local_27;
-            uint64_t local_31 = 0;
-            int32_t local_32 = local_21 - 5;
-            uint32_t local_33 = local_28;
-            uint32_t local_34 = local_21 - 4;
-            while (1) {
-                if (local_30 == local_27 - (local_28 & 0xfffffffe)) {
-                    local_21 = local_33;
-                    break;
-                }
-                uint32_t local_35 = local_30 - 4 - (local_29 & 0xfffffffe);
-                if (local_35 != local_32) {
-                    int32_t local_36 = local_32;
-                    int32_t local_37 = local_32 + 2;
-                    local_38 = 0;
-                    while (1) {
-                        uint64_t local_39 = 0;
-                        do {
-                            uint64_t local_40 = fib(local_37 - 1);
-                            local_37 -= 2;
-                            local_39 += local_40;
-                        } while (local_37 > 1);
-                        local_38 += (local_36 & 0x1) + local_39;
-                        int32_t local_41 = local_36 - 2;
-                        if (local_30 - 6 - (local_34 & 0xfffffffe) == local_41) break;
-                        if (local_35 == local_41) {
-                            local_23 = local_23;
-                            local_33 = local_33;
-                            goto L1;
-                        }
-                        local_37 = local_36;
-                        local_36 = local_41;
-                    }
-                    local_42 = (int64_t)(int32_t)(local_36 + 1) + local_38;
-                    local_18 = local_18;
-                    local_23 = local_23;
-                    local_33 = local_33;
-                    local_25 = local_25;
-                    local_26 = local_26;
-                    goto L2;
-                }
-                local_38 = 0;
-            L1:
-                local_42 = local_38 + 1;
-                local_18 = local_18;
-                local_25 = local_25;
-                local_26 = local_26;
-            L2:
-                local_29 -= 2;
-                local_30 -= 2;
-                local_19 = local_19;
-                local_31 += local_42;
-                local_32 -= 2;
-                local_34 -= 2;
-                if (local_30 == 1) {
-                    local_21 = local_33;
-                    break;
-                }
-            }
-            local_24 += local_31 + 1;
+            local_24 += fib_part_1(&local_21, local_27) + 1;
             if (local_21 == 1) {
                 *local_6 = local_25;
                 local_17 = local_26;
@@ -147,7 +141,7 @@ static uint64_t fib_part_1(uint32_t *local_6, uint32_t local_14, uint32_t *local
     return local_20;
 }
 
-static uint64_t fib_part_2(uint32_t *local_6, uint32_t *local_8, uint32_t local_9, uint32_t *local_16)
+static uint64_t fib_part_3(uint32_t *local_6, uint32_t *local_8, uint32_t local_9, uint32_t *local_16)
 {
     uint32_t local_10 = *local_6 - 2;
     uint32_t local_11 = local_9;
@@ -159,7 +153,7 @@ static uint64_t fib_part_2(uint32_t *local_6, uint32_t *local_8, uint32_t local_
         uint64_t local_15 = 0;
         *local_16 = *local_8;
         while (local_13 - ((local_11 - 2) & 0xfffffffe) != local_14) {
-            uint64_t local_20 = fib_part_1(local_6, local_14, local_16);
+            uint64_t local_20 = fib_part_2(local_6, local_14, local_16);
             local_14 -= 2;
             local_15 += local_20 + 1;
             if (local_14 == 1) break;
@@ -194,7 +188,7 @@ uint64_t fib(int32_t param_1)
                 local_2 = local_8;
                 break;
             }
-            local_7 += fib_part_2(&local_6, &local_8, local_9, &local_16) + 1;
+            local_7 += fib_part_3(&local_6, &local_8, local_9, &local_16) + 1;
             if (local_6 == 1) {
                 local_2 = local_8;
                 break;
