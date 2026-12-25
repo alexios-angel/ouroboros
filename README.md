@@ -1,9 +1,11 @@
 # Ouroboros (`ouro`)
 
-A reverse engineering and decompilation suite in pure Python, modelled on
-Ghidra's architecture and written from scratch. No Java, C, C++ or Rust at
-runtime: only the Python standard library, [xDSL](https://xdsl.dev) and
-[lark](https://github.com/lark-parser/lark).
+A reverse engineering and decompilation suite in Python, modelled on Ghidra's
+architecture and written from scratch. It needs no Java and no compiler: only
+Python 3.12 or newer and four Python packages, [xDSL](https://xdsl.dev),
+[lark](https://github.com/lark-parser/lark), demangle and esprima. The slowest
+parts are written a second time in Rust, in [native/](native/);
+`uv run tools/build_native.py` builds them if you want the speed.
 
 **Status:** work in progress. It loads ELF, PE, Mach-O and raw files, lifts
 x86-64 and AArch64 to p-code from Ghidra's processor definitions, and
@@ -62,7 +64,8 @@ with constants built from pieces folded (`"ev" + "al"` becomes `"eval"`), and
 `--to javascript:es5` rewrites newer spellings an older edition can say
 another way, refusing by name what it cannot yet. Syntax up to ES2017 reads
 out of the box; newer syntax needs the optional parser:
-`pip install 'ouroboros[js]'`. Comments are not kept.
+`uv sync --extra js`. (The package called `ouroboros` on PyPI is another
+project.) Comments are not kept.
 
 C source (`.c`, `.i`) is read through your own `clang`, which only parses it:
 `ouro decompile program.c` prints it as readable C, and `--abstract`,
@@ -92,7 +95,7 @@ SLEIGH source here, instead of reading the files Ghidra's compiler wrote.
 ```bash
 uv sync
 pre-commit install      # checks each commit's Python and message in the Linux kernel's style
-uv run tools/check.py   # every gate; the project is done when this passes
+uv run tools/check.py   # every check a change has to pass
 ```
 
 A second viewer, built with Ink on bun, is in [tui/](tui/).
