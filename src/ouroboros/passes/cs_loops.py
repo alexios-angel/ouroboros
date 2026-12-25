@@ -137,8 +137,10 @@ def settled(loop: c.ForOp, walk: Walk) -> None:
     """Right after the loop, each variable it stepped that is read later given the value
     its steps left it; each read of one written as the value it starts with, where `given`
     can; and what is added to a pointer in the loop written as its index."""
-    for v, by, less in walk.last:
-        finished(loop, v, by, less)
+    # Each goes right after the loop, before those already there. What counted the turns down
+    # goes first, to end up after all that read it.
+    for v, by, less in sorted(walk.last, key=lambda one: one[0] is not walk.count):
+        finished(loop, v, 0 if v is walk.count else by, less)
     for v in walk.stepped:
         given(v, loop)
     for op in [op for op in loop.body.walk() if isinstance(op, c.DerefOp | c.SubscriptOp)]:
@@ -677,16 +679,21 @@ def for_of(index: SSAValue, bounds: list[Operation], n: SSAValue, body: Region) 
 def finished(loop: c.ForOp, v: SSAValue, by: int, less: int) -> None:
     """`v += n * by;` right after the loop, for a variable it stepped that is read after
     it: `n - 1` times where its step comes after the test, which the last time round does
-    not reach."""
+    not reach. The variable that counted the turns down, given with a `by` of 0, is set to
+    the 0 or 1 it ends at."""
     test = expression(loop.cond)
     assert isinstance(test, c.BinaryOp)
     ops: list[Operation] = []
-    n = copy_of(test.rhs, ops)
-    if less:
-        n = binary("-", n, less, ops)
-    if abs(by) != 1:
-        n = binary("*", n, abs(by), ops)
-    symbol = {"op": StringAttr("+" if by > 0 else "-")}
+    if by:
+        n = copy_of(test.rhs, ops)
+        if less:
+            n = binary("-", n, less, ops)
+        if abs(by) != 1:
+            n = binary("*", n, abs(by), ops)
+    else:
+        ops.append(c.ConstOp(properties={"value": IntAttr(less)}, result_types=[c.held(v)]))
+        n = ops[0].results[0]
+    symbol = {"op": StringAttr("" if not by else "+" if by > 0 else "-")}
     add = c.AssignOp(operands=[v, n], properties=symbol, result_types=[c.held(v)])
     statement = c.ExprOp(regions=[Region(Block([*ops, add, c.YieldOp(operands=[add.result])]))])
     block = loop.parent_block()
