@@ -15,7 +15,7 @@ that only works while the objects lie in memory as they did in the program.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -77,7 +77,7 @@ class Addresses:
     # The object of the program that holds an address.
     object_at: Callable[[int], Object | None] = lambda _: None
     # The object that begins right after an address an index is added to, if it is one of it.
-    counted_from: Callable[[int, int], Object | None] = lambda _, step: None
+    counted_from: Callable[[int, int, bool], Object | None] = lambda _, step, by_letter: None
     # Whether a number in the program's memory is always an address there. C source is laid
     # out where no program counts to.
     surely: bool = False
@@ -85,6 +85,8 @@ class Addresses:
     # instruction makes the address of for another to add to.
     made: set[int] = field(default_factory=set)
     pages: set[int] = field(default_factory=set)
+    # Those made that are in the function no more, but as part of some other number.
+    merged: set[int] = field(default_factory=set)
 
     @classmethod
     def of(cls, analysis: Analysis, entry: int) -> Addresses:
@@ -93,8 +95,8 @@ class Addresses:
         surely = analysis.frontend == "c"
         found = cls(program, lambda address: object_at(analysis, address), surely=surely)
         if not surely:
-            found.counted_from = lambda address, step: counted_from(
-                analysis, address, step, found.made
+            found.counted_from = lambda address, step, by_letter: counted_from(
+                analysis, address, step, found.made, found.merged, by_letter
             )
         moves = bool(program.meta("base")) and program.meta("format") == "elf"
         for source, target in program.execute(
@@ -245,9 +247,24 @@ def through_pointers(region: Region, pointer: int) -> None:
             Rewriter.replace_op(op, [target, made], list(made.results))
 
 
+def is_letter(value: SSAValue, seen: Set[SSAValue] = frozenset()) -> bool:
+    """Whether a value is one byte, made as wide as an address, whichever way it came."""
+    if value in seen or size_of(value) == 1:
+        return True
+    if isinstance(value, BlockArgument):
+        handed = [edge.operands[value.index] for edge in predecessors(value.block)]
+        return bool(handed) and all(is_letter(one, {*seen, value}) for one in handed)
+    inner = match(value, "INT_SEXT") or match(value, "INT_ZEXT")
+    known = constant(value)
+    return is_letter(inner[0], seen) if inner else known is not None and known >> 7 == 0
+
+
 def name_bases(region: Region, known: Addresses, pointer: int) -> bool:
     """Name each address an index is added to that lies right before an object it is one of."""
     changed = False
+    known.merged = known.made - {
+        constant(op.result) for op in ops_of(region) if isinstance(op, ConstOp)
+    }
     for op in ops_of(region):
         if not isinstance(op, Compute) or name_of(op.result) != "INT_ADD":
             continue
@@ -259,7 +276,7 @@ def name_bases(region: Region, known: Addresses, pointer: int) -> bool:
         # What is counted down from an address is before it.
         if step is None or step >> 31 or match(op.operands[0], "INT_2COMP"):
             continue
-        whole = known.counted_from(address, step)
+        whole = known.counted_from(address, step, is_letter(times[0] if times else op.operands[0]))
         if whole is not None:
             named = high.SymbolOp.build(
                 properties={"address": IntAttr(address), **known.part(whole, address)},

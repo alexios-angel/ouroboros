@@ -38,6 +38,7 @@ from ouroboros.passes.rules import match
 from ouroboros.passes.statements import Statements
 from ouroboros.passes.types import (
     Addresses,
+    is_letter,
     name_addresses,
     name_bases,
     recover_types,
@@ -121,6 +122,35 @@ def test_an_address_before_an_array_is_counted_from_the_array(
         assert (found and found.name) == name
 
 
+def test_a_character_is_counted_from_the_first_of_its_kind(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "data.ouro") as program:
+        program.add_segment(".data", 0x2000, 0x400, 0, 0)
+        program.add_symbol(0x2000, "big", "object", 0x200)
+        program.add_symbol(0x2200, "digits", "object", 10)
+        analysis: Any = SimpleNamespace(program=program, frontend="p-code", laid_out={})
+        address, both = 0x2200 - ord("0"), {0x2000, 0x2200}
+        found = counted_from(analysis, address, 1, {*both, address}, by_letter=True)
+        assert found is not None and found.name == "digits"
+        # By a number the code may as well be in the last of `big`, unless no instruction
+        # makes that address: then the nearer of the two is what it is made of.
+        assert counted_from(analysis, address, 1, {*both, address}) is None
+        assert counted_from(analysis, address, 1, both) == found
+        assert counted_from(analysis, 0x2010, 1, both, by_letter=True) is None
+
+
+def test_a_character_is_one_byte_whichever_way_it_came() -> None:
+    first, head = Block(), Block(arg_types=[int_type(8)])
+    known, big = ConstOp.of(ord("0"), 8), ConstOp.of(1000, 8)
+    byte = ConstOp.of(0x81, 1)
+    wide = compute(OPCODE_NUMBERS["INT_SEXT"], [byte.result], 8)
+    first.add_ops([known, big, byte, wide, cf.BranchOp(head, known.result)])
+    head.add_op(cf.BranchOp(head, wide.result))
+    region = Region([first, head])
+    assert is_letter(head.args[0]) and is_letter(wide.result) and not is_letter(big.result)
+    head.last_op.operands[0] = big.result  # type: ignore[union-attr]
+    assert not is_letter(head.args[0]) and region.blocks
+
+
 def test_no_address_is_counted_from_what_the_start_up_code_brings(tmp_path: Path) -> None:
     with ProgramDB(tmp_path / "data.ouro") as program:
         program.add_segment(".rodata", 0x2000, 0x20, 0, 0)
@@ -128,6 +158,13 @@ def test_no_address_is_counted_from_what_the_start_up_code_brings(tmp_path: Path
         analysis: Any = SimpleNamespace(program=program, frontend="p-code", laid_out={})
         # `"text"[c - '0']`, where the text has no name and lies behind the mark.
         assert counted_from(analysis, 0x2004 - 48, 1, set()) == (0x2004, 0x1C, "DAT_00002004")
+        # The code takes the address of a second text, and shows it nowhere else.
+        program.add_xref(0x1000, 0x200D, "data")
+        analysis.laid_out.clear()
+        analysis.pcode = lambda _: (None, [(1, None, [(0, 0x200D, 8)])])
+        analysis.language = SimpleNamespace(default_space=SimpleNamespace(index=3))
+        found = counted_from(analysis, 0x200D - 48, 1, {0x2004, 0x200D}, {0x200D})
+        assert found is not None and found.address == 0x200D
 
 
 def indexed(address: int, times: int) -> Block:
@@ -152,7 +189,9 @@ def test_only_what_an_index_is_added_to_is_counted_from_the_array_after_it(
     whole, steps = Object(0x2010, 0x20, "nums"), []
     block = indexed(0x200C, times)
     with ProgramDB(tmp_path / "data.ouro") as program:
-        known = Addresses(program, counted_from=lambda _, step: steps.append(step) or whole)
+        known = Addresses(
+            program, counted_from=lambda _, step, by_letter: steps.append(step) or whole
+        )
         assert name_bases(Region(block), known, 8) == (step is not None)
     assert steps == ([] if step is None else [step])
     assert block.last_op is not None

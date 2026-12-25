@@ -26,6 +26,9 @@ from ouroboros.sleigh.decoder import DecodeError
 PAGE = 0xFFF
 # How far before an object an address may lie that an index is added to.
 NEAR = 64
+# The characters an index is counted from: `digits[c - '0']`.
+FIRST = "0Aa "
+NOWHERE = 1 << 64
 # What the C library's start-up code puts before the read-only data of a program.
 MARK = "_IO_stdin_used"
 
@@ -73,13 +76,22 @@ def object_at(analysis: Analysis, address: int) -> Object | None:
     return Object(start, starts[at + 1] - start, program.name_at(start) or f"DAT_{start:08x}")
 
 
-def counted_from(analysis: Analysis, address: int, step: int, made: Set[int]) -> Object | None:
+def counted_from(
+    analysis: Analysis,
+    address: int,
+    step: int,
+    made: Set[int],
+    merged: Set[int] = frozenset(),
+    by_letter: bool = False,
+) -> Object | None:
     """The object that begins right after an address an index is added to, `step` bytes for
     each, where the address is one of it: `a[i - 1]` is read `i` past the byte before `a`.
 
     Nothing holds that byte, or what does ends there. An array with no more than two items
     left has no use for an index, and one the code makes no address in is not what it is
-    after where it makes that of the next.
+    after where it makes that of the next. Those the code makes that are `merged` into some
+    other number are where it may have counted from. An index that is a character, `by_letter`,
+    is counted from the first of its kind.
     """
     if address >> 63:
         return None  # A small number below zero: past what the project can look up.
@@ -90,20 +102,47 @@ def counted_from(analysis: Analysis, address: int, step: int, made: Set[int]) ->
         " AND kind != 'function')",
         (address,),
     ).fetchone()
-    if after is None or after - address > NEAR or (size is not None and size > step):
+    if after is None or (size is not None and size > step):
         return None
-    found = after - address <= 2 * step
+    if by_letter and (whole := _from_letter(analysis, address, step, made)) is not None:
+        return whole
+    gap = after - address
+    if gap > NEAR:
+        return None
+    found = gap <= 2 * step
     if stop is None or stop <= address:
         # Between two objects: the nearer.
-        found |= stop is None or after - address <= address - stop + 1
+        found |= stop is None or gap <= address - stop + 1
     elif not found and after in made:
-        holder = object_at(analysis, address)
-        found = holder is None or not any(
-            holder.address <= one < holder.stop for one in made if one != address
-        )
+        found = _is_apart(object_at(analysis, address), address, gap, made)
     whole = object_at(analysis, after) if found else None
-    # No code of the program's own counts from the mark: what it counts from lies behind.
-    return object_at(analysis, whole.stop) if whole and whole.name == MARK else whole
+    if whole is not None and whole.name == MARK:
+        # No code of the program's own counts from the mark: what it counts from lies behind.
+        behind = [one for one in merged if whole.stop <= one <= address + NEAR]
+        whole = object_at(analysis, min(behind, default=whole.stop))
+    return whole
+
+
+def _is_apart(holder: Object | None, address: int, gap: int, made: Set[int]) -> bool:
+    """Whether the code names no other address in the object that holds `address`. Where no
+    instruction makes that, it is one of those made and a constant: none may be nearer than
+    `gap` bytes."""
+    far = NOWHERE if address in made else gap
+    return holder is None or all(
+        abs(address - one) > far
+        for one in made
+        if one != address and holder.address <= one < holder.stop
+    )
+
+
+def _from_letter(analysis: Analysis, address: int, step: int, made: Set[int]) -> Object | None:
+    """The object that begins as far after an address as the first character of a kind says."""
+    for first in FIRST:
+        begun = address + ord(first) * step
+        whole = object_at(analysis, begun) if begun in made else None
+        if whole is not None and whole.address == begun:
+            return whole
+    return None
 
 
 def _beside(analysis: Analysis, address: int) -> Object | None:
