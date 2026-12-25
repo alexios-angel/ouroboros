@@ -120,6 +120,12 @@ class Addresses:
         """Whether a number is an address because the function's code makes it as one."""
         return self.surely or address in self.made or address & ~PAGE in self.pages
 
+    def is_moved(self, address: int) -> bool:
+        """Whether a number lies in an object after an address the function's code makes in it:
+        `a[i].x` adds up the index, `a` and how far `x` is into an element."""
+        whole = self.object_at(address)
+        return whole is not None and any(whole.address <= one < address for one in self.made)
+
     def is_inside(self, address: int) -> bool:
         """Whether the program has memory at an address, or an object the address is beside."""
         if self.program.segment_at(address) is not None:
@@ -430,9 +436,16 @@ def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
             ends += [(op, index) for index, *_ in held]
             continue
         summed = isinstance(op, high.ArrayIndexOp | LoadOp | StoreOp)
-        named = [one for one in held if (summed and one[0] == 0) or known.is_made(one[2])]
-        for index, value, _ in named:
-            changed |= _replace(op, index, known.symbol(value, not summed and name != "INT_ADD"))
+        added = name == "INT_ADD"
+        named = [
+            (index, value)
+            for index, value, address in held
+            if (summed and index == 0)
+            or known.is_made(address)
+            or (added and known.is_moved(address))
+        ]
+        for index, value in named:
+            changed |= _replace(op, index, known.symbol(value, not summed and not added))
     for op, index in ends:
         changed |= _replace(op, index, _end(op, index, known))
     return changed

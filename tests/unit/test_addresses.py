@@ -442,8 +442,13 @@ def test_an_address_the_code_makes_is_named_where_it_is_kept(how: str, known: Ad
     assert name_addresses(region, known, 8) and named(region) == [("table", 4, None)]
     # Any other number that is an address as well may be no more than a number, and one of
     # four bytes is no address here.
-    for region in (used(how, 0x2008), used(how, 0x2004, 4)):
+    for region in (used(how, 0x2002), used(how, 0x2004, 4)):
         assert not name_addresses(region, known, 8) and not named(region)
+    # One added to an index may be the sum of an address the code makes and how far a field is
+    # into what lies there.
+    region = used(how, 0x2008)
+    moved = [("table", 8, None)] if how == "added to" else []
+    assert name_addresses(region, known, 8) == bool(moved) and named(region) == moved
     # What a number is added to is no text, but memory that is read further on.
     region = used(how, 0x2010)
     recover_types(region, known)
