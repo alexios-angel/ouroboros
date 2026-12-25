@@ -37,6 +37,7 @@ from ouroboros.passes.c_idioms import (
 from ouroboros.passes.c_variables import (
     Lives,
     assignment,
+    away,
     effects,
     lives_of,
     memory,
@@ -536,6 +537,114 @@ def entered(loop: c.DoOp) -> None:
         sunk(as_while(loop, {}))
 
 
+def kept_bits(value: SSAValue) -> tuple[SSAValue, int]:
+    """What a whole number is cast from, and how many of its low bits the casts keep: it is
+    0 where those are."""
+    kept = bits(value)
+    while isinstance(made := value.owner, c.CastOp) and min(bits(value), bits(made.operand)) > 1:
+        value = made.operand
+        kept = min(kept, bits(value))
+    return value, kept
+
+
+def zero_or_not(test: SSAValue | None, symbol: str) -> tuple[SSAValue, int] | None:
+    """The `kept_bits` of what a test compares with 0 by `symbol`."""
+    op = None if test is None else test.owner
+    if not isinstance(op, c.BinaryOp) or op.op.data != symbol or number(op.rhs) != 0:
+        return None
+    value, kept = kept_bits(op.lhs)
+    return (value, kept) if kept > 1 else None
+
+
+def ends_with(outer: Operation | None, loop: Operation) -> bool:
+    """Whether a turn of `outer` ends where `loop` does."""
+    at: Operation | None = loop
+    while at is not None and at is not outer and at.next_op is None:
+        at = at.parent_op()
+        if at is not outer and not isinstance(at, c.IfOp):
+            return False
+    return at is outer and at is not None
+
+
+def asked_before(setting: Operation, loop: c.DoOp, kept: int) -> c.IfOp | None:
+    """The `if (v == 0) continue;` right before a `x = v;`, where that goes on past `loop`,
+    the last of its turn, and asks for as many bits of `v` as `kept` and `x` hold."""
+    guard, assign = setting.prev_op, assignment(setting)
+    if assign is None or not isinstance(guard, c.IfOp) or guard.otherwise.block.first_op:
+        return None
+    leave = c.lone(guard.then.block)
+    if not isinstance(leave, c.ContinueOp) or not ends_with(target(leave), loop):
+        return None
+    asked = zero_or_not(c.expression_of(guard.cond), "==")
+    value, held = kept_bits(assign.value)
+    if asked is None or not same(asked[0], value):
+        return None
+    return guard if asked[1] == min(held, kept, bits(assign.place)) else None
+
+
+def ways_in(
+    last: Operation | None, counter: SSAValue, after: list[Operation]
+) -> list[Operation] | None:
+    """The statements that set a variable last on each way through `last` and what comes
+    before it, or None where a way has none. What comes after one of them goes to `after`."""
+    while last is not None and untouched([last], counter):
+        after.append(last)
+        last = last.prev_op
+    assign = assignment(last)
+    if last is not None and assign is not None and assign.place is counter:
+        return [last]
+    if not isinstance(last, c.IfOp):
+        return None
+    ends = [arm.block.last_op for arm in (last.then, last.otherwise)]
+    each = [ways_in(end, counter, after) for end in ends if not away(end, frozenset())]
+    if any(found is None for found in each):
+        return None
+    return [setting for found in each for setting in found or ()]
+
+
+def spare(statements: list[Operation], loop: Operation, function: c.FuncOp) -> bool:
+    """Whether statements only set variables that nothing reads after `loop`, and may be done
+    where they were not."""
+    lives = lives_of(function, steps=True)
+    if lives is None:
+        return False
+    late = lives.after.get(loop, lives.places)
+    made = [assign for op in statements if (assign := assignment(op)) is not None]
+    return len(made) == len(statements) and all(
+        assign.place in lives.places - late and always_works(work_of(assign)) for assign in made
+    )
+
+
+def sure(loop: c.DoOp, function: c.FuncOp) -> None:
+    """`if (t) { ...; if (v == 0) continue; x = v; } else { ...; x = 7; } do { ... } while
+    (x != 0);` as `if (t) { ...; x = v; } else { ...; x = 7; } while (x != 0) { ... }`, where
+    the turn of the loop around it ends there: each way in asks what the test does, or is
+    sure of its answer."""
+    asked = zero_or_not(c.expression_of(loop.cond), "!=")
+    read = None if asked is None else asked[0].owner
+    if asked is None or not isinstance(read, c.ReadOp):
+        return
+    after: list[Operation] = []
+    settled = ways_in(loop.prev_op, read.place, after) if variable(read.place) else None
+    if not settled:
+        return
+    guards = {}
+    for setting in settled:
+        assign = assignment(setting)
+        known = None if assign is None else number(assign.value)
+        if (known or 0) % (1 << min(asked[1], bits(read.place))):
+            continue
+        guard = asked_before(setting, loop, asked[1])
+        if guard is None:
+            return
+        guards[setting] = guard
+    if guards and not spare([*after, *guards], loop, function):
+        return
+    for guard in guards.values():
+        Rewriter.erase_op(guard)
+    sunk(as_while(loop, {}))
+
+
 def as_while(loop: c.DoOp, alias: Mapping[SSAValue, SSAValue]) -> c.WhileOp:
     """Makes `loop` a `while`, whose test reads each place `alias` maps as the place it maps
     to."""
@@ -655,3 +764,6 @@ class Loops:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp | c.DoOp | c.ForOp):
                 gone_on(op)
+        for op in list(module.walk()):
+            if isinstance(op, c.DoOp):
+                sure(op, function)
