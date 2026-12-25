@@ -10,9 +10,11 @@ import pytest
 
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
+from ouroboros.dialects.pcode import ConstOp, compute
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.results import only_called
+from ouroboros.passes.results import only_called, partly_set
+from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 BASE, CALLER = 0x1000, 0x1010
 # `if (edi != 0) eax = 5; return;`: nothing is given back where `edi` is 0.
@@ -23,6 +25,8 @@ ALWAYS = "4889f885ff7405b805000000c3"
 ITSELF = "85ff740b83ef01e8f4ffffff83c001c3"
 # `if (w0 != 0) w0 = 5; return;` for AArch64, whose first argument comes where a result goes.
 SAME_PLACE = "40000034a0008052c0035fd6"
+# `al = edi != 0; return;`, with the rest of `rax` as `mov rax, rsi` left it.
+LOW_BYTE = "4889f085ff0f95c0c3"
 # What the caller does after its call: `eax = 0`, or `eax += 1`, and `return`.
 SETS, READS = "31c0c3", "83c001c3"
 
@@ -68,13 +72,15 @@ def headings(analysis: Analysis) -> dict[int, str]:
     return {at: text.partition("\n{")[0].splitlines()[-1] for at, text in done.items()}
 
 
-def test_a_function_that_gives_nothing_on_one_way_gives_nothing(tmp_path: Path) -> None:
-    with pair(tmp_path, SOMETIMES, SETS) as analysis:
-        assert headings(analysis)[BASE] == "void first(uint32_t param_1)"
+@pytest.mark.parametrize("first", [SOMETIMES, LOW_BYTE])
+def test_a_function_that_leaves_something_over_gives_nothing(tmp_path: Path, first: str) -> None:
+    with pair(tmp_path, first, SETS) as analysis:
+        assert headings(analysis)[BASE].startswith("void first(uint")
 
 
-def test_a_result_a_caller_reads_is_given_after_all(tmp_path: Path) -> None:
-    with pair(tmp_path, SOMETIMES, READS) as analysis:
+@pytest.mark.parametrize("first", [SOMETIMES, LOW_BYTE])
+def test_a_result_a_caller_reads_is_given_after_all(tmp_path: Path, first: str) -> None:
+    with pair(tmp_path, first, READS) as analysis:
         assert not headings(analysis)[BASE].startswith("void")
         assert analysis.program.result_read(BASE)
         # Nothing is left to do over.
@@ -107,3 +113,14 @@ def test_a_function_whose_address_is_held_in_data_may_too(tmp_path: Path) -> Non
         program = analysis.program
         program.add_segment("data", 0x2000, 8, 0, 8, data=BASE.to_bytes(8, "little"))
         assert not only_called(program, BASE, 8) and only_called(program, CALLER, 8)
+
+
+def test_a_number_made_of_two_halves_is_all_new() -> None:
+    low, high, whole = ConstOp.of(1, 4), ConstOp.of(2, 4), ConstOp.of(3, 8)
+    upper = compute(OPCODE_NUMBERS["SUBPIECE"], [whole.result, high.result], 4)
+    joined, part_set = (
+        compute(OPCODE_NUMBERS["PIECE"], [half, low.result], 8)
+        for half in (high.result, upper.results[0])
+    )
+    assert not partly_set(joined.results[0])
+    assert partly_set(part_set.results[0])

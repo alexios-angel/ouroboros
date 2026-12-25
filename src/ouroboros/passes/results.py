@@ -2,9 +2,10 @@
 
 A function written with no `return` on one of its ways leaves the result register there
 as its caller had it, and so gives nothing: what the other ways leave in that register is
-what a call or a sum happened to put there. Heritage takes a function to give a result
-where any way sets one. Here it gives none, as long as nobody is seen to read it: a caller
-that does says so (`read.<entry>` in the project), and the function is done again.
+what a call or a sum happened to put there. So does one that sets only the low byte of the
+register, for a test of its own. Heritage takes a function to give a result where any way
+sets one. Here it gives none, as long as nobody is seen to read it: a caller that does says
+so (`read.<entry>` in the project), and the function is done again.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from ouroboros.dialects.pcode import CallOp, InputOp, ReturnOp
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.prototype import integer_registers
+from ouroboros.passes.rules import match
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.ssa import Key
 
@@ -38,12 +40,22 @@ def read_results(region: Region, program: ProgramDB) -> list[Function]:
     return [found for op in calls if (found := callee(program, op)) is not None]
 
 
-def comes_in(value: SSAValue, register: Key) -> bool:
-    """Whether on some way `value` is what `register` held as the function was called."""
+def partly_set(value: SSAValue) -> bool:
+    """Whether a value is the upper part of another with a new low part, as setting a byte
+    of a register leaves it."""
+    halves = match(value, "PIECE")
+    return halves is not None and match(halves[0], "SUBPIECE") is not None
+
+
+def left_over(value: SSAValue, register: Key) -> bool:
+    """Whether on some way `value` is what `register` held as the function was called, or
+    has a part of what else it held."""
     seen, left = {value}, [value]
     while left:
         at = left.pop()
         if isinstance(at.owner, InputOp) and at.owner.varnode.key == register:
+            return True
+        if partly_set(at):
             return True
         if not isinstance(at, BlockArgument):
             continue
@@ -66,7 +78,7 @@ def only_called(program: ProgramDB, entry: int, word: int) -> bool:
 
 def gives_nothing(region: Region, context: FunctionContext) -> bool:
     """Whether what the function gives back is no result: one its signature has, that on
-    some way is what the result register held before, and that no caller is seen to read."""
+    some way is left over from before, and that no caller is seen to read."""
     analysis, program = context.analysis, context.analysis.program
     signature = context.notes.get("signature", {})
     if not signature.get("returns") or signature.get("returns_real") or signature.get("pair"):
@@ -76,7 +88,7 @@ def gives_nothing(region: Region, context: FunctionContext) -> bool:
     if register is None or register in integers:
         return False
     given = [op.values[0] for op in region.walk() if isinstance(op, ReturnOp) and op.values]
-    if not any(comes_in(value, register) for value in given):
+    if not any(left_over(value, register) for value in given):
         return False
     function = program.function_at(context.entry)
     if function is None or function.name == "main" or program.result_read(context.entry):
