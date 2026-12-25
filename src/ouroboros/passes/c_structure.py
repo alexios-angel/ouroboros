@@ -30,7 +30,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
-from ouroboros.dialects.pcode import BranchIndOp, constant
+from ouroboros.dialects.pcode import BranchIndOp
 from ouroboros.passes.c_idioms import jumps
 from ouroboros.passes.c_raise import Raiser
 from ouroboros.passes.c_variables import away
@@ -41,7 +41,7 @@ from ouroboros.passes.late_reads import read_late
 from ouroboros.passes.loop_tests import free_tests, restore
 from ouroboros.passes.merge import Merge
 from ouroboros.passes.simplify_regions import simplify_regions
-from ouroboros.passes.statements import Joined, handed_on, numbered
+from ouroboros.passes.statements import Joined, handed_on, is_held, numbered
 from ouroboros.passes.straighten import straighten
 from ouroboros.passes.structuring import Structuring
 from ouroboros.passes.unthread import unthread
@@ -297,7 +297,7 @@ class Shaper(Raiser):
         """What a value is handed on to is one variable with it, and has the sign it has."""
         webs = Joined()
         for target, source in chain.from_iterable(map(handed_on, ops)):
-            if constant(source) is None:
+            if is_held(source):
                 webs.join(self.sign_key(target), self.sign_key(source))
         return webs
 

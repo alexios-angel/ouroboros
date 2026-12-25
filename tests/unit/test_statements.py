@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from tests.unit.test_c_source import needs_clang, written
-from xdsl.dialects import cf, scf
+from xdsl.dialects import cf, scf, ub
 from xdsl.dialects.builtin import (
     DenseArrayBase,
     DenseIntElementsAttr,
@@ -18,7 +18,7 @@ from xdsl.ir import Block, Operation, Region
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
-from ouroboros.dialects.pcode import ConstOp, InputOp, VarnodeAttr, compute
+from ouroboros.dialects.pcode import ConstOp, InputOp, UndefOp, VarnodeAttr, compute, int_type
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.statements import Statements, numbered
@@ -122,3 +122,27 @@ def test_an_unsigned_variable_is_read_as_signed_where_its_cases_are(
         text = pipeline.compute(Analysis(program), function.entry).text
     assert tested in text
     assert "-3" in text and "-2" in text
+
+
+def reals_when_handed(maker: Operation) -> tuple[bool, bool]:
+    """Whether each of two variables is taken for a floating-point number where one way hands
+    both of them what `maker` makes, and only the first is added to as one."""
+    meeting = Block(arg_types=[int_type(4), int_type(4)])
+    real, whole = meeting.args
+    added = compute(OPCODE_NUMBERS["FLOAT_ADD"], (real, real), 4)
+    given = maker.results[0]
+    before = Block([maker, cf.BranchOp(meeting, given, given)])
+    statements = Statements()
+    statements.find_reals([*before.ops, added], ())
+    return real in statements.real_keys, whole in statements.real_keys
+
+
+def test_what_nothing_sets_makes_no_two_variables_alike() -> None:
+    kind = int_type(4)
+    assert reals_when_handed(UndefOp.build(result_types=[kind])) == (True, False)
+    assert reals_when_handed(ub.PoisonOp(kind)) == (True, False)
+    assert reals_when_handed(ConstOp.of(7, 4)) == (True, False)
+    # What some variable holds does.
+    place = VarnodeAttr.of("register", 0, 4)
+    held = InputOp.build(properties={"varnode": place}, result_types=[kind])
+    assert reals_when_handed(held) == (True, True)

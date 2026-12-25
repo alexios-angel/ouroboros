@@ -217,6 +217,12 @@ def handed_on(op: Operation) -> list[tuple[SSAValue, SSAValue]]:
     return pairs
 
 
+def is_held(value: SSAValue) -> bool:
+    """Whether a value is what some variable holds. A number is not, and what nothing sets
+    is not either: many variables that have nothing to do with each other are handed it."""
+    return constant(value) is None and not isinstance(value.owner, UndefOp | ub.PoisonOp)
+
+
 class Joined:
     """Sets of variables that hold the same kind of number."""
 
@@ -291,7 +297,7 @@ class Statements:
         """The pairs of variables that `op` makes hold the same number: one takes it from the
         other, or is a place in memory it is read from or written to."""
         for target, source in handed_on(op):
-            if constant(source) is None:
+            if is_held(source):
                 yield self.sign_key(target), self.sign_key(source)
         if isinstance(op, LoadOp | StoreOp):
             value = op.result if isinstance(op, LoadOp) else op.value
