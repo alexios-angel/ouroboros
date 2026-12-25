@@ -2,12 +2,13 @@
 
 Where nothing is left to do after an `if` but to go on with a loop, or to leave it or the
 function, the arm with little to do can say so: `if (t) { a; continue; } b;` holds `b` one
-level less deep than `if (t) { a; } else { b; }`.
+level less deep than `if (t) { a; } else { b; }`. Where both ways leave already, the one that
+holds less is the one to stand in the `if`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Set
+from collections.abc import Iterable, Set
 
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Operation, Region
@@ -76,6 +77,54 @@ def guarded(branch: c.IfOp, ends: Set[Operation]) -> None:
         after = rest[-1] if rest else after
 
 
+def led_to(statements: Iterable[Operation]) -> bool:
+    """Whether a `goto` may lead to one of some statements, which it had better not do once
+    they stand in an arm."""
+    return any(isinstance(op, c.LabelOp) for each in statements for op in each.walk())
+
+
+def turned(branch: c.IfOp, ends: Set[Operation]) -> None:
+    """`if (t) { a; return; } b; return;` as `if (!t) { b; return; } a; return;`, where more
+    in `a` then stands less deep than in `b` stands deeper."""
+    block, then = branch.parent_block(), branch.then.block
+    if block is None or branch.otherwise.block.first_op or not away(then.last_op, ends):
+        return
+    rest = list(block.ops)
+    rest = rest[rest.index(branch) + 1 :]
+    if holding(then) <= sum(nests(op) for statement in rest for op in statement.walk()):
+        return
+    if not rest or led_to(rest):
+        return
+    ending = [] if away(rest[-1], ends) else [goes_on(rest[-1])]
+    if None in ending:
+        return
+    for op in rest:
+        op.detach()
+    branch.otherwise.block.add_ops([*rest, *filter(None, ending)])
+    swapped(branch)
+    block.insert_ops_after(taken(branch.otherwise.block), branch)
+
+
+def one_more_case(branch: c.IfOp, ends: Set[Operation]) -> None:
+    """`else { if (t) { a; return; } b; }` as `else if (t) { a; return; } else { b; }`."""
+    block = branch.parent_block()
+    holder = None if block is None else block.parent_op()
+    if not isinstance(holder, c.IfOp) or block is not holder.otherwise.block:
+        return
+    if (
+        branch.prev_op
+        or branch.otherwise.block.first_op
+        or not away(branch.then.block.last_op, ends)
+    ):
+        return
+    rest = [op for op in block.ops if op is not branch]
+    if led_to(rest):
+        return
+    for op in rest:
+        op.detach()
+    branch.otherwise.block.add_ops(rest)
+
+
 @register_pass
 class Guards:
     """Has an arm with little to do leave, where nothing is left to do after its `if`."""
@@ -86,4 +135,6 @@ class Guards:
         ends = set() if context is None else last_calls(module, context.analysis.program)
         for op in list(module.walk()):
             if isinstance(op, c.IfOp) and nests(op):
+                turned(op, ends)
                 guarded(op, ends)
+                one_more_case(op, ends)

@@ -1,9 +1,10 @@
 """Arms that leave early, with every function run to see that it still does what its blocks
 did."""
 
+from collections.abc import Callable
 from pathlib import Path
 
-from tests.unit.test_c_passes import Built, either
+from tests.unit.test_c_passes import U32, Built, either
 from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang
 
@@ -79,17 +80,78 @@ def test_an_arm_leaves_where_the_other_then_stands_less_deep(tmp_path: Path) -> 
 
 def test_a_function_that_gives_nothing_is_left_and_no_way_out_is_added_twice() -> None:
     f = Built()
-
-    def busy() -> None:
-        with f.loop(f.call("t")):
-            f.statement(f.call("s"))
-
-    def leave() -> None:
-        f.block.add_op(c.BreakOp())
-
     with f.loop(f.const(1)):
-        either(f, f.call("a"), leave, busy)
-    either(f, f.call("b"), lambda: f.statement(f.call("r")), busy)
+        either(f, f.call("a"), lambda: f.jump(c.BreakOp), lambda: busy(f))
+    either(f, f.call("b"), lambda: called(f), lambda: busy(f))
     text = " ".join(f.printed("c_guards").split())
     assert "if (a()) break; while (t()) { s(); } }" in text
     assert text.endswith("if (b()) { r(); return; } while (t()) { s(); } }")
+
+
+def busy(f: Built) -> None:
+    with f.loop(f.call("t")):
+        f.statement(f.call("s"))
+
+
+def guarded(f: Built, *made: Callable[[Built], object]) -> str:
+    """What `if (a()) { ... }`, with the first of `made` in it and the others after it, is."""
+    with f.branch(f.call("a")):
+        made[0](f)
+    for each in made[1:]:
+        each(f)
+    return " ".join(f.printed("c_guards").split()).partition("{ ")[2]
+
+
+def leaving(value: int, *before: Callable[[Built], object]) -> Callable[[Built], None]:
+    def build(f: Built) -> None:
+        for each in before:
+            each(f)
+        f.returning(f.const(value))
+
+    return build
+
+
+def called(f: Built) -> None:
+    f.statement(f.call("r"))
+
+
+def test_of_two_ways_that_both_leave_the_one_that_holds_less_stands_in_the_if() -> None:
+    first = guarded(Built(returns=U32), leaving(1, busy), called, leaving(2))
+    assert first == "if (!a()) { r(); return 2; } while (t()) { s(); } return 1; }"
+    # As much in both, or an arm that goes on to what follows, changes nothing.
+    alike = guarded(Built(returns=U32), leaving(1, busy), leaving(2, busy))
+    assert alike.startswith("if (a()) { while (t()) { s(); } return 1; }")
+    assert guarded(Built(returns=U32), busy, called, leaving(2)).startswith("if (a()) { while")
+    # What a `goto` leads to is not put where it would lead into an arm.
+    led_to = guarded(
+        Built(returns=U32), leaving(1, busy), called, lambda f: f.label("L1"), leaving(2)
+    )
+    assert led_to.startswith("if (a()) { while")
+    # The end of a function that gives nothing back says so where it no longer comes last.
+    ended = guarded(Built(), lambda f: (busy(f), f.returning()), called)
+    assert ended == "if (!a()) { r(); return; } while (t()) { s(); } return; }"
+
+
+def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
+    def cases(*before: Callable[[Built], object], last: Callable[[Built], object] = called) -> str:
+        def rest(f: Built) -> None:
+            for each in before:
+                each(f)
+            with f.branch(f.call("b")):
+                leaving(1, called)(f)
+            busy(f)
+            last(f)
+
+        f = Built(returns=U32)
+        either(f, f.call("a"), lambda: called(f), lambda: rest(f))
+        called(f)
+        leaving(2, called)(f)
+        return " ".join(f.printed("c_guards").split())
+
+    assert (
+        "{ r(); } else if (b()) { r(); return 1; } else { while (t()) { s(); } r(); } r();"
+        in cases()
+    )
+    # Something done before its test keeps it where it is.
+    assert "else { r(); if (b()) { r(); return 1; } while (t())" in cases(called)
+    assert "else { if (b()) { r(); return 1; } while (t())" in cases(last=lambda f: f.label("L1"))
