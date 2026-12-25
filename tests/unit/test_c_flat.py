@@ -273,7 +273,56 @@ ALIKE = {
         " = 7; ((uint32_t *)m)[1] = 4; g = 3; } else { g = 6; } return (int32_t)g;"
     ),
 }
-TABLES = {"asked": ASKED, "rows": ROWS, "choices": CHOICES, "alike": ALIKE}
+SAME = {
+    # A way that adds nothing, or sets a place to what it is, is not written,
+    "g = a; int x = 0; if (a > 3) x = b; else if (a == 0) x = b + 1; g += x; return g;": (
+        "g = param_1; if (param_1 == 0) { g += param_2 + 1; } else if (param_1 > 3) { g += "
+        "param_2; } return (int32_t)g;"
+    ),
+    "g = a; int x = a > 3 ? b : 1; g *= x; return g;": (
+        "g = param_1; if (param_1 > 3) { g *= param_2; } return (int32_t)g;"
+    ),
+    "g = b; int x; if (a > 3) x = g; else { h = a; x = 7; } g = x; return g;": (
+        "g = param_2; if (param_1 <= 3) { h = param_1; g = 7; } return (int32_t)g;"
+    ),
+    "g = a; int x = a > 3 ? b > 7 ? a * b : 0 : 5; g += x; return g;": (
+        "g = param_1; if (param_1 <= 3) { g += 5; } else if (param_2 > 7) { g += param_1 * "
+        "param_2; } return (int32_t)g;"
+    ),
+    # with something else done between as well,
+    "g = a; int x = g > 3 ? b : 0; h = 5; g += x; return g;": (
+        "g = param_1; if ((int32_t)g > 3) { g += param_2; } h = 5; return (int32_t)g;"
+    ),
+    # but not where every way changes the place,
+    "g = a; int x = a > 3 ? b : 2; g += x; return g;": (
+        "g = param_1; g += param_1 > 3 ? param_2 : 2; return (int32_t)g;"
+    ),
+    "g = a; int x = a > 3 ? b : 0; g &= x; return g;": (
+        "g = param_1; g &= param_1 > 3 ? param_2 : 0; return (int32_t)g;"
+    ),
+    "g = a; int x; if (a > 3) { h = 1; x = b * 3; } else x = 2; g += x; return g * b;": (
+        "g = param_1; uint32_t local_1; if (param_1 > 3) { h = 1; local_1 = param_2 * 3; } "
+        "else { local_1 = 2; } g += local_1; return (int32_t)(g * param_2);"
+    ),
+    # what is added is read again, or the place is set or read between.
+    "g = a; int x; if (a > 3) { h = 1; x = b * 3; } else x = 0; g += x; h = x; return g * b;": (
+        "g = param_1; uint32_t local_1; if (param_1 > 3) { h = 1; local_1 = param_2 * 3; } "
+        "else { local_1 = 0; } g += local_1; h = local_1; return (int32_t)(g * param_2);"
+    ),
+    "g = a; int x = a > 3 ? b : 0; g += x; h = x; return g;": (
+        "g = param_1; uint32_t local_1 = param_1 > 3 ? param_2 : 0; g += local_1; h = "
+        "local_1; return (int32_t)g;"
+    ),
+    "g = a; int x = a > 3 ? b : 0; g ^= 5; g += x; return g;": (
+        "g = param_1; uint32_t local_1 = param_1 > 3 ? param_2 : 0; g ^= 5; g += local_1; "
+        "return (int32_t)g;"
+    ),
+    "g = a; int x = a > 3 ? b : 0; h = g; g += x; return g;": (
+        "g = param_1; uint32_t local_1 = param_1 > 3 ? param_2 : 0; h = g; g += local_1; "
+        "return (int32_t)g;"
+    ),
+}
+TABLES = {"asked": ASKED, "rows": ROWS, "choices": CHOICES, "alike": ALIKE, "same": SAME}
 
 
 @needs_clang
@@ -324,3 +373,12 @@ def test_a_side_of_a_choice_keeps_the_type_of_the_choice() -> None:
         lambda: f.statement(f.assign(wide, f.select(f.call("t"), f.read(x), f.const(5)))),
     )
     assert "wide = (uint32_t)x;" in f.printed("c_flat")
+
+
+def test_a_choice_between_values_of_which_one_changes_nothing_is_a_row_of_tests() -> None:
+    f = Built()
+    x, y = f.local("x"), f.local("y")
+    inner = f.select(f.call("b"), f.read(y), f.const(0))
+    f.statement(f.assign(x, f.select(f.call("a"), inner, f.const(5)), "+"))
+    text = " ".join(f.printed("c_flat").split())
+    assert text.endswith("if (!a()) { x += 5; } else if (b()) { x += y; } }")

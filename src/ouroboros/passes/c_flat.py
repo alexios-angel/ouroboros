@@ -1,16 +1,16 @@
 """Branches kept few and shallow, as a person writes them.
 
 A machine, a macro or a puzzle nests what can stand side by side, and writes twice what can
-stand once. Here two tests of which one stands in the other, and which choose nothing else,
-are one `a && b`, and a way out that a loop begins with, or a `do` ends with, is a part of
-the loop's test. Two tests that lead to the same are one `a || b`, and what both arms of an
-`if` end with comes after it.
+stand once. Here two tests of which one stands in the other, and which choose nothing else, are
+one `a && b`, and a way out that a loop begins with, or a `do` ends with, is a part of the
+loop's test. A way that changes nothing is not written. Two tests that lead to the same are one
+`a || b`, and what both arms of an `if` end with comes after it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Set
-from typing import TypeGuard
+from typing import TypeGuard, cast
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
 from xdsl.ir import Block, IRNode, Operation, Region, SSAValue
@@ -19,6 +19,7 @@ from xdsl.rewriter import InsertPoint, Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.passes.c_idioms import (
+    bits,
     compound,
     expression,
     jumps,
@@ -28,9 +29,19 @@ from ouroboros.passes.c_idioms import (
     taken,
     tree,
     turned_test,
+    variable,
 )
-from ouroboros.passes.c_loops import set_inside, statements_before
-from ouroboros.passes.c_variables import assignment, away, emptied, last_calls, swapped
+from ouroboros.passes.c_loops import apart, meets, set_inside, statements_before
+from ouroboros.passes.c_variables import (
+    assignment,
+    away,
+    effects,
+    emptied,
+    last_calls,
+    settings,
+    swapped,
+    work_of,
+)
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import nests
 
@@ -137,30 +148,52 @@ def trimmed(region: Region) -> None:
             Rewriter.erase_op(op)
 
 
+def setting(statement: Operation | None) -> c.AssignOp | None:
+    """The `x = e` or `x += e` a statement is."""
+    made = expression(statement.value) if isinstance(statement, c.ExprOp) else None
+    return made if isinstance(made, c.AssignOp) else None
+
+
 def choice(statement: Operation | None) -> c.SelectOp | None:
-    """The choice in `x = a ? p : q;`."""
-    assign = assignment(statement)
+    """The choice in `x = a ? p : q;`, or in `x += a ? p : q;`."""
+    assign = setting(statement)
     made = None if assign is None else assign.value.owner
     return made if isinstance(made, c.SelectOp) else None
 
 
+def ways(value: SSAValue) -> list[SSAValue]:
+    """What a value may be, by the choices it is made by."""
+    top = value.owner
+    return [*ways(top.then), *ways(top.otherwise)] if isinstance(top, c.SelectOp) else [value]
+
+
+def changes_nothing(assign: c.AssignOp, value: SSAValue) -> bool:
+    """Whether a place is as it was once `assign` sets it with `value`: `x = x`, `x += 0`."""
+    symbol = assign.op.data
+    if not symbol:
+        return reads(value, assign.place)
+    same = 0 if symbol in ("+", "-", "|", "^", "<<", ">>") else 1 if symbol in ("*", "/") else None
+    return same is not None and number(value) == same and bits(assign.place) > 0
+
+
 def one_side(statement: c.ExprOp, side: int) -> list[Operation]:
-    """`x = p;` for a statement `x = a ? p : q;`, and nothing where `p` is what `x` holds."""
-    assign, select = assignment(statement), choice(statement)
+    """`x = p;` for a statement `x = a ? p : q;`, and nothing where `x` stays as it was."""
+    assign, select = setting(statement), choice(statement)
     assert assign is not None and select is not None
-    if reads(select.operands[side], assign.place):
+    if changes_nothing(assign, select.operands[side]):
         return []
     made = statement.clone()
-    assign, select = assignment(made), choice(made)
+    assign, select = setting(made), choice(made)
     assert assign is not None and select is not None
     value, kind = select.operands[side], select.result.type
     if kind not in (value.type, c.held(assign.place)):
-        cast = c.CastOp(operands=[value], result_types=[kind])
-        Rewriter.insert_op(cast, InsertPoint.before(select))
-        value = cast.result
+        converted = c.CastOp(operands=[value], result_types=[kind])
+        Rewriter.insert_op(converted, InsertPoint.before(select))
+        value = converted.result
     assign.operands[1] = value
     trimmed(made.value)
-    compound(assign)
+    if not assign.op.data:
+        compound(assign)
     stepped(assign)
     return [made]
 
@@ -181,15 +214,98 @@ def parted(statement: c.ExprOp) -> c.IfOp:
     return branch
 
 
-def kept_else(statement: c.ExprOp) -> bool:
-    """`x = a ? p : x;` as `if (a) { x = p; }`."""
-    assign, select = assignment(statement), choice(statement)
-    if assign is None or select is None:
+def kept_else(statement: Operation) -> bool:
+    """`x = a ? p : x;` as `if (a) { x = p; }`, and `x += a ? b ? 0 : p : q;` as `if (!a) { x +=
+    q; } else if (!b) { x += p; }`."""
+    assign, select = setting(statement), choice(statement)
+    if assign is None or select is None or not isinstance(statement, c.ExprOp):
         return False
-    if not any(reads(side, assign.place) for side in (select.then, select.otherwise)):
+    if not any(changes_nothing(assign, way) for way in ways(select.result)):
         return False
-    parted(statement)
+    branch = parted(statement)
+    for arm in (branch.then.block, branch.otherwise.block):
+        kept_else(cast(Operation, arm.last_op))
+    second(branch)
     return True
+
+
+def carrier(statement: Operation) -> c.LocalOp | None:
+    """The variable `v` of `x += v;` or `x = v;`, for `x` a variable or what the program
+    names."""
+    assign = setting(statement)
+    read = None if assign is None else assign.value.owner
+    if assign is None or not isinstance(read, c.ReadOp):
+        return None
+    if not isinstance(assign.place.owner, c.LocalOp | c.ParamOp | c.NameOp):
+        return None
+    local = read.place.owner
+    found = isinstance(local, c.LocalOp) and variable(read.place) and read.place is not assign.place
+    return local if found else None
+
+
+def beside(statement: Operation, place: SSAValue) -> bool:
+    """Whether a statement only sets another place than `place`, and does not read that."""
+    other = assignment(statement)
+    if other is None or not isinstance(other.place.owner, c.LocalOp | c.ParamOp | c.NameOp):
+        return False
+    if not (variable(other.place) or variable(place) or apart(other.place, place)):
+        return False
+    work = work_of(other)
+    return other.place is not place and not (
+        effects(work) or any(meets(op, place, False) for op in work)
+    )
+
+
+def passed_on(statement: c.ExprOp) -> bool:
+    """`if (a) { v = p; } else { v = 0; } x += v;` as `if (a) { x += p; }`, where one way at
+    least leaves `x` as it was, and nothing but `x += v;` reads `v`."""
+    local, assign = carrier(statement), setting(statement)
+    if local is None or assign is None:
+        return False
+    before = statement.prev_op
+    found = settings(before, local.result, set())
+    while found is None and before is not None and beside(before, assign.place):
+        before = before.prev_op
+        found = settings(before, local.result, set())
+    if found is None or len(found) != len(list(local.result.uses)) - 1:
+        return False
+    given = [cast(c.AssignOp, assignment(each)) for each in found]
+    if any(effects(work_of(each)) for each in given):
+        return False
+    if not any(changes_nothing(assign, way) for each in given for way in ways(each.value)):
+        return False
+    for each in given:
+        handed(each, assign)
+    Rewriter.erase_op(statement)
+    Rewriter.erase_op(local)
+    return True
+
+
+def handed(given: c.AssignOp, assign: c.AssignOp) -> None:
+    """Have the statement `v = e;` do what `assign`, `x += v`, does with `e`."""
+    statement, place, value = given.parent_op(), assign.place, given.value
+    assert isinstance(statement, c.ExprOp)
+    if changes_nothing(assign, value):
+        block = statement.parent_block()
+        Rewriter.erase_op(statement)
+        emptied(block)
+        return
+    if isinstance(place.owner, c.NameOp):
+        named = place.owner.clone()
+        Rewriter.insert_op(named, InsertPoint.before(given))
+        place = named.result
+    if value.type != assign.value.type:
+        converted = c.CastOp(operands=[value], result_types=[assign.value.type])
+        Rewriter.insert_op(converted, InsertPoint.before(given))
+        value = converted.result
+    made = c.AssignOp(
+        operands=[place, value], properties={"op": assign.op}, result_types=[assign.result.type]
+    )
+    Rewriter.replace_op(given, made)
+    if not made.op.data:
+        compound(made)
+    stepped(made)
+    kept_else(statement)
 
 
 def holding(block: Block) -> int:
@@ -260,7 +376,7 @@ def asked_last(loop: c.DoOp) -> bool:
 def flattened(op: Operation, ends: Set[Operation]) -> bool:
     """Whether a statement could be written flatter, as it is now."""
     if isinstance(op, c.ExprOp):
-        return kept_else(op)
+        return kept_else(op) or passed_on(op)
     if isinstance(op, c.IfOp):
         return joined(op) or ended_alike(op) or either(op, ends) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):
