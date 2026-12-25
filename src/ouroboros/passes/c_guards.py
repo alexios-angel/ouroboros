@@ -10,19 +10,22 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Set
 
-from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Operation, Region
+from xdsl.dialects.builtin import IntAttr, ModuleOp
+from xdsl.ir import Operation, Region, SSAValue
+from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
-from ouroboros.passes.c_flat import holding
-from ouroboros.passes.c_idioms import LOOPS, taken, tree
-from ouroboros.passes.c_variables import away, last_calls, swapped
+from ouroboros.passes.c_flat import holding, whole
+from ouroboros.passes.c_idioms import LOOPS, number, taken, tree, variable
+from ouroboros.passes.c_variables import assignment, away, last_calls, swapped
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import depth, nests
 
 # How many operations the value of a `return` may take for the `return` to be written twice.
 SHORT = 4
+# How many operations a statement before a `return` may hold to be written twice with it.
+STEP = 8
 
 
 def links(branch: c.IfOp) -> list[c.IfOp]:
@@ -75,6 +78,54 @@ def guarded(branch: c.IfOp, ends: Set[Operation]) -> None:
         rest = taken(link.otherwise.block)
         block.insert_ops_after(rest, after)
         after = rest[-1] if rest else after
+
+
+def number_set(branch: c.IfOp) -> tuple[c.AssignOp, int] | None:
+    """The `v = 7` that is all one arm of an `if` does, where the other holds more, and what
+    `v` then is."""
+    then, otherwise = branch.then.block, branch.otherwise.block
+    for arm, other in ((then, otherwise), (otherwise, then)):
+        made = assignment(c.lone(arm))
+        value = None if made is None else number(made.value)
+        if made is None or value is None or not holding(other) or not variable(made.place):
+            continue
+        kept = whole(value, c.held(made.place))
+        return None if kept is None else (made, kept)
+    return None
+
+
+def last_step(branch: c.IfOp, place: SSAValue) -> tuple[c.ExprOp, c.ReturnOp] | None:
+    """The short `f(v);` after an `if`, and the `return` that comes next and does not read
+    `v`, whose `place` is given."""
+    step = branch.next_op
+    after = goes_on(step) if isinstance(step, c.ExprOp) else None
+    if not isinstance(step, c.ExprOp) or not isinstance(after, c.ReturnOp):
+        return None
+    work = list(step.walk())
+    if len(work) > STEP or any(place in op.operands for op in after.walk()):
+        return None
+    used = [op for op in work if place in op.operands]
+    return (step, after) if used and all(isinstance(op, c.ReadOp) for op in used) else None
+
+
+def ended_early(branch: c.IfOp) -> None:
+    """`if (t) { v = 7; } else { b; } f(v); return 0;` as `if (t) { f(7); return 0; } b; f(v);
+    return 0;`, where `b` holds something that then stands less deep."""
+    given, block = number_set(branch), branch.parent_block()
+    found = None if given is None else last_step(branch, given[0].place)
+    if given is None or found is None or block is None:
+        return
+    place, value = given[0].place, IntAttr(given[1])
+    if c.lone(branch.otherwise.block) is given[0].parent_op():
+        swapped(branch)
+    step, after = (op.clone() for op in found)
+    for read in [op for op in step.walk() if place in op.operands]:
+        kind = read.results[0].type
+        Rewriter.replace_op(read, c.ConstOp(properties={"value": value}, result_types=[kind]))
+    for op in taken(branch.then.block):
+        op.erase()
+    branch.then.block.add_ops([step, after])
+    block.insert_ops_after(taken(branch.otherwise.block), branch)
 
 
 def led_to(statements: Iterable[Operation]) -> bool:
@@ -137,4 +188,5 @@ class Guards:
             if isinstance(op, c.IfOp) and nests(op):
                 turned(op, ends)
                 guarded(op, ends)
+                ended_early(op)
                 one_more_case(op, ends)

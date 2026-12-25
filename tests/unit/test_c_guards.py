@@ -73,6 +73,49 @@ LEFT = {
 }
 
 
+EARLY = {
+    # A number set and used once more before the function ends is used there,
+    "int v; if (a == 3) v = 7; else { if (b > 1) h = 4; v = b * 2; } g = v; return 0;": (
+        "if (param_1 == 3) { g = 7; return 0; } if (param_2 > 1) { h = 4; } uint32_t local_1 "
+        "= param_2 * 2; g = local_1; return 0;"
+    ),
+    "int v; if (a != 3) { while (b > g) { b -= 3; h++; } v = b * 2; } else v = 7; g = v; "
+    "return a;": (
+        "if (param_1 == 3) { g = 7; return param_1; } while ((int32_t)g < param_2) { h++; "
+        "param_2 -= 3; } uint32_t local_1 = param_2 * 2; g = local_1; return param_1;"
+    ),
+    "unsigned char v; if (a == 3) v = 255; else { if (b > 1) h = 4; v = b; } g = v; return 0;": (
+        "if (param_1 == 3) { g = 255; return 0; } if (param_2 > 1) { h = 4; } uint8_t local_1"
+        " = param_2; g = local_1; return 0;"
+    ),
+    # but not where nothing then stands less deep, the number is given back as well, or more
+    # than a short step comes first.
+    "int v; if (a == 3) v = 7; else { h = 4; v = b * 2; } g = v; return 0;": (
+        "uint32_t local_1; if (param_1 == 3) { local_1 = 7; } else { h = 4; local_1 = param_2"
+        " * 2; } g = local_1; return 0;"
+    ),
+    "int v; if (a == 3) v = 7; else { if (b > 1) h = 4; v = b * 2; } g = v; return v;": (
+        "int32_t local_1; if (param_1 == 3) { local_1 = 7; } else { if (param_2 > 1) { h = 4;"
+        " } local_1 = param_2 * 2; } g = local_1; return local_1;"
+    ),
+    "int v; if (a == 3) v = 7; else { if (b > 1) h = 4; v = b * 2; } g = v; h = a; return 0;": (
+        "uint32_t local_1; if (param_1 == 3) { local_1 = 7; } else { if (param_2 > 1) { h = "
+        "4; } local_1 = param_2 * 2; } g = local_1; h = param_1; return 0;"
+    ),
+    "int v; if (a == 3) v = 7; else { if (b > 1) h = 4; v = b * 2; } m[0] = v * 3 + a * b - "
+    "(g ^ 9); return 0;": (
+        "uint32_t local_1; if (param_1 == 3) { local_1 = 7; } else { if (param_2 > 1) { h = "
+        "4; } local_1 = param_2 * 2; } *(uint32_t *)m = local_1 * 3 + param_1 * param_2 - (g "
+        "^ 0x9); return 0;"
+    ),
+}
+
+
+@needs_clang
+def test_an_arm_that_sets_a_number_does_the_last_step_with_it(tmp_path: Path) -> None:
+    assert high(tmp_path, EARLY) == EARLY
+
+
 @needs_clang
 def test_an_arm_leaves_where_the_other_then_stands_less_deep(tmp_path: Path) -> None:
     assert high(tmp_path, LEFT) == LEFT
