@@ -1891,7 +1891,7 @@ def raised_tree(ops: list[Operation], *given: SSAValue) -> c.FuncOp:
     """A function of `ops`, then a return of what is given, raised to C."""
     body = Block([*ops, ReturnOp.build(operands=[given])])
     module = ModuleOp([func.FuncOp("f", ((), ()), Region(body))])
-    program = SimpleNamespace(function_at={}.get, function_named={}.get)
+    program = SimpleNamespace(function_at={}.get, function_named={}.get, segment_at={}.get)
     analysis = SimpleNamespace(language=None, abi=None, program=program)
     registry.get("passes", "c").apply(module, FunctionContext(cast(Any, analysis), 0))
     return cast(c.FuncOp, module.body.block.first_op)

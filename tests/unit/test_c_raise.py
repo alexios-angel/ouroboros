@@ -1,14 +1,61 @@
-"""The order in which the variables that are read where control goes on are set."""
+"""The high-level C of small functions: the order in which the variables that are read where
+control goes on are set."""
 
+from collections.abc import Iterable
 from pathlib import Path
 from textwrap import dedent
 
 import pytest
+from tests.unit.test_c_frontend import GIVEN
 from tests.unit.test_c_source import needs_clang, written
+from tests.unit.test_c_structure import in_blocks
+from tests.unit.test_straighten import answers
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
+from ouroboros.db.program import ProgramDB
+from ouroboros.dialects import c
+from ouroboros.passes.c_eval import Machine, Memory
+from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline
+
+
+def finished(program: ProgramDB, name: str) -> tuple[c.FuncOp, str]:
+    """What the passes make of a function, and its high-level C."""
+    analysis = Analysis(program)
+    passes = registry.get("frontends", analysis.frontend).passes
+    pipeline = PassPipeline(passes=passes, emitter="c-high")
+    function = program.function_named(name)
+    assert function is not None
+    context = FunctionContext(analysis, function.entry, pipeline.given())
+    module = pipeline.begin(context)
+    pipeline.run_passes(module, context)
+    text = registry.get("emitters", "c-high").emit(module, context)
+    return next(op for op in module.ops if isinstance(op, c.FuncOp)), text
+
+
+def statements_of(program: ProgramDB, name: str) -> str:
+    """The high-level C of a function, which gives what the blocks it was made of gave,
+    wherever those come to an end."""
+    made, text = finished(program, name)
+    machine = Machine(made, program, 8, {})
+    blocks = answers(program, in_blocks(program, name)[0].body)
+    for pair, gave in zip(GIVEN, blocks, strict=True):
+        ran = machine.run(lambda key, _, pair=pair: pair[key[1]], Memory(program, False, 0))
+        assert ran.finished == (gave is not None), ran.why
+        assert gave is None or ran.value % 2**64 == gave[0], (text, pair)
+    return dedent(text.partition("{\n")[2].rpartition("}")[0])
+
+
+def high(folder: Path, bodies: Iterable[str]) -> dict[str, str]:
+    """The high-level C of each function with one of these bodies, on one line. They share
+    the globals `g`, `h` and `m`."""
+    bodies = list(bodies)
+    functions = (f"long f{at}(int a, int b) {{ {body} }}\n" for at, body in enumerate(bodies))
+    with written(folder, f"int g, h, m[4];\n{''.join(functions)}") as program:
+        found = [statements_of(program, f"f{at}") for at in range(len(bodies))]
+    return {body: " ".join(text.split()) for body, text in zip(bodies, found, strict=True)}
+
 
 # The statements of a function that takes two numbers, and those of its high-level C.
 LOOPS = {
@@ -46,9 +93,4 @@ LOOPS = {
 @pytest.mark.parametrize("body", LOOPS)
 def test_a_variable_is_set_after_its_last_read(tmp_path: Path, body: str) -> None:
     with written(tmp_path, f"long f(int a, int b) {{ {body} }}") as program:
-        analysis = Analysis(program)
-        passes = registry.get("frontends", analysis.frontend).passes
-        function = program.function_named("f")
-        assert function is not None
-        text = PassPipeline(passes=passes, emitter="c-high").compute(analysis, function.entry).text
-    assert dedent(text.partition("{\n")[2].rpartition("}")[0]) == dedent(LOOPS[body])
+        assert statements_of(program, "f") == dedent(LOOPS[body])

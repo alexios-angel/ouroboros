@@ -134,14 +134,12 @@ int64_t members(int32_t param_1)
     *(uint32_t *)frame_150 = *(uint32_t *)frame_20;
     *(uint64_t *)((uint64_t)frame_150 + 8) = *(uint64_t *)((uint64_t)frame_20 + 8);
     swapped((struct s_82ad38 *)frame_160, (struct s_82ad38 *)frame_150);
-    uint64_t local_3 = frame_160[1];
     *(uint32_t *)frame_130 = param_1;
     *(uint64_t *)((uint64_t)frame_130 + 8) = 40;
-    uint64_t local_4 = *(uint64_t *)((uint64_t)frame_130 + 8);
     frame_140[0] = 5;
     frame_140[1] = 6;
     frame_140[2] = 7;
-    return local_3 + local_4 + (int64_t)(int32_t)frame_140[param_1 % 3] + (int64_t)(int32_t)*(uint32_t *)frame_f0 + *(uint64_t *)((uint64_t)frame_90 + 8) + (int64_t)(int32_t)(*(uint32_t *)((uint64_t)frame_e0 + 48) * 3) + (int64_t)(int8_t)*(uint8_t *)((uint64_t)frame_e0 + 40) + *(uint64_t *)((uint64_t)frame_e0 + 8) + 2 + *(uint64_t *)((uint64_t)frame_30 + 8);
+    return frame_160[1] + *(uint64_t *)((uint64_t)frame_130 + 8) + (int64_t)(int32_t)frame_140[param_1 % 3] + (int64_t)(int32_t)*(uint32_t *)frame_f0 + *(uint64_t *)((uint64_t)frame_90 + 8) + (int64_t)(int32_t)(*(uint32_t *)((uint64_t)frame_e0 + 48) * 3) + (int64_t)(int8_t)*(uint8_t *)((uint64_t)frame_e0 + 40) + *(uint64_t *)((uint64_t)frame_e0 + 8) + 2 + *(uint64_t *)((uint64_t)frame_30 + 8);
 }
 
 int main(int argc, char **argv)
