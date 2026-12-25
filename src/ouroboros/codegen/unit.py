@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
-from ouroboros.abi.libraries import Function, Variable, interfaces
+from ouroboros.abi.libraries import BUILT_IN, GENERIC, Function, Variable, interfaces
 from ouroboros.analysis.objects import Object, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen import elements
@@ -30,16 +30,14 @@ from ouroboros.passes.statements import SCALARS
 from ouroboros.passes.types import Addresses, readable
 
 WIDTH = 96
-# The headers of what C defines for numbers of any type, by how the names begin.
-GENERIC = {"atomic_": "stdatomic.h", "stdc_": "stdbit.h"}
+
 # The headers of what the listing calls of C++'s own library, by its name after `std::`.
 STANDARD = {
     "min": "algorithm", "max": "algorithm", "clamp": "algorithm", "swap": "utility",
     "gcd": "numeric", "abs": "cstdlib", "strlen": "cstring", "popcount": "bit", "rotl": "bit",
     "rotr": "bit", "countl_zero": "bit", "countr_zero": "bit", "byteswap": "bit",
 }  # fmt: skip
-# How the names begin of what needs no declaration.
-BUILT_IN = ("__builtin_", *GENERIC)
+
 # Headers of the C library that show what others say, all or most of it.
 SHOWS = {
     "arpa/inet.h": ["netinet/in.h"], "ifaddrs.h": ["sys/socket.h"], "mqueue.h": ["fcntl.h"],

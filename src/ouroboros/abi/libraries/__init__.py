@@ -20,6 +20,11 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
+# The headers of what C defines for numbers of any type, by how the names begin.
+GENERIC = {"atomic_": "stdatomic.h", "stdc_": "stdbit.h"}
+# How the names begin of what needs no declaration, and takes each argument as it is.
+BUILT_IN = ("__builtin_", "__sync_", *GENERIC)
+
 
 @dataclass(frozen=True, slots=True)
 class Constants:

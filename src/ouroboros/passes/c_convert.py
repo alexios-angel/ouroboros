@@ -24,7 +24,7 @@ from xdsl.dialects.builtin import ArrayAttr, Builtin, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, SSAValue
 from xdsl.parser import Parser
 
-from ouroboros.abi.libraries import Function
+from ouroboros.abi.libraries import BUILT_IN, Function
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
@@ -599,7 +599,16 @@ class Converter:
         found = self.declared(op.callee.data)
         params = [] if found is None else list(found.params)
         self.pass_on(op, 0, params, read_of(op, self.context))
+        if found is None and not op.callee.data.startswith(BUILT_IN):
+            self.as_numbers(op)
         return self.gives(op, op.result.type if found is None else found.returns)
+
+    def as_numbers(self, op: c.CallOp) -> None:
+        """The addresses given to a function nothing is known of made numbers: that is what
+        the file declares it to take."""
+        for index in range(len(op.operands)):
+            if is_pointer(self.of(op, index).kind):
+                self.cast(op, index, c.IntType.of(self.word))
 
     def declared(self, name: str) -> c.FunctionType | None:
         """What a function takes and gives as the listing or a header declares it."""

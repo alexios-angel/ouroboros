@@ -631,7 +631,11 @@ WRITTEN: dict[str, tuple[Callable[[Terms], Term], str, str]] = {
     ),
     "a byte nothing says the width of": (lambda v: v.call("unknown", v.byte), "unknown(byte);", ""),
     "arguments nothing says the width of": (
-        lambda v: v.call("unknown", v.n, v.p, v.x), "unknown(n, p, x);", "",
+        # The file declares that it takes numbers.
+        lambda v: v.call("unknown", v.n, v.p, v.x), "unknown(n, (uint64_t)p, x);", "",
+    ),
+    "a macro for numbers of any type": (
+        lambda v: v.call("atomic_exchange", v.p, v.x), "atomic_exchange(p, x);", "",
     ),
     "a call of an address": (
         lambda v: v.call("", v.x.to(CODE), v.n), "((uint64_t (*)(uint32_t))x)(n);", "",
