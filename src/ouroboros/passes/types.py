@@ -24,7 +24,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.analysis.objects import PAGE, Object, object_at
+from ouroboros.analysis.objects import PAGE, Object, counted_from, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
@@ -76,6 +76,8 @@ class Addresses:
 
     # The object of the program that holds an address.
     object_at: Callable[[int], Object | None] = lambda _: None
+    # The object that begins right after an address an index is added to, if it is one of it.
+    counted_from: Callable[[int, int], Object | None] = lambda _, step: None
     # Whether a number in the program's memory is always an address there. C source is laid
     # out where no program counts to.
     surely: bool = False
@@ -89,7 +91,11 @@ class Addresses:
         """Those of the function at `entry`."""
         program = analysis.program
         surely = analysis.frontend == "c"
-        found = cls(program, lambda address: object_at(analysis, address), surely)
+        found = cls(program, lambda address: object_at(analysis, address), surely=surely)
+        if not surely:
+            found.counted_from = lambda address, step: counted_from(
+                analysis, address, step, found.made
+            )
         moves = bool(program.meta("base")) and program.meta("format") == "elf"
         for source, target in program.execute(
             "SELECT x.source, x.target FROM blocks b JOIN xrefs x ON x.source >= b.start"
@@ -237,6 +243,30 @@ def through_pointers(region: Region, pointer: int) -> None:
                 result_types=[[result.type for result in op.results]],
             )
             Rewriter.replace_op(op, [target, made], list(made.results))
+
+
+def name_bases(region: Region, known: Addresses, pointer: int) -> bool:
+    """Name each address an index is added to that lies right before an object it is one of."""
+    changed = False
+    for op in ops_of(region):
+        if not isinstance(op, Compute) or name_of(op.result) != "INT_ADD":
+            continue
+        address = constant(op.operands[1])
+        if address is None or size_of(op.result) != pointer or constant(op.operands[0]):
+            continue
+        times = match(op.operands[0], "INT_MULT")
+        step = constant(times[1]) if times else 1
+        # What is counted down from an address is before it.
+        if step is None or step >> 31 or match(op.operands[0], "INT_2COMP"):
+            continue
+        whole = known.counted_from(address, step)
+        if whole is not None:
+            named = high.SymbolOp.build(
+                properties={"address": IntAttr(address), **known.part(whole, address)},
+                result_types=[op.result.type],
+            )
+            changed |= _replace(op, 1, named)
+    return changed
 
 
 def recover_types(region: Region, known: Addresses) -> bool:
@@ -557,6 +587,7 @@ class Types:
         known = Addresses.of(analysis, context.entry)
         through_pointers(region, analysis.pointer_size)
         changed = split_accesses(region, known, analysis.language.default_space.bigendian)
+        changed |= name_bases(region, known, analysis.pointer_size)
         changed |= recover_types(region, known)
         changed |= name_addresses(region, known, analysis.pointer_size)
         changed |= narrow_calls(region, analysis.program)

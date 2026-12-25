@@ -15,6 +15,7 @@ choice, an object is long.
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Set
 from typing import NamedTuple
 
 from ouroboros.analysis.session import Analysis
@@ -23,6 +24,8 @@ from ouroboros.sleigh.decoder import DecodeError
 
 # AArch64 makes an address in two steps, the first of which names the page it is in.
 PAGE = 0xFFF
+# How far before an object an address may lie that an index is added to.
+NEAR = 64
 
 
 class Object(NamedTuple):
@@ -66,6 +69,37 @@ def object_at(analysis: Analysis, address: int) -> Object | None:
     at = bisect_right(starts, address) - 1
     start = starts[at]
     return Object(start, starts[at + 1] - start, program.name_at(start) or f"DAT_{start:08x}")
+
+
+def counted_from(analysis: Analysis, address: int, step: int, made: Set[int]) -> Object | None:
+    """The object that begins right after an address an index is added to, `step` bytes for
+    each, where the address is one of it: `a[i - 1]` is read `i` past the byte before `a`.
+
+    Nothing holds that byte, or what does ends there. An array with no more than two items
+    left has no use for an index, and one the code makes no address in is not what it is
+    after where it makes that of the next.
+    """
+    if address >> 63:
+        return None  # A small number below zero: past what the project can look up.
+    size, stop, after = analysis.program.execute(
+        "SELECT (SELECT max(size) FROM symbols WHERE address = ?1),"
+        " (SELECT max(address + size) FROM symbols WHERE address BETWEEN ?1 - 65536 AND ?1),"
+        " (SELECT min(address) FROM symbols WHERE address > ?1 AND size > 0"
+        " AND kind != 'function')",
+        (address,),
+    ).fetchone()
+    if after is None or after - address > NEAR or (size is not None and size > step):
+        return None
+    found = after - address <= 2 * step
+    if stop is None or stop <= address:
+        # Between two objects: the nearer.
+        found |= stop is None or after - address <= address - stop + 1
+    elif not found and after in made:
+        holder = object_at(analysis, address)
+        found = holder is None or not any(
+            holder.address <= one < holder.stop for one in made if one != address
+        )
+    return object_at(analysis, after) if found else None
 
 
 def _beside(analysis: Analysis, address: int) -> Object | None:

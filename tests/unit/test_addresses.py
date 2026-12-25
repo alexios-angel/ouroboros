@@ -13,7 +13,7 @@ from xdsl.dialects import cf
 from xdsl.dialects.builtin import IntAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.analysis.objects import Object
+from ouroboros.analysis.objects import Object, counted_from
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
@@ -36,7 +36,13 @@ from ouroboros.passes.context import ops_of
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.rules import match
 from ouroboros.passes.statements import Statements
-from ouroboros.passes.types import Addresses, name_addresses, recover_types, split_accesses
+from ouroboros.passes.types import (
+    Addresses,
+    name_addresses,
+    name_bases,
+    recover_types,
+    split_accesses,
+)
 from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS, Varnode
 
 type Order = Literal["little", "big"]
@@ -66,6 +72,86 @@ def test_an_address_of_data_says_how_far_into_which_object_it_is(tmp_path: Path)
         assert known.symbol(ConstOp.of(0x2040, 8).result, with_text=False) is None
         read = Addresses(program).symbol(ConstOp.of(0x2008, 8).result, with_text=False)
         assert read is not None and said(read) == ("DAT_00002008", None, None)
+
+
+# An address an index is added to, the bytes the index counts in, the addresses the code
+# makes, and what the address is counted from where that is not what holds it.
+BASES = [
+    # `nums[i - 1]` and `nums[i - 2]`, in the room after `count`.
+    (0x200C, 4, set(), "nums"),
+    (0x2008, 4, set(), "nums"),
+    # Nearer to `count`, and to `nums`.
+    (0x2005, 1, set(), None),
+    (0x200B, 1, set(), "nums"),
+    # `text[i - 1]`, whose byte is the last of `nums`, and `nums[i + 6]`, which is taken for it.
+    (0x202F, 1, {0x2010, 0x2030}, "text"),
+    (0x2028, 4, {0x2010}, "text"),
+    # Further into `nums`: told by which of the two the code makes the address of.
+    (0x2020, 4, {0x2020, 0x2030}, "text"),
+    (0x2020, 4, {0x2010, 0x2030}, None),
+    (0x2020, 4, {0x2010}, None),
+    (0x2020, 4, set(), None),
+    # Where an array begins it is that array, and where one item is there is no index into it.
+    (0x2010, 4, {0x2030}, None),
+    (0x202C, 4, set(), "text"),
+    (0x2030, 1, set(), None),
+    (0x2070, 1, set(), "last"),
+    # Nothing begins after the last, and a small number below zero is no address.
+    (0x2074, 1, set(), None),
+    ((1 << 64) - 8, 1, set(), None),
+]
+
+
+@pytest.mark.parametrize(("address", "step", "made", "name"), BASES)
+def test_an_address_before_an_array_is_counted_from_the_array(
+    tmp_path: Path, address: int, step: int, made: set[int], name: str | None
+) -> None:
+    with ProgramDB(tmp_path / "data.ouro") as program:
+        program.add_segment(".data", 0x2000, 0x100, 0, 0)
+        for start, called, size in (
+            (0x2000, "count", 4),
+            (0x2010, "nums", 0x20),
+            (0x2030, "text", 0x40),
+            (0x2070, "one", 1),
+            (0x2071, "last", 4),
+        ):
+            program.add_symbol(start, called, "object", size)
+        analysis: Any = SimpleNamespace(program=program, frontend="p-code")
+        found = counted_from(analysis, address, step, made)
+        assert (found and found.name) == name
+
+
+def indexed(address: int, times: int) -> Block:
+    """A block that adds `times` its argument to `address`, last of all."""
+    block = Block(arg_types=[int_type(8)])
+    base, by = ConstOp.of(address, 8), ConstOp.of(times % (1 << 64), 8)
+    index: SSAValue = block.args[0]
+    block.add_ops([base, by])
+    if times != 1:
+        inputs = [index] if times == -1 else [index, by.result]
+        name = "INT_2COMP" if times == -1 else "INT_MULT"
+        block.add_op(scaled := compute(OPCODE_NUMBERS[name], inputs, 8))
+        index = scaled.result
+    block.add_op(compute(INT_ADD, [index, base.result], 8))
+    return block
+
+
+@pytest.mark.parametrize(("times", "step"), [(1, 1), (4, 4), (-4, None), (-1, None)])
+def test_only_what_an_index_is_added_to_is_counted_from_the_array_after_it(
+    tmp_path: Path, times: int, step: int | None
+) -> None:
+    whole, steps = Object(0x2010, 0x20, "nums"), []
+    block = indexed(0x200C, times)
+    with ProgramDB(tmp_path / "data.ouro") as program:
+        known = Addresses(program, counted_from=lambda _, step: steps.append(step) or whole)
+        assert name_bases(Region(block), known, 8) == (step is not None)
+    assert steps == ([] if step is None else [step])
+    assert block.last_op is not None
+    named = block.last_op.operands[1].owner
+    if step is None:
+        assert isinstance(named, ConstOp)
+    else:
+        assert isinstance(named, high.SymbolOp) and said(named) == ("nums", -4, None)
 
 
 def test_an_address_inside_the_frame_is_written_out_wherever_it_is_used() -> None:
