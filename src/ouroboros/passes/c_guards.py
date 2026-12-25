@@ -176,6 +176,28 @@ def one_more_case(branch: c.IfOp, ends: Set[Operation]) -> None:
     branch.otherwise.block.add_ops(rest)
 
 
+def answered(function: c.FuncOp) -> None:
+    """Each `goto L;` as `return x;` where that is what stands at `L`, and short."""
+    for op in list(function.walk()):
+        if isinstance(op, c.GotoOp) and not op.value.blocks:
+            answer(op, function)
+
+
+def answer(leap: c.GotoOp, function: c.FuncOp) -> None:
+    ops = list(function.walk())
+    label = next(op for op in ops if isinstance(op, c.LabelOp) and op.label == leap.label)
+    ret = label.next_op
+    if not isinstance(ret, c.ReturnOp) or len(list(ret.value.walk())) > SHORT + 1:
+        return
+    Rewriter.replace_op(leap, ret.clone())
+    if any(isinstance(op, c.GotoOp) and op.label == label.label for op in function.walk()):
+        return
+    before = label.prev_op
+    Rewriter.erase_op(label)
+    if away(before, frozenset()):
+        Rewriter.erase_op(ret)
+
+
 @register_pass
 class Guards:
     """Has an arm with little to do leave, where nothing is left to do after its `if`."""
@@ -184,6 +206,9 @@ class Guards:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         ends = set() if context is None else last_calls(module, context.analysis.program)
+        # Parts taken out of the function stand beside it.
+        for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
+            answered(function)
         for op in list(module.walk()):
             if isinstance(op, c.IfOp) and nests(op):
                 turned(op, ends)

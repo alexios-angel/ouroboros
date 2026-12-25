@@ -2,6 +2,7 @@
 did."""
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from tests.unit.test_c_passes import U32, Built, either
@@ -173,6 +174,34 @@ def test_of_two_ways_that_both_leave_the_one_that_holds_less_stands_in_the_if() 
     # The end of a function that gives nothing back says so where it no longer comes last.
     ended = guarded(Built(), lambda f: (busy(f), f.returning()), called)
     assert ended == "if (!a()) { r(); return; } while (t()) { s(); } return; }"
+
+
+def jumping(callee: str, f: Built) -> None:
+    with f.branch(f.call(callee)):
+        f.leap("L")
+
+
+def led_to(*made: Callable[[Built], object], long: bool = False) -> str:
+    """`if (a()) goto L;`, each of `made`, and `L: return x;`, or a longer `return`."""
+    f = Built(returns=U32)
+    x = f.local("x")
+    jumping("a", f)
+    for each in made:
+        each(f)
+    f.label("L")
+    f.returning(f.call("g", *(f.read(x) for _ in range(4))) if long else f.read(x))
+    return " ".join(f.printed("c_guards").split()).partition("x; ")[2]
+
+
+def test_a_jump_to_a_short_return_returns() -> None:
+    assert led_to(called) == "if (a()) return x; r(); return x; }"
+    # The `return` goes with its label where nothing else comes to it,
+    assert led_to(leaving(2)) == "if (a()) return x; return 2; }"
+    # and only once nothing does.
+    twice = led_to(partial(jumping, "b"), called)
+    assert twice == "if (a()) return x; if (b()) return x; r(); return x; }"
+    # The label stays for a `return` that is long.
+    assert "if (a()) goto L; r(); L:" in led_to(called, long=True)
 
 
 def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
