@@ -105,8 +105,8 @@ BACK = {
         "return (int32_t)(g * 5 + local_1);"
     ),
     "int v = a * b, i = 0; do { h = v * i; g = v; v += h + b; } while (++i < 3); return v + g;": (
-        "int32_t local_1 = 0; uint32_t local_2 = param_1 * param_2; do { h = local_2 * "
-        "local_1; g = local_2; local_1++; local_2 += h + param_2; } while (local_1 < 3); "
+        "uint32_t local_2 = param_1 * param_2; for (int32_t local_1 = 0; local_1 < 3; "
+        "local_1++) { h = local_2 * local_1; g = local_2; local_2 += h + param_2; } "
         "return (int32_t)(local_2 + g);"
     ),
     "int v = a * b; g = v; int w = v * 3; g = 7; return w + g;": (

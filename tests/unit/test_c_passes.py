@@ -69,8 +69,8 @@ class Built:
     def read(self, place: SSAValue) -> SSAValue:
         return self.add(c.ReadOp(operands=[place], result_types=[c.held(place)]))
 
-    def const(self, value: int) -> SSAValue:
-        return self.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[U32]))
+    def const(self, value: int, kind: Attribute = U32) -> SSAValue:
+        return self.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
 
     def deref(self, pointer: SSAValue) -> SSAValue:
         return self.add(c.DerefOp(operands=[self.read(pointer)], result_types=[c.LValueType(U32)]))
@@ -271,6 +271,35 @@ def test_a_loop_with_a_start_a_test_and_a_step_is_a_for() -> None:
     # counter does not count.
     for f in (counting(c.ContinueOp), counting(tested=False)):
         assert "for (" not in f.printed("c_operators", "c_loops")
+
+
+def ended_at(start: int | None, symbol: str = "!=", kind: Attribute = U32, by: int = 1) -> Built:
+    """`x = start; do { x = x + 1; y = y + 1; } while (x != 7);`, with the start left out for
+    None, the test one of another `symbol`, and the step `by` another number, or by `y` for 0."""
+    f = Built()
+    x, y = f.local("x", kind), f.local("y")
+    if start is not None:
+        f.statement(f.assign(x, f.const(start, kind)))
+    with f.repeat(f.binary(symbol, f.read(x), f.const(7, kind))):
+        f.statement(f.assign(x, f.binary("+", f.read(x), f.const(by, kind) if by else f.read(y))))
+        f.statement(f.assign(y, f.binary("+", f.read(y), f.const(1))))
+    return f
+
+
+def test_a_loop_whose_test_holds_of_its_start_is_tested_first() -> None:
+    passes = ("c_operators", "c_loops")
+    assert "    for (x = 0; x != 7; x++) {\n        y++;\n    }\n" in ended_at(0).printed(*passes)
+    assert "for (x = 0; x < 7; x += 2) {" in ended_at(0, "<", by=2).printed(*passes)
+    # The number may be written without its sign, and is read as its type says.
+    signed = c.IntType.of(32, True)
+    for start in (-1, 0xFFFFFFFF):
+        assert "x < 7; x++)" in ended_at(start, "<", signed).printed(*passes)
+    # A step by what the loop changes stays before that.
+    assert "        x += y;\n        y++;\n" in ended_at(0, by=0).printed(*passes)
+    # The test fails of the start, which may be a large number, or nobody knows the start.
+    for f in (ended_at(7), ended_at(9, "<"), ended_at(0xFFFFFFFF, "<"), ended_at(None)):
+        text = f.printed(*passes)
+        assert "    do {\n" in text and "for (" not in text
 
 
 LOOPING: dict[str, Callable[[Built], AbstractContextManager[None]]] = {

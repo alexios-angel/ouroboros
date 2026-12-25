@@ -14,6 +14,7 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
+from ouroboros.passes.c_eval import COMPARE, fit
 from ouroboros.passes.c_idioms import (
     STEPS,
     bits,
@@ -25,6 +26,7 @@ from ouroboros.passes.c_idioms import (
     reads,
     same,
     stepped,
+    sunk,
     target,
     tree,
     turned_test,
@@ -345,20 +347,42 @@ def uninverted(loop: c.DoOp) -> None:
     if read & starts.keys():
         return
     if given_back(late, early, starts):
-        as_while(loop, guard, alias)
+        Rewriter.erase_op(guard)
+        as_while(loop, alias)
 
 
-def as_while(loop: c.DoOp, guard: c.IfOp, alias: Mapping[SSAValue, SSAValue]) -> None:
-    """Takes `guard` away and makes `loop` a `while`, whose test reads each place `alias`
-    maps as the place it maps to."""
+def entered(loop: c.DoOp) -> None:
+    """`x = 0; do { ... } while (x != 7);` as `x = 0; while (x != 7) { ... }`, as the test
+    holds of the number the loop starts with."""
+    test = expression(loop.cond)
+    if not isinstance(test, c.BinaryOp) or test.op.data not in COMPARE:
+        return
+    counter, last = test.lhs.owner, number(test.rhs)
+    if not isinstance(counter, c.ReadOp) or not variable(counter.place) or last is None:
+        return
+    start = start_of(loop, counter.place)
+    made = None if start is None else started(start)
+    first = None if made is None else number(made.value)
+    whole = c.bare(test.rhs.type)
+    if first is None or test.lhs.type != test.rhs.type or not isinstance(whole, c.IntType):
+        return
+    kind = whole.bits.data, bool(whole.signed.data), 0
+    if COMPARE[test.op.data](fit(first, kind), fit(last, kind)):
+        sunk(as_while(loop, {}))
+
+
+def as_while(loop: c.DoOp, alias: Mapping[SSAValue, SSAValue]) -> c.WhileOp:
+    """Makes `loop` a `while`, whose test reads each place `alias` maps as the place it maps
+    to."""
     for op in list(loop.cond.walk()):
         if isinstance(op, c.ReadOp) and op.place in alias:
             op.set_operands([alias[op.place]])
-    Rewriter.erase_op(guard)
     cond, body = Region(), Region()
     loop.cond.move_blocks(cond)
     loop.body.move_blocks(body)
-    Rewriter.replace_op(loop, c.WhileOp(regions=[cond, body]))
+    made = c.WhileOp(regions=[cond, body])
+    Rewriter.replace_op(loop, made)
+    return made
 
 
 def starts(statement: Operation, counter: SSAValue) -> bool:
@@ -367,7 +391,7 @@ def starts(statement: Operation, counter: SSAValue) -> bool:
     return isinstance(made, c.AssignOp) and not made.op.data and made.place is counter
 
 
-def start_of(loop: c.WhileOp, counter: SSAValue) -> c.ExprOp | None:
+def start_of(loop: c.WhileOp | c.DoOp, counter: SSAValue) -> c.ExprOp | None:
     """The statement `x = a;` that starts a loop's counter `x`, for a `for` to take in:
     the one just before the loop, or an earlier `x = k;`, `k` a number, where the
     statements between neither read nor set `x`."""
@@ -445,6 +469,9 @@ class Loops:
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):
                 uninverted(op)
+        for op in list(module.walk()):
+            if isinstance(op, c.DoOp):
+                entered(op)
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 counted(op)

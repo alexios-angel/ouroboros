@@ -17,12 +17,10 @@ uint8_t gate(uint32_t param_1, uint32_t param_2)
 
 uint32_t low_bits(uint32_t param_1)
 {
-    uint32_t local_1 = 0;
     uint32_t local_2 = 0;
-    do {
+    for (uint32_t local_1 = 0; local_1 != 8; local_1++) {
         local_2 += 1 - (uint32_t)(((param_1 >> ((uint8_t)local_1 & 0x1f)) & 0x1) == 0);
-        local_1++;
-    } while (local_1 != 8);
+    }
     return local_2;
 }
 

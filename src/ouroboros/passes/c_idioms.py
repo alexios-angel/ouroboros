@@ -443,11 +443,15 @@ def untouched(statements: Sequence[Operation], place: SSAValue) -> bool:
 
 
 def step_of(statement: Operation) -> SSAValue | None:
-    """The variable `x` of a statement `x = x + k;`, for `k` a number and `+` any
-    operator a `for` steps by."""
+    """The variable `x` of a statement `x = x + k;`, `x += k;` or `x++;`, for `k` a number
+    and `+` any operator a `for` steps by."""
     made = expression(statement.value) if isinstance(statement, c.ExprOp) else None
+    if isinstance(made, c.StepOp):
+        return made.place
     if not isinstance(made, c.AssignOp):
         return None
+    if made.op.data in STEPS and number(made.value) is not None:
+        return made.place
     sum_ = made.value.owner
     if isinstance(sum_, c.BinaryOp) and sum_.op.data in STEPS and number(sum_.rhs) is not None:
         return made.place if reads(sum_.lhs, made.place) else None
