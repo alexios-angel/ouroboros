@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define max(a, b) \
     ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
@@ -46,9 +47,7 @@ int32_t spelled(uint8_t *param_1)
 {
     uint32_t frame_80[26];
 
-    for (int32_t local_1 = 0; local_1 < 26; local_1++) {
-        frame_80[local_1] = 0;
-    }
+    memset(frame_80, 0, 104);
     int32_t local_2 = 0;
     while (*param_1 != 0) {
         if ((int32_t)(int8_t)*param_1 != 32) {
