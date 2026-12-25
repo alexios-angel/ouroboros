@@ -12,13 +12,17 @@ import random
 from collections.abc import Callable
 from itertools import product
 from pathlib import Path
+from typing import cast
 
 import pytest
 from tests.support import CORPUS, analysed
-from xdsl.ir import SSAValue
+from xdsl.dialects import cf
+from xdsl.dialects.builtin import i1
+from xdsl.ir import Block, Region, SSAValue
 
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import (
+    BoolOp,
     Compute,
     ConstOp,
     LoadOp,
@@ -224,6 +228,7 @@ def is_division(answer: SSAValue, name: str, x: SSAValue, d: int) -> bool:
 
 def test_the_rules_are_registered_and_the_pass_is_opt_in() -> None:
     assert rules_in(idioms.GROUP) == [
+        "chosen_division",
         "exact_quotient",
         "joined_sign",
         "masked_quotient",
@@ -325,6 +330,86 @@ def test_signed_division_and_remainder_by_a_power_of_two(
         after = rewritten(idioms.power_remainder, before)
         assert is_division(after, "INT_SREM", x, 1 << k)
         agree(before, after)
+
+
+# How `x < 0` is asked: the test, its sides, whether it is turned over, and whether what it
+# leads to where it holds is the raised number. `None` stands for `x`.
+Asked = tuple[str, int | None, int | None, bool, bool]
+BELOW: tuple[Asked, ...] = (
+    ("INT_SLESS", None, 0, False, True),
+    ("INT_SLESS", -1, None, False, False),
+    ("INT_SLESSEQUAL", 0, None, False, False),
+    ("INT_SLESSEQUAL", None, -1, False, True),
+    ("INT_SLESS", None, 0, True, False),
+)
+NOT_BELOW: tuple[Asked, ...] = (
+    ("INT_SLESS", None, 0, False, False),
+    ("INT_SLESS", None, 0, True, True),
+    ("INT_SLESS", None, 1, False, True),
+    ("INT_SLESS", 0, None, False, False),
+    ("INT_SLESSEQUAL", None, 0, False, True),
+    ("INT_LESS", None, 0, False, True),
+)
+
+
+def flag_of(asked: Asked, x: SSAValue) -> BoolOp:
+    """The flag of a test of `x`."""
+    name, *sides, turned, _ = asked
+    test = op(name, *(x if side is None else const(side, 4) for side in sides), size=1)
+    test = op("BOOL_NEGATE", test, size=1) if turned else test
+    return BoolOp.build(operands=[test], result_types=[i1])
+
+
+def chosen(
+    asked: Asked, x: SSAValue, raised: SSAValue, k: int = 2, tested: SSAValue | None = None
+) -> tuple[SSAValue, Region]:
+    """`(x < 0 ? raised : x) >> k`, chosen by a jump past one block, or between two for a
+    test turned over."""
+    flag, end = flag_of(asked, tested or x), Block(arg_types=[int_type(4)])
+    where_it_holds, other = (raised, x) if asked[-1] else (x, raised)
+    middle = Block([cf.BranchOp(end, other)])
+    second = [Block([cf.BranchOp(end, where_it_holds)])] if asked[-2] else []
+    first = (second[0], []) if second else (end, [where_it_holds])
+    start = Block([flag, cf.ConditionalBranchOp(flag.result, *first, middle, [])])
+    region = Region([start, middle, *second, end])
+    return op("INT_SRIGHT", end.args[0], const(k, 4), size=4), region
+
+
+def fits(value: SSAValue) -> SSAValue | None:
+    return idioms.chosen_division(cast("Compute", value.owner), Builder(4))
+
+
+@pytest.mark.parametrize("asked", BELOW)
+def test_a_shift_of_a_number_raised_below_0_is_a_division(asked: Asked) -> None:
+    x, y = unknown(4), unknown(4)
+    for k in (1, 2, 30):
+        value, held = chosen(asked, x, op("INT_ADD", x, const((1 << k) - 1, 4), size=4), k)
+        assert is_division(rewritten(idioms.chosen_division, value), "INT_SDIV", x, 1 << k), held
+    # What is added is folded into what `x` is made of.
+    less = op("INT_ADD", y, const(-1, 4), size=4)
+    value, held = chosen(asked, less, op("INT_ADD", y, const(2, 4), size=4))
+    assert is_division(rewritten(idioms.chosen_division, value), "INT_SDIV", less, 4), held
+
+
+@pytest.mark.parametrize("asked", NOT_BELOW)
+def test_a_shift_after_another_test_is_no_division(asked: Asked) -> None:
+    x = unknown(4)
+    value, held = chosen(asked, x, op("INT_ADD", x, const(3, 4), size=4))
+    assert fits(value) is None, held
+
+
+def test_a_shift_of_what_is_raised_otherwise_is_no_division() -> None:
+    x, y = unknown(4), unknown(4)
+    three = op("INT_ADD", x, const(3, 4), size=4)
+    for raised, k, tested in (
+        (op("INT_ADD", x, const(1, 4), size=4), 2, x),
+        (op("INT_ADD", y, const(3, 4), size=4), 2, x),
+        (three, 2, y),
+        # Two to the 31 is negative.
+        (op("INT_ADD", x, const((1 << 31) - 1, 4), size=4), 31, x),
+    ):
+        value, held = chosen(BELOW[0], x, raised, k, tested)
+        assert fits(value) is None, held
 
 
 def unsigned_top(x: SSAValue, d: int, k: int) -> SSAValue:

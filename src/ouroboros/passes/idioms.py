@@ -40,7 +40,7 @@ from typing import cast
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp, i1
-from xdsl.ir import Block, Operation, SSAValue
+from xdsl.ir import Block, BlockArgument, Operation, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.floating import decode
@@ -328,6 +328,72 @@ def power_division(op: Compute, b: Builder) -> SSAValue | None:
         if biased(bias, x) == k:
             return b.op("INT_SDIV", x, b.const(1 << k))
     return None
+
+
+def below_zero(value: SSAValue) -> tuple[SSAValue, bool] | None:
+    """The `x` of a test `x < 0`, however it is written, and whether it holds where it is."""
+    turned = match(value, "BOOL_NEGATE")
+    if turned is not None:
+        found = below_zero(turned[0])
+        return None if found is None else (found[0], not found[1])
+    for name, number in (("INT_SLESS", 0), ("INT_SLESSEQUAL", -1)):
+        sides = match(value, name)
+        if sides is None:
+            continue
+        ones = (1 << 8 * size_of(sides[0])) - 1
+        if constant(sides[1]) == number & ones:
+            return sides[0], True
+        # `-1 < x` and `0 <= x` hold where it is not.
+        if constant(sides[0]) == ~number & ones:
+            return sides[1], False
+    return None
+
+
+def asked_at(edge: Edge) -> Edge:
+    """The way out of a test that leads to `edge`, with at most one block between."""
+    before = predecessors(edge.source)
+    branches = isinstance(edge.source.last_op, cf.ConditionalBranchOp)
+    return edge if branches or len(before) != 1 else before[0]
+
+
+def raised_below_zero(value: SSAValue) -> tuple[SSAValue, SSAValue] | None:
+    """The `x` and the `y` of a value that is `y` where `x` is below 0, and else `x`."""
+    ways = predecessors(value.block) if isinstance(value, BlockArgument) else []
+    if len(ways) != 2 or not isinstance(value, BlockArgument):
+        return None
+    first, second = map(asked_at, ways)
+    test = first.source.last_op
+    if first.source is not second.source or first.index == second.index:
+        return None
+    flag = test.cond.owner if isinstance(test, cf.ConditionalBranchOp) else None
+    found = below_zero(flag.input) if isinstance(flag, BoolOp) else None
+    if found is None:
+        return None
+    # The first way of a test is where it holds.
+    below, other = ways if (first.index == 0) == found[1] else reversed(ways)
+    x = other.operands[value.index]
+    return (x, below.operands[value.index]) if same(x, found[0]) else None
+
+
+def with_number(value: SSAValue) -> tuple[SSAValue, int]:
+    """A value as another and the number added to it."""
+    sides = match(value, "INT_ADD")
+    more = constant(sides[1]) if sides is not None else None
+    return (value, 0) if sides is None or more is None else (sides[0], more)
+
+
+@rule(GROUP, "INT_SRIGHT")
+def chosen_division(op: Compute, b: Builder) -> SSAValue | None:
+    """`(x < 0 ? x + 2**k - 1 : x) >> k`, chosen by a jump or a conditional move, is
+    `x / 2**k`."""
+    found, k = raised_below_zero(op.inputs[0]), constant(op.inputs[1])
+    # Two to the width less one is no positive number of the width.
+    if found is None or k is None or not 0 < k < 8 * b.size - 1:
+        return None
+    (x, least), (raised, most) = map(with_number, found)
+    if not same(x, raised) or (most - least) & ((1 << 8 * b.size) - 1) != (1 << k) - 1:
+        return None
+    return b.op("INT_SDIV", found[0], b.const(1 << k))
 
 
 @rule(GROUP, "INT_SUB")
