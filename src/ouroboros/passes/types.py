@@ -140,7 +140,40 @@ class Addresses:
             whole = surely or (found and self.is_whole(address, len(found)))
             if found is not None and whole and readable(found):
                 text = found
-        return text
+        # Where nothing but text can be, it is read as far as to the zero that ends it.
+        return text if surely or text is None else self.all_of(address, text)
+
+    def all_of(self, address: int, text: str) -> str:
+        """The text at `address` and those that follow it in its object, a zero after each, up
+        to the first thing something refers to: a program that has a use for a text nothing
+        refers to reaches it from the one before."""
+        whole = self.object_at(address)
+        # Only code for x86 is sure to hold each address it refers to in one piece.
+        if whole is None or not str(self.program.meta("language")).startswith("x86"):
+            return text
+        held = self.program.read(address, whole.stop - address).rstrip(b"\0")
+        first, *others = held.split(b"\0")
+        if first != text.encode():
+            return text
+        texts, at = [text], address
+        for other in others:
+            at += len(texts[-1]) + 1
+            letters = other.decode("latin-1")
+            if not (letters.isascii() and letters and readable(letters)) or self.is_named(at):
+                break
+            texts.append(letters)
+        return "\0".join(texts)
+
+    def is_named(self, address: int) -> bool:
+        """Whether code refers to an address, or some data may be a pointer to it."""
+        # ponytail: looks through all the data for each text that follows another; keep the
+        # pointers of the data in a set if a program of many such texts gets slow.
+        written = (address & 0xFFFFFFFF).to_bytes(4, "little")
+        return any(True for _ in self.program.xrefs_to(address)) or any(
+            written in self.program.read(one.start, one.file_size)
+            for one in self.program.segments()
+            if not one.executable
+        )
 
     def is_whole(self, address: int, length: int) -> bool:
         """Whether nothing but more text follows text of that length at `address`, so that it

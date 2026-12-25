@@ -181,9 +181,12 @@ def test_unnamed_text_of_several_lines_is_a_string(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("held", "text"),
     [
-        # Text that is alone, and that more text follows at once.
+        # Text that is alone, and that more text follows: at once, further on, and at once
+        # with what is no text after it.
         (b"abc\0\0\0\0\0", "abc"),
-        (b"abc\0d\ne\0", "abc"),
+        (b"abc\0d\ne\0", "abc\0d\ne"),
+        (b"abcd\0\0ef", "abcd"),
+        (b"abc\0de\0\1", "abc\0de"),
         # Tables of numbers of four bytes, of two and of one.
         (b"ab\0\0\1\0\0\0", None),
         (b"a\0\x15\0b\0\0\0", None),
@@ -199,11 +202,32 @@ def test_a_few_letters_are_text_only_where_no_table_goes_on(
     with ProgramDB(tmp_path / "text.ouro") as program:
         # What lies before it in the object, and after the object, says nothing of it.
         around = b"\1" * 8
+        program.set_meta("language", "x86:LE:64:default")
         program.add_segment(".rodata", 0x1FF8, 24, 0, 0, data=around + held + around)
         known = Addresses(program, lambda _: Object(0x1FF8, 8 + len(held), "DAT_00001ff8"))
         assert _strings(program, known) == ([] if text is None else [text] * 2)
         # A callee that takes text leaves no doubt.
         assert known.text(0x2000, named=False, surely=True) == held.partition(b"\0")[0].decode()
+
+
+def test_a_text_something_refers_to_is_no_part_of_the_one_before(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "text.ouro") as program:
+        program.add_segment(".rodata", 0x2000, 16, 0, 0, data=b"abcd\0efgh\0ijkl\0\0")
+        known = Addresses(program, lambda _: Object(0x2000, 16, "DAT_00002000"))
+        # Code for other processors may make an address in two halves.
+        assert known.text(0x2000, named=False) == "abcd"
+        program.set_meta("language", "x86:LE:64:default")
+        assert known.text(0x2000, named=False) == "abcd\0efgh\0ijkl"
+        assert known.text(0x2005, named=False) == "efgh\0ijkl"
+        # The end of a text may be kept as one of its own.
+        assert known.text(0x2002, named=False) == "cd\0efgh\0ijkl"
+        # What follows the object is of another.
+        shorter = Addresses(program, lambda _: Object(0x2000, 10, "DAT_00002000"))
+        assert shorter.text(0x2000, named=False) == "abcd\0efgh"
+        program.add_segment(".data", 0x3000, 8, 0, 0, writable=True, data=b"\x0a\x20" + bytes(6))
+        assert known.text(0x2000, named=False) == "abcd\0efgh"
+        program.add_xref(0x1000, 0x2005, "data")
+        assert known.text(0x2000, named=False) == "abcd"
 
 
 def test_an_argument_a_header_says_is_text_is_text_whatever_follows(tmp_path: Path) -> None:
