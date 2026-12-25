@@ -130,7 +130,7 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
     if ((int32_t)param_2 < 2) return local_1;
     uint64_t local_10;
     if (param_2 >= 9) {
-        uint128_t local_2 = ((uint128_t)local_1 << 96) | (((uint128_t)local_1 << 64) | (((uint64_t)local_1 << 32) | local_1));
+        uint128_t local_2 = ((uint128_t)(uint32_t)local_1 << 96) | (((uint128_t)(uint32_t)local_1 << 64) | (((uint64_t)(uint32_t)local_1 << 32) | ((uint32_t)local_1)));
         uint64_t local_3 = (uint64_t)param_2 - 1;
         uint64_t local_4 = local_3 & 0xfffffffffffffff8;
         uint64_t local_5 = param_1 + 20;

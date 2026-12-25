@@ -2003,6 +2003,17 @@ def switched(case: list[Operation], default: list[Operation]) -> str:
     return raised_text([address, flag, index, switch])
 
 
+def test_a_signed_value_joined_with_another_is_made_unsigned_first() -> None:
+    # The sign bit of either piece, copied, would lie over the other or past both.
+    address, where = ConstOp.of(0x20, 8), ConstOp.of(0x40, 8)
+    x = LoadOp.of(address.result, 4)
+    signed = compute(OPCODE_NUMBERS["INT_SEXT"], [x.result], 8)
+    both = compute(OPCODE_NUMBERS["PIECE"], [signed.result, signed.result], 16)
+    text = raised_text([address, where, x, signed, both, StoreOp.of(where.result, both.result)])
+    unsigned = "(uint64_t)(int64_t)local_1"
+    assert f"((uint128_t){unsigned} << 64) | ({unsigned})" in text, text
+
+
 def test_a_signed_value_widened_with_zeros_is_made_unsigned_first() -> None:
     # C widens a signed value by copying its sign bit, so `(int64_t)x` is made
     # `uint64_t` before it is widened with zeros.

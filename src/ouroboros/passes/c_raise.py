@@ -418,11 +418,7 @@ class Raiser(TreeBuilder, Statements):
         if name == "COPY":
             return self.plain(first)
         if name == "INT_ZEXT":
-            inner = self.value(first)
-            held = c.held(inner)
-            if isinstance(held, c.IntType) and held.signed.data:
-                # Widening a signed value in C would copy its sign bit.
-                inner = self.cast(c.IntType.of(bits_of(first)), inner)
+            inner = self.unsigned(first)
             # A value widened with zeros fits in the next width C has.
             kind = c.IntType.of(whole(bits))
             return inner if inner.type == kind else self.cast(kind, inner)
@@ -434,9 +430,12 @@ class Raiser(TreeBuilder, Statements):
             # The two pieces fit in the next width C has.
             kind = c.IntType.of(whole(bits))
             high = self.binary(
-                "<<", self.cast(kind, self.value(first)), self.const(bits_of(inputs[1]), 32), kind
+                "<<",
+                self.cast(kind, self.unsigned(first)),
+                self.const(bits_of(inputs[1]), 32),
+                kind,
             )
-            return self.binary("|", high, self.value(inputs[1]), kind)
+            return self.binary("|", high, self.unsigned(inputs[1]), kind)
         if name in ("INT_NEGATE", "INT_2COMP"):
             return self.unary("~" if name == "INT_NEGATE" else "-", self.value(first))
         if name == "BOOL_NEGATE":
@@ -503,6 +502,14 @@ class Raiser(TreeBuilder, Statements):
         if not offset:
             return inner
         return self.binary(">>", inner, self.const(8 * offset, 32), inner.type)
+
+    def unsigned(self, value: SSAValue) -> SSAValue:
+        """A value about to be widened with zeros: C copies the sign bit of a signed one."""
+        inner = self.value(value)
+        held = c.held(inner)
+        if isinstance(held, c.IntType) and held.signed.data:
+            return self.cast(c.IntType.of(bits_of(value)), inner)
+        return inner
 
     def signed(self, value: SSAValue) -> SSAValue:
         """A value read as a signed number."""
