@@ -269,7 +269,9 @@ def fill(program: ProgramDB, unit: Unit, code: dict[str, Node]) -> None:
     for held in unit.objects.values():
         if held.address:
             place = (held.name, held.address, held.size, 0, 0)
-            program.add_segment(*place, writable=held.writable, data=held.data or None)
+            # Zeros follow what is given.
+            data = (held.data or b"").rstrip(b"\0") or None
+            program.add_segment(*place, writable=held.writable, data=data)
             source = LIBRARY if held.outside else "loader"
             program.add_symbol(held.address, held.name, "object", held.size, source)
     for number, (data, address) in enumerate(unit.texts.items()):

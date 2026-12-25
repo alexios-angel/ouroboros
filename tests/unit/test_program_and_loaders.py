@@ -104,6 +104,22 @@ def test_memory_reads_file_bytes_zero_fill_and_patches(tmp_path: Path) -> None:
         assert program.read(0x2000, 8)[-1] == 0x77, "a patch that starts at the last byte read"
 
 
+def test_how_far_memory_may_hold_something(tmp_path: Path) -> None:
+    binary = tmp_path / "blob"
+    binary.write_bytes(bytes(range(64)))
+    with ProgramDB(tmp_path / "p.ouro", binary) as program:
+        program.add_segment("data", 0x1000, 1 << 40, 16, 8)
+        assert program.filled(0x1000, 1 << 40) == 8, "what the file has"
+        assert program.filled(0x1002, 4) == 4, "no more than is asked for"
+        assert program.filled(0x1100, 16) == program.filled(0x5, 16) == 0
+        program.add_patch(0x1102, b"\xaa\xbb")
+        assert program.filled(0x1000, 0x102) == 8, "a patch after it"
+        assert program.filled(0x1000, 1 << 40) == 0x104
+        program.add_import(0x1200, "puts")
+        assert program.filled(0x1100, 0x101) == 0x101
+        assert program.filled(0x1201, 16) == 0
+
+
 def test_a_run_of_bytes_stands_for_every_read_inside_it(tmp_path: Path) -> None:
     binary = tmp_path / "blob"
     binary.write_bytes(bytes(range(64)))

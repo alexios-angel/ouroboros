@@ -230,14 +230,16 @@ class Unit:
         # ponytail: in any other, a number that is an address by chance is taken for one.
         # Ask for a second sign where a program at low addresses comes up.
         moves = bool(program.meta("base")) and program.meta("format") == "elf"
-        for place in range(whole.address, whole.stop - word + 1, word):
+        data = self.started(whole)
+        for at in range(0, len(data) - word + 1, word):
+            place = whole.address + at
             written = program.import_at(place)
             if written is not None:
                 self.called.setdefault(written, set())
             elif not moves or program.is_patched(place):
-                written = self.pointer_to(self.number(program.read(place, word)), places)
+                written = self.pointer_to(self.number(data[at : at + word]), places)
             if written is not None:
-                yield place - whole.address, f"(uint{8 * word}_t){written}"
+                yield at, f"(uint{8 * word}_t){written}"
 
     def pointer_to(self, target: int, places: list[int]) -> str | None:
         """What is at an address, as C writes it: a function, a text or a place in an object;
@@ -294,7 +296,7 @@ class Unit:
         whole, word = self.objects[name], self.analysis.pointer_size
         if self.held[name]:
             return f"uint{8 * word}_t", 0 if whole.size == word else -(-whole.size // word)
-        if self.writable(kind, self.analysis.program.read(whole.address, whole.size)):
+        if self.writable(kind, self.started(whole)):
             return kind, count
         numbers = {name} if whole.size in SCALARS else ()
         return elements.settle((), {name: whole.size}, numbers)[name]
@@ -345,6 +347,14 @@ class Unit:
             line = _wrapped(declared[name], values, bool(count))
             yield f"{line} /* {guards[name].note} */" if name in guards else line
 
+    def started(self, whole: Object) -> bytes:
+        """What an object holds when the program starts, without most of the zeros it may
+        end in, as an array can be larger than there is memory for."""
+        program = self.analysis.program
+        # No number is wider than this, so none is cut.
+        size = -(-program.filled(whole.address, whole.size) // 16) * 16
+        return program.read(whole.address, min(whole.size, size))
+
     def pointed(self, name: str) -> set[str]:
         """The names in the addresses an object holds."""
         found = [piece for text in self.held[name].values() for piece in tokens(text)]
@@ -354,7 +364,7 @@ class Unit:
         """What an object holds when the program starts, as C writes each number of it, or
         the text it is. Nothing for zeros."""
         whole, held = self.objects[name], self.held[name]
-        data = self.analysis.program.read(whole.address, whole.size)
+        data = self.started(whole)
         if not any(data) and not held:
             return []
         width = elements.WIDTH_OF[kind]

@@ -469,6 +469,20 @@ class ProgramDB:
                 data = bytes(image)
         return data
 
+    def filled(self, address: int, size: int) -> int:
+        """How many of the `size` bytes from `address` on may hold something: zeros follow
+        those, and no import. To read a large object no further takes far less memory."""
+        segment, stop = self.segment_at(address), address + size
+        ends = [address] if segment is None else [address, segment.start + segment.file_size]
+        for ending, table, at in (
+            ("address + length(data)", "patches", "address"),
+            ("address + length(data)", "recovered", "address"),
+            ("slot + 1", "imports", "slot"),
+        ):
+            query = f"SELECT max({ending}) FROM {table} WHERE {at} < ?"
+            ends.append(self._db.execute(query, (stop,)).fetchone()[0] or 0)
+        return min(max(ends), stop) - address
+
     def read_run(self, start: int, stop: int, more: int) -> bytes | None:
         """The bytes from `start` to `more` past `stop`, where they stand for every read there.
 

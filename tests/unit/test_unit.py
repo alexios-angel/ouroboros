@@ -232,6 +232,20 @@ def test_a_variable_of_a_library_is_the_one_its_header_declares(
     assert accepted(text, language, tmp_path)
 
 
+def test_an_array_larger_than_memory_is_written_by_what_it_starts_with(
+    program: ProgramDB,
+) -> None:
+    size = 1 << 44
+    program.add_segment(".big", 1 << 45, size, 0, 0, writable=True)
+    program.add_segment(".none", 1 << 46, size, 0, 0, writable=True)
+    add_object(program, "big", 1 << 45, struct.pack("<2Q", 7, (1 << 45) + 24))
+    program.add_symbol(1 << 45, "big", "object", size)
+    program.add_symbol(1 << 46, "none", "object", size)
+    text = written(program, "uint64_t f(void)\n{\n    return *big + *none;\n}\n")
+    assert f"uint64_t big[{size // 8}] = {{7, (uint64_t)big + 24}};\n" in text
+    assert f" none[{size}];\n" in text
+
+
 SYMBOLS = """\
 uint64_t f(void)
 {

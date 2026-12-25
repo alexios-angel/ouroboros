@@ -158,7 +158,8 @@ class Addresses:
         # Only code for x86 is sure to hold each address it refers to in one piece.
         if whole is None or not str(self.program.meta("language")).startswith("x86"):
             return text
-        held = self.program.read(address, whole.stop - address).rstrip(b"\0")
+        size = self.program.filled(address, whole.stop - address)
+        held = self.program.read(address, size).rstrip(b"\0")
         first, *others = held.split(b"\0")
         if first != text.encode():
             return text
@@ -188,7 +189,8 @@ class Addresses:
         whole = self.object_at(address) if length < SURELY_TEXT else None
         if whole is None:
             return True
-        rest = self.program.read(address, whole.stop - address)[length + 1 :]
+        size = self.program.filled(address, whole.stop - address)
+        rest = self.program.read(address, size)[length + 1 :]
         following = rest.partition(b"\0")[0]
         if not following:
             return not any(rest)
