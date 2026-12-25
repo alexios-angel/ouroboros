@@ -75,7 +75,8 @@ HIGH_PASSES = (
 # With the abstractions programmers name found as well (`ouro decompile --abstract`), and
 # deep parts of a function made functions of their own: before the declarations are placed,
 # so that a variable a `swap` or a rotation takes the place of is gone by then, and each
-# function declares its own.
+# function declares its own. A test that stood alone in another but for work that is taken
+# out is joined to it after that.
 _MAIN = HIGH_PASSES.index("c_main")
 ABSTRACT_PASSES = (
     *HIGH_PASSES[:_MAIN],
@@ -83,11 +84,12 @@ ABSTRACT_PASSES = (
     "c_main",
     "c_flat",
     "cs_parts",
+    "c_flat",
     "c_guards",
     *HIGH_PASSES[_MAIN + 3 :],
 )
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 137
+PASS_SET_VERSION = 138
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at

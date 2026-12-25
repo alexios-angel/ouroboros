@@ -15,6 +15,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c
+from ouroboros.passes.pipeline import ABSTRACT_PASSES
 
 
 class Deep(Built):
@@ -77,16 +78,19 @@ class Deep(Built):
         return self.add(c.AddrOp(operands=[place], result_types=[c.PointerType(U32)]))
 
 
-def split(f: Built, function: str | None = None, symbol: str | None = None) -> list[str]:
+def split(
+    f: Built, function: str | None = None, symbol: str | None = None, passes: Sequence[str] = ()
+) -> list[str]:
     """The function, and after it those taken out of it, as they are printed; the program
-    has `exit`, and a function and a symbol of these names."""
+    has `exit`, and a function and a symbol of these names. `passes` run after that."""
     module = ModuleOp([f.function])
     own = {"exit": SimpleNamespace(noreturn=True, thunk=None), function: True}
     program = SimpleNamespace(
         function_named=own.get, symbol_named=lambda name: name == symbol or None
     )
     context = SimpleNamespace(analysis=SimpleNamespace(program=program))
-    registry.get("passes", "cs_parts").apply(module, cast(Any, context))
+    for name in ("cs_parts", *passes):
+        registry.get("passes", name).apply(module, cast(Any, context))
     module.verify()
     functions = [op for op in module.ops if isinstance(op, c.FuncOp)]
     return [Writer(op, cplusplus=False).text({}) for op in functions]
@@ -421,6 +425,21 @@ def test_what_it_sets_on_every_way_and_never_reads_is_still_told_where_to_lie() 
     assert "x = f_part_1(t, &y);\n                return seen(x, y);\n" in whole
     assert part.startswith("uint32_t f_part_1(uint32_t t, uint32_t *y)\n{\n    uint32_t x;\n")
     assert part.count("*y = 1;") == 2
+
+
+def test_a_test_that_stands_alone_once_a_part_is_out_joins_the_one_around_it() -> None:
+    f = Deep()
+    (y,) = f.locals("y")
+    with f.deep(branches=0), f.branch(f.read(f.t)):
+        f.set(y)
+        with f.branches(3):
+            f.statement(f.assign(y, f.const(2)))
+        with f.branch(f.read(y)):
+            f.jump(c.ContinueOp)
+    first = ABSTRACT_PASSES.index("cs_parts") + 1
+    after = ABSTRACT_PASSES[first : ABSTRACT_PASSES.index("c_guards", first)]
+    whole, _ = split(f, passes=after)
+    assert "if (t && f_part_1(t)) continue;\n                return seen();" in whole
 
 
 def clearing(size: int, first: bool = True, after: bool = False, kept: bool = False) -> list[str]:
