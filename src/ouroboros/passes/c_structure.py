@@ -11,9 +11,9 @@ A jump that leaves more than one loop, or passes what comes next, is a `goto`. E
 to a statement further down, in a block that the `goto` stands in: none goes back, and none
 goes into a block.
 
-A function with a loop entered in more than one place, or a computed jump, is left to the
-lifting the default output has (`structuring` and `merge`), which numbers the ways on, and
-is raised from that.
+A loop entered in more than one place is given one first, by `entries`. A function with a
+computed jump is left to the lifting the default output has (`structuring` and `merge`),
+which numbers the ways on, and is raised from that.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from ouroboros.passes.c_variables import away
 from ouroboros.passes.cfg_to_scf import successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.dominance import Dominators, DominatorTree
+from ouroboros.passes.entries import single_entries
 from ouroboros.passes.late_reads import read_late
 from ouroboros.passes.loop_tests import free_tests, restore
 from ouroboros.passes.merge import Merge
@@ -560,6 +561,7 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     straighten(body)
     while unthread(body):
         straighten(body)
+    single_entries(body)
     restore(body)
     free_tests(body)
     read_late(body, context.analysis.program)

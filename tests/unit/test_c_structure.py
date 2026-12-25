@@ -552,17 +552,35 @@ LEAPS = {
         " . L1: . if t {.} else {.} return"
     ),
 }
-# A loop that is entered in more than one place is not written here.
-LEFT = [
-    "if (a & 1) goto in; while (a < 50) { b += 3; in: a += 7; } return b;",
-    "x: if (a & 1) goto y; z: b += 3; y: a += 7; if (b & 4) goto x; if (a < 50) goto z; return b;",
-]
+# A loop that is entered in more than one place starts with a test that says where to go on.
+ENTERED = {
+    "if (a & 1) goto in; while (a < 50) { b += 3; in: a += 7; } return b;": (
+        "if t {.} else {.} while {if t {.} else {.} if t {.} else {break}} return"
+    ),
+    "x: if (a & 1) goto y; z: b += 3; y: a += 7; if (b & 4) goto x; if (a < 50) goto z;"
+    " return b;": (
+        ". while {if t {.} else {.} while {if t {.} else {. if t {break} else {if t {.} e"
+        "lse {return}}} .} .}"
+    ),
+    # In three places, handed something else in each.
+    "int i = b & 15; if (a == 1) { i += 2; goto one; } if (a == 2) { b *= 5; goto two; }"
+    " for (;;) { b += i; one: b ^= 9; i++; two: b += 3; if (++i > 40) break; } return b + i;": (
+        ". if t {.} else {if t {.} else {.}} while {if t {.} else {if t {.} else {.} .} i"
+        "f t {break} else {.}} return"
+    ),
+    # One such loop in another.
+    "int i = 0, j = 0; if (a & 1) goto out; for (; i < 5; i++) { b += 3; if (b & 2) goto in;"
+    " for (j = 0; j < 4; j++) { b ^= j; in: b += 7; } out: b *= 3; } return b;": (
+        "if t {.} else {.} while {if t {.} else {.} if t {. if t {.} else {.} while {if t"
+        " {.} else {.} if t {.} else {break}} .} else {break}} return"
+    ),
+}
 
 
 @needs_clang
 @pytest.mark.parametrize(
     "wanted",
-    [CHOICES, KNOWN, WAYS_OUT, LOOPS, ALONE, AFTER, SWITCHES, LEAPS, dict.fromkeys(LEFT, "-")],
+    [CHOICES, KNOWN, WAYS_OUT, LOOPS, ALONE, AFTER, SWITCHES, LEAPS, ENTERED],
 )
 def test_a_function_is_written_as_statements(tmp_path: Path, wanted: dict[str, str]) -> None:
     assert forms(tmp_path, wanted) == wanted

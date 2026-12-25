@@ -1,0 +1,76 @@
+"""Loops entered in more than one place given one: which ways go through the new block."""
+
+from __future__ import annotations
+
+from xdsl.dialects import cf
+from xdsl.dialects.builtin import i1
+from xdsl.ir import Block, Operation, Region, SSAValue
+
+from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, UndefOp, constant, int_type
+from ouroboros.passes.cfg_to_scf import predecessors
+from ouroboros.passes.entries import entered_twice, shared, single_entries
+
+# A block and what it is handed.
+Way = tuple[Block, list[SSAValue]]
+
+
+def asks(value: SSAValue, to: Way, other: Way) -> list[Operation]:
+    flag = BoolOp.build(operands=[value], result_types=[i1])
+    return [flag, cf.ConditionalBranchOp(flag.result, *to, *other)]
+
+
+def two_ways_in() -> Region:
+    """`if (7) goto one(7); goto two(9, 5); one(x): two(x, 5); two(y, z): if (y) one(y);
+    return;`, where `z` is wider than the others."""
+    one, end = Block(arg_types=[int_type(4)]), Block(arg_types=[int_type(4)])
+    two = Block(arg_types=[int_type(4), int_type(8)])
+    made = [ConstOp.of(7, 4), ConstOp.of(9, 4), ConstOp.of(5, 8)]
+    seven, nine, wide = (op.result for op in made)
+    start = Block([*made, *asks(seven, (one, [seven]), (two, [nine, wide]))])
+    one.add_op(cf.BranchOp(two, one.args[0], wide))
+    two.add_ops(asks(two.args[0], (one, [two.args[0]]), (end, [two.args[0]])))
+    end.add_op(ReturnOp.create(operands=[end.args[0]]))
+    return Region([start, one, two, end])
+
+
+def test_a_loop_entered_twice_starts_with_a_block_that_says_where_to_go_on() -> None:
+    region = two_ways_in()
+    start, one, two, _ = region.blocks
+    assert entered_twice(region) == ({one, two}, [one, two])
+    single_entries(region)
+    assert entered_twice(region) is None
+    (gate,) = set(region.blocks) - {start, one, two, region.blocks.last}
+    # Whatever went to the first goes to the gate, and only the way in to the other.
+    assert [edge.source for edge in predecessors(one)] == [gate]
+    assert {edge.source for edge in predecessors(two)} == {gate, one}
+    assert {edge.source for edge in predecessors(gate)} == {start, two}
+
+
+def test_the_new_block_is_handed_what_either_place_takes() -> None:
+    region = two_ways_in()
+    start, one = region.blocks[0], region.blocks[1]
+    single_entries(region)
+    (into_one,) = predecessors(one)
+    ways = [edge.operands for edge in predecessors(into_one.source) if edge.source is start]
+    # The value they both take is always set, and the other where the flag is.
+    assert sorted(constant(flag) or 0 for flag, _, _ in ways) == [0, 1]
+    for flag, both, wide in ways:
+        assert constant(both) == (9 if constant(flag) else 7)
+        assert isinstance(wide.owner, UndefOp) != bool(constant(flag))
+
+
+def test_places_share_what_is_of_one_type() -> None:
+    four, eight = int_type(4), int_type(8)
+    first, other = Block(arg_types=[four, eight, four]), Block(arg_types=[eight, eight, four])
+    assert shared(first, other) == ([four, eight, four, eight], [1, 3, 0])
+
+
+def test_other_loops_keep_their_blocks() -> None:
+    region = two_ways_in()
+    start, one = region.blocks[0], region.blocks[1]
+    assert start.first_op is not None and start.last_op is not None
+    start.erase_op(start.last_op)
+    start.add_op(cf.BranchOp(one, start.first_op.results[0]))
+    before = region.clone()
+    single_entries(region)
+    assert region.is_structurally_equivalent(before)

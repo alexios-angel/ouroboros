@@ -1,0 +1,119 @@
+"""Gives a loop that is entered in more than one place one place to start at.
+
+C has no loop that begins in its middle, but for a `goto` into it. A compiler makes one of
+`for (;;) { if (a) x; y; }` where it knows on the way in that `a` does not hold: control goes
+straight to `y`. Here such a loop gets a block that all ways in go through, and each turn
+too. It is handed a flag that says where to go on, and what either place is handed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+
+from xdsl.dialects import cf
+from xdsl.dialects.builtin import i1
+from xdsl.ir import Attribute, Block, Region, SSAValue
+
+from ouroboros.dialects.pcode import BoolOp, ConstOp, UndefOp, int_type
+from ouroboros.passes.cfg_to_scf import Edge, predecessors
+from ouroboros.passes.dominance import DominatorTree, successors
+from ouroboros.passes.simplify_regions import drop_redundant_arguments
+
+
+def reached(
+    start: Block, within: set[Block], ways: Callable[[Block], Iterable[Block]]
+) -> set[Block]:
+    """The blocks of `within` that `ways` lead to from `start`."""
+    found, work = {start}, [start]
+    while work:
+        new = {to for to in ways(work.pop()) if to in within} - found
+        found |= new
+        work += new
+    return found
+
+
+def sources(block: Block) -> Iterable[Block]:
+    return (edge.source for edge in predecessors(block))
+
+
+def entered_twice(region: Region) -> tuple[set[Block], list[Block]] | None:
+    """The blocks of a loop that is entered in more than one place, and those places in the
+    order control may come to them, or None where there is no such loop."""
+    tree = DominatorTree(region)
+    place = {block: index for index, block in enumerate(tree.order)}
+    above = {child: block for block, children in tree.children.items() for child in children}
+    back = ((block, to) for block in tree.order for to in successors(block))
+    back = ((block, to) for block, to in back if place[to] < place[block])
+    to = next((to for block, to in back if not tree.properly_dominates(to, block)), None)
+    if to is None:
+        return None
+    within = {*tree.subtree(above[to])} - {above[to]}
+    loop = reached(to, within, successors) & reached(to, within, sources)
+    entries = [each for each in loop if not loop.issuperset(sources(each))]
+    return loop, sorted(entries, key=place.__getitem__)
+
+
+def shared(first: Block, other: Block) -> tuple[list[Attribute], list[int]]:
+    """The types of what is handed to either of two blocks, and which of those each argument
+    of `other` takes. One that `first` takes serves as well, since a turn goes to one alone.
+
+    ponytail: they are matched by type, in order; by what `first` hands on to `other` if ever
+    a loop is seen whose variables come out crossed."""
+    kinds: list[Attribute] = [argument.type for argument in first.args]
+    free = dict(enumerate(kinds))
+    taken = []
+    for argument in other.args:
+        at = next((at for at, kind in free.items() if kind == argument.type), len(kinds))
+        if free.pop(at, None) is None:
+            kinds.append(argument.type)
+        taken.append(at)
+    return kinds, taken
+
+
+def gate_to(first: Block, other: Block, kinds: list[Attribute], taken: list[int]) -> Block:
+    """A block that goes on to `other` where its flag is set, and to `first` where not."""
+    gate = Block(arg_types=[int_type(1), *kinds])
+    flag, *handed = gate.args
+    test = BoolOp.build(operands=[flag], result_types=[i1])
+    ways = other, [handed[at] for at in taken], first, handed[: len(first.args)]
+    gate.add_ops([test, cf.ConditionalBranchOp(test.result, *ways)])
+    return gate
+
+
+def send(edge: Edge, gate: Block, places: Iterable[int], given: list[SSAValue]) -> None:
+    """Have an edge go to the gate with `given`, but for what it hands on at `places`."""
+    for at, value in zip(places, edge.operands, strict=True):
+        given[at] = value
+    edge.assign(given)
+    edge.set_successor(gate)
+
+
+def enter_once(region: Region, loop: set[Block], first: Block, other: Block) -> None:
+    """Have the ways to `first`, and those from outside the loop to `other`, go through one
+    block. A way from `first` on to `other` stays as it is."""
+    kinds, taken = shared(first, other)
+    nothing = {kind: UndefOp.build(result_types=[kind]) for kind in dict.fromkeys(kinds)}
+    unset = [nothing[kind].result for kind in kinds]
+    numbers = ConstOp.of(0, 1), ConstOp.of(1, 1)
+    inside = predecessors(first)
+    outside = [edge for edge in predecessors(other) if edge.source not in loop]
+    gate = gate_to(first, other, kinds, taken)
+    for edge in inside:
+        send(edge, gate, range(1, len(first.args) + 1), [numbers[0].result, *unset])
+    for edge in outside:
+        send(edge, gate, [at + 1 for at in taken], [numbers[1].result, *unset])
+    region.insert_block_before(gate, first)
+    begin = region.blocks[0].first_op
+    assert begin is not None
+    region.blocks[0].insert_ops_before([*numbers, *nothing.values()], begin)
+
+
+def single_entries(region: Region) -> None:
+    """Give each loop of a region one place it is entered in."""
+    changed = False
+    while (found := entered_twice(region)) is not None:
+        loop, (first, other, *_) = found
+        enter_once(region, loop, first, other)
+        changed = True
+    if changed:
+        drop_redundant_arguments(region)
