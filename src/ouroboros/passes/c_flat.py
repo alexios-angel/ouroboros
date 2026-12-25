@@ -47,6 +47,9 @@ from ouroboros.passes.c_variables import (
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import nests
 
+# How many operations the question may take that is asked again after a loop it ends.
+QUESTION = 6
+
 
 def both(first: Region, symbol: str, second: Region) -> None:
     """Make the test in `first` ask what `second` does as well, after it and only where it
@@ -413,6 +416,41 @@ def asked_first(loop: c.WhileOp | c.ForOp) -> bool:
     return True
 
 
+def leaves_for(guard: Operation | None, way: type[Operation]) -> TypeGuard[c.IfOp]:
+    """Whether a statement is an `if` with no `else` that ends in a `return` or `break`."""
+    return (
+        isinstance(guard, c.IfOp)
+        and isinstance(guard.then.block.last_op, way)
+        and guard.otherwise.block.first_op is None
+        and not effects(guard.cond.walk())
+    )
+
+
+def asked_twice(loop: c.WhileOp) -> bool:
+    """`while (1) { if (a) return x; if (b) break; s; }` as `while (!a && !b) { s; } if (a)
+    return x;`, where `a` is a short question that neither test can change."""
+    test, first = expression(loop.cond), loop.body.block.first_op
+    if not isinstance(test, c.ConstOp) or not test.value.data:
+        return False
+    if not leaves_for(first, c.ReturnOp) or len(list(first.cond.walk())) > QUESTION:
+        return False
+    second = first.next_op
+    if not only_leaves(second) or not leaves_for(second, c.BreakOp) or second.next_op is None:
+        return False
+    if jumps(loop, c.BreakOp) != [second.then.block.last_op]:
+        return False
+    again = first.cond.clone()
+    asked = turned_test(first)
+    both(asked, "&&", turned_test(second))
+    then = Region(Block(taken(first.then.block)))
+    for op in (first, second):
+        Rewriter.erase_op(op)
+    loop.cond.erase_block(loop.cond.block)
+    asked.move_blocks(loop.cond)
+    Rewriter.insert_op(c.IfOp(regions=[again, then, Region(Block())]), InsertPoint.after(loop))
+    return True
+
+
 def asked_last(loop: c.DoOp) -> bool:
     """`do { s; if (!b) break; } while (a);` as `do { s; } while (b && a);`."""
     guard = loop.body.block.last_op
@@ -435,7 +473,7 @@ def flattened(op: Operation, ends: Set[Operation]) -> bool:
             return True
         return one_value(op) or either(op, ends) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):
-        return asked_first(op)
+        return asked_first(op) or (isinstance(op, c.WhileOp) and asked_twice(op))
     return isinstance(op, c.DoOp) and asked_last(op)
 
 

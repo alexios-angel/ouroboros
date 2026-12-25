@@ -3,9 +3,10 @@ its blocks did."""
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
-from tests.unit.test_c_passes import Built, either
+from tests.unit.test_c_passes import U32, Built, either
 from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang
 from xdsl.ir import Block, Region, SSAValue
@@ -425,6 +426,60 @@ def ways_out() -> Built:
 
 def test_a_way_out_stays_where_there_is_no_test_or_more_to_do() -> None:
     assert ways_out().printed("c_flat") == ways_out().printed()
+
+
+class Search(Built):
+    """A function with two variables."""
+
+    def __init__(self) -> None:
+        super().__init__(returns=U32)
+        self.x, self.y = self.local("x"), self.local("y")
+
+
+def searched(
+    question: Callable[[Search], SSAValue] = lambda f: f.read(f.x),
+    then: Callable[[Search], object] = lambda f: f.statement(f.call("s")),
+    second: Callable[[Search], SSAValue] = lambda f: f.read(f.y),
+) -> str:
+    """`while (1) { if (x) return 7; if (y) break; s(); }`, or with something else in it."""
+    f = Search()
+    with f.loop(f.const(1)):
+        with f.branch(question(f)):
+            f.returning(f.const(7))
+        with f.branch(second(f)):
+            f.jump(c.BreakOp)
+        then(f)
+    f.returning(f.const(0))
+    return " ".join(f.printed("c_flat").split()).partition("y; ")[2]
+
+
+def test_two_ways_out_of_a_loop_are_its_test() -> None:
+    assert searched() == "while (!x && !y) { s(); } if (x) return 7; return 0; }"
+
+
+def total(f: Search) -> SSAValue:
+    return f.binary("+", f.read(f.x), f.read(f.y))
+
+
+def left_again(f: Search) -> None:
+    f.statement(f.call("r"))
+    with f.branch(f.call("s")):
+        f.jump(c.BreakOp)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"question": lambda f: f.call("a")},
+        {"second": lambda f: f.call("b")},
+        {"question": lambda f: f.binary("==", total(f), total(f))},
+        {"then": left_again},
+        {"then": lambda f: None},
+    ],
+    ids=["a call", "a call after it", "a long question", "a third way out", "nothing to do"],
+)
+def test_two_ways_out_stay_where_asking_again_may_not_do(changes: dict[str, Any]) -> None:
+    assert searched(**changes).startswith("while (1) { if (")
 
 
 def test_a_side_of_a_choice_keeps_the_type_of_the_choice() -> None:
