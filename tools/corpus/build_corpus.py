@@ -12,6 +12,7 @@ libraries for those systems.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import py_compile
 import random
 import struct
@@ -36,6 +37,42 @@ TARGETS: dict[str, tuple[list[str], dict[str, list[str]]]] = {
 
 def run(*command: str) -> None:
     subprocess.run(command, check=True)
+
+
+def without_paths(data: bytes, folders: list[str]) -> bytes:
+    """A built program with the folders it was built in, which debug information names,
+    written as `/src`. Slashes make up the length, so that nothing in the file moves."""
+    kept = data
+    for folder in folders:
+        data = data.replace(folder.encode(), b"/src".ljust(len(folder), b"/"))
+    return data if data == kept else signed_again(data)
+
+
+def signed_again(data: bytes) -> bytes:
+    """A changed Mach-O program with the hashes of its pages as they are now: macOS runs
+    none whose signature does not fit. Any other file is left as it is."""
+    if (listed := page_hashes(data)) is None:
+        return data
+    made = bytearray(data)
+    first, _, _, pages, end = struct.unpack_from(">5I", data, listed + 16)
+    width, page = data[listed + 36], 1 << data[listed + 39]
+    for index in range(pages):
+        held = hashlib.sha256(data[index * page : min((index + 1) * page, end)]).digest()
+        struct.pack_into(f"{width}s", made, listed + first + index * width, held)
+    return bytes(made)
+
+
+def page_hashes(data: bytes) -> int | None:
+    """Where the list of page hashes starts in a signed Mach-O program."""
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        return None
+    at = 32
+    for _ in range(struct.unpack_from("<I", data, 16)[0]):
+        command, size, signature = struct.unpack_from("<III", data, at)
+        if command == 0x1D:  # LC_CODE_SIGNATURE, whose first part is the list
+            return signature + struct.unpack_from(">I", data, signature + 16)[0]
+        at += size
+    return None
 
 
 def build_raw() -> None:
@@ -403,6 +440,16 @@ def build_nosh() -> None:
     print(f"  {binary.relative_to(ROOT)} (section headers removed)")
 
 
+def forget_folders() -> None:
+    """Take this machine's folders out of every program there is."""
+    folders = [str(ROOT), str(Path.home())]
+    if (scratch := tempfile.gettempdir()) != "/tmp":  # a program may itself speak of /tmp
+        folders.insert(1, scratch)
+    for path in (ROOT / "tests" / "corpus").glob("*-*/*"):
+        if path.is_file() and (kept := path.read_bytes()) != (data := without_paths(kept, folders)):
+            path.write_bytes(data)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     names = [
@@ -509,4 +556,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    status = main()
+    forget_folders()
+    raise SystemExit(status)
