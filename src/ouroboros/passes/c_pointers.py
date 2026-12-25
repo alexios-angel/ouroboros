@@ -5,6 +5,8 @@ After rev.ng's data layout analysis, read for its ideas; none of its code is her
 
 from __future__ import annotations
 
+import typing
+
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, SSAValue, Use
 from xdsl.rewriter import Rewriter
@@ -12,6 +14,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_idioms import drop, number
+from ouroboros.passes.c_variables import emptied
 from ouroboros.passes.context import FunctionContext
 
 COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
@@ -581,6 +584,76 @@ def retyped_strings(place: SSAValue) -> None:
             reads_retyped(use.operation.results[0], STRINGS.pointee)
 
 
+def passes_on(reader: Operation | None, value: SSAValue, called: tuple[str, int]) -> bool:
+    """Whether what reads `value` copies it to a variable, or is a call of the function
+    `called` names that takes it as its last argument, of that number."""
+    if isinstance(reader, c.CallOp):
+        name, index = called
+        own = reader.callee is not None and reader.callee.data == name
+        return own and reader.arguments[index:] == (value,)
+    if not isinstance(reader, c.AssignOp) or reader.op.data or not statement(reader):
+        return False
+    return isinstance(reader.place.owner, c.LocalOp)
+
+
+def reading(op: Operation, called: tuple[str, int]) -> Operation | None:
+    """What a use of a variable comes to: what sets it, or what only passes on what it
+    holds. None for anything else."""
+    if isinstance(op, c.AssignOp) and not op.op.data and statement(op):
+        return op
+    reader = user(op.result) if isinstance(op, c.ReadOp) else None
+    return reader if reader and passes_on(reader, op.results[0], called) else None
+
+
+def only_passed_on(param: c.ParamOp, called: tuple[str, int]) -> list[Operation]:
+    """The calls and copies that read a parameter and the variables that hold nothing else,
+    where nothing else reads them."""
+    places: dict[SSAValue, None] = {param.result: None}
+    found: dict[Operation, None] = {}
+    work = [param.result.uses]
+    for uses in work:
+        readers = [reading(use.operation, called) for use in uses]
+        kept = [reader for reader in readers if reader is not None]
+        if len(kept) < len(readers):
+            return []
+        found.update(dict.fromkeys(kept))
+        new = {op.place: None for op in kept if isinstance(op, c.AssignOp)}
+        work += [place.uses for place in new if place not in places]
+        places.update(new)
+    sets = [op.value.owner for op in found if isinstance(op, c.AssignOp)]
+    alone = all(isinstance(op, c.ReadOp) and op.place in places for op in sets)
+    return list(found) if alone else []
+
+
+def without(op: Operation, index: int) -> None:
+    """Take the last argument, `index`, from a call, or take a copy out."""
+    if isinstance(op, c.CallOp):
+        given = op.arguments[index]
+        op.set_operands(op.arguments[:index])
+        drop(given)
+        return
+    setting = op.parent_op()
+    assert setting is not None
+    block = setting.parent_block()
+    Rewriter.erase_op(setting)
+    emptied(block)
+
+
+def taken_away(function: c.FuncOp) -> None:
+    """Take what a function only hands on to itself, and so nothing ever reads, from the end
+    of what it takes."""
+    params = [op for op in function.body.block.ops if isinstance(op, c.ParamOp)]
+    for index, param in reversed(list(enumerate(params))):
+        readers = only_passed_on(param, (function.sym_name.data, index))
+        if not readers:
+            return
+        copies = {op.place.owner: None for op in readers if isinstance(op, c.AssignOp)}
+        for op in readers:
+            without(op, index)
+        for held in (*copies, param):
+            Rewriter.erase_op(typing.cast(Operation, held))
+
+
 @register_pass
 class Main:
     """Gives `main` the parameters C's standard gives it, named as C programs name them:
@@ -594,6 +667,7 @@ class Main:
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
         if function.sym_name.data != "main":
             return
+        taken_away(function)
         if isinstance(function.returns, c.IntType):
             function.properties["returns"] = INT
         taken = {op.text.data for op in function.walk() if isinstance(op, c.NameOp)}

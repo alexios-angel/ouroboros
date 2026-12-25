@@ -3285,6 +3285,29 @@ def test_an_unsigned_argc_that_is_only_read_is_an_int() -> None:
     assert h.printed("c_main", context=WORD).startswith("int main(int argc)\n"), "never read"
 
 
+def calling_itself(last: str = "") -> str:
+    """`main(argc, argv)`, which copies `argv` where `argc` is not 0 and calls itself with its
+    copy, or hands it to another function, or sets the copy to a number, where `last` says
+    so."""
+    f, (argc, argv) = main_of(U32, U32, U64)
+    x = f.local("x", U64)
+    with f.branch(f.read(argc)):
+        f.statement(f.assign(x, f.read(argv)))
+    if last == "set":
+        f.statement(f.assign(x, f.const(3, U64)))
+    if last == "stepped":
+        f.statement(f.assign(x, f.const(3, U64), "+"))
+    f.statement(f.call("main" if last != "called" else "h", f.const(5), f.read(x)))
+    f.returning(f.read(argc))
+    return f.printed("c_main", context=WORD)
+
+
+def test_what_main_only_hands_on_to_itself_is_taken_away() -> None:
+    assert calling_itself() == "int main(int argc)\n{\n    main(5);\n    return argc;\n}\n"
+    for other in ("set", "stepped", "called"):
+        assert calling_itself(other).startswith("int main(int argc, "), other
+
+
 def test_main_keeps_a_type_its_parameter_is_used_as() -> None:
     f, params = main_of(VOID, U64, c.PointerType(U8_P), c.PointerType(U32))
     f.statement(f.call("h", *(f.read(subscripted(f, place, 1)) for place in params[1:])))

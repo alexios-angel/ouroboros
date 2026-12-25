@@ -42,7 +42,7 @@ int32_t mixed(uint8_t *param_1)
     return local_1;
 }
 
-int main(int argc, char **argv)
+int main(int argc)
 {
     if (argc < 0) return argc + 5;
     printf("%s %d\n", "joined(300, 2.5, c)", joined(300, 2.5, argc));
@@ -50,6 +50,6 @@ int main(int argc, char **argv)
     printf("%s %d\n", "mixed(\"aaca\")", mixed("aaca"));
     printf("%s %d\n", "mixed(s)", mixed("bab"));
     printf("%s %d\n", "counted(c)", counted(argc));
-    main(0xfffffffd, argv);
+    main(0xfffffffd);
     return 0xffffffff;
 }
