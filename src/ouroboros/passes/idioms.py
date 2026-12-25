@@ -36,14 +36,19 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from itertools import product
+from typing import cast
 
-from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import SSAValue
+from xdsl.dialects import cf
+from xdsl.dialects.builtin import ModuleOp, i1
+from xdsl.ir import Block, Operation, SSAValue
+from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.floating import decode
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects.pcode import Compute, constant, size_of
+from ouroboros.dialects.pcode import BoolOp, Compute, constant, size_of
+from ouroboros.passes.cfg_to_scf import Edge, predecessors, successor_edges
 from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.loop_tests import harmless
 from ouroboros.passes.rules import Builder, match, name_of, rule, same
 from ouroboros.passes.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.simplify import simplify
@@ -624,9 +629,74 @@ def one_comparison(op: Compute, b: Builder) -> SSAValue | None:
     return None
 
 
+def _raised(edge: Edge, b: Builder) -> SSAValue | None:
+    """The flag that is set when the test a block ends with goes this way."""
+    flag = cast("cf.ConditionalBranchOp", edge.source.last_op).cond.owner
+    if not isinstance(flag, BoolOp):
+        return None
+    return b.op("BOOL_NEGATE", flag.input) if edge.index else flag.input
+
+
+def _one_test(first: Edge, second: Edge) -> Builder | None:
+    """What works out whether either way is taken, if the two test one comparison."""
+    if (first.successor, *first.operands) != (second.successor, *second.operands):
+        return None
+    b = Builder(1)
+    flags = _raised(first, b), _raised(second, b)
+    if flags[0] is not None and flags[1] is not None:
+        either = b.op("BOOL_OR", flags[0], flags[1])
+        if one_comparison(cast("Compute", either.owner), b) is not None:
+            return b
+    # What was made would else count as readers of the flags.
+    for op in reversed(b.made):
+        op.erase()
+    return None
+
+
+def _way_past(block: Block) -> Edge | None:
+    """The way past `block` of the one test that leads there, if all the block does is test
+    something else."""
+    before = predecessors(block)
+    if len(before) != 1 or block.args or before[0].source is block:
+        return None
+    lasts = before[0].source.last_op, block.last_op
+    if not all(isinstance(last, cf.ConditionalBranchOp) for last in lasts):
+        return None
+    alone = all(op is block.last_op or harmless(op) for op in block.ops)
+    return Edge(before[0].source, 1 - before[0].index) if alone else None
+
+
+def join_test(block: Block) -> bool:
+    """Do the test of `block` with the one before it, where they are one comparison.
+
+    A processor may need two jumps for `a == b`: one for a side that is no number, and
+    one for the numbers.
+    """
+    away = _way_past(block)
+    if away is None:
+        return False
+    for index, edge in enumerate(successor_edges(block)):
+        test = _one_test(away, edge)
+        if test is None:
+            continue
+        on = Edge(block, 1 - index)
+        flag = BoolOp.build(operands=[test.made[-1].results[0]], result_types=[i1])
+        jump = cf.ConditionalBranchOp(
+            flag.result, away.successor, away.operands, on.successor, on.operands
+        )
+        Rewriter.replace_op(cast("Operation", block.last_op), [*test.made, flag, jump], [])
+        away.source.erase_op(cast("Operation", away.source.last_op))
+        Rewriter.inline_block(block, InsertPoint.at_end(away.source))
+        return True
+    return False
+
+
 @register_pass
 class Idioms:
     name = "idioms"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        simplify(body_of(module), (SIMPLIFY, GROUP))
+        region = body_of(module)
+        simplify(region, (SIMPLIFY, GROUP))
+        while any([join_test(block) for block in tuple(region.blocks)[1:]]):
+            simplify(region, (SIMPLIFY, GROUP))

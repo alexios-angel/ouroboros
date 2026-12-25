@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Sequence
 from itertools import product
 
 import pytest
-from xdsl.ir import SSAValue
+from xdsl.dialects import cf
+from xdsl.dialects.builtin import i1
+from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core.floating import encode, operate
 from ouroboros.dialects.pcode import (
+    BoolOp,
     Compute,
     ConstOp,
     LoadOp,
+    ReturnOp,
+    StoreOp,
     compute,
     constant,
     int_type,
@@ -157,3 +163,70 @@ def test_any_mixture_of_flags_keeps_its_value() -> None:
             answered += 1
             assert_equal_everywhere(was, now, [x, y])
     assert answered > 300
+
+
+def two_jumps(first: SSAValue, second: SSAValue, between: Sequence[Operation] = ()) -> Region:
+    """`if (first) goto away; between; if (second) goto away; goto on;`, returning 1 or 2."""
+    away, on = (
+        Block([one := ConstOp.of(n, 4), ReturnOp.create(operands=[one.result])]) for n in (1, 2)
+    )
+    later, sooner = (BoolOp.build(operands=[flag], result_types=[i1]) for flag in (second, first))
+    then = Block([*between, later, cf.ConditionalBranchOp(later.result, away, [], on, [])])
+    start = Block([sooner, cf.ConditionalBranchOp(sooner.result, away, [], then, [])])
+    return Region([start, then, away, on])
+
+
+def unordered(x: SSAValue, y: SSAValue) -> SSAValue:
+    return op("BOOL_OR", op("FLOAT_NAN", x), op("FLOAT_NAN", y))
+
+
+def assert_joined(region: Region, wanted: SSAValue, unknowns: list[SSAValue]) -> None:
+    """Join the two jumps, which then leave together where `wanted` is true."""
+    start, then, away, on = region.blocks
+    assert idioms.join_test(then)
+    assert tuple(region.blocks) == (start, away, on)
+    last = start.last_op
+    assert isinstance(last, cf.ConditionalBranchOp) and isinstance(last.cond.owner, BoolOp)
+    assert (last.then_block, last.else_block) == (away, on)
+    assert_equal_everywhere(wanted, last.cond.owner.input, unknowns)
+
+
+def test_two_jumps_of_one_comparison_are_one() -> None:
+    x, y = unknown(), unknown()
+    differs = op("BOOL_NEGATE", op("BOOL_OR", unordered(x, y), op("FLOAT_EQUAL", x, y)))
+    wanted = op("FLOAT_NOTEQUAL", x, y)
+    assert_joined(two_jumps(unordered(x, y), differs), wanted, [x, y])
+    # The first may leave where its flag is clear.
+    region = two_jumps(op("BOOL_NEGATE", unordered(x, y)), wanted)
+    turned = region.blocks[0].last_op
+    assert turned is not None
+    turned.successors[0], turned.successors[1] = turned.successors[1], turned.successors[0]
+    assert_joined(region, wanted, [x, y])
+
+
+def test_other_jumps_stay_two() -> None:
+    x, y = unknown(), unknown()
+    differs = op("FLOAT_NOTEQUAL", x, y)
+    # Of two comparisons each keeps its jump, and so does one with a store before it.
+    other = op("FLOAT_EQUAL", x, unknown())
+    region = two_jumps(unordered(x, y), other)
+    assert not idioms.join_test(region.blocks[1])
+    # Nothing that was made to find that out reads the flag any more.
+    assert [use.operation.parent for use in other.uses] == [region.blocks[1]]
+    store = StoreOp.build(operands=[ConstOp.of(0, 8).result, x])
+    assert not idioms.join_test(two_jumps(unordered(x, y), differs, [store]).blocks[1])
+
+
+def test_jumps_to_or_from_elsewhere_stay_two() -> None:
+    x, y = unknown(), unknown()
+    differs = op("FLOAT_NOTEQUAL", x, y)
+    region = two_jumps(unordered(x, y), differs)
+    start, then, away, _ = region.blocks
+    flag = BoolOp.build(operands=[unordered(x, y)], result_types=[i1])
+    region.add_block(Block([flag, cf.ConditionalBranchOp(flag.result, away, [], then, [])]))
+    assert not idioms.join_test(then)
+    region = two_jumps(unordered(x, y), differs)
+    start, then, *_ = region.blocks
+    assert then.last_op is not None
+    then.last_op.successors[0] = start
+    assert not idioms.join_test(then)
