@@ -9,13 +9,17 @@ import pytest
 from tests.unit.test_c_frontend import GIVEN
 from tests.unit.test_c_source import needs_clang, written
 from tests.unit.test_c_structure import in_blocks
+from tests.unit.test_reals import back, function, store
 from tests.unit.test_straighten import answers
+from xdsl.dialects.func import FuncOp
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c
 from ouroboros.passes.c_eval import Machine, Memory
+from ouroboros.passes.c_raise import Raiser
+from ouroboros.passes.c_structure import Shaper
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline
 
@@ -94,3 +98,23 @@ LOOPS = {
 def test_a_variable_is_set_after_its_last_read(tmp_path: Path, body: str) -> None:
     with written(tmp_path, f"long f(int a, int b) {{ {body} }}") as program:
         assert statements_of(program, "f") == dedent(LOOPS[body])
+
+
+@pytest.mark.parametrize("raiser", [Raiser, Shaper])
+def test_a_way_out_with_a_value_nobody_set_is_a_way_out(
+    tmp_path: Path, raiser: type[Raiser]
+) -> None:
+    """Without it, what comes after it in the text would be done as well."""
+    region = function(
+        store("rdi", "rsi") + '%nothing = "pcode.undef"() : () -> i64\n'
+        '%low = "pcode.subpiece"(%rsi, %zero) : (i64, i32) -> i8\n'
+        '%test = "pcode.bool"(%low) : (i8) -> i1\n'
+        "cf.cond_br %test, ^early, ^late\n^early:\n"
+        + store("rsi", "rdi") + back("nothing") + "^late:\n" + store("rdi", "rdi") + back("rsi")
+    )  # fmt: skip
+    whole = region.parent_op()
+    assert isinstance(whole, FuncOp)
+    with written(tmp_path, "int f(int a) { return a; }\n") as program:
+        made = raiser(FunctionContext(Analysis(program), 0, {}), whole).raised()
+    exits = [op for op in made.walk() if isinstance(op, c.ReturnOp)]
+    assert len(exits) == 2 and all(op.regions[0].blocks for op in exits)

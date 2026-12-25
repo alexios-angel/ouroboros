@@ -155,6 +155,9 @@ class Raiser(TreeBuilder, Statements):
         self.widest: dict[int, int] = {}
         self.labels: dict[Hashable, str] = {}
         self.counter = 0
+        # The block that is all there is of the function, where one is.
+        blocks = function.body.blocks
+        self.only = blocks.first if len(blocks) == 1 else None
 
     # Variables
 
@@ -740,7 +743,8 @@ class Raiser(TreeBuilder, Statements):
     def returned(self, op: ReturnOp) -> None:
         if not op.values:
             self.emit(c.ReturnOp(regions=[Region()]))
-        elif not is_poison(op.values[0]):
+        elif not is_poison(op.values[0]) or op.parent_block() is not self.only:
+            # Nothing is said of a value nobody set, but where more follows the way out counts.
             read = self.value if op.returns_real is None else self.real
             self.emit(c.ReturnOp(regions=[self.expressed(partial(read, op.values[0]))]))
 
