@@ -32,10 +32,6 @@ ASKED = {
         "h = 1; if (param_1 > 3) { g = param_2 * 3; if ((int32_t)g > 9) { h = param_1; } else"
         " { g = 5; } } return (int32_t)h;"
     ),
-    "h = 1; if (a > 3) { g = b * 3; if (g > 9) h = a; } else h = b; return h;": (
-        "h = 1; if (param_1 > 3) { g = param_2 * 3; if ((int32_t)g > 9) { h = param_1; } } "
-        "else { h = param_2; } return (int32_t)h;"
-    ),
     "h = 1; if (a > 3) { g = b * 3; if (g > 9) h = a; h += g; } return h;": (
         "h = 1; if (param_1 > 3) { g = param_2 * 3; if ((int32_t)g > 9) { h = param_1; } h +="
         " g; } return (int32_t)h;"
@@ -113,10 +109,55 @@ ASKED = {
         "(local_1 < param_2); return (int32_t)h;"
     ),
 }
+ROWS = {
+    # What the second arm asks is asked by an `else if`, once what is set right before is set
+    # in its test,
+    "h = 1; if (a > 3) { h = b * 5; g = 2; } else { g = b * 3; if (g > 9) h = a; } return h;": (
+        "h = 1; if (param_1 > 3) { h = param_2 * 5; g = 2; } else if ((int32_t)(g = param_2 *"
+        " 3) > 9) { h = param_1; } return (int32_t)h;"
+    ),
+    # and what the first arm asks as well, with the arms the other way round,
+    "h = 1; if (a > 3) { g = b * 3; if (g > 9) h = a; } else h = b; return h;": (
+        "h = 1; if (param_1 <= 3) { h = param_2; } else if ((int32_t)(g = param_2 * 3) > 9) {"
+        " h = param_1; } return (int32_t)h;"
+    ),
+    "h = 1; if (a > 3) { if (b > 4) { if (a > 60) h = a; else g = 5; } else h = 7; } else h = b; "
+    "return h;": (
+        "h = 1; if (param_1 <= 3) { h = param_2; } else if (param_2 <= 4) { h = 7; } else if "
+        "(param_1 > 60) { h = param_1; } else { g = 5; } return (int32_t)h;"
+    ),
+    # unless there is more to do.
+    "h = 1; if (a > 3) { if (b > 4) h = a; else g = 5; h += b; } else h = b; return h;": (
+        "h = 1; if (param_1 > 3) { if (param_2 > 4) { h = param_1; } else { g = 5; } h += "
+        "param_2; } else { h = param_2; } return (int32_t)h;"
+    ),
+    "h = 1; if (a > 3) { g = 9; if (b > 4) h = a; else g = 5; } else h = b; return h;": (
+        "h = 1; if (param_1 > 3) { g = 9; if (param_2 > 4) { h = param_1; } else { g = 5; } }"
+        " else { h = param_2; } return (int32_t)h;"
+    ),
+    # Where both ask, the one that holds more comes second.
+    "h = 1; if (a > 3) { if (b > 4) { h = a; if (b > 60) { g = 2; h++; } } else g = 5; } "
+    "else { if (b > 9) h = 8; else g = 6; } return h;": (
+        "h = 1; if (param_1 <= 3) { if (param_2 > 9) { h = 8; } else { g = 6; } } else if "
+        "(param_2 > 4) { h = param_1; if (param_2 > 60) { g = 2; h++; } } else { g = 5; } "
+        "return (int32_t)h;"
+    ),
+    "h = 1; if (a > 3) { if (b > 4) h = 8; else g = 5; } "
+    "else { if (b > 9) { h = a; if (b > 60) { g = 2; h++; } } else g = 6; } return h;": (
+        "h = 1; if (param_1 > 3) { if (param_2 > 4) { h = 8; } else { g = 5; } } else if "
+        "(param_2 > 9) { h = param_1; if (param_2 > 60) { g = 2; h++; } } else { g = 6; } "
+        "return (int32_t)h;"
+    ),
+    "h = 1; if (a > 3) { if (b > 4) h = 8; else g = 5; } "
+    "else { if (b > 9) h = a; else g = 6; } return h;": (
+        "h = 1; if (param_1 > 3) { if (param_2 > 4) { h = 8; } else { g = 5; } } else if "
+        "(param_2 > 9) { h = param_1; } else { g = 6; } return (int32_t)h;"
+    ),
+}
 
 
 @needs_clang
-@pytest.mark.parametrize("wanted", [ASKED], ids=["asked"])
+@pytest.mark.parametrize("wanted", [ASKED, ROWS], ids=["asked", "rows"])
 def test_what_stands_one_in_another_stands_side_by_side(
     tmp_path: Path, wanted: dict[str, str]
 ) -> None:

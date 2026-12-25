@@ -10,14 +10,16 @@ from __future__ import annotations
 from typing import TypeGuard
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
-from xdsl.ir import Operation, Region, SSAValue
+from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.passes.c_idioms import expression, jumps, number, taken, turned_test
 from ouroboros.passes.c_loops import set_inside, statements_before
+from ouroboros.passes.c_variables import swapped
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.cs_parts import nests
 
 
 def both(first: Region, symbol: str, second: Region) -> None:
@@ -76,6 +78,31 @@ def joined(branch: c.IfOp) -> bool:
     return True
 
 
+def holding(block: Block) -> int:
+    """How many loops, choices and branches a block holds."""
+    return sum(nests(op) for op in block.walk())
+
+
+def asks(block: Block) -> bool:
+    """Whether a block is no more than an `if`, once what is set right before that is set in
+    its test."""
+    last = block.last_op
+    return isinstance(last, c.IfOp) and begins(last)
+
+
+def second(branch: c.IfOp) -> bool:
+    """`if (a) { if (b) { s; } } else { r; }` as `if (!a) { r; } else if (b) { s; }`, as what
+    the second arm asks stands no deeper than the first test. Of two arms that ask, the one
+    that holds more comes second."""
+    then, otherwise = branch.then.block, branch.otherwise.block
+    if otherwise.first_op is None or (asks(otherwise) and holding(then) - 1 <= holding(otherwise)):
+        return False
+    if not asks(then):
+        return False
+    swapped(branch)
+    return True
+
+
 def only_leaves(guard: Operation | None) -> TypeGuard[c.IfOp]:
     """Whether a statement is an `if (t) break;`."""
     return (
@@ -117,7 +144,7 @@ def asked_last(loop: c.DoOp) -> bool:
 def flattened(op: Operation) -> bool:
     """Whether a statement could be written flatter, as it is now."""
     if isinstance(op, c.IfOp):
-        return joined(op)
+        return joined(op) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):
         return asked_first(op)
     return isinstance(op, c.DoOp) and asked_last(op)

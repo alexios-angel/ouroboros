@@ -71,17 +71,15 @@ int32_t grade(int32_t param_1)
 
 int32_t within(uint32_t param_1, int32_t param_2)
 {
-    if (param_1 != 0) {
-        if (param_2 > 3) {
-            puts("deep");
-        } else {
-            puts("low");
-            param_2 = 1;
-        }
-    } else {
+    if (param_1 == 0) {
         puts("none");
         g++;
         param_2 = 9;
+    } else if (param_2 > 3) {
+        puts("deep");
+    } else {
+        puts("low");
+        param_2 = 1;
     }
     return param_2 + g;
 }
