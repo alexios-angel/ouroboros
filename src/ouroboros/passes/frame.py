@@ -34,6 +34,8 @@ from ouroboros.sleigh.types import INT_ADD
 
 # An object above the return address has no known end.
 FAR = 1 << 31
+# How long a local array is that compilers begin at an address a register's size divides.
+ARRAY = 16
 
 
 def _signed(value: int, size: int) -> int:
@@ -71,6 +73,19 @@ def _is_kept(value: SSAValue, pointer: Key) -> bool:
         # What another slot of the frame holds is no guard.
         return isinstance(base, InputOp) and base.varnode.key != pointer
     return False
+
+
+def with_starts(stops: dict[int, int], word: int) -> list[tuple[int, int]]:
+    """The objects whose addresses are used, by where each starts and may reach to, as
+    (start, extent). One that is no beginning of an array reaches back into the one before
+    it: `line + 1` is of `line`, which begins where its first byte is set."""
+    ends = set(stops.values())
+    return [
+        (start - 1, stop - start + 1)
+        if stop - start >= ARRAY and start % word and start in ends
+        else (start, max(stop - start, 1))
+        for start, stop in stops.items()
+    ]
 
 
 def joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -188,6 +203,6 @@ def recover_frame(region: Region, context: FunctionContext) -> None:
 
     # What is left in memory gets a name.
     held = {offset: size for offset, size in direct.items() if in_memory(offset, size)}
-    frame = joined([*((start, max(reach(start) - start, 1)) for start in escaped), *held.items()])
+    frame = joined([*with_starts({at: reach(at) for at in escaped}, pointer[2]), *held.items()])
     name_frame(region, addresses, frame)
     context.notes["frame"] = frame

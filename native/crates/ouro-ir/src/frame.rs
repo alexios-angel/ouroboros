@@ -27,6 +27,10 @@ use crate::ssa::{Conventions, Variables, cover, promote};
 /// object has no known end.
 const FAR: i64 = 1 << 31;
 
+/// How long a local array is that compilers begin at an address a register's
+/// size divides: `ARRAY`.
+const ARRAY: i64 = 16;
+
 /// The values that are stack addresses, each with how far it is from the
 /// stack pointer on entry, in the order they were found: the dictionary
 /// `stack_addresses` gives.
@@ -169,6 +173,8 @@ struct Slots {
     /// guard are kept, in order. No object of the function's own reaches
     /// past the next of these: the compiler puts them above the locals.
     ordered: Vec<i64>,
+    /// How many bytes an address is.
+    word: i64,
 }
 
 impl Slots {
@@ -200,6 +206,7 @@ impl Slots {
             direct,
             escaped,
             ordered,
+            word: i64::from(conventions.pointer.size),
         })
     }
 
@@ -219,6 +226,19 @@ impl Slots {
             .any(|start| i128::from(*start) < stop && offset < self.reach(*start))
     }
 
+    /// `with_starts`: spans whose addresses are used, as where each starts
+    /// and stops, where one that is no beginning of an array reaches back
+    /// into the one before it.
+    fn with_starts(&self, spans: &mut [(i64, i64)]) {
+        let ends: BTreeSet<i64> = spans.iter().map(|(_, stop)| *stop).collect();
+        for (start, stop) in spans {
+            let long = stop.saturating_sub(*start) >= ARRAY;
+            if long && *start % self.word != 0 && ends.contains(start) {
+                *start -= 1;
+            }
+        }
+    }
+
     /// The objects left in memory, in order, each as where it starts and how
     /// many bytes it is: the slots whose address escaped, as far as each may
     /// reach, and those loaded from or stored to that lie within such an
@@ -231,6 +251,7 @@ impl Slots {
             let after = start.checked_add(1).ok_or(too_far.clone())?;
             spans.push((*start, self.reach(*start).max(after)));
         }
+        self.with_starts(&mut spans);
         for (offset, size) in &self.direct {
             if self.in_memory(*offset, *size) {
                 let stop = offset.checked_add(i64::from(*size));
@@ -547,6 +568,7 @@ mod tests {
             direct: FxHashMap::default(),
             escaped: escaped.iter().copied().collect(),
             ordered: ordered.to_vec(),
+            word: 8,
         };
         let bounded = slots(&[-16, 8], &[-16, -8, 8]);
         assert_eq!(bounded.reach(-16), -8);
@@ -565,6 +587,25 @@ mod tests {
         assert!(alone.in_memory(-20, 8));
         assert!(!alone.in_memory(-24, 8) && !alone.in_memory(0, 8));
         assert!(bounded.in_memory(-12, 4) && !bounded.in_memory(-8, 8));
+    }
+
+    #[test]
+    fn a_long_object_that_starts_at_no_word_is_the_inside_of_the_one_before() {
+        let objects = |escaped: &[i64], ordered: &[i64]| {
+            let slots = Slots {
+                direct: FxHashMap::default(),
+                escaped: escaped.iter().copied().collect(),
+                ordered: ordered.to_vec(),
+                word: 8,
+            };
+            slots.objects().unwrap()
+        };
+        assert_eq!(objects(&[-40, -39], &[-40, -39, -8]), [(-40, 32)]);
+        // One at a word's start, and one too short to be placed at one.
+        assert_eq!(objects(&[-40, -32], &[-40, -32, -8]), [(-40, 8), (-32, 24)]);
+        assert_eq!(objects(&[-24, -23], &[-24, -23, -8]), [(-24, 1), (-23, 15)]);
+        // What the caller left lies before it, which is no object.
+        assert_eq!(objects(&[-39], &[-40, -39, -8]), [(-39, 31)]);
     }
 
     #[test]
