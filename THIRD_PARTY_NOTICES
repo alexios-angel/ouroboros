@@ -1,0 +1,57 @@
+What this repository holds of other projects, and under which terms.
+
+
+Ghidra                                                          Apache-2.0
+  vendor/ghidra-data/
+  Processor definitions (SLEIGH) and function patterns, copied unchanged from
+  the 12.2 release. The licence and Ghidra's own notice lie beside them:
+  vendor/ghidra-data/LICENSE and vendor/ghidra-data/NOTICE.
+
+
+MLIR and LLVM, of the LLVM Project       Apache-2.0 WITH LLVM-exception
+  src/ouroboros/passes/cfg_to_scf.py
+  src/ouroboros/passes/dataflow.py
+  src/ouroboros/passes/dominance.py
+  src/ouroboros/passes/loop_guards.py
+  src/ouroboros/passes/simplify_regions.py
+  src/ouroboros/dialects/upstream.py
+  native/crates/ouro-ir/src/
+  These are written anew in Python and in Rust after LLVM's C++, and changed
+  on the way; each file says what it follows. The licence is the one this
+  project has: see LICENSE. https://llvm.org
+
+
+Acorn 8.19.2                                                    MIT
+  src/ouroboros/loaders/_acorn/acorn.js
+  Copied unchanged. The licence is beside it. https://github.com/acornjs/acorn
+
+
+Cosmopolitan Libc                                               ISC
+  src/ouroboros/abi/sysv.json
+  Numbers and names of system calls and constants, from libc/sysv. The notice
+  is in the file, under "notice". https://github.com/jart/cosmopolitan
+
+
+Tables of facts
+  src/ouroboros/abi/libraries/*.json
+  src/ouroboros/emulation/os/windows/win32_*.json
+  Names, types, numbers and counts of parameters of the functions that public
+  libraries and Windows offer. tools/abi/ reads them out of the libraries' own
+  headers and out of mingw-w64's import libraries. None of the libraries' code
+  is copied.
+
+
+Test programs
+  tests/corpus/
+  The programs are compiled from this project's own sources in
+  tests/corpus/src by tools/corpus/build_corpus.py. A compiler puts parts of
+  its own libraries into what it makes, so some of them hold code of
+    - the GNU C Library (LGPL-2.1-or-later). elf-x86_64/basic.static is linked
+      with all it uses of it; build_corpus.py links it again with any other
+      version from tests/corpus/src/basic.c. https://sourceware.org/glibc/
+    - GCC's runtime libraries (GPL-3.0-or-later WITH GCC-exception-3.1)
+    - mingw-w64's runtime (public domain and permissive terms, ZPL-2.1 among
+      them). https://www.mingw-w64.org
+    - zig's compiler_rt (MIT). https://ziglang.org
+    - Rust's standard library (MIT OR Apache-2.0). https://www.rust-lang.org
+    - zlib (Zlib). https://zlib.net

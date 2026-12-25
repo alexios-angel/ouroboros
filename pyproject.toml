@@ -4,7 +4,7 @@ version = "0.1.0.dev0"
 description = "Pure Python reverse engineering and decompilation suite on xDSL."
 readme = "README.md"
 license = "Apache-2.0 WITH LLVM-exception"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 authors = [{ name = "Alexios Angel" }]
 requires-python = ">=3.12"
 # Pinned exactly: xDSL is pre-1.0 and each upgrade is its own change.

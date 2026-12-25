@@ -99,3 +99,10 @@ uv run tools/check.py   # every check a change has to pass
 ```
 
 A second viewer, built with Ink on bun, is in [tui/](tui/).
+
+## License
+
+Apache-2.0 with the LLVM exception: see [LICENSE](LICENSE). What comes from
+other projects, and under which terms, is in
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Ouroboros is not connected with
+Ghidra or the National Security Agency.
