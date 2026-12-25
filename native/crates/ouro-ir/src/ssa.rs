@@ -32,9 +32,11 @@ use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::opcode::{INT_ADD, PIECE, SUBPIECE};
 use crate::kinds::{
-    BOOL, BRANCH, CALL, CALLIND, CJUMP, INPUT, JUMP, JUMPIND, READ, RETURN, SPLIT, UNDEF, WRITE,
+    BOOL, BRANCH, CALL, CALLIND, CALLOTHER, CJUMP, INPUT, JUMP, JUMPIND, READ, RETURN, SPLIT,
+    UNDEF, WRITE,
 };
 use crate::number::Number;
+use crate::prototype::Calls;
 use crate::regions::erase_unreachable_blocks;
 
 /// What the language and the calling convention say, for these steps.
@@ -76,6 +78,9 @@ pub struct Conventions {
     /// The registers known to hold a number wherever a function starts, as
     /// the direction flag of x86 is 0, each with the number.
     pub entered: Vec<(Place, u64)>,
+    /// The number `flat.py` writes the name as that stands for an instruction
+    /// with no p-code.
+    pub unimplemented: u32,
 }
 
 impl Conventions {
@@ -211,14 +216,92 @@ fn through_blocks_of_their_own(
     Ok(())
 }
 
+/// Bytes of one space: where each run of them starts and where it ends.
+pub type Runs = Vec<(u64, u64)>;
+
+/// What a call of each function may leave changed, by where the function
+/// starts. `None` where that is not known: then it is every register the
+/// convention does not have it keep.
+pub(crate) type Changes = FxHashMap<u64, Option<Runs>>;
+
+/// `overwritten`: what a call of each function this one calls may leave
+/// changed, as the Python tells it, and what a call of this one may, which
+/// starts at `entry`: what it writes, and what those it calls do.
+pub(crate) fn overwritten(
+    function: &Function,
+    conventions: &Conventions,
+    entry: u64,
+    calls: &mut dyn Calls,
+) -> Result<Changes, Stop> {
+    let mut changes = Changes::default();
+    let mut told = BTreeSet::new();
+    let mut whole = true;
+    let ops = function
+        .blocks_in_order()
+        .flat_map(|block| function.ops_of(block));
+    for op in ops {
+        match function[op].kind {
+            WRITE => {
+                let place = place_of(function, op)?;
+                if Some(place.space) == conventions.register {
+                    told.insert((place.offset, stop_of(place)?));
+                }
+            }
+            CALL => {
+                let target = target_of(function, op)?
+                    .ok_or(Stop::Malformed("a call that does not say where it goes"))?;
+                if target != entry && !changes.contains_key(&target) {
+                    let runs = calls.overwrites(target)?;
+                    whole &= runs.is_some();
+                    told.extend(runs.iter().flatten());
+                    changes.insert(target, runs);
+                }
+            }
+            CALLIND => whole = false,
+            JUMPIND => whole &= !function[op].successors.is_empty(),
+            CALLOTHER => {
+                let userop = &function.carried(op)?.more;
+                whole &= *userop != More::Userop(conventions.unimplemented);
+            }
+            _ => {}
+        }
+    }
+    changes.insert(entry, whole.then(|| joined(told, true)));
+    Ok(changes)
+}
+
+/// Where a call of a known address goes.
+fn target_of(function: &Function, call: OpId) -> Result<Option<u64>, Stop> {
+    Ok(match function.carried(call)?.more {
+        More::Target(target) => Some(target),
+        More::Registers { target, .. } => target,
+        _ => None,
+    })
+}
+
+/// `_leaves`: whether a register is known to be after a call what it was
+/// before.
+fn leaves(function: &Function, call: OpId, place: Place, changes: &Changes) -> Result<bool, Stop> {
+    let runs = target_of(function, call)?.and_then(|target| changes.get(&target)?.as_ref());
+    Ok(runs.is_some_and(|runs| {
+        runs.iter()
+            .all(|(start, stop)| u128::from(*start) >= end(place) || place.offset >= *stop)
+    }))
+}
+
 /// `call_effects`: give every call the registers it reads and sets, and
-/// every return the result.
-pub(crate) fn call_effects(function: &mut Function, conventions: &Conventions) -> Result<(), Stop> {
+/// every return the result. A result the callee is known not to set is not
+/// taken from it.
+pub(crate) fn call_effects(
+    function: &mut Function,
+    conventions: &Conventions,
+    changes: &Changes,
+) -> Result<(), Stop> {
     let blocks: Vec<BlockId> = function.blocks_in_order().collect();
     for block in blocks {
         for op in ops_now(function, block) {
             match function[op].kind {
-                CALL | CALLIND => give_registers(function, conventions, op)?,
+                CALL | CALLIND => give_registers(function, conventions, op, changes)?,
                 RETURN if function[op].operands.is_empty() => {
                     give_result(function, conventions, op)?;
                 }
@@ -240,11 +323,13 @@ fn reads_before(function: &mut Function, places: &[Place], op: OpId) -> Result<O
 }
 
 /// A call in place of `call`, which reads the argument registers and makes a
-/// value for each result register, with the writes of those after it.
+/// value for each result register, with the writes of those after it that the
+/// callee may set.
 fn give_registers(
     function: &mut Function,
     conventions: &Conventions,
     call: OpId,
+    changes: &Changes,
 ) -> Result<(), Stop> {
     let read = reads_before(function, &conventions.arguments, call)?;
     let kind = function[call].kind;
@@ -258,14 +343,9 @@ fn give_registers(
         .iter()
         .map(|place| int_type(function, u64::from(place.size)))
         .collect::<Result<Vec<_>, _>>()?;
-    let old = function.carried(call)?;
-    let target = match old.more {
-        More::Target(target) => Some(target),
-        More::Registers { target, .. } => target,
-        _ => None,
-    };
+    let target = target_of(function, call)?;
     let carried = Carried {
-        at: old.at,
+        at: function.carried(call)?.at,
         more: More::Registers {
             target,
             registers: Registers {
@@ -281,12 +361,12 @@ fn give_registers(
     function.erase_op(call, true)?;
 
     let results: Vec<ValueId> = function.results(made).collect();
-    let mut after: Vec<OpId> = conventions
-        .results
-        .iter()
-        .zip(results)
-        .map(|(place, value)| write_of(function, *place, value))
-        .collect();
+    let mut after = Vec::new();
+    for (place, value) in conventions.results.iter().zip(results) {
+        if !leaves(function, made, *place, changes)? {
+            after.push(write_of(function, *place, value));
+        }
+    }
     if conventions.extra_pop != 0 {
         // The callee takes the return address off the stack again.
         let pointer = conventions.pointer;
@@ -310,8 +390,27 @@ fn give_result(function: &mut Function, conventions: &Conventions, ret: OpId) ->
     function.erase_op(ret, true)
 }
 
-/// The whole places of one space: runs of bytes that do not overlap, in order.
-type Runs = Vec<(u64, u64)>;
+/// Where a place ends, when that is an offset.
+fn stop_of(place: Place) -> Result<u64, Stop> {
+    place
+        .stop()
+        .ok_or(Stop::NotRepeated("a place that ends past the last offset"))
+}
+
+/// `_joined`: the same bytes in runs that do not overlap, in order, and with
+/// `touching` none next to another.
+fn joined(runs: BTreeSet<(u64, u64)>, touching: bool) -> Runs {
+    let mut out: Runs = Vec::new();
+    for (start, stop) in runs {
+        match out.last_mut() {
+            Some(last) if start < last.1 || (touching && start == last.1) => {
+                last.1 = stop.max(last.1);
+            }
+            _ => out.push((start, stop)),
+        }
+    }
+    out
+}
 
 /// `_places`: the whole places the function touches, per space in the order
 /// the spaces are first met.
@@ -326,9 +425,7 @@ fn whole_places(function: &Function, variables: Variables) -> Result<Vec<(u32, R
             if !variables.holds(place.space) {
                 continue;
             }
-            let stop = place
-                .stop()
-                .ok_or(Stop::NotRepeated("a place that ends past the last offset"))?;
+            let stop = stop_of(place)?;
             let at = touched.iter().position(|(space, _)| *space == place.space);
             let at = at.unwrap_or_else(|| {
                 touched.push((place.space, BTreeSet::new()));
@@ -337,19 +434,9 @@ fn whole_places(function: &Function, variables: Variables) -> Result<Vec<(u32, R
             touched[at].1.insert((place.offset, stop));
         }
     }
-    let merged = |runs: BTreeSet<(u64, u64)>| {
-        let mut out: Runs = Vec::new();
-        for (start, stop) in runs {
-            match out.last_mut() {
-                Some(last) if start < last.1 => last.1 = stop.max(last.1),
-                _ => out.push((start, stop)),
-            }
-        }
-        out
-    };
     Ok(touched
         .into_iter()
-        .map(|(space, runs)| (space, merged(runs)))
+        .map(|(space, runs)| (space, joined(runs, false)))
         .collect())
 }
 
@@ -485,11 +572,12 @@ fn overlap(a: Place, b: Place) -> bool {
 }
 
 /// `clobber`: after each call, forget the registers the callee is free to
-/// overwrite.
+/// overwrite, but for those it is known to leave alone.
 pub(crate) fn clobber(
     function: &mut Function,
     conventions: &Conventions,
     places: &[Place],
+    changes: &Changes,
 ) -> Result<(), Stop> {
     let survives = |place: Place| {
         conventions.unaffected.iter().any(|kept| {
@@ -517,6 +605,9 @@ pub(crate) fn clobber(
                 // the call. One that only overlaps a result keeps its other
                 // bytes unknown, which is what the callee leaves there.
                 if outputs.contains(place) || outputs.iter().any(|out| overlap(*place, *out)) {
+                    continue;
+                }
+                if leaves(function, op, *place, changes)? {
                     continue;
                 }
                 let ty = int_type(function, u64::from(place.size))?;
@@ -755,7 +846,9 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, readers, text};
     use crate::kinds::{CALL, CONST};
-    use crate::testing::{MEMORY, REGISTER, TEMPORARY, conventions, register};
+    use crate::testing::{
+        Callees, MEMORY, Question, REGISTER, TEMPORARY, UNIMPLEMENTED, conventions, register,
+    };
 
     /// The types these functions start with, and each by its place.
     const WIDTHS: &[i32] = &[64, 8, 16, 1];
@@ -849,7 +942,7 @@ mod tests {
         build.carrying(block, RETURN, at(0x100a, More::Nothing), &[], &[], &[]);
         let mut function = build.done();
 
-        call_effects(&mut function, &conventions()).unwrap();
+        call_effects(&mut function, &conventions(), &Changes::default()).unwrap();
         assert_eq!(
             text(&function),
             [concat!(
@@ -865,8 +958,107 @@ mod tests {
         // A call is given its registers once. Its results are read by then,
         // and the Python cannot take such a call away either.
         let why = "a value that is still read is erased";
-        let again = call_effects(&mut function, &conventions());
+        let again = call_effects(&mut function, &conventions(), &Changes::default());
         assert_eq!(again, Err(Stop::NotRepeated(why)));
+    }
+
+    /// A function at 0x1000 that writes the first eight bytes of the registers
+    /// in two halves, and a temporary, and calls the function at 0x2000 twice
+    /// and itself. `last` puts one more thing in it. Gives what a call of
+    /// each may leave changed and what the program was asked, where the
+    /// program knows of 0x2000 what `known` says.
+    fn changed(
+        known: Option<Runs>,
+        last: fn(&mut Build, BlockId),
+    ) -> (Option<Runs>, Vec<Question>) {
+        let mut build = Build::new(WIDTHS);
+        let block = build.block(&[]);
+        let half = build.constant(block, 1, WORD);
+        for place in [register(4, 4), register(0, 4), KEPT] {
+            write(&mut build, block, place, half);
+        }
+        for target in [0x2000, 0x1000, 0x2000] {
+            build.carrying(block, CALL, at(0x1000, More::Target(target)), &[], &[], &[]);
+        }
+        last(&mut build, block);
+        let function = build.done();
+        let mut calls = Callees::default();
+        calls.overwrites.extend(known.map(|runs| (0x2000, runs)));
+        let changes = overwritten(&function, &conventions(), 0x1000, &mut calls).unwrap();
+        assert_eq!(changes[&0x2000], calls.overwrites.get(&0x2000).cloned());
+        (changes[&0x1000].clone(), calls.asked)
+    }
+
+    #[test]
+    fn a_function_overwrites_what_it_writes_and_what_those_it_calls_do() {
+        let nothing = |_: &mut Build, _: BlockId| ();
+        let once = vec![Question::Overwrites(0x2000)];
+        // Runs that touch are one, and what is no register is left out.
+        let known = Some(vec![(8, 10), (40, 41)]);
+        let (found, asked) = changed(known.clone(), nothing);
+        assert_eq!(
+            (found, asked),
+            (Some(vec![(0, 10), (40, 41)]), once.clone())
+        );
+        // Nothing is known of it where nothing is of one of those it calls,
+        assert_eq!(changed(None, nothing), (None, once));
+        // nor where it calls or goes to what is not known,
+        let computed: [fn(&mut Build, BlockId); 3] = [
+            |build, block| {
+                let callee = read(build, block, register(24, 8), QUAD);
+                let noted = at(0x1010, More::Nothing);
+                build.carrying(block, CALLIND, noted, &[callee], &[], &[]);
+            },
+            |build, block| {
+                let to = read(build, block, register(24, 8), QUAD);
+                let noted = at(0x1010, More::Targets(vec![]));
+                build.carrying(block, JUMPIND, noted, &[to], &[], &[]);
+            },
+            // or holds an instruction of which only the name is.
+            |build, block| {
+                let noted = at(0x1010, More::Userop(UNIMPLEMENTED));
+                build.carrying(block, CALLOTHER, noted, &[], &[], &[]);
+            },
+        ];
+        for last in computed {
+            assert_eq!(changed(known.clone(), last).0, None);
+        }
+        // Where the ways out of a computed jump are known, all of it is.
+        let (found, _) = changed(known.clone(), |build, block| {
+            let to = read(build, block, register(24, 8), QUAD);
+            let noted = at(0x1010, More::Targets(vec![0x1000]));
+            build.carrying(block, JUMPIND, noted, &[to], &[], &[block]);
+        });
+        assert!(found.is_some());
+        // Any other instruction with a name says itself what it sets.
+        let (found, _) = changed(known, |build, block| {
+            let noted = at(0x1010, More::Userop(UNIMPLEMENTED + 1));
+            build.carrying(block, CALLOTHER, noted, &[], &[], &[]);
+        });
+        assert!(found.is_some());
+    }
+
+    #[test]
+    fn a_result_the_callee_leaves_alone_is_not_taken_from_it() {
+        // The result is the first eight bytes. The callee sets the byte after
+        // them, or one of them, first or last, or none is known of it.
+        let cases = [
+            (Some(vec![(8, 9)]), false),
+            (Some(vec![(0, 1)]), true),
+            (Some(vec![(7, 9)]), true),
+            (None, true),
+        ];
+        for (runs, taken) in cases {
+            let mut build = Build::new(WIDTHS);
+            let block = build.block(&[]);
+            let known = at(0x1000, More::Target(0x2000));
+            build.carrying(block, CALL, known, &[], &[], &[]);
+            let mut function = build.done();
+            let changes = Changes::from_iter([(0x2000, runs)]);
+            call_effects(&mut function, &conventions(), &changes).unwrap();
+            let written = text(&function)[0].contains("write[2:0:8]");
+            assert_eq!(written, taken, "{changes:?}");
+        }
     }
 
     #[test]
@@ -876,7 +1068,7 @@ mod tests {
         let given = build.argument(block, 0);
         leave(&mut build, block, &[given]);
         let mut function = build.done();
-        call_effects(&mut function, &conventions()).unwrap();
+        call_effects(&mut function, &conventions(), &Changes::default()).unwrap();
         assert_eq!(text(&function), ["^0(v0): return(v0)"]);
     }
 
@@ -896,7 +1088,7 @@ mod tests {
             results: Vec::new(),
             ..conventions()
         };
-        call_effects(&mut function, &conventions).unwrap();
+        call_effects(&mut function, &conventions, &Changes::default()).unwrap();
         text(&function)
     }
 
@@ -1055,8 +1247,9 @@ mod tests {
         assert_eq!(shifts, [32, 32, 32]);
     }
 
-    #[test]
-    fn after_a_call_what_a_callee_may_overwrite_holds_nothing_known() {
+    /// A call of the function at 0x2000 and a computed one, once `clobber`
+    /// has been told what those it knows may leave changed.
+    fn lost(changes: &Changes) -> String {
         let mut build = Build::new(WIDTHS);
         let block = build.block(&[]);
         let registers = Registers {
@@ -1092,10 +1285,15 @@ mod tests {
             register(16, 16),
             register(40, 1),
         ];
-        clobber(&mut function, &conventions(), &places).unwrap();
+        clobber(&mut function, &conventions(), &places, changes).unwrap();
+        text(&function).remove(0)
+    }
+
+    #[test]
+    fn after_a_call_what_a_callee_may_overwrite_holds_nothing_known() {
         assert_eq!(
-            text(&function),
-            [concat!(
+            lost(&Changes::default()),
+            concat!(
                 "^0(): v0 = call[->2000 in() out(2:0:8) @1000](); ",
                 "v1 = undef(); write[2:8:4](v1); v2 = undef(); write[2:10:16](v2); ",
                 "v3 = undef(); write[2:28:1](v3); ",
@@ -1104,8 +1302,17 @@ mod tests {
                 "v4 = undef(); write[2:0:8](v4); v5 = undef(); write[2:4:8](v5); ",
                 "v6 = undef(); write[2:8:4](v6); v7 = undef(); write[2:10:16](v7); ",
                 "v8 = undef(); write[2:28:1](v8); return()",
-            )]
+            )
         );
+        // A callee known to change the byte after the result and the one at 40
+        // leaves the register between them alone.
+        let known = Changes::from_iter([(0x2000, Some(vec![(0, 9), (40, 41)]))]);
+        let after = concat!(
+            "^0(): v0 = call[->2000 in() out(2:0:8) @1000](); ",
+            "v1 = undef(); write[2:8:4](v1); v2 = undef(); write[2:28:1](v2); ",
+            "callind[in() out() @1005](v0); ",
+        );
+        assert!(lost(&known).starts_with(after));
     }
 
     #[test]

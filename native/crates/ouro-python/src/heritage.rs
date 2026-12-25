@@ -7,7 +7,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ouro_ir::{Conventions, Done, Place, Stop, Upto};
+use ouro_ir::{Conventions, Done, Place, Runs, Stop, Upto};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -74,7 +74,9 @@ impl Counts {
     ) -> Answer {
         match self.tally(run, failed) {
             Ok(done) => {
-                let signature = done.signature.map(|found| (found.params, found.returns));
+                let signature = done
+                    .signature
+                    .map(|found| (found.params, found.returns, done.overwrites));
                 if hold {
                     let held = Held::of(done.function);
                     Answer::Held((done.rested, held, signature, done.frame))
@@ -95,9 +97,13 @@ impl Counts {
 
 /// A function as the Python is given it: whether it is at rest, the
 /// function itself, and what was found of it on the way, each once its step
-/// ran: how many parameters it reads and whether it hands a value back, and
-/// where each object in its stack frame starts and how many bytes it is.
-type Described<Function> = (bool, Function, Option<(u32, bool)>, Option<Vec<(i64, i64)>>);
+/// ran: its signature, and where each object in its stack frame starts and
+/// how many bytes it is.
+type Described<Function> = (bool, Function, Option<Signature>, Option<Vec<(i64, i64)>>);
+
+/// How many parameters a function reads, whether it hands a value back, and
+/// which registers a call of it may leave changed, where that is known.
+type Signature = (u32, bool, Option<Runs>);
 
 /// What [`heritage`] gives back, and `lift` of this module's neighbour.
 #[derive(IntoPyObject)]
@@ -144,6 +150,7 @@ pub struct Facts {
     guards: Vec<u32>,
     memory_bigendian: bool,
     entered: Vec<(Told, u64)>,
+    unimplemented: u32,
 }
 
 impl From<Facts> for Conventions {
@@ -168,17 +175,18 @@ impl From<Facts> for Conventions {
                 .into_iter()
                 .map(|(register, held)| (place(register), held))
                 .collect(),
+            unimplemented: facts.unimplemented,
         }
     }
 }
 
 /// Take a function as decoded through the steps of `Heritage.apply`.
 ///
-/// `written` is the function as `flat.write` wrote it whole, `calls` answers
-/// where each call goes, and `upto` is the number of an `ouro_ir::Upto`: 13
-/// is every step, and the numbers below it stop after one of the steps
-/// before. Gives the function as it then is or, when it is left to the
-/// Python, the reason in words.
+/// `written` is the function as `flat.write` wrote it whole, which starts at
+/// `entry`. `calls` answers where each call goes, and `upto` is the number of
+/// an `ouro_ir::Upto`: 13 is every step, and the numbers below it stop after
+/// one of the steps before. Gives the function as it then is or, when it is
+/// left to the Python, the reason in words.
 #[pyfunction]
 #[expect(
     clippy::needless_pass_by_value,
@@ -188,6 +196,7 @@ pub fn heritage(
     written: Vec<i64>,
     facts: Facts,
     calls: &Bound<'_, PyAny>,
+    entry: u64,
     upto: u32,
     evaluate: &Bound<'_, PyAny>,
 ) -> PyResult<Answer> {
@@ -197,7 +206,14 @@ pub fn heritage(
     let mut callees = Callees::new(calls);
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {
-        ouro_ir::heritage(&written, &conventions, upto, &mut asked, &mut callees)
+        ouro_ir::heritage(
+            &written,
+            &conventions,
+            entry,
+            upto,
+            &mut asked,
+            &mut callees,
+        )
     }));
     if let Some(interrupt) = asked.interrupt.or(callees.interrupt) {
         return Err(interrupt);

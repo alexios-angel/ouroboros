@@ -16,6 +16,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import (
     AT,
+    NO_PCODE,
     BranchIndOp,
     CallIndOp,
     CallOp,
@@ -321,7 +322,7 @@ class _Lifter:
                 self.add(
                     CallOtherOp.build(
                         operands=[[]],
-                        properties={"userop": StringAttr("unimplemented")},
+                        properties={"userop": StringAttr(NO_PCODE)},
                         result_types=[[]],
                     ),
                     note=True,

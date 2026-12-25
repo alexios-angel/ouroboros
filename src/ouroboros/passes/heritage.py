@@ -23,6 +23,7 @@ for the function as decoded at all.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from types import MappingProxyType
 from typing import Any, Final, NamedTuple
 
 from xdsl.dialects import cf
@@ -36,7 +37,7 @@ from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core import native
 from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import high
-from ouroboros.dialects.pcode import COMPUTE
+from ouroboros.dialects.pcode import COMPUTE, NO_PCODE
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes import flat
 from ouroboros.passes.context import FunctionContext, laid_out
@@ -58,10 +59,13 @@ from ouroboros.passes.ssa import (
     REGISTER,
     STACK,
     UNIQUE,
+    Changes,
     Key,
+    Runs,
     call_effects,
     clobber,
     cover,
+    overwritten,
     promote,
     register_key,
     second_register,
@@ -79,9 +83,10 @@ Place = tuple[int, int, int]
 EVERY_STEP = 13
 # What the twin answers with: whether its last `simplify` left the function at rest, the
 # function as the numbers `flat.build` takes, and what it found on the way, each once
-# its step ran: how many parameters the function reads and whether it hands a value
-# back, and where each object in its stack frame starts and how many bytes it is.
-Answer = tuple[bool, list[int], tuple[int, bool] | None, list[tuple[int, int]] | None]
+# its step ran: how many parameters the function reads, whether it hands a value back and
+# which registers a call of it may leave changed, and where each object in its stack frame
+# starts and how many bytes it is.
+Answer = tuple[bool, list[int], tuple[int, bool, Runs | None] | None, list[tuple[int, int]] | None]
 # The p-code numbers the dialect has a computation for, as the twin is told them.
 _COMPUTATIONS: Final = tuple(sorted(COMPUTE))
 # One more than the largest address the twin holds.
@@ -113,16 +118,21 @@ def drop_stack_checks(region: Region) -> None:
         erase_unreachable_blocks([region])
 
 
-def into_ssa(region: Region, language: Language, conventions: Conventions) -> None:
+def into_ssa(
+    region: Region,
+    language: Language,
+    conventions: Conventions,
+    changes: Changes = MappingProxyType({}),
+) -> None:
     """Make values of the registers and temporaries, and simplify what that leaves."""
     to_cf(region)
     pointer = register_key(language, conventions.stack_pointer)
     assert pointer is not None
-    call_effects(region, language, conventions.default, pointer)
+    call_effects(region, language, conventions.default, pointer, changes)
     places = cover(
         region, lambda space: space in (REGISTER, UNIQUE), language.register_space.bigendian
     )
-    clobber(region, language, conventions, places)
+    clobber(region, language, conventions, places, changes)
     promote(region, places, entered(language, conventions))
     simplify(region)
 
@@ -165,6 +175,8 @@ class Told(NamedTuple):
     memory_bigendian: bool
     # The registers known to hold a number when a function starts, each with the number.
     entered: list[tuple[Place, int]]
+    # The number the name of an instruction with no p-code is written as.
+    unimplemented: int
 
 
 def told_of(language: Language, conventions: Conventions) -> Told | None:
@@ -182,8 +194,6 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
     arguments = places((*prototype.integer_arguments, *prototype.float_arguments))
     arguments += pointer if prototype.stack_arguments is not None else []
     arguments += [place for place in second if place not in arguments]
-    # What `integer_registers` of `passes/prototype.py` finds, as places.
-    result = places([prototype.integer_result])
     told = Told(
         names,
         language.register_space.bigendian,
@@ -195,12 +205,14 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         places(conventions.kept),
         pointer[0] if pointer else (0, 0, 0),
         extra_pop,
+        # What `integer_registers` of `passes/prototype.py` finds, as places.
         places(prototype.integer_arguments),
-        result[0] if result else None,
+        next(iter(places([prototype.integer_result])), None),
         places(prototype.float_arguments),
         tuple(flat.text_number(name) for name in sorted(GUARD_FAILURES)),
         language.default_space.bigendian,
         [(places([name])[0], held) for name, held in conventions.entered.items()],
+        flat.text_number(NO_PCODE),
     )
     # The registers of whole numbers are among the arguments and the results.
     held = all(
@@ -233,6 +245,9 @@ class _NumberedCalls:
 
     def nobody(self) -> tuple[int | None, int, int, int, int]:
         return _numbered(self._calls.nobody())
+
+    def overwrites(self, target: int) -> Runs | None:
+        return self._calls.overwrites(target)
 
     def conversions(self, address: int) -> int | None:
         text = c_string(self._calls.program, address)
@@ -272,8 +287,11 @@ def _noted(context: FunctionContext, answer: Answer) -> None:
     assert signature is not None and frame is not None
     # A function that takes a result of two registers is left to the Python.
     context.notes["pairs"] = []
-    params, returns = signature
-    context.notes["signature"] = {"params": params, "returns": returns}
+    params, returns, overwrites = signature
+    found: dict[str, Any] = {"params": params, "returns": returns}
+    if overwrites is not None:
+        found["overwrites"] = overwrites
+    context.notes["signature"] = found
     integers, _ = integer_registers(analysis.language, analysis.conventions.default)
     context.notes["parameters"] = integers
     context.notes["frame"] = frame
@@ -299,7 +317,7 @@ def _by_twin(region: Region, context: FunctionContext) -> bool:
     except flat.NotWritten:
         return False
     calls = _NumberedCalls(Calls(analysis.program))
-    answer = twin.heritage(written.numbers, told, calls, EVERY_STEP, evaluate)
+    answer = twin.heritage(written.numbers, told, calls, context.entry, EVERY_STEP, evaluate)
     # A reason in words says the twin left the function to the Python.
     if isinstance(answer, str):
         return False
@@ -388,7 +406,7 @@ def lift_by_twin(
         len(told.spaces),
         analysis.pointer_size,
         _COMPUTATIONS,
-        flat.text_number("unimplemented"),
+        flat.text_number(NO_PCODE),
     )
     asked = _Numbered(Facts(analysis))
     calls = _NumberedCalls(Calls(program))
@@ -431,9 +449,12 @@ class Heritage:
         analysis = context.analysis
         if _by_twin(region, context):
             return
-        into_ssa(region, analysis.language, analysis.conventions)
+        changes = overwritten(region, context.entry, Calls(analysis.program).overwrites)
+        into_ssa(region, analysis.language, analysis.conventions, changes)
         # With constants folded, the calls and the stack frame can be read off.
         recover_prototypes(region, context)
+        if (own := changes[context.entry]) is not None:
+            context.notes["signature"]["overwrites"] = own
         drop_stack_checks(region)
         simplify(region)
         recover_frame(region, context)

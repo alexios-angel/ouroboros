@@ -3,7 +3,7 @@
 //! [`Callees`] is `ouroboros.passes.prototype.Calls` seen from the twin. It
 //! answers the Python's own `trim_calls` as well, so both are told the same.
 
-use ouro_ir::{Called, Calls, Count, Gives, Stop};
+use ouro_ir::{Called, Calls, Count, Gives, Runs, Stop};
 use pyo3::call::PyCallArgs;
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -62,6 +62,13 @@ impl Calls for Callees<'_, '_> {
     fn nobody(&mut self) -> Result<Called, Stop> {
         let py = self.calls.py();
         self.callee(intern!(py, "nobody"), ())
+    }
+
+    fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
+        let py = self.calls.py();
+        let question = intern!(py, "overwrites");
+        let told = ask(self.calls, question, (target,), &mut self.interrupt)?;
+        told.extract().map_err(|_| NOT_HELD)
     }
 
     fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop> {

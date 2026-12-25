@@ -115,7 +115,7 @@ def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -
     written = flat.write(body_of(module), told.spaces).numbers
     calls = heritage._NumberedCalls(Calls(analysis.program))
     for upto in STOPS:
-        after = twin().heritage(written, told, calls, upto, evaluate)
+        after = twin().heritage(written, told, calls, entry, upto, evaluate)
         # Stopped before the first step, the function is as it was decoded.
         assert upto or after == (False, written, None, None)
         listened.clear()

@@ -319,6 +319,10 @@ class CallIndOp(IRDLOperation):
     res = var_result_def(IntegerType)
 
 
+# The name `CallOtherOp` has for an instruction the language gives no p-code.
+NO_PCODE = "unimplemented"
+
+
 @irdl_op_definition
 class CallOtherOp(IRDLOperation):
     """Something the processor does that p-code has no operation for."""

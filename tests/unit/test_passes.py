@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import pytest
 from tests.support import CORPUS, analysed
+from tests.unit.test_ssa_twin import call_of, call_through, machine
 from xdsl.dialects import cf, func, scf
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
@@ -20,18 +21,24 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     COMPUTE,
+    NO_PCODE,
     BoolOp,
+    BranchIndOp,
     CallOp,
+    CallOtherOp,
     ConstOp,
     LoadOp,
     ReturnOp,
     StoreOp,
+    UndefOp,
     VarnodeAttr,
+    WriteOp,
     compute,
     constant,
     int_type,
     size_of,
 )
+from ouroboros.loaders.common import load_binary
 from ouroboros.passes import double_prec, known_bits, mba, simplify_regions
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.known_bits import known_bits as bits
@@ -57,6 +64,7 @@ from ouroboros.passes.simplify_regions import (
     post_order,
     successor_operands,
 )
+from ouroboros.passes.ssa import call_effects, clobber, overwritten
 from ouroboros.passes.types import narrow_calls, narrow_returns
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
@@ -869,3 +877,119 @@ def test_a_result_is_narrow_where_its_callers_can_widen_it_again(
         assert (signature["return_size"], signature["return_signed"]) == (width, signed)
         assert {size_of(block.last_op.operands[0]) for block in region.blocks} == {width}
         assert seen_by_a_caller(signature) == name
+
+
+# `long f(unsigned *p, int *q)` as a compiler writes it that sees the function after it leave
+# `rax` alone: `p` stays there over the call.
+IN_RAX = "4889f8 bf01000000 e810000000 4885c0 7403 8b00 c3 48c7c0ffffffff c3"
+# Machine code whose first function is `f` or calls itself, and what is read in that one of
+# a register after its call.
+OVER_CALLS = {
+    # add [rsi], edi; ret
+    "a callee": (IN_RAX + "013e c3", "if (param_1 == 0) {"),
+    # add edi, edi; call; ret, and that function
+    "what a callee calls": (IN_RAX + "01ff e801000000 c3 013e c3", "if (param_1 == 0) {"),
+    # add [rsi], edi; jmp rdx
+    "a callee that goes where nobody knows": (IN_RAX + "013e ffe2", "if (local_1 == 0) {"),
+    # test edi, edi; je; dec edi; call itself; add dword ptr [rsi], 1; ret; ret
+    "a call of itself": (
+        "85ff 740b ffcf e8f5ffffff 830601 c3 c3",
+        "*(uint32_t *)param_2 = *(uint32_t *)param_2 + 1;",
+    ),
+}
+
+
+@pytest.mark.parametrize("twins", ["all", "all but the one that lifts", "none"])
+@pytest.mark.parametrize("case", OVER_CALLS)
+def test_a_register_nothing_called_writes_is_what_it_was(
+    case: str, twins: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, read = OVER_CALLS[case]
+    binary = tmp_path / "code.bin"
+    binary.write_bytes(bytes.fromhex(code))
+    options: dict[str, str | int] = {"language": "x86:LE:64:default", "base": 0x1000}
+    options |= {"os": "linux", "compiler": "gcc"}
+    load_binary(binary, tmp_path / "code.bin.ouro", loader="raw", options=options).close()
+    twin = native.twin
+    if twins == "none":
+        monkeypatch.setattr(native, "twin", lambda name: None)
+    elif twins != "all":
+        monkeypatch.setattr(native, "twin", lambda name: None if name == "lift" else twin(name))
+    with analysed(tmp_path, binary) as analysis:
+        # Here each function comes before those it calls.
+        entries = sorted((f.entry for f in analysis.program.functions()), reverse=True)
+        texts = [PassPipeline().decompile(analysis, entry) for entry in entries]
+    assert read in texts[-1], texts[-1]
+
+
+def calling(*more: Operation) -> Region:
+    """A function at 0x1000 that writes the first eight bytes of the registers in two halves,
+    and a temporary, and calls the one at 0x2000, itself and that one again."""
+    one = ConstOp.of(1, 4)
+    places = [("register", 4), ("register", 0), ("unique", 0x100)]
+    writes = [WriteOp.of(space, at, 4, one.result) for space, at in places]
+    calls = [call_of(target) for target in (0x2000, 0x1000, 0x2000)]
+    return Region(Block([one, *writes, *calls, *more]))
+
+
+def named_only(name: str) -> CallOtherOp:
+    return CallOtherOp.build(
+        operands=[[]], properties={"userop": StringAttr(name)}, result_types=[[]]
+    )
+
+
+def test_a_function_overwrites_what_it_writes_and_what_those_it_calls_do() -> None:
+    told: dict[int, Any] = {0x2000: [(8, 10), (40, 41)]}
+    asked: list[int] = []
+
+    def known(target: int) -> Any:
+        asked.append(target)
+        return told.get(target)
+
+    changes = overwritten(calling(), 0x1000, known)
+    # Runs that touch are one, and a temporary is no register.
+    assert changes == {**told, 0x1000: [(0, 10), (40, 41)]} and asked == [0x2000]
+    # Not all is known where it calls what nobody knows, goes nobody knows where, or has an
+    # instruction of which only the name is known.
+    to = [ConstOp.of(0, 8) for _ in range(3)]
+    ways = {"properties": {"targets": ArrayAttr([IntAttr(0)])}, "successors": [[Block()]]}
+    lost = {"properties": {"targets": ArrayAttr([])}, "successors": [[]]}
+    for more, whole in (
+        ([call_of(0x3000)], False),
+        ([to[0], call_through(to[0].result)], False),
+        ([to[1], BranchIndOp.build(operands=[to[1].result], **lost)], False),
+        ([to[2], BranchIndOp.build(operands=[to[2].result], **ways)], True),
+        ([named_only(NO_PCODE)], False),
+        ([named_only("cpuid")], True),
+    ):
+        own = overwritten(calling(*more), 0x1000, known)[0x1000]
+        assert (own is not None) == whole, more[-1]
+
+
+# What a callee may leave changed; whether its result is then taken from it, the first eight
+# bytes of the registers; and which registers are lost of the ones at 8, 32 and 96.
+LEFT_ALONE: list[tuple[list[tuple[int, int]] | None, bool, list[int]]] = [
+    (None, True, [8, 96]),
+    ([], False, []),
+    ([(8, 9)], False, [8]),
+    ([(7, 8), (16, 96), (104, 105)], True, []),
+    ([(0, 1), (103, 104)], True, [96]),
+]
+
+
+@pytest.mark.parametrize("runs, taken, lost", LEFT_ALONE)
+def test_a_call_loses_what_the_callee_overwrites(
+    runs: list[tuple[int, int]] | None, taken: bool, lost: list[int]
+) -> None:
+    analysis = machine()
+    language, conventions = analysis.language, analysis.conventions
+    region = Region(Block([call_of(0x2000)]))
+    changes = {0x2000: runs}
+    call_effects(region, language, conventions.default, ("register", 32, 8), changes)
+    writes = [op.varnode.key for op in region.walk() if isinstance(op, WriteOp)]
+    assert (("register", 0, 8) in writes) == taken
+    places = [("register", at, 8) for at in (0, 8, 32, 96)]
+    clobber(region, language, conventions, places, changes)
+    nothing = {op.result for op in region.walk() if isinstance(op, UndefOp)}
+    writes = [op for op in region.walk() if isinstance(op, WriteOp) and op.value in nothing]
+    assert [op.varnode.key[1] for op in writes] == lost

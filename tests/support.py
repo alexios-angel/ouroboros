@@ -68,6 +68,7 @@ from ouroboros.passes.ssa import (
     call_effects,
     clobber,
     cover,
+    overwritten,
     promote,
     register_key,
     second_register,
@@ -944,16 +945,29 @@ def left_to_python(analysis: Analysis, entry: int) -> bool:
     return function.name == "main" and built.endswith(PRINTS_MUCH)
 
 
-def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
+def ssa_steps(
+    analysis: Analysis,
+    region: Region,
+    entry: int = 0,
+    calls: Calls | None = None,
+    changes: dict[int, Any] | None = None,
+) -> list[Callable[[], object]]:
     """What `into_ssa` of `passes/heritage.py` does to a function, a step at a time.
 
     Each is run after the one before it. The last is the `simplify`, by the Python alone,
-    and gives whether the function came to rest.
+    and gives whether the function came to rest. `changes` is told what a call of each
+    function may leave changed, as `calls` answers it, and of this one, at `entry`.
     """
     language, prototype = analysis.language, analysis.conventions.default
     pointer = register_key(language, analysis.conventions.stack_pointer)
     assert pointer is not None
     places: list[Key] = []
+    asked = Calls(analysis.program) if calls is None else calls
+    changed: dict[int, Any] = {} if changes is None else changes
+
+    def effects() -> None:
+        changed.update(overwritten(region, entry, asked.overwrites))
+        call_effects(region, language, prototype, pointer, changed)
 
     def covered() -> None:
         bigendian = language.register_space.bigendian
@@ -961,46 +975,50 @@ def ssa_steps(analysis: Analysis, region: Region) -> list[Callable[[], object]]:
 
     return [
         lambda: to_cf(region),
-        lambda: call_effects(region, language, prototype, pointer),
+        effects,
         covered,
-        lambda: clobber(region, language, analysis.conventions, places),
+        lambda: clobber(region, language, analysis.conventions, places, changed),
         lambda: promote(region, places, heritage_module.entered(language, analysis.conventions)),
         lambda: simplify_module._rounds(region, (simplify_module.GROUP,)),
     ]
 
 
 def heritage_steps(
-    analysis: Analysis, region: Region, calls: Calls | None = None
+    analysis: Analysis, region: Region, calls: Calls | None = None, entry: int = 0
 ) -> list[Callable[[], Any]]:
     """What `Heritage.apply` does to a lifted function, a step at a time.
 
     Each is run after the one before it. A `simplify`, by the Python alone, gives whether
-    the function came to rest; `recover_signature` gives the signature, and the step that
-    recovers the stack frame gives the frame. `calls` answers where each call goes, in
-    place of the program.
+    the function came to rest; `recover_signature` gives the signature, with what a call of
+    the function overwrites, and the step that recovers the stack frame gives the frame.
+    `calls` answers where each call goes, in place of the program.
     """
     language, prototype = analysis.language, analysis.conventions.default
     integers, result = integer_registers(language, prototype)
-    asked = Calls(analysis.program) if calls is None else calls
-    how = reals_of(analysis)
-    context = FunctionContext(analysis, 0)
+    calls = Calls(analysis.program) if calls is None else calls
+    changes: dict[int, Any] = {}
 
     def trimmed() -> None:
-        trim_calls(region, asked, integers, stacked_of(analysis), how)
+        trim_calls(region, calls, integers, stacked_of(analysis), reals_of(analysis))
         join_returns(region, second_register(language, prototype), False)
+
+    def signed() -> dict[str, Any]:
+        signature = recover_signature(region, integers, result, reals_of(analysis))[0]
+        return {**signature, "overwrites": changes[entry]}
 
     def rounds() -> bool:
         return simplify_module._rounds(region, (simplify_module.GROUP,))
 
     def framed() -> list[tuple[int, int]]:
+        context = FunctionContext(analysis, 0)
         recover_frame(region, context)
         return context.notes["frame"]
 
     return [
-        *ssa_steps(analysis, region),
+        *ssa_steps(analysis, region, entry, calls, changes),
         trimmed,
         rounds,
-        lambda: recover_signature(region, integers, result, how)[0],
+        signed,
         lambda: heritage_module.drop_stack_checks(region),
         rounds,
         framed,

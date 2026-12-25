@@ -14,7 +14,7 @@ use crate::function::{BlockId, Function, NewOp};
 use crate::kinds::{BRANCH, HIGH_CALL, SPLIT};
 use crate::prototype::{Calls, Signature, own_signature, trim_calls, trim_returns};
 use crate::regions::erase_unreachable_blocks;
-use crate::ssa::{self, Conventions, Variables};
+use crate::ssa::{self, Changes, Conventions, Runs, Variables};
 use crate::{Group, Host, Stop, rewrite, simplify, wire};
 
 /// How far [`apply`] goes. The stops before the last exist so that a test
@@ -87,6 +87,9 @@ pub struct Done {
     pub function: Vec<i64>,
     /// What `own_signature` found, once it ran.
     pub signature: Option<Signature>,
+    /// Which registers a call of the function may leave changed, once that
+    /// was looked for. `None` as well where it is not known.
+    pub overwrites: Option<Runs>,
     /// What `recover_frame` found, once it ran: where each object in the
     /// stack frame starts, counted from the stack pointer on entry, and how
     /// many bytes it is.
@@ -169,11 +172,12 @@ fn simplify_once(function: &mut Function, host: &mut dyn Host) -> Result<bool, S
     simplify::simplify(function, host, &mut apply)
 }
 
-/// Take a function as decoded through the steps of `Heritage.apply`, as far
-/// as `upto` says.
+/// Take a function as decoded, which starts at `entry`, through the steps of
+/// `Heritage.apply`, as far as `upto` says.
 pub(crate) fn apply(
     function: &mut Function,
     conventions: &Conventions,
+    entry: u64,
     upto: Upto,
     host: &mut dyn Host,
     calls: &mut dyn Calls,
@@ -184,6 +188,7 @@ pub(crate) fn apply(
     // The registers and temporaries, which `cover` finds and the two steps
     // after it work on.
     let mut places = Vec::new();
+    let mut changes = Changes::default();
     for step in Upto::ALL {
         if step > upto {
             break;
@@ -194,9 +199,12 @@ pub(crate) fn apply(
         match step {
             Upto::Written => {}
             Upto::ToCf => ssa::to_cf(function)?,
-            Upto::CallEffects => ssa::call_effects(function, conventions)?,
+            Upto::CallEffects => {
+                changes = ssa::overwritten(function, conventions, entry, calls)?;
+                ssa::call_effects(function, conventions, &changes)?;
+            }
             Upto::Cover => places = ssa::cover(function, Variables::registers(conventions))?,
-            Upto::Clobber => ssa::clobber(function, conventions, &places)?,
+            Upto::Clobber => ssa::clobber(function, conventions, &places, &changes)?,
             Upto::Promote => ssa::promote(function, conventions, &places)?,
             Upto::Simplify | Upto::Trimmed | Upto::Checked | Upto::Framed => {
                 rested = simplify_once(function, host)?;
@@ -214,6 +222,7 @@ pub(crate) fn apply(
         rested,
         function: wire::write_whole(function)?,
         signature,
+        overwrites: changes.remove(&entry).flatten(),
         frame,
     })
 }
@@ -231,6 +240,8 @@ mod tests {
 
     /// The one type the functions of the first tests have: 64 bits.
     const QUAD: usize = 0;
+    /// Where the functions of these tests start.
+    const ENTRY: u64 = 0x1000;
 
     /// What a call by name carries.
     fn named(name: u32) -> Carried {
@@ -402,6 +413,8 @@ mod tests {
             gives: Gives::Unknown,
         };
         calls.at.insert(0x2000, reports);
+        // It sets the first of the two results, and one register more.
+        calls.overwrites.insert(0x2000, vec![(0, 8), (40, 44)]);
         calls
     }
 
@@ -423,11 +436,12 @@ mod tests {
         };
         ssa::to_cf(&mut function).unwrap();
         note(&function, false);
-        ssa::call_effects(&mut function, &conventions).unwrap();
+        let changes = ssa::overwritten(&function, &conventions, ENTRY, &mut calls).unwrap();
+        ssa::call_effects(&mut function, &conventions, &changes).unwrap();
         note(&function, false);
         let places = ssa::cover(&mut function, Variables::registers(&conventions)).unwrap();
         note(&function, false);
-        ssa::clobber(&mut function, &conventions, &places).unwrap();
+        ssa::clobber(&mut function, &conventions, &places, &changes).unwrap();
         note(&function, false);
         ssa::promote(&mut function, &conventions, &places).unwrap();
         note(&function, false);
@@ -449,6 +463,9 @@ mod tests {
         let rests = simplify_once(&mut function, host).unwrap();
         note(&function, rests);
 
+        let overwrites = changes[&ENTRY].clone();
+        assert_eq!(overwrites, Some(vec![(0, 8), (40, 44)]));
+
         // Every step changed the function, so no stop is held against what
         // another stop gives. Some `simplify` left it at rest, so a stop
         // that forgot to say so would show.
@@ -464,11 +481,13 @@ mod tests {
         );
 
         for (stop, (expected, rests)) in Upto::ALL.into_iter().zip(after.iter().zip(rested)) {
-            let found = crate::heritage(&written, &conventions, stop, host, &mut calls).unwrap();
+            let found =
+                crate::heritage(&written, &conventions, ENTRY, stop, host, &mut calls).unwrap();
             let expected = Done {
                 rested: rests,
                 function: expected.clone(),
                 signature: (stop >= Upto::Signature).then_some(signature),
+                overwrites: overwrites.clone().filter(|_| stop >= Upto::CallEffects),
                 frame: (stop >= Upto::Frame).then(|| frame.clone()),
             };
             assert_eq!(found, expected, "stopped at {stop:?}");

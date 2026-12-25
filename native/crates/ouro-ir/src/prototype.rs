@@ -18,7 +18,7 @@ use crate::kinds::opcode::{INT_ADD, INT_MULT, INT_SUB, INT_ZEXT, SUBPIECE};
 use crate::kinds::{CALL, CALLIND, HIGH_CALL, INPUT, LOAD, RETURN, UNDEF};
 use crate::number::Number;
 use crate::reals;
-use crate::ssa::Conventions;
+use crate::ssa::{Conventions, Runs};
 
 /// How many blocks a value is followed through, from one that hands it on to
 /// the next. The Python follows one as deep as its interpreter lets it, which
@@ -147,6 +147,14 @@ pub trait Calls {
     ///
     /// When the Python fails, or answers with what is no [`Called`].
     fn nobody(&mut self) -> Result<Called, Stop>;
+
+    /// Which registers a call of the function at `target` may leave changed.
+    /// `None` where that is not known.
+    ///
+    /// # Errors
+    ///
+    /// When the Python fails, or answers with what are no [`Runs`].
+    fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop>;
 
     /// How many values the format text at `address` asks for: `conversions`
     /// of what `c_string` finds there. `None` when no text is there.

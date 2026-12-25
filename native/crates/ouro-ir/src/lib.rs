@@ -109,7 +109,7 @@ pub use lift::{Callee, Machine, Program, Userop};
 pub use number::Number;
 pub use prototype::{Called, Calls, Count, Gives, Signature};
 pub use rules::Rule;
-pub use ssa::Conventions;
+pub use ssa::{Conventions, Runs};
 pub use structuring::Until;
 
 /// Why the twin gave a function back untouched.
@@ -353,8 +353,8 @@ pub fn constants(written: &[i64], host: &mut dyn Host) -> Result<Found, Stop> {
 /// down to the arguments it passes, the check of the stack guard taken out
 /// and the stack frame recovered, with a `simplify` after each.
 ///
-/// `written` is the function written whole. `calls` answers where each call
-/// goes.
+/// `written` is the function written whole, and `entry` where it starts.
+/// `calls` answers where each call goes.
 ///
 /// # Errors
 ///
@@ -363,12 +363,13 @@ pub fn constants(written: &[i64], host: &mut dyn Host) -> Result<Found, Stop> {
 pub fn heritage(
     written: &[i64],
     conventions: &Conventions,
+    entry: u64,
     upto: Upto,
     host: &mut dyn Host,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let mut function = wire::read(written)?;
-    heritage::apply(&mut function, conventions, upto, host, calls)
+    heritage::apply(&mut function, conventions, entry, upto, host, calls)
 }
 
 /// Take a written function through `Structuring.apply` of
@@ -430,7 +431,7 @@ pub fn lift(
     // see exactly what they see of a function the Python wrote. Hand it over
     // as it is when a profile shows the round trip.
     let written = wire::write_whole(&function)?;
-    heritage(&written, conventions, upto, host, calls)
+    heritage(&written, conventions, layout.entry, upto, host, calls)
 }
 
 /// What the tests of more than one module share.
@@ -440,7 +441,7 @@ pub(crate) mod testing {
 
     use crate::kinds::opcode::{INT_ADD, INT_MULT, INT_SUB};
     use crate::number::{Number, mask};
-    use crate::{Called, Calls, Conventions, Count, Gives, Host, Place, Stop};
+    use crate::{Called, Calls, Conventions, Count, Gives, Host, Place, Runs, Stop};
 
     /// The spaces of the language these tests make their functions in.
     pub(crate) const TEMPORARY: u32 = 1;
@@ -449,6 +450,8 @@ pub(crate) mod testing {
     /// The number the name of the function that reports an overwritten
     /// stack guard is written as.
     pub(crate) const GUARD: u32 = 9;
+    /// The number the name of an instruction with no p-code is written as.
+    pub(crate) const UNIMPLEMENTED: u32 = 8;
 
     pub(crate) const fn register(offset: u64, size: u32) -> Place {
         Place {
@@ -478,6 +481,7 @@ pub(crate) mod testing {
             guards: vec![GUARD],
             memory_bigendian: false,
             entered: vec![],
+            unimplemented: UNIMPLEMENTED,
         }
     }
 
@@ -494,17 +498,19 @@ pub(crate) mod testing {
         At(u64),
         Through(u64),
         Nobody,
+        Overwrites(u64),
         Conversions(u64),
     }
 
     /// A program as a test says it is: the functions at addresses, what is
-    /// imported at slots, and how many values the format texts at addresses
-    /// ask for. Of anything else it knows nothing. It keeps what it was
-    /// asked, in order.
+    /// imported at slots, which registers functions leave changed, and how
+    /// many values the format texts at addresses ask for. Of anything else it
+    /// knows nothing. It keeps what it was asked, in order.
     #[derive(Default)]
     pub(crate) struct Callees {
         pub at: FxHashMap<u64, Called>,
         pub through: FxHashMap<u64, Called>,
+        pub overwrites: FxHashMap<u64, Runs>,
         pub formats: FxHashMap<u64, u32>,
         pub asked: Vec<Question>,
     }
@@ -523,6 +529,11 @@ pub(crate) mod testing {
         fn nobody(&mut self) -> Result<Called, Stop> {
             self.asked.push(Question::Nobody);
             Ok(NOBODY)
+        }
+
+        fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
+            self.asked.push(Question::Overwrites(target));
+            Ok(self.overwrites.get(&target).cloned())
         }
 
         fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop> {

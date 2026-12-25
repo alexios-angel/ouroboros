@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import MappingProxyType
 
 from xdsl.dialects import cf
@@ -11,11 +11,13 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.abi.profiles import Conventions, Prototype
 from ouroboros.dialects.pcode import (
+    NO_PCODE,
     BoolOp,
     BranchIndOp,
     BranchOp,
     CallIndOp,
     CallOp,
+    CallOtherOp,
     CBranchOp,
     ConstOp,
     InputOp,
@@ -34,6 +36,11 @@ from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 Key = tuple[str, int, int]
+# Bytes of the registers: where each run of them starts and where it ends.
+Runs = Sequence[tuple[int, int]]
+# What a call of each function may leave changed, by where the function starts. None where
+# that is not known: then it is every register the convention does not have it keep.
+Changes = Mapping[int, Runs | None]
 
 INT_ADD = OPCODE_NUMBERS["INT_ADD"]
 PIECE = OPCODE_NUMBERS["PIECE"]
@@ -85,13 +92,62 @@ def register_key(language: Language, name: str) -> Key | None:
     return None if found is None else (language.spaces[found[0]].name, found[1], found[2])
 
 
-def call_effects(region: Region, language: Language, prototype: Prototype, pointer: Key) -> None:
+def overwritten(
+    region: Region, entry: int, known: Callable[[int], Runs | None]
+) -> dict[int, Runs | None]:
+    """What a call of each function this one calls may leave changed, as `known` tells it,
+    and what a call of this one may: what it writes, and what those it calls do.
+
+    A compiler that sees both sides of a call keeps values in the registers the callee
+    leaves alone, whatever the convention says of them.
+    """
+    ops = list(region.walk())
+    targets = dict.fromkeys(op.target.data for op in ops if isinstance(op, CallOp))
+    changes = {target: known(target) for target in targets if target != entry}
+    told = [run for runs in changes.values() for run in runs or ()]
+    own = [op.varnode.key for op in ops if isinstance(op, WriteOp)]
+    told += [(start, start + size) for space, start, size in own if space == REGISTER]
+    whole = None not in changes.values() and not any(map(_hides_writes, ops))
+    changes[entry] = _joined(told, touching=True) if whole else None
+    return changes
+
+
+def _hides_writes(op: Operation) -> bool:
+    """Whether an operation may change registers without naming them."""
+    if isinstance(op, CallOtherOp):
+        return op.userop.data == NO_PCODE
+    return isinstance(op, CallIndOp) or (isinstance(op, BranchIndOp) and not op.dests)
+
+
+def _joined(runs: Iterable[tuple[int, int]], touching: bool) -> list[tuple[int, int]]:
+    """The same bytes in runs that do not overlap, and with `touching` none next to another."""
+    out: list[tuple[int, int]] = []
+    for start, stop in sorted(runs):
+        if out and start < out[-1][1] + touching:
+            out[-1] = (out[-1][0], max(stop, out[-1][1]))
+        else:
+            out.append((start, stop))
+    return out
+
+
+def _leaves(op: CallOp | CallIndOp, place: Key, changes: Changes) -> bool:
+    """Whether a register is known to be after a call what it was before."""
+    runs = changes.get(op.target.data) if isinstance(op, CallOp) else None
+    _, offset, size = place
+    return runs is not None and not any(
+        start < offset + size and offset < stop for start, stop in runs
+    )
+
+
+def call_effects(
+    region: Region, language: Language, prototype: Prototype, pointer: Key, changes: Changes
+) -> None:
     """Give every call the registers it reads and sets, and every return the result.
 
     Where the convention passes arguments on the stack too, a call reads the stack
     pointer, for those to be found from it. Where a result may take two registers, a
     call and a return have the second as well, and a call also reads it, for the callee
-    that leaves it alone.
+    that leaves it alone. A result the callee is known not to set is not taken from it.
     """
     arguments = [
         key
@@ -112,7 +168,7 @@ def call_effects(region: Region, language: Language, prototype: Prototype, point
     for block in region.blocks:
         for op in tuple(block.ops):
             if isinstance(op, CallOp | CallIndOp):
-                _give_call(block, op, (arguments, results), prototype, pointer)
+                _give_call(block, op, (arguments, results), prototype, pointer, changes)
             elif isinstance(op, ReturnOp) and not op.values:
                 reads = [_read(key) for key in results]
                 block.insert_ops_before(reads, op)
@@ -139,6 +195,7 @@ def _give_call(
     keys: tuple[list[Key], list[Key]],
     prototype: Prototype,
     pointer: Key,
+    changes: Changes,
 ) -> None:
     """Put in place of `op` a call that reads the first of `keys` and sets the second."""
     arguments, results = keys
@@ -161,7 +218,9 @@ def _give_call(
     op.detach()
     op.erase()
     after: list[Operation] = [
-        _write(key, value) for key, value in zip(results, made.results, strict=True)
+        _write(key, value)
+        for key, value in zip(results, made.results, strict=True)
+        if not _leaves(made, key, changes)
     ]
     if prototype.extra_pop:
         # The callee takes the return address off the stack again.
@@ -180,16 +239,7 @@ def _places(region: Region, wanted: Callable[[str], bool]) -> dict[str, list[tup
             space, offset, size = op.varnode.key
             if wanted(space):
                 touched.setdefault(space, set()).add((offset, offset + size))
-    merged: dict[str, list[tuple[int, int]]] = {}
-    for space, runs in touched.items():
-        out: list[tuple[int, int]] = []
-        for start, stop in sorted(runs):
-            if out and start < out[-1][1]:
-                out[-1] = (out[-1][0], max(stop, out[-1][1]))
-            else:
-                out.append((start, stop))
-        merged[space] = out
-    return merged
+    return {space: _joined(runs, touching=False) for space, runs in touched.items()}
 
 
 def cover(region: Region, wanted: Callable[[str], bool], bigendian: bool) -> list[Key]:
@@ -247,9 +297,14 @@ def cover(region: Region, wanted: Callable[[str], bool], bigendian: bool) -> lis
 
 
 def clobber(
-    region: Region, language: Language, conventions: Conventions, places: list[Key]
+    region: Region,
+    language: Language,
+    conventions: Conventions,
+    places: list[Key],
+    changes: Changes,
 ) -> None:
-    """After each call, forget the registers the callee is free to overwrite."""
+    """After each call, forget the registers the callee is free to overwrite, but for those
+    it is known to leave alone."""
     kept = [key for name in conventions.kept if (key := register_key(language, name))]
 
     def survives(place: Key) -> bool:
@@ -270,6 +325,8 @@ def clobber(
                 # call. One that only overlaps a result keeps its other bytes
                 # unknown, which is what the callee leaves there.
                 if place in outputs or any(_overlap(place, out) for out in outputs):
+                    continue
+                if _leaves(op, place, changes):
                     continue
                 nothing = UndefOp.build(result_types=[int_type(place[2])])
                 after += [nothing, _write(place, nothing.result)]

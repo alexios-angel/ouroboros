@@ -214,6 +214,15 @@ class Calls:
         """A callee nothing is known of, for any other computed call."""
         return self._called(None, None)
 
+    def overwrites(self, target: int) -> list[tuple[int, int]] | None:
+        """Which registers a call of the function at `target` may leave changed. None where
+        that is not known."""
+        function = self.program.function_at(target)
+        if function is None or not function.signature:
+            return None
+        runs = json.loads(function.signature).get("overwrites")
+        return None if runs is None else [(start, stop) for start, stop in runs]
+
     def conversions(self, address: int) -> int | None:
         """How many values the format text at `address` asks for. None when no text is there."""
         text = c_string(self.program, address)
