@@ -253,7 +253,11 @@ impl Slots {
     fn whole_objects(&self, spans: &mut [(i64, i64)], steps: &FxHashMap<i64, (i64, i64)>) {
         let stops: FxHashMap<i64, i64> = spans.iter().copied().collect();
         let ends: BTreeSet<i64> = stops.values().copied().collect();
-        for (start, stop) in spans {
+        // Where each inside of an object that was found stops. What comes
+        // before one is of the same object, and as long as it.
+        let mut within: FxHashMap<i64, i64> = FxHashMap::default();
+        for (start, stop) in spans.iter_mut().rev() {
+            *stop = within.get(stop).copied().unwrap_or(*stop);
             let mut least = 0;
             if let Some((low, high)) = steps.get(start) {
                 least = *low;
@@ -270,6 +274,7 @@ impl Slots {
             let long = stop.saturating_sub(*start) >= ARRAY;
             let inside = least < 0 || (long && *start % self.word != 0);
             if inside && ends.contains(start) {
+                within.insert(*start, *stop);
                 *start -= 1;
             }
         }
@@ -688,6 +693,8 @@ mod tests {
         // One at a word's start, and one too short to be placed at one.
         assert_eq!(objects(&[-40, -32], &[-40, -32, -8]), [(-40, 8), (-32, 24)]);
         assert_eq!(objects(&[-24, -23], &[-24, -23, -8]), [(-24, 1), (-23, 15)]);
+        // One too short by itself, before one that is the inside as well.
+        assert_eq!(objects(&[-56, -46, -37], &[-56, -46, -37, -8]), [(-56, 48)]);
         // What the caller left lies before it, which is no object.
         assert_eq!(objects(&[-39], &[-40, -39, -8]), [(-39, 31)]);
         // Two rows of 54 bytes, one that is counted down from, and one an

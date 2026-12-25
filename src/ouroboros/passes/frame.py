@@ -229,17 +229,20 @@ def whole_objects(
     One that is no beginning of an array is the inside of the one before it: `line + 1` is
     of `line`, which begins where its first byte is set. So is one that is counted down from.
     One that an index is added to is two steps of the index long at the least, and goes on to
-    where another array can begin: what is before that is a later row of the same table."""
+    where another array can begin: what is before that is a later row of the same table. One
+    that the inside of an object follows is of that object, and as long as it."""
     ends = set(stops.values())
-    found = []
-    for start, stop in stops.items():
-        taken = steps.get(start, set())
+    found, within = [], {}
+    for start in sorted(stops, reverse=True):
+        stop, taken = within.get(stops[start], stops[start]), steps.get(start, set())
         while stop in stops and taken and (stop % word or stop - start < 2 * max(taken)):
             stop = stops[stop]
         inside = min(taken, default=0) < 0 or (stop - start >= ARRAY and start % word != 0)
-        first = start - 1 if inside and start in ends else start
+        first = start
+        if inside and start in ends:
+            first, within[start] = start - 1, stop
         found.append((first, max(stop - first, 1)))
-    return found
+    return found[::-1]
 
 
 def objects_of(

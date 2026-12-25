@@ -23,6 +23,8 @@ def test_a_long_object_that_starts_at_no_word_is_the_inside_of_the_one_before() 
         assert whole_objects(apart, APART, 8) == [
             (start, stop - start) for start, stop in apart.items()
         ]
+    # One too short by itself, before one that is the inside as well.
+    assert joined(whole_objects({-56: -46, -46: -37, -37: -8}, APART, 8)) == [(-56, 48)]
     # What starts where none may reach is one byte.
     assert whole_objects({16: 16}, APART, 8) == [(16, 1)]
 
