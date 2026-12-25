@@ -87,7 +87,7 @@ ABSTRACT_PASSES = (
     *HIGH_PASSES[_MAIN + 3 :],
 )
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 123
+PASS_SET_VERSION = 124
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at
@@ -167,6 +167,8 @@ class Made:
     accesses: list[tuple[int, int, int, str]] = field(default_factory=list)
     # The functions it takes a result of two registers from.
     pairs: list[int] = field(default_factory=list)
+    # Those it reads the result of, which by themselves seemed to give none.
+    read: list[int] = field(default_factory=list)
     # Those whose work was found written out in it, which its text calls.
     inlined: list[int] = field(default_factory=list)
 
@@ -183,9 +185,10 @@ class PassPipeline:
 
     def steps(self) -> tuple[str, ...]:
         """The passes that run: those named, and for output printed from C's syntax
-        tree, `idioms` after `known_bits` and the passes over the tree after them all.
-        `idioms` reads division by a constant back; the default list leaves it out
-        because it changes the C of committed goldens."""
+        tree, `idioms` after `known_bits`, `results` before `types` and the passes over the
+        tree after them all. `idioms` reads division by a constant back and `results` takes
+        results away that are none; the default list leaves them out because they change
+        the C of committed goldens."""
         if not self.emitter.endswith(("-high", "-abstract")):
             return self.passes
         # A pipeline kept from before these were added here names the tree's already, and
@@ -194,6 +197,8 @@ class PassPipeline:
         named = [name for name in self.passes if name not in done]
         if "known_bits" in named and "idioms" not in named:
             named.insert(named.index("known_bits") + 1, "idioms")
+        if "types" in named and "results" not in named:
+            named.insert(named.index("types"), "results")
         return (*named, *(HIGH_PASSES if self.emitter.endswith("-high") else ABSTRACT_PASSES))
 
     def given(self) -> dict[str, dict[str, Any]]:
@@ -248,6 +253,7 @@ class PassPipeline:
             list(context.notes.get("findings", ())),
             list(context.notes.get("accesses", ())),
             list(context.notes.get("pairs", ())),
+            list(context.notes.get("read", ())),
             list(context.notes.get("inlined", ())),
         )
 
@@ -313,6 +319,11 @@ class PassPipeline:
                 # It is done again, to give back both halves.
                 program.set_meta(f"pair.{callee:x}", 1)
                 self.queued(program, callee)
+        for callee in made.read:
+            if not program.result_read(callee):
+                # It is done again, to give its result.
+                program.set_meta(f"read.{callee:x}", 1)
+                self.queued(program, callee)
 
     def decompile(self, analysis: Analysis, entry: int) -> str:
         """Decompile the function at `entry`, store its text and signature, and return the text."""
@@ -338,6 +349,7 @@ class PassPipeline:
         # Only a version that was asked for is counted, so older fingerprints stand.
         settings += [self.version] if self.version else []
         settings += ["pair"] if program.gives_pair(entry) else []
+
         digest.update(json.dumps(settings, sort_keys=True).encode())
         if "c_outline" in self.steps():
             # Outlining may write a function's work as a call of any other.

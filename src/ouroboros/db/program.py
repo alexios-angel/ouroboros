@@ -597,6 +597,11 @@ class ProgramDB:
         gives."""
         return bool(self.meta(f"pair.{entry:x}"))
 
+    def result_read(self, entry: int) -> bool:
+        """Whether a caller was seen to read the result of the function at `entry`, which
+        by itself seemed to give none."""
+        return bool(self.meta(f"read.{entry:x}"))
+
     def add_inlined(self, caller: int, callee: int) -> None:
         """Note that the function at `caller` has the work of the one at `callee` written out
         in it, so that its C calls a function its code may not refer to."""
