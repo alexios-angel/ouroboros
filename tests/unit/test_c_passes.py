@@ -2534,6 +2534,31 @@ def test_an_arm_a_merge_empties_is_turned_round_or_taken_out() -> None:
     assert emptied(both=True) == "    x = h();\n    g(x);\n}\n"
 
 
+@pytest.mark.parametrize(
+    ("held", "through", "merges"),
+    [
+        (U32, [c.IntType.of(32, True), U32], True),
+        (U32, [c.IntType.of(8), U32], False),
+        (U32, [c.IntType.of(64), U32], False),
+        (c.FloatType.of(64), [c.FloatType.of(32), c.FloatType.of(64)], False),
+    ],
+    ids=["as wide", "narrower", "wider", "a real number"],
+)
+def test_a_copy_through_whole_numbers_as_wide_is_a_copy(
+    held: Attribute, through: list[Attribute], merges: bool
+) -> None:
+    f = Built()
+    x, y = f.local("x", held), f.local("y", held)
+    f.statement(f.assign(y, f.call("h")))
+    value = f.read(y)
+    for kind in through:
+        value = f.add(c.CastOp(operands=[value], result_types=[kind]))
+    f.statement(f.assign(x, value))
+    f.statement(f.call("g", f.read(x)))
+    text = f.printed("c_coalesce").split("\n\n")[1]
+    assert (text == "    x = h();\n    g(x);\n}\n") == merges, text
+
+
 def test_a_loop_that_tests_after_its_turn_is_followed() -> None:
     f = Built()
     x, y, t = f.local("x"), f.local("y"), f.local("t")

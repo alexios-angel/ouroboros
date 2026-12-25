@@ -355,10 +355,17 @@ def followed(place: SSAValue, steps: bool = False) -> bool:
 
 
 def copied(op: Operation | None) -> SSAValue | None:
-    """The variable a plain `x = y` copies."""
-    if isinstance(op, c.AssignOp) and isinstance(op.value.owner, c.ReadOp):
-        return op.value.owner.place
-    return None
+    """The variable a plain `x = y` copies, as it is or as a whole number just as wide."""
+    if not isinstance(op, c.AssignOp):
+        return None
+    value, wide = op.value, bits(op.place)
+    while (
+        wide
+        and isinstance(made := value.owner, c.CastOp)
+        and wide == bits(value) == bits(made.operand)
+    ):
+        value = made.operand
+    return value.owner.place if isinstance(value.owner, c.ReadOp) else None
 
 
 # What a set of variables is: those read before they are set again.
