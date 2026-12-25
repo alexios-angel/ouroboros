@@ -158,7 +158,7 @@ def assert_apart(unit: Unit) -> None:
     room = [(after - start - size, size) for (start, size), (after, _) in pairwise(held)]
     assert all(left >= max(GAP, size) for left, size in room)
     texts = sorted((start, len(data)) for data, start in unit.texts.items())
-    assert all(after > start + size for (start, size), (after, _) in pairwise(texts))
+    assert all(after - start - size >= GAP for (start, size), (after, _) in pairwise(texts))
 
 
 def test_objects_lie_apart(unit: Unit) -> None:

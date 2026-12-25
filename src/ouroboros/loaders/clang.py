@@ -318,8 +318,7 @@ class Unit:
         data = self.letters(node)
         if data not in self.texts:
             self.texts[data] = self.text_end
-            # The address just past one string is not that of the next.
-            self.text_end += (len(data) // 16 + 1) * 16
+            self.text_end += (len(data) + max(GAP, len(data)) + 15) // 16 * 16
         return self.texts[data]
 
     # What is known before the program runs

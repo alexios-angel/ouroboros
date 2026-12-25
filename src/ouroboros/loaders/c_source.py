@@ -19,7 +19,6 @@ from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.loaders.c_types import VOID, CTypeError, Function, Number, Types
 from ouroboros.loaders.clang import (
     CODE,
-    TEXTS,
     TREE,
     WRAPPERS,
     Node,
@@ -273,8 +272,8 @@ def fill(program: ProgramDB, unit: Unit, code: dict[str, Node]) -> None:
             program.add_segment(*place, writable=held.writable, data=held.data or None)
             source = LIBRARY if held.outside else "loader"
             program.add_symbol(held.address, held.name, "object", held.size, source)
-    for data, address in unit.texts.items():
-        name = f"text_{(address - TEXTS) // 16}"
+    for number, (data, address) in enumerate(unit.texts.items()):
+        name = f"text_{number}"
         program.add_segment(name, address, len(data), 0, 0, data=data)
         program.add_symbol(address, name, "object", len(data))
         if data.find(b"\0") == len(data) - 1:

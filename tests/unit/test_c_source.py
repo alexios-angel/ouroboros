@@ -10,7 +10,7 @@ from tests.support import CORPUS, clang_tree
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.loaders.c_source import CSource, read_function, walk
-from ouroboros.loaders.clang import CODE, TEXTS, Node, Unit
+from ouroboros.loaders.clang import CODE, GAP, TEXTS, Node, Unit
 from ouroboros.loaders.common import LoaderError
 
 needs_clang = pytest.mark.skipif(shutil.which("clang") is None, reason="needs clang")
@@ -149,7 +149,7 @@ union u {{ int i; float f; }}; int f(int n, struct s *p) {{ {} }}"""
             "StringLiteral",
             [
                 {"type": "char[4]", "at": TEXTS},
-                {"type": "char[22]", "at": TEXTS + 16},
+                {"type": "char[22]", "at": TEXTS + GAP + 16},
                 {"type": "char[4]", "at": TEXTS},
             ],
         ),

@@ -16,7 +16,8 @@ from ouroboros.loaders.clang import GAP
 from ouroboros.passes.types import Addresses
 
 SOURCE = """static int first[4] = {1, 2, 3, 4}; static char large[300000]; static short last = 5;
-int f(int i) { return first[i - 1] + large[i] + last; }"""
+int f(int i) { return first[i - 1] + large[i] + last; }
+int g(int i) { return "one"[i] + (i + 48)["another" - 48]; }"""
 # An object, how far from where it begins an address is, and which object that is one of.
 BESIDE = [
     ("first", 0, "first"),
@@ -33,6 +34,8 @@ BESIDE = [
     ("large", 600_000 - GAP + 100, "last"),
     ("last", 2 + GAP, "last"),
     ("last", 2 + GAP + 1, None),
+    # A text has the same room, though others were read before it.
+    ("text_1", -48, "text_1"),
 ]
 
 
