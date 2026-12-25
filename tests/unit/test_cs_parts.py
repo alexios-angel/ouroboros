@@ -572,23 +572,23 @@ def test_a_part_of_a_part_comes_before_it_and_has_a_name_of_its_own() -> None:
     with f.deep(branches=8):
         f.tell()
     assert called(split(f, function="f_part_1", symbol="f_part_3")) == [
-        ("f", 2, ["f_part_4"]),
-        ("f_part_2", 3, []),
+        ("f", 1, ["f_part_4"]),
+        ("f_part_2", 4, []),
         ("f_part_4", 3, ["f_part_2"]),
     ]
 
 
-def test_a_function_that_is_made_is_left_more_than_a_test_and_a_call() -> None:
-    """Ten branches are cut in the middle. The five the function keeps are cut once more,
-    which leaves it two. The five that are a function by now would be left two as well,
-    and stay together."""
+def test_what_is_taken_out_first_is_what_leaves_the_least_in_the_end() -> None:
+    """Cut in the middle, which saves the most at first, ten branches would end as two, five
+    and three. The functions made are left more than a test and a call."""
     f = Deep()
     with f.branches(10):
         f.tell()
     assert called(split(f)) == [
-        ("f", 2, ["f_part_2"]),
-        ("f_part_1", 5, []),
+        ("f", 1, ["f_part_3"]),
+        ("f_part_1", 3, []),
         ("f_part_2", 3, ["f_part_1"]),
+        ("f_part_3", 3, ["f_part_2"]),
     ]
 
 

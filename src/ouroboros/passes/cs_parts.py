@@ -58,6 +58,8 @@ POINTED = 2
 # and what the work has to cost at the least as a function by itself.
 SAVED = 2
 ALONE = 4
+# How many parts are tried as the first to be taken out.
+TRIED = 12
 # Functions that are about the one that calls them: its stack, or a place in it to come back
 # to.
 CALLER = {"alloca", "setjmp", "_setjmp", "__sigsetjmp", "vfork"}
@@ -157,16 +159,20 @@ class Parts:
         self.lives = Lives(frozenset(place for place in self.order if variable(place)), ends)
         self.most = sum(costs(op, 0)[1] for op in function.body.block.ops) - made * ALONE
 
-    def best(self) -> Part | None:
-        """The part that saves the most, and of those that save as much the shortest."""
+    def best(self) -> list[Part]:
+        """Of the parts that begin with one statement the one that saves the most, and of those
+        that save as much the shortest, for each statement, the best of them first."""
+        found: dict[Operation, Part] = {}
         try:
             self.lives.walked(list(self.function.body.block.ops))
-            found = [
-                part for block in statement_blocks(self.function) for part in self.parts(block)
-            ]
+            for part in (
+                at for block in statement_blocks(self.function) for at in self.parts(block)
+            ):
+                before = found.setdefault(part.ops[0], part)
+                found[part.ops[0]] = max(before, part, key=worth)
         except Unfollowed:
-            return None
-        return max(found, key=lambda part: (part.saved, -len(part.ops)), default=None)
+            return []
+        return sorted(found.values(), key=worth, reverse=True)
 
     def parts(self, block: Block) -> Iterator[Part]:
         """The runs of statements of a block that could be functions."""
@@ -236,6 +242,10 @@ class Parts:
             return None
         in_order: list[SSAValue] = [place for place in self.order if place in handed]
         return Part(ops, in_order, given, pointed, saved)
+
+
+def worth(part: Part) -> tuple[int, int]:
+    return part.saved, -len(part.ops)
 
 
 def costs(statement: Operation, deep: int) -> tuple[int, int]:
@@ -447,19 +457,36 @@ def names(function: c.FuncOp, program: ProgramDB) -> Iterator[str]:
             yield name
 
 
-def split(function: c.FuncOp, ends: Set[Operation]) -> dict[Operation, c.FuncOp]:
-    """Take the parts out of a function, and out of what is made of them: gives the functions
-    made, by the calls of them."""
+def split(function: c.FuncOp, ends: Set[Operation], first: int = 0) -> dict[Operation, c.FuncOp]:
+    """Take the parts out of a function, and out of what is made of them, the best of them
+    each time but for the `first`: gives the functions made, by the calls of them."""
     calls: dict[Operation, c.FuncOp] = {}
     waiting = [function]
     while waiting:
         looked = waiting.pop()
-        part = Parts(looked, looked is not function, ends).best()
-        if part is not None:
-            made, call = taken_out(part, ends)
+        parts = Parts(looked, looked is not function, ends).best()
+        if parts:
+            made, call = taken_out(parts[0 if calls else first], ends)
             calls[call] = made
             waiting += [made, looked]
     return calls
+
+
+def left(function: c.FuncOp, ends: Set[Operation], first: int) -> int:
+    """What a function and its parts cost, where the `first` best is taken out before all
+    others. Each part costs what taking one out has to save."""
+    tried = function.clone()
+    pairs = zip(function.walk(), tried.walk(), strict=True)
+    made = split(tried, {new for old, new in pairs if old in ends}, first)
+    whole = (op for each in (tried, *made.values()) for op in each.body.block.ops)
+    return sum(costs(op, 0)[1] for op in whole) + SAVED * len(made)
+
+
+def first_part(function: c.FuncOp, ends: Set[Operation]) -> int:
+    """Which part to take out first, for the least to be left in the end: the one that saves
+    the most now may keep a deeper one from being worth it."""
+    tries = range(min(len(Parts(function, False, ends).best()), TRIED))
+    return min(tries, key=lambda first: left(function, ends, first)) if len(tries) > 1 else 0
 
 
 @register_pass
@@ -473,7 +500,8 @@ class Split:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         program = context.analysis.program
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
-        parts = in_order(function, split(function, last_calls(module, program)))
+        ends = last_calls(module, program)
+        parts = in_order(function, split(function, ends, first_part(function, ends)))
         for (call, made), name in list(zip(parts, names(function, program), strict=False)):
             call.properties["callee"] = StringAttr(name)
             made.properties["sym_name"] = StringAttr(name)
