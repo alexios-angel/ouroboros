@@ -187,11 +187,33 @@ def quotient_signed_by_itself(x: SSAValue, d: int) -> SSAValue:
     return op("INT_ADD", top, op("INT_RIGHT", top, const(bits - 1, 4), size=size), size=size)
 
 
-def bias(x: SSAValue, k: int) -> SSAValue:
+def shifted_out(x: SSAValue) -> SSAValue:
+    """The sign of `x` in each bit, by a shift."""
+    size = bytes_of(x)
+    return op("INT_SRIGHT", x, const(8 * size - 1, 4), size=size)
+
+
+def top_half(x: SSAValue) -> SSAValue:
+    """The sign of `x` in each bit, as `cdq` leaves it: the top half of `x` made wider."""
+    size = bytes_of(x)
+    return op("SUBPIECE", op("INT_SEXT", x, size=2 * size), const(size, 4), size=size)
+
+
+def shifted_down(x: SSAValue) -> SSAValue:
+    """The same half, shifted down and cut."""
+    size = bytes_of(x)
+    wide = op("INT_SEXT", x, size=2 * size)
+    down = op("INT_SRIGHT", wide, const(8 * size, 4), size=2 * size)
+    return op("SUBPIECE", down, const(0, 4), size=size)
+
+
+SPREADS = (shifted_out, top_half, shifted_down)
+
+
+def bias(x: SSAValue, k: int, spread: Callable[[SSAValue], SSAValue] = shifted_out) -> SSAValue:
     """`2**k - 1` for a negative `x` and zero otherwise, as gcc makes it."""
     size = bytes_of(x)
-    spread = op("INT_SRIGHT", x, const(8 * size - 1, 4), size=size)
-    return op("INT_RIGHT", spread, const(8 * size - k, 4), size=size)
+    return op("INT_RIGHT", spread(x), const(8 * size - k, 4), size=size)
 
 
 def is_division(answer: SSAValue, name: str, x: SSAValue, d: int) -> bool:
@@ -272,11 +294,26 @@ def test_signed_division_with_the_sign_taken_from_the_quotient(size: int, d: int
     agree(before, after)
 
 
-@pytest.mark.parametrize("size", WIDTHS)
-def test_signed_division_and_remainder_by_a_power_of_two(size: int) -> None:
+def test_the_sign_is_all_that_is_left_only_above_the_number_itself() -> None:
+    x, other = unknown(4), unknown(4)
+    wide = op("INT_SEXT", x, size=8)
+    itself, turned = (idioms.Scaled(x, True, by, 0, 32) for by in (1, -1))
+    cut = [op("SUBPIECE", wide, const(at, 4), size=4) for at in (3, 4)]
+    down = [op("INT_SRIGHT", wide, const(by, 4), size=8) for by in (30, 31)]
+    assert [idioms.sign_of(value, itself) for value in (*cut, *down)] == [0, -1, 0, -1]
+    # The sign of `x` is not that of its product with a negative number, nor of another's.
+    assert [idioms.sign_of(value, turned) for value in (*cut, *down)] == [0] * 4
+    assert idioms.sign_of(cut[1], idioms.Scaled(other, True, 1, 0, 32)) == 0
+
+
+@pytest.mark.parametrize("spread", SPREADS)
+@pytest.mark.parametrize("size", (1, 2, 4))
+def test_signed_division_and_remainder_by_a_power_of_two(
+    size: int, spread: Callable[[SSAValue], SSAValue]
+) -> None:
     x = unknown(size)
     for k in (1, 3, 8 * size - 2):
-        raised = bias(x, k)
+        raised = bias(x, k, spread)
         # Each order of the operands of the sum is met.
         total = op("INT_ADD", *((x, raised) if k % 2 else (raised, x)), size=size)
         before = op("INT_SRIGHT", total, const(k, 4), size=size)

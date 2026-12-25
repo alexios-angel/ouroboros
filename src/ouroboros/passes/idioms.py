@@ -224,6 +224,12 @@ def unsigned_division(op: Compute, b: Builder) -> SSAValue | None:
     return quotient if size == b.size else b.op("INT_ZEXT", quotient)
 
 
+def only_sign(wide: SSAValue, dropped: int, x: SSAValue) -> bool:
+    """Whether `wide` is `x` made wider, and without its low `dropped` bits only `x`'s sign."""
+    inner = match(wide, "INT_SEXT")
+    return inner is not None and inner[0] is x and dropped >= 8 * size_of(x) - 1
+
+
 def sign_of(value: SSAValue, found: Scaled) -> int:
     """How `value` holds, in its low bits, whether `x * multiplier` of `found` is negative.
 
@@ -232,7 +238,10 @@ def sign_of(value: SSAValue, found: Scaled) -> int:
     """
     piece = match(value, "SUBPIECE")
     if piece is not None:
-        whole = constant(piece[1]) == 0 and size_of(value) >= size_of(found.x)
+        skipped = constant(piece[1])
+        if skipped and found.multiplier > 0 and only_sign(piece[0], 8 * skipped, found.x):
+            return -1
+        whole = skipped == 0 and size_of(value) >= size_of(found.x)
         return sign_of(piece[0], found) if whole else 0
     for name, kind in (("INT_RIGHT", 1), ("INT_SRIGHT", -1)):
         sides = match(value, name)
@@ -240,7 +249,10 @@ def sign_of(value: SSAValue, found: Scaled) -> int:
             continue
         source = sides[0]
         bits = 8 * size_of(source)
-        if constant(sides[1]) != bits - 1:
+        by = constant(sides[1])
+        if by is not None and kind < 0 < found.multiplier and only_sign(source, by, found.x):
+            return kind
+        if by != bits - 1:
             return 0
         # `x` scaled by a number of the multiplier's sign, whole and fitting, has the
         # sign of the product: `x` itself, a product of it, or a quotient.
