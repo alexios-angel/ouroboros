@@ -221,14 +221,22 @@ def test_a_do_loop_runs_once_before_its_test_and_goes_on_from_a_continue(
     assert counted == (5, 4), "each statement is counted"
 
 
+@pytest.mark.parametrize("declared", [False, True])
 def test_a_for_loop_starts_then_steps_after_each_time_round_and_after_a_continue(
-    basic: Analysis,
+    basic: Analysis, declared: bool
 ) -> None:
-    """`s = 0; for (i = 0; i < 5; i += 1) { if (i == 2) continue; s += i; } return s;`"""
+    """`s = 0; for (i = 0; i < 5; i += 1) { if (i == 2) continue; s += i; } return s;`, and
+    with `i` declared there."""
     f = Built(U32)
     i, s = f.local("i"), f.local("s")
     f.statement(f.assign(s, number(f, 0)))
-    start = f.region(f.assign(i, number(f, 0)))
+    start = f.region(number(f, 0) if declared else f.assign(i, number(f, 0)))
+    if declared:
+        local = i.owner
+        assert isinstance(local, c.LocalOp)
+        start.move_blocks(local.init)
+        local.detach()
+        start.add_block(Block([local]))
     test = f.region(operation(f, "<", f.read(i), number(f, 5)))
     step = f.region(f.assign(i, operation(f, "+", f.read(i), number(f, 1))))
     body = Block()

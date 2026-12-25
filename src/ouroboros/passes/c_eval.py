@@ -611,8 +611,11 @@ class Machine:
         """The body for as long as the test holds, or for ever where a `for` has none: a
         `do`'s once before the first test, and a `for`'s after its start."""
         first = isinstance(op, c.DoOp)
-        if isinstance(op, c.ForOp) and c.expression_of(op.init) is not None:
-            self.worked(op.init)
+        if isinstance(op, c.ForOp):
+            if c.expression_of(op.init) is not None:
+                self.worked(op.init)
+            elif op.init.blocks:
+                self.block(op.init.block)  # the declaration of what it counts with
         with contextlib.suppress(_Break):
             while first or self.holds(op.cond):
                 first = False
