@@ -813,7 +813,49 @@ def spanned() -> ModuleOp:
     return function(Block(noted(0x1000, *ops, leave())))
 
 
+def off(ops: list[Operation], base: SSAValue, offset: int) -> SSAValue:
+    """`base` plus a constant, worked out after `ops`."""
+    step = ConstOp.of(offset, 8)
+    ops += [step, compute(ADD, (base, step.result), 8)]
+    return ops[-1].results[0]
+
+
+def going_along(done: Block) -> Block:
+    """A loop that stores to where a register points, nine bytes further each time."""
+    head = Block()
+    at, flag = ReadOp.of(REG, 0, 8), ReadOp.of(REG, 120, 1)
+    ops: list[Operation] = [at, flag, StoreOp.of(at.result, at.result)]
+    ops.append(WriteOp.of(REG, 0, 8, off(ops, at.result, 9)))
+    head.add_ops(noted(0x1100, *ops, split(flag, head, done)))
+    return head
+
+
+def rows() -> ModuleOp:
+    """Two tables with rows of nine bytes: one reached by an index, whose address is worked
+    out from further up in the frame, and one a loop goes along."""
+    done = Block(noted(0x1200, leave()))
+    pointer, index = ReadOp.of(REG, 32, 8), ReadOp.of(REG, 8, 8)
+    eight, out = ConstOp.of(8, 8), ConstOp.of(0x4000, 8)
+    times = compute(OPCODE_NUMBERS["INT_MULT"], (index.result, eight.result), 8)
+    nine = compute(ADD, (times.result, index.result), 8)
+    ops: list[Operation] = [pointer, index, eight, out, times, nine]
+    row = compute(ADD, (off(ops, pointer.result, -16), nine.result), 8)
+    ops.append(row)
+    ops.append(StoreOp.of(off(ops, row.result, -104), index.result))
+    # Two later rows of the first table, the second table with one of its rows, and what
+    # lies behind that.
+    for at in (-111, -93, -80, -64):
+        ops.append(StoreOp.of(out.result, off(ops, pointer.result, at)))
+    ops.append(WriteOp.of(REG, 0, 8, off(ops, pointer.result, -88)))
+    ops.append(branch(going_along(done)))
+    return function(Block(noted(0x1000, *ops)), ops[-1].successors[0], done)
+
+
+ROWS = [(-120, 32), (-88, 24), (-64, 64)]
+
+
 BUILT_BY_HAND = [
+    rows,
     parts_of_a_register,
     places_that_overlap,
     calls,
@@ -1062,6 +1104,15 @@ def test_the_frames_built_by_hand_are_of_variables_and_objects() -> None:
     # none may reach is a byte.
     module, frame = by_python(the_pointer_handed_on, machine(), FRAME)
     assert frame == POINTER_FRAME and named(module) == POINTER_FRAME[::-1]
+
+
+def test_the_rows_of_a_table_are_one_object() -> None:
+    module, frame = by_python(rows, machine(), FRAME)
+    assert frame == ROWS
+    # The index is added to where the table starts, which nothing named before.
+    named = [op for op in body_of(module).walk() if isinstance(op, high.VarOp)]
+    table = next(op for op in named if op.offset.data == -120)
+    assert any(isinstance(use.operation, Compute) for use in table.result.uses)
 
 
 def test_objects_an_access_reaches_across_are_one() -> None:

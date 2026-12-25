@@ -11,9 +11,12 @@ may reach that far. What stays in memory is named by a `high.var`.
 
 from __future__ import annotations
 
-from xdsl.dialects.builtin import IntAttr
-from xdsl.ir import Operation, Region, SSAValue
+from collections.abc import Iterator
 
+from xdsl.dialects.builtin import IntAttr
+from xdsl.ir import BlockArgument, Operation, Region, SSAValue
+
+from ouroboros.analysis.session import Analysis
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     ConstOp,
@@ -27,6 +30,7 @@ from ouroboros.dialects.pcode import (
     constant,
     size_of,
 )
+from ouroboros.passes.cfg_to_scf import predecessors, successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.rules import match
 from ouroboros.passes.ssa import REGISTER, STACK, Key, cover, promote, register_key
@@ -75,17 +79,178 @@ def _is_kept(value: SSAValue, pointer: Key) -> bool:
     return False
 
 
-def with_starts(stops: dict[int, int], word: int) -> list[tuple[int, int]]:
+def terms_of(value: SSAValue) -> tuple[list[SSAValue], list[int]]:
+    """What a sum is of: its terms, and the constants among them."""
+    terms, numbers, waiting = [], [], [value]
+    while waiting:
+        term = waiting.pop()
+        known, sides = constant(term), match(term, "INT_ADD")
+        if known is not None:
+            numbers.append(_signed(known, size_of(term)))
+        elif sides is not None:
+            waiting += reversed(sides)
+        else:
+            terms.append(term)
+    return terms, numbers
+
+
+def gather_constants(region: Region, analysis: Analysis) -> bool:
+    """Add what is constant in a sum with the stack pointer to that first. The code of
+    `rows[i][k]` may add the indices to one address of the frame, and take from that how far
+    below it `rows` is. A sum with an address that is used by itself stays as it is, as
+    `text + length - 1` is no sum with what lies before `text`. Whether there was one."""
+    pointer = register_key(analysis.language, analysis.conventions.stack_pointer)
+    assert pointer is not None
+    read = [op for op in region.walk() if isinstance(op, InputOp) and op.varnode.key == pointer]
+    changed = False
+    for entry in (op.result for op in read):
+        totals = dict.fromkeys(_sums_with(entry))
+        used = [one for one in totals if one is not entry and terms_of(one)[0] == [entry]]
+        apart = {total for one in used if not _keeps(one, pointer) for total in _sums_with(one)}
+        for total in totals:
+            changed |= total not in apart and _gathered(total, entry)
+    return changed
+
+
+def _keeps(address: SSAValue, pointer: Key) -> bool:
+    """Whether what the caller left in a register, or the stack guard, is kept there."""
+    return any(
+        isinstance(use.operation, StoreOp)
+        and use.index == 0
+        and _is_kept(use.operation.value, pointer)
+        for use in address.uses
+    )
+
+
+def _sums_with(value: SSAValue) -> Iterator[SSAValue]:
+    """The sums `value` is a term of that something else than another sum reads."""
+    readers = [use.operation for use in value.uses]
+    sums = [op.results[0] for op in readers if op.results and match(op.results[0], "INT_ADD")]
+    for total in dict.fromkeys(sums):
+        yield from _sums_with(total)
+    if len(sums) < len(readers):
+        yield value
+
+
+def _gathered(total: SSAValue, entry: SSAValue) -> bool:
+    """Write a sum with the stack pointer at `entry` as the other terms, and that pointer and
+    all the constants together; whether they were apart."""
+    terms, numbers = terms_of(total)
+    owner = total.owner
+    if len(numbers) < 2 or len(terms) < 2 or terms.count(entry) != 1:
+        return False
+    assert isinstance(owner, Operation) and owner.parent is not None
+    size = size_of(total)
+    step = ConstOp.of(sum(numbers), size)
+    made = [step, compute(INT_ADD, [entry, step.result], size)]
+    for term in terms:
+        if term is not entry:
+            made.append(compute(INT_ADD, [made[-1].results[0], term], size))
+    owner.parent.insert_ops_before(made, owner)
+    total.replace_all_uses_with(made[-1].results[0])
+    _forget(owner)
+    return True
+
+
+def _forget(op: Operation) -> None:
+    """Take out a sum that nothing reads any more, and those it was made of."""
+    if any(result.uses for result in op.results) or match(op.results[0], "INT_ADD") is None:
+        return
+    sides = [side.owner for side in op.operands]
+    assert op.parent is not None
+    op.parent.erase_op(op)
+    for side in dict.fromkeys(sides):
+        if isinstance(side, Operation) and side.parent is not None:
+            _forget(side)
+
+
+def steps_from(value: SSAValue) -> set[int]:
+    """How many bytes one more of each index is that is added to an address, and how far
+    a loop moves on what began as that address."""
+    found: set[int] = set()
+    reached = [value]
+    for one in reached:
+        totals = [total for total in _sums_with(one) if total is not one]
+        found.update(step for total in totals for step in weights(total, one).values())
+        carried = list(_carried(one))
+        found.update(step for argument in carried for step in _strides(argument))
+        reached += [new for new in dict.fromkeys(totals + carried) if new not in reached]
+    return found
+
+
+def _carried(value: SSAValue) -> Iterator[SSAValue]:
+    """The arguments of blocks that `value` is handed on as."""
+    for block in {use.operation.parent for use in value.uses if use.operation.successors}:
+        assert block is not None
+        for edge in successor_edges(block):
+            pairs = zip(edge.successor.args, edge.operands, strict=True)
+            yield from (argument for argument, handed in pairs if handed is value)
+
+
+def _strides(argument: SSAValue) -> Iterator[int]:
+    """What is added to an argument of a block where it is handed on as itself."""
+    assert isinstance(argument, BlockArgument)
+    for edge in predecessors(argument.block):
+        terms, numbers = terms_of(edge.operands[argument.index])
+        if terms == [argument] and numbers:
+            yield sum(numbers)
+
+
+def weights(value: SSAValue, base: SSAValue, depth: int = 12) -> dict[SSAValue, int]:
+    """By how much `value` grows with each thing it is worked out from, `base` left out:
+    `8 * k + k` by nine with `k`."""
+    # ponytail: what is deeper than this counts as one thing, which gives too small a step.
+    found: dict[SSAValue, int] = {}
+    if value is base or constant(value) is not None:
+        return found
+    parts, times = [value], 1
+    if (sides := match(value, "INT_ADD")) is not None:
+        parts = list(sides)
+    elif (sides := match(value, "INT_SEXT") or match(value, "INT_ZEXT")) is not None:
+        parts = [sides[0]]
+    elif (sides := match(value, "INT_2COMP")) is not None:
+        parts, times = [sides[0]], -1
+    elif (sides := match(value, "INT_MULT")) and (known := constant(sides[1])) is not None:
+        parts, times = [sides[0]], _signed(known, size_of(value))
+    if parts == [value] or not depth:
+        return {value: 1}
+    for part in parts:
+        for one, step in weights(part, base, depth - 1).items():
+            found[one] = found.get(one, 0) + step * times
+    return found
+
+
+def whole_objects(
+    stops: dict[int, int], steps: dict[int, set[int]], word: int
+) -> list[tuple[int, int]]:
     """The objects whose addresses are used, by where each starts and may reach to, as
-    (start, extent). One that is no beginning of an array reaches back into the one before
-    it: `line + 1` is of `line`, which begins where its first byte is set."""
+    (start, extent), those that are parts of one object reaching into each other.
+
+    One that is no beginning of an array is the inside of the one before it: `line + 1` is
+    of `line`, which begins where its first byte is set. So is one that is counted down from.
+    One that an index is added to is two steps of the index long at the least, and goes on to
+    where another array can begin: what is before that is a later row of the same table."""
     ends = set(stops.values())
-    return [
-        (start - 1, stop - start + 1)
-        if stop - start >= ARRAY and start % word and start in ends
-        else (start, max(stop - start, 1))
-        for start, stop in stops.items()
-    ]
+    found = []
+    for start, stop in stops.items():
+        taken = steps.get(start, set())
+        while stop in stops and taken and (stop % word or stop - start < 2 * max(taken)):
+            stop = stops[stop]
+        inside = min(taken, default=0) < 0 or (stop - start >= ARRAY and start % word != 0)
+        first = start - 1 if inside and start in ends else start
+        found.append((first, max(stop - first, 1)))
+    return found
+
+
+def objects_of(
+    stops: dict[int, int], addresses: dict[SSAValue, int], held: dict[int, int], word: int
+) -> list[tuple[int, int]]:
+    """The objects of the frame: those whose addresses are used, by where each may reach to,
+    and with them what is `held` in their memory."""
+    steps: dict[int, set[int]] = {}
+    for value, offset in addresses.items():
+        steps[offset] = steps.get(offset, set()) | steps_from(value)
+    return joined([*whole_objects(stops, steps, word), *held.items()])
 
 
 def joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -154,14 +319,7 @@ def recover_frame(region: Region, context: FunctionContext) -> None:
 
     # Where the caller's registers and the stack guard are kept, no object of
     # the function's own reaches: the compiler puts them above the locals.
-    kept = {
-        offset
-        for value, offset in addresses.items()
-        for use in value.uses
-        if isinstance(use.operation, StoreOp)
-        and use.index == 0
-        and _is_kept(use.operation.value, pointer)
-    }
+    kept = {offset for value, offset in addresses.items() if _keeps(value, pointer)}
     ordered = sorted(escaped | kept)
 
     def reach(offset: int) -> int:
@@ -203,6 +361,6 @@ def recover_frame(region: Region, context: FunctionContext) -> None:
 
     # What is left in memory gets a name.
     held = {offset: size for offset, size in direct.items() if in_memory(offset, size)}
-    frame = joined([*with_starts({at: reach(at) for at in escaped}, pointer[2]), *held.items()])
+    frame = objects_of({at: reach(at) for at in escaped}, addresses, held, pointer[2])
     name_frame(region, addresses, frame)
     context.notes["frame"] = frame

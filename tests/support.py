@@ -49,7 +49,7 @@ from ouroboros.passes import flat
 from ouroboros.passes import heritage as heritage_module
 from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.frame import recover_frame
+from ouroboros.passes.frame import gather_constants, recover_frame
 from ouroboros.passes.pairs import join_returns
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
 from ouroboros.passes.prototype import (
@@ -1011,6 +1011,8 @@ def heritage_steps(
 
     def framed() -> list[tuple[int, int]]:
         context = FunctionContext(analysis, 0)
+        if gather_constants(region, analysis):
+            rounds()
         recover_frame(region, context)
         return context.notes["frame"]
 

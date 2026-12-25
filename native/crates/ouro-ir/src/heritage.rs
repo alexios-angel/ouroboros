@@ -10,6 +10,7 @@
 
 use crate::carried::More;
 use crate::frame::recover_frame;
+use crate::frame_sums::gather_constants;
 use crate::function::{BlockId, Function, NewOp};
 use crate::kinds::{BRANCH, HIGH_CALL, SPLIT};
 use crate::prototype::{Calls, Signature, own_signature, trim_calls, trim_returns};
@@ -215,7 +216,12 @@ pub(crate) fn apply(
             }
             Upto::Signature => signature = Some(own_signature(function, conventions)?),
             Upto::StackChecks => drop_stack_checks(function, conventions)?,
-            Upto::Frame => frame = Some(recover_frame(function, conventions)?),
+            Upto::Frame => {
+                if gather_constants(function, conventions)? {
+                    simplify_once(function, host)?;
+                }
+                frame = Some(recover_frame(function, conventions)?);
+            }
         }
     }
     Ok(Done {

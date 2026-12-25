@@ -17,6 +17,7 @@ use rustc_hash::FxHashMap;
 use crate::Stop;
 use crate::carried::{Carried, More, Place};
 use crate::dialect::{compute, constant_of, write_of};
+use crate::frame_sums::{Steps, both, steps_from};
 use crate::function::{Function, NewOp, Use, ValueId};
 use crate::kinds::opcode::INT_ADD;
 use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
@@ -67,7 +68,7 @@ impl Addresses {
 /// wide, read as a number that may be below zero. One that 64 bits do not
 /// hold is left to the Python, and so is one the pointer's own width does
 /// not hold.
-fn signed(step: Number, size: u32) -> Result<i64, Stop> {
+pub(crate) fn signed(step: Number, size: u32) -> Result<i64, Stop> {
     let stop = Stop::NotRepeated("a stack offset that 64 bits do not hold");
     // All ones, as wide as the pointer.
     let ones = mask(size)
@@ -147,6 +148,23 @@ fn is_kept(function: &Function, value: ValueId, conventions: &Conventions) -> Re
     })
 }
 
+/// `_keeps`: whether what the caller left in a register, or the stack guard,
+/// is kept at an address.
+pub(crate) fn keeps(
+    function: &Function,
+    address: ValueId,
+    conventions: &Conventions,
+) -> Result<bool, Stop> {
+    for reader in function.readers(address) {
+        let op = &function[reader.op];
+        if op.kind == STORE && reader.index == 0 && is_kept(function, op.operands[1], conventions)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// How many bytes a reader of a stack address loads from it or stores to it.
 /// None for a reader that does neither. The address is the first operand of
 /// both.
@@ -187,14 +205,14 @@ impl Slots {
         let mut escaped = BTreeSet::new();
         let mut kept = BTreeSet::new();
         for (value, offset) in &addresses.found {
+            if keeps(function, *value, conventions)? {
+                kept.insert(*offset);
+            }
             for reader in function.readers(*value) {
                 let op = &function[reader.op];
                 if let Some(size) = direct_access(function, reader)? {
                     let widest = direct.entry(*offset).or_insert(0);
                     *widest = size.max(*widest);
-                    if op.kind == STORE && is_kept(function, op.operands[1], conventions)? {
-                        kept.insert(*offset);
-                    }
                 } else if op.results == 0 || !addresses.holds(op.first_result) {
                     // Another stack address made from this one is no escape.
                     escaped.insert(*offset);
@@ -226,14 +244,29 @@ impl Slots {
             .any(|start| i128::from(*start) < stop && offset < self.reach(*start))
     }
 
-    /// `with_starts`: spans whose addresses are used, as where each starts
-    /// and stops, where one that is no beginning of an array reaches back
-    /// into the one before it.
-    fn with_starts(&self, spans: &mut [(i64, i64)]) {
-        let ends: BTreeSet<i64> = spans.iter().map(|(_, stop)| *stop).collect();
+    /// `whole_objects`: spans whose addresses are used, as where each starts
+    /// and stops, those that are parts of one object made to reach into each
+    /// other. `steps` says how an address at each start is moved on.
+    fn whole_objects(&self, spans: &mut [(i64, i64)], steps: &FxHashMap<i64, (i64, i64)>) {
+        let stops: FxHashMap<i64, i64> = spans.iter().copied().collect();
+        let ends: BTreeSet<i64> = stops.values().copied().collect();
         for (start, stop) in spans {
+            let mut least = 0;
+            if let Some((low, high)) = steps.get(start) {
+                least = *low;
+                // An index is added: the object is two steps of it long at
+                // the least, and goes on to where an array can begin.
+                while let Some(next) = stops.get(stop) {
+                    let short = stop.saturating_sub(*start) < high.saturating_mul(2);
+                    if *stop % self.word == 0 && !short {
+                        break;
+                    }
+                    *stop = *next;
+                }
+            }
             let long = stop.saturating_sub(*start) >= ARRAY;
-            if long && *start % self.word != 0 && ends.contains(start) {
+            let inside = least < 0 || (long && *start % self.word != 0);
+            if inside && ends.contains(start) {
                 *start -= 1;
             }
         }
@@ -243,7 +276,7 @@ impl Slots {
     /// many bytes it is: the slots whose address escaped, as far as each may
     /// reach, and those loaded from or stored to that lie within such an
     /// object. Where two overlap they are one: `joined`.
-    fn objects(&self) -> Result<Vec<(i64, i64)>, Stop> {
+    fn objects(&self, steps: &FxHashMap<i64, (i64, i64)>) -> Result<Vec<(i64, i64)>, Stop> {
         let too_far = Stop::NotRepeated("an object in the frame of too many bytes");
         // Each as where it starts and where it stops.
         let mut spans = Vec::with_capacity(self.escaped.len());
@@ -251,7 +284,7 @@ impl Slots {
             let after = start.checked_add(1).ok_or(too_far.clone())?;
             spans.push((*start, self.reach(*start).max(after)));
         }
-        self.with_starts(&mut spans);
+        self.whole_objects(&mut spans, steps);
         for (offset, size) in &self.direct {
             if self.in_memory(*offset, *size) {
                 let stop = offset.checked_add(i64::from(*size));
@@ -338,6 +371,22 @@ fn added(
     Ok(function.result(total))
 }
 
+/// By how much the addresses at each offset are moved on, the least and the
+/// most, for those that are.
+fn steps_of(
+    function: &Function,
+    addresses: &Addresses,
+) -> Result<FxHashMap<i64, (i64, i64)>, Stop> {
+    let mut found: FxHashMap<i64, (i64, i64)> = FxHashMap::default();
+    for (value, offset) in &addresses.found {
+        let known: Steps = found.get(offset).copied();
+        if let Some(steps) = both(known, steps_from(function, *value)?) {
+            found.insert(*offset, steps);
+        }
+    }
+    Ok(found)
+}
+
 /// `name_frame`: what is left in memory gets a name: a `high.var` for each
 /// object, put before everything else, which every stack address into the
 /// object is then made from. Gives where each object starts and how many
@@ -359,7 +408,7 @@ fn name_objects(
         .found
         .first()
         .map(|(value, _)| function[*value].ty);
-    let frame = slots.objects()?;
+    let frame = slots.objects(&steps_of(function, addresses)?)?;
     for (start, size) in frame.iter().copied() {
         let ty = ty.ok_or(Stop::Malformed("an object in a frame with no address"))?;
         let carried = function.records.id_of(Carried {
@@ -591,6 +640,7 @@ mod tests {
 
     #[test]
     fn a_long_object_that_starts_at_no_word_is_the_inside_of_the_one_before() {
+        let steps = FxHashMap::from_iter([(-88, (1, 54)), (-60, (-1, 1)), (-20, (1, 1))]);
         let objects = |escaped: &[i64], ordered: &[i64]| {
             let slots = Slots {
                 direct: FxHashMap::default(),
@@ -598,7 +648,7 @@ mod tests {
                 ordered: ordered.to_vec(),
                 word: 8,
             };
-            slots.objects().unwrap()
+            slots.objects(&steps).unwrap()
         };
         assert_eq!(objects(&[-40, -39], &[-40, -39, -8]), [(-40, 32)]);
         // One at a word's start, and one too short to be placed at one.
@@ -606,6 +656,11 @@ mod tests {
         assert_eq!(objects(&[-24, -23], &[-24, -23, -8]), [(-24, 1), (-23, 15)]);
         // What the caller left lies before it, which is no object.
         assert_eq!(objects(&[-39], &[-40, -39, -8]), [(-39, 31)]);
+        // Two rows of 54 bytes, one that is counted down from, and one an
+        // index is added to that another too short to be placed follows.
+        assert_eq!(objects(&[-88, -80, -40], &[-88, -80, -40, 0]), [(-88, 88)]);
+        assert_eq!(objects(&[-64, -60], &[-64, -60, -56]), [(-64, 8)]);
+        assert_eq!(objects(&[-20, -15], &[-20, -15, -8]), [(-20, 12)]);
     }
 
     #[test]

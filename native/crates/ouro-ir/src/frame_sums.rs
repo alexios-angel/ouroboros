@@ -1,0 +1,288 @@
+//! Sums with an address of the stack frame: what is added to where an object
+//! starts, and how far one more of each index moves on in it. The parts of
+//! `passes/frame.py` that [`crate::frame`] asks before it cuts the frame into
+//! objects.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::smallvec;
+
+use crate::Stop;
+use crate::carried::More;
+use crate::dialect::{compute, constant_of};
+use crate::frame::{keeps, signed};
+use crate::function::{Def, Function, OpId, Operands, ValueId};
+use crate::kinds::INPUT;
+use crate::kinds::opcode::{INT_2COMP, INT_ADD, INT_MULT, INT_SEXT, INT_ZEXT};
+use crate::number::Number;
+use crate::rules::{at, inputs_of};
+use crate::ssa::Conventions;
+
+/// How deep `weights` looks into what an index is worked out from.
+const DEPTH: u32 = 12;
+
+/// The least and the most of the steps an address moves on by, when it moves
+/// at all.
+pub(crate) type Steps = Option<(i64, i64)>;
+
+/// Two sets of steps taken together.
+pub(crate) fn both(a: Steps, b: Steps) -> Steps {
+    match (a, b) {
+        (Some((low, high)), Some((least, most))) => Some((low.min(least), high.max(most))),
+        _ => a.or(b),
+    }
+}
+
+fn too_large() -> Stop {
+    Stop::NotRepeated("a sum with a stack address that 64 bits do not hold")
+}
+
+/// `value` among `values`, once.
+fn add_once(values: &mut Vec<ValueId>, value: ValueId) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+/// `terms_of`: the terms a sum is of, and the constants among them.
+fn terms_of(function: &Function, value: ValueId) -> Result<(Vec<ValueId>, Vec<i64>), Stop> {
+    let (mut terms, mut numbers, mut waiting) = (Vec::new(), Vec::new(), vec![value]);
+    while let Some(term) = waiting.pop() {
+        if let Some(known) = function.constant(term) {
+            numbers.push(signed(known, function.size_of(term)?)?);
+        } else if let Some(sides) = inputs_of(function, term, INT_ADD) {
+            waiting.extend(sides.iter().rev());
+        } else {
+            terms.push(term);
+        }
+    }
+    Ok((terms, numbers))
+}
+
+/// What constants add up to.
+fn total_of(numbers: &[i64]) -> Result<i64, Stop> {
+    let sum = |total: i64, number: &i64| total.checked_add(*number);
+    numbers.iter().try_fold(0, sum).ok_or_else(too_large)
+}
+
+/// `_sums_with`: the sums `value` is a term of that something else than
+/// another sum reads, put into `found`.
+fn sums_with(function: &Function, value: ValueId, found: &mut Vec<ValueId>) {
+    let mut sums = Vec::new();
+    let mut by_itself = false;
+    for reader in function.readers(value) {
+        if function[reader.op].kind == INT_ADD {
+            add_once(&mut sums, function.result(reader.op));
+        } else {
+            by_itself = true;
+        }
+    }
+    for total in sums {
+        sums_with(function, total, found);
+    }
+    if by_itself {
+        add_once(found, value);
+    }
+}
+
+/// `gather_constants`: add what is constant in a sum with the stack pointer
+/// to that first, but for a sum with an address that is used by itself.
+/// Whether there was one.
+pub(crate) fn gather_constants(
+    function: &mut Function,
+    conventions: &Conventions,
+) -> Result<bool, Stop> {
+    let mut entries = Vec::new();
+    for block in function.blocks_in_order() {
+        for op in function.ops_of(block) {
+            if function[op].kind == INPUT
+                && function.carried(op)?.more == More::Place(conventions.pointer)
+            {
+                entries.push(function.result(op));
+            }
+        }
+    }
+    let mut changed = false;
+    for entry in entries {
+        let mut totals = Vec::new();
+        sums_with(function, entry, &mut totals);
+        let mut apart = Vec::new();
+        for one in totals.iter().copied().filter(|one| *one != entry) {
+            if terms_of(function, one)?.0 == [entry] && !keeps(function, one, conventions)? {
+                sums_with(function, one, &mut apart);
+            }
+        }
+        let apart: FxHashSet<ValueId> = apart.into_iter().collect();
+        for total in totals {
+            changed |= !apart.contains(&total) && gathered(function, total, entry)?;
+        }
+    }
+    Ok(changed)
+}
+
+/// `_gathered`: write a sum with the stack pointer at `entry` as the other
+/// terms, and that pointer and all the constants together. Whether they were
+/// apart.
+fn gathered(function: &mut Function, total: ValueId, entry: ValueId) -> Result<bool, Stop> {
+    let (terms, numbers) = terms_of(function, total)?;
+    let entries = terms.iter().filter(|term| **term == entry).count();
+    if numbers.len() < 2 || terms.len() < 2 || entries != 1 {
+        return Ok(false);
+    }
+    let owner = function
+        .maker(total)
+        .ok_or(Stop::Malformed("a sum no operation makes"))?;
+    let size = function.size_of(total)?;
+    // A step below zero is written as its own width writes it.
+    let step = Number::from(total_of(&numbers)? as u64);
+    if size > 8 {
+        return Err(Stop::NotRepeated("a stack address wider than 64 bits"));
+    }
+    let step = constant_of(function, step, size)?;
+    let inputs = [entry, function.result(step)];
+    let mut last = compute(function, INT_ADD, &inputs, u64::from(size))?;
+    let mut made = vec![step, last];
+    for term in terms.into_iter().filter(|term| *term != entry) {
+        let inputs = [function.result(last), term];
+        last = compute(function, INT_ADD, &inputs, u64::from(size))?;
+        made.push(last);
+    }
+    function.insert_all_before(&made, owner)?;
+    function.replace_all_uses_with(total, function.result(last));
+    forget(function, owner)?;
+    Ok(true)
+}
+
+/// `_forget`: take out a sum that nothing reads any more, and those it was
+/// made of.
+fn forget(function: &mut Function, op: OpId) -> Result<(), Stop> {
+    if function[op].kind != INT_ADD
+        || !function.is_in_a_block(op)
+        || function.is_read(function.result(op))
+    {
+        return Ok(());
+    }
+    let sides = function[op].operands.clone();
+    function.erase_op(op, true)?;
+    for side in sides {
+        if let Some(maker) = function.maker(side) {
+            forget(function, maker)?;
+        }
+    }
+    Ok(())
+}
+
+/// `steps_from`: how many bytes one more of each index is that is added to an
+/// address, and how far a loop moves on what began as that address.
+pub(crate) fn steps_from(function: &Function, value: ValueId) -> Result<Steps, Stop> {
+    let mut found = None;
+    let mut reached = vec![value];
+    let mut next = 0;
+    while let Some(one) = reached.get(next).copied() {
+        next += 1;
+        let mut totals = Vec::new();
+        sums_with(function, one, &mut totals);
+        totals.retain(|total| *total != one);
+        for total in &totals {
+            for step in weights(function, *total, one, DEPTH)?.into_values() {
+                found = both(found, Some((step, step)));
+            }
+        }
+        for argument in carried(function, one)? {
+            found = both(found, strides(function, argument)?);
+            add_once(&mut reached, argument);
+        }
+        for total in totals {
+            add_once(&mut reached, total);
+        }
+    }
+    Ok(found)
+}
+
+/// `_carried`: the arguments of blocks that `value` is handed on as.
+fn carried(function: &Function, value: ValueId) -> Result<Vec<ValueId>, Stop> {
+    let mut found = Vec::new();
+    for reader in function.readers(value) {
+        let Some(block) = function[reader.op].block else {
+            continue;
+        };
+        if function[reader.op].successors.is_empty() {
+            continue;
+        }
+        for edge in function.successor_edges(block) {
+            let arguments = &function[function.successor(edge)?].args;
+            for (argument, handed) in arguments.iter().zip(function.edge_operands(edge)?) {
+                if handed == value {
+                    add_once(&mut found, *argument);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// `_strides`: what is added to an argument of a block where it is handed on
+/// as itself.
+fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
+    let Def::Argument { block, index } = function[argument].def else {
+        return Err(Stop::Malformed("an argument of no block"));
+    };
+    let mut found = None;
+    for edge in function.predecessors(block)? {
+        let handed = at(&function.edge_operands(edge)?, index as usize)?;
+        let (terms, numbers) = terms_of(function, handed)?;
+        if terms == [argument] && !numbers.is_empty() {
+            let step = total_of(&numbers)?;
+            found = both(found, Some((step, step)));
+        }
+    }
+    Ok(found)
+}
+
+/// `weights`: by how much `value` grows with each thing it is worked out
+/// from, `base` left out: `8 * k + k` by nine with `k`.
+fn weights(
+    function: &Function,
+    value: ValueId,
+    base: ValueId,
+    depth: u32,
+) -> Result<FxHashMap<ValueId, i64>, Stop> {
+    let mut found = FxHashMap::default();
+    if value == base || function.constant(value).is_some() {
+        return Ok(found);
+    }
+    let Some((parts, times)) = parts_of(function, value)?.filter(|_| depth > 0) else {
+        found.insert(value, 1);
+        return Ok(found);
+    };
+    for part in parts {
+        for (one, step) in weights(function, part, base, depth - 1)? {
+            let sum = found.entry(one).or_insert(0);
+            let more = step.checked_mul(times).ok_or_else(too_large)?;
+            *sum = sum.checked_add(more).ok_or_else(too_large)?;
+        }
+    }
+    Ok(found)
+}
+
+/// What a value is the sum of, and how many times that sum it is. None for
+/// what is no such sum.
+fn parts_of(function: &Function, value: ValueId) -> Result<Option<(Operands, i64)>, Stop> {
+    let Some(maker) = function.maker(value) else {
+        return Ok(None);
+    };
+    let made = &function[maker];
+    let first = || at(&made.operands, 0);
+    Ok(match made.kind {
+        INT_ADD => Some((smallvec![first()?, at(&made.operands, 1)?], 1)),
+        INT_SEXT | INT_ZEXT => Some((smallvec![first()?], 1)),
+        INT_2COMP => Some((smallvec![first()?], -1)),
+        INT_MULT => match function.constant(at(&made.operands, 1)?) {
+            Some(known) => Some((
+                smallvec![first()?],
+                signed(known, function.size_of(value)?)?,
+            )),
+            None => None,
+        },
+        _ => None,
+    })
+}

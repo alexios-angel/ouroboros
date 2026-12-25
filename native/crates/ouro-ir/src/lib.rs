@@ -78,6 +78,7 @@ mod dominance;
 mod double_prec;
 mod folds;
 mod frame;
+mod frame_sums;
 mod function;
 mod heritage;
 pub mod kinds;
