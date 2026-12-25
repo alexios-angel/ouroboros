@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from tests.support import CORPUS, analysed
 from tests.unit.test_c_raise import high as printed
 from tests.unit.test_c_source import needs_clang, written
@@ -67,18 +68,90 @@ DOWN = {
         "*)32 = param_2; return (int32_t)(local_1 * 3);"
     ),
 }
+BACK = {
+    # What was stored is read from its place by what asks for it later,
+    "g = a * b; h = g > 9 ? 4 : g; return g;": (
+        "g = param_1 * param_2; h = (int32_t)g > 9 ? 4 : g; return (int32_t)g;"
+    ),
+    "int v = a * b; g = v; if (v > 9) h = 4; else h = v; return h - v;": (
+        "g = param_1 * param_2; if ((int32_t)g > 9) { h = 4; } else { h = g; } return "
+        "(int32_t)(h - g);"
+    ),
+    # and where it is a sum, so is what the test of a part of it asks,
+    "int v = a * b; g = v + 1; h = 2; if (v == -1) h = 3; return h;": (
+        "g = param_1 * param_2 + 1; h = 2; if (g == 0) { h = 3; } return (int32_t)h;"
+    ),
+    "int v = a * b; g = v + 1; h = 2; if (v < 5) h = 3; return h;": (
+        "int32_t local_1 = param_1 * param_2; g = local_1 + 1; h = 2; if (local_1 < 5) { h = "
+        "3; } return (int32_t)h;"
+    ),
+    # but not once the place has something else, on any way,
+    "int v = a * b; g = v; if (b > 1) g = 7; return g * 5 + v;": (
+        "uint32_t local_1 = param_1 * param_2; g = local_1; if (param_2 > 1) { g = 7; } "
+        "return (int32_t)(g * 5 + local_1);"
+    ),
+    "int v = a * b, i = 0; do { h = v * i; g = v; v += h + b; } while (++i < 3); return v + g;": (
+        "int32_t local_1 = 0; uint32_t local_2 = param_1 * param_2; do { h = local_2 * "
+        "local_1; g = local_2; local_1++; local_2 += h + param_2; } while (local_1 < 3); "
+        "return (int32_t)(local_2 + g);"
+    ),
+    "int v = a * b; g = v; int w = v * 3; g = 7; return w + g;": (
+        "uint32_t local_1 = param_1 * param_2; g = local_1; g = 7; return (int32_t)(local_1 *"
+        " 3 + g);"
+    ),
+    "int v = a * b; g = v; if (b > 1) h = v * 3; else { g = 5; h = v * 7; } return h + g;": (
+        "uint32_t local_1 = param_1 * param_2; g = local_1; if (param_2 > 1) { h = local_1 * "
+        "3; } else { g = 5; h = local_1 * 7; } return (int32_t)(h + g);"
+    ),
+    "int v = a * b; g = v; if (b > 1) { g = 5; h = v * 7; } else h = v * 3; return h + g;": (
+        "uint32_t local_1 = param_1 * param_2; g = local_1; if (param_2 > 1) { g = 5; h = "
+        "local_1 * 7; } else { h = local_1 * 3; } return (int32_t)(h + g);"
+    ),
+    # nor before it was stored there, nor on a way that does not pass the store,
+    "int v = a * b; h = 1; if (v == 3) h = 2; g = v + 1; return h;": (
+        "uint32_t local_1 = param_1 * param_2; h = 1; if (local_1 == 3) { h = 2; } g = "
+        "local_1 + 1; return (int32_t)h;"
+    ),
+    "int v = a * b; h = v * 3; g = v; return h;": (
+        "uint32_t local_1 = param_1 * param_2; h = local_1 * 3; g = local_1; return (int32_t)h;"
+    ),
+    "int v = a * b; if (b > 1) g = v; return v * 3;": (
+        "uint32_t local_1 = param_1 * param_2; if (param_2 > 1) { g = local_1; } return "
+        "(int32_t)(local_1 * 3);"
+    ),
+    # Numbers, parameters and what a loop goes by have a name as good as the place's,
+    "g = a; h = 7; m[1] = b ^ 7; return a * 3;": (
+        "g = param_1; h = 7; ((uint32_t *)m)[1] = param_2 ^ 0x7; return (int32_t)(param_1 * 3);"
+    ),
+    "int i = 0; h = 0; do { g = i; h += i * 3; i += 2; } while (i < b); return h;": (
+        "h = 0; int32_t local_1 = 0; do { g = local_1; h += local_1 * 3; local_1 += 2; } "
+        "while (local_1 < param_2); return (int32_t)h;"
+    ),
+    # and so has what is handed on.
+    "int x = 5; g = 1; if (a > 3) { int v = a * b; g = v; x = v; h = b; } return x + g;": (
+        "g = 1; uint32_t local_1; if (param_1 > 3) { local_1 = param_1 * param_2; g = "
+        "local_1; h = param_2; } else { local_1 = 5; } return (int32_t)(local_1 + g);"
+    ),
+    # Nor is it read where a call may have changed it.
+    "int abs(int); if (a != 77) return b; int v = a * b; g = v; h = abs(b); return v * 3;": (
+        "if (param_1 != 77) return param_2; uint32_t local_1 = param_1 * param_2; g = "
+        "local_1; h = abs(param_2); return (int32_t)(local_1 * 3);"
+    ),
+}
 
 
 @needs_clang
-def test_a_load_goes_down_past_what_leaves_its_place_alone(tmp_path: Path) -> None:
-    assert printed(tmp_path, DOWN) == DOWN
+@pytest.mark.parametrize("wanted", [DOWN, BACK], ids=["down", "back"])
+def test_memory_is_read_where_its_value_is_used(tmp_path: Path, wanted: dict[str, str]) -> None:
+    assert printed(tmp_path, wanted) == wanted
 
 
 @needs_clang
 def test_the_blocks_give_what_they_gave_before(tmp_path: Path) -> None:
-    functions = (f"long f{at}(int a, int b) {{ {body} }}\n" for at, body in enumerate(DOWN))
+    bodies = [*DOWN, *BACK]
+    functions = (f"long f{at}(int a, int b) {{ {body} }}\n" for at, body in enumerate(bodies))
     with written(tmp_path, f"int g, h, m[4];\n{''.join(functions)}") as program:
-        for at in range(len(DOWN)):
+        for at in range(len(bodies)):
             region = in_blocks(program, f"f{at}")[0].body
             before = answers(program, region)
             simplify_regions([region])

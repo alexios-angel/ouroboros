@@ -28,15 +28,13 @@ int32_t counted(uint32_t param_1)
 {
     o++;
     while (param_1 != 0) {
-        uint32_t local_1 = next();
-        n = local_1 + 1;
-        if (local_1 == 0xffffffff) break;
+        n = (uint32_t)next() + 1;
+        if (n == 0) break;
         if ((int32_t)n > 40 && (int32_t)n < 60) {
             o = n == 50;
         } else if (o == 0) {
-            uint32_t local_2 = j + 1;
-            j = local_2;
-            o = local_2;
+            j++;
+            o = j;
         }
         e += n == 11;
         y++;

@@ -76,26 +76,22 @@ int32_t squared(uint32_t param_1)
 
 int32_t turns(void)
 {
-    uint32_t local_1 = times + step;
-    times = local_1;
-    return local_1;
+    times += step;
+    return times;
 }
 
 int32_t tens(void)
 {
-    uint32_t local_1 = tens_times * 10;
-    tens_times = local_1;
-    return local_1;
+    tens_times *= 10;
+    return tens_times;
 }
 
 int32_t nested(void)
 {
-    uint32_t local_1 = nested_times;
-    nested_times = local_1 + 1;
-    if (local_1 == 0) return nested_times;
-    uint32_t local_2 = nested_nested_times + 2;
-    nested_nested_times = local_2;
-    return local_2;
+    nested_times++;
+    if (nested_times == 1) return nested_times;
+    nested_nested_times += 2;
+    return nested_nested_times;
 }
 
 int32_t summed(void)

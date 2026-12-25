@@ -5,19 +5,27 @@ values has each number read at one point and used at another, and where somethin
 in between, the number needs a name of its own: `v = g; h = 1; if (v > 9)`. A store to a
 place that is known leaves every other known place alone, so the load can go down to the
 statement its value ends up in: `h = 1; if (g > 9)`.
+
+What was just stored is at hand as well: `v = f(); g = v; if (v > 9)`. While the place holds
+it, whatever asks for it can read it there: `g = f(); if (g > 9)`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import NamedTuple
 
-from xdsl.ir import Operation, Region
+from xdsl.dialects import cf
+from xdsl.ir import Block, Operation, Region
+from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
-from ouroboros.dialects.pcode import LoadOp, StoreOp, constant
+from ouroboros.dialects.pcode import ConstOp, LoadOp, StoreOp, constant
+from ouroboros.passes.cfg_to_scf import predecessors
+from ouroboros.passes.rules import name_of
 from ouroboros.passes.simplify import apart
-from ouroboros.passes.statements import CALLS, STATEMENTS, bits_of
+from ouroboros.passes.statements import CALLS, LEAVES, STATEMENTS, bits_of
 
 
 class Stretch(NamedTuple):
@@ -88,8 +96,80 @@ def go_down(load: LoadOp, program: ProgramDB) -> None:
             block.insert_op_before(op, last)
 
 
+def since(store: StoreOp, at: Operation) -> Iterator[Operation | None]:
+    """What runs after a store on the ways from it to an operation, last first, and None for
+    a way that comes from the start of the function without passing the store."""
+    assert at.parent is not None
+    seen: set[Block] = set()
+    left: list[tuple[Block, Operation | None]] = [(at.parent, at.prev_op)]
+    while left:
+        block, op = left.pop()
+        while op is not None and op is not store:
+            yield op
+            op = op.prev_op
+        before = {edge.source for edge in predecessors(block)} if op is None else set()
+        if op is None and not before:
+            yield None
+        left += [(source, source.last_op) for source in before - seen]
+        seen |= before
+
+
+def holds(store: StoreOp, at: Operation, program: ProgramDB) -> bool:
+    """Whether every way to an operation comes from a store, with nothing after it that may
+    change what it wrote, or that works its value out anew."""
+    held = stretch(store, program)
+    return held is not None and not any(
+        op is None or op is store.value.owner or may_change(op, held, program)
+        for op in since(store, at)
+    )
+
+
+def asked_of_sum(store: StoreOp) -> list[tuple[Operation, int]]:
+    """The tests `v == n` where a store puts `v + k` away, each with `n + k`, if nothing else
+    reads `v`."""
+    base, added = apart(store.value)
+    if not added or isinstance(base.owner, (Block, *LEAVES)):
+        return []
+    found = []
+    for test in [use.operation for use in base.uses if use.operation is not store.value.owner]:
+        name = name_of(test.results[0]) if test.results else None
+        asked = constant(test.operands[1]) if name in ("INT_EQUAL", "INT_NOTEQUAL") else None
+        if asked is None:
+            return []
+        found.append((test, (asked + added) % (1 << bits_of(base))))
+    return found
+
+
+def read_back(store: StoreOp, program: ProgramDB) -> None:
+    """Have all that reads a value after it was stored read it from where it is, where that
+    spares it a variable."""
+    value = store.value
+    if isinstance(value.owner, (Block, *LEAVES)):
+        return
+    tests = asked_of_sum(store)
+    uses = [use for use in value.uses if use.operation is not store]
+    readers = [use.operation for use in uses] + [test for test, _ in tests]
+    if any(isinstance(op, cf.BranchOp | cf.ConditionalBranchOp) for op in readers):
+        return
+    if not all(holds(store, ends_up(op)[-1], program) for op in readers):
+        return
+    size = bits_of(value) // 8
+    for test, asked in tests:
+        number = ConstOp.of(asked, size)
+        Rewriter.insert_op(number, InsertPoint.before(test))
+        test.operands[0], test.operands[1] = value, number.result
+    for use in list(value.uses):
+        if use.operation is not store:
+            load = LoadOp.of(store.address, size)
+            Rewriter.insert_op(load, InsertPoint.before(use.operation))
+            use.operation.operands[use.index] = load.result
+
+
 def read_late(region: Region, program: ProgramDB) -> None:
     """Read memory where its value is used, as far as that is sure to be the same."""
+    for op in list(region.walk()):
+        if isinstance(op, StoreOp):
+            read_back(op, program)
     for op in list(region.walk()):
         if isinstance(op, LoadOp):
             go_down(op, program)
