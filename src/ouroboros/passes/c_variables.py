@@ -443,10 +443,9 @@ class Lives:
                 # What changes a variable by what it holds reads it too.
                 live = live | met
                 continue
-            if path(op)[1]:
-                raise Unfollowed  # Set on some ways through the expression only.
             self.sets[op] = (op.place, live, copied(op))
-            live = live - met
+            if not path(op)[1]:
+                live = live - met
         return live
 
     def loop(self, op: Loop, live: Live) -> Live:

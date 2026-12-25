@@ -2517,6 +2517,21 @@ def test_a_for_with_no_test_is_left_by_its_ways_out_alone(leaves: bool) -> None:
     assert needed == ({x, y, z} if leaves else {x, z})
 
 
+@pytest.mark.parametrize("sometimes", [False, True])
+def test_what_is_set_on_some_ways_only_is_needed_on_the_others(sometimes: bool) -> None:
+    """`z && (x = y); g(x);` and `(x = y) && z; g(x);`."""
+    f = Built()
+    x, y, z = (f.local(name) for name in "xyz")
+    if sometimes:
+        f.statement(f.binary("&&", f.read(z), f.assign(x, f.read(y))))
+    else:
+        f.statement(f.binary("&&", f.assign(x, f.read(y)), f.read(z)))
+    f.statement(f.call("g", f.read(x)))
+    lives = Lives(frozenset([x, y, z]))
+    assert lives.walked(list(f.body.ops)) == ({x, y, z} if sometimes else {y, z})
+    assert list(lives.sets.values()) == [(x, {x} if sometimes else {x, z}, y)]
+
+
 def test_variables_are_numbered_again_in_the_order_they_are_used() -> None:
     f = Built()
     n, seventh, third = f.local("n"), f.local("local_7"), f.local("local_3")
