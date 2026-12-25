@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 import ouroboros.abi.printf as printf
@@ -92,6 +92,14 @@ def tree(value: SSAValue) -> list[Operation]:
     if not isinstance(op, Operation) or isinstance(op, c.LocalOp | c.ParamOp):
         return []
     return [op, *(found for operand in op.operands for found in tree(operand))]
+
+
+def taken(block: Block) -> list[Operation]:
+    """The operations of a block, taken out of it."""
+    ops = list(block.ops)
+    for op in ops:
+        op.detach()
+    return ops
 
 
 def expression(region: Region) -> Operation | None:

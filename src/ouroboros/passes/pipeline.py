@@ -67,6 +67,7 @@ HIGH_PASSES = (
     "c_operators",
     "c_loops",
     "c_main",
+    "c_flat",
     "c_declare",
     "c_convert",
 )
@@ -75,9 +76,16 @@ HIGH_PASSES = (
 # so that a variable a `swap` or a rotation takes the place of is gone by then, and each
 # function declares its own.
 _MAIN = HIGH_PASSES.index("c_main")
-ABSTRACT_PASSES = (*HIGH_PASSES[:_MAIN], "cs", "c_main", "cs_parts", *HIGH_PASSES[_MAIN + 1 :])
+ABSTRACT_PASSES = (
+    *HIGH_PASSES[:_MAIN],
+    "cs",
+    "c_main",
+    "c_flat",
+    "cs_parts",
+    *HIGH_PASSES[_MAIN + 2 :],
+)
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 91
+PASS_SET_VERSION = 92
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at

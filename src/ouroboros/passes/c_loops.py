@@ -119,13 +119,24 @@ def gathered(loop: c.WhileOp) -> None:
     value to the test goes: `v = f(); *p = v; if (v < 0) break;` is `if ((*p = f()) < 0)
     break;`, and `v = *p; *p = v - 1; if (v < 1) break;` is `if ((*p)-- < 1) break;`."""
     guard = early_way_out(loop)
-    if guard is None:
-        return
-    before = list(takewhile(lambda op: op is not guard, loop.body.block.ops))
+    if guard is not None:
+        set_inside(statements_before(guard), guard.cond)
+
+
+def statements_before(branch: c.IfOp) -> list[Operation]:
+    """The statements that come before an `if` in its block."""
+    block = branch.parent_block()
+    assert block is not None
+    return list(takewhile(lambda op: op is not branch, block.ops))
+
+
+def set_inside(before: list[Operation], test: Region) -> None:
+    """Take the one or two statements right before a test into it, where they set what it
+    asks for."""
     if len(before) == 1:
-        kept(before[0], guard.cond)
+        kept(before[0], test)
     elif len(before) == 2:
-        carried(*before, guard.cond)
+        carried(*before, test)
 
 
 def kept(setting: Operation, test: Region) -> None:

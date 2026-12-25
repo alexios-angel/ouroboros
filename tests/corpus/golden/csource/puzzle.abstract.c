@@ -27,9 +27,7 @@ int32_t next(void)
 int32_t counted(uint32_t param_1)
 {
     o++;
-    while (param_1 != 0) {
-        n = (uint32_t)next() + 1;
-        if (n == 0) break;
+    while (param_1 != 0 && (n = (uint32_t)next() + 1) != 0) {
         if ((int32_t)n > 40 && (int32_t)n < 60) {
             o = n == 50;
         } else if (o == 0) {
@@ -90,12 +88,11 @@ int32_t within(uint32_t param_1, int32_t param_2)
 
 int32_t both(int32_t param_1, int32_t param_2)
 {
-    if (param_1 > 0) {
-        int32_t local_1 = param_2 * 2;
-        if (local_1 > 5) {
-            puts("both");
-            g += local_1;
-        }
+    int32_t local_1;
+
+    if (param_1 > 0 && (local_1 = param_2 * 2) > 5) {
+        puts("both");
+        g += local_1;
     }
     if (param_2 < param_1) {
         printf("%d\n", param_1);
