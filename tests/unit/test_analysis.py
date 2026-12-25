@@ -417,6 +417,24 @@ def put_in(program: ProgramDB, symbols: dict[int, tuple[Any, int]], made: dict[i
         program.add_xref(address, address, "call" if how == CALLED else "data")
 
 
+@pytest.mark.parametrize("writable", [False, True])
+def test_a_text_that_ends_another_begins_no_object(writable: bool, tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.set_meta("language", X64)
+        program.add_segment("data", 0x1000, 0x40, 0, 0, writable=writable)
+        program.add_patch(0x1000, b"\0\0\0\0i%s1G0\0%d\0")
+        for address in (0x1004, 0x1007, 0x100B):
+            program.add_xref(address, address, "data")
+        ram = SimpleNamespace(default_space=SimpleNamespace(index=1))
+        taken = (4, [(1, None, (Varnode(0, at, 8),)) for at in (0x1004, 0x1007, 0x100B)])
+        analysis: Any = SimpleNamespace(
+            program=program, laid_out={}, language=ram, pcode=lambda _: taken
+        )
+        found = {object_at(analysis, address) for address in range(0x1000, 0x1040)}
+        starts = sorted(whole.address for whole in found if whole is not None)
+        assert starts == [0x1000, 0x1004, *([0x1007] if writable else []), 0x100B]
+
+
 @pytest.mark.parametrize("case", LAYOUTS)
 def test_an_object_runs_to_the_next_thing_the_file_or_the_code_knows(
     case: str, tmp_path: Path

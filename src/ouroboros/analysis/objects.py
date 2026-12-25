@@ -179,11 +179,22 @@ def _starts(analysis: Analysis, low: int, high: int) -> list[int]:
             # It may be the first half of a reference to another address.
             continue
         taken = _is_taken(analysis, target)
+        if walked and _ends_the_text(analysis, starts[-1], target):
+            continue
         if taken or not walked:
             starts.append(target)
         walked |= taken
     analysis.laid_out[low, high] = [*starts, high]
     return analysis.laid_out[low, high]
+
+
+def _ends_the_text(analysis: Analysis, start: int, target: int) -> bool:
+    """Whether `target` lies in the text that begins at `start`: a linker keeps a text that is
+    the end of another there."""
+    segment = analysis.program.segment_at(start)
+    if segment is None or segment.writable:
+        return False
+    return 0 not in analysis.program.read(start, target - start)
 
 
 def _is_taken(analysis: Analysis, target: int) -> bool:
