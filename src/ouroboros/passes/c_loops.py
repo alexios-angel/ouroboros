@@ -231,15 +231,38 @@ def meets(op: Operation, x: SSAValue, calls: bool) -> bool:
     return calls or not (variable(x) or (isinstance(op, c.ReadOp) and apart(op.place, x)))
 
 
+def uncast(address: SSAValue) -> SSAValue:
+    """What an address is made of by casts that keep all of it."""
+    while isinstance(made := address.owner, c.CastOp) and bits(made.operand) in (0, 64):
+        address = made.operand
+    return address
+
+
+def spot(place: SSAValue) -> tuple[SSAValue | None, int] | None:
+    """Where a place is: how many bytes past what a variable holds or an array starts at, or,
+    with None for that, its address."""
+    owner = place.owner
+    if isinstance(owner, c.NameOp):
+        return None if owner.address is None else (None, owner.address.data)
+    if not isinstance(owner, c.DerefOp):
+        return None
+    base, past = uncast(owner.pointer), 0
+    if isinstance(total := base.owner, c.BinaryOp) and total.op.data == "+" and bits(base) == 64:
+        base, past = uncast(total.lhs), fit(number(total.rhs) or 0, (64, True, 0))
+        if number(total.rhs) is None:
+            return None
+    read = base.owner
+    own = isinstance(read, c.ReadOp) and isinstance(read.place.owner, c.LocalOp | c.ParamOp)
+    return (read.place, past) if own else None
+
+
 def apart(a: SSAValue, b: SSAValue) -> bool:
-    """Whether two places are whole numbers the program names, of which neither reaches into
-    the other."""
-    x, y = a.owner, b.owner
-    if not isinstance(x, c.NameOp) or not isinstance(y, c.NameOp) or not bits(a) or not bits(b):
+    """Whether two places are whole numbers at addresses the program names, or at so many
+    bytes from the same one, of which neither reaches into the other."""
+    x, y = spot(a), spot(b)
+    if x is None or y is None or x[0] is not y[0] or not bits(a) or not bits(b):
         return False
-    if x.address is None or y.address is None:
-        return False
-    first, second = sorted([(x.address.data * 8, bits(a)), (y.address.data * 8, bits(b))])
+    first, second = sorted([(x[1] * 8, bits(a)), (y[1] * 8, bits(b))])
     return sum(first) <= second[0]
 
 

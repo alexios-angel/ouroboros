@@ -191,3 +191,33 @@ def test_a_test_turned_round_asks_the_same() -> None:
 
     assert nine(">") == "y = 5; while (9 > x) {"
     assert nine(">=").startswith("if (x < 9) {")
+
+
+def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
+    """`while (1) { *(p + a) = x; if (*(p + a) == *(q + b)) break; s(); }`, whose first two
+    statements are one where neither place reaches into the other."""
+
+    def joined(a: int, b: int, other: bool = False) -> bool:
+        f, wide = Turn(), c.IntType.of(64)
+        p, q = f.local("p", wide), f.local("q", wide)
+
+        def slot(base: SSAValue, past: int) -> SSAValue:
+            total = c.BinaryOp(
+                operands=[f.read(base), f.const(past % 2**64, wide)],
+                properties={"op": c.StringAttr("+")},
+                result_types=[wide],
+            )
+            pointer = c.CastOp(operands=[f.add(total)], result_types=[c.PointerType(U32)])
+            place = c.DerefOp(operands=[f.add(pointer)], result_types=[c.LValueType(U32)])
+            return f.add(place)
+
+        with f.loop(f.const(1)):
+            f.statement(f.assign(slot(p, a), f.read(f.x)))
+            asked = f.read(slot(p, a))
+            with f.branch(f.binary("==", asked, f.read(slot(q if other else p, b)))):
+                f.jump(c.BreakOp)
+            f.statement(f.call("s"))
+        return "while (1)" not in f.printed("c_operators", "c_loops")
+
+    assert joined(8, 12) and joined(8, 4) and joined(0, -4)
+    assert not (joined(8, 10) or joined(8, 5) or joined(0, -2) or joined(8, 12, other=True))

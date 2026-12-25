@@ -16,7 +16,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.dialects import c
 from ouroboros.passes.c_build import TreeBuilder
 from ouroboros.passes.c_idioms import bits, expression, number, reads, tree, variable
-from ouroboros.passes.c_loops import always_works, sets
+from ouroboros.passes.c_loops import always_works, sets, uncast
 from ouroboros.passes.c_pointers import INT
 from ouroboros.passes.c_variables import assignment
 from ouroboros.passes.cs_loops import copy_of, positive, times
@@ -53,13 +53,6 @@ def counts_up(loop: c.ForOp) -> tuple[SSAValue, SSAValue] | None:
     kind = c.bare(test.rhs.type)
     whole = isinstance(kind, c.IntType) and (number(test.rhs) is not None or not kind.signed.data)
     return (index, test.rhs) if whole else None
-
-
-def uncast(address: SSAValue) -> SSAValue:
-    """What an address is made of by casts that keep all of it."""
-    while isinstance(cast := address.owner, c.CastOp) and bits(cast.operand) in (0, 64):
-        address = cast.operand
-    return address
 
 
 def element_of(place: SSAValue, index: SSAValue, size: int) -> SSAValue | None:
