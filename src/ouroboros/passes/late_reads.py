@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from xdsl.dialects import cf
-from xdsl.ir import Block, Operation, Region
+from xdsl.ir import Block, Operation, Region, Use
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.db.program import ProgramDB
@@ -69,9 +69,10 @@ def may_change(op: Operation, held: Stretch, program: ProgramDB) -> bool:
 
 def ends_up(op: Operation) -> list[Operation]:
     """An operation, each one that alone reads what the one before it gives, and last the
-    statement the value ends up in, or what is read more than once or in another block."""
+    statement the value ends up in, or what is read more than once or in another block, or
+    reads memory itself."""
     found = [op]
-    while found[-1].results and not isinstance(found[-1], (STATEMENTS, CALLS)):
+    while found[-1].results and not isinstance(found[-1], (STATEMENTS, CALLS, LoadOp)):
         use = found[-1].results[0].get_unique_use()
         if use is None or use.operation.parent is not op.parent:
             break
@@ -82,18 +83,23 @@ def ends_up(op: Operation) -> list[Operation]:
 def go_down(load: LoadOp, program: ProgramDB) -> None:
     """Move a load, with what its value goes through, down to the statement that ends up with
     it, where a store stands in between and leaves what is read alone."""
-    held, block = stretch(load, program), load.parent
-    *moved, last = ends_up(load)
-    if held is None or block is None or not moved:
+    held, block, use = stretch(load, program), load.parent, load.result.get_unique_use()
+    if held is None or block is None or use is None or use.operation.parent is not block:
         return
+    *moved, last = load, *ends_up(use.operation)
     ops = list(block.ops)
     between = ops[ops.index(load) : ops.index(last)]
     if any(may_change(op, held, program) for op in between):
         return
     if any(isinstance(op, StoreOp) for op in between):
-        for op in moved:
-            op.detach()
-            block.insert_op_before(op, last)
+        put_down(moved, last)
+
+
+def put_down(moved: list[Operation], last: Operation) -> None:
+    """Have operations stand right before the one that ends up with what they give."""
+    for op in moved:
+        op.detach()
+        Rewriter.insert_op(op, InsertPoint.before(last))
 
 
 def since(store: StoreOp, at: Operation) -> Iterator[Operation | None]:
@@ -140,6 +146,16 @@ def asked_of_sum(store: StoreOp) -> list[tuple[Operation, int]]:
     return found
 
 
+def read_from(store: StoreOp, use: Use) -> None:
+    """Have an operand be what a store put away, read from there."""
+    # What was worked out of the value before the store has to come after it now.
+    *moved, last = ends_up(use.operation)
+    put_down(moved, last)
+    load = LoadOp.of(store.address, bits_of(store.value) // 8)
+    Rewriter.insert_op(load, InsertPoint.before(use.operation))
+    use.operation.operands[use.index] = load.result
+
+
 def read_back(store: StoreOp, program: ProgramDB) -> None:
     """Have all that reads a value after it was stored read it from where it is, where that
     spares it a variable."""
@@ -160,9 +176,7 @@ def read_back(store: StoreOp, program: ProgramDB) -> None:
         test.operands[0], test.operands[1] = value, number.result
     for use in list(value.uses):
         if use.operation is not store:
-            load = LoadOp.of(store.address, size)
-            Rewriter.insert_op(load, InsertPoint.before(use.operation))
-            use.operation.operands[use.index] = load.result
+            read_from(store, use)
 
 
 def read_late(region: Region, program: ProgramDB) -> None:

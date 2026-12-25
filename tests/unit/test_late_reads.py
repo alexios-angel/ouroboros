@@ -45,6 +45,13 @@ DOWN = {
         "g = param_2; uint32_t local_1 = g; h = param_1; g = 4; return (int32_t)(local_1 * 3 "
         "+ h + g);"
     ),
+    # What is read of memory by way of what was read stays where it is,
+    "m[1] = a; m[2] = 5; g = 1; long p = (long)m; int v = *(int *)(p + g * 4); m[1] = b; "
+    "return v * 3;": (
+        "((uint32_t *)m)[1] = param_1; ((uint32_t *)m)[2] = 5; g = 1; uint32_t local_1 = "
+        "*(uint32_t *)((int64_t)(int32_t)(g * 4) + (uint64_t)m); ((uint32_t *)m)[1] = "
+        "param_2; return (int32_t)(local_1 * 3);"
+    ),
     # A store to the same bytes, or to some of them, is not passed,
     "g = a; int v = g; g = b; return v * 3 + g;": (
         "g = param_1; uint32_t local_1 = g; g = param_2; return (int32_t)(local_1 * 3 + g);"
@@ -76,6 +83,13 @@ BACK = {
     "int v = a * b; g = v; if (v > 9) h = 4; else h = v; return h - v;": (
         "g = param_1 * param_2; if ((int32_t)g > 9) { h = 4; } else { h = g; } return "
         "(int32_t)(h - g);"
+    ),
+    # by what was worked out of it before the store as well,
+    "int v = a * b; long w = v * 3L; g = v; h = 1; return w;": (
+        "g = param_1 * param_2; h = 1; return (int64_t)(int32_t)g * 3;"
+    ),
+    "int v = a * b; int w = v ^ 5; g = v; h = 1; return w * 7;": (
+        "g = param_1 * param_2; h = 1; return (int32_t)((g ^ 0x5) * 7);"
     ),
     # and where it is a sum, so is what the test of a part of it asks,
     "int v = a * b; g = v + 1; h = 2; if (v == -1) h = 3; return h;": (
