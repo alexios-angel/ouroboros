@@ -340,15 +340,16 @@ class Unfollowed(Exception):
     """A statement the walk of what is read where does not follow."""
 
 
-def followed(place: SSAValue) -> bool:
-    """Whether a variable is only read and set by plain assignments, so that a walk of
-    its statements sees all it does."""
+def followed(place: SSAValue, steps: bool = False) -> bool:
+    """Whether a variable is only read and set by plain assignments, or with `steps` by any
+    and by `x++`, so that a walk of its statements sees all it does."""
     owner = place.owner
     if not variable(place) or (isinstance(owner, c.LocalOp) and owner.init.blocks):
         return False
     return all(
         isinstance(use.operation, c.ReadOp)
-        or (isinstance(use.operation, c.AssignOp) and not use.operation.op.data)
+        or (isinstance(use.operation, c.AssignOp) and (steps or not use.operation.op.data))
+        or (steps and isinstance(use.operation, c.StepOp))
         for use in place.uses
     )
 
@@ -509,13 +510,12 @@ def unset_at(function: c.FuncOp, at: Operation) -> Live:
         return places
 
 
-def lived(function: c.FuncOp) -> Sets | None:
+def lives_of(function: c.FuncOp, steps: bool = False) -> Lives | None:
     """What `Lives` finds of a function, a parameter set where it starts; None where it
-    has a statement the walk does not follow."""
+    has a statement the walk does not follow. `steps` is what `followed` takes."""
     body = function.body.block
-    lives = Lives(
-        frozenset(op.results[0] for op in body.ops if op.results and followed(op.results[0]))
-    )
+    made = (op.results[0] for op in body.ops if op.results)
+    lives = Lives(frozenset(place for place in made if followed(place, steps)))
     try:
         start = lives.walked(list(body.ops))
     except Unfollowed:
@@ -523,7 +523,7 @@ def lived(function: c.FuncOp) -> Sets | None:
     for op in body.ops:
         if isinstance(op, c.ParamOp) and op.result in lives.places:
             lives.sets[op] = (op.result, start, None)
-    return lives.sets
+    return lives
 
 
 def meet(sets: Sets, a: SSAValue, b: SSAValue) -> bool:
@@ -622,7 +622,8 @@ class Coalesce:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
-        sets = lived(function)
+        lives = lives_of(function)
+        sets = None if lives is None else lives.sets
         # Each turn takes a variable away, or is the last.
         for _ in range(len(function.body.block.ops)):
             if sets is None:

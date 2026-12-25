@@ -444,8 +444,11 @@ def test_a_loop_that_begins_or_ends_by_leaving_tests_there() -> None:
     assert "while (x < 10)" in leaving(first=True, extra=c.ContinueOp).printed("c_loops")
     # Another way out does without what is set on this one, and a `continue` would go to
     # the test of a `do`: they keep the loop as it was.
-    for f in (leaving(True, c.BreakOp), leaving(False, c.BreakOp), leaving(False, c.ContinueOp)):
+    for f in (leaving(False, c.BreakOp), leaving(False, c.ContinueOp)):
         assert "while (1)" in f.printed("c_loops")
+    other = leaving(True, c.BreakOp).printed("c_loops")
+    assert "    do {\n        if (x >= 10) {\n            y = 1;\n            break;\n" in other
+    assert other.endswith("        x = x + 2;\n    } while (!y);\n}\n")
     assert "while (1)" in leaving(False, c.ContinueOp, sets=False).printed("c_loops")
     # Where nothing is set, the ways out are alike.
     assert (

@@ -13,7 +13,7 @@ from xdsl.ir import Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects import c
+from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import COMPARE, fit
 from ouroboros.passes.c_idioms import (
     STEPS,
@@ -34,8 +34,10 @@ from ouroboros.passes.c_idioms import (
     variable,
 )
 from ouroboros.passes.c_variables import (
+    Lives,
     assignment,
     effects,
+    lives_of,
     memory,
     movable,
     returned,
@@ -255,6 +257,64 @@ def set_at(made: c.AssignOp | c.StepOp, read: c.ReadOp) -> None:
     Rewriter.erase_op(statement)
 
 
+def always_works(ops: list[Operation]) -> bool:
+    """Whether operations do nothing but work a value out of numbers, of variables and of
+    what the program names, so that they can be done where nobody asks for the value."""
+    follows = c.DerefOp, c.SubscriptOp, c.MemberOp, c.CallOp, cs.ApplyOp
+    divides = (isinstance(op, c.BinaryOp) and op.op.data in ("/", "%") for op in ops)
+    return not (effects(ops) or any(isinstance(op, follows) for op in ops) or any(divides))
+
+
+def setting(statement: Operation) -> c.AssignOp | c.StepOp | None:
+    """The `x = e` or `x++` a statement is."""
+    made = expression(statement.value) if isinstance(statement, c.ExprOp) else None
+    return made if isinstance(made, c.StepOp) else assignment(statement)
+
+
+def asks_of_next(read: c.ReadOp, made: c.AssignOp | c.StepOp) -> bool:
+    """Whether a test only asks `x == 6` of what is about to be one more or less, or `x !=
+    6`: it then asks `x == 7` instead, of the new value."""
+    use = read.result.get_unique_use()
+    test = None if use is None else use.operation
+    if not isinstance(made, c.StepOp) or not isinstance(test, c.BinaryOp):
+        return False
+    last, kind = number(test.rhs), c.bare(test.rhs.type)
+    if test.op.data not in ("==", "!=") or test.lhs is not read.result or last is None:
+        return False
+    if not isinstance(kind, c.IntType) or test.lhs.type != test.rhs.type:
+        return False
+    by = 1 if made.op.data == "+" else -1
+    after = c.ConstOp(
+        properties={"value": IntAttr((last + by) % (1 << kind.bits.data))},
+        result_types=[test.rhs.type],
+    )
+    Rewriter.replace_op(cast(Operation, test.rhs.owner), after)
+    return True
+
+
+def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
+    """`while (1) { a; if (t) break; x = k; }` as `while (1) { a; x = k; if (t) break; }`,
+    which ends with its test, where only the next turn reads `x`."""
+    block = loop.body.block
+    last = list(takewhile(setting, reversed(list(block.ops))))
+    guard = way_out(loop, last[-1].prev_op) if last else None
+    if guard is None or guard_of(loop, False) is not None or jumps(loop, c.ContinueOp):
+        return
+    if lives is None or c.lone(guard.then.block) is None:
+        return
+    made = {assign.place: assign for op in last if (assign := setting(op)) is not None}
+    if len(made) != len(last) or not all(always_works(work_of(assign)) for assign in made.values()):
+        return
+    asked = list(guard.cond.walk())
+    if effects(asked) or not made.keys() <= lives.places - lives.after.get(loop, lives.places):
+        return
+    read = [op for op in asked if isinstance(op, c.ReadOp) and op.place in made]
+    if read and not (len(read) == 1 and asks_of_next(read[0], made[read[0].place])):
+        return
+    guard.detach()
+    block.add_op(guard)
+
+
 def promoted(loop: c.WhileOp) -> None:
     """`while (1) { if (!t) { a; break; } ... }` as `while (t) { ... } a;`, and
     `while (1) { ...; if (!t) { a; break; } }` as `do { ... } while (t); a;`. Where
@@ -461,10 +521,12 @@ class Loops:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
+        lives = lives_of(function, steps=True)
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 set_before(op)
                 gathered(op)
+                set_early(op, lives)
                 promoted(op)
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):
