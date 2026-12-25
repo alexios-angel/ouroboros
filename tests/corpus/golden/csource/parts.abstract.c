@@ -25,7 +25,10 @@ static uint32_t primes_part_1(uint32_t local_2, int32_t local_4)
         }
         local_5++;
     }
-    return local_6 != 0 ? local_2 + local_4 : local_2;
+    if (local_6 != 0) {
+        local_2 += local_4;
+    }
+    return local_2;
 }
 
 int32_t primes(int32_t param_1, int32_t param_2)
@@ -96,7 +99,9 @@ int32_t widest(uint32_t *param_1, int32_t param_2, int32_t param_3)
         for (int32_t local_3 = 0; local_3 < param_2; local_3++) {
             widest_part_1(frame_60, (int32_t)param_1[(int32_t)(local_1 * param_2 + local_3)]);
         }
-        local_2 = frame_60[2] != 0 && local_2 < (int32_t)(frame_60[1] - frame_60[0]) ? frame_60[1] - frame_60[0] : local_2;
+        if (frame_60[2] != 0 && local_2 < (int32_t)(frame_60[1] - frame_60[0])) {
+            local_2 = frame_60[1] - frame_60[0];
+        }
     }
     return local_2;
 }
@@ -144,7 +149,9 @@ static uint32_t squares_part_1(int32_t local_1, uint32_t local_2, int32_t local_
 {
     if (local_1 * local_1 + local_3 * local_3 == local_4 * local_4) {
         for (int32_t local_5 = local_1; local_5 > 1; local_5--) {
-            local_2 = (uint32_t)(local_1 % local_5) == 0 && (uint32_t)(local_3 % local_5) == 0 && (uint32_t)(local_4 % local_5) == 0 ? local_2 + 100 : local_2;
+            if ((uint32_t)(local_1 % local_5) == 0 && (uint32_t)(local_3 % local_5) == 0 && (uint32_t)(local_4 % local_5) == 0) {
+                local_2 += 100;
+            }
         }
         local_2++;
     }

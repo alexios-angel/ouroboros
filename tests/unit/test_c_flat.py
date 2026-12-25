@@ -154,10 +154,62 @@ ROWS = {
         "(param_2 > 9) { h = param_1; } else { g = 6; } return (int32_t)h;"
     ),
 }
+CHOICES = {
+    # A choice that leaves a variable as it is on one side is an `if`,
+    "int x = 0; for (int i = 0; i < b; i++) x = i & a ? x + i : x; return x;": (
+        "int32_t local_2 = 0; for (int32_t local_1 = 0; local_1 < param_2; local_1++) { if "
+        "((local_1 & param_1) != 0) { local_2 += local_1; } } return local_2;"
+    ),
+    "int x = 0; for (int i = 0; i < b; i++) x = i & a ? x + 1 : x; return x;": (
+        "int32_t local_2 = 0; for (int32_t local_1 = 0; local_1 < param_2; local_1++) { if "
+        "((local_1 & param_1) != 0) { local_2++; } } return local_2;"
+    ),
+    "int x = 5; for (int i = 0; i < b; i++) { g = i; x = i & a ? x : i; h = x; } return x;": (
+        "int32_t local_2 = 5; for (int32_t local_1 = 0; local_1 < param_2; local_1++) { g = "
+        "local_1; if ((local_1 & param_1) == 0) { local_2 = local_1; } h = local_2; } return "
+        "local_2;"
+    ),
+    # and so is one that leaves a place in memory as it is.
+    "m[1] = 6; m[a & 3] = b > 7 ? a : m[a & 3]; return m[1];": (
+        "((uint32_t *)m)[1] = 6; if (param_2 > 7) { ((uint32_t *)m)[param_1 & 0x3] = param_1;"
+        " } return (int32_t)((uint32_t *)m)[1];"
+    ),
+    # What is all the second arm does is an `else if`,
+    "g = 1; if (a > 3) { g = 4; h = b; } else h = b > 7 ? a : 9; return g;": (
+        "g = 1; if (param_1 > 3) { g = 4; h = param_2; } else if (param_2 > 7) { h = param_1;"
+        " } else { h = 9; } return (int32_t)g;"
+    ),
+    "g = h = 1; if (a > 3) { g = 4; h = b; } else h = b > 7 ? a : h; return g * h;": (
+        "h = 1; g = 1; if (param_1 > 3) { g = 4; h = param_2; } else if (param_2 > 7) { h = "
+        "param_1; } return (int32_t)(g * h);"
+    ),
+    "char c = 0; g = 1; if (a > 3) g = 4; else c = b > 7 ? a : 9; return c * 5 + g;": (
+        "g = 1; int8_t local_1; if (param_1 > 3) { g = 4; local_1 = 0; } else if (param_2 > "
+        "7) { local_1 = (uint8_t)param_1; } else { local_1 = 9; } return "
+        "(int32_t)((int32_t)local_1 * 5 + g);"
+    ),
+    # and so is what is all the first arm does,
+    "g = 1; if (a > 3) h = b > 7 ? a : 9; else { g = 4; h = b; } return g;": (
+        "g = 1; if (param_1 <= 3) { g = 4; h = param_2; } else if (param_2 > 7) { h = "
+        "param_1; } else { h = 9; } return (int32_t)g;"
+    ),
+    # but not with something else to do, or in an `if` with one arm.
+    "g = 1; if (a > 3) { g = 4; h = b; } else { h = b > 7 ? a : 9; g = 2; } return g;": (
+        "g = 1; if (param_1 > 3) { g = 4; h = param_2; } else { h = param_2 > 7 ? param_1 : "
+        "9; g = 2; } return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) { g = 4; h = b; } else { g = 2; h = b > 7 ? a : 9; } return g;": (
+        "g = 1; if (param_1 > 3) { g = 4; h = param_2; } else { g = 2; h = param_2 > 7 ? "
+        "param_1 : 9; } return (int32_t)g;"
+    ),
+    "h = 1; if (a > 3) h = b > 7 ? a * 3 : 9; return h;": (
+        "h = 1; if (param_1 > 3) { h = param_2 > 7 ? param_1 * 3 : 9; } return (int32_t)h;"
+    ),
+}
 
 
 @needs_clang
-@pytest.mark.parametrize("wanted", [ASKED, ROWS], ids=["asked", "rows"])
+@pytest.mark.parametrize("wanted", [ASKED, ROWS, CHOICES], ids=["asked", "rows", "choices"])
 def test_what_stands_one_in_another_stands_side_by_side(
     tmp_path: Path, wanted: dict[str, str]
 ) -> None:
@@ -192,3 +244,15 @@ def ways_out() -> Built:
 
 def test_a_way_out_stays_where_there_is_no_test_or_more_to_do() -> None:
     assert ways_out().printed("c_flat") == ways_out().printed()
+
+
+def test_a_side_of_a_choice_keeps_the_type_of_the_choice() -> None:
+    f = Built()
+    wide, x = f.local("wide", c.IntType.of(64)), f.local("x", c.IntType.of(32, signed=True))
+    either(
+        f,
+        f.call("a"),
+        lambda: f.statement(f.call("s")),
+        lambda: f.statement(f.assign(wide, f.select(f.call("t"), f.read(x), f.const(5)))),
+    )
+    assert "wide = (uint32_t)x;" in f.printed("c_flat")

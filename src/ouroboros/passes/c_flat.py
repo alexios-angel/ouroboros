@@ -11,13 +11,23 @@ from typing import TypeGuard
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
-from xdsl.rewriter import Rewriter
+from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
-from ouroboros.passes.c_idioms import expression, jumps, number, taken, turned_test
+from ouroboros.passes.c_idioms import (
+    compound,
+    expression,
+    jumps,
+    number,
+    reads,
+    stepped,
+    taken,
+    tree,
+    turned_test,
+)
 from ouroboros.passes.c_loops import set_inside, statements_before
-from ouroboros.passes.c_variables import swapped
+from ouroboros.passes.c_variables import assignment, emptied, swapped
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import nests
 
@@ -78,6 +88,71 @@ def joined(branch: c.IfOp) -> bool:
     return True
 
 
+def trimmed(region: Region) -> None:
+    """Take out of an expression region what its value is not worked out from."""
+    value = c.expression_of(region)
+    assert value is not None
+    wanted = set(tree(value))
+    for op in reversed(list(region.block.ops)):
+        if op not in wanted and not isinstance(op, c.YieldOp):
+            Rewriter.erase_op(op)
+
+
+def choice(statement: Operation | None) -> c.SelectOp | None:
+    """The choice in `x = a ? p : q;`."""
+    assign = assignment(statement)
+    made = None if assign is None else assign.value.owner
+    return made if isinstance(made, c.SelectOp) else None
+
+
+def one_side(statement: c.ExprOp, side: int) -> list[Operation]:
+    """`x = p;` for a statement `x = a ? p : q;`, and nothing where `p` is what `x` holds."""
+    assign, select = assignment(statement), choice(statement)
+    assert assign is not None and select is not None
+    if reads(select.operands[side], assign.place):
+        return []
+    made = statement.clone()
+    assign, select = assignment(made), choice(made)
+    assert assign is not None and select is not None
+    value, kind = select.operands[side], select.result.type
+    if kind not in (value.type, c.held(assign.place)):
+        cast = c.CastOp(operands=[value], result_types=[kind])
+        Rewriter.insert_op(cast, InsertPoint.before(select))
+        value = cast.result
+    assign.operands[1] = value
+    trimmed(made.value)
+    compound(assign)
+    stepped(assign)
+    return [made]
+
+
+def parted(statement: c.ExprOp) -> c.IfOp:
+    """`x = a ? p : q;` as `if (a) { x = p; } else { x = q; }`, and `x = a ? p : x;` as `if (a)
+    { x = p; }`."""
+    select, ends = choice(statement), statement.value.block.last_op
+    assert select is not None and ends is not None
+    arms = [Region(Block(one_side(statement, side))) for side in (1, 2)]
+    ends.operands[0] = select.cond
+    trimmed(statement.value)
+    cond = Region()
+    statement.value.move_blocks(cond)
+    branch = c.IfOp(regions=[cond, *arms])
+    Rewriter.replace_op(statement, branch)
+    emptied(branch.then.block)
+    return branch
+
+
+def kept_else(statement: c.ExprOp) -> bool:
+    """`x = a ? p : x;` as `if (a) { x = p; }`."""
+    assign, select = assignment(statement), choice(statement)
+    if assign is None or select is None:
+        return False
+    if not any(reads(side, assign.place) for side in (select.then, select.otherwise)):
+        return False
+    parted(statement)
+    return True
+
+
 def holding(block: Block) -> int:
     """How many loops, choices and branches a block holds."""
     return sum(nests(op) for op in block.walk())
@@ -85,8 +160,10 @@ def holding(block: Block) -> int:
 
 def asks(block: Block) -> bool:
     """Whether a block is no more than an `if`, once what is set right before that is set in
-    its test."""
+    its test, and a choice between two values is written as one."""
     last = block.last_op
+    if isinstance(last, c.ExprOp) and last.prev_op is None and choice(last) is not None:
+        last = parted(last)
     return isinstance(last, c.IfOp) and begins(last)
 
 
@@ -143,6 +220,8 @@ def asked_last(loop: c.DoOp) -> bool:
 
 def flattened(op: Operation) -> bool:
     """Whether a statement could be written flatter, as it is now."""
+    if isinstance(op, c.ExprOp):
+        return kept_else(op)
     if isinstance(op, c.IfOp):
         return joined(op) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):

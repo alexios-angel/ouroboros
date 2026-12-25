@@ -141,8 +141,10 @@ int32_t unless(int32_t param_1, int32_t param_2)
     }
     if (param_1 == 1) {
         puts("one");
+    } else if (param_2 > 3) {
+        param_2 = 8;
     } else {
-        param_2 = param_2 > 3 ? 8 : 9;
+        param_2 = 9;
     }
     return param_2 + local_1;
 }
@@ -190,8 +192,10 @@ int32_t leaves(int32_t param_1)
         } else if (local_2 == 111) {
             if (local_1 > 4) continue;
             local_1 *= 2;
+        } else if (local_2 == 32) {
+            local_1--;
         } else {
-            local_1 = local_2 == 32 ? local_1 - 1 : local_1 + 100;
+            local_1 += 100;
         }
         g += local_1;
     }
@@ -206,7 +210,9 @@ int32_t summed(uint32_t *param_1, int32_t param_2)
             local_1--;
         } else {
             for (int32_t local_3 = 0; local_3 < (int32_t)param_1[local_2]; local_3++) {
-                local_1 = (local_3 & 0x1) != 0 ? local_1 + local_3 : local_1;
+                if ((local_3 & 0x1) != 0) {
+                    local_1 += local_3;
+                }
             }
             g += local_1;
         }

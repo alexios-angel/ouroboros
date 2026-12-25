@@ -29,8 +29,10 @@ uint64_t flat_gcd(uint32_t param_1, uint32_t param_2)
             uint64_t local_3 = param_2;
             param_2 = (uint32_t)local_1 % param_2;
             local_1 = local_3;
+        } else if (local_2 == 2) {
+            local_2 = 0xffffffff;
         } else {
-            local_2 = local_2 == 2 ? 0xffffffff : (uint32_t)(param_2 == 0) + 1;
+            local_2 = (uint32_t)(param_2 == 0) + 1;
         }
     }
     return local_1;

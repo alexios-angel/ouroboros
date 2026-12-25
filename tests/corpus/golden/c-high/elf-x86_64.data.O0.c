@@ -84,7 +84,9 @@ uint32_t max_of(uint32_t *param_1, int32_t param_2)
 {
     int32_t local_1 = *param_1;
     for (int32_t local_2 = 1; local_2 < param_2; local_2++) {
-        local_1 = (int32_t)param_1[local_2] <= local_1 ? local_1 : param_1[local_2];
+        if ((int32_t)param_1[local_2] > local_1) {
+            local_1 = param_1[local_2];
+        }
     }
     return local_1;
 }

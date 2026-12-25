@@ -162,7 +162,9 @@ uint32_t max_of(uint64_t param_1, uint32_t param_2)
     uint64_t local_12 = param_1 + (local_10 << 2);
     while (1) {
         int32_t local_13 = *(uint32_t *)local_12;
-        local_1 = local_1 < local_13 ? local_13 : local_1;
+        if (local_1 < local_13) {
+            local_1 = local_13;
+        }
         uint64_t local_14 = local_11 - 1;
         local_12 += 4;
         if (local_11 == 1) break;
