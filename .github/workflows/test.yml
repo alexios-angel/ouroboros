@@ -1,8 +1,9 @@
 # Runs the checks on Windows, Linux and macOS. It starts only when asked
-# (Actions tab, "Run workflow"), because minutes on a private repository are
-# limited and macOS ones count ten times.
+# (Actions tab, "Run workflow"), because a run takes long on three systems.
 name: test
 on: workflow_dispatch
+permissions:
+  contents: read
 jobs:
   check:
     strategy:
