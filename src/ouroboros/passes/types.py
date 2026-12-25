@@ -55,6 +55,7 @@ from ouroboros.passes.ssa import INT_ADD, PIECE, SUBPIECE
 from ouroboros.passes.structures import recover_structures, scaled
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
+INT_SUB = OPCODE_NUMBERS["INT_SUB"]
 # A constant offset past this is not taken for a field of anything.
 FARTHEST_FIELD = 1 << 16
 
@@ -426,6 +427,9 @@ def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
     changed = False
     ends: list[tuple[Operation, int]] = []
     for op in ops_of(region):
+        if isinstance(op, Compute) and _less_an_address(op, known, pointer):
+            changed = True
+            continue
         held = [
             (index, value, address)
             for index, value in enumerate(op.operands)
@@ -449,6 +453,24 @@ def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
     for op, index in ends:
         changed |= _replace(op, index, _end(op, index, known))
     return changed
+
+
+def _less_an_address(op: Compute, known: Addresses, pointer: int) -> bool:
+    """Write a sum with an address below zero, which is how the address taken from another is
+    held, as the difference again, with the address named. Whether `op` is one."""
+    sides = match(op.result, "INT_ADD")
+    step = None if sides is None else constant(sides[1])
+    if sides is None or step is None or size_of(op.result) != pointer:
+        return False
+    address = -step % (1 << 8 * pointer)
+    if known.is_made(step) or not known.is_made(address):
+        return False
+    held = ConstOp.of(address, pointer)
+    named = known.symbol(held.result, False)
+    if named is None:
+        return False
+    Rewriter.replace_op(op, [named, compute(INT_SUB, [sides[0], named.result], pointer)])
+    return True
 
 
 def _end(op: Operation, index: int, known: Addresses) -> Operation | None:

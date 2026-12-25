@@ -34,7 +34,7 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import ops_of
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.rules import match
+from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.statements import Statements
 from ouroboros.passes.types import (
     Addresses,
@@ -449,6 +449,15 @@ def test_an_address_the_code_makes_is_named_where_it_is_kept(how: str, known: Ad
     region = used(how, 0x2008)
     moved = [("table", 8, None)] if how == "added to" else []
     assert name_addresses(region, known, 8) == bool(moved) and named(region) == moved
+    # One taken away is held as its negative, and so is any number.
+    assert not name_addresses(used(how, -0x2002 % (1 << 64)), known, 8)
+    region = used(how, -0x2004 % (1 << 64))
+    assert name_addresses(region, known, 8) == (how == "added to")
+    if how == "added to":
+        assert named(region) == [("table", 4, None)]
+        assert [name_of(op.result) for op in region.walk() if isinstance(op, Compute)] == [
+            "INT_SUB"
+        ]
     # What a number is added to is no text, but memory that is read further on.
     region = used(how, 0x2010)
     recover_types(region, known)
