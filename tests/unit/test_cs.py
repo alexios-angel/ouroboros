@@ -525,7 +525,7 @@ CLAMPED = {
     "": (0, 255, "max", I32, "clamp(x, 0, 255)"),
     "min first": (0, 255, "min", I32, "clamp(x, 0, 255)"),
     "negative": (-128, 127, "max", I32, "clamp(x, -128, 127)"),
-    "unsigned": (16, 4096, "max", U32, "clamp(x, 16, 0x1000)"),
+    "unsigned": (16, 4096, "max", U32, "clamp_u32(x, 16, 0x1000)"),
     "one number": (7, 7, "max", I32, "clamp(x, 7, 7)"),
     "number first": (0, 255, "max", I32, "clamp(x, 0, 255)"),
 }
@@ -589,7 +589,7 @@ def test_a_min_and_a_max_that_keep_nothing_between_numbers_stay(case: str) -> No
     f = Built(UNCLAMPED[case][3])
     kept_between(f, case)
     text = changed(f)[1]
-    assert "clamp(" not in text and "max(" in text
+    assert "clamp" not in text and "max" in text
 
 
 def test_a_rotation_of_a_min_is_written_of_the_min() -> None:
@@ -602,7 +602,7 @@ def test_a_rotation_of_a_min_is_written_of_the_min() -> None:
     left = operation(f, "<<", smaller[0], f.read(n))
     right = operation(f, ">>", smaller[1], operation(f, "-", number(f, 32, U32), f.read(n)))
     f.returning(operation(f, "|", left, right))
-    assert "return rotl32(min(a, b), n);" in changed(f)[1]
+    assert "return rotl32(min_u32(a, b), n);" in changed(f)[1]
 
 
 def test_a_rotation_by_a_masked_or_negated_count_is_by_the_count_itself() -> None:
@@ -1010,7 +1010,7 @@ def test_what_a_rewrite_took_away_is_not_looked_at_again() -> None:
     test = operation(f, ">", turned(), f.read(m))
     two_way(f, test, lambda: f.statement(f.assign(m, turned())), lambda: None)
     f.returning(f.read(m))
-    assert " m = max(m, rotl32(x, 3));\n" in changed(f)[1]
+    assert " m = max_u32(m, rotl32(x, 3));\n" in changed(f)[1]
 
 
 # Bits found by a loop
@@ -1588,13 +1588,22 @@ def test_abstractions_are_named_as_each_language_and_version_names_them() -> Non
         "max",
         "std::max",
     )
+    # An `int` holds every number of the narrower types.
+    names = [
+        largest.spelled(Target.of("c"), 32, cs.kind_of(kind)) for kind in (U16, I32, U32, I64, U64)
+    ]
+    assert names == ["max", "max", "max_u32", "max_i64", "max_u64"]
     divisor = cs.ABSTRACTIONS["gcd"]
     targets = (Target.of("c"), Target.of("c++", "c++14"), Target.of("c++", "c++17"))
     assert [divisor.spelled(target, 32) for target in targets] == ["gcd", "gcd", "std::gcd"]
     given = [divisor.work(pair, 32, lambda *place: None) for pair in ((4, 6), (-4, 6))]
     assert given == [2, None], "the function takes no negative number"
     kept = cs.ABSTRACTIONS["clamp"]
-    assert [kept.spelled(target, 32) for target in targets] == ["clamp", "clamp", "std::clamp"]
+    assert [kept.spelled(target, 32) for target in targets] == [
+        "clamp",
+        "clamp",
+        "std::clamp",
+    ]
     length, hashed = cs.ABSTRACTIONS["strlen"], cs.ABSTRACTIONS["fnv1a32"]
     assert [length.spelled(target, 64) for target in targets[:2]] == ["strlen", "std::strlen"]
     assert [hashed.spelled(target, 32) for target in targets[:2]] == ["fnv1a32", "fnv1a32"]

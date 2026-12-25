@@ -639,7 +639,7 @@ WRITTEN: dict[str, tuple[Callable[[Terms], Term], str, str]] = {
     # Abstractions, and operations C has no sign for
     "the least of numbers of one sign": (
         lambda v: v.let("n", v.apply("min", v.byte, v.n)),
-        "n = min(byte, n);", "n = min((uint32_t)byte, n);",
+        "n = min_u32(byte, n);", "n = min_u32((uint32_t)byte, n);",
     ),
     "the least of numbers of two signs": (
         lambda v: v.let("s", v.apply("min", v.n, v.s, gives=I32)),

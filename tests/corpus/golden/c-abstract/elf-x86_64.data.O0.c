@@ -9,8 +9,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define max(a, b) \
-    ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+static inline int max(int a, int b)
+{
+    return a > b ? a : b;
+}
 
 #define swap(a, b) \
     do { __typeof__(a) _a = (a); (a) = (b); (b) = _a; } while (0)

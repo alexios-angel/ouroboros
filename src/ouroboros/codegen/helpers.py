@@ -36,18 +36,8 @@ WIDE_COUNTS = {
     "ctz": f"int ctzN(uintN_t a) {{ return {_LOWEST}; }}",
 }
 # The other abstractions a function may be written with, by their names. One the program has
-# something of its own by is written in capitals, as `NAME` stands for here. The macros take
-# numbers of any type, and work out each only once; a clamp's bounds are numbers written out.
+# something of its own by is written in capitals, as `NAME` stands for here.
 ABSTRACTIONS = {
-    "min": """\
-#define NAME(a, b) \\
-    ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a < _b ? _a : _b; })""",
-    "max": """\
-#define NAME(a, b) \\
-    ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })""",
-    "clamp": """\
-#define NAME(x, low, high) \\
-    ({ __typeof__(x) _x = (x); _x < (low) ? (low) : _x > (high) ? (high) : _x; })""",
     "swap": """\
 #define NAME(a, b) \\
     do { __typeof__(a) _a = (a); (a) = (b); (b) = _a; } while (0)""",
@@ -68,6 +58,36 @@ static inline uint32_t NAME(const void *text)
     for (const uint8_t *at = (const uint8_t *)text; *at; at++) hash = (hash ^ *at) * 0x1000193;
     return hash;
 }""",
+}
+# Those that compare numbers, each defined once for every type it is used on. `TYPE` stands
+# for that type.
+COMPARING = {
+    "min": """\
+static inline TYPE NAME(TYPE a, TYPE b)
+{
+    return a < b ? a : b;
+}""",
+    "max": """\
+static inline TYPE NAME(TYPE a, TYPE b)
+{
+    return a > b ? a : b;
+}""",
+    "clamp": """\
+static inline TYPE NAME(TYPE x, TYPE low, TYPE high)
+{
+    if (x < low) return low;
+    return x > high ? high : x;
+}""",
+}
+# The types, by what `cs.kind_of` puts after a name.
+KINDS = {"": "int"} | {
+    f"_{sign}{bits}": f"{'u' * (sign == 'u')}int{bits}_t"
+    for sign, bits in (("u", 32), ("i", 64), ("u", 64), ("i", 128), ("u", 128))
+}
+ABSTRACTIONS |= {
+    f"{word}{kind}": text.replace("TYPE", held)
+    for word, text in COMPARING.items()
+    for kind, held in KINDS.items()
 }
 # How many bits wide the floating-point numbers are whose bits are looked at.
 REALS = {"float": 32, "double": 64}

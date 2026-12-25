@@ -221,8 +221,9 @@ class Writer:
         if isinstance(op, cs.ApplyOp):
             first = op.arguments[0].type
             bits = first.bits.data if isinstance(first, c.IntType) else 0
+            name = op.row.spelled(self.target, bits, cs.kind_of(op.result.type))
             arguments = ", ".join(self.wrap(value, LOOSEST) for value in op.arguments)
-            return f"{self.abstraction(op.row.spelled(self.target, bits))}({arguments})", PRIMARY
+            return f"{self.abstraction(name)}({arguments})", PRIMARY
         if isinstance(op, cs.SwapOp):
             places = ", ".join(self.place(value)[0] for value in (op.first, op.second))
             name = "std::swap" if self.cplusplus else self.abstraction("swap")

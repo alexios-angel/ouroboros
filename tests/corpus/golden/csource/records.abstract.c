@@ -7,8 +7,10 @@
 
 static inline uint32_t as_uint32(float from) { union { float from; uint32_t to; } both = { from }; return both.to; }
 
-#define max(a, b) \
-    ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+static inline int max(int a, int b)
+{
+    return a > b ? a : b;
+}
 
 struct s_82ad38 {
     uint32_t field_0;

@@ -6,8 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define max(a, b) \
-    ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+static inline int max(int a, int b)
+{
+    return a > b ? a : b;
+}
 
 int32_t worked(uint8_t *param_1, int32_t param_2);
 

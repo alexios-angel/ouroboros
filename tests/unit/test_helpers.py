@@ -95,6 +95,12 @@ def test_an_abstraction_does_what_the_table_of_them_says(tmp_path: Path) -> None
             asked[f"{name}({a}, {b})"] = worked(name, a, b)
             asked[f"{name.upper()}({a}, {b})"] = worked(name, a, b)
         asked[f"clamp({a}, -1, 4)"] = worked("clamp", a, -1, 4)
+    # Each type of number has a function of its own, as -1 is the largest there is of some.
+    for kind, bits in (("_u32", 32), ("_i64", 64), ("_u64", 64)):
+        top = -1 if "i" in kind else (1 << bits) - 1
+        asked[f"max{kind}(-1, 2)"] = worked("max", top, 2)
+        asked[f"MIN{kind.upper()}(-1, 2)"] = worked("min", top, 2)
+        asked[f"clamp{kind}(-1, 3, 9)"] = worked("clamp", top, 3, 9)
     asked |= {
         "gcd(48, 36)": worked("gcd", 48, 36),
         "gcd(0, 7)": worked("gcd", 0, 7),

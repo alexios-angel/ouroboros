@@ -98,13 +98,21 @@ def _fnv1a32(text: bytes) -> int:
     return value
 
 
+def kind_of(given: Attribute) -> str:
+    """What follows the name of a function that is defined for each type of number and gives
+    one of this type: nothing where an `int` holds every such number, and else as `_u32`."""
+    if not isinstance(given, c.IntType) or given.bits.data + (not given.signed.data) <= 32:
+        return ""
+    return f"_{'i' if given.signed.data else 'u'}{given.bits.data}"
+
+
 @dataclass(frozen=True, slots=True)
 class Abstraction:
     """A piece of work as programmers name it: how many values it takes, what it gives,
     its names in C and in C++, each with the first version that has it, and whether it
     reads memory, as `strlen` reads a string. A name may hold `{bits}`, the width of the
-    first value, and `{long}`, an `ll` where that is more than an `int` has: a `long` is no
-    wider than one on Windows."""
+    first value, `{kind}`, what `kind_of` says of what it gives, and `{long}`, an `ll` where that
+    is more than an `int` has: a `long` is no wider than one on Windows."""
 
     name: str
     arity: int
@@ -113,18 +121,23 @@ class Abstraction:
     cxx: tuple[tuple[str, str], ...]
     reads: bool = False
 
-    def spelled(self, target: Target, bits: int) -> str:
+    def spelled(self, target: Target, bits: int, kind: str = "") -> str:
         """Its name in `target`: the one of the latest version not after the target's."""
         names = self.cxx if target.language == "c++" else self.c
         found = [name for since, name in names if not since or target.at_least(since)]
-        return found[-1].format(bits=bits, long="ll" if bits > 32 else "")
+        long = "ll" if bits > 32 else ""
+        return found[-1].format(bits=bits, kind=kind, long=long)
 
 
 ABSTRACTIONS = {
     row.name: row
     for row in (
-        Abstraction("min", 2, lambda v, bits, load: min(v), (("", "min"),), (("", "std::min"),)),
-        Abstraction("max", 2, lambda v, bits, load: max(v), (("", "max"),), (("", "std::max"),)),
+        Abstraction(
+            "min", 2, lambda v, bits, load: min(v), (("", "min{kind}"),), (("", "std::min"),)
+        ),
+        Abstraction(
+            "max", 2, lambda v, bits, load: max(v), (("", "max{kind}"),), (("", "std::max"),)
+        ),
         Abstraction(
             "abs", 1, lambda v, bits, load: abs(v[0]), (("", "{long}abs"),), (("", "std::abs"),)
         ),
@@ -132,8 +145,8 @@ ABSTRACTIONS = {
             "clamp",
             3,
             lambda v, bits, load: min(max(v[0], v[1]), v[2]),
-            (("", "clamp"),),
-            (("", "clamp"), ("c++17", "std::clamp")),
+            (("", "clamp{kind}"),),
+            (("", "clamp{kind}"), ("c++17", "std::clamp")),
         ),
         Abstraction(
             "rotl",
