@@ -15,7 +15,7 @@ from ouroboros.passes.pipeline import PassPipeline
 
 SOURCE = """
 typedef unsigned char u8; typedef unsigned long u64;
-int g, m[40]; u8 t[40]; long w[40];
+int g, m[40]; u8 t[40], s[40]; long w[40];
 """
 
 
@@ -72,6 +72,38 @@ FILLED = {
         "memset((void *)(param_3 * 3), 0, 36);"
     ),
 }
+COPIED = {
+    "for (int i = 0; i < 40; i++) t[i] = s[i];": "memcpy(t, s, 40);",
+    "for (u64 i = 0; i < n; i++) ((long *)m)[i] = w[i];": ("memcpy(m, w, (uint64_t)param_3 * 8);"),
+    "for (u64 i = 0; i < n; i++) t[i] = *(u8 *)(c * 3ul + (u64)s + i);": (
+        "memcpy(t, (void *)((int64_t)param_4 * 3 + (uint64_t)s), (uint64_t)param_3);"
+    ),
+    # The pointers and the count go on after it, and the count is a number.
+    "u64 a = (u64)t, b = (u64)w; for (n = 5; n; n--) { *(long *)a = *(long *)b; a += 8; b += 8; }"
+    " *(u8 *)a = *(u8 *)b;": (
+        "uint64_t local_1 = (uint64_t)w; uint64_t local_2 = (uint64_t)t; "
+        "memcpy((void *)local_2, (void *)local_1, 40); local_2 += 40; local_1 += 40; "
+        "*(uint8_t *)local_2 = *(uint8_t *)local_1;"
+    ),
+    "u64 a; if (c) { a = (u64)t; g = 1; } else a = (u64)s; for (u64 i = 0; i < n; i++)"
+    " *(u8 *)(a + i) = ((u8 *)w)[i];": (
+        "uint8_t *local_1 = (uint8_t *)s; if (param_4 != 0) { g = 1; local_1 = (uint8_t *)t; } "
+        "memcpy(local_1, w, (uint64_t)param_3);"
+    ),
+}
+# Those of what may be one array, and of items of two sizes or steps.
+UNCOPIED = [
+    "for (u64 i = 0; i < n; i++) q[i] = t[i];",
+    "u64 a; if (c) { a = (u64)t; g = 1; } else a = (u64)s; for (u64 i = 0; i < n; i++)"
+    " *(u8 *)(a + i) = t[i];",
+    "u64 a; if (c) { a = (u64)t; g = 1; } else a = n; for (u64 i = 0; i < n; i++)"
+    " *(u8 *)(a + i) = s[i];",
+    "for (int i = 0; i < 30; i++) t[i] = (t + 1)[i];",
+    "u64 a; if (c) { a = (u64)w; g = 1; } else a = (u64)m; for (u64 i = 0; i < n; i++)"
+    " t[i] = *(u8 *)((u64)s + ((u64)q - a) + i);",
+    "for (u64 i = 0; i < n; i++) m[i] = w[i];",
+    "for (u64 i = 0; i < n; i++) t[i] = s[i * 2];",
+]
 KEPT = {
     "for (u64 i = 0; i < 9; i++) *(int *)(n * 3 + i * 8) = 0;": (
         "for (uint64_t local_1 = 0; local_1 < 9; local_1++) { *(uint32_t *)(param_3 * 3 + "
@@ -120,6 +152,12 @@ KEPT = {
 
 
 @needs_clang
-@pytest.mark.parametrize("table", [FILLED, KEPT], ids=["filled", "kept"])
-def test_a_loop_that_sets_each_element_is_a_memset(tmp_path: Path, table: dict[str, str]) -> None:
+@pytest.mark.parametrize("table", [FILLED, COPIED, KEPT], ids=["filled", "copied", "kept"])
+def test_a_loop_that_sets_each_element_is_a_call(tmp_path: Path, table: dict[str, str]) -> None:
     assert abstract(tmp_path, table) == table
+
+
+@needs_clang
+def test_a_copy_within_what_may_be_one_array_stays_a_loop(tmp_path: Path) -> None:
+    texts = abstract(tmp_path, UNCOPIED).values()
+    assert all("for (" in text and "memcpy" not in text for text in texts)
