@@ -38,6 +38,11 @@ OBJECT = "Ljava/lang/Object;"
 STRING = "Ljava/lang/String;"
 # The letter an instruction's name starts with, and the type it works on.
 KINDS = {"i": "I", "l": "J", "f": "F", "d": "D", "a": OBJECT, "b": "I", "c": "I", "s": "I"}
+# The letter a descriptor has for each type that is none of an object, by Java's word for it.
+PRIMITIVE = {
+    "boolean": "Z", "byte": "B", "char": "C", "short": "S", "int": "I", "long": "J",
+    "float": "F", "double": "D", "void": "V",
+}  # fmt: skip
 ARITHMETIC = ("add", "sub", "mul", "div", "rem", "shl", "shr", "ushr", "and", "or", "xor")
 # Instructions that only rearrange the stack.
 SHUFFLES = ("dup", "dup_x1", "dup_x2", "dup2", "dup2_x1", "dup2_x2", "swap", "COPY", "SWAP")
@@ -98,6 +103,11 @@ def returned(descriptor: str) -> str | None:
     return _fields(descriptor)[1]
 
 
+def of_class(name: str) -> str:
+    """The descriptor of the class an instruction names; that of an array is its name."""
+    return name if name.startswith("[") else f"L{name};"
+
+
 def jvm_effect(mnemonic: str, argument: str) -> tuple[int, str | None]:
     """How many values a Java instruction takes off the stack, and the type of what it puts on."""
     kind = KINDS.get(mnemonic[:1], OBJECT)
@@ -124,14 +134,14 @@ def jvm_effect(mnemonic: str, argument: str) -> tuple[int, str | None]:
             receiver = mnemonic not in ("invokestatic", "invokedynamic")
             return len(parameters(described)) + receiver, returned(described)
         case "newarray" | "anewarray":
-            return 1, "[" + (f"L{argument};" if mnemonic == "anewarray" else argument)
+            return 1, "[" + (PRIMITIVE.get(argument) or of_class(argument))
         case "multianewarray":
             name, _, dimensions = argument.rpartition(" ")
             return int(dimensions), name
         case "arraylength" | "instanceof" | "lcmp" | "fcmpl" | "fcmpg" | "dcmpl" | "dcmpg":
             return 1 if mnemonic in ("arraylength", "instanceof") else 2, "I"
         case "checkcast":
-            return 1, argument if argument.startswith("[") else f"L{argument};"
+            return 1, of_class(argument)
         case "athrow" | "monitorenter" | "monitorexit" | "tableswitch" | "lookupswitch":
             return 1, None
         case "ifnull" | "ifnonnull" | "pop":

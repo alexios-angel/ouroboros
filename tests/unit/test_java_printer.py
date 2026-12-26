@@ -10,7 +10,7 @@ import pytest
 from tests.support import CORPUS
 
 from ouroboros.__main__ import main
-from ouroboros.codegen.java_printer import class_name, java_type, member
+from ouroboros.codegen.java_printer import class_name, java_type, member, new_array
 from ouroboros.dialects.bytecode import JvmInstruction
 from ouroboros.passes.bytecode.stack_values import (
     OBJECT,
@@ -30,6 +30,7 @@ def test_descriptors() -> None:
     assert returned("()V") is None and returned("(I)[I") == "[I"
     assert java_type("[[Ljava/lang/String;") == "String[][]" and java_type(None) == "void"
     assert class_name("java/util/Map$Entry") == "java.util.Map.Entry"
+    assert new_array("[[J", "n") == "new long[n][]"
     assert member("java/io/PrintStream.println:(I)V") == ("java/io/PrintStream", "println", "(I)V")
 
 
@@ -51,6 +52,12 @@ def test_descriptors() -> None:
         ("invokevirtual", "java/lang/String.charAt:(I)C", (2, "C")),
         ("invokestatic", "Shapes.gcd:(II)I", (2, "I")),
         ("new", "Shapes", (0, "LShapes;")),
+        ("newarray", "boolean", (1, "[Z")),
+        ("newarray", "long", (1, "[J")),
+        ("anewarray", "Shapes", (1, "[LShapes;")),
+        ("anewarray", "[I", (1, "[[I")),
+        ("checkcast", "[I", (1, "[I")),
+        ("checkcast", "Shapes", (1, "LShapes;")),
         ("multianewarray", "[[I 2", (2, "[[I")),
         ("areturn", "", (1, None)),
     ],

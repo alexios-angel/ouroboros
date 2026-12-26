@@ -84,6 +84,12 @@ def java_type(descriptor: str | None) -> str:
     return named + "[]" * depth
 
 
+def new_array(descriptor: str, size: str) -> str:
+    """An array made with a size, which goes before the brackets of what arrays are in it."""
+    element = java_type(descriptor.lstrip("["))
+    return f"new {element}[{size}]" + "[]" * (descriptor.count("[") - 1)
+
+
 def member(argument: str) -> tuple[str, str, str]:
     """The class, name and descriptor in `java/io/PrintStream.println:(I)V`."""
     owner, _, rest = argument.removeprefix("dynamic ").rpartition(".")
@@ -206,7 +212,7 @@ class Method(Values):
         elif name.startswith("invoke"):
             self.hold(op.outs[0], self.call(op), True)
         elif name in ("newarray", "anewarray"):
-            self.hold(op.outs[0], f"new {class_name(argument)}[{self.take(op.args[0])}]", True)
+            self.hold(op.outs[0], new_array(gives, self.take(op.args[0])), True)
         elif name == "multianewarray":
             sizes = "".join(f"[{self.take(arg)}]" for arg in op.args)
             element = java_type(argument.rpartition(" ")[0].lstrip("["))
