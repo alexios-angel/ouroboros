@@ -44,6 +44,21 @@ class Plain(TreeWriter):
         return name
 
 
+class Worded(Plain):
+    """A language that writes an operator in letters."""
+
+    def symbol(self, op: clike.BinaryOp) -> str:
+        return {"^": "xor"}.get(op.op.data, op.op.data)
+
+
+def test_an_operator_written_otherwise_binds_as_the_trees_own() -> None:
+    f = Built(U32)
+    x = f.local("x", U32)
+    either = f.binary("^", f.read(x), f.const(1, U32))
+    f.returning(f.binary("*", either, f.const(2, U32)))
+    assert "return (x xor 1) * 2;" in Worded(f.function).text()
+
+
 def test_a_language_is_a_heading_its_types_and_its_constants() -> None:
     """What the languages write alike needs nothing more, and what one lacks is refused by
     the name of the operation."""

@@ -90,6 +90,10 @@ class TreeWriter(ABC):
         """What an abstraction the language has by `name` is called here."""
         return name
 
+    def symbol(self, op: clike.BinaryOp) -> str:
+        """How an operator is written, which binds as the tree's own does."""
+        return op.op.data
+
     def through(self, value: SSAValue) -> str:
         """What is called where the function is a value."""
         return self.wrap(value, PRIMARY)
@@ -154,8 +158,7 @@ class TreeWriter(ABC):
         return UNDEFINED, PRIMARY
 
     def e_binary(self, op: clike.BinaryOp) -> tuple[str, int]:
-        symbol = op.op.data
-        level = LEVEL_OF[symbol]
+        symbol, level = self.symbol(op), LEVEL_OF[op.op.data]
         if symbol in ("&&", "||"):
             return f"{self.wrap(op.lhs, level)} {symbol} {self.wrap(op.rhs, level - 1)}", level
         if level in (RELATION, EQUALITY):
