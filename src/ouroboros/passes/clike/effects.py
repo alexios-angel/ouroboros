@@ -13,7 +13,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue, Use
 from xdsl.rewriter import Rewriter
 
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.expressions import bits, number, tree, uncast, variable
+from ouroboros.passes.clike.expressions import bits, number, same, tree, uncast, variable
 from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.clike.statements import assignment, copied, swapped, work_of
 from ouroboros.passes.context import FunctionContext
@@ -242,3 +242,38 @@ def unread(place: SSAValue) -> None:
         Rewriter.erase_op(statement)
     if isinstance(place.owner, clike.LocalOp):
         Rewriter.erase_op(place.owner)
+
+
+def sets(place: SSAValue, within: Operation) -> list[Operation]:
+    """The assignments and steps of `place` inside `within`."""
+    return [
+        use.operation
+        for use in place.uses
+        if isinstance(use.operation, clike.Store) and within.is_ancestor(use.operation)
+    ]
+
+
+def invariant(value: SSAValue, loop: Operation) -> bool:
+    """Whether `value` is worked out of numbers and of variables `loop` does not set."""
+    return all(
+        isinstance(op, clike.ConstOp | clike.CastOp | clike.BinaryOp)
+        or (isinstance(op, clike.ReadOp) and variable(op.place) and not sets(op.place, loop))
+        for op in tree(value)
+    )
+
+
+def meets(op: Operation, x: SSAValue, calls: bool) -> bool:
+    """Whether an operation may read a place, or, with `calls`, what a call changes."""
+    if isinstance(op, clike.ReadOp) and same(op.place, x):
+        return True
+    if not memory([op]):
+        return False
+    return calls or not (variable(x) or (isinstance(op, clike.ReadOp) and apart(op.place, x)))
+
+
+def always_works(ops: list[Operation]) -> bool:
+    """Whether operations do nothing but work a value out of numbers, of variables and of
+    what the program names, so that they can be done where nobody asks for the value."""
+    follows = clike.DerefOp, clike.SubscriptOp, clike.MemberOp, clike.CallOp, cs.ApplyOp
+    divides = (isinstance(op, clike.BinaryOp) and op.op.data in ("/", "%") for op in ops)
+    return not (effects(ops) or any(isinstance(op, follows) for op in ops) or any(divides))

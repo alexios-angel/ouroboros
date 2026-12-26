@@ -12,7 +12,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.counted import binary, load, put, read_later
+from ouroboros.passes.clike.build import binary, load, put
 from ouroboros.passes.clike.expressions import (
     drop,
     expression,
@@ -23,6 +23,7 @@ from ouroboros.passes.clike.expressions import (
     same,
     variable,
 )
+from ouroboros.passes.clike.liveness import read_later
 from ouroboros.passes.clike.statements import assignment, away
 
 # The counts of p-code that C has no operator for, and the abstraction each is.

@@ -6,9 +6,10 @@ loop.
 from __future__ import annotations
 
 from collections.abc import Sequence, Set
+from itertools import takewhile
 
 from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.ir import Block, IRNode, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.analysis.flow import comes_back
@@ -269,3 +270,25 @@ def written_in(op: Operation) -> Block | None:
         holder = block.parent_op()
         block = None if holder is None else holder.parent_block()
     return block
+
+
+def equal(one: Operation, other: Operation) -> bool:
+    """Whether two statements, each in a block of its own, are one written twice."""
+    block, beside = one.parent_block(), other.parent_block()
+    assert block is not None and beside is not None
+    known: dict[IRNode | SSAValue, IRNode | SSAValue] = {block: beside}
+    return one.is_structurally_equivalent(other, known)
+
+
+def statements_before(statement: Operation) -> list[Operation]:
+    """The statements that come before one in its block."""
+    block = statement.parent_block()
+    assert block is not None
+    return list(takewhile(lambda op: op is not statement, block.ops))
+
+
+def setting(statement: Operation) -> clike.Store | None:
+    """The `x = e`, `x += e` or `x++` a statement is, but for one that divides."""
+    made = expression(statement.value) if isinstance(statement, clike.ExprOp) else None
+    kept = isinstance(made, clike.Store) and made.op.data not in ("/", "%")
+    return made if kept else None

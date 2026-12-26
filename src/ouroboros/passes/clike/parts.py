@@ -41,9 +41,8 @@ from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.dialects.clike import UNSET
-from ouroboros.passes.clike.build import TreeBuilder
+from ouroboros.passes.clike.build import TreeBuilder, declared
 from ouroboros.passes.clike.copies import fold
-from ouroboros.passes.clike.counted import declared
 from ouroboros.passes.clike.expressions import expression, number, size_of, variable
 from ouroboros.passes.clike.liveness import NOTHING, Jumps, Live, Lives, Unfollowed
 from ouroboros.passes.clike.returns import hoisted, returned

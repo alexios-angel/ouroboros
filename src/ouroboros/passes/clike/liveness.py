@@ -233,3 +233,43 @@ def lives_of(function: clike.FuncOp, steps: bool = False) -> Lives | None:
         if isinstance(op, clike.ParamOp) and op.result in lives.places:
             lives.sets[op] = (op.result, start, None)
     return lives
+
+
+def read_later(place: SSAValue, loop: Operation) -> bool:
+    """Whether a variable may be read after `loop` has run."""
+    return any(
+        not loop.is_ancestor(use.operation)
+        and not (
+            isinstance(use.operation, clike.AssignOp)
+            and use.index == 0
+            and not use.operation.op.data
+        )
+        and later(use.operation, loop)
+        for use in place.uses
+    )
+
+
+def later(op: Operation, loop: Operation) -> bool:
+    """Whether `op` may be worked out after `loop` has run: it is not where it comes first
+    in a block that holds both, nor in the test or the other arm of an `if` that holds the
+    loop, and no loop holds the two."""
+    inner: Operation | None = loop
+    while inner is not None and (block := inner.parent_block()) is not None:
+        holder = block.find_ancestor_op_in_block(op)
+        if holder is not None:
+            done = (
+                isinstance(holder, clike.IfOp)
+                if holder is inner
+                else holder.is_before_in_block(inner)
+            )
+            return not done or looped(inner)
+        inner = block.parent_op()
+    return True
+
+
+def looped(op: Operation) -> bool:
+    """Whether a loop holds `op`."""
+    holder = op.parent_op()
+    while holder is not None and not isinstance(holder, clike.Loop):
+        holder = holder.parent_op()
+    return holder is not None

@@ -20,9 +20,9 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.build import TreeBuilder
+from ouroboros.passes.clike.build import TreeBuilder, copy_of
 from ouroboros.passes.clike.copies import tidied
-from ouroboros.passes.clike.counted import copy_of, positive, times
+from ouroboros.passes.clike.effects import always_works, sets
 from ouroboros.passes.clike.expressions import (
     bits,
     expression,
@@ -32,8 +32,9 @@ from ouroboros.passes.clike.expressions import (
     uncast,
     variable,
 )
-from ouroboros.passes.clike.loops import always_works, sets
+from ouroboros.passes.clike.runs_once import positive
 from ouroboros.passes.clike.statements import assignment
+from ouroboros.passes.clike.walks import times
 from ouroboros.passes.context import FunctionContext
 
 

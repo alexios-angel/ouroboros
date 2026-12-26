@@ -18,7 +18,7 @@ from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.effects import apart, effects, emptied, told
+from ouroboros.passes.clike.effects import always_works, apart, effects, emptied, meets, told
 from ouroboros.passes.clike.expressions import (
     bits,
     expression,
@@ -28,9 +28,9 @@ from ouroboros.passes.clike.expressions import (
     turned_test,
     variable,
 )
+from ouroboros.passes.clike.into_tests import set_inside
 from ouroboros.passes.clike.leaps import leapt
 from ouroboros.passes.clike.liveness import Live
-from ouroboros.passes.clike.loops import always_works, equal, meets, set_inside, statements_before
 from ouroboros.passes.clike.numbers import ARITHMETIC, fit
 from ouroboros.passes.clike.operators import compound, stepped
 from ouroboros.passes.clike.returns import settings
@@ -38,9 +38,11 @@ from ouroboros.passes.clike.statements import (
     assignment,
     away,
     endless,
+    equal,
     jumps,
     last_calls,
     nests,
+    statements_before,
     swapped,
     taken,
     work_of,

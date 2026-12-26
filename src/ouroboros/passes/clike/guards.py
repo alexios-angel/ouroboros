@@ -22,7 +22,6 @@ from ouroboros.passes.clike.effects import emptied
 from ouroboros.passes.clike.expressions import number, tree, variable
 from ouroboros.passes.clike.leaps import onward
 from ouroboros.passes.clike.liveness import Lives, lives_of
-from ouroboros.passes.clike.loops import promoted
 from ouroboros.passes.clike.statements import (
     assignment,
     away,
@@ -32,6 +31,7 @@ from ouroboros.passes.clike.statements import (
     swapped,
     taken,
 )
+from ouroboros.passes.clike.ways_out import promoted
 from ouroboros.passes.context import FunctionContext
 
 # How many operations the value of a `return` may take for the `return` to be written twice.

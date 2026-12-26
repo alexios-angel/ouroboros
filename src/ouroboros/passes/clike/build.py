@@ -122,3 +122,58 @@ class TreeBuilder:
     def compute(self, build: Callable[[], SSAValue]) -> None:
         """A statement that works out an expression for what it does."""
         self.emit(clike.ExprOp(regions=[self.expressed(build)]))
+
+
+def declared(function: clike.FuncOp, name: str, kind: Attribute) -> SSAValue:
+    """A new local variable, put after the function's parameters and other variables."""
+    local = clike.LocalOp(
+        properties={"sym_name": StringAttr(name)},
+        regions=[Region()],
+        result_types=[clike.LValueType(kind)],
+    )
+    block = function.body.block
+    first = next(op for op in block.ops if not isinstance(op, clike.Variable))
+    block.insert_op_before(local, first)
+    return local.result
+
+
+def copy_of(value: SSAValue, into: list[Operation]) -> SSAValue:
+    """A copy of the expression that works out `value`, its operations added to `into`."""
+    owner = value.owner
+    if not isinstance(owner, Operation) or isinstance(owner, clike.Variable):
+        return value
+    mapping = {old: copy_of(old, into) for old in dict.fromkeys(owner.operands)}
+    made = owner.clone(value_mapper=mapping)
+    into.append(made)
+    return made.results[0]
+
+
+def load(place: SSAValue, into: list[Operation]) -> SSAValue:
+    """A read of `place`, added to `into`."""
+    read = clike.ReadOp(operands=[place], result_types=[clike.held(place)])
+    into.append(read)
+    return read.result
+
+
+def binary(symbol: str, lhs: SSAValue, rhs: SSAValue | int, into: list[Operation]) -> SSAValue:
+    """`lhs symbol rhs`, added to `into`. A number given as an int is one of the type of
+    `lhs`; two whole numbers are worked out in the wider type, the unsigned one where both
+    are as wide, as C works out numbers as wide as an `int` or wider."""
+    if isinstance(rhs, int):
+        constant = clike.ConstOp(properties={"value": IntAttr(rhs)}, result_types=[lhs.type])
+        into.append(constant)
+        rhs = constant.result
+    kind = lhs.type
+    if isinstance(kind, clike.IntType) and isinstance(rhs.type, clike.IntType):
+        kind = max(kind, rhs.type, key=lambda t: (t.bits.data, not t.signed.data))
+    properties = {"op": StringAttr(symbol)}
+    op = clike.BinaryOp(operands=[lhs, rhs], properties=properties, result_types=[kind])
+    into.append(op)
+    return op.result
+
+
+def put(ops: Sequence[Operation], before: Operation) -> None:
+    """`ops` put right before `before`, in its block."""
+    block = before.parent_block()
+    assert block is not None
+    block.insert_ops_before(ops, before)
