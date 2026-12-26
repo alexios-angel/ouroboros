@@ -552,7 +552,7 @@ def packed(value: int | float, kind: Type, size: int) -> bytes:
 def quotient(left: int | float, right: int | float) -> int | float:
     """`left / right` as C has it: a whole one is cut towards zero."""
     if isinstance(left, float) or isinstance(right, float):
-        return floating.divide(left, right)
+        return floating.as_float(floating.divide(left, right))
     if not right:
         raise NotConstant("a division by zero")
     found = abs(left) // abs(right)

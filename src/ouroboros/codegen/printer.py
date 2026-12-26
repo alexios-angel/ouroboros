@@ -19,6 +19,8 @@ import io
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from decimal import Context
+from fractions import Fraction
 from itertools import zip_longest
 from string import hexdigits
 from typing import cast
@@ -117,14 +119,23 @@ def number(value: int, bits: int, signed: bool = False) -> str:
 def decimal(value: int, bits: int) -> str | None:
     """The shortest digits that read back as the floating-point number `value` holds the
     bits of; None for one that has none, such as an infinity."""
-    known = floating.decode(value, bits // 8)
-    if known is None or not math.isfinite(known) or floating.encode(known, bits // 8) != value:
+    known = floating.exact(value, bits // 8)
+    if known is None or known != known or floating.encode(known, bits // 8) != value:
         return None
-    digits = repr(known)
+    if isinstance(known, Fraction):
+        parts = known.as_integer_ratio()
+        shorter = (str(Context(prec=count).divide(*parts)) for count in range(1, 22))
+        # What a double says of it is tried first, as `100.0` reads better than `1E+2`.
+        tried = (repr(floating.as_float(known)), *shorter)
+        digits = next(text for text in tried if floating.encode(floating.read(text), 10) == value)
+    elif not math.isfinite(known):
+        return None
+    else:
+        digits = repr(known)
     if bits == 32:
         tried = (f"{known:.{count}g}" for count in range(1, 10))
         digits = next(repr(n) for n in map(float, tried) if floating.encode(n, 4) == value)
-    return digits if any(letter in digits for letter in ".e") else f"{digits}.0"
+    return digits if any(letter in digits for letter in ".eE") else f"{digits}.0"
 
 
 # The letters C has an escape of its own for that is used here.

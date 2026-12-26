@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
 from types import SimpleNamespace
 from typing import cast
 
@@ -15,7 +17,7 @@ from xdsl.parser import Parser
 
 from ouroboros.abi.printf import REAL, takes
 from ouroboros.codegen.printer import decimal
-from ouroboros.core.floating import encode
+from ouroboros.core.floating import encode, operate, read
 from ouroboros.dialects.high import High
 from ouroboros.dialects.pcode import CallOp, Pcode, ReturnOp, size_of
 from ouroboros.passes.c_eval import REAL as REAL_KIND
@@ -261,6 +263,11 @@ def test_a_register_whose_upper_half_is_read_stays_wide() -> None:
         (0x3FF8000000000000, 64, "1.5"), (0x3FB999999999999A, 64, "0.1"), (0, 64, "0.0"),
         (1 << 63, 64, "-0.0"), (0x4341C37937E08000, 64, "1e+16"), (0x7FF0000000000000, 64, None),
         (0x7FC00000, 32, None), (0x3FFF8000000000000000, 80, "1.0"),
+        (0xBFFBCCCCCCCCCCCCCCCD, 80, "-0.1"),
+        (0x3FFBCCCCCCCCCCCCCCCC, 80, "0.099999999999999999995"),
+        (0x400FFFFFFFFFFFFFFFFF, 80, "131071.99999999999999"), (0x7FFF8000000000000000, 80, None),
+        (0x4005C800000000000000, 80, "100.0"),
+        (0x73E6D1BA8323FE558C61, 80, "1E+4000"), (1, 80, "4E-4951"), (1 << 79, 80, "-0.0"),
     ],
 )  # fmt: skip
 def test_a_constant_is_the_fewest_digits_that_read_back(
@@ -268,7 +275,51 @@ def test_a_constant_is_the_fewest_digits_that_read_back(
 ) -> None:
     assert decimal(value, bits) == digits
     if digits is not None:
-        assert encode(float(digits), bits // 8) == value
+        assert encode(told(digits), bits // 8) == value
+
+
+def told(digits: str) -> float | Fraction:
+    """The number that digits say; a zero has a sign only as a float."""
+    return float(digits) if digits == "-0.0" else read(digits)
+
+
+@pytest.mark.parametrize(
+    ("name", "values", "found"),
+    [
+        ("FLOAT_ADD", ["0.1", "0.2"], "0.3"),
+        # The last bit of a sum is one a double has no room for.
+        ("FLOAT_ADD", ["1", "1e-19"], "1.0000000000000000001084"),
+        ("FLOAT_DIV", ["1", "3"], "0.33333333333333333334"),
+        ("FLOAT_SUB", ["2", "1e-30"], "2"),
+        ("FLOAT_MULT", ["1e4000", "1e4000"], "inf"),
+        ("FLOAT_SUB", ["0.1", "0.0"], "0.1"),
+        ("FLOAT_MULT", ["-1e4000", "0.0"], "-0.0"),
+        ("FLOAT_DIV", ["-1e4000", "0.0"], "-inf"),
+        ("FLOAT_ADD", ["1e4000", "-inf"], "-inf"),
+        ("FLOAT_SQRT", ["1e4000"], "inf"),
+        ("FLOOR", ["-9223372036854775807.5"], "-9223372036854775808"),
+        ("ROUND", ["4611686018427387904.5"], "4611686018427387905"),
+    ],
+)
+def test_numbers_of_ten_bytes_keep_every_digit(name: str, values: list[str], found: str) -> None:
+    held = [extended(value) for value in values]
+    assert operate(name, held, [10] * len(held), 10) == extended(found)
+
+
+def extended(digits: str) -> int:
+    """The bits of a number of ten bytes."""
+    bits = encode(told(digits), 10)
+    assert bits is not None
+    return bits
+
+
+def test_a_number_of_ten_bytes_becomes_a_shorter_one() -> None:
+    huge, whole = extended("1e4000"), extended("9223372036854775807")
+    assert operate("FLOAT2FLOAT", [huge], [10], 8) == encode(math.inf, 8)
+    assert operate("TRUNC", [whole], [10], 8) == (1 << 63) - 1
+    assert operate("INT2FLOAT", [(1 << 63) - 1], [8], 10) == whole
+    assert operate("FLOAT_LESS", [whole, huge], [10, 10], 1) == 1
+    assert operate("FLOAT_NAN", [huge], [10], 1) == 0
 
 
 def test_a_format_says_which_values_are_floating_point_numbers() -> None:
