@@ -360,6 +360,24 @@ class Reader(TreeBuilder):
         self.start(place, node["inner"][0])
         return place
 
+    def block(self, node: Node) -> SSAValue:
+        """`({ int n = f(); n * n; })`, gcc's way to give the value of the last statement.
+        Declarations and expressions are worked out one after the other, as commas have it."""
+        *before, last = node["inner"][0]["inner"]
+        for one in before:
+            for item in one["inner"] if one["kind"] == "DeclStmt" else [one]:
+                self.step(item)
+        return self.expression(last)
+
+    def step(self, node: Node) -> None:
+        """A declaration or an expression before the last of such a block."""
+        if node["kind"] == "VarDecl":
+            place = self.variable(node)
+            if node.get("inner"):
+                self.start(place, node["inner"][0])
+        elif node["kind"] != "NullStmt":
+            self.expression(node)
+
     def middle(self, _: Node) -> SSAValue:
         # The other side may hold another `?:`, but is read last.
         assert self.tested is not None
@@ -578,6 +596,7 @@ _EXPRESSIONS: dict[str, Callable[[Reader, Node], SSAValue]] = {
     "MaterializeTemporaryExpr": Reader.kept,
     "CompoundLiteralExpr": Reader.unnamed,
     "OpaqueValueExpr": Reader.middle,
+    "StmtExpr": Reader.block,
     "UnaryOperator": Reader.unary_operator,
     "BinaryOperator": Reader.binary_operator,
     "CompoundAssignOperator": Reader.assigned,

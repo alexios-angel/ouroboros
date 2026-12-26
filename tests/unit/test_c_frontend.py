@@ -290,6 +290,7 @@ WORKED_OUT = [
     "int n = a; while (n > 9) n /= 2; return n;",
     'char *s = _Generic(b, int: "int", default: "?"); return s[a & 3];',
     "return a + _Generic(a++, char: 1, default: a);",
+    "int n = ({ int x = a, y = b; ; x > y ? x : y; }); return n * 2 + (a && ({ n++; b; })) * n;",
     "long double x = 0.1L; x = x * 3 + (a + 1e18L) / 7; return x * 8 > 1142857142857142859.5L;",
     "long double x = a; x /= 3; x *= 1e4000L; return (long)(x / 1e3990L * 0.3L);",
 ]
@@ -389,7 +390,7 @@ def answers(program: ProgramDB, name: str) -> list[int | str | None]:
 @pytest.mark.parametrize(
     ("body", "why"),
     [
-        ("return ({ n; });", "a StmtExpr in C source"),
+        ("return ({ while (n) n--; n; });", "a WhileStmt in C source"),
         ('asm("nop");', "a GCCAsmStmt in C source"),
         ("return __real__ 2.0;", "`__real` in C source"),
         ("return ((union u)n).i;", "a value cast to a union"),
