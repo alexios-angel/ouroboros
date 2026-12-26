@@ -390,7 +390,7 @@ class Count(Turn):
     def more(self, by: int, op: str = "+") -> SSAValue:
         return self.binary(op, self.read(self.x), self.const(by))
 
-    def loop_of(self, *made: Made, last: Made, test: Made) -> str:
+    def loop_of(self, *made: Made, last: Made, test: Made, after: Made | None = None) -> str:
         with self.loop(self.const(1)):
             self.statement(self.call("s", self.read(self.x)))
             for each in made:
@@ -398,7 +398,7 @@ class Count(Turn):
             with self.branch(test(self)):
                 self.jump(c.BreakOp)
             self.statement(last(self))
-        self.returning(self.const(0))
+        self.returning(after(self) if after else self.const(0))
         text = " ".join(self.printed("c_operators", "c_loops").split())
         return text.partition("s(")[2].removesuffix(" return 0; }").removesuffix(" }").rstrip(";")
 
@@ -451,6 +451,51 @@ def test_a_step_kept_in_a_variable_is_done_where_it_is_set() -> None:
     ):
         stays = Count().loop_of(kept, between, test=is_7, last=last)
         assert stays == f"x); y = x + 4; {text} if (x == 7) break; x = y"
+
+
+def test_a_step_is_undone_after_the_loop_for_what_reads_it_there() -> None:
+    def text(*made: Made, last: Made, test: Made = Turn.named) -> str:
+        return Count().loop_of(*made, test=test, last=last, after=lambda f: f.read(f.x))
+
+    def sum_of(f: Count) -> SSAValue:
+        return f.assign(f.y, f.more(4))
+
+    def kept(f: Count) -> SSAValue:
+        return f.assign(f.x, f.read(f.y))
+
+    assert text(last=lambda f: f.step(f.x, "+")) == "x); x++; } while (!g); x--; return x"
+    assert text(last=lambda f: f.step(f.x, "-")) == "x); x--; } while (!g); x++; return x"
+    assert text(last=lambda f: f.assign(f.x, f.more(2**32 - 4))) == (
+        "x); x += 0xfffffffc; } while (!g); x += 4; return x"
+    )
+    assert text(last=lambda f: f.step(f.x, "+"), test=is_7) == (
+        "x); x++; } while (x != 8); x--; return x"
+    )
+    reads = text(sum_of, lambda f: f.call("s", f.read(f.y)), last=kept)
+    assert reads == "x); y = x + 4; s(y); x = y; } while (!g); x -= 4; return x"
+    # Nothing says what these were before,
+    for last in (lambda f: f.assign(f.x, f.named()), lambda f: f.assign(f.x, f.const(4), "*")):
+        assert " if (g) break; x " in text(last=last)
+    # nor how far from `x` a `y` is that is set twice, or added to.
+    for again in (lambda f: f.assign(f.y, f.more(9)), lambda f: f.assign(f.y, f.const(9), "+")):
+        assert " if (g) break; x = y; }" in text(sum_of, again, last=kept)
+    assert " if (g) break; x = y; }" in text(lambda f: f.assign(f.y, f.more(4), "+"), last=kept)
+
+
+def test_a_step_is_not_undone_where_the_loop_is_left_before_it() -> None:
+    f = Count()
+
+    def left_by_a_test() -> None:
+        f.statement(f.call("s"))
+        with f.branch(f.named()):
+            f.jump(c.BreakOp)
+
+    with f.loop(f.const(1)):
+        left_by_a_test()
+        left_by_a_test()
+        f.statement(f.assign(f.x, f.const(1), "+"))
+    f.returning(f.read(f.x))
+    assert " if (g) break; x += 1; } return x;" in " ".join(f.printed("c_loops").split())
 
 
 def test_a_step_done_in_fewer_bits_is_asked_for_in_those() -> None:

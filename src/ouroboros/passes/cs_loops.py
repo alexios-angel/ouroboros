@@ -15,7 +15,7 @@ unsigned.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
@@ -32,9 +32,10 @@ from ouroboros.passes.c_idioms import (
     reads,
     same,
     tree,
+    untouched,
     variable,
 )
-from ouroboros.passes.c_loops import as_for, invariant, sets
+from ouroboros.passes.c_loops import as_for, invariant, more, sets, setting
 from ouroboros.passes.c_variables import assignment
 
 # Names an index takes: the first one the function does not use. ponytail: a fourth loop
@@ -143,8 +144,27 @@ def settled(loop: c.ForOp, walk: Walk) -> None:
         finished(loop, v, 0 if v is walk.count else by, less)
     for v in walk.stepped:
         given(v, loop)
+        added_up(v, loop)
     for op in [op for op in loop.body.walk() if isinstance(op, c.DerefOp | c.SubscriptOp)]:
         flattened(op)
+
+
+def added_up(v: SSAValue, loop: Operation) -> None:
+    """`v = 3; v++;` after a loop as `v = 4;`."""
+    first = loop.next_op
+    while isinstance(first, c.ExprOp) and untouched([first], v):
+        first = first.next_op
+    made, step = assignment(first), None
+    if made is not None and first is not None and first.next_op is not None:
+        step = setting(first.next_op)
+    known, wide = None if made is None else number(made.value), bits(v)
+    if made is None or known is None or step is None or not made.place is step.place is v:
+        return
+    by = more(step, None, wide) if wide and bits(made.value) == wide else None
+    if by is not None:
+        number_op = cast(c.ConstOp, made.value.owner)
+        number_op.properties["value"] = IntAttr((known + by) % (1 << wide))
+        Rewriter.erase_op(cast(Operation, step.parent_op()))
 
 
 # What a loop does

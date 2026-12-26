@@ -9,8 +9,8 @@ from itertools import takewhile
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import IRNode, Operation, Region, SSAValue
-from xdsl.rewriter import Rewriter
+from xdsl.ir import Block, IRNode, Operation, Region, SSAValue
+from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c, cs
@@ -303,16 +303,18 @@ def setting(statement: Operation) -> c.AssignOp | c.StepOp | None:
     return made if kept else None
 
 
-def carrier(made: c.AssignOp | c.StepOp, loop: c.WhileOp) -> c.AssignOp | None:
-    """The `y = x + 4;` before a last `x = y;` of `loop`, where nothing else sets `x` or
-    reads `y`."""
-    read = made.value.owner if isinstance(made, c.AssignOp) else None
+def carrier(made: c.AssignOp | c.StepOp, loop: c.WhileOp, alone: bool = True) -> c.AssignOp | None:
+    """The `y = x + 4;` before a last `x = y;` of `loop`, where nothing else sets either, or
+    reads `y` if that is to be `alone`."""
+    read = made.value.owner if isinstance(made, c.AssignOp) and not made.op.data else None
     if not isinstance(read, c.ReadOp) or sets(made.place, loop) != [made]:
         return None
-    if not variable(read.place) or len(list(read.place.uses)) != 2:
+    if not variable(read.place) or (alone and len(list(read.place.uses)) != 2):
         return None
-    found = next((op for op in sets(read.place, loop) if isinstance(op, c.AssignOp)), None)
-    holder = None if found is None else found.parent_op()
+    found, *others = sets(read.place, loop) or [None]
+    if others or not isinstance(found, c.AssignOp):
+        return None
+    holder = found.parent_op()
     beside = holder is not None and holder.parent is loop.body.block
     return found if beside and assignment(holder) is found else None
 
@@ -333,6 +335,31 @@ def more(made: c.AssignOp | c.StepOp, value: SSAValue | None, wide: int) -> int 
         symbol, by = total.op.data, total.rhs
     known = number(by)
     return None if known is None else {"+": known, "-": -known}.get(symbol)
+
+
+def added(made: c.AssignOp | c.StepOp, loop: c.WhileOp) -> int | None:
+    """How much a last `x += 4;` of `loop` adds, or a last `x = y;` where `y` is `x + 4`."""
+    wide = bits(made.place)
+    carried = carrier(made, loop, alone=False)
+    return more(made, None if carried is None else carried.value, wide) if wide else None
+
+
+def undoing(place: SSAValue, by: int) -> c.ExprOp:
+    """The statement `x -= 4;` that undoes `x += 4;`."""
+    kind, wide = c.held(place), bits(place)
+    by %= 1 << wide
+    down = by < 1 << (wide - 1)
+    value = IntAttr(by if down else (1 << wide) - by)
+    left = c.ConstOp(properties={"value": value}, result_types=[kind])
+    undone = c.AssignOp(
+        operands=[place, left.result],
+        properties={"op": StringAttr("-" if down else "+")},
+        result_types=[kind],
+    )
+    block = Block([left, undone, c.YieldOp(operands=[undone.result])])
+    statement = c.ExprOp(regions=[Region(block)])
+    stepped(undone)
+    return statement
 
 
 def moved_on(last: SSAValue, by: int, test: c.BinaryOp) -> None:
@@ -438,7 +465,7 @@ def asks_ahead(
 
 def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     """`while (1) { a; if (t) break; x = k; }` as `while (1) { a; x = k; if (t) break; }`,
-    which ends with its test, where only the next turn reads `x`."""
+    which ends with its test. Where `x` is read after the loop, a step of it is undone there."""
     block = loop.body.block
     last = list(takewhile(setting, reversed(list(block.ops))))
     guard = way_out(loop, last[-1].prev_op) if last else None
@@ -450,13 +477,19 @@ def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     if len(made) != len(last) or not all(always_works(work_of(assign)) for assign in made.values()):
         return
     asked = list(guard.cond.walk())
-    if effects(asked) or not made.keys() <= lives.places - lives.after.get(loop, lives.places):
+    if effects(asked) or not made.keys() <= lives.places:
+        return
+    late = made.keys() & lives.after.get(loop, lives.places)
+    steps = {place: added(made[place], loop) for place in late}
+    if late and (None in steps.values() or jumps(loop, c.BreakOp) != list(guard.then.block.ops)):
         return
     read = [op for op in asked if isinstance(op, c.ReadOp) and op.place in made]
     if read and not (len(read) == 1 and asks_ahead(read[0], made[read[0].place], last, loop)):
         return
     guard.detach()
     block.add_op(guard)
+    after = [undoing(place, by) for place in made if (by := steps.get(place)) is not None]
+    Rewriter.insert_op(after, InsertPoint.after(loop))
 
 
 def promoted(loop: c.WhileOp) -> None:
