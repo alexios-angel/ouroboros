@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from xdsl.dialects.builtin import StringAttr
-from xdsl.ir import Operation, Region, SSAValue
+from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.dialects import clike, cs
@@ -155,3 +155,30 @@ def uncast(address: SSAValue) -> SSAValue:
     while isinstance(made := address.owner, clike.CastOp) and bits(made.operand) in (0, 64):
         address = made.operand
     return address
+
+
+def size_of(kind: Attribute) -> int | None:
+    """The bytes a number of type `kind` takes, where it takes whole bytes."""
+    if isinstance(kind, clike.FloatType):
+        return kind.width.data // 8
+    if isinstance(kind, clike.IntType) and kind.bits.data % 8 == 0:
+        return kind.bits.data // 8
+    return None
+
+
+def user(value: SSAValue) -> Operation | None:
+    """The one operation that reads a value of an expression."""
+    uses = list(value.uses)
+    return uses[0].operation if len(uses) == 1 else None
+
+
+def handed_on(value: SSAValue) -> bool:
+    """Whether a value is only passed to a call, cast, or compared with 0."""
+    for use in value.uses:
+        op = use.operation
+        compared = isinstance(op, clike.BinaryOp) and op.op.data in ("==", "!=")
+        if not isinstance(op, clike.CallOp | clike.CastOp) and not (
+            compared and number(op.operands[1 - use.index]) == 0
+        ):
+            return False
+    return True

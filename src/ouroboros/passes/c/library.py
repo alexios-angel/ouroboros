@@ -18,7 +18,6 @@ import ouroboros.abi.printf as printf
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.expressions import drop, number
-from ouroboros.passes.clike.pointers import INT
 from ouroboros.passes.context import FunctionContext
 
 
@@ -50,7 +49,7 @@ def atoi(call: clike.CallOp) -> None:
         return
     call.properties["callee"] = StringAttr("atoi")
     call.set_operands([text])
-    Rewriter.replace_value_with_new_type(call.result, INT)
+    Rewriter.replace_value_with_new_type(call.result, clike.INT)
     drop(end)
     drop(base)
 

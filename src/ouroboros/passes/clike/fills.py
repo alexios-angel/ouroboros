@@ -32,7 +32,6 @@ from ouroboros.passes.clike.expressions import (
 )
 from ouroboros.passes.clike.loops import always_works, sets
 from ouroboros.passes.clike.numbers import fit
-from ouroboros.passes.clike.pointers import INT
 from ouroboros.passes.clike.statements import assignment
 
 
@@ -238,7 +237,9 @@ def filled(loop: clike.ForOp) -> Block | None:
         if found.callee == "memcpy":
             return pointed(found.value)
         what = number(found.value)
-        return made.cast(INT, copied(found.value)) if what is None else made.const(what, 32, True)
+        if what is not None:
+            return made.const(what, 32, True)
+        return made.cast(clike.INT, copied(found.value))
 
     def called() -> SSAValue:
         start, value = pointed(found.start), set_to()

@@ -42,10 +42,11 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.dialects.clike import UNSET
 from ouroboros.passes.clike.build import TreeBuilder
+from ouroboros.passes.clike.copies import fold
 from ouroboros.passes.clike.counted import declared
-from ouroboros.passes.clike.expressions import expression, number, variable
+from ouroboros.passes.clike.expressions import expression, number, size_of, variable
 from ouroboros.passes.clike.liveness import NOTHING, Jumps, Live, Lives, Unfollowed
-from ouroboros.passes.clike.pointers import size_of
+from ouroboros.passes.clike.returns import hoisted, returned
 from ouroboros.passes.clike.statements import (
     away,
     depth,
@@ -56,7 +57,6 @@ from ouroboros.passes.clike.statements import (
     statement_blocks,
     target,
 )
-from ouroboros.passes.clike.variables import fold, hoisted, returned
 from ouroboros.passes.context import FunctionContext
 
 # The most variables a function made here is handed: as many as fit in registers on x86-64.

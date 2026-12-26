@@ -31,10 +31,9 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute, int_type
 from ouroboros.dialects.upstream import IndexCastUIOp
-from ouroboros.passes.clike.idioms import keeps_every, straight
 from ouroboros.passes.clike.liveness import Lives, unset_at
 from ouroboros.passes.clike.numbers import fit
-from ouroboros.passes.clike.pointers import INT
+from ouroboros.passes.clike.operators import keeps_every, straight
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
@@ -2190,7 +2189,7 @@ def test_a_name_the_program_gave_is_written_as_c_can_write_it() -> None:
     assert text == "void f_cold(void)\n{\n    g_part_0(table_3);\n    return;\n}\n"
     # What is no name of the program's is C as it stands.
     field = {"text": StringAttr("NtCurrentTeb()->Self")}
-    assert named(clike.NameOp(properties=field, result_types=[INT])) == field["text"].data
+    assert named(clike.NameOp(properties=field, result_types=[clike.INT])) == field["text"].data
 
 
 def test_what_nothing_in_the_function_sets_is_declared_with_no_value() -> None:
@@ -3623,11 +3622,11 @@ def strtol_read(
 
 
 def test_a_strtol_in_base_ten_read_as_an_int_is_atoi() -> None:
-    for kind in (U32, INT, U8):
+    for kind in (U32, clike.INT, U8):
         text, f = strtol_read(kind)
         assert "x = atoi(s);" in text
         call = next(op for op in f.function.walk() if isinstance(op, clike.CallOp))
-        assert call.result.type == INT
+        assert call.result.type == clike.INT
         assert not any(isinstance(op, clike.ConstOp) for op in f.function.walk())
     assert "x = (uint32_t)atoi(s);" in strtol_read(U64, cast=U32)[0]
     # The cast of an `int` to what the variable holds is one C makes anyway.
@@ -3746,7 +3745,7 @@ def test_a_variable_set_only_to_truths_is_a_bool() -> None:
     assert "bool x;" in flag_set("0", "t")
     assert "x = false;" in flag_set("1", "0")
     assert "x = true;" in flag_set("t", "1")
-    assert "bool x;" in flag_set("1", kind=INT)
+    assert "bool x;" in flag_set("1", kind=clike.INT)
     f = Built()
     x = f.local("x")
     local = cast(clike.LocalOp, x.owner)

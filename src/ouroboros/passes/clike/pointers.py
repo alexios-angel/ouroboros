@@ -5,16 +5,15 @@ After rev.ng's data layout analysis, read for its ideas; none of its code is her
 
 from __future__ import annotations
 
-import typing
-
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Operation, SSAValue, Use
+from xdsl.ir import Attribute, Operation, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.effects import emptied, never_itself
-from ouroboros.passes.clike.expressions import drop, number
+from ouroboros.passes.clike.expressions import drop, number, size_of, user
+from ouroboros.passes.clike.narrow import written
+from ouroboros.passes.clike.statements import stands_alone
 from ouroboros.passes.context import FunctionContext
 
 COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
@@ -23,15 +22,6 @@ COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
 # ponytail: a structure of 4096 bytes or more is not seen through; the program's map of
 # its memory would tell an address from an offset.
 FIELDS = 4096
-
-
-def size_of(kind: Attribute) -> int | None:
-    """The bytes a number of type `kind` takes, where it takes whole bytes."""
-    if isinstance(kind, clike.FloatType):
-        return kind.width.data // 8
-    if isinstance(kind, clike.IntType) and kind.bits.data % 8 == 0:
-        return kind.bits.data // 8
-    return None
 
 
 def pointee(op: Operation | None) -> Attribute | None:
@@ -46,12 +36,6 @@ def string(op: Operation | None) -> Attribute | None:
     """Bytes, where `op` is an abstraction that reads memory: each reads a string, the
     one value it is given."""
     return clike.IntType.of(8) if isinstance(op, cs.ApplyOp) and op.row.reads else None
-
-
-def user(value: SSAValue) -> Operation | None:
-    """The one operation that reads a value of an expression."""
-    uses = list(value.uses)
-    return uses[0].operation if len(uses) == 1 else None
 
 
 def number_of(value: SSAValue) -> clike.ConstOp:
@@ -135,17 +119,6 @@ def base(value: SSAValue) -> SSAValue | None:
     return None
 
 
-def zero(value: SSAValue) -> bool:
-    owner = value.owner
-    return isinstance(owner, clike.ConstOp) and owner.value.data == 0
-
-
-def statement(assign: clike.AssignOp) -> bool:
-    """Whether an assignment is a statement of its own, which nothing else reads."""
-    yielded = user(assign.result)
-    return isinstance(yielded, clike.YieldOp) and isinstance(yielded.parent_op(), clike.ExprOp)
-
-
 class Evidence:
     """What the reads and writes of a function's variables say of the ones that hold
     addresses: which go together, by being copied or compared one to the other, which
@@ -214,7 +187,7 @@ class Evidence:
         other = comparison.rhs if comparison.lhs is value else comparison.lhs
         if (found := base(other)) is not None:
             self.join(place, found)
-        elif not zero(other) or comparison.op.data not in ("==", "!="):
+        elif number(other) != 0 or comparison.op.data not in ("==", "!="):
             self.refused.add(place)
 
     def copied(self, place: SSAValue, assign: clike.AssignOp) -> None:
@@ -227,7 +200,7 @@ class Evidence:
         """What one use of a variable says of it: a read, an assignment, or neither."""
         if isinstance(op, clike.ReadOp):
             self.read(place, op)
-        elif not isinstance(op, clike.AssignOp) or index or op.op.data or not statement(op):
+        elif not isinstance(op, clike.AssignOp) or index or op.op.data or not stands_alone(op):
             self.refused.add(place)
 
     def classes(self) -> dict[SSAValue, list[SSAValue]]:
@@ -345,26 +318,6 @@ def subscript(sum_: clike.BinaryOp, deref: clike.DerefOp) -> None:
     Rewriter.erase_op(sum_)
 
 
-def written(assign: clike.AssignOp, kind: Attribute) -> None:
-    """An assignment to a variable given the type `kind`: of a value of that type, or
-    of 0, as it is; of one cast from that type, as it was before the cast; and of
-    anything else, by a cast to it."""
-    Rewriter.replace_value_with_new_type(assign.result, kind)
-    value = assign.value
-    if value.type == kind or zero(value):
-        return
-    widened = value.owner
-    if isinstance(widened, clike.CastOp) and widened.operand.type == kind:
-        assign.set_operands([assign.place, widened.operand])
-        Rewriter.erase_op(widened)
-        return
-    cast = clike.CastOp(operands=[value], result_types=[kind])
-    block = assign.parent_block()
-    assert block is not None
-    block.insert_op_before(cast, assign)
-    assign.set_operands([assign.place, cast.result])
-
-
 def holding(place: SSAValue, kind: Attribute) -> Attribute:
     """What a variable reached through at `kind` is made to hold: an array of `kind` in
     place of an array of bytes, and otherwise a pointer to `kind`."""
@@ -421,285 +374,3 @@ class Pointers:
             kind = evidence.kind_of(places)
             if kind is not None:
                 retyped(places, kind)
-
-
-def narrowed(place: SSAValue) -> Attribute | None:
-    """The one whole number, no wider than a variable, that every read of it is cast to
-    at once, where the variable is otherwise only set, by statements of their own."""
-    held = clike.held(place)
-    owner = place.owner
-    if isinstance(owner, clike.LocalOp) and owner.init.blocks:
-        return None
-    kinds: set[Attribute] = set()
-    for use in place.uses:
-        op = use.operation
-        if isinstance(op, clike.ReadOp):
-            cut = user(op.result)
-            kinds.add(cut.result.type if isinstance(cut, clike.CastOp) else held)
-        elif not isinstance(op, clike.AssignOp) or op.op.data or not statement(op):
-            return None
-    kind = kinds.pop() if len(kinds) == 1 else None
-    if (
-        not isinstance(kind, clike.IntType)
-        or not isinstance(held, clike.IntType)
-        or kind in (clike.BOOL, held)
-    ):
-        return None
-    return kind if kind.bits.data <= held.bits.data else None
-
-
-def narrow(place: SSAValue, kind: Attribute) -> None:
-    """A variable made the whole number its reads cast it to: each read is that number
-    as it is, and what is set to it is cast to it, as C casts it anyway."""
-    made = Rewriter.replace_value_with_new_type(place, clike.LValueType(kind))
-    for op in [use.operation for use in list(made.uses)]:
-        if isinstance(op, clike.AssignOp):
-            written(op, kind)
-            continue
-        read = Rewriter.replace_value_with_new_type(op.results[0], kind)
-        cut = user(read)
-        assert cut is not None
-        cut.results[0].replace_all_uses_with(read)
-        Rewriter.erase_op(cut)
-    # What cut the variable to that number copies it to itself by now.
-    never_itself(made)
-
-
-def truth(value: SSAValue) -> bool:
-    """A value that is 0 or 1: a truth, or one of those two numbers."""
-    return value.type == clike.BOOL or number(value) in (0, 1)
-
-
-def flag(place: SSAValue) -> bool:
-    """A variable of a whole number that is set to truths alone, by statements of their
-    own, and is otherwise only read: a `bool` holds all it holds. One only ever set to
-    0 is taken for a number that stays 0."""
-    owner = place.owner
-    held = clike.bare(clike.held(place))
-    if (
-        not isinstance(owner, clike.LocalOp)
-        or owner.init.blocks
-        or not isinstance(held, clike.IntType)
-    ):
-        return False
-    uses = [use.operation for use in place.uses]
-    sets = [op for op in uses if isinstance(op, clike.AssignOp)]
-    if not all(isinstance(op, clike.ReadOp | clike.AssignOp) for op in uses):
-        return False
-    if any(op.op.data or not statement(op) or not truth(op.value) for op in sets):
-        return False
-    return any(number(op.value) != 0 for op in sets)
-
-
-def flagged(place: SSAValue) -> None:
-    """A variable made a `bool`, and what reads it and what is set to it truths."""
-    made = Rewriter.replace_value_with_new_type(place, clike.LValueType(clike.BOOL))
-    for op in [use.operation for use in list(made.uses)]:
-        if isinstance(op, clike.ReadOp):
-            Rewriter.replace_value_with_new_type(op.result, clike.BOOL)
-        elif isinstance(op, clike.AssignOp):
-            Rewriter.replace_value_with_new_type(op.value, clike.BOOL)
-
-
-@register_pass
-class Narrow:
-    """Makes a variable whose every read is cast at once to one whole number, no wider
-    than it, that number, so that `x = f(); g((uint32_t)x);` reads `x = f(); g(x);` with
-    `x` of 32 bits: C casts what is set to it as each read did. A variable set to
-    nothing but truths, 0 and 1 is made a `bool`, the flag it is."""
-
-    name = "narrow"
-
-    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        for op in list(module.walk()):
-            if not isinstance(op, clike.ParamOp | clike.LocalOp):
-                continue
-            if kind := narrowed(op.result):
-                narrow(op.result, kind)
-            elif flag(op.result):
-                flagged(op.result)
-
-
-# What C's standard gives `main`: `int main(int argc, char **argv)`, and `envp` after
-# them where a system passes the environment too.
-INT = clike.NamedType(StringAttr("int"), clike.IntType.of(32, True))
-# ponytail: `char` is taken as signed, as x86 has it; `handed_on` lets no character be
-# read in `main`, so its sign is never asked.
-STRINGS = clike.PointerType(
-    clike.PointerType(clike.NamedType(StringAttr("char"), clike.IntType.of(8, True)))
-)
-MAIN = ("argc", "argv", "envp")
-
-
-def handed_on(value: SSAValue) -> bool:
-    """Whether a value is only passed to a call, cast, or compared with 0."""
-    for use in value.uses:
-        op = use.operation
-        compared = isinstance(op, clike.BinaryOp) and op.op.data in ("==", "!=")
-        if not isinstance(op, clike.CallOp | clike.CastOp) and not (
-            compared and zero(op.operands[1 - use.index])
-        ):
-            return False
-    return True
-
-
-def indexed(use: Use) -> bool:
-    """Whether a read of `argv` is handed on, or indexes it only for a string handed on."""
-    op = use.operation
-    if isinstance(op, clike.CallOp | clike.CastOp):
-        return True
-    if not isinstance(op, clike.DerefOp) and not (
-        isinstance(op, clike.SubscriptOp) and use.index == 0
-    ):
-        return False
-    reads = [element.operation for element in op.results[0].uses]
-    return all(isinstance(read, clike.ReadOp) and handed_on(read.result) for read in reads)
-
-
-def strings(place: SSAValue, word: int) -> bool:
-    """Whether a parameter can be `argv` as written: unused, or a number of a pointer's
-    width or a pointer to one, only read, and each read handed on or indexed."""
-    if not place.uses:
-        return True
-    kind = clike.held(place)
-    element = kind.pointee if isinstance(kind, clike.PointerType) else kind
-    if not isinstance(element, clike.IntType) or element.bits.data != word * 8:
-        return False
-    reads = [use.operation for use in place.uses]
-    if not all(isinstance(read, clike.ReadOp) for read in reads):
-        return False
-    return all(indexed(use) for read in reads for use in read.results[0].uses)
-
-
-def reads_retyped(place: SSAValue, kind: Attribute) -> list[SSAValue]:
-    """A place that only reads read made to hold `kind`, and its reads, of that type."""
-    made = Rewriter.replace_value_with_new_type(place, clike.LValueType(kind))
-    reads = [use.operation for use in list(made.uses)]
-    return [Rewriter.replace_value_with_new_type(read.results[0], kind) for read in reads]
-
-
-def counts(place: SSAValue) -> bool:
-    """Whether a parameter can be `argc` as written: unused, a signed number of 32 bits, or
-    an unsigned one that is only read, as it is never negative."""
-    held = clike.held(place)
-    if not place.uses or held == INT.canonical:
-        return True
-    return held == clike.IntType.of(32) and all(
-        isinstance(use.operation, clike.ReadOp) for use in place.uses
-    )
-
-
-def retyped_count(place: SSAValue) -> None:
-    """`argc` made an `int`, with its reads."""
-    param = place.owner
-    assert isinstance(param, clike.ParamOp)
-    if clike.held(place) != INT.canonical:
-        reads_retyped(place, INT.canonical)
-    # Each new type is a new value, which the reads follow.
-    Rewriter.replace_value_with_new_type(param.result, clike.LValueType(INT))
-
-
-def retyped_strings(place: SSAValue) -> None:
-    """`argv` made a `char **`, with its reads and the strings read through them."""
-    for use in [use for read in reads_retyped(place, STRINGS) for use in read.uses]:
-        if isinstance(use.operation, clike.DerefOp | clike.SubscriptOp):
-            reads_retyped(use.operation.results[0], STRINGS.pointee)
-
-
-def passes_on(reader: Operation | None, value: SSAValue, called: tuple[str, int]) -> bool:
-    """Whether what reads `value` copies it to a variable, or is a call of the function
-    `called` names that takes it as its last argument, of that number."""
-    if isinstance(reader, clike.CallOp):
-        name, index = called
-        own = reader.callee is not None and reader.callee.data == name
-        return own and reader.arguments[index:] == (value,)
-    if not isinstance(reader, clike.AssignOp) or reader.op.data or not statement(reader):
-        return False
-    return isinstance(reader.place.owner, clike.LocalOp)
-
-
-def reading(op: Operation, called: tuple[str, int]) -> Operation | None:
-    """What a use of a variable comes to: what sets it, or what only passes on what it
-    holds. None for anything else."""
-    if isinstance(op, clike.AssignOp) and not op.op.data and statement(op):
-        return op
-    reader = user(op.result) if isinstance(op, clike.ReadOp) else None
-    return reader if reader and passes_on(reader, op.results[0], called) else None
-
-
-def only_passed_on(param: clike.ParamOp, called: tuple[str, int]) -> list[Operation]:
-    """The calls and copies that read a parameter and the variables that hold nothing else,
-    where nothing else reads them."""
-    places: dict[SSAValue, None] = {param.result: None}
-    found: dict[Operation, None] = {}
-    work = [param.result.uses]
-    for uses in work:
-        readers = [reading(use.operation, called) for use in uses]
-        kept = [reader for reader in readers if reader is not None]
-        if len(kept) < len(readers):
-            return []
-        found.update(dict.fromkeys(kept))
-        new = {op.place: None for op in kept if isinstance(op, clike.AssignOp)}
-        work += [place.uses for place in new if place not in places]
-        places.update(new)
-    sets = [op.value.owner for op in found if isinstance(op, clike.AssignOp)]
-    alone = all(isinstance(op, clike.ReadOp) and op.place in places for op in sets)
-    return list(found) if alone else []
-
-
-def without(op: Operation, index: int) -> None:
-    """Take the last argument, `index`, from a call, or take a copy out."""
-    if isinstance(op, clike.CallOp):
-        given = op.arguments[index]
-        op.set_operands(op.arguments[:index])
-        drop(given)
-        return
-    setting = op.parent_op()
-    assert setting is not None
-    block = setting.parent_block()
-    Rewriter.erase_op(setting)
-    emptied(block)
-
-
-def taken_away(function: clike.FuncOp) -> None:
-    """Take what a function only hands on to itself, and so nothing ever reads, from the end
-    of what it takes."""
-    params = [op for op in function.body.block.ops if isinstance(op, clike.ParamOp)]
-    for index, param in reversed(list(enumerate(params))):
-        readers = only_passed_on(param, (function.sym_name.data, index))
-        if not readers:
-            return
-        copies = {op.place.owner: None for op in readers if isinstance(op, clike.AssignOp)}
-        for op in readers:
-            without(op, index)
-        for held in (*copies, param):
-            Rewriter.erase_op(typing.cast(Operation, held))
-
-
-@register_pass
-class Main:
-    """Gives `main` the parameters C's standard gives it, named as C programs name them:
-    `int main(int argc, char **argv)`. `argc` is an `int`, and `argv` and `envp` are
-    `char **`, where nothing tells otherwise; a name the function already reads is not
-    taken."""
-
-    name = "c_main"
-
-    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        function = next(op for op in module.ops if isinstance(op, clike.FuncOp))
-        if function.sym_name.data != "main":
-            return
-        taken_away(function)
-        if isinstance(function.returns, clike.IntType):
-            function.properties["returns"] = INT
-        taken = {op.text.data for op in function.walk() if isinstance(op, clike.NameOp)}
-        params = [op for op in function.body.block.ops if isinstance(op, clike.ParamOp)]
-        for param, name in zip(params, MAIN, strict=False):
-            if name in taken:
-                continue
-            param.properties["sym_name"] = StringAttr(name)
-            place = param.result
-            if name == "argc" and counts(place):
-                retyped_count(place)
-            elif name != "argc" and strings(place, context.analysis.pointer_size):
-                retyped_strings(place)

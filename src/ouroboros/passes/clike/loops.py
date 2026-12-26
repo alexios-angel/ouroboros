@@ -15,6 +15,7 @@ from xdsl.rewriter import InsertPoint, Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike, cs
 from ouroboros.dialects.clike import OPPOSITE
+from ouroboros.passes.clike.copies import low, written_at
 from ouroboros.passes.clike.effects import apart, effects, memory, movable, readers, waiting
 from ouroboros.passes.clike.expressions import (
     bits,
@@ -27,9 +28,10 @@ from ouroboros.passes.clike.expressions import (
     turned_test,
     variable,
 )
-from ouroboros.passes.clike.idioms import MIRRORED, compound, stepped
 from ouroboros.passes.clike.liveness import Lives, lives_of
 from ouroboros.passes.clike.numbers import COMPARE, fit
+from ouroboros.passes.clike.operators import MIRRORED, compound, stepped
+from ouroboros.passes.clike.returns import returned
 from ouroboros.passes.clike.statements import (
     STEPS,
     assignment,
@@ -40,7 +42,6 @@ from ouroboros.passes.clike.statements import (
     untouched,
     work_of,
 )
-from ouroboros.passes.clike.variables import low, returned, written_at
 from ouroboros.passes.context import FunctionContext
 
 # The most operations that are written twice so that a loop has a test.

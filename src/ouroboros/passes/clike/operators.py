@@ -1,8 +1,7 @@
-"""Passes over the `clike` dialect that write a raised function in C's own idioms: an
-assignment that reads the place it writes as `x += y` or `x++`, a choice between a
-truth and 0 or 1 as `&&` or `||`, a number compared with something else on the right,
-and a cast C makes anyway left unwritten. After rev.ng's Clift transforms, read for
-their ideas; none of their code is here.
+"""Writes an expression by the operators C's family has for it: an assignment that reads the
+place it writes as `x += y` or `x++`, a choice between a truth and 0 or 1 as `&&` or `||`, a
+number compared with something else on the right, and a cast C makes anyway not at all.
+After rev.ng's Clift transforms, read for their ideas; none of their code is here.
 """
 
 from __future__ import annotations
@@ -26,6 +25,7 @@ from ouroboros.passes.clike.expressions import (
     reads,
     truth,
 )
+from ouroboros.passes.clike.statements import stands_alone
 from ouroboros.passes.context import FunctionContext
 
 # Operators C has a compound assignment for, and those whose sides can change places.
@@ -36,9 +36,6 @@ MIRRORED = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 # Operators that convert both sides to one type before they are worked out; a shift
 # does not.
 CONVERTED = COMPOUND - {"<<", ">>"} | frozenset(MIRRORED)
-
-
-# Operators
 
 
 def compound(assign: clike.AssignOp) -> None:
@@ -74,10 +71,7 @@ def stepped(assign: clike.AssignOp) -> None:
     one = cast(Operation, assign.value.owner)
     if assign.op.data not in ("+", "-") or number(assign.value) != 1:
         return
-    users = [use.operation for use in assign.result.uses]
-    alone = len(users) == 1 and isinstance(users[0], clike.YieldOp)
-    alone = alone and isinstance(users[0].parent_op(), clike.ExprOp)
-    properties = {"op": assign.op, "post": IntAttr(int(alone))}
+    properties = {"op": assign.op, "post": IntAttr(int(stands_alone(assign)))}
     step = clike.StepOp(
         operands=[assign.place], properties=properties, result_types=[assign.result.type]
     )

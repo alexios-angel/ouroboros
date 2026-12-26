@@ -138,6 +138,8 @@ class NamedType(ParametrizedAttribute, TypeAttribute):
 
 # What an address is called through: C has no type for code of unknown shape.
 CODE = PointerType(NamedType(StringAttr("code"), VoidType()))
+# A signed number of 32 bits where the source is sure to say `int`.
+INT = NamedType(StringAttr("int"), IntType.of(32, True))
 
 
 @irdl_attr_definition

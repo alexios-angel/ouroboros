@@ -20,6 +20,7 @@ from ouroboros.passes.clike.expressions import (
     number,
     reads,
     turned_test,
+    user,
     variable,
 )
 
@@ -255,3 +256,9 @@ def depth(block: Block) -> int:
         found += nests(holder)
         holder = holder.parent_op()
     return found
+
+
+def stands_alone(assign: clike.AssignOp) -> bool:
+    """Whether an assignment is a statement of its own, which nothing else reads."""
+    yielded = user(assign.result)
+    return isinstance(yielded, clike.YieldOp) and isinstance(yielded.parent_op(), clike.ExprOp)

@@ -58,14 +58,14 @@ from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import clike, cs
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.emulation.vm import INDIRECT, RETURNED, VM
+from ouroboros.passes.clike.copies import Copies
 from ouroboros.passes.clike.effects import effects, emptied
 from ouroboros.passes.clike.evaluate import Answer, Machine, Memory, Ran, clobber, own
-from ouroboros.passes.clike.expressions import drop
+from ouroboros.passes.clike.expressions import drop, variable
 from ouroboros.passes.clike.liveness import unset_at
 from ouroboros.passes.clike.numbers import REAL, Kind, fit
 from ouroboros.passes.clike.signatures import callee_named
 from ouroboros.passes.clike.statements import LOOPS, assignment, jumps, onward, target
-from ouroboros.passes.clike.variables import Copies, variable
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.language import DecodeError
 from ouroboros.sleigh.types import OPCODES, Varnode
