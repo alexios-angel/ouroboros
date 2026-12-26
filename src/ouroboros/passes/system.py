@@ -1,4 +1,5 @@
-"""Names what a function reaches in the operating system without calling it.
+"""Names what a function reaches in the operating system without calling it, and where it
+stops on purpose.
 
 A read through the thread register at a known offset is a field of the
 thread's block, and what such a field points at has fields of its own; memory
@@ -17,7 +18,10 @@ from ouroboros.core.registry import register_pass
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     AT,
+    CallIndOp,
     CallOp,
+    CallOtherOp,
+    ConstOp,
     InputOp,
     LoadOp,
     StoreOp,
@@ -56,6 +60,43 @@ def _structure(value: SSAValue, abi: Profile, context: FunctionContext) -> str:
     if isinstance(owner, LoadOp) and isinstance(owner.address.owner, high.MemberOp):
         return owner.address.owner.target.data
     return ""
+
+
+# What the language calls an instruction that is made to be none, such as `ud2`. Compilers
+# put one where control must not get to.
+TRAP = "invalidInstructionException"
+
+
+def name_traps(region: Region) -> None:
+    """Write an instruction that is made to be none as `__builtin_trap()`. The language has it
+    look up a handler and jump to that, which here is a call nothing comes back from."""
+    for op in ops_of(region):
+        if not isinstance(op, CallOtherOp) or op.userop.data != TRAP:
+            continue
+        handled = [use.operation for result in op.results for use in result.uses]
+        if not all(isinstance(call, CallIndOp) for call in handled):
+            continue
+        for call in handled:
+            _forget(call)
+        trap = CallOtherOp.build(
+            operands=[[]],
+            properties={"userop": StringAttr("__builtin_trap")},
+            attributes=dict(op.attributes),
+            result_types=[[]],
+        )
+        _before(op, trap)
+        op.detach()
+        op.erase()
+
+
+def _forget(op: Operation) -> None:
+    """Take out an operation that is never come to the end of."""
+    for result in op.results:
+        zero = ConstOp.of(0, size_of(result))
+        _before(op, zero)
+        result.replace_all_uses_with(zero.result)
+    op.detach()
+    op.erase()
 
 
 def _before(op: Operation, made: Operation) -> None:
@@ -221,6 +262,7 @@ class System:
     name = "system"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        name_traps(body_of(module))
         abi = context.analysis.abi
         if isinstance(abi, Profile):
             name_system(body_of(module), abi, context)

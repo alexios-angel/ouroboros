@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from tests.support import CORPUS, analysed
+from tests.unit.test_reals import back, function
 
 from ouroboros.__main__ import main as ouro
 from ouroboros.abi import syscalls
@@ -15,9 +16,18 @@ from ouroboros.analysis.environment import DECIDED
 from ouroboros.analysis.syscalls import MODE_SWITCH, RAW_CALL, UNKNOWN_SERVICE
 from ouroboros.core import native
 from ouroboros.db.program import ProgramDB
+from ouroboros.dialects.pcode import CallOtherOp, ConstOp, ReturnOp
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.system import BLOCK, ENVIRONMENT, FIXED, WRITTEN, describe
+from ouroboros.passes.system import (
+    BLOCK,
+    ENVIRONMENT,
+    FIXED,
+    TRAP,
+    WRITTEN,
+    describe,
+    name_traps,
+)
 
 X64 = "x86:LE:64:default"
 
@@ -129,6 +139,22 @@ def test_report_command(tmp_path: Path, capsys) -> None:
     assert any(line.endswith("raw system call: write (0x1)") for line in lines)
     assert any("tcbhead_t.tcb" in line for line in lines)
     assert lines == sorted(lines), "in address order"
+
+
+def test_an_instruction_that_is_none_stops_the_program() -> None:
+    """`ud2`: nothing is called, and nothing given back that anyone knows."""
+    asked = '%h = "pcode.callother"() <{userop = "invalidInstructionException"}> : () -> i64\n'
+    jump = '%r = "pcode.callind"(%h) : (i64) -> i64\n'
+    region = function(asked + jump + back("rax", "r"))
+    name_traps(region)
+    trap, zero, end = list(region.walk())[-3:]
+    assert isinstance(trap, CallOtherOp) and trap.userop.data == "__builtin_trap"
+    assert isinstance(zero, ConstOp) and isinstance(end, ReturnOp)
+    assert end.operands[1] is zero.result
+    # What is done with the handler otherwise is not known, so it stays.
+    other = function(asked + back("rax", "h"))
+    name_traps(other)
+    assert [op.userop.data for op in other.walk() if isinstance(op, CallOtherOp)] == [TRAP]
 
 
 def test_service_tables() -> None:
