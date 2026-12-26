@@ -7,19 +7,25 @@ their ideas; none of their code is here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
+from xdsl.ir import Attribute, Operation, SSAValue
 from xdsl.rewriter import Rewriter
 
 import ouroboros.abi.printf as printf
 from ouroboros.abi import prototypes
 from ouroboros.abi.libraries import library_function
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects import clike, cs
+from ouroboros.dialects import clike
 from ouroboros.dialects.clike import OPPOSITE
+from ouroboros.passes.clike.expressions import (
+    drop,
+    negated,
+    number,
+    reads,
+    truth,
+)
 from ouroboros.passes.context import FunctionContext
 
 # Operators C has a compound assignment for, and those whose sides can change places.
@@ -30,112 +36,6 @@ MIRRORED = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 # Operators that convert both sides to one type before they are worked out; a shift
 # does not.
 CONVERTED = COMPOUND - {"<<", ">>"} | frozenset(MIRRORED)
-# What a `for` steps its counter by.
-STEPS = frozenset({"+", "-", "*", "/", "<<", ">>"})
-# Operations that work out one value wherever they stand in an expression, which has
-# no effect before its last operation.
-_PURE = (
-    clike.ReadOp, clike.DerefOp, clike.MemberOp, clike.SubscriptOp, clike.AddrOp,
-    clike.BinaryOp, clike.UnaryOp, clike.CastOp, clike.ConstOp, clike.NameOp, clike.StringOp,
-    clike.SelectOp, clike.IntrinsicOp, cs.ApplyOp,
-)  # fmt: skip
-LOOPS = (clike.WhileOp, clike.DoOp, clike.ForOp)
-
-
-def same(a: SSAValue, b: SSAValue, alias: Mapping[SSAValue, SSAValue] | None = None) -> bool:
-    """Whether two values of one expression are one value: the same, or worked out alike,
-    with a place `alias` maps taken for the place it maps to."""
-    if a is b or (alias and alias.get(a) is b):
-        return True
-    x, y = a.owner, b.owner
-    if not isinstance(x, _PURE) or type(x) is not type(y) or a.type != b.type:
-        return False
-    assert isinstance(y, Operation)
-    return (
-        x.properties == y.properties
-        and len(x.operands) == len(y.operands)
-        and all(same(p, q, alias) for p, q in zip(x.operands, y.operands, strict=True))
-    )
-
-
-def reads(value: SSAValue, place: SSAValue) -> bool:
-    owner = value.owner
-    return isinstance(owner, clike.ReadOp) and same(owner.place, place)
-
-
-def bits(value: SSAValue) -> int:
-    """How wide a whole number, or a place that holds one, is; 0 for anything else."""
-    kind = clike.bare(clike.held(value))
-    return kind.bits.data if isinstance(kind, clike.IntType) else 0
-
-
-def number(value: SSAValue) -> int | None:
-    """The whole number a constant is."""
-    owner = value.owner
-    whole = isinstance(owner, clike.ConstOp) and not isinstance(owner.result.type, clike.FloatType)
-    return owner.value.data if whole else None
-
-
-def drop(value: SSAValue) -> None:
-    """Take away what works out `value` once nothing reads it, and so on down."""
-    owner = value.owner
-    if value.uses or not isinstance(owner, _PURE):
-        return
-    operands = list(owner.operands)
-    Rewriter.erase_op(owner)
-    for operand in operands:
-        drop(operand)
-
-
-def tree(value: SSAValue) -> list[Operation]:
-    """The operations of an expression that work out `value`."""
-    op = value.owner
-    if not isinstance(op, Operation) or isinstance(op, clike.LocalOp | clike.ParamOp):
-        return []
-    return [op, *(found for operand in op.operands for found in tree(operand))]
-
-
-def taken(block: Block) -> list[Operation]:
-    """The operations of a block, taken out of it."""
-    ops = list(block.ops)
-    for op in ops:
-        op.detach()
-    return ops
-
-
-def expression(region: Region) -> Operation | None:
-    """The operation an expression region ends in."""
-    value = clike.expression_of(region)
-    owner = None if value is None else value.owner
-    return owner if isinstance(owner, Operation) else None
-
-
-def target(jump: Operation) -> Operation | None:
-    """The loop or `switch` a `break` leaves, or the loop a `continue` goes on with, or any
-    other statement stands in."""
-    catches = (*LOOPS, clike.SwitchOp) if isinstance(jump, clike.BreakOp) else LOOPS
-    holder = jump.parent_op()
-    while holder is not None and not isinstance(holder, catches):
-        holder = holder.parent_op()
-    return holder
-
-
-def jumps(loop: Operation, kind: type[Operation]) -> list[Operation]:
-    """The `break`s or `continue`s (`kind`) that leave or go on with `loop`."""
-    return [op for op in loop.walk() if isinstance(op, kind) and target(op) is loop]
-
-
-def onward(within: Operation) -> bool:
-    """Whether each `goto` within goes to a label further down, as those the first pass writes
-    do. Such a `goto` is a `break` that may leave more than one statement: it goes neither
-    back nor into a block."""
-    passed: set[str] = set()
-    for op in within.walk():
-        if isinstance(op, clike.LabelOp):
-            passed.add(op.label.data)
-        elif isinstance(op, clike.GotoOp) and (op.value.blocks or op.label.data in passed):
-            return False
-    return True
 
 
 # Operators
@@ -196,19 +96,6 @@ def stepped_first(total: clike.BinaryOp) -> None:
         total.result.replace_all_uses_with(step.result)
         Rewriter.erase_op(total)
         drop(one)
-
-
-def before_cast(value: SSAValue) -> SSAValue:
-    """What a whole number of more than one bit was before it was cast: 0 and 1 stay what
-    they were."""
-    cut = value.owner
-    return cut.operand if isinstance(cut, clike.CastOp) and bits(value) > 1 else value
-
-
-def truth(value: SSAValue) -> SSAValue | None:
-    """The truth a value is, by itself or as a whole number."""
-    value = before_cast(value)
-    return value if value.type == clike.BOOL else None
 
 
 def logical(select: clike.SelectOp, returns: Attribute) -> None:
@@ -500,106 +387,3 @@ class Operators:
                 dereferenced(op)
             elif isinstance(op, clike.CallOp):
                 formatted(op, context)
-
-
-# Loops
-
-
-def untouched(statements: Sequence[Operation], place: SSAValue) -> bool:
-    """Whether statements are expressions that neither read nor set `place`, so that one
-    that only sets it from itself and numbers may move past them."""
-    return all(
-        isinstance(statement, clike.ExprOp)
-        and not any(place in op.operands for op in statement.walk())
-        for statement in statements
-    )
-
-
-def step_of(statement: Operation) -> SSAValue | None:
-    """The variable `x` of a statement `x = x + k;`, `x += k;` or `x++;`, for `k` a number
-    and `+` any operator a `for` steps by."""
-    made = expression(statement.value) if isinstance(statement, clike.ExprOp) else None
-    if isinstance(made, clike.StepOp):
-        return made.place
-    if not isinstance(made, clike.AssignOp):
-        return None
-    if made.op.data in STEPS and number(made.value) is not None:
-        return made.place
-    sum_ = made.value.owner
-    if isinstance(sum_, clike.BinaryOp) and sum_.op.data in STEPS and number(sum_.rhs) is not None:
-        return made.place if reads(sum_.lhs, made.place) else None
-    return None
-
-
-def sunk(loop: clike.WhileOp) -> None:
-    """`while (t) { ...; x++; s; }` as `while (t) { ...; s; x++; }`, where `x` is a
-    variable the test reads and `s` expressions that neither read nor set it: the step
-    goes last, where a `for` has it."""
-    block = loop.body.block
-    tested = {op.place for op in loop.cond.walk() if isinstance(op, clike.ReadOp)}
-    statements = list(block.ops)
-    steps = [
-        (at, place)
-        for at, op in enumerate(statements)
-        if (place := step_of(op)) is not None and place in tested
-    ]
-    if not steps:
-        return
-    at, counter = steps[-1]
-    if variable(counter) and untouched(statements[at + 1 :], counter):
-        statements[at].detach()
-        block.add_op(statements[at])
-
-
-def negated(value: SSAValue, truth: bool = True) -> SSAValue:
-    """The opposite truth of `value`, made by changing its expression where it can. Where
-    what is read is a number and not only a truth (`truth` false), `!x` turns over to
-    `x` only where `x` is 0 or 1."""
-    op = value.owner
-    assert isinstance(op, Operation)
-    if (
-        isinstance(op, clike.UnaryOp)
-        and op.op.data == "!"
-        and (truth or op.operand.type == clike.BOOL)
-    ):
-        return op.operand
-    if isinstance(op, clike.BinaryOp) and op.floating is None and op.op.data in OPPOSITE:
-        op.properties["op"] = StringAttr(OPPOSITE[op.op.data])
-        return value
-    if isinstance(op, clike.BinaryOp) and op.op.data in ("&&", "||"):
-        # De Morgan: the negation goes to both sides and the operator turns over.
-        old = list(op.operands)
-        op.set_operands([negated(side) for side in old])
-        for side in old:
-            drop(side)
-        op.properties["op"] = StringAttr("||" if op.op.data == "&&" else "&&")
-        return value
-    made = clike.UnaryOp(
-        operands=[value], properties={"op": StringAttr("!")}, result_types=[clike.BOOL]
-    )
-    block = op.parent_block()
-    assert block is not None
-    block.insert_op_after(made, op)
-    return made.result
-
-
-def turned_test(guard: clike.IfOp) -> Region:
-    """The test of `guard`, the other way round, in a region of its own."""
-    cond = Region()
-    guard.cond.move_blocks(cond)
-    old = clike.expression_of(cond)
-    yielded = cond.block.last_op
-    assert old is not None and yielded is not None
-    yielded.set_operands([negated(old)])
-    drop(old)
-    return cond
-
-
-def variable(place: SSAValue) -> bool:
-    """Whether a place is a variable whose address is never taken, so that only the
-    function's own statements read and write it."""
-    return (
-        isinstance(place.owner, clike.LocalOp | clike.ParamOp)
-        and not isinstance(clike.held(place), clike.ArrayType)
-        and not any(isinstance(use.operation, clike.AddrOp) for use in place.uses)
-    )

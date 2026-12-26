@@ -14,8 +14,9 @@ from xdsl.ir import Operation, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.idioms import bits, number, same, tree, turned_test, variable
-from ouroboros.passes.clike.variables import assignment, effects, work_of
+from ouroboros.passes.clike.effects import effects
+from ouroboros.passes.clike.expressions import bits, number, same, tree, turned_test, variable
+from ouroboros.passes.clike.statements import assignment, work_of
 
 
 def onward(statement: Operation) -> Iterator[Operation]:

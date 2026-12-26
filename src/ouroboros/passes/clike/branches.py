@@ -18,37 +18,33 @@ from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.idioms import (
+from ouroboros.passes.clike.effects import apart, effects, emptied, told
+from ouroboros.passes.clike.expressions import (
     bits,
-    compound,
     expression,
-    jumps,
     number,
     reads,
-    stepped,
-    taken,
     tree,
     turned_test,
     variable,
 )
+from ouroboros.passes.clike.idioms import compound, stepped
 from ouroboros.passes.clike.leaps import leapt
+from ouroboros.passes.clike.liveness import Live
 from ouroboros.passes.clike.loops import always_works, equal, meets, set_inside, statements_before
 from ouroboros.passes.clike.numbers import ARITHMETIC, fit
-from ouroboros.passes.clike.parts import nests
-from ouroboros.passes.clike.variables import (
-    Live,
-    apart,
+from ouroboros.passes.clike.statements import (
     assignment,
     away,
-    effects,
-    emptied,
     endless,
+    jumps,
     last_calls,
-    settings,
+    nests,
     swapped,
-    told,
+    taken,
     work_of,
 )
+from ouroboros.passes.clike.variables import settings
 from ouroboros.passes.context import FunctionContext
 
 # How many operations the question may take that is asked again after a loop it ends.

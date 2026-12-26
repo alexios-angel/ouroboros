@@ -27,10 +27,9 @@ from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
 from xdsl.ir import Block, Region, SSAValue
 
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.idioms import jumps
 from ouroboros.passes.clike.nested import Nested
 from ouroboros.passes.clike.raiser import Raiser
-from ouroboros.passes.clike.variables import away
+from ouroboros.passes.clike.statements import away, jumps
 from ouroboros.passes.graph.dominance import Dominators, DominatorTree
 from ouroboros.passes.graph.edges import numbered, successor_edges
 

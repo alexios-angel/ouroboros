@@ -22,21 +22,18 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.idioms import (
-    LOOPS,
+from ouroboros.passes.clike.expressions import (
     bits,
     drop,
     expression,
-    jumps,
     number,
     reads,
     same,
     tree,
-    untouched,
     variable,
 )
 from ouroboros.passes.clike.loops import as_for, invariant, more, sets, setting
-from ouroboros.passes.clike.variables import assignment
+from ouroboros.passes.clike.statements import LOOPS, assignment, jumps, untouched
 
 # Names an index takes: the first one the function does not use. ponytail: a fourth loop
 # in one function keeps its shape; loops that follow one another could share a name.

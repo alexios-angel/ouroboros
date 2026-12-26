@@ -18,18 +18,20 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.branches import holding, usual, whole
-from ouroboros.passes.clike.idioms import LOOPS, number, taken, tree, variable
+from ouroboros.passes.clike.effects import emptied
+from ouroboros.passes.clike.expressions import number, tree, variable
 from ouroboros.passes.clike.leaps import onward
+from ouroboros.passes.clike.liveness import Lives, lives_of
 from ouroboros.passes.clike.loops import promoted
-from ouroboros.passes.clike.parts import depth, nests
-from ouroboros.passes.clike.variables import (
-    Lives,
+from ouroboros.passes.clike.statements import (
+    LOOPS,
     assignment,
     away,
-    emptied,
+    depth,
     last_calls,
-    lives_of,
+    nests,
     swapped,
+    taken,
 )
 from ouroboros.passes.context import FunctionContext
 

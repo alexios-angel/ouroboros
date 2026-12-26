@@ -32,31 +32,21 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike, cs
 from ouroboros.dialects.clike import CODE
 from ouroboros.passes.clike.counted import binary, load, put, read_later, walks
+from ouroboros.passes.clike.effects import effects
+from ouroboros.passes.clike.expressions import bits, drop, expression, number, reads, same, tree
 from ouroboros.passes.clike.fills import filled, numbers_read
-from ouroboros.passes.clike.idioms import (
-    bits,
-    dereferenced,
-    drop,
-    expression,
-    implied,
-    number,
-    reads,
-    same,
-    tree,
-)
+from ouroboros.passes.clike.idioms import dereferenced, implied
 from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.clike.pointers import handed_on, size_of
 from ouroboros.passes.clike.signatures import takes, typed
-from ouroboros.passes.clike.variables import (
+from ouroboros.passes.clike.statements import (
     assignment,
     away,
-    effects,
-    fold,
     holds_statements,
     statement_blocks,
-    variable,
     work_of,
 )
+from ouroboros.passes.clike.variables import fold, variable
 from ouroboros.passes.context import FunctionContext
 
 # The comparisons a choice of the smaller or the larger is made by, and whether each,

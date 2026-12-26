@@ -13,8 +13,8 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.idioms import drop, number
-from ouroboros.passes.clike.variables import emptied, never_itself
+from ouroboros.passes.clike.effects import emptied, never_itself
+from ouroboros.passes.clike.expressions import drop, number
 from ouroboros.passes.context import FunctionContext
 
 COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})

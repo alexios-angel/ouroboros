@@ -9,242 +9,53 @@ initializers and terminal branches), read for their ideas; none of their code is
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence, Set
+from collections.abc import Iterator, Set
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Attribute, Block, Operation, Region, SSAValue, Use
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
-from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.idioms import (
-    LOOPS,
+from ouroboros.dialects import clike
+from ouroboros.passes.clike.effects import (
+    effects,
+    movable,
+    never_itself,
+    own,
+    settled,
+    worked_out_first,
+)
+from ouroboros.passes.clike.expressions import (
     before_cast,
     bits,
     drop,
     expression,
-    jumps,
     negated,
     number,
-    onward,
     same,
-    sunk,
-    tree,
     truth,
-    turned_test,
     variable,
 )
-from ouroboros.passes.clike.numbers import fit
+from ouroboros.passes.clike.liveness import Sets, followed, lives_of
+from ouroboros.passes.clike.statements import (
+    LOOPS,
+    assignment,
+    away,
+    closed,
+    closing,
+    copied,
+    endless,
+    holds_statements,
+    jumps,
+    last_calls,
+    onward,
+    statement_blocks,
+    sunk,
+    swapped,
+    work_of,
+)
 from ouroboros.passes.context import FunctionContext
-
-# What does something when an expression is worked out.
-_EFFECTS = (clike.CallOp, clike.AssignOp, clike.StepOp, cs.SwapOp)
-
-
-def assignment(statement: Operation | None) -> clike.AssignOp | None:
-    """The assignment `x = e;` a statement is, if it is one."""
-    if not isinstance(statement, clike.ExprOp):
-        return None
-    found = expression(statement.value)
-    return found if isinstance(found, clike.AssignOp) and not found.op.data else None
-
-
-def work_of(assign: clike.AssignOp | clike.StepOp) -> list[Operation]:
-    """What works out the value a statement sets a place to, and which place that is."""
-    block = assign.parent_block()
-    assert block is not None
-    return [op for op in block.ops if op is not assign and not isinstance(op, clike.YieldOp)]
-
-
-def effects(ops: Iterable[Operation]) -> bool:
-    return any(isinstance(op, _EFFECTS) and not pure(op) for op in ops)
-
-
-def pure(op: Operation) -> bool:
-    """Whether an operation is a call that changes nothing its caller could see."""
-    return isinstance(op, clike.CallOp) and op.pure is not None
-
-
-def memory(ops: Iterable[Operation]) -> bool:
-    """Whether any of `ops` reads what a call could change, a pure call and an abstraction
-    that reads memory among them. The name of an array gives where it is, which none
-    changes."""
-    return any(
-        pure(op)
-        or (isinstance(op, cs.ApplyOp) and op.row.reads)
-        or (
-            isinstance(op, clike.ReadOp)
-            and not variable(op.place)
-            and not isinstance(clike.held(op.place), clike.ArrayType)
-        )
-        for op in ops
-    )
-
-
-def own(place: SSAValue) -> bool:
-    """Whether a place is the function's own: a variable, a part of one, or an element of
-    one of its arrays, so that writing it changes nothing a caller could see."""
-    owner = place.owner
-    if isinstance(owner, clike.MemberOp):
-        return own(owner.base)
-    if isinstance(owner, clike.SubscriptOp):
-        base = owner.base.owner
-        return (
-            isinstance(base, clike.ReadOp)
-            and isinstance(clike.held(base.place), clike.ArrayType)
-            and own(base.place)
-        )
-    return isinstance(owner, clike.LocalOp | clike.ParamOp)
-
-
-def settled(function: clike.FuncOp, context: FunctionContext | None) -> None:
-    """Note in the signature whether the function's own C changes what a caller could see:
-    a place not its own written, or a call of another function not known to change nothing.
-    Where nothing does, its calls of itself are pure too."""
-    name = function.sym_name.data
-    selves = [
-        op
-        for op in function.walk()
-        if isinstance(op, clike.CallOp) and op.callee is not None and op.callee.data == name
-    ]
-    changes = any(
-        (isinstance(op, clike.CallOp) and op not in selves and not pure(op))
-        or (isinstance(op, clike.AssignOp | clike.StepOp) and not own(op.place))
-        or (isinstance(op, clike.GotoOp) and op.value.blocks)
-        for op in function.walk()
-    )
-    signature = None if context is None else context.notes.get("signature")
-    if isinstance(signature, dict):
-        signature["changes"] = changes
-    if not changes:
-        for op in selves:
-            op.properties["pure"] = IntAttr(1)
-
-
-def worked_out_first(statement: Operation) -> Region | None:
-    """The region a statement works out once, before it does anything else."""
-    if isinstance(statement, clike.ExprOp | clike.ReturnOp | clike.GotoOp | clike.SwitchOp):
-        return statement.value
-    return statement.cond if isinstance(statement, clike.IfOp) else None
-
-
-def readers(value: SSAValue) -> Iterator[Use]:
-    """What reads a value of an expression, what reads the value that gives, and so on up to
-    what the expression yields."""
-    while True:
-        use = value.get_unique_use()
-        assert use is not None
-        if isinstance(use.operation, clike.YieldOp):
-            return
-        yield use
-        value = use.operation.results[0]
-
-
-def decides(op: Operation) -> bool:
-    """Whether an operation works out its first operand before the others, and by that
-    whether it comes to them."""
-    if isinstance(op, clike.BinaryOp):
-        return op.op.data in ("&&", "||")
-    return isinstance(op, clike.SelectOp)
-
-
-def path(read: clike.ReadOp | clike.AssignOp) -> tuple[set[Operation], bool]:
-    """The operations from `read` up to what its region yields, and whether `read` is
-    worked out on some ways through them only (a side of `&&`, `||` or `?:`)."""
-    uses = list(readers(read.result))
-    return {use.operation for use in uses}, any(
-        use.index and decides(use.operation) for use in uses
-    )
-
-
-def waiting(read: clike.ReadOp) -> set[Operation] | None:
-    """What an expression comes to only once all of `read` is done, effects and all: that is
-    what a `&&`, a `||`, a `?:` or a call that reads it has after it. None where it does not
-    always come to `read`."""
-    found: set[Operation] = set()
-    for use in readers(read.result):
-        op = use.operation
-        if decides(op) and use.index:
-            return None
-        sides = op.operands[1:] if decides(op) else ()
-        found.update(later for side in sides for later in tree(side))
-        if found or isinstance(op, clike.CallOp):
-            found.add(op)
-    return found
-
-
-def uncast(address: SSAValue) -> SSAValue:
-    """What an address is made of by casts that keep all of it."""
-    while isinstance(made := address.owner, clike.CastOp) and bits(made.operand) in (0, 64):
-        address = made.operand
-    return address
-
-
-def spot(place: SSAValue) -> tuple[SSAValue | None, int] | None:
-    """Where a place is: how many bytes past what a variable holds or an array starts at, or,
-    with None for that, its address."""
-    owner = place.owner
-    if isinstance(owner, clike.NameOp):
-        return None if owner.address is None else (None, owner.address.data)
-    if not isinstance(owner, clike.DerefOp):
-        return None
-    base, past = uncast(owner.pointer), 0
-    if (
-        isinstance(total := base.owner, clike.BinaryOp)
-        and total.op.data == "+"
-        and bits(base) == 64
-    ):
-        base, past = uncast(total.lhs), fit(number(total.rhs) or 0, (64, True, 0))
-        if number(total.rhs) is None:
-            return None
-    read = base.owner
-    own = isinstance(read, clike.ReadOp) and isinstance(
-        read.place.owner, clike.LocalOp | clike.ParamOp
-    )
-    return (read.place, past) if own else None
-
-
-def apart(a: SSAValue, b: SSAValue) -> bool:
-    """Whether two places are whole numbers at addresses the program names, or at so many
-    bytes from the same one, of which neither reaches into the other."""
-    x, y = spot(a), spot(b)
-    if x is None or y is None or x[0] is not y[0] or not bits(a) or not bits(b):
-        return False
-    first, second = sorted([(x[1] * 8, bits(a)), (y[1] * 8, bits(b))])
-    return sum(first) <= second[0]
-
-
-def told(op: Operation, work: list[Operation]) -> bool:
-    """Whether an operation may read what `work` changes: any memory where that calls
-    something, and else not what is certainly elsewhere than the places it sets."""
-    if not memory([op]):
-        return False
-    made = [each for each in work if effects([each])]
-    return not (
-        isinstance(op, clike.ReadOp)
-        and all(
-            isinstance(each, clike.AssignOp | clike.StepOp) and apart(op.place, each.place)
-            for each in made
-        )
-    )
-
-
-def movable(assign: clike.AssignOp, read: clike.ReadOp, region: Region) -> bool:
-    """Whether the value `assign` sets can be worked out where `read` reads it: moved,
-    nothing it does or reads may change places with what the statement does."""
-    work = work_of(assign)
-    on_path, sometimes = path(read)
-    rest = [
-        op
-        for op in region.block.ops
-        if op is not read and op not in on_path and not isinstance(op, clike.YieldOp)
-    ]
-    if effects(work) and (sometimes or effects(rest) or any(told(op, work) for op in rest)):
-        return False
-    return not (memory(work) and effects(rest))
 
 
 def cut(value: SSAValue, read: clike.ReadOp) -> bool:
@@ -448,28 +259,6 @@ def choice(
     return clike.AssignOp(operands=[place, value], properties=properties, result_types=[kind])
 
 
-def holds_statements(block: Block) -> bool:
-    holder = block.parent_op()
-    region = block.parent_region()
-    if isinstance(holder, clike.FuncOp):
-        return True
-    if isinstance(holder, clike.IfOp):
-        return region is not holder.cond
-    if isinstance(holder, LOOPS):
-        return region is holder.body
-    return isinstance(holder, clike.SwitchOp) and region is not holder.value
-
-
-def statement_blocks(module: Operation) -> list[Block]:
-    return [
-        block
-        for op in module.walk()
-        for region in op.regions
-        for block in region.blocks
-        if holds_statements(block)
-    ]
-
-
 @register_pass
 class Copies:
     """Writes a value where it is read, and two arms that set one variable as one `?:`.
@@ -495,240 +284,6 @@ class Copies:
 
 
 # Variables that never hold two wanted values at once
-
-
-class Unfollowed(Exception):
-    """A statement the walk of what is read where does not follow."""
-
-
-def followed(place: SSAValue, steps: bool = False) -> bool:
-    """Whether a variable is only read and set by plain assignments, or with `steps` by any
-    and by `x++`, so that a walk of its statements sees all it does."""
-    owner = place.owner
-    if not variable(place) or (isinstance(owner, clike.LocalOp) and owner.init.blocks):
-        return False
-    return all(
-        isinstance(use.operation, clike.ReadOp)
-        or (isinstance(use.operation, clike.AssignOp) and (steps or not use.operation.op.data))
-        or (steps and isinstance(use.operation, clike.StepOp))
-        for use in place.uses
-    )
-
-
-def copied(op: Operation | None) -> SSAValue | None:
-    """The variable a plain `x = y` copies, as it is or as a whole number just as wide."""
-    if not isinstance(op, clike.AssignOp):
-        return None
-    value, wide = op.value, bits(op.place)
-    while (
-        wide
-        and isinstance(made := value.owner, clike.CastOp)
-        and wide == bits(value) == bits(made.operand)
-    ):
-        value = made.operand
-    return value.owner.place if isinstance(value.owner, clike.ReadOp) else None
-
-
-# What a set of variables is: those read before they are set again.
-Live = frozenset[SSAValue]
-NOTHING: Live = frozenset()
-type Loop = clike.WhileOp | clike.DoOp | clike.ForOp
-# Where `break` and `continue` go on, as what is read from there; None outside a loop.
-Jumps = tuple[Live | None, Live | None]
-# For each operation that sets a variable: the variable, those read after it before they
-# are set again, and the variable it copies, if it is a plain copy of one.
-Sets = dict[Operation, tuple[SSAValue, Live, SSAValue | None]]
-
-
-class Lives:
-    """What each setting of a variable leaves to be read later: walks back over statements
-    from the last, for the variables in `places`, each loop starting from what the walk
-    before found it needs at its start, until a walk finds no such need grown. Nothing is
-    read after one of `ends`, the calls that never come back."""
-
-    def __init__(self, places: Live, ends: Set[Operation] = frozenset()) -> None:
-        self.places = places
-        self.ends = ends
-        self.sets: Sets = {}
-        # What is read after each statement before it is set again.
-        self.after: dict[Operation, Live] = {}
-        # What is read from the start of each block on.
-        self.before: dict[Block, Live] = {}
-        # What is read from each label on.
-        self.labels: dict[str, Live] = {}
-        # What each loop needed at its start in the walk before, and whether this walk
-        # found more.
-        self.starts: dict[Operation, Live] = {}
-        self.grown = False
-
-    def walked(self, ops: Sequence[Operation], live: Live = NOTHING) -> Live:
-        """What statements need at their start, where `live` is read after them, walked again
-        until no loop needs more at its start than the walk before found. Each walk but
-        the last finds a loop needing one more variable, so there is a last."""
-        while True:
-            self.grown = False
-            start = self.run(ops, live, (None, None))
-            if not self.grown:
-                return start
-
-    def run(self, ops: Iterable[Operation], live: Live, jumps: Jumps) -> Live:
-        for op in reversed(list(ops)):
-            self.after[op] = live
-            live = self.statement(op, live, jumps)
-        return live
-
-    def block(self, block: Block, live: Live, jumps: Jumps) -> Live:
-        self.before[block] = self.run(block.ops, live, jumps)
-        return self.before[block]
-
-    def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
-        if isinstance(op, clike.ReturnOp) or op in self.ends:
-            return self.expression(op.regions[0], NOTHING)
-        if isinstance(op, clike.ExprOp | clike.LocalOp):
-            return self.expression(op.regions[0], live)
-        if isinstance(op, clike.IfOp):
-            then = self.block(op.then.block, live, jumps)
-            return self.expression(op.cond, then, self.block(op.otherwise.block, live, jumps))
-        if isinstance(op, LOOPS):
-            return self.loop(op, live)
-        if isinstance(op, clike.SwitchOp):
-            return self.switch(op, live, jumps[1])
-        if isinstance(op, clike.BreakOp | clike.ContinueOp):
-            found = jumps[isinstance(op, clike.ContinueOp)]
-            if found is not None:
-                return found
-        elif isinstance(op, clike.GotoOp) and op.label.data in self.labels:
-            return self.labels[op.label.data]
-        elif isinstance(op, clike.LabelOp):
-            self.labels[op.label.data] = live
-            return live
-        elif isinstance(op, clike.CommentOp | clike.ParamOp):
-            return live
-        raise Unfollowed
-
-    def expression(self, region: Region, live: Live, other: Live | None = None) -> Live:
-        """What an expression needs, with `live` read after it, or `other` where it is a test
-        that fails."""
-        ops = list(region.block.ops) if region.blocks else []
-        fails = live if other is None else other
-        if any(isinstance(op, clike.AssignOp) and path(op)[1] for op in ops):
-            whole = clike.expression_of(region)
-            assert whole is not None
-            return self.value(whole, live, fails)
-        live |= fails
-        for op in reversed(ops):
-            live = self.done(op, live)
-        return live
-
-    def value(self, value: SSAValue, holds: Live, fails: Live) -> Live:
-        """What it takes to work a value out, where `holds` is read next if it is not 0, and
-        `fails` if it is. What the right side of a `&&` sets is set wherever the whole
-        holds."""
-        op = value.owner
-        if not isinstance(op, Operation):
-            return holds | fails
-        if isinstance(op, clike.BinaryOp) and decides(op):
-            right = self.value(op.rhs, holds, fails)
-            ways = (right, fails) if op.op.data == "&&" else (holds, right)
-            return self.value(op.lhs, *ways)
-        if isinstance(op, clike.SelectOp):
-            then, otherwise = (self.value(v, holds, fails) for v in (op.then, op.otherwise))
-            return self.value(op.cond, then, otherwise)
-        if isinstance(op, clike.UnaryOp) and op.op.data == "!":
-            return self.value(op.operands[0], fails, holds)
-        live = self.done(op, holds | fails)
-        for operand in reversed(op.operands):
-            live = self.value(operand, live, live)
-        return live
-
-    def done(self, op: Operation, live: Live) -> Live:
-        """What is needed before one operation of an expression, with `live` read after it."""
-        met = self.places.intersection(op.operands)
-        if not met:
-            return live
-        if not isinstance(op, clike.AssignOp) or op.op.data:
-            # What changes a variable by what it holds reads it too.
-            return live | met
-        self.sets[op] = (op.place, live, copied(op))
-        return live - met
-
-    def loop(self, op: Loop, live: Live) -> Live:
-        """What a loop needs at its start, `live` being what is read after it and the
-        next turn needing what the walk before found. A loop with no test, or whose test is
-        a number other than 0, is left by `break` alone."""
-        test = clike.expression_of(op.cond)
-        out = NOTHING if test is None or number(test) not in (None, 0) else live
-        start = self.starts.get(op, NOTHING)
-        if isinstance(op, clike.DoOp):
-            tested = self.expression(op.cond, start, out)
-            found = self.block(op.body.block, tested, (live, tested))
-        else:
-            onward = self.expression(op.step, start) if isinstance(op, clike.ForOp) else start
-            body = self.block(op.body.block, onward, (live, onward))
-            found = self.expression(op.cond, body, out)
-        if found != start:
-            self.starts[op] = found
-            self.grown = True
-        return self.expression(op.init, found) if isinstance(op, clike.ForOp) else found
-
-    def switch(self, op: clike.SwitchOp, live: Live, onward: Live | None) -> Live:
-        """A case that does not end in `break` goes on into the next, and the last into
-        the default, which C prints after them."""
-        jumps = (live, onward)
-        after = self.block(op.default.block, live, jumps) if op.default.blocks else live
-        starts = after
-        for case in reversed(tuple(op.cases)):
-            after = self.block(case.block, after, jumps)
-            starts |= after
-        return self.expression(op.value, starts)
-
-
-class Unset(Lives):
-    """Which variables some way to a statement leaves unset: those the function would need
-    at its start if all of them were read there, and none anywhere else."""
-
-    def __init__(self, places: Live, at: Operation) -> None:
-        super().__init__(places)
-        self.at = at
-
-    def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
-        start = super().statement(op, live, jumps)
-        return self.places if op is self.at else start
-
-    def expression(self, region: Region, live: Live, other: Live | None = None) -> Live:
-        ops = region.block.ops if region.blocks else ()
-        return (live | (other or NOTHING)).difference(
-            op.place
-            for op in ops
-            if isinstance(op, clike.AssignOp) and not (op.op.data or path(op)[1])
-        )
-
-
-def unset_at(function: clike.FuncOp, at: Operation) -> Live:
-    """The variables that are not set on every way to a statement."""
-    body = function.body.block
-    declared = (op.result for op in body.ops if isinstance(op, clike.LocalOp))
-    places = frozenset(place for place in declared if variable(place))
-    try:
-        return Unset(places, at).walked(list(body.ops))
-    except Unfollowed:
-        return places
-
-
-def lives_of(function: clike.FuncOp, steps: bool = False) -> Lives | None:
-    """What `Lives` finds of a function, a parameter set where it starts; None where it
-    has a statement the walk does not follow. `steps` is what `followed` takes."""
-    body = function.body.block
-    made = (op.results[0] for op in body.ops if op.results)
-    lives = Lives(frozenset(place for place in made if followed(place, steps)))
-    try:
-        start = lives.walked(list(body.ops))
-    except Unfollowed:
-        return None
-    for op in body.ops:
-        if isinstance(op, clike.ParamOp) and op.result in lives.places:
-            lives.sets[op] = (op.result, start, None)
-    return lives
 
 
 def meet(sets: Sets, a: SSAValue, b: SSAValue) -> bool:
@@ -758,30 +313,6 @@ def pairs(function: clike.FuncOp) -> Iterator[tuple[SSAValue, SSAValue]]:
             keep, gone = source, assign.place
         if isinstance(gone.owner, clike.LocalOp):
             yield keep, gone
-
-
-def emptied(block: Block | None) -> None:
-    """An `if` whose arm a merge left empty: turned round where the first is, and
-    taken out where both are and its test does nothing."""
-    branch = None if block is None else block.parent_op()
-    if not isinstance(branch, clike.IfOp) or branch.then.block.first_op is not None:
-        return
-    if branch.otherwise.block.first_op is not None:
-        swapped(branch)
-    elif not effects(branch.cond.block.ops):
-        outer = branch.parent_block()
-        Rewriter.erase_op(branch)
-        emptied(outer)
-
-
-def never_itself(place: SSAValue) -> None:
-    """Take out each statement that only copies a variable to itself."""
-    for use in list(place.uses):
-        statement = use.operation.parent_op()
-        if copied(use.operation) is place and assignment(statement) is use.operation:
-            block = cast(Operation, statement).parent_block()
-            Rewriter.erase_op(cast(Operation, statement))
-            emptied(block)
 
 
 def merged(keep: SSAValue, gone: SSAValue, sets: Sets) -> None:
@@ -846,41 +377,6 @@ class Coalesce:
 
 
 # Returns
-
-_AWAY = (clike.ReturnOp, clike.BreakOp, clike.ContinueOp, clike.GotoOp)
-
-
-def away(op: Operation | None, ends: Set[Operation]) -> bool:
-    """Whether none of the statements after `op` in its block runs: it goes elsewhere, as an
-    `if` does whose arms both do, or is one of `ends`, the calls of functions that never
-    come back."""
-    if isinstance(op, clike.IfOp):
-        return all(away(arm.block.last_op, ends) for arm in (op.then, op.otherwise))
-    return isinstance(op, _AWAY) or op in ends
-
-
-def closing(block: Block) -> Operation | None:
-    """The last statement of a block, before the `break` that ends a case."""
-    last = block.last_op
-    if isinstance(last, clike.BreakOp) and isinstance(block.parent_op(), clike.SwitchOp):
-        return last.prev_op
-    return last
-
-
-def closed(switch: clike.SwitchOp, ends: Set[Operation]) -> bool:
-    """Whether every case of `switch` ends by going elsewhere, so that none goes on into
-    the next, and every `break` that leaves it ends a case."""
-    if not all(away(case.block.last_op, ends) for case in switch.cases):
-        return False
-    return all(
-        jump.parent_op() is switch and jump.next_op is None for jump in jumps(switch, clike.BreakOp)
-    )
-
-
-def endless(loop: clike.WhileOp) -> bool:
-    """Whether a loop is `while (1)`."""
-    test = clike.expression_of(loop.cond)
-    return test is not None and bool(number(test))
 
 
 def settings(
@@ -990,15 +486,6 @@ def size(block: Block) -> int:
     return sum(1 for _ in block.walk())
 
 
-def swapped(branch: clike.IfOp) -> None:
-    """`if (t) a else b` as `if (!t) b else a`."""
-    turned_test(branch).move_blocks(branch.cond)
-    held = Region()
-    branch.then.move_blocks(held)
-    branch.otherwise.move_blocks(branch.then)
-    held.move_blocks(branch.otherwise)
-
-
 def hoisted(branch: clike.IfOp, ends: Set[Operation]) -> None:
     """`if (t) { a; return; } else { b; }` as `if (t) { a; return; } b;`: an arm that
     goes elsewhere needs no `else` after it. The arms are turned round where only the
@@ -1017,36 +504,6 @@ def hoisted(branch: clike.IfOp, ends: Set[Operation]) -> None:
     block = branch.parent_block()
     assert block is not None
     block.insert_ops_after(rest, branch)
-
-
-def never_returns(op: Operation | None, program: ProgramDB) -> bool:
-    """Whether `op` is a call of a function that never comes back: one of the C library's
-    (`exit`, `abort`) or one of the program's found not to."""
-    return (
-        isinstance(op, clike.CallOp)
-        and op.callee is not None
-        and not comes_back(program, op.callee.data)
-    )
-
-
-def returned_call(op: Operation, program: ProgramDB) -> None:
-    """`return f(x);` as `f(x);`, where `f` never comes back to give a value."""
-    if isinstance(op, clike.ReturnOp) and never_returns(expression(op.value), program):
-        made = clike.ExprOp(regions=[Region()])
-        op.value.move_blocks(made.value)
-        Rewriter.replace_op(op, made)
-
-
-def last_calls(module: ModuleOp, program: ProgramDB) -> set[Operation]:
-    """The calls that never come back, each made a statement that no `return` follows."""
-    for op in list(module.walk()):
-        returned_call(op, program)
-    calls = (op for op in module.walk() if isinstance(op, clike.ExprOp))
-    found: set[Operation] = {op for op in calls if never_returns(expression(op.value), program)}
-    for op in found:
-        if isinstance(op.next_op, clike.ReturnOp):
-            Rewriter.erase_op(op.next_op)
-    return found
 
 
 @register_pass

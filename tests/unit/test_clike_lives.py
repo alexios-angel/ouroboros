@@ -9,7 +9,7 @@ from tests.unit.test_clike_passes import Built
 from xdsl.ir import SSAValue
 
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.variables import Lives
+from ouroboros.passes.clike.liveness import Lives
 
 Test = Callable[["Asking"], SSAValue]
 

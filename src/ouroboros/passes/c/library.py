@@ -17,7 +17,7 @@ from xdsl.rewriter import Rewriter
 import ouroboros.abi.printf as printf
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.idioms import drop, number
+from ouroboros.passes.clike.expressions import drop, number
 from ouroboros.passes.clike.pointers import INT
 from ouroboros.passes.context import FunctionContext
 

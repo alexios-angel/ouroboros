@@ -43,22 +43,20 @@ from ouroboros.dialects import clike
 from ouroboros.dialects.clike import UNSET
 from ouroboros.passes.clike.build import TreeBuilder
 from ouroboros.passes.clike.counted import declared
-from ouroboros.passes.clike.idioms import LOOPS, expression, jumps, number, target, variable
+from ouroboros.passes.clike.expressions import expression, number, variable
+from ouroboros.passes.clike.liveness import NOTHING, Jumps, Live, Lives, Unfollowed
 from ouroboros.passes.clike.pointers import size_of
-from ouroboros.passes.clike.variables import (
-    NOTHING,
-    Jumps,
-    Live,
-    Lives,
-    Unfollowed,
+from ouroboros.passes.clike.statements import (
     away,
+    depth,
     endless,
-    fold,
-    hoisted,
+    jumps,
     last_calls,
-    returned,
+    nests,
     statement_blocks,
+    target,
 )
+from ouroboros.passes.clike.variables import fold, hoisted, returned
 from ouroboros.passes.context import FunctionContext
 
 # The most variables a function made here is handed: as many as fit in registers on x86-64.
@@ -103,27 +101,6 @@ class Part:
     def ways(self) -> int:
         """How many ways it tells its caller of, by their numbers from 1 on."""
         return max(self.exits.values(), default=0)
-
-
-def nests(op: Operation) -> bool:
-    """Whether an operation costs one more for each it stands in, and what it holds stands
-    one deeper. The `if` of an `else if` does not: it goes on with the first."""
-    if isinstance(op, clike.IfOp):
-        block = op.parent_block()
-        holder = None if block is None else block.parent_op()
-        alone = op.prev_op is None and op.next_op is None
-        return not (alone and isinstance(holder, clike.IfOp) and block is holder.otherwise.block)
-    return isinstance(op, (*LOOPS, clike.SwitchOp, clike.SelectOp))
-
-
-def depth(block: Block) -> int:
-    """How many loops, choices and branches a block of statements stands in."""
-    found = 0
-    holder = block.parent_op()
-    while holder is not None:
-        found += nests(holder)
-        holder = holder.parent_op()
-    return found
 
 
 def stuck(op: Operation, statement: Operation) -> bool:
