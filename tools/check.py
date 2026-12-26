@@ -34,6 +34,8 @@ class Gate:
     cases: int = 0
     failed: list[str] = field(default_factory=list)
     expected_failures: int = 0
+    # The reasons tests were left out for, with how many each kept from running.
+    skipped: Counter[str] = field(default_factory=Counter)
     note: str = ""
 
     @property
@@ -71,7 +73,8 @@ def pytest_gate(gate: Gate, directory: str, env: dict[str, str] | None = None) -
                 gate.cases += 1
             elif skipped.get("type") == "pytest.xfail":
                 gate.expected_failures += 1
-            # A plain skip is neither a case nor a failure.
+            else:
+                gate.skipped[skipped.get("message") or "no reason given"] += 1
 
 
 def command_gate(gate: Gate, label: str, *command: str) -> None:
@@ -254,6 +257,13 @@ def wide(projects: Path) -> int:
     return 0
 
 
+def left_out(results: list[Gate]) -> str:
+    """The tests that were skipped: they have shown nothing, and are no cases of their gates."""
+    reasons = sum((gate.skipped for gate in results), Counter[str]())
+    lines = [f"    {count} {why}" for why, count in reasons.most_common()]
+    return "\n".join([f"skipped: {reasons.total()}", *lines])
+
+
 GATES = {
     "pcode": pcode,
     "decompile": decompile,
@@ -288,6 +298,7 @@ def main() -> int:
         for name in gate.failed:
             print(f"    failed: {name}")
     print(f"expected failures: {sum(gate.expected_failures for gate in results)}")
+    print(left_out(results))
     print(readability())
     print(structure())
     complete = len(results) == len(GATES) and all(gate.ok for gate in results)
