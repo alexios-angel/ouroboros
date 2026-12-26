@@ -57,8 +57,11 @@ GAP = 1 << 16
 
 # What nodes stand for the last one inside them.
 WRAPPERS = frozenset(
-    {"ParenExpr", "PredefinedExpr", "AttributedStmt", "ConstantExpr", "ExprWithCleanups"}
-)
+    {
+        "ParenExpr", "PredefinedExpr", "AttributedStmt", "ConstantExpr", "ExprWithCleanups",
+        "GenericSelectionExpr",
+    }
+)  # fmt: skip
 # What says that the members of a structure lie elsewhere than the rules of the system put
 # them. Clang does not write where, so such a structure is not laid out.
 MOVES = frozenset({"PackedAttr", "AlignedAttr", "MaxFieldAlignmentAttr"})
@@ -73,7 +76,11 @@ def children(node: Node) -> list[Node]:
     has a name, as the value the elements left out of an initializer start as."""
     if "array_filler" in node:
         return list(node["array_filler"][1:])
-    return list(node.get("inner", ()))
+    held = list(node.get("inner", ()))
+    if node.get("kind") == "GenericSelectionExpr":
+        # Only the side for the type it was given is worked out, not even what has that type.
+        return [one["inner"][-1] for one in held if one.get("selected")]
+    return held
 
 
 def text_of(node: Node, key: str = "type") -> str:

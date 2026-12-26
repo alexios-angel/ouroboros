@@ -235,6 +235,7 @@ def test_the_characters_of_a_text(quoted: str, held: list[int]) -> None:
         ("union { int i; float f; } x = {};", whole(4, 0)),
         ("enum { A = 3 }; int x = A;", whole(4, 3)),
         ("int x = (int){3};", whole(4, 3)),
+        ("int x = _Generic(1.0, int: 1, double: 2, default: 3);", whole(4, 2)),
         ("double x = (float)0.1;", struct.pack("<d", *struct.unpack("<f", b"\xcd\xcc\xcc\x3d"))),
         ("long double x = 0.1L;", ten("cdccccccccccccccfb3f")),
         ("long double x = 0.1L + 0.0L;", ten("cdccccccccccccccfb3f")),

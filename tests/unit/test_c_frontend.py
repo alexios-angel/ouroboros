@@ -288,6 +288,8 @@ WORKED_OUT = [
     "int n = 0; do { if (n == 2) continue; n += b; } while (++n < 5 && n > -5); return n;",
     "int n = 0; for (int i = 0; i < 5; i++) { if (i == (a & 3)) continue; n += i; } return n;",
     "int n = a; while (n > 9) n /= 2; return n;",
+    'char *s = _Generic(b, int: "int", default: "?"); return s[a & 3];',
+    "return a + _Generic(a++, char: 1, default: a);",
     "long double x = 0.1L; x = x * 3 + (a + 1e18L) / 7; return x * 8 > 1142857142857142859.5L;",
     "long double x = a; x /= 3; x *= 1e4000L; return (long)(x / 1e3990L * 0.3L);",
 ]
