@@ -26,6 +26,8 @@ from ouroboros.sleigh.decoder import DecodeError
 PAGE = 0xFFF
 # How far before an object an address may lie that an index is added to.
 NEAR = 64
+# The most bytes of a global that may be one number.
+WIDEST = 16
 # The characters an index is counted from: `digits[c - '0']`.
 FIRST = "0Aa "
 NOWHERE = 1 << 64
@@ -130,6 +132,25 @@ def counted_from(
         behind = [one for one in merged if whole.stop <= one <= address + NEAR]
         whole = object_at(analysis, min(behind, default=whole.stop))
     return whole
+
+
+def ended_at(analysis: Analysis, address: int) -> Object | None:
+    """The array that ends right at an address where nothing begins that has a name and a size,
+    and where nothing is read or written: `stack + 20`, which a stack that grows down starts
+    at. One symbol of a number is no array, and what follows it may be anything."""
+    program = analysis.program
+    segment = program.segment_at(address - 1)
+    if segment is None or not segment.writable:
+        return None
+    (begun,) = program.execute(
+        "SELECT max(size) FROM symbols WHERE address = ?", (address,)
+    ).fetchone()
+    whole = object_at(analysis, address - 1)
+    if begun or whole is None or whole.stop != address or whole.size <= WIDEST:
+        return None
+    uses = [xref.source for xref in program.xrefs_to(address) if xref.kind == "data"]
+    is_read = any(not _takes(analysis, source, address) for source in uses)
+    return None if is_read or program.name_at(whole.address) is None else whole
 
 
 def _is_apart(holder: Object | None, address: int, gap: int, made: Set[int]) -> bool:

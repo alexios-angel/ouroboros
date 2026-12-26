@@ -16,7 +16,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 from ouroboros.abi.libraries import BUILT_IN, GENERIC, Function, Variable, interfaces
-from ouroboros.analysis.objects import Object, object_at
+from ouroboros.analysis.objects import Object, ended_at, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen import elements
 from ouroboros.codegen.c_printer import c_literal, identifier, thread_local
@@ -244,7 +244,7 @@ class Unit:
     def pointer_to(self, target: int, places: list[int]) -> str | None:
         """What is at an address, as C writes it: a function, a text or a place in an object;
         None where the program has no memory."""
-        whole = object_at(self.analysis, target)
+        whole = ended_at(self.analysis, target) or object_at(self.analysis, target)
         if whole is None:
             return None
         program = self.analysis.program
@@ -257,7 +257,7 @@ class Unit:
         text = known.text(target, program.name_at(target) is not None)
         if text is not None:
             return quote(text)
-        places.append(target)
+        places.append(whole.address)
         start = f"{'&' if whole.size in SCALARS else ''}{identifier(whole.name)}"
         return start if target == whole.address else f"{start} + {target - whole.address}"
 

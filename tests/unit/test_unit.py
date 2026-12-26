@@ -540,6 +540,45 @@ def test_an_address_in_an_object_is_that_of_what_is_there(
     assert accepted(text, language, tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("target", "wanted"),
+    [
+        # Where a stack that grows down starts: at the end of memory, or before a gap.
+        (0x3200, "stack + 80"),
+        (0x2060, "ratios + 32"),
+        # Another object begins right after the array.
+        (0x31B0, "stack"),
+        # One number is no array.
+        (0x2148, "DAT_00002148"),
+        # Code reads what is there, so it is something of its own.
+        (0x20B0, "DAT_000020b0"),
+        # Code makes the addresses of two things without a name, one right after the other.
+        (0x3080, "DAT_00003080"),
+        # What is only read holds constants without a name.
+        (0x4020, "DAT_00004020"),
+    ],
+)
+def test_the_end_of_an_array_is_counted_from_its_start(
+    program: ProgramDB, target: int, wanted: str
+) -> None:
+    add_object(program, "queue", 0x3190, bytes(0x20))
+    add_object(program, "stack", 0x31B0, bytes(80))
+    add_object(program, "top", 0x3000, struct.pack("<Q", target))
+    program.add_symbol(0x2090, "row", "object", 0x20)
+    program.add_segment(".rodata", 0x4000, 0x30, 0, 0)
+    add_object(program, "keys", 0x4000, bytes(range(1, 33)))
+    program.write(0x4020, struct.pack("<2I", 1, 2))
+    # `mov eax, [0x20b0]`, and `mov eax, 0x3040` and the same with 0x3080.
+    code = {0x20B0: "8b0425b0200000", 0x3040: "b840300000", 0x3080: "b880300000"}
+    for at, (place, held) in enumerate(code.items()):
+        program.write(0x1000 + 16 * at, bytes.fromhex(held))
+        program.add_xref(0x1000 + 16 * at, place, "data")
+    text = written(program, "uint64_t f(void)\n{\n    return top;\n}\n")
+    assert f"uint64_t top = (uint64_t){wanted};" in text
+    # What is counted from an array needs no variable of its own.
+    assert ("DAT_" in text) == wanted.startswith("DAT_")
+
+
 def test_a_program_that_can_be_put_anywhere_lists_its_addresses(linked: ProgramDB) -> None:
     linked.set_meta("base", 0x1000)
     assert LINKED in written(linked, LINKS, PART)
