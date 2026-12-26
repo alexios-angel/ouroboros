@@ -1,4 +1,4 @@
-"""Symbols as a script for Ghidra makes and reads them (`SymbolTable` of `api/flat.py`,
+"""Symbols as a script for Ghidra makes and reads them (`SymbolTable` of `api/symbol_table.py`,
 `api/objects.py`): what Ghidra's own goldens do not show."""
 
 from __future__ import annotations
@@ -14,15 +14,11 @@ import pytest
 from tests.support import DATA_BASE
 
 from ouroboros.api.addresses import Address, AddressSet
+from ouroboros.api.errors import AddressFormatException, MemoryAccessException
 from ouroboros.api.evaluator import evaluate
 from ouroboros.api.export import write
-from ouroboros.api.flat import (
-    AddressFormatException,
-    FlatProgramAPI,
-    MemoryAccessException,
-    UnsupportedOperationException,
-)
-from ouroboros.api.java import ConcurrentModificationException
+from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.java import ConcurrentModificationException, UnsupportedOperationException
 from ouroboros.api.objects import Objects
 from ouroboros.api.program import Program
 from ouroboros.api.symbols import SourceType, SymbolTable, SymbolType

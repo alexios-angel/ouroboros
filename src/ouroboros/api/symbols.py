@@ -1,5 +1,5 @@
 """Ghidra's symbols and references, for scripts, over `SymbolTable` and `References` of
-`api/flat.py` and `api/references.py`.
+`api/symbol_table.py` and `api/references.py`.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ import itertools
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
-from ouroboros.api import flat, java, references
+from ouroboros.api import java, references, symbol_table
 from ouroboros.api.addresses import Address, AddressSet
 from ouroboros.api.beans import Bean, Wrapper
 from ouroboros.api.java import ConcurrentModificationException, JavaIterator
@@ -93,29 +93,29 @@ GLOBAL = Namespace()
 class Symbol(Wrapper, java="ghidra.program.model.symbol.Symbol", interface=True):
     """A label or a function's symbol as Ghidra's `Symbol` answers, or the symbol made for
     a place that keeps none (`isDynamic`). Every object of one symbol shares one cell
-    (`flat.Held`), as each holder of Ghidra's has the one object its cache gives: what may
+    (`symbol_table.Held`), as each holder of Ghidra's has the one object its cache gives: what may
     change of it is read when it is asked for, and one that is deleted answers as it last
-    stood. How symbols are kept is said by `api/flat.py`'s `SymbolTable`."""
+    stood. How symbols are kept is said by `api/symbol_table.py`'s `SymbolTable`."""
 
-    _inner: flat.Symbol
+    _inner: symbol_table.Symbol
 
-    def __init__(self, symbol: flat.Symbol, program: Program) -> None:
+    def __init__(self, symbol: symbol_table.Symbol, program: Program) -> None:
         super().__init__(symbol)
         self._program = program
         self._cell = self._table().hold(symbol)
 
-    def _table(self) -> flat.SymbolTable:
+    def _table(self) -> symbol_table.SymbolTable:
         return self._program._inner.api.symbols
 
-    def _made(self) -> flat.Held | None:
+    def _made(self) -> symbol_table.Held | None:
         """The cell of a made symbol that is not yet named."""
         return self._cell if self._cell.key is None else None
 
-    def _now(self) -> flat.Symbol | None:
+    def _now(self) -> symbol_table.Symbol | None:
         """The symbol as it is now, or None once it is deleted."""
         return self._table().look(self._cell)
 
-    def _current(self) -> flat.Symbol:
+    def _current(self) -> symbol_table.Symbol:
         """The symbol as it is now, or as it last stood where it is deleted. A made one is
         named as its place is now, deleted or not, as Ghidra names one."""
         if self._made() is not None:
@@ -124,7 +124,7 @@ class Symbol(Wrapper, java="ghidra.program.model.symbol.Symbol", interface=True)
             return made
         return self._now() or self._cell.last or self._inner
 
-    def _alive(self) -> flat.Symbol:
+    def _alive(self) -> symbol_table.Symbol:
         """The symbol as it is now; one that is gone is refused, as Ghidra's `checkDeleted`
         refuses it, before anything changes."""
         now = self._now()
@@ -255,21 +255,21 @@ class SymbolTable(
     impl="ghidra.program.database.symbol.SymbolManager",
 ):
     """The program's symbols, as Ghidra's `SymbolTable` hands them out; how they are kept
-    is said by `api/flat.py`'s `SymbolTable`, which this wraps."""
+    is said by `api/symbol_table.py`'s `SymbolTable`, which this wraps."""
 
-    _inner: flat.SymbolTable
+    _inner: symbol_table.SymbolTable
 
     def __init__(self, program: Program) -> None:
         super().__init__(program._inner.api.symbols)
         self._program = program
 
-    def _symbol(self, found: flat.Symbol | None) -> Symbol | None:
+    def _symbol(self, found: symbol_table.Symbol | None) -> Symbol | None:
         return None if found is None else Symbol(found, self._program)
 
-    def _symbols(self, found: Iterable[flat.Symbol]) -> list[Symbol]:
+    def _symbols(self, found: Iterable[symbol_table.Symbol]) -> list[Symbol]:
         return [Symbol(one, self._program) for one in found]
 
-    def _walk(self, where: tuple[Any, ...]) -> Iterator[flat.Symbol]:
+    def _walk(self, where: tuple[Any, ...]) -> Iterator[symbol_table.Symbol]:
         """The symbols from where a walk is asked to begin: `()`, `(forward)` or
         `(start, forward)`."""
         match where:
@@ -295,12 +295,12 @@ class SymbolTable(
             case (str() as name,):
                 return JavaIterator(self._symbols(self._inner.named(name)))
             case (str() as name, namespace):
-                flat.in_global(namespace)
+                symbol_table.in_global(namespace)
                 return self._symbols(self._inner.named_in(name))
             case (int() as ident,):
                 return JavaIterator(self._symbols(self._inner.in_namespace(ident)))
             case (namespace,) if namespace is not None:
-                flat.in_global(namespace)
+                symbol_table.in_global(namespace)
                 return JavaIterator(self._symbols(self._inner.in_namespace(0)))
         raise TypeError(f"no symbols are found by {where!r}")
 
@@ -313,7 +313,7 @@ class SymbolTable(
         return self._symbols(self._inner.kept(address))
 
     def getSymbol(self, name: str, address: int, namespace: object = None) -> Symbol | None:
-        flat.in_global(namespace)
+        symbol_table.in_global(namespace)
         return self._symbol(self._inner.symbol(name, address))
 
     def getGlobalSymbol(self, name: str, address: int) -> Symbol | None:
@@ -323,7 +323,7 @@ class SymbolTable(
         return self._symbols(self._inner.named_in(name))
 
     def getLabelOrFunctionSymbols(self, name: str, namespace: object = None) -> list[Symbol]:
-        flat.in_global(namespace)
+        symbol_table.in_global(namespace)
         return self._symbols(self._inner.named_in(name))
 
     def getPrimarySymbol(self, address: int) -> Symbol | None:
@@ -376,7 +376,7 @@ class SymbolTable(
             case (SourceType() as source,):
                 pass
             case (namespace, SourceType() as source):
-                flat.in_global(namespace)
+                symbol_table.in_global(namespace)
             case _:
                 raise TypeError(f"no label is made from {rest!r}")
         made = self._inner.create_label(address, name, source.name)

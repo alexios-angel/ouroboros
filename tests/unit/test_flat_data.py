@@ -24,24 +24,20 @@ from tests.support import (
 from ouroboros.analysis.packing import section_entropy
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api.export import write
-from ouroboros.api.flat import (
-    MASK64,
-    STRING_TYPES,
+from ouroboros.api.errors import (
     AddressOverflowException,
     CodeUnitInsertionException,
-    Data,
     DuplicateNameException,
-    Equate,
-    FlatProgramAPI,
-    IllegalArgumentException,
-    IllegalStateException,
     InvalidInputException,
     MemoryAccessException,
     MemoryConflictException,
-    Program,
 )
-from ouroboros.api.java import java_str
+from ouroboros.api.export import write
+from ouroboros.api.flat import FlatProgramAPI, Program
+from ouroboros.api.flat_data import STRING_TYPES, Data
+from ouroboros.api.flat_equates import Equate
+from ouroboros.api.java import IllegalArgumentException, IllegalStateException, java_str
+from ouroboros.api.offsets import MASK64
 from ouroboros.core.registry import registry
 from ouroboros.db.program import InstructionRow, ProgramDB, Segment
 from ouroboros.db.schema import MIGRATIONS

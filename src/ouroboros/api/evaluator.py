@@ -12,8 +12,9 @@ from lark import Token, Tree
 from lark.exceptions import LarkError
 
 from ouroboros.api.addresses import Address, AddressFactory, AddressSpace
-from ouroboros.api.flat import AddressOutOfBoundsException, _long
+from ouroboros.api.errors import AddressOutOfBoundsException
 from ouroboros.api.java import ArithmeticException
+from ouroboros.api.offsets import java_long
 from ouroboros.core.grammar import Grammar
 
 if TYPE_CHECKING:
@@ -224,7 +225,7 @@ def _addresses(operator: str, left: Address, right: Address) -> int:
     """Two addresses: a number."""
     match operator:
         case "PLUS":
-            return _long(left + right)
+            return java_long(left + right)
         case "MINUS":
             return left.subtract(right)
         case "BITS_AND":

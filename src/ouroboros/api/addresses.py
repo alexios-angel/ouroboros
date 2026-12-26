@@ -10,15 +10,13 @@ from typing import Any, overload
 
 from ouroboros.api import java
 from ouroboros.api.beans import LONG, Bean
-from ouroboros.api.flat import (
+from ouroboros.api.errors import (
     AddressFormatException,
     AddressOutOfBoundsException,
     AddressOverflowException,
-    _long,
-    parse_offset,
-    space_offset,
 )
 from ouroboros.api.java import IllegalArgumentException, JavaIterator
+from ouroboros.api.offsets import java_long, parse_offset, space_offset
 from ouroboros.sleigh.language import Space
 
 
@@ -87,7 +85,7 @@ class AddressSpace(
 
     def truncateOffset(self, offset: int) -> int:
         """`offset` cut to the bits of an address, as a Java `long`."""
-        return _long(offset & self.space.mask)
+        return java_long(offset & self.space.mask)
 
     def isMemorySpace(self) -> bool:
         return self.getType() in (1, 7)
@@ -160,15 +158,15 @@ class Address(
 
     def getOffset(self) -> int:
         """The offset as a Java `long`: past 2**63 it is negative, as in Ghidra."""
-        return _long(self)
+        return java_long(self)
 
     def getUnsignedOffset(self) -> int:
         """The offset as Ghidra gives it for a space whose offsets are not signed: a Java
         `long`, as `getOffset` is."""
-        return _long(self)
+        return java_long(self)
 
     def getAddressableWordOffset(self) -> int:
-        return _long(self)
+        return java_long(self)
 
     def getAddressSpace(self) -> AddressSpace:
         return self.space
@@ -220,7 +218,7 @@ class Address(
         """The distance to another address, as a Java `long`; or the address `other` bytes
         before this one."""
         if isinstance(other, Address):
-            return _long(self - other)
+            return java_long(self - other)
         try:
             return self.subtractNoWrap(other)
         except AddressOverflowException as error:
@@ -326,7 +324,7 @@ class AddressRange(
     def getLength(self) -> int:
         """How many addresses the range holds, as a Java `long`: 0 for a whole space of 64
         bits."""
-        return _long(self.high - self.low + 1)
+        return java_long(self.high - self.low + 1)
 
     def getBigLength(self) -> int:
         return self.high - self.low + 1
@@ -479,7 +477,7 @@ class AddressSet(Bean, java="ghidra.program.model.address.AddressSet"):
     def getNumAddresses(self) -> int:
         """How many addresses the set holds, as a Java `long`."""
         ranges = zip(self._lows, self._highs, strict=True)
-        return _long(sum(high - low + 1 for low, high in ranges))
+        return java_long(sum(high - low + 1 for low, high in ranges))
 
     def getNumAddressRanges(self) -> int:
         return len(self._lows)

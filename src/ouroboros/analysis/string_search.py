@@ -1,6 +1,6 @@
 """Strings in memory, found as Ghidra's string search finds them.
 
-This is what the flat interface's `findStrings` and `findPascalStrings` ask (`api/flat.py`).
+This is what the flat interface's `findStrings` and `findPascalStrings` ask (`api/flat_data.py`).
 Ghidra's searcher (`ghidra.program.util.string` and `ghidra.util.ascii`, 12.2) was read for
 what it does and is written here anew; none of its code is copied.
 

@@ -7,13 +7,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
-from ouroboros.api import flat, java
+from ouroboros.api import flat_data, flat_equates, java, symbol_table
 from ouroboros.api.addresses import Address, AddressSet
 from ouroboros.api.beans import Bean, Wrapper
 from ouroboros.api.data import Data
 from ouroboros.api.instructions import Instruction
 from ouroboros.api.java import JavaIterator
 from ouroboros.api.symbols import SourceType
+from ouroboros.db.program import Bookmark as BookmarkRecord
 from ouroboros.db.program import InstructionRow
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ class Bookmark(
     """A bookmark, as Ghidra's `Bookmark` answers: where it is, its kind by name, its
     category and its note."""
 
-    def __init__(self, bookmark: flat.Bookmark, program: Program) -> None:
+    def __init__(self, bookmark: BookmarkRecord, program: Program) -> None:
         super().__init__(bookmark)
         self._program = program
 
@@ -72,9 +73,9 @@ class Equate(
     """A name for a number, as Ghidra's `Equate` answers: the number as a Java `long`, and
     where it is shown. Two are equal with one name and one number."""
 
-    _inner: flat.Equate
+    _inner: flat_equates.Equate
 
-    def __init__(self, equate: flat.Equate, program: Program) -> None:
+    def __init__(self, equate: flat_equates.Equate, program: Program) -> None:
         super().__init__(equate)
         self._program = program
 
@@ -163,7 +164,7 @@ class Listing(
         rows = (row for low, end in walked for row in program.instructions(low, end, forward))
         return JavaIterator(Instruction(row, self._program) for row in rows)
 
-    def _data(self, found: flat.Data | None) -> Data | None:
+    def _data(self, found: flat_data.Data | None) -> Data | None:
         return None if found is None else Data(found, self._program)
 
     def getDataAt(self, address: int) -> Data | None:
@@ -193,16 +194,16 @@ class Listing(
         """Every defined data (`getDefinedData(forward)`), that from an address on, or that
         which begins in a set of addresses, lowest first or highest first."""
         if isinstance(where, bool):
-            forward, spans = where, [(flat.LOWEST, flat.HIGHEST)]
+            forward, spans = where, [(symbol_table.LOWEST, symbol_table.HIGHEST)]
         elif isinstance(where, int):
-            spans = [(where, flat.HIGHEST) if forward else (flat.LOWEST, where)]
+            spans = [(where, symbol_table.HIGHEST) if forward else (symbol_table.LOWEST, where)]
         else:
             spans = [(low, stop - 1) for low, stop in unwrapped(where)]
         walked = spans if forward else spans[::-1]
         found = (one for low, high in walked for one in self._defined(low, high, forward))
         return JavaIterator(Data(one, self._program) for one in found)
 
-    def _defined(self, low: int, high: int, forward: bool) -> Iterator[flat.Data]:
+    def _defined(self, low: int, high: int, forward: bool) -> Iterator[flat_data.Data]:
         api = self._api
         at = low if forward else high
         found = api.getDataAt(at) or (api.getDataAfter(at) if forward else api.getDataBefore(at))

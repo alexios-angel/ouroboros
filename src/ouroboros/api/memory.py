@@ -10,7 +10,7 @@ from typing import Any
 from ouroboros.api import flat
 from ouroboros.api.addresses import Address, AddressRange, AddressSet, AddressSpace
 from ouroboros.api.beans import Wrapper
-from ouroboros.api.flat import MemoryAccessException
+from ouroboros.api.errors import MemoryAccessException
 from ouroboros.api.java import ByteArray, IndexOutOfBoundsException, JInt
 from ouroboros.db.program import Segment
 

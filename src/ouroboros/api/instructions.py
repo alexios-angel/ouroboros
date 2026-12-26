@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from ouroboros.api import java, references
 from ouroboros.api.addresses import Address
 from ouroboros.api.beans import Bean, Wrapper
-from ouroboros.api.flat import AddressOutOfBoundsException, AddressOverflowException
+from ouroboros.api.errors import AddressOutOfBoundsException, AddressOverflowException
 from ouroboros.api.java import ByteArray, IllegalArgumentException, UnsupportedOperationException
 from ouroboros.api.references import OperandType, RefType
 from ouroboros.api.symbols import Reference

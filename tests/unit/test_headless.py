@@ -16,7 +16,8 @@ import pytest
 from tests.support import CORPUS
 
 from ouroboros.__main__ import main
-from ouroboros.api.flat import FlatProgramAPI, MemoryAccessException
+from ouroboros.api.errors import MemoryAccessException
+from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.script import HeadlessContinuationOption as Option
 from ouroboros.api.script import read_properties
 from ouroboros.db.program import ProgramDB

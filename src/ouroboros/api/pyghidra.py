@@ -38,8 +38,9 @@ from typing import Any
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.api import headless, java
 from ouroboros.api.beans import Bean
+from ouroboros.api.errors import InvalidInputException
 from ouroboros.api.flat import FlatProgramAPI as Flat
-from ouroboros.api.flat import InvalidInputException, Monitor
+from ouroboros.api.flat import Monitor
 from ouroboros.api.java import (
     FileNotFoundException,
     IOException,

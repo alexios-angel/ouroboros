@@ -9,7 +9,7 @@ import math
 import struct
 from typing import TYPE_CHECKING
 
-from ouroboros.api import flat
+from ouroboros.api import flat_data
 from ouroboros.api.addresses import Address
 from ouroboros.api.beans import Bean, Wrapper
 from ouroboros.api.instructions import Scalar
@@ -125,7 +125,7 @@ class DataType(
         return "/" + self._name
 
     def getLength(self) -> int:
-        return -1 if self._name in flat.STRING_TYPES else flat.TYPES.get(self._name, 1)
+        return -1 if self._name in flat_data.STRING_TYPES else flat_data.TYPES.get(self._name, 1)
 
     __str__ = getName
 
@@ -140,9 +140,9 @@ class Data(
     is, its type, its value and how the listing writes it. `ouro` makes no pointers,
     structures or arrays, so no data has parts."""
 
-    _inner: flat.Data
+    _inner: flat_data.Data
 
-    def __init__(self, data: flat.Data, program: Program) -> None:
+    def __init__(self, data: flat_data.Data, program: Program) -> None:
         super().__init__(data)
         self._program = program
 
@@ -167,7 +167,7 @@ class Data(
         return self._inner.defined
 
     def hasStringValue(self) -> bool:
-        return self._inner.datatype in flat.STRING_TYPES
+        return self._inner.datatype in flat_data.STRING_TYPES
 
     def getMnemonicString(self) -> str:
         return MNEMONICS[self._inner.datatype]
@@ -215,7 +215,7 @@ class Data(
             return f"{value & 0xFF:02X}h" if datatype == "undefined" else f"{value:X}h"
         if datatype == "char":
             return f"'{value}'" if value.isprintable() else f"{ord(value):02X}h"
-        prefix = "u" if flat.STRING_TYPES[datatype] == 2 else ""
+        prefix = "u" if flat_data.STRING_TYPES[datatype] == 2 else ""
         return prefix + '"' + "".join(ESCAPES.get(one, one) for one in value) + '"'
 
     def __str__(self) -> str:

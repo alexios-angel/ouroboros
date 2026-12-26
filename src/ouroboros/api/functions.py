@@ -5,10 +5,10 @@ from __future__ import annotations
 import itertools
 from typing import TYPE_CHECKING, Any
 
-from ouroboros.api import flat
+from ouroboros.api import flat, symbol_table
 from ouroboros.api.addresses import Address, AddressSet
 from ouroboros.api.beans import JavaSet, Wrapper
-from ouroboros.api.flat import DuplicateNameException
+from ouroboros.api.errors import DuplicateNameException
 from ouroboros.api.java import JavaIterator
 from ouroboros.api.symbols import SourceType, Symbol
 from ouroboros.db.program import Function as FunctionRecord
@@ -49,14 +49,14 @@ class Function(
 
     def _thunked(self) -> Function | None:
         """The function this one passes control straight on to (`SymbolTable.thunked` of
-        `api/flat.py`)."""
+        `api/symbol_table.py`)."""
         found = self._program._inner.api.symbols.thunked(self._inner.entry)
         return None if found is None else Function(found, self._program)
 
     def getName(self) -> str:
         """The function's name as Ghidra gives it (`SymbolTable.function_name` of
-        `api/flat.py`): a thunk with no name of its own goes by the name of the function at
-        the end of its chain."""
+        `api/symbol_table.py`): a thunk with no name of its own goes by the name of the
+        function at the end of its chain."""
         return self._program._inner.api.symbols.function_name(self._now())
 
     def toString(self) -> str:
@@ -71,13 +71,13 @@ class Function(
 
     def setName(self, name: str | None, source: SourceType) -> None:
         """Gives the function `name` as Ghidra renames a function's symbol
-        (`SymbolTable.settled` of `api/flat.py`): no name, or the name Ghidra makes, is that
-        name from `DEFAULT`, and `DEFAULT` gives any other name the analysis's; a name Ghidra
-        refuses, or one a symbol there already has, is refused in its words."""
+        (`SymbolTable.settled` of `api/symbol_table.py`): no name, or the name Ghidra makes,
+        is that name from `DEFAULT`, and `DEFAULT` gives any other name the analysis's; a name
+        Ghidra refuses, or one a symbol there already has, is refused in its words."""
         table, entry = self._program._inner.api.symbols, self._inner.entry
         name, kept = table.settled(entry, name, source.name)
         if kept != "DEFAULT":
-            flat.validate_name(name)
+            symbol_table.validate_name(name)
             if name == self.getName():
                 return
             if table.symbol(name, entry) is not None:

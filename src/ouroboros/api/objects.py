@@ -31,12 +31,11 @@ from contextlib import contextmanager
 from types import ModuleType
 from typing import Any, ClassVar
 
-from ouroboros.api import flat, java, jpype
+from ouroboros.api import flat, flat_data, flat_equates, java, jpype, symbol_table
 from ouroboros.api.addresses import Address, AddressFactory, AddressRange, AddressSet, AddressSpace
 from ouroboros.api.beans import Bean
 from ouroboros.api.data import BigFloat, Data, DataType
-from ouroboros.api.evaluator import evaluate
-from ouroboros.api.flat import (
+from ouroboros.api.errors import (
     AddressFormatException,
     AddressOutOfBoundsException,
     AddressOverflowException,
@@ -45,6 +44,7 @@ from ouroboros.api.flat import (
     MemoryAccessException,
     MemoryConflictException,
 )
+from ouroboros.api.evaluator import evaluate
 from ouroboros.api.functions import Function, FunctionManager
 from ouroboros.api.instructions import (
     Instruction,
@@ -78,6 +78,7 @@ from ouroboros.api.symbols import (
     SymbolTable,
     SymbolType,
 )
+from ouroboros.db.program import Bookmark as BookmarkRecord
 from ouroboros.db.program import Function as FunctionRecord
 from ouroboros.db.program import InstructionRow, Segment
 
@@ -115,17 +116,17 @@ class Objects:
             return Program(value)
         if isinstance(value, FunctionRecord) and self.program is not None:
             return Function(value, self.program)
-        if isinstance(value, flat.Symbol) and self.program is not None:
+        if isinstance(value, symbol_table.Symbol) and self.program is not None:
             return Symbol(value, self.program)
         if isinstance(value, Segment) and self.program is not None:
             return MemoryBlock(value, self.program._space, self.program._inner.api)
         if isinstance(value, InstructionRow) and self.program is not None:
             return Instruction(value, self.program)
-        if isinstance(value, flat.Data) and self.program is not None:
+        if isinstance(value, flat_data.Data) and self.program is not None:
             return Data(value, self.program)
-        if isinstance(value, flat.Equate) and self.program is not None:
+        if isinstance(value, flat_equates.Equate) and self.program is not None:
             return Equate(value, self.program)
-        if isinstance(value, flat.Bookmark) and self.program is not None:
+        if isinstance(value, BookmarkRecord) and self.program is not None:
             return Bookmark(value, self.program)
         if isinstance(value, bytes):
             return ByteArray(value)

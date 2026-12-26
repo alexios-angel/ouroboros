@@ -41,7 +41,8 @@ from typing import Any, NamedTuple, TextIO, TypeVar
 from lark import Token, Transformer, v_args
 
 from ouroboros.api.beans import bean
-from ouroboros.api.flat import FlatProgramAPI, IllegalArgumentException, Monitor, Program
+from ouroboros.api.flat import FlatProgramAPI, Monitor, Program
+from ouroboros.api.java import IllegalArgumentException
 from ouroboros.api.objects import REFERENCE_METHODS, GhidraState, Objects, importable
 from ouroboros.api.project import DomainFile, DomainFolder, Project, ProjectData
 from ouroboros.core.grammar import Grammar
