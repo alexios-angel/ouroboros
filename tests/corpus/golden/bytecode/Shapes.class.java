@@ -1,74 +1,43 @@
-static int gcd(int local_0, int local_1) {
-    int local_2 = 0;
-    int block = 0;  // not structured yet: the blocks run by number
-    while (true) {
-        switch (block) {
-        case 0:
-            if (local_1 == 0) { block = 2; continue; }
-            block = 1; continue;
-        case 1:
-            local_2 = local_0 % local_1;
-            local_0 = local_1;
-            local_1 = local_2;
-            block = 0; continue;
-        case 2:
-            return local_0;
-        }
+static int gcd(int param_1, int param_2) {
+    while (param_2 != 0) {
+        int local_1 = param_1 % param_2;
+        param_1 = param_2;
+        param_2 = local_1;
+    }
+    return param_1;
+}
+
+static String classify(int param_1) {
+    switch (param_1) {
+    case 0:
+        return "zero";
+    case 1:
+        return "one";
+    case 2:
+        return "two";
+    case 3:
+        return "three";
+    default:
+        return "many";
     }
 }
 
-static String classify(int local_0) {
-    int block = 0;  // not structured yet: the blocks run by number
-    while (true) {
-        switch (block) {
-        case 0:
-            switch (local_0) {
-            case 0: block = 1; continue;
-            case 1: block = 2; continue;
-            case 2: block = 3; continue;
-            case 3: block = 4; continue;
-            default: block = 5; continue;
-            }
-        case 1:
-            return "zero";
-        case 2:
-            return "one";
-        case 3:
-            return "two";
-        case 4:
-            return "three";
-        case 5:
-            return "many";
-        }
+static int sparse(int param_1) {
+    switch (param_1) {
+    case 10:
+        return 1;
+    case 1000:
+        return 2;
+    case 100000:
+        return 3;
+    default:
+        return 0;
     }
 }
 
-static int sparse(int local_0) {
-    int block = 0;  // not structured yet: the blocks run by number
-    while (true) {
-        switch (block) {
-        case 0:
-            switch (local_0) {
-            case 10: block = 1; continue;
-            case 1000: block = 2; continue;
-            case 100000: block = 3; continue;
-            default: block = 4; continue;
-            }
-        case 1:
-            return 1;
-        case 2:
-            return 2;
-        case 3:
-            return 3;
-        case 4:
-            return 0;
-        }
-    }
-}
-
-Shapes(int local_1) {
+Shapes(int param_1) {
     super();
-    this.side = local_1;
+    this.side = param_1;
 }
 
 int area() {
@@ -76,39 +45,32 @@ int area() {
 }
 
 synchronized void bump() {
-    this.count = this.count + 1;
+    this.count++;
 }
 
 int read() {
-    Object local_1 = null;
-    Throwable local_2 = null;
-    Throwable caught = null;
-    int block = 0;  // not structured yet: the blocks run by number
-    while (true) {
-        switch (block) {
-        case 0:
-            local_1 = this;
-            // the monitor of this is taken here (a synchronized block)
-            int value_0 = this.count;
-            // the monitor of local_1 is given back here (a synchronized block)
-            return value_0;
-        case 1:  // a handler; what it guards is not read
-            local_2 = caught;
-            // the monitor of local_1 is given back here (a synchronized block)
-            throw local_2;
-        }
+    Throwable caught_1 = null;
+    Shapes local_2 = null;
+    if (caught_1 != null) {
+        /* a handler; what it guards is not read */
+        Throwable local_1 = caught_1;
+        // the monitor of local_2 is given back here (a synchronized block)
+        throw local_1;
     }
+    local_2 = this;
+    // the monitor of this is taken here (a synchronized block)
+    int local_3 = this.count;
+    // the monitor of local_2 is given back here (a synchronized block)
+    return local_3;
 }
 
-// an `invokedynamic` is shown by the name it asks for; what it binds to is not read
-static void main(String[] local_0) {
-    Shapes local_1 = null;
-    Thread local_2 = null;
-    local_1 = new Shapes(Shapes.gcd(12, 18));
+static void main(String[] param_1) {
+    /* an `invokedynamic` is shown by the name it asks for; what it binds to is not read */
+    Shapes local_1 = new Shapes(Shapes.gcd(12, 18));
     System.out.println(Shapes.classify(local_1.area() % 5));
-    System.out.println(Shapes.sparse(local_0.length));
+    System.out.println(Shapes.sparse(param_1.length));
     java.util.Objects.requireNonNull(local_1);
-    local_2 = new Thread(/* invokedynamic */ run(local_1));
+    Thread local_2 = new Thread(/* invokedynamic */ run(local_1));
     local_2.start();
     local_2.join();
     System.out.println(local_1.read());

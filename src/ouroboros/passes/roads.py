@@ -76,6 +76,23 @@ ABSTRACT_PASSES = (
 )
 
 
+# What a Java method goes through. The passes in the middle are those of C's family that ask
+# nothing of a machine.
+JAVA_PASSES = (
+    "jvm_to_clike",
+    "copies",
+    "returns",
+    "coalesce",
+    "operators",
+    "loops",
+    "branches",
+    "guards",
+    "labelled",
+    "declare",
+    "java_convert",
+)
+
+
 def c_road(cplusplus: bool, abstract: bool) -> Road:
     """What C or C++ printed from the syntax tree is given. Division by a constant is read back,
     and parameters and results that are none are taken away; the default list leaves these out

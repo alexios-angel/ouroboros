@@ -9,16 +9,20 @@ from __future__ import annotations
 
 import json
 
+from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Attribute
 
 from ouroboros.codegen.spelling import LOOSEST, PRIMARY, RELATION, UNARY, decimal
 from ouroboros.codegen.tree_writer import TreeWriter
 from ouroboros.core import floating
-from ouroboros.core.registry import PluginError
+from ouroboros.core.interfaces import CodeEmitter, Road
+from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects import clike
 from ouroboros.passes.bytecode.jvm_types import WORDS, Method, class_name, typed
 from ouroboros.passes.clike.expressions import expression, is_mask
+from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.java.convert import is_unsigned, with_sign
+from ouroboros.passes.roads import JAVA_PASSES
 
 SPELLED = {typed(letter): word for letter, word in WORDS.items()}
 CHAR = typed("C")
@@ -158,3 +162,20 @@ class JavaWriter(TreeWriter):
 
     def s_break(self, op: clike.BreakOp) -> None:
         self.line("break;" if op.label is None else f"break {op.label.data};")
+
+
+@register_emitter
+class JavaPrinter(CodeEmitter):
+    """Prints a method of Java bytecode as Java."""
+
+    name = "java"
+    reads = ("jvm",)
+    language = "java"
+    road = Road(after=JAVA_PASSES)
+
+    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
+        functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
+        if not functions:
+            raise PluginError("Java is written from what the pass `jvm_to_clike` raises")
+        method = Method.of(context)
+        return "\n".join(JavaWriter(op, method, context.version).text() for op in functions)
