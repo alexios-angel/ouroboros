@@ -634,6 +634,18 @@ def test_a_number_written_out_is_no_address_where_the_program_may_be_put_anywher
         assert not any(Addresses.of(analysis, at).made for at in (0xFFF, 0x1007)), "another's"
 
 
+def test_a_number_written_out_is_no_address_a_million_bytes_into_an_object(tmp_path: Path) -> None:
+    near, far = 0x400010, 0x400000 + (1 << 20)
+    mov = [("bf" + at.to_bytes(4, "little").hex(), "mov", at) for at in (near, far - 1, far)]
+    # What a register is moved on by says no number itself.
+    lea = ("488d3d00000000", "lea", far + 1)
+    with program_of(tmp_path, *mov, lea) as program:
+        program.add_segment(".bss", 0x400000, 1 << 21, 0, 0)
+        program.add_symbol(0x400000, "big", "object", 1 << 21)
+        analysis: Any = SimpleNamespace(program=program, frontend="machine", laid_out={})
+        assert Addresses.of(analysis, 0x1000).made == {near, far - 1, far + 1}
+
+
 def test_an_address_made_in_two_steps_is_in_the_page_the_first_names(tmp_path: Path) -> None:
     with program_of(tmp_path, ("000000b0", "adrp x0,0x2000", 0x2000)) as program:
         page = [(1, None, (Varnode(0, 0x2000, 8),))]

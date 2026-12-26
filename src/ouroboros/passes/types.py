@@ -67,6 +67,8 @@ def readable(text: str) -> bool:
 
 # Bytes that read as text of at least so many letters are no number in a table.
 SURELY_TEXT = 4
+# How many bytes into an object nothing but reading or writing there makes a number an address.
+FAR_IN = 1 << 20
 
 
 @dataclass(slots=True)
@@ -106,8 +108,11 @@ class Addresses:
             (entry,),
         ).fetchall():
             # A program that can be put anywhere works its addresses out from where it is.
-            # One written in the instruction itself is a number that happens to be one.
-            if not moves or not _is_written(program, source, target):
+            # One written in the instruction itself is a number that happens to be one, as is
+            # one that would be this far into an object: `33333331` is in a long enough array.
+            whole = None if moves else found.object_at(target)
+            number = moves or (whole is not None and target - whole.address >= FAR_IN)
+            if not number or not _is_written(program, source, target):
                 found.made.add(target)
         for (source,) in program.execute(
             "SELECT i.address FROM blocks b JOIN instructions i ON i.address >= b.start"
