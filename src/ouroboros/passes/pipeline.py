@@ -43,7 +43,7 @@ from ouroboros.passes.pcode.flat import lay_out
 from ouroboros.passes.roads import DEFAULT_PASSES
 
 # Raised whenever the passes change what they produce, so that stored output is redone.
-PASS_SET_VERSION = 236
+PASS_SET_VERSION = 237
 # How many times one run does a function over when signatures it reads keep moving.
 REDO_LIMIT = 2
 # How many new objects a function may make before the collector comes to look at

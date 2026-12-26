@@ -61,6 +61,12 @@ def test_what_an_instruction_takes_and_gives(
     assert jvm_effect(mnemonic, argument) == effect
 
 
+def test_the_number_of_a_local_may_take_two_bytes() -> None:
+    """The prefix that says so is none of the instruction's name."""
+    op = JvmInstruction("wide iload 300", 0, gives="I")
+    assert (op.mnemonic.data, op.argument.data, op.text) == ("iload", "300", "iload 300")
+
+
 def test_subroutines_and_unknown_instructions_are_refused() -> None:
     with pytest.raises(Unvalued, match="subroutine"):
         jvm_effect("jsr", "12")

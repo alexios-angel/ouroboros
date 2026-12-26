@@ -312,7 +312,7 @@ def follow(block: Block, effect: Effect, entry: list[str], handler: bool) -> lis
     for op in list(block.ops):
         if not isinstance(op, StackInstruction) or op.mnemonic.data in (CAUGHT, KEPT):
             continue
-        mnemonic = op.mnemonic.data.removeprefix("wide ")
+        mnemonic = op.mnemonic.data
         where = f"at {op.offset.data}"
         if mnemonic in SHUFFLES:
             _shuffle(mnemonic, stack, op.argument.data)

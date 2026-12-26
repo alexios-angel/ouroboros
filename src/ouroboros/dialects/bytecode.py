@@ -64,7 +64,8 @@ class StackInstruction(IRDLOperation):
         args: Sequence[SSAValue] = (),
         gives: str | Sequence[str] | None = None,
     ) -> None:
-        mnemonic, _, argument = text.partition(" ")
+        # `wide` says that the number of a local takes two bytes, and no more than that.
+        mnemonic, _, argument = text.removeprefix("wide ").partition(" ")
         kinds = [gives] if isinstance(gives, str) else list(gives or ())
         super().__init__(
             operands=[list(args)],

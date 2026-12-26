@@ -137,7 +137,7 @@ class Method(Values):
         for op in (op for block in self.blocks for op in block.ops):
             assert isinstance(op, StackInstruction)
             index = self.local_of(op)
-            name = op.mnemonic.data.removeprefix("wide ")
+            name = op.mnemonic.data
             if name in (KEEP, KEPT):
                 value = op.args[0] if name == KEEP else op.outs[0]
                 self.kept.setdefault(int(op.argument.data), described(value))
@@ -152,7 +152,7 @@ class Method(Values):
     @staticmethod
     def local_of(op: StackInstruction) -> int | None:
         """The local an instruction loads, stores or steps; None for any other instruction."""
-        name = op.mnemonic.data.removeprefix("wide ")
+        name = op.mnemonic.data
         if name == "iinc":
             return int(op.argument.data.split()[0])
         head, _, number = name.partition("_")
@@ -174,7 +174,7 @@ class Method(Values):
 
     def expression(self, op: StackInstruction) -> None:
         """Hold the value an instruction gives, as text."""
-        name = op.mnemonic.data.removeprefix("wide ")
+        name = op.mnemonic.data
         argument = op.argument.data
         gives = described(op.outs[0])
         index = self.local_of(op)
@@ -265,7 +265,7 @@ class Method(Values):
 
     def statement(self, op: StackInstruction) -> None:
         """Write an instruction that gives no value."""
-        name = op.mnemonic.data.removeprefix("wide ")
+        name = op.mnemonic.data
         argument = op.argument.data
         index = self.local_of(op)
         if name in ("nop", ""):
