@@ -133,16 +133,14 @@ void copied(uint8_t *param_1, uint8_t *param_2, int32_t param_3)
 int32_t searched(uint32_t param_1)
 {
     int32_t local_1 = 0;
-    while (1) {
+    do {
         for (int32_t local_2 = 1; local_2 < 10; local_2++) {
             for (int32_t local_3 = local_2; local_3 < 10; local_3++) {
                 if (local_2 * local_3 == param_1) return local_1 * 100 + local_2 * 10 + local_3;
             }
         }
-        if (local_1 >= 3) break;
-        local_1++;
         param_1++;
-    }
+    } while (local_1++ < 3);
     return 0xffffffff;
 }
 

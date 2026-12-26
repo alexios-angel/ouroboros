@@ -68,11 +68,70 @@ def test_a_test_of_a_counter_asks_of_what_it_is_next() -> None:
     # One less than nothing is the largest number there is.
     assert "while (x != 0xffffffff)" in Turn().text(lambda f: f.step(f.x), test=asks("==", 0))
     assert "while (x != 0)" in Turn().text(lambda f: f.step(f.x, "+"), test=asks("==", 2**32 - 1))
-    # What is next is not less than a number whenever it is not less now,
-    assert Turn().text(lambda f: f.step(f.x), test=asks("<", 1)).startswith(STAYS)
-    # and what it is set to says nothing of what it was.
+    # What is next is not less than a number whenever it is not less now, so that the test
+    # takes the step once it has asked.
+    assert "while (x-- >= 1)" in Turn().text(lambda f: f.step(f.x), test=asks("<", 1))
+    # What it is set to says nothing of what it was.
     set_anew = Turn().text(lambda f: f.assign(f.x, f.const(5)), test=asks("==", 1))
     assert set_anew.startswith(STAYS)
+
+
+def test_a_test_of_a_sum_asks_of_what_its_counter_is_next() -> None:
+    def left(value: Made, *last: Made) -> str:
+        text = Turn().text(*last, test=lambda f: f.binary(">", value(f), f.const(90)))
+        return text.partition(" = t(); ")[2].partition(" return")[0]
+
+    def more(value: SSAValue, f: Turn, by: int, times: int = 1) -> SSAValue:
+        value = value if times == 1 else f.binary("*", value, f.const(times))
+        return f.binary("+", value, f.const(by))
+
+    def x(f: Turn) -> SSAValue:
+        return f.read(f.x)
+
+    def up(f: Turn) -> SSAValue:
+        return f.step(f.x, "+")
+
+    assert left(lambda f: more(x(f), f, 1), up) == "x++; } while (x <= 90);"
+    assert left(lambda f: more(x(f), f, 3), up) == "x++; } while (x + 2 <= 90);"
+    assert left(lambda f: more(x(f), f, 6, 6), up) == "x++; } while (x * 6 <= 90);"
+    assert left(lambda f: more(x(f), f, 1), lambda f: f.step(f.x)) == (
+        "x--; } while (x + 2 <= 90);"
+    )
+    by_four = left(lambda f: more(x(f), f, 4), lambda f: f.assign(f.x, f.const(4), "+"))
+    assert by_four == "x += 4; } while (x <= 90);"
+
+    less = left(lambda f: more(x(f), f, 2**32 - 1), lambda f: f.step(f.x))
+    assert less == "x--; } while (x <= 90);"
+    # A sum that is less than the step would be a difference.
+    by_two = left(lambda f: more(x(f), f, 1), lambda f: f.assign(f.x, f.const(2), "+"))
+    assert by_two.startswith("if (x + 1 > 90) break;")
+
+    # Bits that are cut off are cut off either way, those that are added are not.
+    def low(f: Turn) -> SSAValue:
+        return f.add(c.CastOp(operands=[x(f)], result_types=[c.IntType.of(8)]))
+
+    assert left(lambda f: more(low(f), f, 1), up) == "} while ((uint8_t)x++ + 1 <= 90);"
+    # A difference is no sum.
+    assert left(lambda f: f.binary("-", f.const(5), x(f)), up) == "} while (5 - x++ <= 90);"
+    assert left(lambda f: f.binary("-", x(f), f.const(5)), up) == "} while (x++ - 5 <= 90);"
+
+
+def test_a_test_takes_the_step_of_what_it_asks_for_alone() -> None:
+    def item(f: Turn) -> SSAValue:
+        return f.binary("==", f.read(f.deref(f.x)), f.const(7))
+
+    def up(f: Turn) -> SSAValue:
+        return f.step(f.x, "+")
+
+    assert Turn().text(up, test=item).startswith("do { s(x); y = t(); } while (*x++ != 7);")
+    # Where something else that is set reads it, it is set before that,
+    also = Turn().text(up, lambda f: f.assign(f.y, f.read(f.x)), test=item)
+    assert also.startswith(STAYS)
+    # and a test that may not come to it does not take the step.
+    maybe = Turn().text(up, test=lambda f: f.select(f.read(f.y), item(f), f.const(0)))
+    assert maybe.startswith(STAYS)
+    # A step by more than one has no such form.
+    assert Turn().text(lambda f: f.assign(f.x, f.const(2), "+"), test=item).startswith(STAYS)
 
 
 def test_what_something_else_could_tell_is_set_after_the_test() -> None:
@@ -413,8 +472,8 @@ def test_a_step_done_in_fewer_bits_is_asked_for_in_those() -> None:
         return f.binary("==", f.cast(f.cast(f.read(f.x), U32), U64), seven)
 
     # One more than the most that 32 bits hold is no number the cut one ever is.
-    stays = Count(True).loop_of(test=widened, last=lambda f: f.step(f.x, "+"))
-    assert stays == "w); if ((uint64_t)(uint32_t)w == 7) break; w++"
+    steps = Count(True).loop_of(test=widened, last=lambda f: f.step(f.x, "+"))
+    assert steps == "w); } while ((uint64_t)(uint32_t)w++ != 7)"
     # With all of its bits an `x` past 32 of them would do.
     assert Count(True).loop_of(test=whole, last=last) == f"w); if (w == 7) break; {step}"
 

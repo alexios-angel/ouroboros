@@ -385,6 +385,57 @@ def asks_of_next(read: c.ReadOp, made: c.AssignOp | c.StepOp, loop: c.WhileOp) -
     return True
 
 
+def asks_of_sum(read: c.ReadOp, made: c.AssignOp | c.StepOp) -> bool:
+    """Whether a test asks for `x + 1` or `x * 6 + 6` of an `x` that is about to be 1 more: it
+    then asks for `x` or `x * 6` instead, of the new value."""
+    by, value, wide = more(made, None, bits(made.place)), read.result, bits(made.place)
+    while by is not None and (use := value.get_unique_use()) is not None:
+        op = use.operation
+        if not isinstance(op, c.CastOp | c.BinaryOp) or bits(op.results[0]) > wide:
+            return False
+        value, wide = op.results[0], bits(op.results[0])
+        known = number(op.rhs) if isinstance(op, c.BinaryOp) else None
+        if isinstance(op, c.CastOp) and wide > 1:
+            continue
+        if known is None or not isinstance(op, c.BinaryOp) or op.op.data not in ("*", "+"):
+            return False
+        if op.op.data == "*":
+            by *= known
+            continue
+        if known < by:
+            return False
+        if left := (known - by) % (1 << wide):
+            cast(c.ConstOp, op.rhs.owner).properties["value"] = IntAttr(left)
+        else:
+            value.replace_all_uses_with(op.lhs)
+            Rewriter.erase_op(op)
+        return True
+    return False
+
+
+def steps_in(made: c.AssignOp | c.StepOp, last: list[Operation], test: Region) -> bool:
+    """Whether a test that asks for an `x` which is about to be 1 more can step it itself, as in
+    `*x++ == 7`; it then does."""
+    statement = made.parent_op()
+    beside = [op for op in last if op is not statement]
+    if not isinstance(made, c.StepOp) or not untouched(beside, made.place):
+        return False
+    read = settable(made.place, made.place, work_of(made), test)
+    if read is None:
+        return False
+    set_at(made, read)
+    return True
+
+
+def asks_ahead(
+    read: c.ReadOp, made: c.AssignOp | c.StepOp, last: list[Operation], loop: c.WhileOp
+) -> bool:
+    """Whether a test can ask what it does of an `x` after the statements that set it next."""
+    test = read.parent_region()
+    assert test is not None
+    return asks_of_next(read, made, loop) or asks_of_sum(read, made) or steps_in(made, last, test)
+
+
 def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     """`while (1) { a; if (t) break; x = k; }` as `while (1) { a; x = k; if (t) break; }`,
     which ends with its test, where only the next turn reads `x`."""
@@ -402,7 +453,7 @@ def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     if effects(asked) or not made.keys() <= lives.places - lives.after.get(loop, lives.places):
         return
     read = [op for op in asked if isinstance(op, c.ReadOp) and op.place in made]
-    if read and not (len(read) == 1 and asks_of_next(read[0], made[read[0].place], loop)):
+    if read and not (len(read) == 1 and asks_ahead(read[0], made[read[0].place], last, loop)):
         return
     guard.detach()
     block.add_op(guard)
