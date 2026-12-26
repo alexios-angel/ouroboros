@@ -34,6 +34,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import BoolOp, Compute, ConstOp, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.dataflow import branch_operands
 from ouroboros.passes.known_bits import GROUP, SIMPLIFY, settle
 from ouroboros.passes.rules import name_of
 from ouroboros.passes.simplify_regions import erase_unreachable_blocks
@@ -135,11 +136,7 @@ def _only_tests(op: Operation) -> bool:
 
 def _successor_args(term: Operation, index: int) -> Sequence[SSAValue]:
     """The operands a branch passes to its `index`-th successor block."""
-    if isinstance(term, cf.BranchOp):
-        return list(term.arguments)
-    if isinstance(term, cf.ConditionalBranchOp):
-        return list(term.then_arguments if index == 0 else term.else_arguments)
-    return []
+    return branch_operands(term, index) or ()
 
 
 def _edges_into(block: Block) -> list[tuple[Operation, int]]:
@@ -216,6 +213,8 @@ def _reaching_constants(
     Each is a terminator, the successor of it that is taken, the state and
     what is handed on along that way.
     """
+    if isinstance(term, cf.SwitchOp):
+        return None  # A table of jumps, which `_rewire` leaves as it is.
     number = constant(values[arg])
     if number is not None:
         return [(term, index, number, values)]

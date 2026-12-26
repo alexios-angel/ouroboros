@@ -4,6 +4,7 @@ functions give what they gave before."""
 from pathlib import Path
 
 from tests.unit.test_c_source import needs_clang
+from tests.unit.test_reals import back, function, number
 from tests.unit.test_straighten import changed
 from xdsl.ir import Region
 
@@ -72,3 +73,29 @@ MACHINES = {
 def test_a_dispatcher_goes_where_every_way_through_it_is_known(tmp_path: Path) -> None:
     wanted = {START + body: form for body, form in MACHINES.items()}
     assert changed(tmp_path, wanted, unflattened) == wanted
+
+
+def asks(state: int, then: str, otherwise: str) -> str:
+    """The end of a block of a dispatcher: whether the state is this one."""
+    same = f'%is{state} = "pcode.int_equal"(%s, %n{state}) : (i32, i32) -> i8\n'
+    same += f'%so{state} = "pcode.bool"(%is{state}) : (i8) -> i1\n'
+    return f"{same}cf.cond_br %so{state}, ^{then}, ^{otherwise}\n"
+
+
+def machine(first: str) -> Region:
+    """A dispatcher of three states whose first handler ends in `first`."""
+    body = "".join(number(f"n{one}", one, 4) for one in range(4)) + "cf.br ^hub(%n0 : i32)\n"
+    body += f"^hub(%s : i32):\n{asks(0, 'a', 'one')}^one:\n{asks(1, 'b', 'two')}"
+    body += f"^two:\n{asks(2, 'c', 'out')}^a:\n{first}\n"
+    body += "^b:\ncf.br ^hub(%n2 : i32)\n^c:\ncf.br ^hub(%n3 : i32)\n^out:\n"
+    return function(body + back("rax"))
+
+
+def test_a_state_out_of_a_table_of_jumps_is_left_to_the_dispatcher() -> None:
+    assert _unflatten(machine("cf.br ^hub(%n1 : i32)"))
+    # Neither is one that a handler hands back by way of a block that does nothing.
+    other = number("low", 1, 1) + '%other = "pcode.bool"(%low) : (i8) -> i1\n'
+    back_by = "cf.cond_br %other, ^e, ^b\n^e:\ncf.br ^hub(%s : i32)"
+    assert not _unflatten(machine(other + back_by))
+    table = "cf.switch %n3 : i32, [default: ^hub(%n1 : i32), 7: ^hub(%n2 : i32)]"
+    assert not _unflatten(machine(table))
