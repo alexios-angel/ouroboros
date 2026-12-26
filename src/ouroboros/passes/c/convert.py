@@ -30,6 +30,7 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike, cs
 from ouroboros.dialects.clike import CODE, UNSET
 from ouroboros.passes.c.casts import read_of
+from ouroboros.passes.clike.expressions import is_mask
 from ouroboros.passes.clike.numbers import REAL, Kind, common, promoted
 from ouroboros.passes.clike.signatures import stored
 from ouroboros.passes.clike.signatures import typed as sized
@@ -735,16 +736,6 @@ class Converter:
         clike.CastOp: casted, clike.SelectOp: select, clike.CallOp: call,
         clike.IntrinsicOp: intrinsic, cs.ApplyOp: apply, cs.SwapOp: itself,
     }  # fmt: skip
-
-
-def is_mask(op: clike.ConstOp) -> bool:
-    """Whether a constant is printed as a mask is: on the right of `&`, `|` or `^`."""
-    return any(
-        isinstance(use.operation, clike.BinaryOp)
-        and use.index == 1
-        and use.operation.op.data in "&|^"
-        for use in op.result.uses
-    )
 
 
 @register_pass

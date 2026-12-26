@@ -29,7 +29,8 @@ from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects import clike, cs
 from ouroboros.dialects.clike import UNSET
-from ouroboros.passes.c.convert import is_mask, literal
+from ouroboros.passes.c.convert import literal
+from ouroboros.passes.clike.expressions import is_mask
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.roads import c_road
 

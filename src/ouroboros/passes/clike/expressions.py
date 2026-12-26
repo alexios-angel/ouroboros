@@ -193,3 +193,13 @@ def replaced(op: Operation, made: SSAValue, old: list[SSAValue]) -> None:
     Rewriter.erase_op(op)
     for value in old:
         drop(value)
+
+
+def is_mask(op: clike.ConstOp) -> bool:
+    """Whether a constant is printed as a mask is: on the right of `&`, `|` or `^`."""
+    return any(
+        isinstance(use.operation, clike.BinaryOp)
+        and use.index == 1
+        and use.operation.op.data in "&|^"
+        for use in op.result.uses
+    )
