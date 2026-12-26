@@ -20,7 +20,8 @@ from tests.support import CORPUS
 
 from ouroboros.__main__ import main as ouro
 from ouroboros.analysis import similarity
-from ouroboros.api import bsim, headless
+from ouroboros.api import bsim, bsim_database, headless
+from ouroboros.api.bsim_database import INVALID, BSimError, database_file
 from ouroboros.db.program import ProgramDB
 
 NAMES = ("basic.O0", "basic.O2", "data.O0")
@@ -54,12 +55,12 @@ def made(folder: Path, *options: str) -> str:
 
 
 def rows(url: str, sql: str) -> list[tuple[Any, ...]]:
-    with closing(sqlite3.connect(bsim.database_file(url))) as db:
+    with closing(sqlite3.connect(database_file(url))) as db:
         return db.execute(sql).fetchall()
 
 
 def changed(url: str, sql: str, *values: object) -> None:
-    with closing(sqlite3.connect(bsim.database_file(url))) as db:
+    with closing(sqlite3.connect(database_file(url))) as db:
         db.execute(sql, values)
         db.commit()
 
@@ -134,7 +135,7 @@ def test_a_database_is_made_and_described(tmp_path: Path, capsys: pytest.Capture
         "   Owner:        you",
         "   Description:  small programs",
     ]
-    assert run("setmetadata", url) == bsim.INVALID
+    assert run("setmetadata", url) == INVALID
     assert "Missing one or more metadata options" in capsys.readouterr().err
     assert run("listdatabases", tmp_path / "db") == 0
     assert lines(capsys.readouterr().out) == [
@@ -151,7 +152,7 @@ def test_a_database_is_made_and_described(tmp_path: Path, capsys: pytest.Capture
     assert run("createdatabase", url, "medium_32") == 1
     assert run("getmetadata", url) == 0
     assert lines(capsys.readouterr().out)[2] == "   Owner:        you"
-    assert run("createdatabase", f"file:{tmp_path / 'other'}", "small_99") == bsim.INVALID
+    assert run("createdatabase", f"file:{tmp_path / 'other'}", "small_99") == INVALID
     assert not (tmp_path / "other.sqlite").exists()
     # Its name is the file's unless one is given.
     assert run("createdatabase", f"file:{tmp_path / 'deeper' / 'plain'}", "medium_64") == 0
@@ -161,20 +162,20 @@ def test_a_database_is_made_and_described(tmp_path: Path, capsys: pytest.Capture
 def test_a_database_that_cannot_be_made_leaves_no_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(bsim, "SCHEMA", "CREATE TABLE meta (")
+    monkeypatch.setattr(bsim_database, "SCHEMA", "CREATE TABLE meta (")
     assert run("createdatabase", f"file:{tmp_path / 'db'}", "medium_nosize") == 1
     assert not (tmp_path / "db.sqlite").exists()
 
 
 def test_a_database_is_named_as_ghidra_names_one():
-    assert bsim.database_file("file:/C:/dir/db") == Path("C:/dir/db.sqlite")
-    assert bsim.database_file("file:///abs/db.sqlite") == Path("/abs/db.sqlite")
-    assert bsim.database_file("file:/dir/my%20db") == Path("/dir/my db.sqlite")
-    assert bsim.database_file("rel/db") == Path("rel/db.sqlite")
+    assert database_file("file:/C:/dir/db") == Path("C:/dir/db.sqlite")
+    assert database_file("file:///abs/db.sqlite") == Path("/abs/db.sqlite")
+    assert database_file("file:/dir/my%20db") == Path("/dir/my db.sqlite")
+    assert database_file("rel/db") == Path("rel/db.sqlite")
     for url in ("file:/", "ftp:/folder/db", "postgresql://host/db", "file://host/db"):
-        with pytest.raises(bsim.BSimError) as raised:
-            bsim.database_file(url)
-        assert raised.value.status == bsim.INVALID, url
+        with pytest.raises(BSimError) as raised:
+            database_file(url)
+        assert raised.value.status == INVALID, url
 
 
 class Console(io.StringIO):
@@ -258,8 +259,8 @@ def test_programs_are_added_listed_and_deleted(
     assert lines(capsys.readouterr().out) == listed[:3]
     assert run("listfuncs", url, "--md5", md5(high), "--printjustexe") == 0
     assert lines(capsys.readouterr().out) == [exe(high)]
-    assert run("listfuncs", url, "--arch", LANGUAGE) == bsim.INVALID
-    assert run("listfuncs", url, "--md5", md5(high), "--name", "basic.O2") == bsim.INVALID
+    assert run("listfuncs", url, "--arch", LANGUAGE) == INVALID
+    assert run("listfuncs", url, "--md5", md5(high), "--name", "basic.O2") == INVALID
     assert run("listfuncs", url, "--arch", LANGUAGE, "--name", "nothing") == 0
     assert lines(capsys.readouterr().out) == ["Unable to resolve unique executable"]
     # Ghidra's limits when none is given, and 0 for none at all.
@@ -339,7 +340,7 @@ def test_the_stored_index_finds_what_the_index_in_memory_finds(programs: Path, t
     url = made(tmp_path)
     for name in NAMES:
         assert run("generatesigs", programs / name, "--bsim", url) == 0
-    with closing(sqlite3.connect(bsim.database_file(url))) as db:
+    with closing(sqlite3.connect(database_file(url))) as db:
         stored = [
             similarity.Sketched(project, entry, name, json.loads(views))
             for project, entry, name, views in db.execute(
@@ -408,7 +409,7 @@ def test_signature_files_carry_programs_between_databases(
     assert rows(top, "SELECT repository, path FROM executables") == [
         ("ghidra:/elsewhere/project", "")
     ]
-    assert run("commitsigs", top, folder, "--override", "/elsewhere/project") == bsim.INVALID
+    assert run("commitsigs", top, folder, "--override", "/elsewhere/project") == INVALID
     assert run("commitsigs", made(tmp_path / "d"), folder, "-m", "0" * 32) == 1
     capsys.readouterr()
     # The same bytes from another project stop the command; from another folder, they are
@@ -445,7 +446,7 @@ def test_signature_files_carry_programs_between_databases(
         ([folder, "-c", "medium_nosize", "--commit"], "Invalid option use with --config option"),
         ([folder, "--config", "large_99"], "Unknown template: large_99"),
     ):
-        assert run("generatesigs", program, *words) == bsim.INVALID, words
+        assert run("generatesigs", program, *words) == INVALID, words
         assert message in capsys.readouterr().err, words
     assert run("commitsigs", both, tmp_path / "nothing") == 1
     assert f"Commit directory does not exist: {tmp_path / 'nothing'}" in capsys.readouterr().err
@@ -567,10 +568,10 @@ def test_a_project_is_named_by_its_ghidra_url(
     assert rows(relative, "SELECT repository FROM executables") == [(f"ghidra:{root}",)]
     capsys.readouterr()
     for words, status, message in (
-        (["ghidra://server/repository"], bsim.INVALID, "ouro has no Ghidra server"),
+        (["ghidra://server/repository"], INVALID, "ouro has no Ghidra server"),
         ([f"ghidra:{root}?/elsewhere"], 1, "the project has no folder elsewhere"),
         ([f"ghidra:{location.as_posix()}"], 1, f"{location} is not a project"),
-        (["http://server/repository"], bsim.INVALID, "URL is not ghidra protocol: http://server"),
+        (["http://server/repository"], INVALID, "URL is not ghidra protocol: http://server"),
         ([tmp_path / "nothing"], 1, f"{tmp_path / 'nothing'}: no such program or project"),
     ):
         assert run("generatesigs", *words, "--bsim", url) == status, words
@@ -753,7 +754,7 @@ def test_what_ghidra_does_with_a_server_is_refused(
     url = made(tmp_path)
     capsys.readouterr()
     for command in bsim.REFUSED:
-        assert run(command, url, "x") == bsim.INVALID
+        assert run(command, url, "x") == INVALID
         assert capsys.readouterr().err.startswith(f"ouro bsim: {command}: ")
     for words, message in (
         (["listexes", url, "--user", "admin"], "--user: a file database has no users"),
@@ -767,7 +768,7 @@ def test_what_ghidra_does_with_a_server_is_refused(
         (["listexes", url, "--limit", "x"], "Invalid integer value specified: x"),
         (["nothing", url], "invalid choice: 'nothing'"),
     ):
-        assert run(*words) == bsim.INVALID, words
+        assert run(*words) == INVALID, words
         said = lines(capsys.readouterr().err)
         assert said[0].startswith("ouro bsim: ") and message in said[0], said
         assert said[1:] == [HINT], said
