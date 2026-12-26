@@ -798,6 +798,19 @@ def test_the_stack_is_read_as_the_program_and_its_language_say(
         assert stacked_of(windows) == Stacked(("register", 0x20, 8), 0x28, 8, True, False)
 
 
+def test_an_empty_format_that_can_be_written_over_is_not_known(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "formats.ouro") as program:
+        program.add_segment(".rodata", 0x1000, 8, 0, 0, data=b"\0%d\0")
+        program.add_segment(".data", 0x2000, 8, 0, 0, writable=True, data=b"\0%d\0")
+        calls = Calls(program)
+        # An empty text that stays as it is asks for nothing. One the program can write
+        # over may ask for anything by the time of the call.
+        assert calls.conversions(0x1000) == 0
+        assert calls.conversions(0x2000) is None
+        # A text that is there from the start is taken for what it says.
+        assert calls.conversions(0x1001) == calls.conversions(0x2001) == 1
+
+
 def test_a_printf_call_is_given_what_its_format_asks_for_beyond_the_registers() -> None:
     linux = Stacked(("register", 0x20, 8), 8, 8, windows=False, bigendian=False)
     seven = b"%d %d %d %d %d %d %ld\0"

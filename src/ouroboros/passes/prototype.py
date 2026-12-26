@@ -90,10 +90,11 @@ EXACTLY, FORMATTED, AT_LEAST, MANGLED, AS_SET = range(5)
 
 
 def c_string(program: ProgramDB, address: int) -> str | None:
-    """The NUL-terminated text at `address`, if that is what is there."""
+    """The NUL-terminated text at `address`, if that is what is there. An empty one that can
+    be written over is a buffer, whose text the program has yet to write."""
     data = program.read(address, LONGEST_FORMAT)
     end = data.find(b"\0")
-    if end < 0:
+    if end < 0 or (end == 0 and (home := program.segment_at(address)) and home.writable):
         return None
     try:
         return data[:end].decode("ascii")
