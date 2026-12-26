@@ -552,27 +552,25 @@ LEAPS = {
         " . L1: . if t {.} else {.} return"
     ),
 }
-# A loop that is entered in more than one place starts with a test that says where to go on.
+# A loop that is entered in more than one place is entered in one after what is left of the
+# first turn, where that leaves less to follow than a test that says where to go on.
 ENTERED = {
     "if (a & 1) goto in; while (a < 50) { b += 3; in: a += 7; } return b;": (
-        "if t {.} else {.} while {if t {.} else {.} if t {.} else {break}} return"
+        "if t {.} else {.} while t {.} return"
     ),
     "x: if (a & 1) goto y; z: b += 3; y: a += 7; if (b & 4) goto x; if (a < 50) goto z;"
     " return b;": (
-        ". while {if t {.} else {.} while {if t {.} else {. if t {break} else {if t {.} e"
-        "lse {return}}} .} .}"
+        ". while {if t {.} else {.} while {. if t {break} else {if t {.} else {return}}} .}"
     ),
     # In three places, handed something else in each.
     "int i = b & 15; if (a == 1) { i += 2; goto one; } if (a == 2) { b *= 5; goto two; }"
     " for (;;) { b += i; one: b ^= 9; i++; two: b += 3; if (++i > 40) break; } return b + i;": (
-        ". if t {.} else {if t {.} else {.}} while {if t {.} else {if t {.} else {.} .} i"
-        "f t {break} else {.}} return"
+        ". if t {.} else {if t {.} else {. goto L1}} . L1: while t {.} return"
     ),
     # One such loop in another.
     "int i = 0, j = 0; if (a & 1) goto out; for (; i < 5; i++) { b += 3; if (b & 2) goto in;"
     " for (j = 0; j < 4; j++) { b ^= j; in: b += 7; } out: b *= 3; } return b;": (
-        "if t {.} else {.} while {if t {.} else {.} if t {. if t {.} else {.} while {if t"
-        " {.} else {.} if t {.} else {break}} .} else {break}} return"
+        "if t {.} else {.} while t {. if t {.} else {.} while t {.} .} return"
     ),
 }
 

@@ -16,7 +16,7 @@ from ouroboros.dialects.pcode import (
     int_type,
 )
 from ouroboros.passes.cfg_to_scf import predecessors
-from ouroboros.passes.entries import entered_twice, shared, single_entries
+from ouroboros.passes.entries import begin_outside, entered_twice, shared, single_entries
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 # A block and what it is handed.
@@ -121,3 +121,39 @@ def test_two_tests_of_other_things_leave_the_loop_its_flag() -> None:
         assert entered_twice(region) is None
         ends = [block.last_op for block in region.blocks]
         assert sum(isinstance(op, cf.ConditionalBranchOp) for op in ends) == 3
+
+
+def test_the_rest_of_a_turn_is_done_before_the_loop_in_blocks_of_its_own() -> None:
+    region = two_ways_in()
+    start, one, two, end = region.blocks
+    assert single_entries(region, [2]) == 1
+    assert entered_twice(region) is None
+    (twin,) = set(region.blocks) - {start, one, two, end}
+    assert [edge.source for edge in predecessors(twin)] == [start]
+    assert [edge.source for edge in predecessors(two)] == [one]
+    # It goes on to the start of the loop, or leaves, as a turn does.
+    assert {edge.source for edge in predecessors(one)} == {start, twin, two}
+    assert {edge.source for edge in predecessors(end)} == {twin, two}
+    assert [op.name for op in twin.ops] == [op.name for op in two.ops]
+
+
+def test_the_loop_may_start_at_the_other_place() -> None:
+    region = two_ways_in()
+    start, one, two, end = region.blocks
+    assert single_entries(region, [3]) == 1
+    (twin,) = set(region.blocks) - {start, one, two, end}
+    assert [edge.source for edge in predecessors(twin)] == [start]
+    assert {edge.source for edge in predecessors(two)} == {start, one, twin}
+
+
+def test_a_turn_whose_values_are_used_after_the_loop_is_not_done_before_it() -> None:
+    region = two_ways_in()
+    _, one, two, end = region.blocks
+    last = end.last_op
+    assert last is not None
+    last.operands[0] = two.args[0]
+    before = len(region.blocks)
+    assert not begin_outside(region, {one, two}, one, two)
+    assert len(region.blocks) == before
+    assert single_entries(region, [2]) is None
+    assert single_entries(region, [0]) == 1

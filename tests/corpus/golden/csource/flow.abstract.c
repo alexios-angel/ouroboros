@@ -93,54 +93,41 @@ int32_t scanned(uint8_t *param_1)
 void copied(uint8_t *param_1, uint8_t *param_2, int32_t param_3)
 {
     int32_t local_1 = (int32_t)(param_3 + 3) / 4;
-    bool local_2;
-    bool local_3;
-    bool local_4;
     switch ((uint32_t)(param_3 % 4)) {
     case 0:
-        local_2 = false;
-        local_3 = false;
-        local_4 = false;
-        break;
+        *param_1 = *param_2;
+        param_2++;
+        param_1++;
     case 3:
-        local_2 = false;
-        local_3 = false;
-        local_4 = true;
-        break;
+        *param_1 = *param_2;
+        param_2++;
+        param_1++;
     case 2:
-        local_2 = false;
-        local_3 = true;
+        *param_1 = *param_2;
+        param_2++;
+        param_1++;
         break;
     case 1:
-        local_2 = true;
         break;
     default:
         return;
     }
-    do {
-        if (!local_2) {
-            if (!local_3) {
-                if (!local_4) {
-                    *param_1 = *param_2;
-                    param_2++;
-                    param_1++;
-                }
-                *param_1 = *param_2;
-                param_2++;
-                param_1++;
-            }
-            *param_1 = *param_2;
-            param_2++;
-            param_1++;
-        }
+    while (1) {
+        uint8_t *local_2 = param_2 + 1;
+        uint8_t *local_3 = param_1 + 1;
         *param_1 = *param_2;
-        local_2 = false;
-        local_3 = false;
-        local_4 = false;
         local_1--;
-        param_2++;
-        param_1++;
-    } while (local_1 > 0);
+        if (local_1 <= 0) break;
+        uint8_t *local_4 = local_2 + 1;
+        uint8_t *local_5 = local_3 + 1;
+        *local_3 = *local_2;
+        uint8_t *local_6 = local_4 + 1;
+        uint8_t *local_7 = local_5 + 1;
+        *local_5 = *local_4;
+        *local_7 = *local_6;
+        param_2 = local_6 + 1;
+        param_1 = local_7 + 1;
+    }
 }
 
 int32_t searched(uint32_t param_1)

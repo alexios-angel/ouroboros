@@ -28,7 +28,7 @@ from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.core.registry import register_pass
+from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import c
 from ouroboros.dialects.pcode import BranchIndOp
 from ouroboros.passes.c_idioms import jumps
@@ -37,7 +37,7 @@ from ouroboros.passes.c_variables import away
 from ouroboros.passes.cfg_to_scf import successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.dominance import Dominators, DominatorTree
-from ouroboros.passes.entries import single_entries
+from ouroboros.passes.entries import WAYS, entered_twice, single_entries
 from ouroboros.passes.late_reads import read_late
 from ouroboros.passes.loop_tests import free_tests, restore
 from ouroboros.passes.merge import Merge
@@ -551,9 +551,42 @@ class Shaper(Raiser):
         return found if len(set(found.values())) == len(found) else None
 
 
+_NESTS = (c.IfOp, c.WhileOp, c.DoOp, c.ForOp, c.SwitchOp)
+
+
+def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
+    """How hard statements are to follow: one for each jump, and for each test and loop one
+    and one more for each it stands in; and how many operations they are."""
+    points = 0
+    size = 0
+    for op in chain.from_iterable(block.ops for block in region.blocks):
+        size += 1
+        deeper = isinstance(op, _NESTS)
+        points += 1 + depth if deeper else isinstance(op, c.GotoOp)
+        for inner in op.regions:
+            more = tangle(inner, depth + deeper)
+            points, size = points + more[0], size + more[1]
+    return points, size
+
+
+# How many loops of a function have each way tried.
+TRIED = 3
+# The passes that settle how many tests and jumps are left.
+SETTLE = ("c_copies", "c_returns", "c_coalesce", "c_loops", "c_flat", "c_guards")
+
+
+def settled(made: c.FuncOp, context: FunctionContext) -> tuple[int, int]:
+    """The `tangle` of a function once the passes after this one had their go at it."""
+    module = ModuleOp([made.clone()])
+    apart = replace(context, notes=dict(context.notes))
+    for name in SETTLE:
+        registry.get("passes", name).apply(module, apart)
+    return tangle(module.body)
+
+
 def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     """The function with its blocks written as statements, or None where that is not done
-    here."""
+    here. A loop entered in two places is given the one that leaves least to follow."""
     body = function.body
     simplify_regions([body])
     if any(isinstance(op, BranchIndOp) for op in body.walk()):
@@ -561,7 +594,29 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     straighten(body)
     while unthread(body):
         straighten(body)
-    single_entries(body)
+    if entered_twice(body) is None:
+        return written(function, [], context)
+    asked = single_entries(function.clone().body) or 0
+    plan: list[int] = []
+    best = written(function.clone(), plan, context)
+    for _ in range(min(asked, TRIED)):
+        tried = [(best, 0)]
+        tried += [(written(function.clone(), [*plan, way], context), way) for way in range(1, WAYS)]
+        found = [(made, way) for made, way in tried if made is not None]
+        if not found:
+            return None
+        best, way = min(found, key=lambda each: settled(each[0], context))
+        plan.append(way)
+    return best
+
+
+def written(
+    function: func.FuncOp, plan: Sequence[int], context: FunctionContext
+) -> c.FuncOp | None:
+    """The function as statements, each loop entered in two places given one by `plan`."""
+    body = function.body
+    if single_entries(body, plan) is None:
+        return None
     restore(body)
     free_tests(body)
     read_late(body, context.analysis.program)

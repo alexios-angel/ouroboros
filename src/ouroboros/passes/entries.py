@@ -9,7 +9,8 @@ way in and the end of a turn choose by the same test, the block does that test i
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from itertools import chain
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import i1
@@ -122,15 +123,59 @@ def enter_by_test(region: Region, loop: set[Block], first: Block, other: Block) 
     return joins(first, ways, DominatorTree(region))
 
 
-def single_entries(region: Region) -> None:
-    """Give each loop of a region one place it is entered in."""
+def begin_outside(region: Region, loop: set[Block], first: Block, other: Block) -> bool:
+    """Do what is left of a turn from `other` on before the loop, in blocks of its own, for
+    the ways in that lead there, so that the loop is only entered at `first`. Not where what
+    those blocks work out is used past them."""
+    part = [block for block in region.blocks if block in reached(other, loop - {first}, successors)]
+    made = [result for block in part for op in block.ops for result in op.results]
+    values = chain(made, *(block.args for block in part))
+    if any(use.operation.parent_block() not in part for value in values for use in value.uses):
+        return False
+    twins = {block: Block(arg_types=[argument.type for argument in block.args]) for block in part}
+    places: dict[SSAValue, SSAValue] = {}
+    for block, twin in twins.items():
+        places.update(zip(block.args, twin.args, strict=True))
+    outside = [edge for edge in predecessors(other) if edge.source not in loop]
+    # A block comes after those whose values it uses.
+    for block in (block for block in DominatorTree(region).order if block in twins):
+        twins[block].add_ops([op.clone(places, dict(twins)) for op in block.ops])
+    region.insert_block_before(list(twins.values()), first)
+    for edge in outside:
+        edge.set_successor(twins[other])
+    return True
+
+
+# The ways a loop entered in two places is given one, by the number a plan has for them.
+WAYS = 4
+
+
+def entered_as(region: Region, loop: set[Block], places: Sequence[Block], way: int) -> bool:
+    """Give a loop one of its two `places` to start at, the first or, for an odd `way`, the
+    other: by a flag or, for `way` 2 and 3, by doing the rest of a turn before the loop."""
+    first, other = places[way % 2], places[1 - way % 2]
+    if way >= 2:
+        return begin_outside(region, loop, first, other)
+    enter_once(region, loop, first, other)
+    return True
+
+
+def single_entries(region: Region, plan: Sequence[int] = ()) -> int | None:
+    """Give each loop of a region one place it is entered in, each by the next way of `plan`,
+    or by the first. Gives back how many had a choice, or None where a way does not go."""
     changed = False
+    asked = 0
     while (found := entered_twice(region)) is not None:
-        loop, (first, other, *_) = found
-        ways = (first, other), (other, first)
-        if not any(enter_by_test(region, loop, *way) for way in ways):
-            enter_once(region, loop, first, other)
         # A loop with three such places comes here once more.
         changed = True
+        loop, (first, other, *_) = found
+        ways = (first, other), (other, first)
+        if any(enter_by_test(region, loop, *way) for way in ways):
+            continue
+        way = plan[asked] if asked < len(plan) else 0
+        asked += 1
+        if not entered_as(region, loop, (first, other), way):
+            return None
     if changed:
         drop_redundant_arguments(region)
+    return asked
