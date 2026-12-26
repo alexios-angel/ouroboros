@@ -678,6 +678,18 @@ TAKEN: list[tuple[Making, Making, str]] = [
         lambda f: f.over(f.read(f.v)),
         "(uint32_t)b++ < 10",
     ),
+    # What is read where it points comes after it,
+    (
+        lambda f: f.put(f.own("i", 64, c.PointerType(U32)), f.read(f.q)),
+        lambda f: f.over(f.read(f.deref(f.own("i", 64, c.PointerType(U32))))),
+        "*(i = q) < 10",
+    ),
+    # and after the call that says where.
+    (
+        lambda f: f.put(f.p, f.call("g")),
+        lambda f: f.over(f.read(f.deref(f.p))),
+        "*(p = g()) < 10",
+    ),
     # A count down to 0 is asked of the value it comes to.
     (lambda f: stepping(f, lambda: f.x), lambda f: compared(f, "==", f.v, number=1), "--x != 0"),
     (lambda f: stepping(f, lambda: f.x), lambda f: compared(f, "==", f.v, number=2), "x-- != 2"),

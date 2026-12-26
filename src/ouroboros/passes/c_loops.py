@@ -44,6 +44,7 @@ from ouroboros.passes.c_variables import (
     low,
     memory,
     movable,
+    readers,
     returned,
     waiting,
     work_of,
@@ -258,8 +259,13 @@ def settable(x: SSAValue, v: SSAValue, work: list[Operation], test: Region) -> c
             continue
         own = later.union(tree(read.results[0]))
         beside = [op for op in ops if op not in own]
-
-        if not effects(beside) and not any(meets(op, x, effects(work)) for op in beside):
+        # What is read where `x` points waits for what `x` is set to. ponytail: C leaves it
+        # open for a global that points at itself, which compilers set first all the same.
+        known = variable(x) or isinstance(x.owner, c.NameOp)
+        waits = {use.operation for use in readers(read.results[0]) if known}
+        if effects(beside):
+            continue
+        if not any(meets(op, x, effects(work)) for op in beside if op not in waits):
             return cast(c.ReadOp, read)
     return None
 
