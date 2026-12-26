@@ -194,20 +194,58 @@ def extreme_kept(branch: c.IfOp) -> None:
     Rewriter.erase_op(branch)
 
 
+def kept_before(value: SSAValue) -> c.AssignOp | None:
+    """The `t = e;` right before the statement that reads `value`, a variable `t`, and that
+    changes nothing before it has."""
+    read = value.owner
+    statement = read.parent_op() if isinstance(read, c.ReadOp) else None
+    if not isinstance(statement, c.ExprOp | c.ReturnOp | c.IfOp):
+        return None
+    top = expression(statement.regions[0])
+    made = assignment(statement.prev_op)
+    if made is None or not variable(made.place) or made.place not in cast(c.ReadOp, read).operands:
+        return None
+    return None if effects(op for op in statement.regions[0].walk() if op is not top) else made
+
+
+def negated_of(value: SSAValue) -> SSAValue | None:
+    """The `x` that `value` is `-x` of, by itself or as a variable set to that right before."""
+    kept = kept_before(value)
+    negation = (value if kept is None else kept.value).owner
+    minus = isinstance(negation, c.UnaryOp) and negation.op.data == "-"
+    return negation.operands[0] if minus and value.type == negation.operands[0].type else None
+
+
 def absolute(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
-    """`x < 0 ? -x : x` and `x > 0 ? x : -x` as `abs(x)`, where `x` is a signed number of
+    """`x < 0 ? -x : x` and `-x < 0 ? x : -x` as `abs(x)`, where `x` is a signed number of
     an `int` or wider, so that `-x` is of its type."""
-    x = test.lhs
-    kind = x.type
+    kind = test.lhs.type
     if number(test.rhs) != 0 or not isinstance(kind, c.IntType):
         return None
     if not kind.signed.data or kind.bits.data < 32:
         return None
-    minus, plain = (then, otherwise) if SMALLER[test.op.data] else (otherwise, then)
-    negation = minus.owner
-    if not isinstance(negation, c.UnaryOp) or negation.op.data != "-" or minus.type != kind:
-        return None
-    return ("abs", [plain]) if same(negation.operand, x) and same(plain, x) else None
+    # The least number is its own negation, so either arm is right where a test of `-x` differs
+    # from one of `x`.
+    turned = negated_of(test.lhs)
+    if SMALLER[test.op.data] is (turned is None):
+        minus, plain = then, otherwise
+    else:
+        minus, plain = otherwise, then
+    x = test.lhs if turned is None else turned
+    negated = negated_of(minus)
+    return ("abs", [plain]) if negated and same(negated, x) and same(plain, x) else None
+
+
+def applied(found: tuple[str, list[SSAValue]], minus: bool, before: c.SelectOp) -> SSAValue:
+    """The abstraction found, or the negation of it, worked out right before a choice."""
+    name, arguments = found
+    made: Operation = cs.applied(name, arguments, arguments[0].type)
+    placed(made, before)
+    if minus:
+        properties, kind = {"op": StringAttr("-")}, arguments[0].type
+        made = c.UnaryOp(operands=made.results, properties=properties, result_types=[kind])
+        placed(made, before)
+    return made.results[0]
 
 
 def as_tested(arm: SSAValue, test: c.BinaryOp) -> SSAValue:
@@ -235,8 +273,8 @@ def cut_alike(test: c.BinaryOp, arm: SSAValue, other: SSAValue) -> tuple[c.CastO
 
 
 def chosen(select: c.SelectOp) -> None:
-    """A choice that is a `min`, a `max` or an `abs`, as that, under the casts both its
-    arms had. An arm may lack the cast its side of the test has where the choice is set to
+    """A choice that is a `min`, a `max`, an `abs` or an `-abs`, as that, under the casts both
+    its arms had. An arm may lack the cast its side of the test has where the choice is set to
     a place of that type, which casts it: `m = (int32_t)v <= m ? m : v;`."""
     test = select.cond.owner
     if not isinstance(test, c.BinaryOp) or test.op.data not in SMALLER:
@@ -254,12 +292,14 @@ def chosen(select: c.SelectOp) -> None:
     if not casts and set_as(select) == test.lhs.type:
         then, otherwise = as_tested(then, test), as_tested(otherwise, test)
     found = extreme(test, then, otherwise) or absolute(test, then, otherwise)
+    minus = found is None and (found := absolute(test, otherwise, then)) is not None
     if found is None:
         return
-    name, arguments = found
-    made = cs.applied(name, arguments, arguments[0].type)
-    placed(made, select)
-    replaced(select, recast(made.result, casts, select), list(select.operands))
+    kept = kept_before(test.lhs)
+    made = applied(found, minus, select)
+    replaced(select, recast(made, casts, select), list(select.operands))
+    if kept is not None:
+        unread(kept.place)
 
 
 # A number kept between two others

@@ -336,7 +336,7 @@ def test_a_choice_by_sign_between_a_number_and_its_negation_is_its_abs(
 
 @pytest.mark.parametrize(
     "case",
-    ["unsigned", "short", "turned", "against one", "not", "wide", "other negated", "other"],
+    ["unsigned", "short", "against one", "not", "wide", "other negated", "other"],
 )
 def test_a_choice_that_is_not_an_abs_is_left(case: str) -> None:
     """`a < 0 ? -a : a`, but for what `case` changes: `~a`, `-a` worked out in 64 bits,
@@ -350,8 +350,58 @@ def test_a_choice_that_is_not_an_abs_is_left(case: str) -> None:
     properties = {"op": StringAttr("~" if case == "not" else "-")}
     minus = f.add(c.UnaryOp(operands=[negated], properties=properties, result_types=[wide]))
     arms = (minus, f.read(b if case == "other" else a))
-    f.returning(choice(f, test, (arms[1], arms[0]) if case == "turned" else arms, wide))
+    f.returning(choice(f, test, arms, wide))
     assert "abs(" not in changed(f)[1]
+
+
+@pytest.mark.parametrize("symbol", ["<", "<=", ">", ">="])
+@pytest.mark.parametrize("least", [False, True])
+def test_a_choice_by_the_sign_of_a_negation_that_is_kept_is_an_abs(
+    symbol: str, least: bool, basic: Analysis
+) -> None:
+    """`t = -a; return t < 0 ? a : t;`, or `t : a`, which is `-abs(a)`."""
+    f = Built(I32)
+    a, t = param(f, "a", I32), f.local("t", I32)
+    f.statement(f.assign(t, negative(f, f.read(a))))
+    test = operation(f, symbol, f.read(t), number(f, 0, I32))
+    arms = (f.read(t), f.read(a))
+    f.returning(choice(f, test, arms if least is (symbol[0] == "<") else arms[::-1], I32))
+    before, text = changed(f)
+    assert text.endswith(f"\n    return {'-' * least}abs(a);\n}}\n")
+    assert "t = " not in text
+    inputs = [(value,) for value in EDGES]
+    assert agrees(before, f.function, basic, map(given, inputs)) == len(EDGES)
+
+
+def test_a_negation_that_a_loop_or_the_statement_itself_outdates_stays() -> None:
+    f = Built(I32)
+    a, t = param(f, "a", I32), f.local("t", I32)
+
+    def picked() -> SSAValue:
+        test = operation(f, "<", f.read(t), number(f, 0, I32))
+        return choice(f, test, (f.read(a), f.read(t)), I32)
+
+    f.statement(f.assign(t, negative(f, f.read(a))))
+    with f.loop(operation(f, "<", picked(), number(f, 9, I32))):
+        f.statement(f.assign(a, number(f, 1, I32), "+"))
+    f.statement(f.assign(t, negative(f, f.read(a))))
+    f.statement(f.call("g", f.assign(a, number(f, 3, I32)), picked()))
+    assert "abs(" not in changed(f)[1]
+
+
+@pytest.mark.parametrize("case", ["read later", "set earlier", "another"])
+def test_a_negation_that_is_kept_for_more_stays(case: str) -> None:
+    f = Built(I32)
+    a, t = param(f, "a", I32), f.local("t", I32)
+    f.statement(f.assign(t, negative(f, f.read(a))))
+    if case == "set earlier":
+        f.statement(f.assign(a, number(f, 3, I32)))
+    chosen_by = f.local("u", I32) if case == "another" else t
+    test = operation(f, "<", f.read(chosen_by), number(f, 0, I32))
+    f.statement(f.assign(a, choice(f, test, (f.read(a), f.read(t)), I32)))
+    f.returning(f.read(t if case == "read later" else a))
+    text = changed(f)[1]
+    assert "t = -a;" in text and ("a = abs(a);" in text) is (case == "read later")
 
 
 # Kept the larger or the smaller
