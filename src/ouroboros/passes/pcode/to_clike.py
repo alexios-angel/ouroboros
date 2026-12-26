@@ -27,6 +27,7 @@ from ouroboros.passes.clike.nested import Nested
 from ouroboros.passes.clike.structure import Shaper, Unshaped
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.graph.edges import bits_of, handed_on
+from ouroboros.passes.graph.joined import Joined
 from ouroboros.passes.graph.simplify_regions import simplify_regions
 from ouroboros.passes.pcode.answered import answer_tests
 from ouroboros.passes.pcode.characters import name_characters
@@ -36,7 +37,7 @@ from ouroboros.passes.pcode.late_reads import read_late
 from ouroboros.passes.pcode.loop_tests import free_tests, restore
 from ouroboros.passes.pcode.merge import Merge
 from ouroboros.passes.pcode.simplify import simplify
-from ouroboros.passes.pcode.statements import CALLS, Joined, fork_sides, is_held, real_places
+from ouroboros.passes.pcode.statements import CALLS, fork_sides, is_held, real_places
 from ouroboros.passes.pcode.stored import follow_stored
 from ouroboros.passes.pcode.straighten import straighten
 from ouroboros.passes.pcode.structuring import Structuring

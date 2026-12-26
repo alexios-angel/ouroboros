@@ -20,7 +20,7 @@ one of them is copied to or from.
 
 from __future__ import annotations
 
-from collections.abc import Container, Iterable, Iterator, Sequence
+from collections.abc import Container, Iterator, Sequence
 from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
@@ -47,6 +47,7 @@ from ouroboros.dialects.pcode import (
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.graph.edges import bits_of, handed_on, numbered
+from ouroboros.passes.graph.joined import Joined
 from ouroboros.passes.pcode.reals import MAKES_REAL
 from ouroboros.sleigh.types import OPCODES
 
@@ -175,28 +176,6 @@ def is_held(value: SSAValue) -> bool:
     """Whether a value is what some variable holds. A number is not, and what nothing sets
     is not either: many variables that have nothing to do with each other are handed it."""
     return constant(value) is None and not isinstance(value.owner, UndefOp | ub.PoisonOp)
-
-
-class Joined:
-    """Sets of variables that hold the same kind of number."""
-
-    def __init__(self) -> None:
-        self.parent: dict[object, object] = {}
-
-    def find(self, key: object) -> object:
-        self.parent.setdefault(key, key)
-        while self.parent[key] != key:
-            self.parent[key] = self.parent[self.parent[key]]
-            key = self.parent[key]
-        return key
-
-    def join(self, a: object, b: object) -> None:
-        self.parent[self.find(a)] = self.find(b)
-
-    def spread(self, keys: Iterable[object]) -> set[object]:
-        """`keys` and all that is in one set with any of them."""
-        roots = {self.find(key) for key in keys}
-        return {key for key in self.parent if self.find(key) in roots}
 
 
 class Statements:

@@ -23,6 +23,7 @@ from xdsl.rewriter import InsertPoint, Rewriter
 from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, constant, size_of
 from ouroboros.passes.graph.dominance import DominatorTree
 from ouroboros.passes.graph.edges import Edge, handed_on, predecessors, successor_edges
+from ouroboros.passes.graph.joined import Joined
 from ouroboros.passes.graph.simplify_regions import (
     drop_redundant_arguments,
     erase_argument,
@@ -43,7 +44,6 @@ from ouroboros.passes.pcode.loop_tests import (
     way_of,
 )
 from ouroboros.passes.pcode.rules import match
-from ouroboros.passes.pcode.statements import Joined
 
 # Variables, each with the number it is.
 type Known = tuple[tuple[SSAValue, int], ...]
