@@ -11,6 +11,7 @@ from xdsl.dialects.builtin import (
     DenseIntElementsAttr,
     IndexType,
     IntegerType,
+    UnitAttr,
     VectorType,
     i64,
 )
@@ -66,6 +67,17 @@ def test_a_switch_reads_its_value_with_the_sign_its_cases_have(
     given = ops[0].results[0]
     assert numbered(ops[-1]) == (given, keeps, list(numbers))
     assert is_signed(ops) == bool(keeps), "the type of the variable goes by the cases too"
+
+
+def test_a_switch_that_is_said_to_have_a_sign_reads_every_number_with_it() -> None:
+    """Java's numbers all have one, so a case that is far from the others is not its own
+    reading without."""
+    numbers = (-(2**31), 0, 2**31 - 1)
+    ops = switch_on(32, numbers, False)
+    given, last = ops[0].results[0], ops[-1]
+    assert numbered(last) == (given, False, [number % 2**32 for number in numbers])
+    last.attributes["signed"] = UnitAttr()
+    assert numbered(last) == (given, True, list(numbers))
 
 
 def is_signed(ops: list[Operation]) -> bool:

@@ -111,8 +111,9 @@ def bits_of(value: SSAValue) -> int:
 
 def numbered(op: cf.SwitchOp | scf.IndexSwitchOp) -> tuple[SSAValue, bool | None, list[int]]:
     """What a `switch` goes by, whether it is a signed number, and the number of each case read
-    the same way. What was meant is the reading that has the cases closer together, or nearer
-    to zero; None says that both readings are the same."""
+    the same way. Where it has no mark that says `signed`, what was meant is the reading that
+    has the cases closer together, or nearer to zero; None says that both readings are the
+    same."""
     flag = op.operands[0]
     if isinstance(flag.owner, IndexCastUIOp):
         flag = flag.owner.operands[0]
@@ -121,7 +122,8 @@ def numbered(op: cf.SwitchOp | scf.IndexSwitchOp) -> tuple[SSAValue, bool | None
     plain = [number % (1 << bits_of(flag)) for number in signed]
     if signed == plain:
         return flag, None, plain
-    keeps = max(signed) < 0 or max(signed) - min(signed) < max(plain) - min(plain)
+    closer = max(signed) < 0 or max(signed) - min(signed) < max(plain) - min(plain)
+    keeps = closer or "signed" in op.attributes
     return flag, keeps, signed if keeps else plain
 
 
