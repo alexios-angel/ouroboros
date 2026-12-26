@@ -55,7 +55,7 @@ from ouroboros.passes.c_variables import (
     work_of,
 )
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.cs_fills import filled
+from ouroboros.passes.cs_fills import filled, numbers_read
 from ouroboros.passes.cs_loops import binary, load, put, read_later, walks
 
 # The comparisons a choice of the smaller or the larger is made by, and whether each,
@@ -1805,6 +1805,9 @@ class Abstractions:
             written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)
         }
         made |= {loop.body.block for loop in fors}
+        for op in module.ops:
+            if isinstance(op, c.FuncOp) and fors:
+                numbers_read(op)
         made |= {filled(op) for op in list(module.walk()) if isinstance(op, c.ForOp)}
         for block in statement_blocks(module):
             if block in made:

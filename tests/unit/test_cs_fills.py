@@ -56,6 +56,15 @@ FILLED = {
     "if (n) { for (;;) { *p++ = 0; if (n == 1) break; n--; } g = n; }": (
         "if (param_3 != 0) { memset(param_1, 0, (uint64_t)param_3 * 4); param_3 = 1; g = param_3; }"
     ),
+    # A count that is one number is read as that, and one that is set twice is not.
+    "u64 a = (u64)t; for (n = 5; n; n--) { *(long *)a = 0; a += 8; } *(u8 *)a = 1;": (
+        "uint64_t local_1 = (uint64_t)t; memset((void *)local_1, 0, 40); local_1 += 40; "
+        "*(uint8_t *)local_1 = 1;"
+    ),
+    "u64 a = 9; if (c) { a = 7; g = 2; } for (u64 i = 0; i < a; i++) q[i] = 0;": (
+        "uint64_t local_1 = 9; if (param_4 != 0) { g = 2; local_1 = 7; } "
+        "memset((void *)param_2, 0, (uint64_t)local_1);"
+    ),
     "u64 a = (u64)p; for (u64 i = 0; i < 9; i++) *(int *)(a + i * 4) = 0;": (
         "memset(param_1, 0, 36);"
     ),

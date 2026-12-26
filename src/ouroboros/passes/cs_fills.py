@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from xdsl.dialects.builtin import StringAttr
-from xdsl.ir import Block, SSAValue
+from xdsl.dialects.builtin import IntAttr, StringAttr
+from xdsl.ir import Block, Operation, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.dialects import c
 from ouroboros.passes.c_build import TreeBuilder
+from ouroboros.passes.c_eval import fit
 from ouroboros.passes.c_idioms import bits, expression, number, reads, tree, variable
 from ouroboros.passes.c_loops import always_works, sets
 from ouroboros.passes.c_pointers import INT
@@ -31,6 +32,45 @@ class Fill(NamedTuple):
     value: SSAValue
     count: SSAValue
     size: int
+
+
+def numbers_read(function: c.FuncOp) -> None:
+    """Read the number a variable is given once and for all where the variable is read: how
+    often a loop goes round, whose count nothing steps once the loop has an index."""
+    for local in [op for op in function.walk() if isinstance(op, c.LocalOp)]:
+        users = [use.operation for use in local.result.uses]
+        sets = [op for op in users if not isinstance(op, c.ReadOp)]
+        given = given_once(sets[0]) if len(sets) == 1 else None
+        if given is None or given.result.type != c.held(local.result):
+            continue
+        for read in [op for op in users if isinstance(op, c.ReadOp)]:
+            reader = next(iter(read.result.uses)).operation
+            Rewriter.replace_op(read, given.clone())
+            multiplied(reader)
+        statement = sets[0].parent_op()
+        assert statement is not None
+        Rewriter.erase_op(statement)
+        Rewriter.erase_op(local)
+
+
+def given_once(op: Operation) -> c.ConstOp | None:
+    """The number a statement gives a variable, and does nothing else."""
+    assign = assignment(op.parent_op())
+    if assign is not op or not isinstance(assign, c.AssignOp) or assign.op.data:
+        return None
+    given = assign.value.owner
+    return given if isinstance(given, c.ConstOp) else None
+
+
+def multiplied(op: Operation) -> None:
+    """Work out a product of two numbers."""
+    if isinstance(op, c.BinaryOp) and op.op.data == "*":
+        sides = number(op.lhs), number(op.rhs)
+        kind = c.bare(op.result.type)
+        if sides[0] is not None and sides[1] is not None and isinstance(kind, c.IntType):
+            whole = fit(sides[0] * sides[1], (kind.bits.data, bool(kind.signed.data), 0))
+            value = {"value": IntAttr(whole)}
+            Rewriter.replace_op(op, c.ConstOp(properties=value, result_types=[op.result.type]))
 
 
 def counts_up(loop: c.ForOp) -> tuple[SSAValue, SSAValue] | None:
