@@ -59,7 +59,13 @@ def known(name: str | None) -> Known | None:
 
 def conversions(text: str) -> int:
     """How many arguments a printf-style format asks for."""
-    count = 0
+    return len(asked(text))
+
+
+def asked(text: str) -> str:
+    """What a printf-style format says of each argument it asks for: the letter of its
+    conversion, or `*` for a width or a precision."""
+    found = ""
     at = 0
     while (at := text.find("%", at)) >= 0:
         at += 1
@@ -67,7 +73,38 @@ def conversions(text: str) -> int:
             at += 1
             continue
         while text[at : at + 1] and text[at] in "-+ #0123456789.*hlLqjzt":
-            count += text[at] == "*"
+            found += "*" * (text[at] == "*")
             at += 1
-        count += 1
-    return count
+        found += text[at : at + 1] or "?"
+    return found
+
+
+# Functions that have the program's own run in the middle of others, or are told of memory
+# that others write to later on.
+UNSETTLING = (
+    "clone", "fopencookie", "mmap", "pthread_create", "setbuf", "setbuffer", "setvbuf", "shmat",
+    "sigaction", "signal", "sigset", "thrd_create", "timer_create", "__sysv_signal",
+)  # fmt: skip
+# Headers of the C library whose functions touch no memory of the program but what their
+# parameters say, and functions of other headers that are like them.
+PLAIN = {"ctype.h", "math.h", "stdio.h", "string.h", "strings.h", "wctype.h"}
+ALSO_PLAIN = {
+    "abs", "atof", "atoi", "atol", "atoll", "close", "getpid", "isatty", "labs", "malloc",
+    "rand", "sleep", "srand", "usleep", "write",
+}  # fmt: skip
+
+
+def reaches(name: str) -> tuple[bool, bool]:
+    """Whether a function of the C library may read memory of the program it is called by,
+    and whether it may write it. One that takes a format may write by a `%n`, which only
+    who has the text can tell."""
+    found = interfaces().functions.get(name)
+    if found is None or found.library != "libc":
+        return True, True
+    if name not in ALSO_PLAIN and not PLAIN.intersection(found.headers):
+        return True, True
+    # A stream is the library's own, and a list of arguments may hold where to write.
+    kinds = [kind for kind, _ in found.parameters if kind != "FILE *"]
+    told = [kind for kind in kinds if "*" in kind or kind.endswith("_list")]
+    writes = any(not kind.startswith("const ") for kind in told) or found.name.endswith("scanf")
+    return bool(told), writes

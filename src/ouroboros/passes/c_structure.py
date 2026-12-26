@@ -44,6 +44,7 @@ from ouroboros.passes.merge import Merge
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.simplify_regions import simplify_regions
 from ouroboros.passes.statements import Joined, handed_on, is_held, numbered
+from ouroboros.passes.stored import follow_stored
 from ouroboros.passes.straighten import straighten
 from ouroboros.passes.structuring import Structuring
 from ouroboros.passes.unthread import spell_out, unthread
@@ -593,7 +594,7 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     if any(isinstance(op, BranchIndOp) for op in body.walk()):
         return None
     straighten(body)
-    if spell_out(body):
+    if follow_stored(body, context.analysis.program) | spell_out(body):
         simplify(body)
         straighten(body)
     while unthread(body):

@@ -43,9 +43,8 @@ int32_t counted(uint32_t param_1)
 
 int32_t put(uint32_t param_1)
 {
-    int32_t local_1 = param_1 * 3 + 1;
-    j = local_1;
-    if (local_1 > 10) {
+    j = param_1 * 3 + 1;
+    if ((int32_t)j > 10) {
         puts("more than ten");
     }
     small = (uint8_t)param_1 * 7;
@@ -54,7 +53,7 @@ int32_t put(uint32_t param_1)
     }
     table[2] = param_1 + j;
     e = table[2] + 1;
-    return table[2] * 2 + local_1;
+    return table[2] * 2 + j;
 }
 
 int32_t grade(int32_t param_1)

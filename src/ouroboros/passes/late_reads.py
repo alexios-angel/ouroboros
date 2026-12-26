@@ -27,6 +27,11 @@ from ouroboros.passes.rules import name_of
 from ouroboros.passes.simplify import apart
 from ouroboros.passes.statements import CALLS, LEAVES, STATEMENTS, bits_of
 
+# What a call is marked with that writes to nothing the program has, and one that reads
+# nothing of it either.
+SETS_NOTHING = "sets_nothing"
+READS_NOTHING = "reads_nothing"
+
 
 class Stretch(NamedTuple):
     """Bytes next to one another in the frame or in the program: from one up to another."""
@@ -64,7 +69,7 @@ def may_change(op: Operation, held: Stretch, program: ProgramDB) -> bool:
     if isinstance(op, StoreOp):
         written = stretch(op, program)
         return written is None or not written.beside(held)
-    return isinstance(op, CALLS)
+    return isinstance(op, CALLS) and not (held.where == "program" and SETS_NOTHING in op.attributes)
 
 
 def ends_up(op: Operation) -> list[Operation]:

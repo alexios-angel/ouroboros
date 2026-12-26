@@ -65,9 +65,9 @@ DOWN = {
         "uint32_t *local_1 = (uint32_t *)(param_2 > 200 ? (uint64_t)&h : (uint64_t)&g); g = "
         "param_1; uint32_t local_2 = g; *local_1 = 7; return (int32_t)(local_2 * 3 + g);"
     ),
-    "int abs(int); if (a != 77) return b; g = a; int v = g; h = abs(b); return v * 3 + h;": (
+    "int other(int); if (a != 77) return b; g = a; int v = g; h = other(b); return v * 3 + h;": (
         "if (param_1 != 77) return param_2; g = param_1; uint32_t local_1 = g; h = "
-        "abs(param_2); return (int32_t)(local_1 * 3 + h);"
+        "other(param_2); return (int32_t)(local_1 * 3 + h);"
     ),
     # and what is not the program's own may be a device.
     "if (a != 77) return b; int v = *(int *)16; *(int *)32 = b; return v * 3;": (
@@ -147,9 +147,9 @@ BACK = {
         "local_1; h = param_2; } return (int32_t)(local_1 + g);"
     ),
     # Nor is it read where a call may have changed it.
-    "int abs(int); if (a != 77) return b; int v = a * b; g = v; h = abs(b); return v * 3;": (
+    "int other(int); if (a != 77) return b; int v = a * b; g = v; h = other(b); return v * 3;": (
         "if (param_1 != 77) return param_2; uint32_t local_1 = param_1 * param_2; g = "
-        "local_1; h = abs(param_2); return (int32_t)(local_1 * 3);"
+        "local_1; h = other(param_2); return (int32_t)(local_1 * 3);"
     ),
 }
 
