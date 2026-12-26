@@ -307,6 +307,21 @@ def test_a_function_that_says_whether_a_test_holds_returns_it(
     assert " ".join(f.printed("c_guards").split()).endswith(f") {wanted}")
 
 
+def test_a_test_is_returned_from_within_an_arm_as_well() -> None:
+    f = Built(returns=c.BOOL)
+    with f.branch(f.call("a")):
+        called(f)
+        with f.branch(f.call("b")):
+            leaving(1)(f)
+        leaving(0)(f)
+    called(f)
+    with f.branch(f.call("d")):
+        leaving(1)(f)
+    leaving(0)(f)
+    text = " ".join(f.printed("c_guards").split())
+    assert text.endswith("{ if (a()) { r(); return b(); } r(); return d(); }")
+
+
 def test_a_function_that_does_more_where_a_test_fails_does_not_return_it() -> None:
     f = Built(returns=c.BOOL)
     either(f, f.call("a"), partial(leaving(1), f), partial(called, f))

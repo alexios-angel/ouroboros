@@ -289,13 +289,10 @@ def answer(leap: c.GotoOp, function: c.FuncOp) -> None:
         Rewriter.erase_op(ret)
 
 
-def tested(function: c.FuncOp) -> None:
-    """`if (t) return true; return false;` as `return t;`, at the end of a function that says
-    whether something holds."""
-    last = function.body.block.last_op
-    test = None if last is None else last.prev_op
-    if function.returns != c.BOOL or not isinstance(last, c.ReturnOp):
-        return
+def tested(last: c.ReturnOp) -> None:
+    """`if (t) return true; return false;` as `return t;`, in a function that says whether
+    something holds."""
+    test = last.prev_op
     if not isinstance(test, c.IfOp) or test.otherwise.block.first_op is not None:
         return
     held = c.lone(test.then.block)
@@ -342,4 +339,6 @@ class Guards:
                 promoted(op)
         for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
             set_first(function)
-            tested(function)
+            tests = function.walk() if function.returns == c.BOOL else ()
+            for op in [op for op in tests if isinstance(op, c.ReturnOp)]:
+                tested(op)
