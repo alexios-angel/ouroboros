@@ -33,12 +33,6 @@ class Made(Raiser):
     def kind_of(self, value: SSAValue) -> Attribute:
         return NUMBER
 
-    def value(self, value: SSAValue) -> SSAValue:
-        if value in self.inline:
-            assert isinstance(value.owner, Operation)
-            return self.written(value.owner)
-        return self.read(self.variable(value))
-
     def written(self, op: Operation) -> SSAValue:
         name = op.attributes["name"]
         assert isinstance(name, StringAttr)

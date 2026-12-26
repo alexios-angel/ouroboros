@@ -95,10 +95,6 @@ class Raiser(TreeBuilder, ABC):
         """The type of the variable that a value lives in."""
 
     @abstractmethod
-    def value(self, value: SSAValue) -> SSAValue:
-        """The expression of a value."""
-
-    @abstractmethod
     def written(self, op: Operation) -> SSAValue:
         """The expression that works out what an operation gives."""
 
@@ -111,6 +107,10 @@ class Raiser(TreeBuilder, ABC):
         """Whether an operation does more than work something out."""
 
     # What some say, where there is more to it than is said here
+
+    def value(self, value: SSAValue) -> SSAValue:
+        """The expression of a value."""
+        return self.plain(value)
 
     def condition(self, value: SSAValue, negate: bool = False) -> SSAValue:
         """A value as a truth, the other way round when `negate` is set."""
@@ -157,6 +157,17 @@ class Raiser(TreeBuilder, ABC):
         if value not in self.places:
             self.places[value] = self.fresh(self.kind_of(value))
         return self.places[value]
+
+    def plain(self, value: SSAValue) -> SSAValue:
+        """What reads a value: its variable, or what works it out, written in place."""
+        place = self.places.get(value)
+        if place is None and value not in self.inline:
+            place = self.variable(value)
+        if place is not None:
+            return self.read(place)
+        owner = value.owner
+        assert isinstance(owner, Operation)
+        return self.written(owner)
 
     # Statements
 

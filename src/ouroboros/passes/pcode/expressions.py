@@ -183,17 +183,6 @@ class Expressions(Statements, Raiser):
             return made
         return self.intrinsic("FROM_BITS", [made], wanted)
 
-    def plain(self, value: SSAValue) -> SSAValue:
-        """The expression of a value: its variable, or what works it out, written in place."""
-        place = self.places.get(value)
-        if place is None and value not in self.inline:
-            place = self.variable(value)
-        if place is not None:
-            return self.read(place)
-        owner = value.owner
-        assert isinstance(owner, Operation)
-        return self.written(owner)
-
     def written(self, op: Operation) -> SSAValue:
         """The expression that works out an operation's first result."""
         bits = bits_of(op.results[0])
