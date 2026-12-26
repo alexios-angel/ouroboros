@@ -22,7 +22,7 @@ from ouroboros import __version__
 from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api import bsim, export, headless, pyghidra, sleigh, workspace
+from ouroboros.api import bsim, export, headless, pyghidra, pyghidra_command, sleigh, workspace
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.objects import importable
@@ -54,8 +54,8 @@ GHIDRA = {
     "analyzeHeadless": _headless,
     "bsim": bsim.main,
     "sleigh": sleigh.main,
-    "pyghidra": pyghidra.main,
-    "pyghidraRun": pyghidra.launch,
+    "pyghidra": pyghidra_command.main,
+    "pyghidraRun": pyghidra_command.launch,
 }
 # Ghidra's other programs, which `ouro` is not, and why.
 NOT_GHIDRA = {
@@ -884,7 +884,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if words[:1] == ["headless"]:
         return _headless(words[1:])
     if words[:1] == ["pyghidra"]:
-        return pyghidra.main(words[1:])
+        return pyghidra_command.main(words[1:])
     if words[:1] == ["sleigh"]:
         return sleigh.main(words[1:])
     if words[:1] == ["bsim"]:

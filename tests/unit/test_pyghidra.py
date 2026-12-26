@@ -25,7 +25,7 @@ from tests.support import (
 
 from ouroboros.__main__ import main
 from ouroboros.analysis.scheduler import Scheduler
-from ouroboros.api import headless, java, objects, pyghidra, script
+from ouroboros.api import headless, java, objects, pyghidra, pyghidra_command, script
 from ouroboros.api.java import (
     FileNotFoundException,
     IllegalArgumentException,
@@ -34,6 +34,7 @@ from ouroboros.api.java import (
     UnsupportedOperationException,
 )
 from ouroboros.api.program import ReadOnlyException
+from ouroboros.api.program_loader import ClosedException, LoadException
 from ouroboros.api.project import DomainFile, Project, parts_of, remove, safe
 from ouroboros.db.program import ProgramDB
 
@@ -62,9 +63,9 @@ def test_a_program_or_script_for_pyghidra_writes_what_it_writes_under_pyghidra(
 
 def _parsed(words: list[str]) -> dict[str, object]:
     """What `ouro pyghidra` makes of `words`, as the golden says what PyGhidra makes of them."""
-    made = pyghidra.parser("pyghidra")
+    made = pyghidra_command.parser("pyghidra")
     try:
-        args = made.parse_args(words, namespace=pyghidra._Words())
+        args = made.parse_args(words, namespace=pyghidra_command._Words())
     except SystemExit as stop:
         return {"words": words, "error": stop.code}
     return {
@@ -450,7 +451,7 @@ def test_a_load_is_saved_once_into_its_project(tmp_path: Path) -> None:
         results.close()
         assert not program.isClosed()
     program.release(consumer)
-    with pytest.raises(pyghidra.ClosedException, match="Cannot saved closed DomainObject: blob"):
+    with pytest.raises(ClosedException, match="Cannot saved closed DomainObject: blob"):
         loaded.save()
 
 
@@ -460,7 +461,7 @@ def test_a_load_is_told_what_it_is_as_ghidra_s_builder_is(tmp_path: Path) -> Non
     sample.write_bytes(equate_sample())
     raw = pyghidra.program_loader().source(sample).loaders("BinaryLoader")
     raw = raw.language(RAW["language"]).mirror(True)
-    with pytest.raises(pyghidra.LoadException, match="Cannot override import name if mirror"):
+    with pytest.raises(LoadException, match="Cannot override import name if mirror"):
         raw.name("named").load()
     # A mirror puts the program in the folders the file is in.
     with raw.name(None).load() as results:
@@ -646,7 +647,7 @@ def test_a_load_reads_what_it_was_last_told(tmp_path: Path) -> None:
     with raw.name(None).source(equate_sample()).source(sample).load() as results:
         assert results.getPrimary().getName() == "sample.bin"
     # The loader asked for reads it, with the compiler named and the options given one by one.
-    with pytest.raises(pyghidra.LoadException, match=r"sample\.bin"):
+    with pytest.raises(LoadException, match=r"sample\.bin"):
         raw.loaders("ElfLoader").load()
     raw = raw.loaders("BinaryLoader").compiler("gcc").addLoaderArg("baseAddr", "0x2000")
     with raw.load() as results:
@@ -666,7 +667,7 @@ def test_a_load_reads_what_it_was_last_told(tmp_path: Path) -> None:
     # A load that loads nothing says so.
     with zipfile.ZipFile(tmp_path / "empty.zip", "w"):
         pass
-    with pytest.raises(pyghidra.LoadException, match="nothing was loaded"):
+    with pytest.raises(LoadException, match="nothing was loaded"):
         pyghidra.program_loader().source(tmp_path / "empty.zip").load()
 
 
