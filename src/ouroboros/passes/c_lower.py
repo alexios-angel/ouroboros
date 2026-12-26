@@ -631,6 +631,8 @@ class Lowering(Values):
         if not isinstance(right, Pointer):
             return self.moved(self.values[lhs], sign, self.index(rhs), step)
         apart = self.compute("INT_SUB", [self.values[lhs], self.values[rhs]], ADDRESS)
+        if step == 1:
+            return apart
         return self.compute("INT_SDIV", [apart, self.const(step, ADDRESS)], ADDRESS)
 
     def unary(self, op: c.UnaryOp) -> SSAValue:

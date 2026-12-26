@@ -118,8 +118,19 @@ class Addresses:
         return found
 
     def is_made(self, address: int) -> bool:
-        """Whether a number is an address because the function's code makes it as one."""
-        return self.surely or address in self.made or address & ~PAGE in self.pages
+        """Whether a number is an address because the function's code makes it as one. C source
+        says itself which numbers are, and they are all those of something it has."""
+        if self.surely:
+            return self.is_inside(address)
+        return address in self.made or address & ~PAGE in self.pages
+
+    def of_low_half(self, low: int, size: int) -> int:
+        """The address of something C source has whose lowest `size` bytes are these, or else
+        these: how many places apart two addresses are is often read as an `int`."""
+        cut = 8 * size
+        tops = {one.start >> cut for one in self.program.segments()} if self.surely else set()
+        found = [whole for top in tops if self.is_inside(whole := top << cut | low)]
+        return found[0] if len(found) == 1 else low
 
     def nearest_merged(self, address: int) -> int | None:
         """The address the code makes that a number was worked out from: `p + 4 - a` is held
@@ -505,6 +516,8 @@ def _less_an_address(op: Compute, known: Addresses, pointer: int) -> bool:
     if whole is None or size_of(whole[0]) != pointer or (whole[1] and constant(whole[1])):
         return False
     address = -step % (1 << 8 * size)
+    if size != pointer:
+        address = known.of_low_half(address, size)
     taken = address if known.is_made(address) else known.nearest_merged(address)
     if known.is_made(step) or taken is None:
         return False

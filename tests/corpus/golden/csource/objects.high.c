@@ -9,7 +9,7 @@
 int32_t doubled(uint32_t param_1);
 int32_t squared(uint32_t param_1);
 
-extern uint8_t unnamed_5f5c003603c8[12];
+extern uint8_t unnamed_5f5c8c9203c8[12];
 uint64_t numbers[5] = {0, 0, 7, 8, 9};
 uint32_t count;
 uint32_t limit = 17;
@@ -41,7 +41,7 @@ uint32_t one = 1;
 uint32_t half = 0x3f000000;
 uint64_t packed = 0xd0000008d;
 uint64_t steps[3] = {(uint64_t)doubled, (uint64_t)squared, (uint64_t)doubled};
-uint64_t unnamed = (uint64_t)unnamed_5f5c003603c8;
+uint64_t unnamed = (uint64_t)unnamed_5f5c8c9203c8;
 uint16_t cut = 0x1170;
 uint8_t truth = 1;
 uint32_t later = 5;
@@ -62,7 +62,7 @@ uint32_t step = 3;
 uint32_t tens_times = 100;
 uint32_t nested_times = 7;
 uint32_t nested_nested_times = 50;
-uint8_t unnamed_5f5c003603c8[12] = {4, 0, 0, 0, 5, 0, 0, 0, 6};
+uint8_t unnamed_5f5c8c9203c8[12] = {4, 0, 0, 0, 5, 0, 0, 0, 6};
 
 int32_t doubled(uint32_t param_1)
 {

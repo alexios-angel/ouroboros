@@ -118,3 +118,26 @@ def test_a_way_out_with_a_value_nobody_set_is_a_way_out(
         made = raiser(FunctionContext(Analysis(program), 0, {}), whole).raised()
     exits = [op for op in made.walk() if isinstance(op, c.ReturnOp)]
     assert len(exits) == 2 and all(op.regions[0].blocks for op in exits)
+
+
+# A function that measures a place in a text, or tells it to another, and how.
+PLACES = {
+    'char *p = strchr("1qaz", a); return p - "1qaz";': "- (uint64_t)text_0",
+    'char *p = strchr("1qaz", a); h = p - "1qaz"; return a;': "param_1) - (uint64_t)text_0;",
+    'char *p = strchr("1qaz", a); h = (int)(p - "1qaz") * b; return a;': "- (uint64_t)text_0) * ",
+    # A number that is in nothing the program has stays one, whole or cut.
+    "return strlen(m) - 0x5C5C5C5C0000;": "- 0x5c5c5c5c0000",
+    "h = strlen(m) - 0x5C5C0000; return a;": "- 0x5c5c0000",
+}
+
+
+@needs_clang
+@pytest.mark.parametrize(("body", "said"), PLACES.items())
+def test_how_far_a_place_is_into_a_text_is_measured_from_that_text(
+    tmp_path: Path, body: str, said: str
+) -> None:
+    source = "char *strchr(const char *, int); unsigned long strlen(const char *);"
+    source += f" char m[9]; int h; long f(int a, int b) {{ {body} }}"
+    with written(tmp_path, source) as program:
+        text = finished(program, "f")[1]
+    assert said in text, text

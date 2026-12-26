@@ -50,7 +50,7 @@ TREE = b'"kind": "TranslationUnitDecl"'
 # Where things are put: far from any number a program is likely to count with, so that a
 # number that is an address says so. What lies before an object or past its end is nobody
 # else's: C programs of old point there.
-CODE, OUTSIDE, TEXTS, DATA = (0x5C5C_0000_0000 + (region << 40) for region in range(4))
+CODE, OUTSIDE, TEXTS, DATA = (0x5C5C_5C5C_0000 + region * 0x100_1000_0000 for region in range(4))
 FUNCTION_ROOM = 1 << 24
 GAP = 1 << 16
 
