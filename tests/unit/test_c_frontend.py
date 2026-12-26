@@ -288,6 +288,8 @@ WORKED_OUT = [
     "int n = 0; do { if (n == 2) continue; n += b; } while (++n < 5 && n > -5); return n;",
     "int n = 0; for (int i = 0; i < 5; i++) { if (i == (a & 3)) continue; n += i; } return n;",
     "int n = a; while (n > 9) n /= 2; return n;",
+    "long double x = 0.1L; x = x * 3 + (a + 1e18L) / 7; return x * 8 > 1142857142857142859.5L;",
+    "long double x = a; x /= 3; x *= 1e4000L; return (long)(x / 1e3990L * 0.3L);",
 ]
 GIVEN = [(0, 0), (1, 0), (0, 1), (5, 3), (-7, 2), (100, -3), (300, 255), (-128, 127)]
 
@@ -388,7 +390,6 @@ def answers(program: ProgramDB, name: str) -> list[int | str | None]:
         ("return ({ n; });", "a StmtExpr in C source"),
         ('asm("nop");', "a GCCAsmStmt in C source"),
         ("return __real__ 2.0;", "`__real` in C source"),
-        ("long double x = 1.5L;", "a `long double` written out"),
         ("return ((union u)n).i;", "a value cast to a union"),
         ("switch (n) { case 0 ... 4096: ; }", "a case of 4097 numbers"),
         ("return sizeof(struct { char a; int b; } __attribute__((packed)));", "lie is not known"),

@@ -20,6 +20,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -323,7 +324,7 @@ class Unit:
 
     # What is known before the program runs
 
-    def constant(self, node: Node) -> int | float:
+    def constant(self, node: Node) -> Value:
         """The value of a constant expression."""
         kind = node["kind"]
         if kind in LITERALS:
@@ -349,13 +350,13 @@ class Unit:
         # An empty structure has no size; `void` and a function are said to have one.
         return self.types.size(kind) if isinstance(kind, Array | Record) else self.types.step(kind)
 
-    def cast(self, node: Node) -> int | float:
+    def cast(self, node: Node) -> Value:
         held = children(node)[-1]
         if node["castKind"] in ("ArrayToPointerDecay", "FunctionToPointerDecay"):
             return self.address(held)
         return self.constant(held)
 
-    def unary(self, node: Node) -> int | float:
+    def unary(self, node: Node) -> Value:
         (held,), sign = children(node), node["opcode"]
         if sign == "&":
             return self.address(held)
@@ -364,7 +365,7 @@ class Unit:
             return ~int(value)
         return int(not value) if sign == "!" else -value if sign == "-" else value
 
-    def binary(self, node: Node) -> int | float:
+    def binary(self, node: Node) -> Value:
         left, right = children(node)
         sign = node["opcode"]
         first, second = self.constant(left), self.constant(right)
@@ -373,6 +374,9 @@ class Unit:
             return (int(first) - int(second)) // step
         if sign in ("+", "-"):
             first, second = first * (other or 1), second * (step or 1)
+            first, second = floating.met(first, second, True), floating.met(second, first, True)
+        elif sign in ("*", "/"):
+            first, second = floating.met(first, second), floating.met(second, first)
         if sign not in OPERATORS:
             raise NotConstant(f"`{sign}` in an initializer")
         if sign in ("<<", ">>") and not 0 <= second < 128:
@@ -384,7 +388,7 @@ class Unit:
         kind = self.types.read(text_of(node))
         return self.types.step(kind.to) if isinstance(kind, Pointer) else 0
 
-    def conditional(self, node: Node) -> int | float:
+    def conditional(self, node: Node) -> Value:
         test, then, otherwise = children(node)
         return self.constant(then if self.constant(test) else otherwise)
 
@@ -521,15 +525,19 @@ def characters(quoted: str) -> list[int]:
     return _Units().transform(_LITERAL.parse(quoted))
 
 
-def converted(value: int | float, kind: Type) -> int | float:
+# What a constant is worth: a floating-point one of ten bytes is a fraction.
+Value = int | float | Fraction
+
+
+def converted(value: Value, kind: Type) -> Value:
     """A value as one of type `kind` holds it."""
     if isinstance(kind, Number) and kind.real:
-        held = floating.decode(floating.encode(float(value), kind.size) or 0, kind.size)
+        held = floating.exact(floating.encode(value, kind.size) or 0, kind.size)
         assert held is not None
         return held
     if isinstance(kind, Number) and kind.truth:
         return int(value != 0)
-    if not math.isfinite(value):
+    if isinstance(value, float) and not math.isfinite(value):
         raise NotConstant(f"{value} as a whole number")
     bits = 8 * kind.size if isinstance(kind, Number) else 64
     whole = int(value) & ((1 << bits) - 1)
@@ -537,41 +545,39 @@ def converted(value: int | float, kind: Type) -> int | float:
     return whole - (1 << bits) if signed and whole >> (bits - 1) else whole
 
 
-def packed(value: int | float, kind: Type, size: int) -> bytes:
+def packed(value: Value, kind: Type, size: int) -> bytes:
     """The bytes of a number of type `kind`."""
     if isinstance(kind, Number) and kind.real:
-        # A number of Python's has fewer digits than the x87's.
-        if kind.size == 10:
-            raise NotConstant("a `long double` with a value at the start")
-        return (floating.encode(float(value), size) or 0).to_bytes(size, "little")
+        # That of the x87 has room for sixteen bytes and fills ten.
+        return (floating.encode(value, kind.size) or 0).to_bytes(size, "little")
     if not isinstance(kind, Number | Pointer):
         raise NotConstant("a structure that is not written out in braces")
     return (int(value) & ((1 << (8 * size)) - 1)).to_bytes(size, "little")
 
 
-def quotient(left: int | float, right: int | float) -> int | float:
+def quotient(left: Value, right: Value) -> Value:
     """`left / right` as C has it: a whole one is cut towards zero."""
-    if isinstance(left, float) or isinstance(right, float):
-        return floating.as_float(floating.divide(left, right))
+    if isinstance(left, float | Fraction) or isinstance(right, float | Fraction):
+        return floating.divide(left, right)
     if not right:
         raise NotConstant("a division by zero")
     found = abs(left) // abs(right)
     return found if (left < 0) == (right < 0) else -found
 
 
-LITERALS: dict[str, Callable[[Any], int | float]] = {
+LITERALS: dict[str, Callable[[Any], Value]] = {
     "IntegerLiteral": int,
     "CharacterLiteral": int,
-    "FloatingLiteral": float,
+    "FloatingLiteral": floating.read,
 }
-CONSTANTS: dict[str, Callable[[Unit, Node], int | float]] = {
+CONSTANTS: dict[str, Callable[[Unit, Node], Value]] = {
     "ImplicitCastExpr": Unit.cast,
     "CStyleCastExpr": Unit.cast,
     "UnaryOperator": Unit.unary,
     "BinaryOperator": Unit.binary,
     "ConditionalOperator": Unit.conditional,
 }
-OPERATORS: dict[str, Callable[[Any, Any], int | float]] = {
+OPERATORS: dict[str, Callable[[Any, Any], Value]] = {
     "+": lambda a, b: a + b,
     "-": lambda a, b: a - b,
     "*": lambda a, b: a * b,

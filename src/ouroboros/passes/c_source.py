@@ -14,7 +14,6 @@ anywhere in it.
 from __future__ import annotations
 
 import json
-import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -24,6 +23,7 @@ from xdsl.ir import Attribute, Block, Region, SSAValue
 
 from ouroboros.abi.libraries import interfaces
 from ouroboros.analysis.session import Analysis
+from ouroboros.core import floating
 from ouroboros.core.interfaces import MachineModel
 from ouroboros.core.registry import register_frontend
 from ouroboros.db.program import ProgramDB
@@ -307,9 +307,11 @@ class Reader(TreeBuilder):
     def number(self, node: Node) -> SSAValue:
         return self.constant(node.get("value", 0), self.kind(node))
 
-    def constant(self, value: float, kind: Attribute) -> SSAValue:
+    def constant(self, value: float | str, kind: Attribute) -> SSAValue:
         if isinstance(kind, c.FloatType):
-            value = bits_of_real(float(value), kind.width.data)
+            # One of ten bytes comes as its bits.
+            size = kind.width.data // 8
+            value = int(value, 16) if isinstance(value, str) else floating.encode(value, size) or 0
         given = {"value": IntAttr(int(value))}
         return self.add(c.ConstOp(properties=given, result_types=[kind]))
 
@@ -546,13 +548,6 @@ def called_name(node: Node) -> str | None:
     name = str(node["name"])
     plain = name.removeprefix("__builtin_")
     return plain if plain in interfaces().functions else name
-
-
-def bits_of_real(value: float, width: int) -> int:
-    """The bits of a floating-point number, as the whole number they are."""
-    if width == 80:
-        raise Unsupported("a `long double` written out")
-    return int.from_bytes(struct.pack("<f" if width == 32 else "<d", value), "little")
 
 
 _STATEMENTS: dict[str, Callable[[Reader, Node], None]] = {

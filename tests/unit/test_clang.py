@@ -55,6 +55,11 @@ def whole(size: int, *values: int) -> bytes:
     return b"".join((value % (1 << 8 * size)).to_bytes(size, "little") for value in values)
 
 
+def ten(held: str) -> bytes:
+    """A `long double` in memory: ten bytes, with room for sixteen."""
+    return bytes.fromhex(held).ljust(16, b"\0")
+
+
 STARTS = {
     "count": b"",
     "limit": whole(4, 17),
@@ -231,6 +236,13 @@ def test_the_characters_of_a_text(quoted: str, held: list[int]) -> None:
         ("enum { A = 3 }; int x = A;", whole(4, 3)),
         ("int x = (int){3};", whole(4, 3)),
         ("double x = (float)0.1;", struct.pack("<d", *struct.unpack("<f", b"\xcd\xcc\xcc\x3d"))),
+        ("long double x = 0.1L;", ten("cdccccccccccccccfb3f")),
+        ("long double x = 0.1L + 0.0L;", ten("cdccccccccccccccfb3f")),
+        (
+            "long double x = 1 / 3.0L * -1e4000L / 1e4000L;",
+            ten("abaaaaaaaaaaaaaafdbf"),
+        ),
+        ("double x = 0.1L;", struct.pack("<d", 0.1)),
         ("int x = (1, 2);", whole(4, 2)),
         ("int a[3]; long x = (a, 3);", whole(8, 3)),
         ("unsigned long x = sizeof(struct {}) + sizeof(void) + sizeof(int (void));", whole(8, 2)),
@@ -264,7 +276,6 @@ def test_an_address_may_stand_in_brackets(tmp_path: Path) -> None:
         ("typedef int far __attribute__((aligned(16))); struct s { far a; } x;", "`struct s` lie"),
         ("#pragma pack(1)\nstruct s { char a; int b; } x;", "`struct s` lie"),
         ('struct s { int n; char text[]; } x = {3, "abc"};', "`x` starts as: .* length"),
-        ("long double x = 1;", "`x` starts as: a `long double`"),
         ("int x = 1 << 200;", "`x` starts as: a shift by 200"),
         ("int x = 1 << -1;", "`x` starts as: a shift by -1"),
         ("const int n = 3; int x = n;", "`x` starts as: the value of a DeclRefExpr"),

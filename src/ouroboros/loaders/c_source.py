@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
+from ouroboros.core import floating
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import LIBRARY, ProgramDB
@@ -23,6 +25,7 @@ from ouroboros.loaders.clang import (
     WRAPPERS,
     Node,
     Unit,
+    Value,
     children,
     fill_places,
     place_of,
@@ -89,9 +92,11 @@ class Trimmer:
             made["inner"] = [self.trimmed(one) for one in held]
         return made
 
-    def number(self, node: Node, value: float) -> Node:
-        kind = "FloatingLiteral" if isinstance(value, float) else "IntegerLiteral"
-        return {"kind": kind, "type": text_of(node), "value": value}
+    def number(self, node: Node, value: Value) -> Node:
+        kind = "FloatingLiteral" if isinstance(value, float | Fraction) else "IntegerLiteral"
+        # JSON has no fractions, so one is written as the ten bytes it is kept in.
+        said = hex(floating.encode(value, 10) or 0) if isinstance(value, Fraction) else value
+        return {"kind": kind, "type": text_of(node), "value": said}
 
     def literal(self, node: Node) -> Node:
         return self.number(node, self.unit.constant(node))
