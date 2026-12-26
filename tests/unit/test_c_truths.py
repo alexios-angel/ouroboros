@@ -23,6 +23,42 @@ TESTS = {
 }
 
 
+# A function that sets a truth or 1 or 0, and how it is written.
+SET = {
+    "if (a == 2) { c = 1; } else { c = a > b && b != 1; }": (
+        "g = param_1 == 2 || param_2 < param_1 && param_2 != 1;"
+    ),
+    "if (a == 2) { c = 0; } else { c = a > b || b == 1; }": (
+        "g = param_1 != 2 && (param_2 < param_1 || param_2 == 1);"
+    ),
+    "if (a == 2) { c = a > b && b != 1; } else { c = 0; }": (
+        "g = param_1 == 2 && (param_2 < param_1 && param_2 != 1);"
+    ),
+    "if (a == 2) { c = 3; } else { c = a > b && b != 1; }": (
+        "uint32_t local_1 = 3; if (param_1 != 2) { local_1 = param_2 < param_1 && "
+        "param_2 != 1; } g = local_1;"
+    ),
+    # A choice between other numbers stays out of the next one.
+    "if (a == 2) { c = 1; } else { c = b == 1 ? 3 : a > b; }": (
+        "uint32_t local_1; if (param_1 == 2) { local_1 = 1; } else if (param_2 == 1) { "
+        "local_1 = 3; } else { local_1 = (uint32_t)(param_2 < param_1); } g = local_1;"
+    ),
+    "if (a == 2) { c = 5; } else { c = b > 1 ? a + b : 7; }": (
+        "uint32_t local_1; if (param_1 == 2) { local_1 = 5; } else if (param_2 > 1) { "
+        "local_1 = param_1 + param_2; } else { local_1 = 7; } g = local_1;"
+    ),
+}
+
+
+@needs_clang
+def test_a_truth_of_two_tests_or_a_1_is_one_truth(tmp_path: Path) -> None:
+    bodies = {
+        f"int c; {body} g = c; h = a; return g;": f"{written} h = param_1; return (int32_t)g;"
+        for body, written in SET.items()
+    }
+    assert high(tmp_path, bodies) == bodies
+
+
 @needs_clang
 def test_a_choice_with_0_that_is_held_against_0_is_joined_tests(tmp_path: Path) -> None:
     bodies = {

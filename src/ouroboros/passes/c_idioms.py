@@ -197,10 +197,16 @@ def stepped_first(total: c.BinaryOp) -> None:
         drop(one)
 
 
+def before_cast(value: SSAValue) -> SSAValue:
+    """What a whole number of more than one bit was before it was cast: 0 and 1 stay what
+    they were."""
+    cut = value.owner
+    return cut.operand if isinstance(cut, c.CastOp) and bits(value) > 1 else value
+
+
 def truth(value: SSAValue) -> SSAValue | None:
     """The truth a value is, by itself or as a whole number."""
-    if isinstance(value.owner, c.CastOp) and bits(value) > 1:
-        value = value.owner.operand
+    value = before_cast(value)
     return value if value.type == c.BOOL else None
 
 

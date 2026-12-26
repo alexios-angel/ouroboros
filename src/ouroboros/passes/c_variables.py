@@ -23,6 +23,7 @@ from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import fit
 from ouroboros.passes.c_idioms import (
     LOOPS,
+    before_cast,
     bits,
     drop,
     expression,
@@ -358,6 +359,15 @@ def fold(block: Block) -> None:
             statement = statement.next_op
 
 
+def truthful(value: SSAValue) -> bool:
+    """Whether a value is a truth, or a choice of one and 0 or 1, which `logical` makes one."""
+    select = before_cast(value).owner
+    if not isinstance(select, c.SelectOp):
+        return truth(value) is not None
+    arms = select.operands[1:]
+    return any(number(arm) in (0, 1) for arm in arms) and any(map(truthful, arms))
+
+
 def chosen(branch: c.IfOp, short: bool) -> None:
     """`if (t) { x = a; } else { x = b; }` as `x = t ? a : b;`, and as `x = t;` or
     `x = !t;` where `a` and `b` are 1 and 0, when working out neither has an effect or took
@@ -367,12 +377,14 @@ def chosen(branch: c.IfOp, short: bool) -> None:
     if first is None or second is None or first.place is not second.place:
         return
     work = [*work_of(first), *work_of(second)]
-    if not variable(first.place) or any(isinstance(op, c.SelectOp) for op in work):
+    if not variable(first.place):
         return
     # With a truth beside 0 or 1 it comes to be a `&&` or a `||`, where a reader looks for what
     # is done only sometimes.
-    sides = {number(each.value): truth(each.value) for each in (first, second)}
-    if not (sides.keys() & {0, 1} and any(sides.values())) and (effects(work) or not short):
+    sides = {number(each.value): truthful(each.value) for each in (first, second)}
+    if not (sides.keys() & {0, 1} and any(sides.values())) and (
+        effects(work) or not short or any(isinstance(op, c.SelectOp) for op in work)
+    ):
         return
     test = c.expression_of(branch.cond)
     yielded = branch.cond.block.last_op
