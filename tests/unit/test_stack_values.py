@@ -38,6 +38,9 @@ def test_descriptors() -> None:
         ("ifeq", "", (1, None)),
         ("ldc", '"text"', (0, STRING)),
         ("ldc2_w", "2.5", (0, "D")),
+        ("ldc", "java/lang/String", (0, "Ljava/lang/Class;")),
+        ("ldc", "[I", (0, "Ljava/lang/Class;")),
+        ("ldc", "(I)V", (0, OBJECT)),  # the type of a method
         ("getfield", "Shapes.side:I", (1, "I")),
         ("putfield", "Shapes.side:I", (2, None)),
         ("invokevirtual", "java/lang/String.charAt:(I)C", (2, "C")),

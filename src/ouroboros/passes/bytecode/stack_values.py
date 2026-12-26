@@ -108,6 +108,18 @@ def of_class(name: str) -> str:
     return name if name.startswith("[") else f"L{name};"
 
 
+def constant(mnemonic: str, argument: str) -> str:
+    """The type of what a `ldc` puts on the stack, by how the loader writes it."""
+    if argument.startswith('"'):
+        return STRING
+    if argument.startswith(("(", "handle ", "dynamic ")):
+        return OBJECT
+    if not (argument.lstrip("-")[:1].isdigit() or argument in ("nan", "inf", "-inf")):
+        return "Ljava/lang/Class;"
+    real = any(c in argument for c in ".en")
+    return ("JD" if mnemonic == "ldc2_w" else "IF")[real]
+
+
 def jvm_effect(mnemonic: str, argument: str) -> tuple[int, str | None]:
     """How many values a Java instruction takes off the stack, and the type of what it puts on."""
     kind = KINDS.get(mnemonic[:1], OBJECT)
@@ -120,12 +132,7 @@ def jvm_effect(mnemonic: str, argument: str) -> tuple[int, str | None]:
         case "bipush" | "sipush":
             return 0, "I"
         case "ldc" | "ldc_w" | "ldc2_w":
-            if argument.startswith('"'):
-                return 0, STRING
-            if not (argument.lstrip("-")[:1].isdigit() or argument in ("nan", "inf", "-inf")):
-                return 0, OBJECT
-            real = any(c in argument for c in ".en")
-            return 0, ("JD" if mnemonic == "ldc2_w" else "IF")[real]
+            return 0, constant(mnemonic, argument)
         case "getstatic" | "getfield":
             return int(mnemonic == "getfield"), described
         case "putstatic" | "putfield":

@@ -60,6 +60,7 @@ def straight(code: str, kinds: str, own: bool = False) -> str:
         ("()Z", "iconst_1; ireturn", "true"),
         ("()LA;", "aconst_null; areturn", "null"),
         ("()Ljava/lang/Class;", "ldc java/lang/String; areturn", "String.class"),
+        ("()I", "ldc A; invokevirtual java/lang/Class.f:()I; ireturn", "A.class.f()"),
         ("(JJ)I", "lload_0; lload_2; lcmp; ireturn", "Long.compare(param_1, param_2)"),
         ("([I)I", "aload_0; arraylength; ireturn", "param_1.length"),
         ("([II)I", "aload_0; iload_1; iaload; ireturn", "param_1[param_2]"),
