@@ -76,6 +76,13 @@ def object_at(analysis: Analysis, address: int) -> Object | None:
     return Object(start, starts[at + 1] - start, program.name_at(start) or f"DAT_{start:08x}")
 
 
+def _made_after(address: int, far: int, made: Set[int], after: int | None) -> int | None:
+    """What begins `after` an address, or an address nearer to it that the code makes: a text
+    or a table with no symbol begins there."""
+    near = [one for one in made if address < one <= min(after or one, address + far)]
+    return min(near, default=after)
+
+
 def counted_from(
     analysis: Analysis,
     address: int,
@@ -102,6 +109,8 @@ def counted_from(
         " AND kind != 'function')",
         (address,),
     ).fetchone()
+    if address not in made and (stop is None or stop <= address):
+        after = _made_after(address, 2 * step, made, after)
     if after is None or (size is not None and size > step):
         return None
     if by_letter and (whole := _from_letter(analysis, address, step, made)) is not None:

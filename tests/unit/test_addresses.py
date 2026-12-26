@@ -138,6 +138,27 @@ def test_a_character_is_counted_from_the_first_of_its_kind(tmp_path: Path) -> No
         assert counted_from(analysis, 0x2010, 1, both, by_letter=True) is None
 
 
+def test_what_has_no_symbol_begins_where_the_code_makes_its_address(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "data.ouro") as program:
+        program.add_segment(".rodata", 0x2000, 0x40, 0, 0)
+        program.add_symbol(0x2000, "count", "object", 4)
+        analysis: Any = SimpleNamespace(program=program, frontend="p-code", laid_out={})
+        analysis.pcode = lambda _: (None, [(1, None, [(0, 0x2008, 8), (0, 0x2009, 8)])])
+        analysis.language = SimpleNamespace(default_space=SimpleNamespace(index=3))
+        for text in (0x2008, 0x2009):
+            program.add_xref(0x1000, text, "data")
+        # `"text"[i - 1]`, and the nearer of two.
+        assert counted_from(analysis, 0x2007, 1, {0x2009, 0x2008}) == (0x2008, 1, "DAT_00002008")
+        # Too far before it, an address the code makes itself, and one in something else.
+        assert counted_from(analysis, 0x2005, 1, {0x2008}) is None
+        assert counted_from(analysis, 0x2010, 1, {0x2014}) is None
+        assert counted_from(analysis, 0x2007, 1, {0x2007, 0x2008}) is None
+        assert counted_from(analysis, 0x2002, 1, {0x2003}) is None
+        # What has a symbol is no less near for that.
+        program.add_symbol(0x2008, "text", "object", 1)
+        assert counted_from(analysis, 0x2007, 1, {0x2009}) == (0x2008, 1, "text")
+
+
 def test_a_character_is_one_byte_whichever_way_it_came() -> None:
     first, head = Block(), Block(arg_types=[int_type(8)])
     known, big = ConstOp.of(ord("0"), 8), ConstOp.of(1000, 8)
