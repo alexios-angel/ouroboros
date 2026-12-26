@@ -34,6 +34,7 @@ def test_the_regions_of_a_statement_that_hold_statements() -> None:
         clike.DoOp: (2, [0]),
         clike.ForOp: (4, [3]),
         clike.SwitchOp: (4, [1, 2, 3]),
+        clike.LabelledOp: (1, [0]),
     }
     for made, (count, bodies) in held.items():
         regions = [Region(Block()) for _ in range(count)]

@@ -38,11 +38,16 @@ def taken(block: Block) -> list[Operation]:
 
 def target(jump: Operation) -> Operation | None:
     """The loop or `switch` a `break` leaves, or the loop a `continue` goes on with, or any
-    other statement stands in."""
-    ends_a_switch = isinstance(jump, clike.BreakOp)
+    other statement stands in; for a `break` with a label, the block of that name."""
+    label = jump.label if isinstance(jump, clike.BreakOp) else None
+    kinds: tuple[type[Operation], ...] = (clike.Loop,)
+    if label is not None:
+        kinds = (clike.LabelledOp,)
+    elif isinstance(jump, clike.BreakOp):
+        kinds = (clike.Loop, clike.SwitchOp)
     holder = jump.parent_op()
     while holder is not None and not (
-        isinstance(holder, clike.Loop) or (ends_a_switch and isinstance(holder, clike.SwitchOp))
+        isinstance(holder, kinds) and (label is None or holder.properties["label"] == label)
     ):
         holder = holder.parent_op()
     return holder

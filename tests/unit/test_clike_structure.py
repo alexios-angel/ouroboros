@@ -63,6 +63,7 @@ def form(block: Block) -> str:
     """The choices, loops and jumps of a block of statements, with a `.` for any others."""
     parts: list[str] = []
     for op in block.ops:
+        label = op.label.data if isinstance(op, clike.BreakOp) and op.label else ""
         if isinstance(op, clike.IfOp):
             parts.append(choice(op))
         elif isinstance(op, clike.WhileOp):
@@ -70,7 +71,9 @@ def form(block: Block) -> str:
         elif isinstance(op, clike.SwitchOp):
             parts.append(several(op))
         elif type(op) in JUMPS:
-            parts.append(JUMPS[type(op)])
+            parts.append(f"{JUMPS[type(op)]} {label}".strip())
+        elif isinstance(op, clike.LabelledOp):
+            parts.append(f"{op.label.data}: {{{form(op.body.block)}}}")
         elif isinstance(op, clike.GotoOp | clike.LabelOp):
             name = op.label.data
             parts.append(f"goto {name}" if isinstance(op, clike.GotoOp) else f"{name}:")

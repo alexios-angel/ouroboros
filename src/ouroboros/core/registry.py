@@ -92,6 +92,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.clike.copies",
     "ouroboros.passes.clike.coalesce",
     "ouroboros.passes.clike.returns",
+    "ouroboros.passes.clike.labelled",
     "ouroboros.passes.clike.declare",
     "ouroboros.passes.clike.loops",
     "ouroboros.passes.clike.branches",

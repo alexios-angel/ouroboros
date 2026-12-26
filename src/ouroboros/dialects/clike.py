@@ -361,8 +361,27 @@ class SwitchOp(Nest):
 
 
 @irdl_op_definition
+class LabelledOp(Nest):
+    """`label: { body }`, which a `break` with its label within goes to the end of."""
+
+    name = "clike.labelled"
+
+    label = prop_def(StringAttr)
+    body = region_def()
+
+    @property
+    def bodies(self) -> tuple[Region, ...]:
+        return (self.body,)
+
+
+@irdl_op_definition
 class BreakOp(Leave):
+    """`break;`, out of the loop or `switch` it stands in, or `break label;`, out of the block
+    of that name (`clike.labelled`)."""
+
     name = "clike.break"
+
+    label = opt_prop_def(StringAttr)
 
 
 @irdl_op_definition
@@ -683,9 +702,9 @@ CLike = Dialect(
     "clike",
     [
         FuncOp, ParamOp, LocalOp, ExprOp, ReturnOp, IfOp, WhileOp, DoOp, ForOp, SwitchOp,
-        BreakOp, ContinueOp, GotoOp, LabelOp, CommentOp, YieldOp, ConstOp, StringOp, ListOp, NameOp,
-        UndefinedOp, ReadOp, AddrOp, DerefOp, MemberOp, SubscriptOp, CompoundOp, AssignOp,
-        StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, ChooseOp, CallOp, IntrinsicOp,
+        LabelledOp, BreakOp, ContinueOp, GotoOp, LabelOp, CommentOp, YieldOp, ConstOp, StringOp,
+        ListOp, NameOp, UndefinedOp, ReadOp, AddrOp, DerefOp, MemberOp, SubscriptOp, CompoundOp,
+        AssignOp, StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, ChooseOp, CallOp, IntrinsicOp,
     ],
     [
         IntType, FloatType, VoidType, PointerType, ArrayType, FunctionType, StructType,

@@ -20,8 +20,8 @@ def test_c_has_a_method_for_every_operation_of_the_tree() -> None:
     names = {op.name.partition(".")[2] for op in (*CLike.operations, *CS.operations)}
     methods = {name[2:] for name in dir(CWriter) if name[:2] in ("e_", "p_", "s_")}
     # A function is written whole and the end of an expression not at all, and `choose` is
-    # only between C source and the values made of it.
-    assert names - methods == {"func", "yield", "choose"}
+    # only between C source and the values made of it. C has no block with a name to leave.
+    assert names - methods == {"func", "yield", "choose", "labelled"}
     assert not methods - names
 
 
