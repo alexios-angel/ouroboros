@@ -18,8 +18,9 @@ from typing import cast
 
 from xdsl.dialects import cf
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
+from xdsl.rewriter import InsertPoint, Rewriter
 
-from ouroboros.dialects.pcode import BoolOp, ReturnOp, constant
+from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, constant, size_of
 from ouroboros.passes.cfg_to_scf import Edge, predecessors, successor_edges
 from ouroboros.passes.dataflow import fold
 from ouroboros.passes.dominance import DominatorTree
@@ -73,6 +74,25 @@ def recall(region: Region) -> bool:
         for edge, found in zip(successor_edges(block), found_by(block), strict=True):
             changed |= handed_back(edge, (*known, *found), webs)
     return changed
+
+
+def spell_out(region: Region) -> bool:
+    """Read 0 where a variable is read that a test has found to be 0; whether any was. Such a
+    register is where a compiler takes any other 0 from, so past `while (n != 0)` what `n` is
+    used for has nothing to do with it. `recall` hands `n` on again where that goes on."""
+    found = [
+        (op, index, value)
+        for block, known in known_in(region).items()
+        for zeros in [{variable for variable, number in known if number == 0}]
+        for op in (block.ops if zeros else ())
+        for index, value in enumerate(op.operands)
+        if value in zeros
+    ]
+    for op, index, value in found:
+        made = ConstOp.of(0, size_of(value))
+        Rewriter.insert_op(made, InsertPoint.before(op))
+        op.operands[index] = made.result
+    return bool(found)
 
 
 def webs_of(region: Region) -> Joined:

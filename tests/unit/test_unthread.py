@@ -16,7 +16,14 @@ from ouroboros.dialects.pcode import constant, opcode_of
 from ouroboros.passes.cfg_to_scf import Edge, predecessors, successor_edges
 from ouroboros.passes.loop_tests import home
 from ouroboros.passes.straighten import straighten
-from ouroboros.passes.unthread import join_work, move_test, recall, share_tests, unthread
+from ouroboros.passes.unthread import (
+    join_work,
+    move_test,
+    recall,
+    share_tests,
+    spell_out,
+    unthread,
+)
 from ouroboros.sleigh.types import OPCODES
 
 
@@ -327,6 +334,27 @@ def test_what_a_compiler_did_is_undone(
 
     changed(tmp_path, functions, change)
     assert dict(zip(functions, found, strict=True)) == functions
+
+
+# What each product in a function is of, where that is a number, once 0 is read for what is 0.
+ZEROS = {
+    "int n = b & 7; if (n == 0) b = a * n; return b;": [0],
+    "int n = b & 7; while (n) { a += b; n--; } g = a * n; return a;": [0],
+    # Another number is as well read as the variable, which is any number on the other side.
+    "int n = b & 7; if (n == 5) b = a * n; return b;": [None],
+    "int n = b & 7; if (n != 0) b = a * n; return b;": [None],
+}
+
+
+@needs_clang
+@pytest.mark.parametrize("body", ZEROS)
+def test_a_variable_that_is_zero_is_read_as_zero(tmp_path: Path, body: str) -> None:
+    with written(tmp_path, f"int g; long f(int a, int b) {{ {body} }}") as program:
+        region = lowered(program, "f")
+    straighten(region)
+    assert spell_out(region) == (0 in ZEROS[body])
+    products = [op for op in region.walk() if OPCODES[opcode_of(op) or 0] == "INT_MULT"]
+    assert [constant(op.operands[1]) for op in products] == ZEROS[body]
 
 
 @needs_clang

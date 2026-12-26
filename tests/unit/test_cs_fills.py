@@ -51,8 +51,7 @@ FILLED = {
     "for (int i = 0; i < 40; i++) t[i] = 32;": ("memset(t, 32, 40);"),
     # The count is 0 after the loop, but only once the pointer has been moved on by it.
     "for (; n; n--) *p++ = 0; g = n + *p;": (
-        "memset(param_1, 0, (uint64_t)param_3 * 4); param_1 += param_3; param_3 = 0; "
-        "g = (uint32_t)param_3 + *param_1;"
+        "memset(param_1, 0, (uint64_t)param_3 * 4); param_1 += param_3; g = *param_1;"
     ),
     "if (n) { for (;;) { *p++ = 0; if (n == 1) break; n--; } g = n; }": (
         "if (param_3 != 0) { memset(param_1, 0, (uint64_t)param_3 * 4); param_3 = 1; g = param_3; }"
