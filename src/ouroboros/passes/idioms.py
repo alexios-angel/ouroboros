@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from itertools import product
+from itertools import permutations, product
 from typing import cast
 
 from xdsl.dialects import cf
@@ -269,6 +269,24 @@ def sign_of(value: SSAValue, found: Scaled) -> int:
     return 0
 
 
+def rounded(name: str, first: SSAValue, second: SSAValue, size: int) -> tuple[SSAValue, int] | None:
+    """The `x` of `size` bytes and the divisor of C's division that a sum or a difference,
+    `name`, is in its low bytes: the quotient rounded down, plus one for a negative `x`."""
+    for top, sign, swapped in ((first, second, False), (second, first, True)):
+        found = scaled(top)
+        if found is None or not found.signed or size_of(found.x) != size or found.live < 8 * size:
+            continue
+        d, kind = divisor(found), sign_of(sign, found)
+        # The sign as a number, zero or one, is added.
+        if d is not None and name == "INT_ADD" and kind == 1:
+            return found.x, d
+        # The sign spread over the register, zero or minus one, is taken away.
+        # Taking the quotient from it instead negates: a division by the negative.
+        if d is not None and name == "INT_SUB" and kind == -1:
+            return found.x, -d if swapped else d
+    return None
+
+
 @rule(GROUP, "INT_SUB", "INT_ADD", "SUBPIECE")
 def signed_division(op: Compute, b: Builder) -> SSAValue | None:
     """The quotient rounded down, plus one for a negative `x`, is C's division."""
@@ -283,27 +301,62 @@ def signed_division(op: Compute, b: Builder) -> SSAValue | None:
     if name not in ("INT_ADD", "INT_SUB") or not isinstance(owner, Compute):
         return None
     first, second = owner.inputs
-    for top, sign, swapped in ((first, second, False), (second, first, True)):
-        found = scaled(top)
-        if (
-            found is None
-            or not found.signed
-            or size_of(found.x) != b.size
-            or found.live < 8 * b.size
-        ):
+    found = rounded(name, first, second, b.size)
+    return None if found is None else b.op("INT_SDIV", found[0], b.const(found[1]))
+
+
+# How many sums and products deep the terms of a sum are looked for.
+_DEEP = 6
+
+
+def terms_of(value: SSAValue, times: int = 1, depth: int = _DEEP) -> list[tuple[SSAValue, int]]:
+    """The values a sum is made of, each with how many times it is in it."""
+    owner, name = value.owner, name_of(value)
+    if (
+        not isinstance(owner, Compute)
+        or name not in ("INT_ADD", "INT_SUB", "INT_MULT")
+        or not depth
+    ):
+        return [(value, times)]
+    first, second = owner.inputs
+    if name == "INT_MULT":
+        known = constant(second)
+        if known is None:
+            return [(value, times)]
+        return terms_of(first, times * _signed(known, 8 * size_of(value)), depth - 1)
+    other = times if name == "INT_ADD" else -times
+    return terms_of(first, times, depth - 1) + terms_of(second, other, depth - 1)
+
+
+@rule(GROUP, "INT_SUB", "INT_ADD")
+def spread_division(op: Compute, b: Builder) -> SSAValue | None:
+    """`k * top - k * sign` is `k * (x / d)` where `top - sign` is `x / d`, also when they are
+    apart in a longer sum: `x - (x / 10) * 10` has the two halves of the quotient in it."""
+    terms = terms_of(op.result)
+    for (top, k), (sign, m) in permutations(terms, 2):
+        if abs(k) != abs(m):
             continue
-        d = divisor(found)
-        kind = sign_of(sign, found)
-        if d is None:
-            continue
-        # The sign as a number, zero or one, is added.
-        if name == "INT_ADD" and kind == 1:
-            return b.op("INT_SDIV", found.x, b.const(d))
-        # The sign spread over the register, zero or minus one, is taken away.
-        # Taking the quotient from it instead negates: a division by the negative.
-        if name == "INT_SUB" and kind == -1:
-            return b.op("INT_SDIV", found.x, b.const(-d if swapped else d))
+        found = rounded("INT_ADD" if k == m else "INT_SUB", top, sign, b.size)
+        if found is not None:
+            x, d = found
+            terms.remove((top, k))
+            terms.remove((sign, m))
+            quotient = b.op("INT_SDIV", x, b.const(abs(d)))
+            return summed([*terms, (quotient, k if d > 0 else -k)], b)
     return None
+
+
+def summed(terms: list[tuple[SSAValue, int]], b: Builder) -> SSAValue:
+    """The sum of values, each so many times, those that are taken away last."""
+    total: SSAValue | None = None
+    for value, times in sorted(terms, key=lambda term: term[1] < 0):
+        many = value if abs(times) == 1 else b.op("INT_MULT", value, b.const(abs(times)))
+        if total is None:
+            total = many if times > 0 else b.op("INT_2COMP", many)
+        else:
+            total = b.op("INT_ADD" if times > 0 else "INT_SUB", total, many)
+    assert total is not None
+    return total
 
 
 def biased(value: SSAValue, x: SSAValue) -> int | None:

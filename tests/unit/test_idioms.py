@@ -239,6 +239,7 @@ def test_the_rules_are_registered_and_the_pass_is_opt_in() -> None:
         "power_remainder",
         "remainder",
         "signed_division",
+        "spread_division",
         "unsigned_division",
         "whole_product",
     ]
@@ -273,6 +274,35 @@ def test_signed_division(size: int, d: int, form: str) -> None:
     after = rewritten(idioms.signed_division, before)
     assert is_division(after, "INT_SDIV", x, -d if form == "negated" else d)
     agree(before, after)
+
+
+def spread(whole: SSAValue, y: SSAValue, times: int, other: int) -> SSAValue:
+    """`y` and so many times each of the two halves of a quotient, one after the other."""
+    size, halves = bytes_of(whole), cast(Compute, whole.owner)
+    name = "INT_SUB" if match(whole, "INT_SUB") else "INT_ADD"
+    first, second = halves.inputs
+    total = op("INT_ADD", y, op("INT_MULT", first, const(times, size), size=size), size=size)
+    return op(name, total, op("INT_MULT", second, const(other, size), size=size), size=size)
+
+
+@pytest.mark.parametrize("size", WIDTHS)
+@pytest.mark.parametrize("times", (7, -7, 4))
+@pytest.mark.parametrize("form", ["subtract", "add", "negated"])
+def test_a_quotient_whose_halves_are_apart_in_a_sum(size: int, times: int, form: str) -> None:
+    x, y = unknown(size), unknown(size)
+    whole = signed_quotient(x, 7, form)
+    before = spread(whole, y, times, times)
+    after = rewritten(idioms.spread_division, before)
+    down = times < 0 if form != "negated" else times > 0
+    sides = match(after, "INT_SUB" if down else "INT_ADD")
+    assert sides is not None and sides[0] is y
+    many = match(sides[1], "INT_MULT")
+    assert many is not None and constant(many[1]) == abs(times)
+    assert is_division(many[0], "INT_SDIV", x, 7)
+    agree(before, after)
+    # Not so many times the one half as the other.
+    other = spread(whole, y, times, times + 1)
+    assert idioms.spread_division(cast(Compute, other.owner), Builder(size)) is None
 
 
 @pytest.mark.parametrize("size", (1, 2, 4))
