@@ -35,6 +35,7 @@ from ouroboros.dialects.pcode import (
     UndefOp,
     compute,
     constant,
+    size_of,
 )
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext
@@ -486,7 +487,8 @@ def trim_calls(
         if not isinstance(op, CallOp | CallIndOp) or op.inputs is None:
             continue
         called = callee_of(calls, op)
-        operation = arithmetic_of(called.name, integers[0][2]) if len(op.results) > 2 else None
+        paired = len(op.results) > 2
+        operation = arithmetic_of(called.name, size_of(op.results[0])) if paired else None
         if operation is not None:
             called = Called(called.name, EXACTLY, 4, 0)
         before = before_call(op)

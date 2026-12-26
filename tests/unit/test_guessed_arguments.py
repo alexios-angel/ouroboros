@@ -25,3 +25,12 @@ def test_what_a_call_left_in_a_register_is_no_argument_by_a_guess(way: int) -> N
     assert (after.arguments[0] is before.results[2]) == known
     assert isinstance(after.arguments[0].owner, UndefOp) != known
     assert find_pairs(region, targets) == ([4096] if known else [])
+
+
+def test_a_call_passes_nothing_in_registers_where_the_convention_has_none_for_it() -> None:
+    """32-bit x86 passes all on the stack, and gives back in two registers all the same."""
+    text = call("nothing", "nothing", "nothing", "nothing").replace("%a, %b", "%a, %b, %c")
+    text = text.replace("-> (i64, i64)", "-> (i64, i64, i64)")
+    region = function(NOTHING + text + back("a"))
+    trim_calls(region, answering(Called("__udivti3", EXACTLY, 2, 0)), [])
+    assert [len(op.operands) for op in region.walk() if op.name == "high.call"] == [0]
