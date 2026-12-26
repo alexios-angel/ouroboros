@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from ouroboros.api.objects import Address, AddressSpace
+from ouroboros.api.addresses import Address, AddressSpace
 from ouroboros.sleigh.decoder import (
     DecodeError,
     Language,

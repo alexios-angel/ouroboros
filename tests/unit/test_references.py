@@ -16,7 +16,7 @@ from tests.unit.test_flat_data import loaded
 from tests.unit.test_objects import run
 
 from ouroboros.api.flat import FlatProgramAPI
-from ouroboros.api.objects import Objects, Reference
+from ouroboros.api.objects import Objects
 from ouroboros.api.references import (
     Ref,
     References,
@@ -29,6 +29,7 @@ from ouroboros.api.references import (
     _touched,
     flow_type,
 )
+from ouroboros.api.symbols import Reference
 from ouroboros.sleigh.decoder import _HANDLE, _NEXT2, FlowFlag, Noted, decode
 from ouroboros.sleigh.types import (
     BRANCH,

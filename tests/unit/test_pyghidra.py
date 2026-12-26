@@ -33,6 +33,7 @@ from ouroboros.api.java import (
     IOException,
     UnsupportedOperationException,
 )
+from ouroboros.api.program import ReadOnlyException
 from ouroboros.api.project import DomainFile, Project, parts_of, remove, safe
 from ouroboros.db.program import ProgramDB
 
@@ -412,7 +413,7 @@ def test_a_program_is_saved_only_where_ghidra_saves_it(tmp_path: Path) -> None:
     (tmp_path / "proj" / "blob.ouro").chmod(0o444)
     with pyghidra.program_context(project, "/blob") as program:
         assert program.getDomainFile().isReadOnly() and not program.canSave()
-        with pytest.raises(objects.ReadOnlyException, match="File is read-only"):
+        with pytest.raises(ReadOnlyException, match="File is read-only"):
             program.save("read only", None)
 
 
@@ -429,7 +430,7 @@ def test_a_load_is_saved_once_into_its_project(tmp_path: Path) -> None:
         assert file.getParent() is None and file.isReadOnly() and file.getMetadata() == {}
         with pytest.raises(IOException, match="Cannot save to null project"):
             loaded.save()
-        with pytest.raises(objects.ReadOnlyException, match="File is read-only"):
+        with pytest.raises(ReadOnlyException, match="File is read-only"):
             program.save("no file", None)
     with builder.project(project).load() as results:
         loaded = results.getPrimary()

@@ -23,8 +23,10 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from ouroboros.api import java, objects
+from ouroboros.api import java
+from ouroboros.api.beans import Bean
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.program import Program
 from ouroboros.sleigh.specs import all_languages
 
 # The file that marks a folder as a project, the project's folder for work, and the end of
@@ -104,11 +106,11 @@ def parts_of(path: str) -> tuple[str, ...] | None:
 
 
 # The programs open, by their project file.
-OPEN: dict[Path, objects.Program] = {}
+OPEN: dict[Path, Program] = {}
 
 
 class Project(
-    objects.Bean,
+    Bean,
     java="ghidra.framework.model.Project",
     interface=True,
     impl="ghidra.framework.project.DefaultProject",
@@ -145,7 +147,7 @@ class Project(
 
 
 class ProjectData(
-    objects.Bean,
+    Bean,
     java="ghidra.framework.model.ProjectData",
     interface=True,
     impl="ghidra.framework.data.DefaultProjectData",
@@ -174,7 +176,7 @@ class ProjectData(
         return sum(1 for _ in descendant_files(self.getRootFolder()))
 
 
-class _Place(objects.Bean):
+class _Place(Bean):
     """A folder or a program of a project, by the project and the names on the way to it."""
 
     def __init__(self, project: Project, parts: tuple[str, ...]) -> None:
@@ -293,7 +295,7 @@ class DomainFile(
     def getMetadata(self) -> dict[str, str]:
         """What the program's file says of it, as Ghidra reads it from the file."""
         with FlatProgramAPI(self.file()) as api:
-            return metadata(objects.Program(api.currentProgram))
+            return metadata(Program(api.currentProgram))
 
     def getDomainObject(
         self,
@@ -301,7 +303,7 @@ class DomainFile(
         ok_to_upgrade: bool = True,
         ok_to_recover: bool = False,
         monitor: object = None,
-    ) -> objects.Program:
+    ) -> Program:
         """The program, opened for `consumer`, who releases it when done; one that is open
         already is that one."""
         program = OPEN.get(self.file()) or self._open()
@@ -310,19 +312,19 @@ class DomainFile(
         opened.consumers.append(consumer)
         return program
 
-    def _open(self) -> objects.Program:
+    def _open(self) -> Program:
         work = Path(tempfile.mkdtemp(prefix="ouro-"))
         copy = work / self.file().name
         kept = copy_program(self.file(), copy)
         api = FlatProgramAPI(copy)
         api.currentProgram.opened = Opened(api, work, self._project, self, kept)
-        program = objects.Program(api.currentProgram)
+        program = Program(api.currentProgram)
         OPEN[self.file()] = program
         return program
 
 
 class DomainFileProxy(
-    objects.Bean,
+    Bean,
     java="ghidra.framework.model.DomainFile",
     interface=True,
     impl="ghidra.framework.data.DomainFileProxy",
@@ -362,7 +364,7 @@ class DomainFileProxy(
         return {}
 
 
-def metadata(program: objects.Program) -> dict[str, str]:
+def metadata(program: Program) -> dict[str, str]:
     """What Ghidra's `DomainFile.getMetadata` gives of a program that `ouro` knows."""
     inner = program._inner
     language = inner.getLanguageID()
@@ -397,7 +399,7 @@ class Opened:
         name_bytes(self.file.file(), self.kept)
         self.api.currentProgram.changed = False
 
-    def save_as(self, file: DomainFile, program: objects.Program) -> None:
+    def save_as(self, file: DomainFile, program: Program) -> None:
         """Save the program as `file`, a new program of the project, with its bytes."""
         target = file.file()
         target.parent.mkdir(parents=True, exist_ok=True)

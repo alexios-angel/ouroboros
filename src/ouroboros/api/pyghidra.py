@@ -36,7 +36,8 @@ from types import ModuleType
 from typing import Any
 
 from ouroboros.analysis.scheduler import Scheduler
-from ouroboros.api import headless, java, objects
+from ouroboros.api import headless, java
+from ouroboros.api.beans import Bean
 from ouroboros.api.flat import FlatProgramAPI as Flat
 from ouroboros.api.flat import InvalidInputException, Monitor
 from ouroboros.api.java import (
@@ -45,6 +46,8 @@ from ouroboros.api.java import (
     JavaException,
     UnsupportedOperationException,
 )
+from ouroboros.api.objects import FlatProgramAPI, importable
+from ouroboros.api.program import Options, Program
 from ouroboros.api.project import (
     MARK,
     SUFFIX,
@@ -290,11 +293,11 @@ def _opened(
 
 
 @contextmanager
-def _open_program(*args: Any) -> Generator[objects.FlatProgramAPI]:
+def _open_program(*args: Any) -> Generator[FlatProgramAPI]:
     with _opened(*args) as (_root, api):
         if api is None:
             raise ValueError("open_program has no program: name a binary, or a program_name")
-        yield objects.FlatProgramAPI(objects.Program(api.currentProgram))
+        yield FlatProgramAPI(Program(api.currentProgram))
 
 
 def open_program(
@@ -307,7 +310,7 @@ def open_program(
     loader: Any = None,
     program_name: str | None = None,
     nested_project_location: bool = True,
-) -> AbstractContextManager[objects.FlatProgramAPI]:
+) -> AbstractContextManager[FlatProgramAPI]:
     """Open the binary's program in its project, as a context giving Ghidra's flat
     interface for it, as PyGhidra's legacy `open_program` does."""
     warnings.warn(
@@ -438,7 +441,7 @@ def open_project(path: str | Path, name: str, create: bool = False) -> Project:
 
 def consume_program(
     project: Project, path: str | Path, consumer: object = None
-) -> tuple[objects.Program, object]:
+) -> tuple[Program, object]:
     """The program at `path` in the project, opened for `consumer` (a new object when none is
     given), who releases it when done, as PyGhidra 3's `consume_program` gives it. Every
     file of a project of `ouro`'s is a program."""
@@ -451,7 +454,7 @@ def consume_program(
 
 
 @contextmanager
-def program_context(project: Project, path: str | Path) -> Generator[objects.Program]:
+def program_context(project: Project, path: str | Path) -> Generator[Program]:
     """The program at `path` in the project, released when the `with` block ends, as PyGhidra
     3's `program_context` gives it."""
     program, consumer = consume_program(project, path)
@@ -462,9 +465,7 @@ def program_context(project: Project, path: str | Path) -> Generator[objects.Pro
 
 
 @contextmanager
-def transaction(
-    program: objects.Program, description: str = "Unnamed Transaction"
-) -> Generator[int]:
+def transaction(program: Program, description: str = "Unnamed Transaction") -> Generator[int]:
     """A transaction on the program for the `with` block, by its number: what is done in it
     is kept when the block ends, and taken back when the block raises, as PyGhidra 3 has it."""
     number = program.startTransaction(description)
@@ -476,7 +477,7 @@ def transaction(
         program.endTransaction(number, kept)
 
 
-def analyze(program: objects.Program, monitor: Monitor | None = None) -> str:
+def analyze(program: Program, monitor: Monitor | None = None) -> str:
     """Analyse the program, in a transaction, until the analysis is done or the monitor is
     cancelled, as PyGhidra 3's `analyze` does; the analysis's log, which `ouro` keeps in the
     program instead (`ouro status`)."""
@@ -489,20 +490,20 @@ def analyze(program: objects.Program, monitor: Monitor | None = None) -> str:
     return ""
 
 
-def analysis_properties(program: objects.Program) -> objects.Options:
+def analysis_properties(program: Program) -> Options:
     """The program's options for Ghidra's analyzers, as PyGhidra 3 gives them."""
-    return program.getOptions(objects.Program.ANALYSIS_PROPERTIES)
+    return program.getOptions(Program.ANALYSIS_PROPERTIES)
 
 
-def program_info(program: objects.Program) -> objects.Options:
+def program_info(program: Program) -> Options:
     """The program's options of its information, as PyGhidra 3 gives them."""
-    return program.getOptions(objects.Program.PROGRAM_INFO)
+    return program.getOptions(Program.PROGRAM_INFO)
 
 
 def ghidra_script(
     path: str | Path,
     project: Project,
-    program: objects.Program | None = None,
+    program: Program | None = None,
     script_args: Sequence[str] = (),
     echo_stdout: bool = True,
     echo_stderr: bool = True,
@@ -550,9 +551,9 @@ def walk_project(
 
 def walk_programs(
     project: Project,
-    callback: Callable[[DomainFile, objects.Program], object],
+    callback: Callable[[DomainFile, Program], object],
     start: str | Path = "/",
-    program_filter: Callable[[DomainFile, objects.Program], bool] = lambda _file, _program: True,
+    program_filter: Callable[[DomainFile, Program], bool] = lambda _file, _program: True,
 ) -> None:
     """Call `callback` with each program under the folder `start`, opened, that
     `program_filter` takes, as PyGhidra 3's `walk_programs` does. Every file of a project of
@@ -566,14 +567,12 @@ def walk_programs(
     walk_project(project, each, start=start)
 
 
-class Loaded(objects.Bean, java="ghidra.app.util.opinion.Loaded"):
+class Loaded(Bean, java="ghidra.app.util.opinion.Loaded"):
     """One program a load made, as Ghidra's `Loaded` answers: by the name it was loaded under
     and the folder of the project it is to be saved in (`save`), and open until it is closed
     and every other user of it has released it."""
 
-    def __init__(
-        self, program: objects.Program, name: str, folder: str, project: Project | None
-    ) -> None:
+    def __init__(self, program: Program, name: str, folder: str, project: Project | None) -> None:
         self._program = program
         self._name = name
         self._folder = folder
@@ -596,7 +595,7 @@ class Loaded(objects.Bean, java="ghidra.app.util.opinion.Loaded"):
     def getProject(self) -> Project | None:
         return self._project
 
-    def getDomainObject(self, consumer: object = None) -> objects.Program:
+    def getDomainObject(self, consumer: object = None) -> Program:
         """The program, for `consumer` to release when done; with none, for as long as this
         is not closed."""
         if consumer is not None:
@@ -647,7 +646,7 @@ class Loaded(objects.Bean, java="ghidra.app.util.opinion.Loaded"):
     __str__ = toString
 
 
-class LoadResults(objects.Bean, java="ghidra.app.util.opinion.LoadResults"):
+class LoadResults(Bean, java="ghidra.app.util.opinion.LoadResults"):
     """What a load made, as Ghidra's `LoadResults` answers: the program loaded, then the
     libraries loaded with it; closed at the end of a `with` block."""
 
@@ -669,7 +668,7 @@ class LoadResults(objects.Bean, java="ghidra.app.util.opinion.LoadResults"):
     def getNonPrimary(self) -> list[Loaded]:
         return self._loaded[1:]
 
-    def getPrimaryDomainObject(self, consumer: object = None) -> objects.Program:
+    def getPrimaryDomainObject(self, consumer: object = None) -> Program:
         return self._loaded[0].getDomainObject(consumer)
 
     def size(self) -> int:
@@ -684,7 +683,7 @@ class LoadResults(objects.Bean, java="ghidra.app.util.opinion.LoadResults"):
             loaded.close()
 
 
-class Builder(objects.Bean, java="ghidra.app.util.importer.ProgramLoader$Builder"):
+class Builder(Bean, java="ghidra.app.util.importer.ProgramLoader$Builder"):
     """What a load is to be, as Ghidra's `ProgramLoader.Builder` is told it, one thing a
     method, each giving the builder back; `load` loads it, with `ouro headless`'s import."""
 
@@ -829,7 +828,7 @@ class Builder(objects.Bean, java="ghidra.app.util.importer.ProgramLoader$Builder
         api.currentProgram.changed = True
         folder = saved.parent.relative_to(top).as_posix()
         where = "/" if folder == "." else f"/{folder}/"
-        return Loaded(objects.Program(api.currentProgram), name, where, self._project)
+        return Loaded(Program(api.currentProgram), name, where, self._project)
 
 
 class ProgramLoader(java.Object, java="ghidra.app.util.importer.ProgramLoader"):
@@ -1000,7 +999,7 @@ def _console(api: Flat | None, project: Project | None) -> None:
     banner = "Python Interpreter for ouro, with Ghidra's script names\n"
     banner += f"Python {sys.version} on {sys.platform}"
     try:
-        with objects.importable(modules()):
+        with importable(modules()):
             code.interact(banner=banner, local=shell.namespace(), exitmsg="")
     finally:
         shell.release()

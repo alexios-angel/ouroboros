@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 from tests.support import DATA_BASE
 
+from ouroboros.api.addresses import Address, AddressSet
+from ouroboros.api.evaluator import evaluate
 from ouroboros.api.export import write
 from ouroboros.api.flat import (
     AddressFormatException,
@@ -21,16 +23,9 @@ from ouroboros.api.flat import (
     UnsupportedOperationException,
 )
 from ouroboros.api.java import ConcurrentModificationException
-from ouroboros.api.objects import (
-    Address,
-    AddressSet,
-    Objects,
-    Program,
-    SourceType,
-    SymbolTable,
-    SymbolType,
-    evaluate,
-)
+from ouroboros.api.objects import Objects
+from ouroboros.api.program import Program
+from ouroboros.api.symbols import SourceType, SymbolTable, SymbolType
 from ouroboros.core.registry import registry
 from ouroboros.db import schema
 from ouroboros.db.program import LIBRARY

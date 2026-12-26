@@ -19,8 +19,9 @@ from tests.support import (
 )
 
 from ouroboros.__main__ import main
+from ouroboros.api.addresses import Address, AddressFactory, AddressSpace
+from ouroboros.api.instructions import Register
 from ouroboros.api.java import Object
-from ouroboros.api.objects import Address, AddressFactory, AddressSpace, Register
 from ouroboros.api.script import Headless
 from ouroboros.api.script import run as run_script
 from ouroboros.sleigh.language import Space

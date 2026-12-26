@@ -8,7 +8,9 @@ from pathlib import Path
 from tests.support import CORPUS, DATA_BASE
 
 from ouroboros.api.flat import FlatProgramAPI
-from ouroboros.api.objects import Function, Program, SourceType
+from ouroboros.api.functions import Function
+from ouroboros.api.program import Program
+from ouroboros.api.symbols import SourceType
 from ouroboros.loaders.common import load_binary
 
 
