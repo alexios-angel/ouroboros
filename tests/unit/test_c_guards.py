@@ -229,6 +229,35 @@ def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
     assert "else { if (b()) { r(); return 1; } while (t())" in cases(last=lambda f: f.label("L1"))
 
 
+@pytest.mark.parametrize(
+    ("values", "returns", "wanted"),
+    [
+        ((1, 0), c.BOOL, "{ r(); return a(); }"),
+        ((0, 1), c.BOOL, "{ r(); if (a()) return 0; return 1; }"),
+        ((1, 1), c.BOOL, "{ r(); if (a()) return 1; return 1; }"),
+        ((1, 0), U32, "{ r(); if (a()) return 1; return 0; }"),
+    ],
+)
+def test_a_function_that_says_whether_a_test_holds_returns_it(
+    values: tuple[int, int], returns: c.IntType, wanted: str
+) -> None:
+    f = Built(returns=returns)
+    called(f)
+    with f.branch(f.call("a")):
+        leaving(values[0])(f)
+    leaving(values[1])(f)
+    assert " ".join(f.printed("c_guards").split()).endswith(f") {wanted}")
+
+
+def test_a_function_that_does_more_where_a_test_fails_does_not_return_it() -> None:
+    f = Built(returns=c.BOOL)
+    either(f, f.call("a"), partial(leaving(1), f), partial(called, f))
+    leaving(0)(f)
+    assert "if (a()) { return 1; } else { r(); } return 0;" in " ".join(
+        f.printed("c_guards").split()
+    )
+
+
 def choosing(case: str = "") -> str:
     """`if (y) { h(); v = w; } else { v = 7; }`, or what `case` says instead, as it is left."""
     f = Built()

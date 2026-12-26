@@ -250,6 +250,24 @@ def answer(leap: c.GotoOp, function: c.FuncOp) -> None:
         Rewriter.erase_op(ret)
 
 
+def tested(function: c.FuncOp) -> None:
+    """`if (t) return true; return false;` as `return t;`, at the end of a function that says
+    whether something holds."""
+    last = function.body.block.last_op
+    test = None if last is None else last.prev_op
+    if function.returns != c.BOOL or not isinstance(last, c.ReturnOp):
+        return
+    if not isinstance(test, c.IfOp) or test.otherwise.block.first_op is not None:
+        return
+    held = c.lone(test.then.block)
+    ways = [c.expression_of(op.value) for op in (held, last) if isinstance(op, c.ReturnOp)]
+    if [None if value is None else number(value) for value in ways] == [1, 0]:
+        ret = c.ReturnOp(regions=[Region()])
+        test.cond.move_blocks(ret.value)
+        Rewriter.erase_op(test)
+        Rewriter.replace_op(last, ret)
+
+
 @register_pass
 class Guards:
     """Has an arm with little to do leave, where nothing is left to do after its `if`."""
@@ -273,3 +291,5 @@ class Guards:
                 promoted(op)
             elif isinstance(op, c.IfOp):
                 usual_first(op)
+        for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
+            tested(function)
