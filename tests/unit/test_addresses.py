@@ -34,7 +34,8 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import ops_of
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.rules import match, name_of
+from ouroboros.passes.rules import Builder, match, name_of
+from ouroboros.passes.simplify import part_of_a_whole
 from ouroboros.passes.statements import Statements
 from ouroboros.passes.types import (
     Addresses,
@@ -222,6 +223,33 @@ def test_only_what_an_index_is_added_to_is_counted_from_the_array_after_it(
         assert isinstance(named, ConstOp)
     else:
         assert isinstance(named, high.SymbolOp) and said(named) == ("nums", -4, None)
+
+
+@pytest.mark.parametrize(
+    ("name", "number", "cut"),
+    [
+        ("INT_SUB", 0x10_4830, False),
+        ("INT_ADD", -0x10_4830, False),
+        # The numbers at either end of those a byte holds, signed or not, and those past them.
+        ("INT_ADD", 255, True),
+        ("INT_ADD", 256, False),
+        ("INT_ADD", -128, True),
+        ("INT_ADD", -129, False),
+        # No address is a mask.
+        ("INT_AND", 0x10_4830, True),
+    ],
+)
+def test_what_may_be_an_address_is_not_cut_before_it_has_a_name(
+    name: str, number: int, cut: bool
+) -> None:
+    """`size = end - text` with a `char` on the left reads the low byte of the difference."""
+    block = Block(arg_types=[int_type(8)])
+    by, first = ConstOp.of(number, 8), ConstOp.of(0, 4)
+    total = compute(OPCODE_NUMBERS[name], [block.args[0], by.result], 8)
+    low = compute(OPCODE_NUMBERS["SUBPIECE"], [total.result, first.result], 1)
+    block.add_ops([by, first, total, low])
+    made = part_of_a_whole(low, Builder(1))
+    assert (made is not None and name_of(made) == name) == cut
 
 
 def filled(start: int, before: int, width: int, first: str) -> Region:

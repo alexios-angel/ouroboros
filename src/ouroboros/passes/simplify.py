@@ -48,6 +48,7 @@ from ouroboros.passes.rules import (
 )
 from ouroboros.passes.simplify_regions import clean_regions
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
+from ouroboros.solver.expr import signed
 
 SUBPIECE = OPCODE_NUMBERS["SUBPIECE"]
 
@@ -155,6 +156,26 @@ def constants_added_twice_add_once(op: Compute, b: Builder) -> SSAValue | None:
     return None if left is None else b.op("INT_ADD", inner[0], b.const(left + right))
 
 
+def cut_changes(value: SSAValue, size: int) -> bool:
+    """Whether a constant is another number, signed or not, once cut to `size` bytes."""
+    known = constant(value)
+    if known is None:
+        return False
+    return not -1 << 8 * size - 1 <= signed(known, 8 * size_of(value)) < 1 << 8 * size
+
+
+def is_cut_by_parts(name: str, inner: Sequence[SSAValue], size: int) -> bool:
+    """Whether to take the low part of each input of an operation for that of its result."""
+    if name not in ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR"):
+        return False
+    # An addend the cut would change may be an address, which has no name yet.
+    if name in ("INT_ADD", "INT_SUB") and any(cut_changes(v, size) for v in inner):
+        return False
+    return any(
+        name_of(v) in ("INT_ZEXT", "INT_SEXT", "PIECE") or constant(v) is not None for v in inner
+    )
+
+
 @rule(GROUP, "SUBPIECE")
 def part_of_a_whole(op: Compute, b: Builder) -> SSAValue | None:
     whole, shift = op.inputs
@@ -194,14 +215,7 @@ def part_of_a_whole(op: Compute, b: Builder) -> SSAValue | None:
         if (first := constant(inner[1])) is not None:
             return b.op("SUBPIECE", inner[0], b.const(first + skip, 4))
     # The low part of a sum, product or bitwise result is that of the low parts.
-    elif (
-        skip == 0
-        and name in ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR")
-        and any(
-            name_of(v) in ("INT_ZEXT", "INT_SEXT", "PIECE") or constant(v) is not None
-            for v in inner
-        )
-    ):
+    elif skip == 0 and is_cut_by_parts(name, inner, size):
         zero = b.const(0, 4)
         return b.op(name, *(b.op("SUBPIECE", v, zero) for v in inner))
     return None

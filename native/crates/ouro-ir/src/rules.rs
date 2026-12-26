@@ -326,6 +326,17 @@ fn constants_added_twice_add_once(b: &mut Builder<'_>, op: OpId) -> Answer {
     Ok(Some(b.op(INT_ADD, &[inner[0], sum])))
 }
 
+/// Whether a constant is another number, signed or not, once cut to `size` bytes.
+fn cut_changes(function: &Function, value: ValueId, size: u32) -> Result<bool, Stop> {
+    let Some(known) = function.constant(value) else {
+        return Ok(false);
+    };
+    let all = mask(function.size_of(value)?).ok_or(Stop::NotRepeated("a wide constant"))?;
+    let kept = mask(size).ok_or(Stop::NotRepeated("a wide part"))?;
+    // Below zero, every bit from the part's sign on is set.
+    Ok(known > kept && known <= all - (kept >> 1_usize) - ONE)
+}
+
 fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (whole, shift) = two(&function[op].operands)?;
@@ -405,6 +416,14 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
                     widened || function.constant(*value).is_some()
                 }) =>
         {
+            // An addend the cut would change may be an address, which has no name yet.
+            if matches!(kind, INT_ADD | INT_SUB) {
+                for value in &inner {
+                    if cut_changes(function, *value, size)? {
+                        return Ok(None);
+                    }
+                }
+            }
             let zero = b.constant_of(ZERO, 4)?;
             let parts: Operands = inner
                 .iter()

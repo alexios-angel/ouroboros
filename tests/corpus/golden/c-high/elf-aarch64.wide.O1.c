@@ -94,6 +94,6 @@ int main(int argc, char **argv)
     uint64_t local_4 = local_2 + (uint64_t)(((uint128_t)(uint64_t)argc * 1000000007) >> 64);
     uint64_t local_5 = !carry64(local_2, (uint64_t)(((uint128_t)(uint64_t)argc * 1000000007) >> 64)) ? local_4 : local_4 + 1;
     uint32_t local_6 = -argc & 0x1f;
-    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), local_5 / 3 + local_5 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (0xdeadbeef >> local_6) | (0xdeadbeef << (32 - local_6)), (uint8_t)(popcount8(((uint8_t)argc - 1) * 239) + popcount8((uint8_t)(local_3 >> 8)) + popcount8((uint8_t)(local_3 >> 16)) + popcount8((uint8_t)(local_3 >> 24)) + popcount8((uint8_t)(local_3 >> 32)) + popcount8((uint8_t)(local_3 >> 40)) + popcount8((uint8_t)(local_3 >> 48)) + popcount8((uint8_t)(local_3 >> 56))), (uint32_t)hash(*argv));
+    printf("%llx %llu %f %f %x %d %x\n", (uint64_t)(((uint128_t)local_1 * 0x123456789abcdef) >> 64), local_5 / 3 + local_5 * 0x5555555555555555 + (int64_t)argc * 0x55555555693398ad, 3.0, (double)(0.5f + 1.25f * (float)argc), (0xdeadbeef >> local_6) | (0xdeadbeef << (32 - local_6)), (uint8_t)(popcount8((uint8_t)local_1 * 239) + popcount8((uint8_t)(local_3 >> 8)) + popcount8((uint8_t)(local_3 >> 16)) + popcount8((uint8_t)(local_3 >> 24)) + popcount8((uint8_t)(local_3 >> 32)) + popcount8((uint8_t)(local_3 >> 40)) + popcount8((uint8_t)(local_3 >> 48)) + popcount8((uint8_t)(local_3 >> 56))), (uint32_t)hash(*argv));
     return argc - 1;
 }

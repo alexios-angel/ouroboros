@@ -895,6 +895,32 @@ def test_the_other_groups_find_what_they_are_for(
     assert written_out(returned(left_by(build, groups, step))) == wanted
 
 
+@pytest.mark.parametrize(
+    ("opcode", "number", "wanted"),
+    [
+        # What is no other number in a byte, signed or not, is cut.
+        (ADD, 255, "INT_ADD(SUBPIECE(x, 0), 255)"),
+        (ADD, -128, "INT_ADD(SUBPIECE(x, 0), 128)"),
+        # Any other may be an address, and `(char)(p - a)` is asked for with all of it.
+        (ADD, 256, "SUBPIECE(INT_ADD(x, 256), 0)"),
+        (ADD, -129, "SUBPIECE(INT_ADD(x, 4294967167), 0)"),
+        # No address is a mask.
+        (AND, 0x1FF, "SUBPIECE(x, 0)"),
+    ],
+)
+def test_an_addend_is_cut_only_where_it_stays_the_same_number(
+    opcode: int, number: int, wanted: str
+) -> None:
+    def build(entry: Block) -> list[Operation]:
+        zero, by = ConstOp.of(0, 4), ConstOp.of(number, 4)
+        total = compute(opcode, (entry.args[0], by.result), 4)
+        low = compute(PART, (total.result, zero.result), 1)
+        wide = compute(WIDEN, (low.result,), 4)
+        return [zero, by, total, low, wide, func.ReturnOp(wide.result)]
+
+    assert written_out(returned(left_by(lambda: one_block(build), GROUPS))) == f"INT_ZEXT({wanted})"
+
+
 def high_half(
     top: int = ADD,
     inner: int = ADD,
