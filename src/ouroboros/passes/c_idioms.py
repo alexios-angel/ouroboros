@@ -232,6 +232,37 @@ def logical(select: c.SelectOp, returns: Attribute) -> None:
     drop(given)
 
 
+def tested(op: c.BinaryOp) -> None:
+    """A truth made a number and compared with 0 as the truth, and a choice with 0 that
+    is compared with 0 as `joined` writes it."""
+    symbol = op.op.data
+    if symbol not in ("==", "!=") or op.floating is not None or number(op.rhs) != 0:
+        return
+    if (held := truth(op.lhs)) is not None:
+        op.result.replace_all_uses_with(held if symbol == "!=" else negated(held))
+        drop(op.result)
+    elif isinstance(select := op.lhs.owner, c.SelectOp) and 0 in map(number, select.operands[1:]):
+        joined(op, select)
+
+
+def joined(op: c.BinaryOp, select: c.SelectOp) -> None:
+    """`(t ? x : 0) != 0` as `t && x != 0` and `(t ? x : 0) == 0` as `!t || x == 0`, and
+    the same with the arms the other way round: each works out `x` exactly when the choice
+    would."""
+    symbol, zero = op.op.data, op.rhs
+    test, then, otherwise = select.operands
+    last = number(otherwise) == 0
+    left = test if last == (symbol == "!=") else negated(test)
+    right = c.BinaryOp(
+        operands=[then if last else otherwise, zero],
+        properties={"op": StringAttr(symbol)}, result_types=[c.BOOL],
+    )  # fmt: skip
+    both = StringAttr("&&" if symbol == "!=" else "||")
+    made = c.BinaryOp(operands=[left, right.result], properties={"op": both}, result_types=[c.BOOL])
+    Rewriter.replace_op(op, [right, made])
+    drop(select.result)
+
+
 def turns_freely(value: SSAValue) -> bool:
     """Whether `negated` turns a truth over without making a `!`."""
     op = value.owner
@@ -425,7 +456,8 @@ def unneeded(cast: c.CastOp, bits: int) -> bool:
 class Operators:
     """Writes C's operators where they say more: `x op= y`, `x++` or `x--` for an
     assignment that reads the place it writes, `&&` or `||` for a choice between a truth
-    and 0 or 1, `!` taken into the comparisons it turns over, a number compared with
+    and 0 or 1 or for one with 0 that is compared with 0, a truth for one compared with
+    0, `!` taken into the comparisons it turns over, a number compared with
     something else on the right, and no cast where C makes it anyway, where the function
     of the printf family it is given to reads the same without it, on an index that
     keeps its number, or between a cast and what it is given where converting straight
@@ -448,6 +480,7 @@ class Operators:
             elif isinstance(op, c.BinaryOp):
                 mirrored(op)
                 stepped_first(op)
+                tested(op)
             elif isinstance(op, c.CastOp) and through(op):
                 implied(op, returns)
             elif isinstance(op, c.SubscriptOp):
