@@ -410,6 +410,53 @@ KNOWN = {
         "param_2; } g = local_1; return (int32_t)(local_1 * local_1);"
     ),
 }
+BEFORE = {
+    # What an inner test cannot set itself is set before the outer one, where only they ask,
+    "g = b; h = 1; if (a > 3) { int v = a ^ b; if ((v < g) != (v < 7)) h = v; } return h;": (
+        "g = param_2; h = 1; int32_t local_1 = param_1 ^ param_2; if (param_1 > 3 && "
+        "(uint32_t)(local_1 < (int32_t)g) != (uint32_t)(local_1 < 7)) { h = local_1; } return "
+        "(int32_t)h;"
+    ),
+    # but not what is read behind them, or by the next turn of a loop,
+    "g = b; h = 1; int v = 5; if (a > 3) { v = a ^ b; if ((v < g) != (v < 7)) h = 2; } return h +"
+    " v;": (
+        "g = param_2; h = 1; int32_t local_1 = 5; if (param_1 > 3) { local_1 = param_1 ^ param_2;"
+        " if ((uint32_t)(local_1 < (int32_t)g) != (uint32_t)(local_1 < 7)) { h = 2; } } return "
+        "(int32_t)(h + local_1);"
+    ),
+    "int v = 5; h = 0; for (int i = 0; i < b; i++) if (a > i) { int w = v + 1; v = i ^ b; if ((v "
+    "< w) != (v < 7)) h += w * v; } return h;": (
+        "h = 0; int32_t local_2 = 5; for (int32_t local_1 = 0; local_1 < param_2; local_1++) { if"
+        " (local_1 >= param_1) continue; int32_t local_3 = local_2 + 1; local_2 = local_1 ^ "
+        "param_2; if ((uint32_t)(local_2 < local_3) != (uint32_t)(local_2 < 7)) { h += local_3 * "
+        "local_2; } } return (int32_t)h;"
+    ),
+    # or what a test may have to keep the program from.
+    "g = b; h = 1; if (a != 0) { int v = b / a; if ((v < g) != (v < 7)) h = v; } return h;": (
+        "g = param_2; h = 1; if (param_1 == 0) return (int32_t)h; int32_t local_1 = param_2 / "
+        "param_1; if ((uint32_t)(local_1 < (int32_t)g) != (uint32_t)(local_1 < 7)) { h = local_1;"
+        " } return (int32_t)h;"
+    ),
+    "g = b; m[0] = m[1] = a; h = 1; if (a > 3) { int v = m[a & 1]; if ((v < g) != (v < 7)) h = v;"
+    " } return h;": (
+        "g = param_2; ((uint32_t *)m)[1] = param_1; *(uint32_t *)m = param_1; h = 1; if (param_1 "
+        "<= 3) return (int32_t)h; int32_t local_1 = ((uint32_t *)m)[param_1 & 0x1]; if "
+        "((uint32_t)(local_1 < (int32_t)g) != (uint32_t)(local_1 < 7)) { h = local_1; } return "
+        "(int32_t)h;"
+    ),
+    "g = b; h = 1; if (a > 3) { g = 4; int v = a ^ b; if ((v < h) != (v < 7)) h = v; } return h;": (
+        "g = param_2; h = 1; if (param_1 <= 3) return (int32_t)h; g = 4; int32_t local_1 = "
+        "param_1 ^ param_2; if ((uint32_t)(local_1 < (int32_t)h) != (uint32_t)(local_1 < 7)) { h "
+        "= local_1; } return (int32_t)h;"
+    ),
+    # An `else if` stays one.
+    "g = b; h = 1; if (a > 3) g = 5; else if (b > 3) { int v = a ^ b; if ((v < g) != (v < 7)) h ="
+    " v; } return h;": (
+        "g = param_2; h = 1; if (param_1 > 3) { g = 5; return (int32_t)h; } if (param_2 <= 3) "
+        "return (int32_t)h; int32_t local_1 = param_1 ^ param_2; if ((uint32_t)(local_1 < "
+        "(int32_t)g) != (uint32_t)(local_1 < 7)) { h = local_1; } return (int32_t)h;"
+    ),
+}
 TABLES = {
     "asked": ASKED,
     "rows": ROWS,
@@ -419,6 +466,7 @@ TABLES = {
     "repeated": REPEATED,
     "same": SAME,
     "known": KNOWN,
+    "before": BEFORE,
 }
 
 
@@ -452,6 +500,26 @@ def test_a_number_known_only_where_nothing_sets_the_variable_or_jumps_in() -> No
     assert "v = 6" not in known_arm(lambda f, x: f.statement(f.call("g", f.read(x))))
     assert "v = 6" in known_arm(lambda f, x: f.statement(f.assign(x, f.call("g"))))
     assert "v = 6" in known_arm(lambda f, x: f.label("L"))
+
+
+def test_a_variable_is_set_before_two_tests_only_where_nothing_else_reads_it() -> None:
+    def tested(behind: bool = False, before: bool = False) -> str:
+        """`if (x) { v = x + 3; if (v != v) s(); }`, `v` read `behind` it or `before` that."""
+        f = Built()
+        x, v, w = (f.local(name) for name in "xvw")
+        with f.branch(f.read(x)):
+            if before:
+                f.statement(f.assign(w, f.binary("+", f.read(v), f.const(1))))
+            f.statement(f.assign(v, f.binary("+", f.read(x), f.const(3))))
+            with f.branch(f.binary("!=", f.read(v), f.read(w if before else v))):
+                f.statement(f.call("s"))
+        if behind:
+            f.statement(f.call("t", f.read(v)))
+        return f.printed("c_flat")
+
+    assert "    v = x + 3;\n    if (x && v != v) {" in tested()
+    assert "    if (x) {\n        v = x + 3;\n" in tested(behind=True)
+    assert "    if (x) {\n        w = v + 1;\n        v = x + 3;\n" in tested(before=True)
 
 
 def asked_and_begun(asks: str, sets: str) -> bool:

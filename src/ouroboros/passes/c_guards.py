@@ -8,7 +8,7 @@ holds less is the one to stand in the `if`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence, Set
+from collections.abc import Iterable, Set
 from itertools import takewhile
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp
@@ -17,21 +17,18 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
-from ouroboros.passes.c_flat import holding, whole
+from ouroboros.passes.c_flat import holding, usual, whole
 from ouroboros.passes.c_idioms import LOOPS, number, taken, tree, variable
 from ouroboros.passes.c_leaps import onward
-from ouroboros.passes.c_loops import always_works, promoted
+from ouroboros.passes.c_loops import promoted
 from ouroboros.passes.c_variables import (
-    Live,
     Lives,
     assignment,
     away,
-    effects,
     emptied,
     last_calls,
     lives_of,
     swapped,
-    work_of,
 )
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import depth, nests
@@ -40,8 +37,6 @@ from ouroboros.passes.cs_parts import depth, nests
 SHORT = 4
 # How many operations a statement before a `return` may hold to be written twice with it.
 STEP = 8
-# How many operations a value may take that a variable is set to before a test, needed or not.
-USUAL = 5
 
 
 def links(branch: c.IfOp) -> list[c.IfOp]:
@@ -196,24 +191,6 @@ def one_more_case(branch: c.IfOp, ends: Set[Operation]) -> None:
     for op in rest:
         op.detach()
     branch.otherwise.block.add_ops(rest)
-
-
-def usual(statements: Sequence[Operation], test: Region) -> Live | None:
-    """The variables that statements set, where they do nothing else and can as well be done
-    before a test: it uses none of them and does not change what they are set to."""
-    asked = list(test.walk())
-    used = {value for op in asked for value in op.operands}
-    changes = effects(asked)
-    found: set[SSAValue] = set()
-    for statement in statements:
-        made = assignment(statement)
-        work = [] if made is None else work_of(made)
-        if made is None or made.place in used or not always_works(work):
-            return None
-        if len(work) > USUAL or (changes and any(isinstance(op, c.ReadOp) for op in work)):
-            return None
-        found.add(made.place)
-    return frozenset(found)
 
 
 def usual_first(branch: c.IfOp, lives: Lives) -> None:

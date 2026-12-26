@@ -9,7 +9,7 @@ loop's test. A way that changes nothing is not written. Two tests that lead to t
 
 from __future__ import annotations
 
-from collections.abc import Set
+from collections.abc import Sequence, Set
 from typing import TypeGuard, cast
 
 from xdsl.dialects.builtin import ModuleOp, StringAttr
@@ -33,8 +33,9 @@ from ouroboros.passes.c_idioms import (
     variable,
 )
 from ouroboros.passes.c_leaps import leapt
-from ouroboros.passes.c_loops import equal, meets, set_inside, statements_before
+from ouroboros.passes.c_loops import always_works, equal, meets, set_inside, statements_before
 from ouroboros.passes.c_variables import (
+    Live,
     apart,
     assignment,
     away,
@@ -52,6 +53,8 @@ from ouroboros.passes.cs_parts import nests
 
 # How many operations the question may take that is asked again after a loop it ends.
 QUESTION = 6
+# How many operations a value may take that a variable is set to before a test, needed or not.
+USUAL = 5
 
 
 def both(first: Region, symbol: str, second: Region) -> None:
@@ -95,13 +98,53 @@ def begins(branch: c.IfOp) -> bool:
     return branch.prev_op is None
 
 
+def usual(statements: Sequence[Operation], test: Region) -> Live | None:
+    """The variables that statements set, where they do nothing else and can as well be done
+    before a test: it uses none of them and does not change what they are set to."""
+    asked = list(test.walk())
+    used = {value for op in asked for value in op.operands}
+    changes = effects(asked)
+    found: set[SSAValue] = set()
+    for statement in statements:
+        made = assignment(statement)
+        work = [] if made is None else work_of(made)
+        if made is None or made.place in used or not always_works(work):
+            return None
+        if len(work) > USUAL or (changes and any(isinstance(op, c.ReadOp) for op in work)):
+            return None
+        found.add(made.place)
+    return frozenset(found)
+
+
+def set_before(branch: c.IfOp, statements: list[Operation]) -> bool:
+    """Have what an `if` begins by setting set before it, where only the `if` asks for that:
+    `if (a) { v = x + 1; if (b) ... }` as `v = x + 1; if (a) { if (b) ... }`."""
+    places, held = usual(statements, branch.cond), list(branch.walk())
+    block = branch.parent_block()
+    if places is None or block is None or not nests(branch):
+        return False
+    for place in places:
+        used = [op for op in held if place in op.operands]
+        # A turn of a loop may ask first for what the one before it set.
+        if not isinstance(place.owner, c.LocalOp) or not isinstance(used[0], c.AssignOp):
+            return False
+        if any(use.operation not in used for use in place.uses):
+            return False
+    for one in statements:
+        one.detach()
+    block.insert_ops_before(statements, branch)
+    return True
+
+
 def joined(branch: c.IfOp) -> bool:
     """`if (a) { if (b) { s; } }` as `if (a && b) { s; }`, and `if (a) { x = f(); if (x < 0) {
     s; } }` as `if (a && (x = f()) < 0) { s; }`."""
     inner = branch.then.block.last_op
     if not isinstance(inner, c.IfOp) or branch.otherwise.block.first_op is not None:
         return False
-    if inner.otherwise.block.first_op is not None or not begins(inner):
+    if inner.otherwise.block.first_op is not None:
+        return False
+    if not begins(inner) and not set_before(branch, statements_before(inner)):
         return False
     both(branch.cond, "&&", inner.cond)
     held = taken(inner.then.block)
