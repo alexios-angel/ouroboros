@@ -92,6 +92,35 @@ SHAPES = {
     "a whole number": (SUM + back("n", "xmm"), None, 2, None),
     # Nothing reads the other number, so what it was made of is no parameter.
     "a whole number beside one worked out": (LOW + TWICE + SUM + back("n", "r"), None, 2, None),
+    # The other register is where an address was worked out, and nothing reads the number.
+    "a number, and an address used on the way": (
+        '%r = "pcode.load"(%address) : (i64) -> i64\n' + back("address", "r"), None, 0, 8,
+    ),
+    "a number stored, and an address used on the way": (
+        '%r = "pcode.load"(%address) : (i64) -> i64\n' + store("rdi", "r")
+        + back("address", "r"), None, 1, None,
+    ),
+    "a number a call gave, and an address used on the way": (
+        '%r = "pcode.load"(%address) : (i64) -> i64\n' + store("address", "eight")
+        + '%c = "high.call"(%r) <{callee = "f", returns_real}> : (i64) -> i64\n'
+        + back("address", "c"), None, 0, None,
+    ),
+    "a sum of a loop, and the address it stepped": (
+        "cf.br ^turn(%address, %half : i64, i64)\n^turn(%p: i64, %s: i64):\n"
+        '%v = "pcode.load"(%p) : (i64) -> i64\n'
+        '%r = "pcode.float_add"(%s, %v) : (i64, i64) -> i64\n'
+        '%n = "pcode.int_add"(%p, %eight) : (i64, i64) -> i64\n'
+        '%t = "pcode.bool"(%rdi) : (i64) -> i1\n'
+        "cf.cond_br %t, ^turn(%n, %r : i64, i64), ^end\n^end:\n" + back("n", "r"), None, 1, 8,
+    ),
+    "a sum of a loop tested first, and the address it stepped": (
+        "cf.br ^turn(%address, %half : i64, i64)\n^turn(%p: i64, %s: i64):\n"
+        '%t = "pcode.bool"(%rdi) : (i64) -> i1\ncf.cond_br %t, ^body, ^end\n^body:\n'
+        '%v = "pcode.load"(%p) : (i64) -> i64\n'
+        '%r = "pcode.float_add"(%s, %v) : (i64, i64) -> i64\n'
+        '%n = "pcode.int_add"(%p, %eight) : (i64, i64) -> i64\n'
+        "cf.br ^turn(%n, %r : i64, i64)\n^end:\n" + back("p", "s"), None, 1, 8,
+    ),
     "a whole number made of one": (
         LOW + TWICE + '%n = "pcode.trunc"(%r) : (i64) -> i64\n' + back("n", "r"), [0], 1, None,
     ),

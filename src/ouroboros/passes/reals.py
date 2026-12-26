@@ -144,6 +144,32 @@ class Web:
             address = sides[0]
         return isinstance(address.owner, InputOp) and address.owner.varnode.key == self.pointer
 
+    def used(self) -> bool:
+        """Whether something reads a value of the web for itself, or a constant of it, or
+        is handed one by a branch."""
+        constants = (leaf for leaf in self.leaves if constant(leaf) is not None)
+        uses = (use.operation for leaf in constants for use in leaf.uses)
+        if self.readers() or not all(map(hands_on, uses)):
+            return True
+        branches = [
+            (use.operation, value)
+            for value in self.members
+            for use in value.uses
+            if isinstance(use.operation, BRANCHES)
+        ]
+        return any(not self.members.issuperset(taken_from(*each)) for each in branches)
+
+    def only_handed_on(self) -> bool:
+        """Whether the function makes every value of the web and reads it for nothing but to
+        make another and to hand it on. A compiler leaves out what nobody reads, so
+        somebody after the function does."""
+        made = all(
+            constant(leaf) is not None or (shows_real(leaf) and not gives_real(leaf))
+            for leaf in self.leaves
+        )
+        readers = self.readers(framed=True)
+        return made and all(op.results and op.results[0] in self.members for op in readers)
+
     def width(self) -> int:
         """How wide the floating-point number is that the web shows: 0 when it shows none."""
         return max((size_of(leaf) for leaf in self.leaves if shows_real(leaf)), default=0)
@@ -212,6 +238,8 @@ def result_width(region: Region, result: Key | None, how: Reals) -> int:
     # The register for whole numbers may only have been the way to the other one.
     own = [leaf for leaf in made if constant(leaf) is not None or leaf not in real.leaves]
     if not own or any(name_of(leaf) in MAKES_REAL for leaf in own):
+        return width
+    if whole.used() and real.only_handed_on():
         return width
     if all(isinstance(leaf.owner, ANY_CALL) for leaf in own):
         return 0 if real.readers() else width
