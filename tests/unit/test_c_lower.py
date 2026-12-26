@@ -346,6 +346,16 @@ def test_a_call_hands_over_what_the_function_takes(tmp_path: Path) -> None:
 
 
 @needs_clang
+def test_a_call_of_a_library_hands_over_what_its_header_says(tmp_path: Path) -> None:
+    source = """int read(), getpid(), printf(), one(int x);
+    int f(int a) { return read(a) + getpid(a) + printf("%d", a) + one(a); }"""
+    with written(tmp_path, source) as program:
+        calls = [op for op in operations(program, "f") if isinstance(op, high.CallOp)]
+    made = [(op.callee.data, len(op.arguments)) for op in calls]
+    assert made == [("read", 3), ("getpid", 0), ("printf", 2), ("one", 1)]
+
+
+@needs_clang
 def test_a_function_gives_what_is_said_of_it_on_every_way_out(tmp_path: Path) -> None:
     source = "int x; int none(int a) { x = a; } int some(int a) { if (a) return 1; }"
     with written(tmp_path, source) as program:

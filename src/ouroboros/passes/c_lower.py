@@ -60,6 +60,7 @@ from ouroboros.loaders.c_types import (
 from ouroboros.passes.c_source import Unsupported, described, types_of
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.lift import module_of
+from ouroboros.passes.prototype import library_function
 from ouroboros.passes.simplify import simplify
 from ouroboros.passes.ssa import promote
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -695,8 +696,12 @@ class Lowering(Values):
         return room, Pointer(kind)
 
     def fitted(self, name: str, given: list[tuple[SSAValue, Type]]) -> list[tuple[SSAValue, Type]]:
-        """The arguments one of the program's own functions takes, of those a call without a
-        prototype hands it: one it does not take is left out, and one left out is 0."""
+        """The arguments a function takes, of those a call without a prototype hands it: one
+        it does not take is left out, and one left out is 0."""
+        library = library_function(self.program, name)
+        if library is not None:
+            given = given + [(self.const(0, 8), LONG)] * (len(library.takes) - len(given))
+            return given if library.variadic else given[: len(library.takes)]
         function = self.program.function_named(name)
         if function is None or function.thunk or not function.signature:
             return given
