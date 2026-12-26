@@ -364,6 +364,23 @@ def test_a_stub_that_sets_an_argument_first_is_a_function(
             analysis.close()
 
 
+@pytest.mark.parametrize("named", [False, True])
+def test_a_function_that_only_jumps_to_an_import_keeps_a_name_of_its_own(
+    tmp_path: Path, named: bool
+) -> None:
+    options: dict[str, str | int] = {"language": X64, "base": 0x1000, "compiler": "gcc"}
+    binary = code(tmp_path, bytes.fromhex("ff25 fa0f0000"))  # jmp qword ptr [rip + 0xffa]
+    load_binary(binary, tmp_path / "p.ouro", options=options).close()
+    with ProgramDB(tmp_path / "p.ouro", binary) as program:
+        program.add_import(0x2000, "atoi")
+        program.add_function(0x1000, "z")
+        if named:
+            program.add_symbol(0x1000, "z", "function")
+    with analysed(tmp_path, binary) as analysis:
+        function = analysis.program.function_at(0x1000)
+        assert function is not None and function.name == ("z" if named else "atoi")
+
+
 def test_profile_follows_the_target_not_the_host() -> None:
     linux = profile_for(X64, "linux")
     windows = profile_for(X64, "windows")

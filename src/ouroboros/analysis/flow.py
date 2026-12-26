@@ -152,9 +152,9 @@ class FunctionAnalyzer:
         thunk = thunk_target(analysis, entry)
         if thunk is not None and function.thunk != thunk:
             program.set_function(entry, thunk=thunk)
-            # A mangled import goes by the identifier chosen for it.
+            # A mangled import goes by its identifier, and what has a name of its own by that.
             shown = program.meta(f"cname.{thunk}", thunk)
-            if function.name != shown:
+            if function.name != shown and not program.symbols_at(entry):
                 program.rename_function(entry, shown)
 
         hop = program.trampoline_at(entry)
