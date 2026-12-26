@@ -65,6 +65,7 @@ HIGH_PASSES = (
     "narrow",
     "c_library",
     "operators",
+    "c_casts",
     "loops",
     "c_main",
     "branches",

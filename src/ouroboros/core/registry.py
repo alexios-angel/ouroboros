@@ -101,6 +101,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.clike.narrow",
     "ouroboros.passes.c.main",
     "ouroboros.passes.c.library",
+    "ouroboros.passes.c.casts",
     "ouroboros.passes.c.convert",
     "ouroboros.passes.clike.abstractions",
     "ouroboros.passes.clike.parts",

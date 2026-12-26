@@ -44,7 +44,7 @@ class Turn(Built):
             for each in last:
                 self.statement(each(self))
         self.returning(after(self) if after else self.const(0))
-        printed = self.printed("operators", "loops")
+        printed = self.printed("operators", "c_casts", "loops")
         return " ".join(printed.split()).partition("uint32_t y; ")[2]
 
 
@@ -494,7 +494,7 @@ class Count(Turn):
                 self.jump(clike.BreakOp)
             self.statement(last(self))
         self.returning(after(self) if after else self.const(0))
-        text = " ".join(self.printed("operators", "loops").split())
+        text = " ".join(self.printed("operators", "c_casts", "loops").split())
         return text.partition("s(")[2].removesuffix(" return 0; }").removesuffix(" }").rstrip(";")
 
 

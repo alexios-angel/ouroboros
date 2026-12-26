@@ -12,9 +12,6 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, SSAValue
 from xdsl.rewriter import Rewriter
 
-import ouroboros.abi.printf as printf
-from ouroboros.abi import prototypes
-from ouroboros.abi.libraries import library_function
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
 from ouroboros.dialects.clike import OPPOSITE
@@ -33,9 +30,6 @@ COMPOUND = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
 COMMUTES = frozenset({"+", "*", "&", "|", "^"})
 # A comparison, and the one that asks the same with its sides the other way round.
 MIRRORED = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
-# Operators that convert both sides to one type before they are worked out; a shift
-# does not.
-CONVERTED = COMPOUND - {"<<", ">>"} | frozenset(MIRRORED)
 
 
 def compound(assign: clike.AssignOp) -> None:
@@ -92,7 +86,7 @@ def stepped_first(total: clike.BinaryOp) -> None:
         drop(one)
 
 
-def logical(select: clike.SelectOp, returns: Attribute) -> None:
+def logical(select: clike.SelectOp) -> None:
     """`t ? 1 : u` as `t || u` and `t ? u : 0` as `t && u`, and `t ? 0 : u` and
     `t ? u : 1` as the same with `t` turned over, where `u` is a truth: each works out
     `u` exactly when the choice would. It is made a number again where `u` was."""
@@ -115,7 +109,6 @@ def logical(select: clike.SelectOp, returns: Attribute) -> None:
     else:
         whole = clike.CastOp(operands=[made.result], result_types=[select.result.type])
         Rewriter.replace_op(select, [made, whole])
-        implied(whole, returns)
     drop(constant)
     drop(given)
 
@@ -187,34 +180,6 @@ def mirrored(op: clike.BinaryOp) -> None:
         op.properties["op"] = StringAttr(MIRRORED[symbol])
 
 
-def implied(op: clike.CastOp, returns: Attribute) -> None:
-    """A cast from one whole number to another marked as one C makes anyway, so that it
-    is not written: of all of what is assigned to a place, or given back by a function,
-    where converting straight to the type of the place, or of what the function gives
-    back, gives the same, which C then does; and of one side of an operator, widened to
-    at least an `int` of the type of a variable on the other side, which C widens in the
-    same way before it works the operator out."""
-    inner, kind = clike.bare(op.operand.type), op.result.type
-    if not isinstance(inner, clike.IntType) or not isinstance(kind, clike.IntType):
-        return
-    user = next((use.operation for use in op.result.uses), None)
-    if isinstance(user, clike.AssignOp) and not user.op.data:
-        wanted = clike.held(user.place)
-    elif isinstance(user, clike.YieldOp) and isinstance(user.parent_op(), clike.ReturnOp):
-        wanted = returns
-    elif isinstance(user, clike.BinaryOp) and inner.bits.data < kind.bits.data >= 32:
-        if beside(user, op.result) != kind:
-            return
-        wanted = kind
-    else:
-        return
-    if not straight(wanted, kind, inner):
-        return
-    if wanted != kind:
-        Rewriter.replace_value_with_new_type(op.result, wanted)
-    op.properties["implicit"] = IntAttr(1)
-
-
 def keeps_every(kind: Attribute, given: Attribute) -> bool:
     """Whether every number of the whole number type `given` is one of `kind` too, so
     that converting one to `kind` keeps it. A truth is a number of one bit here, which
@@ -240,38 +205,20 @@ def straight(kind: Attribute, middle: Attribute, given: Attribute) -> bool:
     return middle.bits.data >= kind.bits.data or keeps_every(middle, given)
 
 
-def through(op: clike.CastOp) -> bool:
+def through(op: clike.CastOp) -> None:
     """A cast of a cast made one where `straight` says it converts the same, and no cast
-    at all where what the inner cast is given is of the outer type. Whether `op` is
-    still there."""
+    at all where what the inner cast is given is of the outer type."""
     inner = op.operand.owner
     if not isinstance(inner, clike.CastOp):
-        return True
+        return
     given = clike.bare(inner.operand.type)
     if not straight(op.result.type, inner.result.type, given):
-        return True
+        return
     op.operands[0] = inner.operand
     drop(inner.result)
-    if given != op.result.type:
-        return True
-    op.result.replace_all_uses_with(op.operand)
-    Rewriter.erase_op(op)
-    return False
-
-
-def kept(cast: clike.CastOp) -> bool:
-    """Whether a cast between whole numbers keeps the number it is given: of a type every
-    number of which is one of its own, or masked to fewer bits than make it negative."""
-    kind, given = cast.result.type, clike.bare(cast.operand.type)
-    if keeps_every(kind, given):
-        return True
-    masked = cast.operand.owner
-    if not isinstance(kind, clike.IntType) or not isinstance(given, clike.IntType):
-        return False
-    if not isinstance(masked, clike.BinaryOp) or masked.op.data != "&":
-        return False
-    mask = number(masked.rhs)
-    return mask is not None and 0 <= mask < 1 << (kind.bits.data - kind.signed.data)
+    if given == op.result.type:
+        op.result.replace_all_uses_with(op.operand)
+        Rewriter.erase_op(op)
 
 
 def dereferenced(op: clike.DerefOp) -> None:
@@ -284,81 +231,20 @@ def dereferenced(op: clike.DerefOp) -> None:
     made = clike.SubscriptOp(operands=[sum_.lhs, sum_.rhs], result_types=[op.result.type])
     Rewriter.replace_op(op, made)
     Rewriter.erase_op(sum_)
-    indexed(made)
-
-
-def indexed(op: clike.SubscriptOp) -> None:
-    """No cast on an index that keeps the number it is given, as C indexes by the
-    number."""
-    while isinstance(cast := op.index.owner, clike.CastOp) and kept(cast):
-        op.operands[1] = cast.operand
-        drop(cast.result)
-
-
-def beside(user: clike.BinaryOp, side: SSAValue) -> Attribute | None:
-    """What a variable on the other side of `user` from `side` holds, where `user` is an
-    operator C works out with both sides converted to one type."""
-    if user.op.data not in CONVERTED or user.floating is not None:
-        return None
-    other = (user.rhs if user.lhs is side else user.lhs).owner
-    return clike.held(other.place) if isinstance(other, clike.ReadOp) else None
-
-
-def read_of(op: clike.CallOp, context: FunctionContext) -> dict[int, int]:
-    """How many bits a function of the printf family reads of each argument after its
-    format, by where that is, as the format's text says: `printf.REAL` of a floating-point
-    number. Nothing for any other call, or where the text is not known."""
-    name = op.callee.data if op.callee else ""
-    known = prototypes.known(name)
-    if known is None or known.format is None or known.scans:
-        return {}
-    analysis, arguments = context.analysis, op.arguments
-    template = arguments[known.format].owner if known.format < len(arguments) else None
-    if not isinstance(template, clike.StringOp) or not library_function(analysis.program, name):
-        return {}
-    windows = analysis.program.meta("os") == "windows"
-    read = printf.takes(template.text.data, word=analysis.pointer_size, windows=windows)
-    return dict(enumerate(read or (), known.format + 1))
-
-
-def formatted(op: clike.CallOp, context: FunctionContext) -> None:
-    """No cast on an argument that a function of the printf family reads at as many
-    bits without it."""
-    read = read_of(op, context)
-    # A call may be given fewer arguments than its format asks for, or more.
-    for index, value in enumerate(op.arguments):
-        bits = read.get(index, printf.REAL)
-        while isinstance(cast := value.owner, clike.CastOp) and unneeded(cast, bits):
-            value = cast.operand
-            cast.result.replace_all_uses_with(value)
-            Rewriter.erase_op(cast)
-
-
-def unneeded(cast: clike.CastOp, bits: int) -> bool:
-    """Whether a function that reads `bits` bits of an argument reads the same without
-    this cast between whole numbers: the cast makes at least that many bits, and C
-    gives its operand as that many, widened to an `int` where it is narrower."""
-    inner, outer = cast.operand.type, cast.result.type
-    if not isinstance(inner, clike.IntType) or not isinstance(outer, clike.IntType):
-        return False
-    return max(inner.bits.data, 32) == bits <= outer.bits.data
 
 
 @register_pass
 class Operators:
-    """Writes C's operators where they say more: `x op= y`, `x++` or `x--` for an
-    assignment that reads the place it writes, `&&` or `||` for a choice between a truth
-    and 0 or 1 or for one with 0 that is compared with 0, a truth for one compared with
-    0, `!` taken into the comparisons it turns over, a number compared with
-    something else on the right, and no cast where C makes it anyway, where the function
-    of the printf family it is given to reads the same without it, on an index that
-    keeps its number, or between a cast and what it is given where converting straight
-    gives the same, and `p[i]` for `*(p + i)`."""
+    """Writes the operators of C's family where they say more: `x op= y`, `x++` or `x--` for
+    an assignment that reads the place it writes, `&&` or `||` for a choice between a truth
+    and 0 or 1 or for one with 0 that is compared with 0, a truth for one compared with 0,
+    `!` taken into the comparisons it turns over, a number compared with something else on
+    the right, one cast for a cast of a cast where converting straight gives the same, and
+    `p[i]` for `*(p + i)`."""
 
     name = "operators"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        returns = next(op for op in module.ops if isinstance(op, clike.FuncOp)).returns
         for op in list(module.walk()):
             if op.parent_block() is None:
                 continue  # taken away by the rewrite of an expression it was in
@@ -366,18 +252,14 @@ class Operators:
                 compound(op)
                 stepped(op)
             elif isinstance(op, clike.SelectOp):
-                logical(op, returns)
+                logical(op)
             elif isinstance(op, clike.UnaryOp):
                 pushed(op)
             elif isinstance(op, clike.BinaryOp):
                 mirrored(op)
                 stepped_first(op)
                 tested(op)
-            elif isinstance(op, clike.CastOp) and through(op):
-                implied(op, returns)
-            elif isinstance(op, clike.SubscriptOp):
-                indexed(op)
+            elif isinstance(op, clike.CastOp):
+                through(op)
             elif isinstance(op, clike.DerefOp):
                 dereferenced(op)
-            elif isinstance(op, clike.CallOp):
-                formatted(op, context)

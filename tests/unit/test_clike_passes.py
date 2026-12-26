@@ -1290,7 +1290,7 @@ def test_a_truth_that_takes_a_call_beside_0_or_1_is_and_or_or() -> None:
     # What the call gives is no truth, or stands beside another number.
     arms(f, f.read(y), x, partial(f.call, "g"), zero)
     arms(f, f.read(y), x, asked, partial(f.const, 2))
-    assert f.printed("copies", "operators").split("\n\n")[1] == (
+    assert f.printed("copies", "operators", "c_casts").split("\n\n")[1] == (
         "    x = y < 3 && g() == 2;\n"
         "    x = y || g() == 2;\n"
         "    x = y < 3 || g() != 2;\n"
@@ -1559,7 +1559,7 @@ def test_a_value_returned_where_it_is_set_is_what_its_variable_would_have_held()
             arms(f, f.read(y), x, partial(f.read, y), partial(f.call, "g"))
             f.returning(f.read(x))
     # Kept in 8 bits it loses the others, and in 64 nothing the `return` does not see.
-    assert f.printed("returns", "operators").split("\n\n")[1] == (
+    assert f.printed("returns", "operators", "c_casts").split("\n\n")[1] == (
         "    if (y) {\n"
         "        if (y) return (uint8_t)y;\n"
         "        return (uint8_t)g();\n"
@@ -1974,7 +1974,7 @@ def test_a_cast_c_makes_anyway_is_not_written() -> None:
     with f.branch(f.read(x)):
         f.returning(converted(f, clike.IntType.of(8), f.read(y)))
     f.returning(converted(f, U32, f.read(y)))
-    assert f.printed("operators").split("\n\n")[1] == (
+    assert f.printed("operators", "c_casts").split("\n\n")[1] == (
         "    x = y;\n"
         "    y = x;\n"
         "    s = x;\n"
@@ -1999,7 +1999,9 @@ def test_a_side_widened_as_c_widens_it_is_not_cast() -> None:
     x, y, z = f.local("x"), f.local("y", wide), f.local("z", wide)
     f.statement(f.assign(z, f.binary("*", f.read(y), converted(f, wide, f.read(x)))))
     f.statement(f.assign(z, f.binary("<", converted(f, wide, f.read(x)), f.read(y))))
-    assert f.printed("operators").split("\n\n")[1] == "    z = y * x;\n    z = x < y;\n}\n"
+    assert (
+        f.printed("operators", "c_casts").split("\n\n")[1] == "    z = y * x;\n    z = x < y;\n}\n"
+    )
 
 
 def test_a_side_cast_otherwise_than_c_widens_it_keeps_its_cast() -> None:
@@ -2054,7 +2056,7 @@ def test_a_read_through_a_pointer_with_a_number_added_is_an_index() -> None:
     # to it is no pointer.
     f.statement(f.assign(x, f.read(reached_by(f, p, "+", f.read(q)))))
     f.statement(f.assign(x, f.read(through(f, U32, f.binary("+", f.read(n), f.read(i))))))
-    assert f.printed("operators").split("\n\n")[1] == (
+    assert f.printed("operators", "c_casts").split("\n\n")[1] == (
         "    x = p[i];\n"
         "    p[i] = 1;\n"
         "    x = *(p - 2);\n"
@@ -2118,7 +2120,7 @@ def test_a_cast_of_a_cast_is_written_as_one_where_it_converts_the_same() -> None
     read_into(f, p, x, converted(f, s32, f.binary("&", f.read(x), f.const(0x80000000))))
     read_into(f, p, x, converted(f, s32, f.binary("&", f.read(x), f.const(-4))))
     read_into(f, p, x, converted(f, s32, f.binary("|", f.read(x), f.const(3))))
-    assert f.printed("operators").split("\n\n")[1] == (
+    assert f.printed("operators", "c_casts").split("\n\n")[1] == (
         "    g(s);\n"
         "    g((uint64_t)s);\n"
         "    g((int64_t)b);\n"
@@ -3329,7 +3331,7 @@ def printing(system: str) -> str:
     own = {"warn": SimpleNamespace(thunk=None)}
     program = SimpleNamespace(meta={"os": system}.get, function_named=own.get)
     analysis = SimpleNamespace(pointer_size=8, program=program)
-    text = f.printed("operators", context=SimpleNamespace(analysis=analysis))
+    text = f.printed("operators", "c_casts", context=SimpleNamespace(analysis=analysis))
     return text.split("\n\n")[1]
 
 
@@ -3630,7 +3632,7 @@ def test_a_strtol_in_base_ten_read_as_an_int_is_atoi() -> None:
         assert not any(isinstance(op, clike.ConstOp) for op in f.function.walk())
     assert "x = (uint32_t)atoi(s);" in strtol_read(U64, cast=U32)[0]
     # The cast of an `int` to what the variable holds is one C makes anyway.
-    assert "x = atoi(s);" in strtol_read(cast=U32, passes=("c_library", "operators"))[0]
+    assert "x = atoi(s);" in strtol_read(cast=U32, passes=("c_library", "operators", "c_casts"))[0]
     # A cast to 64 bits says no more than what is read of it says.
     for cut, callee in ((U32, "atoi(s)"), (clike.IntType.of(64, True), "strtol(s, 0, 10)")):
         f = Built()

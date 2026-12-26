@@ -210,7 +210,7 @@ def test_a_number_is_written_as_c_reads_it(tmp_path: Path) -> None:
 
 
 @needs_gcc
-@pytest.mark.parametrize("before", [(), ("operators",)], ids=["", "with casts left out"])
+@pytest.mark.parametrize("before", [(), ("operators", "c_casts")], ids=["", "with casts left out"])
 def test_what_c_makes_of_the_text_is_what_the_tree_means(
     before: tuple[str, ...], tmp_path: Path
 ) -> None:
