@@ -36,7 +36,7 @@ uint32_t counter;
 int main(int argc)
 {
     uint8_t frame_68[40] = "ouroboros";
-    uint32_t frame_88[8] = {3, 9, 2, 7, 11, 4};
+    uint32_t frame_88[6] = {3, 9, 2, 7, 11, 4};
 
     reverse((uint64_t)frame_68);
     uint32_t local_1 = counter;

@@ -11,7 +11,7 @@ may reach that far. What stays in memory is named by a `high.var`.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Set
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 
 from xdsl.dialects.builtin import IntAttr
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue, Use
@@ -33,7 +33,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.cfg_to_scf import predecessors, successor_edges
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.rules import match
+from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.ssa import REGISTER, STACK, Key, cover, promote, register_key
 from ouroboros.sleigh.types import INT_ADD
 
@@ -41,6 +41,8 @@ from ouroboros.sleigh.types import INT_ADD
 FAR = 1 << 31
 # How long a local array is that compilers begin at an address a register's size divides.
 ARRAY = 16
+# How a loop asks whether its pointer is where it ends.
+COMPARED = ("INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL")
 
 
 def _signed(value: int, size: int) -> int:
@@ -323,17 +325,32 @@ def added(base: high.VarOp, delta: int, value: SSAValue) -> SSAValue:
     return total.result
 
 
+def end_at(
+    made: high.VarOp, addresses: dict[SSAValue, int], ends: Iterable[tuple[Use, int]]
+) -> None:
+    """Write where the loops end that began in an object as how far that is into it."""
+    start = made.offset.data
+    for use, began in ends:
+        if start <= began < start + made.size.data:
+            past = use.operation.operands[use.index]
+            use.operation.operands[use.index] = added(made, addresses[past] - start, past)
+
+
 def name_frame(
-    region: Region, addresses: dict[SSAValue, int], frame: list[tuple[int, int]]
+    region: Region,
+    addresses: dict[SSAValue, int],
+    frame: list[tuple[int, int]],
+    ends: Sequence[tuple[Use, int]] = (),
 ) -> None:
     """A `high.var` for each object of the frame, the last first, which every address
-    into it is then made from."""
+    into it is then made from, and where a loop over it ends."""
     entry = region.first_block
     assert entry is not None and entry.first_op is not None
     for start, extent in frame:
         properties = {"offset": IntAttr(start), "size": IntAttr(extent)}
         made = high.VarOp.build(properties=properties, result_types=[next(iter(addresses)).type])
         entry.insert_op_before(made, entry.first_op)
+        end_at(made, addresses, ends)
         inside = [
             (value, offset - start)
             for value, offset in addresses.items()
@@ -341,6 +358,25 @@ def name_frame(
         ]
         for value, delta in inside:
             value.replace_all_uses_with(added(made, delta, value) if delta else made.result)
+
+
+def walked_from(value: SSAValue, addresses: dict[SSAValue, int]) -> int | None:
+    """Where in the frame a pointer began that a loop moves on by constants. None when it
+    may have begun in more than one place, or outside the frame."""
+    began: set[int | None] = set()
+    reached = [value]
+    for one in reached:
+        terms, _ = terms_of(one)
+        if one in addresses:
+            began.add(addresses[one])
+        elif isinstance(one, BlockArgument):
+            coming = [edge.operands[one.index] for edge in predecessors(one.block)]
+            reached += [new for new in dict.fromkeys(coming) if new not in reached]
+        elif len(terms) == 1 and terms[0] is not one:
+            reached += [new for new in terms if new not in reached]
+        else:
+            return None
+    return began.pop() if len(began) == 1 else None
 
 
 class Slots:
@@ -351,18 +387,37 @@ class Slots:
         # Offsets loaded from or stored to directly, with the widest access of each.
         self.direct: dict[int, int] = {}
         self.escaped: set[int] = set()
+        # The uses of an address that only say where a loop over an object before it ends,
+        # with where that loop began.
+        self.ends: list[tuple[Use, int]] = []
         for use, offset in self.uses():
             op = use.operation
             if isinstance(op, LoadOp) and use.index == 0:
                 self.direct[offset] = max(self.direct.get(offset, 0), size_of(op.result))
             elif isinstance(op, StoreOp) and use.index == 0:
                 self.direct[offset] = max(self.direct.get(offset, 0), size_of(op.value))
+            elif (began := self.ended(use, offset)) is not None:
+                self.ends.append((use, began))
             elif not (op.results and op.results[0] in self.addresses):
                 self.escaped.add(offset)
         # Where the caller's registers and the stack guard are kept, no object of
         # the function's own reaches: the compiler puts them above the locals.
         self.kept = kept | {at for value, at in self.addresses.items() if _keeps(value, pointer)}
-        self.ordered = sorted(self.escaped | self.kept)
+        # How far the loops go that begin at an address.
+        self.walked: dict[int, int] = {}
+        for use, began in self.ends:
+            end = self.addresses[use.operation.operands[use.index]]
+            self.walked[began] = max(self.walked.get(began, end), end)
+        self.ordered = sorted(self.escaped | self.kept | set(self.walked.values()))
+
+    def ended(self, use: Use, offset: int) -> int | None:
+        """Where a loop began that goes on until its pointer is the address of a use: what
+        is past the end of an array is the address of nothing."""
+        op = use.operation
+        if not op.results or name_of(op.results[0]) not in COMPARED:
+            return None
+        began = walked_from(op.operands[1 - use.index], self.addresses)
+        return began if began is not None and began < offset else None
 
     def uses(self) -> list[tuple[Use, int]]:
         """Each use of an address in the frame, with where that is."""
@@ -393,7 +448,8 @@ class Slots:
         for value, at in self.addresses.items():
             if at in stops:
                 size = max(written(value), filled(value))
-                stops[at] = max(stops[at], min(at + size, self.next_of(kept, at)))
+                end = max(at + size, self.walked.get(at, at))
+                stops[at] = max(stops[at], min(end, self.next_of(kept, at)))
         return objects_of(stops, self.addresses, held, word)
 
 
@@ -435,5 +491,5 @@ def recover_frame(
         slots = Slots(region, pointer, slots.kept)
         into_variables(region, slots, analysis.language.default_space.bigendian)
     frame = slots.objects(pointer[2])
-    name_frame(region, slots.addresses, frame)
+    name_frame(region, slots.addresses, frame, slots.ends)
     context.notes["frame"] = frame

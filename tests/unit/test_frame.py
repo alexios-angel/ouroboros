@@ -8,6 +8,7 @@ from typing import Any, cast
 from tests.unit.test_reals import RSP, back, function, number, store
 from xdsl.ir import Operation, Region
 
+from ouroboros.dialects.high import VarOp
 from ouroboros.dialects.pcode import InputOp, StoreOp, constant
 from ouroboros.passes import frame
 from ouroboros.passes.frame import joined, recover_frame, steps_from, weights, whole_objects
@@ -99,11 +100,17 @@ def test_an_address_put_by_in_a_slot_is_worked_out_whole() -> None:
 
 def framed(body: str) -> list[tuple[int, int]]:
     """The objects of the frame of a function."""
+    return recovered(body)[1]
+
+
+def recovered(body: str) -> tuple[Region, list[tuple[int, int]]]:
+    """A function once its frame is recovered, and the objects of that."""
     context: Any = SimpleNamespace(
         analysis=SimpleNamespace(language=LANGUAGE, conventions=POINTER), notes={}
     )
-    recover_frame(function(body + back("rax")), context, lambda _: None)
-    return context.notes["frame"]
+    region = function(body + back("rax"))
+    recover_frame(region, context, lambda _: None)
+    return region, context.notes["frame"]
 
 
 def at(name: str, offset: int) -> str:
@@ -152,6 +159,46 @@ def test_a_loop_that_fills_so_many_words_says_what_is_one_object() -> None:
     assert filling(5) == [(-96, 80)]
     assert filling(5, zero=1) == [(-96, 16), (-80, 64)]
     assert filling(5, zero=1, down=-2) == filling(4, zero=1)
+
+
+def walking(
+    begin: str = "line", end: str = "end", step: str = "eight", test: str = "int_notequal"
+) -> str:
+    """A loop that stores from `begin` on until its pointer is `end`, in a frame with
+    addresses 96, 80 and 64 bytes down."""
+    slots = at("line", -96) + at("inner", -80) + at("end", -64) + at("saved", -16)
+    slots += store("saved", "rdi") + f"cf.br ^head(%{begin} : i64)\n^head(%p : i64):\n"
+    loop = store("p", "rdi") + add("next", "p", step)
+    loop += f'%more = "pcode.{test}"(%next, %{end}) : (i64, i64) -> i1\n'
+    return slots + loop + "cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n"
+
+
+def test_what_a_loop_goes_on_to_is_the_end_of_the_object_it_began_in() -> None:
+    region, frame_of = recovered(walking())
+    assert frame_of == [(-96, 32)]
+    [compared] = [op for op in region.walk() if op.name == "pcode.int_notequal"]
+    past = match(compared.operands[1], "INT_ADD")
+    assert past is not None and constant(past[1]) == 32
+    assert isinstance(past[0].owner, VarOp) and past[0].owner.offset.data == -96
+    assert framed(walking(test="int_less")) == [(-96, 32)]
+    # What it goes over is of the same object, and what is past its end is not.
+    assert framed(walking() + called("puts", "inner")) == [(-96, 32)]
+    assert framed(walking() + called("puts", "end")) == [(-96, 32), (-64, 48)]
+
+
+def test_an_address_no_loop_goes_on_to_is_an_object() -> None:
+    apart = [(-96, 32), (-64, 48)]
+    # A pointer from outside the frame, one that is moved on by nobody knows how much, one
+    # read for more than whether two are the same, and one that began after the address.
+    assert framed(walking(begin="rdi") + called("puts", "line")) == apart
+    assert framed(walking(step="rsi")) == apart
+    assert framed(walking(step="rsi").replace("(%next, %end)", "(%p, %end)")) == apart
+    assert framed(walking(test="int_sub")) == apart
+    assert framed(walking(begin="end", end="line")) == apart
+    # One that may have begun in either of two objects.
+    fork = "cf.cond_br %more, ^head(%next : i64), ^done"
+    either = walking().replace(fork, fork.replace("^done", "^head(%inner : i64)"))
+    assert framed(either) == [(-96, 16), (-80, 16), (-64, 48)]
 
 
 def is_pointer(op: Operation) -> bool:

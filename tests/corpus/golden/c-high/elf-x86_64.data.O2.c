@@ -28,7 +28,7 @@ uint32_t counter;
 int main(int argc)
 {
     uint64_t frame_68[5];
-    uint64_t frame_88[4];
+    uint64_t frame_88[3];
 
     frame_68[0] = 0x6f726f626f72756f;
     frame_68[1] = 115;

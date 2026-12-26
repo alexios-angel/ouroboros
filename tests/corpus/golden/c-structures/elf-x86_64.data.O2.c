@@ -28,7 +28,7 @@ uint32_t counter;
 int main(int param_1)
 {
     uint64_t frame_68[5];
-    uint64_t frame_88[4];
+    uint64_t frame_88[3];
     int32_t local_1;
     uint32_t local_2;
     uint32_t local_3;

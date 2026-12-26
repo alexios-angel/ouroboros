@@ -19,7 +19,7 @@ use crate::carried::{Carried, More, Place};
 use crate::dialect::{compute, constant_of, write_of};
 use crate::frame_sums::{Steps, both, filled, gather_constants, steps_from};
 use crate::function::{Function, NewOp, Use, ValueId};
-use crate::kinds::opcode::INT_ADD;
+use crate::kinds::opcode::{INT_ADD, INT_EQUAL, INT_LESS, INT_LESSEQUAL, INT_NOTEQUAL};
 use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
 use crate::number::{Number, mask};
 use crate::ssa::{Conventions, Variables, cover, promote};
@@ -215,6 +215,9 @@ impl Slots {
                 if let Some(size) = direct_access(function, reader)? {
                     let widest = direct.entry(*offset).or_insert(0);
                     *widest = size.max(*widest);
+                } else if matches!(op.kind, INT_EQUAL | INT_NOTEQUAL | INT_LESS | INT_LESSEQUAL) {
+                    // `ended`: it may be where a loop over the object before it ends.
+                    return Err(Stop::NotRepeated("a stack address that is compared"));
                 } else if op.results == 0 || !addresses.holds(op.first_result) {
                     // Another stack address made from this one is no escape.
                     escaped.insert(*offset);
@@ -1003,6 +1006,20 @@ mod tests {
         let found = recovered(&mut function, &conventions());
         let stop = Stop::NotRepeated("a stack address read by what was taken out");
         assert_eq!(found, Err(stop));
+    }
+
+    #[test]
+    fn a_stack_address_that_is_compared_is_left_to_the_python() {
+        for kind in [INT_EQUAL, INT_NOTEQUAL, INT_LESS, INT_LESSEQUAL] {
+            let (mut build, block, pointer) = entered();
+            let end = slot(&mut build, block, pointer, -8);
+            let seven = build.constant(block, 7, QUAD);
+            build.op(block, kind, &[seven, end], HALF);
+            ret(&mut build, block, &[]);
+            let found = recovered(&mut build.done(), &conventions());
+            let stop = Stop::NotRepeated("a stack address that is compared");
+            assert_eq!(found, Err(stop));
+        }
     }
 
     #[test]
