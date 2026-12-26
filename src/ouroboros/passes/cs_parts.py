@@ -17,7 +17,9 @@ The work is a run of statements that control enters at the first and leaves at t
 in one other way: what jumps to one label, leaves or goes on with one loop, or returns from
 the function. The function then gives back whether it came to that, and the caller does it:
 `if (part(x)) goto out;`. What there is to return is set where the caller says, unless it
-is one number: `if (part(x, &result)) return result;`. Work that always returns is a
+is one number: `if (part(x, &result)) return result;`. Of several ways it gives back which
+one it came to: `switch (part(x)) { case 1: goto out; case 2: return 7; }`. A `break` is not
+one of several, as it would leave the `switch`. Work that always returns is a
 function whose value the caller returns. An array, a structure, and a variable whose
 address is taken are handed over by address. An array that only the work uses, and clears
 before it does, is declared in the function that is made.
@@ -31,7 +33,7 @@ from functools import partial
 from itertools import chain, count
 from typing import cast
 
-from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue, Use
 from xdsl.rewriter import Rewriter
 
@@ -88,19 +90,19 @@ class Part:
     pointed: Live
     # Twice what taking it out saves, less one for each variable the call names.
     saved: int
-    # What in it goes elsewhere than on to what stands after it, whether it also goes on, and
-    # the type of what it gives back.
-    exits: tuple[Operation, ...]
+    # What in it goes elsewhere than on to what stands after it, with a number for each way
+    # there is, whether it also goes on, and the type of what it gives back. The way the
+    # caller takes where it is told nothing else is 0.
+    exits: dict[Operation, int]
     falls: bool
     returns: Attribute
-
     # Whether the caller has to be told what to return.
     carries: bool = False
 
     @property
-    def tells(self) -> bool:
-        """Whether it gives back if it went elsewhere."""
-        return self.falls and bool(self.exits)
+    def ways(self) -> int:
+        """How many ways it tells its caller of, by their numbers from 1 on."""
+        return max(self.exits.values(), default=0)
 
 
 def nests(op: Operation) -> bool:
@@ -195,7 +197,7 @@ class Told:
     cost: int = 0
     # The jumps out of them, and where these go.
     exits: tuple[Operation, ...] = ()
-    ways: frozenset[str] = frozenset()
+    ways: tuple[str, ...] = ()
 
     def then(self, after: Told) -> Told:
         """These statements and those right after them."""
@@ -207,7 +209,7 @@ class Told:
             self.held + after.held,
             self.cost + after.cost,
             self.exits + after.exits,
-            self.ways | after.ways,
+            self.ways + after.ways,
         )
 
     def returns(self, falls: bool) -> bool:
@@ -218,21 +220,30 @@ class Told:
         )
 
     def carries(self, falls: bool) -> bool:
-        """Whether the ways out of them are to return from the function, with what is not
-        one number."""
-        one = len(self.ways) == 1 and not any(way.endswith(" x") for way in self.ways)
-        return bool(self.ways) and falls and not one and self.returns(False)
+        """Whether some way out of them is to return what is not one number."""
+        given = {way for way in self.ways if way.startswith(c.ReturnOp.name)}
+        one = len(given) == 1 and not any(way.endswith(" x") for way in given)
+        return bool(given) and not one and not self.returns(falls)
 
-    def told_apart(self, falls: bool) -> bool:
-        """Whether a function can tell the ways out of them apart: one from going on, or all
-        by what it returns itself."""
-        return len(self.ways) <= 1 or self.returns(False)
+    def numbered(self, falls: bool) -> tuple[int, ...]:
+        """For each jump out of them the number of the way it goes. All that return are one
+        way where the caller is told what to return, and where nothing else is left to do. To
+        go on is 0, or if they never do, one of the ways: to leave a loop, if they do."""
+        joined = self.carries(falls) or self.returns(falls)
+        ways = [
+            c.ReturnOp.name if joined and way.startswith(c.ReturnOp.name) else way
+            for way in self.ways
+        ]
+        order = sorted(dict.fromkeys(ways), key=lambda way: way != c.BreakOp.name)
+        numbers = {way: number for number, way in enumerate(order, int(falls))}
+        return tuple(numbers[way] for way in ways)
 
     def saves(self, deep: int, falls: bool) -> int:
         """What taking them out of so many loops, choices and branches saves. A test of which
-        way they went, and one jump there, stay behind."""
-        test = 1 + deep if falls and self.exits else 0
-        return deep * self.held + max(self.leaps - 1, 0) - test
+        way they went, and one jump to each label, stay behind."""
+        test = 1 + deep if any(self.numbered(falls)) else 0
+        labels = {way for way in self.ways if way.startswith(c.GotoOp.name)}
+        return deep * self.held + self.leaps - len(labels) - test
 
     @property
     def leaps(self) -> int:
@@ -313,7 +324,7 @@ class Parts:
             for live in (NOTHING, places)
         )
         sure, spent = places - onward, costs(statement, deep)
-        return Told(used, sets, asked, sure, *spent, tuple(ways), frozenset(ways.values()))
+        return Told(used, sets, asked, sure, *spent, tuple(ways), tuple(ways.values()))
 
     def begins(self, place: SSAValue, ops: list[Operation]) -> bool:
         """Whether an array is used by these statements alone, the first of which to do so
@@ -333,35 +344,38 @@ class Parts:
         """Statements in a row as a part, where they are told and tell little enough and
         that saves enough."""
         falls = goes_on(ops[-1], self.ends)
-        if not run.told_apart(falls):
+        exits = dict(zip(run.exits, run.numbered(falls), strict=True))
+        if max(exits.values(), default=0) > 1 and any(
+            way and isinstance(op, c.BreakOp) for op, way in exits.items()
+        ):
             return None
         set_here = run.sets & self.read_after(ops[-1], run, falls)
         handed |= {place for place in set_here if by_address(place) or place not in run.sure}
         # Best given back is one that need not be handed over as well.
         back = self.sorted(frozenset(place for place in set_here if not by_address(place)))
         given = min(back, key=lambda place: place in handed, default=None)
-        if falls and run.exits:
+        if any(exits.values()):
             given = None
         pointed = frozenset(place for place in back if place is not given)
         handed |= pointed
         handed -= {place for place in handed if self.begins(place, ops)}
         carries = run.carries(falls)
         saved = 2 * run.saves(deep, falls) - len(handed) - carries - (given is not None)
+        # Which way each number stands for is one more thing to keep in mind.
+        saved -= 2 * max(max(exits.values(), default=0) - 1, 0)
         if saved < 2 * SAVED or run.cost - run.leaps < ALONE or len(handed) + carries > HANDED:
             return None
         if len(pointed) + carries > POINTED or any(read_beside(place, ops) for place in run.used):
             return None
         returns = self.gives(run, given, falls)
-        return Part(
-            ops, self.sorted(handed), given, pointed, saved, run.exits, falls, returns, carries
-        )
+        return Part(ops, self.sorted(handed), given, pointed, saved, exits, falls, returns, carries)
 
     def gives(self, run: Told, given: SSAValue | None, falls: bool) -> Attribute:
         """The type of what a part gives back."""
         if given is not None:
             return c.held(given)
-        if falls and run.exits:
-            return c.BOOL
+        if ways := max(run.numbered(falls), default=0):
+            return c.BOOL if ways == 1 else c.IntType.of(32, signed=True)
         return self.function.returns if run.returns(falls) else c.VoidType()
 
     def sorted(self, places: Live) -> list[SSAValue]:
@@ -480,36 +494,40 @@ class Maker(TreeBuilder):
     def jumps_back(self, given: SSAValue | None) -> None:
         """Have what goes elsewhere return to the caller, which then does so, as what goes on
         does."""
-        for op in self.part.exits:
-            if self.part.tells or not isinstance(op, c.ReturnOp):
-                Rewriter.replace_op(op, self.answer(True, given))
+        for op, way in self.part.exits.items():
+            if self.part.ways or not isinstance(op, c.ReturnOp):
+                Rewriter.replace_op(op, self.answer(way, given))
         if self.part.falls:
-            self.emit(self.answer(False, given))
+            self.emit(self.answer(0, given))
         last = self.statements.last_op
         if isinstance(last, c.ReturnOp) and not last.value.blocks:
             Rewriter.erase_op(last)
 
-    def answer(self, left: bool, given: SSAValue | None) -> c.ReturnOp:
-        """Give the caller the variable it goes on with, or whether the work went elsewhere."""
+    def answer(self, way: int, given: SSAValue | None) -> c.ReturnOp:
+        """Give the caller the variable it goes on with, or the way the work went."""
         if given is not None:
             return c.ReturnOp(regions=[self.expressed(lambda: self.read(given))])
-        if not self.part.tells:
+        if not self.part.ways:
             return c.ReturnOp(regions=[Region()])
-        made = c.ConstOp(properties={"value": IntAttr(left)}, result_types=[c.BOOL])
+        made = c.ConstOp(properties={"value": IntAttr(way)}, result_types=[self.part.returns])
         return c.ReturnOp(regions=[self.expressed(lambda: self.add(made))])
 
     def instead(self, call: Region) -> list[Operation]:
         """What stands where the work was: the call, and what its jumps did."""
         part = self.part
-        if not part.exits:
-            return [c.ExprOp(regions=[call])]
-        way = part.exits[0]
-        if isinstance(way, c.ReturnOp) and not part.falls and part.returns != c.VoidType():
+        first = {way: op for op, way in reversed(part.exits.items())}
+        way = first.get(0)
+        if isinstance(way, c.ReturnOp) and not part.ways and part.returns != c.VoidType():
             return [c.ReturnOp(regions=[call])]
-        way = way.clone()
-        if part.falls:
-            return [c.IfOp(regions=[call, Region(Block([way])), Region(Block())])]
-        return [c.ExprOp(regions=[call]), way]
+        told = [Region(Block([first[number].clone()])) for number in range(1, part.ways + 1)]
+        if not told:
+            test: Operation = c.ExprOp(regions=[call])
+        elif len(told) == 1:
+            test = c.IfOp(regions=[call, *told, Region(Block())])
+        else:
+            values = ArrayAttr([IntAttr(number) for number in range(1, part.ways + 1)])
+            test = c.SwitchOp(regions=[call, Region(Block()), told], properties={"values": values})
+        return [test] if way is None else [test, way.clone()]
 
     def called(self) -> SSAValue:
         """The call, set to the variable that is given back."""
@@ -613,13 +631,11 @@ def converted(value: SSAValue, build: TreeBuilder, place: SSAValue) -> SSAValue:
 
 def carried(part: Part, function: c.FuncOp) -> Part:
     """A part that sets a variable to what is to be returned, and then returns that."""
-    place, exits = result_of(function), []
-    for op in part.exits:
-        assert isinstance(op, c.ReturnOp)
-        given = c.expression_of(op.value)
-        assert given is not None
-        if isinstance(given.owner, c.ReadOp) and given.owner.place is place:
-            exits.append(op)
+    place, exits = result_of(function), {}
+    for op, way in part.exits.items():
+        given = c.expression_of(op.value) if isinstance(op, c.ReturnOp) else None
+        if given is None or (isinstance(given.owner, c.ReadOp) and given.owner.place is place):
+            exits[op] = way
             continue
         build, end = TreeBuilder(), given.owner.parent_block()
         assert end is not None and end.last_op is not None
@@ -627,13 +643,12 @@ def carried(part: Part, function: c.FuncOp) -> Part:
         build.expressions = end
         end.add_op(c.YieldOp(operands=[build.assignment(place, converted(given, build, place))]))
         setting = c.ExprOp(regions=[Region()])
-        op.value.move_blocks(setting.value)
+        op.regions[0].move_blocks(setting.value)
         ret = c.ReturnOp(regions=[build.expressed(partial(build.read, place))])
         Rewriter.replace_op(op, [setting, ret])
-        exits.append(ret)
-    handed = [other for other in part.handed if other is not place]
-    pointed = part.pointed | {place}
-    return replace(part, handed=[*handed, place], pointed=pointed, exits=tuple(exits))
+        exits[ret] = way
+    handed = [*(other for other in part.handed if other is not place), place]
+    return replace(part, handed=handed, pointed=part.pointed | {place}, exits=exits)
 
 
 def is_array(place: SSAValue) -> bool:

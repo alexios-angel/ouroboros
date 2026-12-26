@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -154,12 +155,13 @@ def giving(names: str, read: int) -> Work:
     return made
 
 
+def asked(f: Deep, way: Callable[[Deep], None]) -> None:
+    with f.branch(f.read(f.t)):
+        way(f)
+
+
 def leaving(*ways: Callable[[Deep], None], **deep: int) -> Work:
     """Goes on, or leaves in one of these ways."""
-
-    def asked(f: Deep, way: Callable[[Deep], None]) -> None:
-        with f.branch(f.read(f.t)):
-            way(f)
 
     def made(f: Deep) -> None:
         with f.deep(**deep):
@@ -186,6 +188,24 @@ def proceed(f: Deep) -> None:
 
 def giving_back(number: int) -> Callable[[Deep], None]:
     return lambda f: f.returning(f.const(number))
+
+
+def always(first: Callable[[Deep], None], *others: Callable[[Deep], None], loops: int = 3) -> Work:
+    """Leaves the innermost of some loops in one of these ways, the last if in no other."""
+
+    def made(f: Deep) -> None:
+        def leave() -> None:
+            with f.branches(2):
+                first(f)
+            for way in others[:-1]:
+                asked(f, way)
+            others[-1](f)
+
+        with f.loops(loops):
+            either(f, f.read(f.t), leave, lambda: others[-1](f))
+        f.label("L1")
+
+    return made
 
 
 def returning(names: str, read: int = 0, number: int | None = None, **deep: int) -> Work:
@@ -323,7 +343,22 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "branches that go on with one another": (choosing(False), choosing(True)),
     "branches alone in an `else`": (choosing(True, True, 3), choosing(True, False, 3)),
     "a jump out of a loop and one on to its next turn": (leaving(stop), leaving(stop, proceed)),
-    "jumps to two labels": (leaving(leap("L1")), leaving(leap("L1"), leap("L2"))),
+    "too little saved for two labels": (
+        leaving(*[leap("L1")] * 3, branches=0, loops=1),
+        leaving(leap("L1"), leap("L2"), leap("L1"), branches=0, loops=1),
+    ),
+    "too little saved for a jump to each label": (
+        leaving(*[leap("L1")] * 3, *[giving_back(7)] * 2, branches=0, loops=1),
+        leaving(leap("L2"), *[leap("L1")] * 2, *[giving_back(7)] * 2, branches=0, loops=1),
+    ),
+    "too little saved for two ways": (
+        leaving(proceed, proceed, branches=1, loops=2),
+        leaving(proceed, giving_back(7), branches=1, loops=2),
+    ),
+    "too little saved for two ways of which it goes one": (
+        always(leap("L1"), leap("L1"), loops=1),
+        always(leap("L1"), giving_back(7), loops=1),
+    ),
     "a number it returns, and a jump": (
         leaving(giving_back(1), giving_back(2), branches=2),
         leaving(giving_back(1), stop, branches=2),
@@ -392,6 +427,38 @@ def test_work_that_leaves_in_one_way_tells_whether_it_did(
     assert f"            while (n) {{\n                if (f_part_1(t)) {then}\n" in whole
     assert part.startswith("bool f_part_1(uint32_t t)\n")
     assert body(part) == "if (t) return true;\ng();\n}\n}\n}\nreturn false;\n}\n"
+
+
+def test_work_that_leaves_in_several_ways_tells_which() -> None:
+    f = Deep()
+    leaving(leap("L2"), leap("L1"), giving_back(7), leap("L2"), branches=0)(f)
+    whole, part = split(f)
+    assert "switch (f_part_1(t)) { case 1: goto L2; case 2: goto L1; case 3: return 7; }" in (
+        " ".join(whole.split())
+    )
+    assert part.startswith("int32_t f_part_1(uint32_t t)\n")
+    assert re.findall(r"return \d;", part) == [f"return {way};" for way in (1, 2, 3, 1, 0)]
+
+
+def test_of_ways_to_leave_one_needs_no_test_where_work_never_goes_on() -> None:
+    def left(*ways: Callable[[Deep], None]) -> tuple[str, list[str]]:
+        always(*ways)(f := Deep())
+        whole, part = split(f)
+        inside = " ".join(whole.split()).partition("while (n) { while (n) { while (n) { ")[2]
+        return inside.partition(" } } }")[0], re.findall(r"return \w+;", part)
+
+    assert left(leap("L1"), giving_back(7)) == (
+        "if (f_part_1(t)) return 7; goto L1;",
+        ["return true;", "return false;", "return true;"],
+    )
+    # A `break` is that one where there is one,
+    assert left(leap("L1"), proceed, stop) == (
+        "switch (f_part_1(t)) { case 1: goto L1; case 2: continue; } break;",
+        ["return 0;", "return 1;", "return 2;", "return 0;"],
+    )
+    # and what is returned is not which way it went.
+    always(giving_back(7), leap("L1"))(f := Deep())
+    assert "return f_part_1(" not in split(f)[0]
 
 
 def test_what_work_may_return_is_set_where_the_caller_says() -> None:
