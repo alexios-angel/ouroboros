@@ -311,3 +311,125 @@ def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
 
     assert joined(8, 12) and joined(8, 4) and joined(0, -4)
     assert not (joined(8, 10) or joined(8, 5) or joined(0, -2) or joined(8, 12, other=True))
+
+
+U64 = c.IntType.of(64)
+
+
+class Count(Turn):
+    """`while (1) { s(x); y = ...; if (x == ...) break; x = ...; } return 0;`, for an `x`
+    of 64 bits where it is `wide`."""
+
+    def __init__(self, wide: bool = False) -> None:
+        super().__init__()
+        if wide:
+            self.x = self.local("w", U64)
+
+    def cast(self, value: SSAValue, kind: c.IntType) -> SSAValue:
+        return self.add(c.CastOp(operands=[value], result_types=[kind]))
+
+    def more(self, by: int, op: str = "+") -> SSAValue:
+        return self.binary(op, self.read(self.x), self.const(by))
+
+    def loop_of(self, *made: Made, last: Made, test: Made) -> str:
+        with self.loop(self.const(1)):
+            self.statement(self.call("s", self.read(self.x)))
+            for each in made:
+                self.statement(each(self))
+            with self.branch(test(self)):
+                self.jump(c.BreakOp)
+            self.statement(last(self))
+        self.returning(self.const(0))
+        text = " ".join(self.printed("c_operators", "c_loops").split())
+        return text.partition("s(")[2].removesuffix(" return 0; }").removesuffix(" }").rstrip(";")
+
+
+def is_7(f: Count) -> SSAValue:
+    return f.binary("==", f.read(f.x), f.const(7))
+
+
+def test_a_test_of_what_is_about_to_be_some_more_asks_for_as_much_more() -> None:
+    assert Count().loop_of(test=is_7, last=lambda f: f.assign(f.x, f.const(4), "+")) == (
+        "x); x += 4; } while (x != 11)"
+    )
+    assert Count().loop_of(test=is_7, last=lambda f: f.assign(f.x, f.const(4), "-")) == (
+        "x); x -= 4; } while (x != 3)"
+    )
+    for op, left in (("*", "x *= 4"), ("+", "x += g")):
+        by = (lambda f: f.const(4)) if op == "*" else Turn.named
+        stays = Count().loop_of(test=is_7, last=lambda f, op=op, by=by: f.assign(f.x, by(f), op))
+        assert stays == f"x); if (x == 7) break; {left}"
+
+
+def test_what_is_no_number_is_asked_for_with_as_much_added() -> None:
+    def text(op: str, by: int, last: str = "+") -> str:
+        def test(f: Count) -> SSAValue:
+            other = f.binary(op, f.named(), f.const(by)) if op else f.named()
+            return f.binary("==", f.read(f.x), other)
+
+        made = Count().loop_of(test=test, last=lambda f: f.assign(f.x, f.const(4), last))
+        return made.partition("while (x != ")[2]
+
+    assert text("+", 6) == "g + 10)"
+    assert text("-", 6) == "g - 2)"
+    assert text("+", 6, "-") == "g + 2)"
+    assert text("", 0) == "g + 4)"
+    assert text("*", 6) == "g * 6 + 4)"
+
+
+def test_a_step_kept_in_a_variable_is_done_where_it_is_set() -> None:
+    def kept(f: Count) -> SSAValue:
+        return f.assign(f.y, f.more(4))
+
+    def last(f: Count) -> SSAValue:
+        return f.assign(f.x, f.read(f.y))
+
+    assert Count().loop_of(kept, test=is_7, last=last) == "x); x += 4; } while (x != 11)"
+    # Something else reads it, or `x` is another by the time.
+    for between, text in (
+        (lambda f: f.call("s", f.read(f.y)), "s(y);"),
+        (lambda f: f.assign(f.x, f.named()), "x = g;"),
+    ):
+        stays = Count().loop_of(kept, between, test=is_7, last=last)
+        assert stays == f"x); y = x + 4; {text} if (x == 7) break; x = y"
+
+
+def test_a_step_done_in_fewer_bits_is_asked_for_in_those() -> None:
+    def last(f: Count) -> SSAValue:
+        return f.assign(f.x, f.cast(f.binary("+", f.cast(f.read(f.x), U32), f.const(1)), U64))
+
+    def narrow(f: Count) -> SSAValue:
+        return f.binary("==", f.cast(f.read(f.x), U32), f.const(7))
+
+    def whole(f: Count) -> SSAValue:
+        seven = f.add(c.ConstOp(properties={"value": c.IntAttr(7)}, result_types=[U64]))
+        return f.binary("==", f.read(f.x), seven)
+
+    step = "w = (uint32_t)w + 1"
+    assert Count(True).loop_of(test=narrow, last=last) == f"w); {step}; }} while ((uint32_t)w != 8)"
+
+    def widened(f: Count) -> SSAValue:
+        seven = f.add(c.ConstOp(properties={"value": c.IntAttr(7)}, result_types=[U64]))
+        return f.binary("==", f.cast(f.cast(f.read(f.x), U32), U64), seven)
+
+    # One more than the most that 32 bits hold is no number the cut one ever is.
+    stays = Count(True).loop_of(test=widened, last=lambda f: f.step(f.x, "+"))
+    assert stays == "w); if ((uint64_t)(uint32_t)w == 7) break; w++"
+    # With all of its bits an `x` past 32 of them would do.
+    assert Count(True).loop_of(test=whole, last=last) == f"w); if (w == 7) break; {step}"
+
+    def cut_before(f: Count) -> SSAValue:
+        low = f.cast(f.cast(f.read(f.x), U32), U64)
+        return f.assign(f.x, f.binary("+", low, f.const(1)))
+
+    stays = Count(True).loop_of(test=whole, last=cut_before)
+    assert stays == "w); if (w == 7) break; w = (uint64_t)(uint32_t)w + 1"
+
+
+def test_what_may_stop_the_program_stays_after_the_way_out() -> None:
+    """`x /= g;`, where `g` may be 0 once the loop is to be left."""
+    stays = Count().loop_of(
+        test=lambda f: f.binary("==", f.read(f.y), f.const(7)),
+        last=lambda f: f.assign(f.x, f.named(), "/"),
+    )
+    assert stays == "x); if (y == 7) break; x /= g"

@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from itertools import takewhile
 from typing import cast
 
-from xdsl.dialects.builtin import IntAttr, ModuleOp
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import IRNode, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
@@ -41,6 +41,7 @@ from ouroboros.passes.c_variables import (
     away,
     effects,
     lives_of,
+    low,
     memory,
     movable,
     returned,
@@ -296,29 +297,91 @@ def always_works(ops: list[Operation]) -> bool:
 
 
 def setting(statement: Operation) -> c.AssignOp | c.StepOp | None:
-    """The `x = e` or `x++` a statement is."""
+    """The `x = e`, `x += e` or `x++` a statement is, but for one that divides."""
     made = expression(statement.value) if isinstance(statement, c.ExprOp) else None
-    return made if isinstance(made, c.StepOp) else assignment(statement)
+    kept = isinstance(made, c.StepOp | c.AssignOp) and made.op.data not in ("/", "%")
+    return made if kept else None
 
 
-def asks_of_next(read: c.ReadOp, made: c.AssignOp | c.StepOp) -> bool:
-    """Whether a test only asks `x == 6` of what is about to be one more or less, or `x !=
-    6`: it then asks `x == 7` instead, of the new value."""
-    use = read.result.get_unique_use()
-    test = None if use is None else use.operation
-    if not isinstance(made, c.StepOp) or not isinstance(test, c.BinaryOp):
-        return False
-    last, kind = number(test.rhs), c.bare(test.rhs.type)
-    if test.op.data not in ("==", "!=") or test.lhs is not read.result or last is None:
-        return False
-    if not isinstance(kind, c.IntType) or test.lhs.type != test.rhs.type:
-        return False
-    by = 1 if made.op.data == "+" else -1
+def carrier(made: c.AssignOp | c.StepOp, loop: c.WhileOp) -> c.AssignOp | None:
+    """The `y = x + 4;` before a last `x = y;` of `loop`, where nothing else sets `x` or
+    reads `y`."""
+    read = made.value.owner if isinstance(made, c.AssignOp) else None
+    if not isinstance(read, c.ReadOp) or sets(made.place, loop) != [made]:
+        return None
+    if not variable(read.place) or len(list(read.place.uses)) != 2:
+        return None
+    found = next((op for op in sets(read.place, loop) if isinstance(op, c.AssignOp)), None)
+    holder = None if found is None else found.parent_op()
+    beside = holder is not None and holder.parent is loop.body.block
+    return found if beside and assignment(holder) is found else None
+
+
+def more(made: c.AssignOp | c.StepOp, value: SSAValue | None, wide: int) -> int | None:
+    """How much more `x` holds after `x++`, `x -= 4`, or `x = value` where that is `x + 4`,
+    in its lowest `wide` bits."""
+    if isinstance(made, c.StepOp):
+        return 1 if made.op.data == "+" else -1
+    symbol, by = made.op.data, made.value
+    if not symbol:
+        total = low(made.value if value is None else value, wide)
+        read = low(total.lhs, wide) if isinstance(total, c.BinaryOp) else None
+        if not isinstance(total, c.BinaryOp) or not isinstance(read, c.ReadOp):
+            return None
+        if read.place is not made.place:
+            return None
+        symbol, by = total.op.data, total.rhs
+    known = number(by)
+    return None if known is None else {"+": known, "-": -known}.get(symbol)
+
+
+def moved_on(last: SSAValue, by: int, test: c.BinaryOp) -> None:
+    """Have `test` ask for `by` more than the `last` on its right."""
+    top = cast(Operation, last.owner)
+    if isinstance(top, c.BinaryOp) and top.op.data in ("+", "-") and number(top.rhs) is not None:
+        last, by = top.rhs, by if top.op.data == "+" else -by
+        top = cast(Operation, last.owner)
+    known = number(last)
     after = c.ConstOp(
-        properties={"value": IntAttr((last + by) % (1 << kind.bits.data))},
-        result_types=[test.rhs.type],
+        properties={"value": IntAttr(((known or 0) + by) % (1 << bits(last)))},
+        result_types=[last.type],
     )
-    Rewriter.replace_op(cast(Operation, test.rhs.owner), after)
+    if known is not None:
+        Rewriter.replace_op(top, after)
+        return
+    total = c.BinaryOp(
+        operands=[last, after.result], properties={"op": StringAttr("+")}, result_types=[last.type]
+    )
+    block = test.parent_block()
+    assert block is not None
+    block.insert_ops_before([after, total], test)
+    test.set_operands([test.lhs, total.result])
+
+
+def asks_of_next(read: c.ReadOp, made: c.AssignOp | c.StepOp, loop: c.WhileOp) -> bool:
+    """Whether a test only asks `x == e` of an `x` that is about to be 4 more, say, or `x !=
+    e`: it then asks `x == e + 4` instead, of the new value."""
+    value: SSAValue = read.result
+    while (use := value.get_unique_use()) is not None and isinstance(use.operation, c.CastOp):
+        value = use.operation.result
+    test = None if use is None else use.operation
+    if not isinstance(test, c.BinaryOp) or test.op.data not in ("==", "!="):
+        return False
+    wide = bits(value)
+    if test.lhs is not value or value.type != test.rhs.type or low(value, wide) is not read:
+        return False
+    carried = carrier(made, loop)
+    by = more(made, None if carried is None else carried.value, wide) if wide else None
+    if by is None:
+        return False
+    moved_on(test.rhs, by, test)
+    if carried is not None and isinstance(made, c.AssignOp):
+        statement = carried.parent_op()
+        assert statement is not None
+        written_at(work_of(carried), carried.value, cast(c.ReadOp, made.value.owner))
+        Rewriter.erase_op(statement)
+        compound(made)
+        stepped(made)
     return True
 
 
@@ -339,7 +402,7 @@ def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     if effects(asked) or not made.keys() <= lives.places - lives.after.get(loop, lives.places):
         return
     read = [op for op in asked if isinstance(op, c.ReadOp) and op.place in made]
-    if read and not (len(read) == 1 and asks_of_next(read[0], made[read[0].place])):
+    if read and not (len(read) == 1 and asks_of_next(read[0], made[read[0].place], loop)):
         return
     guard.detach()
     block.add_op(guard)

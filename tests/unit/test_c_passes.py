@@ -528,12 +528,13 @@ class Turning(Built):
             properties["address"] = IntAttr(address)
         return self.add(c.NameOp(properties=properties, result_types=[c.LValueType(kind)]))
 
-    def turned(self, before: Making, test: Making) -> str:
+    def turned(self, before: Making, test: Making, last: Making = lambda f: None) -> str:
         with self.loop(self.const(1)):
             before(self)
             with self.branch(cast(SSAValue, test(self))):
                 self.jump(c.BreakOp)
             self.put(self.y, self.binary("+", self.read(self.y), self.read(self.x)))
+            last(self)
         return self.printed("c_operators", "c_loops").split("\n\n")[1]
 
 
@@ -797,8 +798,10 @@ STAYS: dict[str, tuple[Making, Making]] = {
 @pytest.mark.parametrize("case", STAYS)
 def test_what_a_test_cannot_hold_is_set_before_it(case: str) -> None:
     before, test = STAYS[case]
-    text = Turning().turned(before, test)
-    assert text.startswith("    while (1) {\n") and ") break;\n        y += x;\n" in text
+    # What the call does would be done once more before the loop is left.
+    text = Turning().turned(before, test, lambda f: f.statement(f.call("last")))
+    assert text.startswith("    while (1) {\n")
+    assert ") break;\n        y += x;\n        last();\n" in text
 
 
 def compared(
