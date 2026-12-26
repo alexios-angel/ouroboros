@@ -292,14 +292,17 @@ class This:
 
 @contextmanager
 def _as_program(path: Path, args: Sequence[str]) -> Generator[None]:
-    """`sys.argv` and `sys.path` as a script run as a program sees them: its path and its
-    arguments, and its folder first."""
-    folder, argv = str(path.parent), sys.argv
+    """`sys.argv`, `sys.path` and the main module as a script run as a program sees them: its
+    path and its arguments, its folder first, and one that no `python -m` names, which
+    `argparse` would take for the program's name."""
+    folder, argv, main = str(path.parent), sys.argv, sys.modules["__main__"]
     sys.argv = [str(path), *args]
     sys.path.insert(0, folder)
+    sys.modules["__main__"] = ModuleType("__main__")
     try:
         yield
     finally:
+        sys.modules["__main__"] = main
         sys.argv = argv
         sys.path.remove(folder)
 
