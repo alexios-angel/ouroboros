@@ -18,7 +18,9 @@ from ouroboros.codegen.stack_printer import INDENT, Held, Values
 from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction, ValueType
-from ouroboros.loaders.javaclass import SYNCHRONIZED, switch_cases
+from ouroboros.loaders.javaclass import switch_cases
+from ouroboros.passes.bytecode import jvm_types
+from ouroboros.passes.bytecode.jvm_types import WORDS, class_name, member
 from ouroboros.passes.bytecode.stack_values import (
     CAUGHT,
     KEEP,
@@ -32,17 +34,6 @@ from ouroboros.passes.bytecode.stack_values import (
 )
 from ouroboros.passes.context import FunctionContext, body_of
 
-PRIMITIVES = {
-    "I": "int",
-    "J": "long",
-    "F": "float",
-    "D": "double",
-    "Z": "boolean",
-    "B": "byte",
-    "C": "char",
-    "S": "short",
-    "V": "void",
-}
 OPERATORS = {
     "add": "+",
     "sub": "-",
@@ -69,18 +60,13 @@ CONVERTS = {**{k: v for k, v in KINDS.items() if k in "ilfd"}, "b": "B", "c": "C
 EMPTY = {"I": "0", "J": "0L", "F": "0f", "D": "0.0", "Z": "false", "B": "0", "C": "0", "S": "0"}
 
 
-def class_name(name: str) -> str:
-    """A class as Java source names it: `java/lang/String` is `String`."""
-    return name.removeprefix("java/lang/").replace("/", ".").replace("$", ".")
-
-
 def java_type(descriptor: str | None) -> str:
     """A field or return descriptor as a Java type: `[Ljava/lang/String;` is `String[]`."""
     if descriptor is None:
         return "void"
     depth = len(descriptor) - len(descriptor.lstrip("["))
     inner = descriptor[depth:]
-    named = PRIMITIVES.get(inner) or class_name(inner.removeprefix("L").removesuffix(";"))
+    named = WORDS.get(inner) or class_name(inner.removeprefix("L").removesuffix(";"))
     return named + "[]" * depth
 
 
@@ -88,13 +74,6 @@ def new_array(descriptor: str, size: str) -> str:
     """An array made with a size, which goes before the brackets of what arrays are in it."""
     element = java_type(descriptor.lstrip("["))
     return f"new {element}[{size}]" + "[]" * (descriptor.count("[") - 1)
-
-
-def member(argument: str) -> tuple[str, str, str]:
-    """The class, name and descriptor in `java/io/PrintStream.println:(I)V`."""
-    owner, _, rest = argument.removeprefix("dynamic ").rpartition(".")
-    name, _, descriptor = rest.partition(":")
-    return owner, name, descriptor
 
 
 def described(value: SSAValue) -> str:
@@ -108,24 +87,14 @@ class Method(Values):
     def __init__(self, module: ModuleOp, context: FunctionContext) -> None:
         super().__init__()
         program = context.analysis.program
-        function = program.function_at(context.entry)
-        assert function is not None and function.signature
-        self.static = function.signature.startswith("static ")
-        self.owner, _, self.descriptor = function.signature.removeprefix("static ").partition(":")
-        # Two methods of one name are told apart by a number the loader adds.
-        last = function.name.rpartition(".")[2]
-        self.name = last.split(">")[0] + ">" if last.startswith("<") else last
+        method = jvm_types.Method.of(context)
+        self.static, self.synchronized = method.static, method.synchronized
+        self.owner, self.name, self.descriptor = method.owner, method.name, method.descriptor
         self.blocks = list(body_of(module).blocks)
         rows = program.spans(context.entry)
         # Where each block starts in the method, to find the block a switch case names.
         self.at = {start - context.entry: index for index, (start, _) in enumerate(rows)}
         self.code = program.read(context.entry, rows[-1][1] - context.entry)
-        self.synchronized = bool(
-            program.execute(
-                "SELECT 1 FROM findings WHERE function = ? AND detail = ?",
-                (context.entry, SYNCHRONIZED),
-            ).fetchone()
-        )
         # The type of each local: parameters from the descriptor, others from what is stored.
         self.locals: dict[int, str] = {}
         self.given: list[int] = []

@@ -317,8 +317,8 @@ def class_units(data: bytes) -> Iterator[Unit]:
                     shown = f"{owner.rsplit('/', 1)[-1]}.{pool.text(name)}"
                     held = (SYNCHRONIZED,) if access & 0x20 else ()
                     static = "static " if access & 0x8 else ""
-                    takes = f"{static}{owner}:{pool.text(kind)}"
-                    yield Unit(key, shown, code, tuple(decoded(code, pool, owner)), held, takes)
+                    ops = tuple(decoded(code, pool, owner))
+                    yield Unit(key, shown, code, ops, held, f"{static}{key}")
 
 
 def units(buf: BinaryBuffer) -> Iterator[Unit]:

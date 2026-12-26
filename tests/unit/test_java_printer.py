@@ -10,7 +10,7 @@ import pytest
 from tests.support import CORPUS
 
 from ouroboros.__main__ import main
-from ouroboros.codegen.java_printer import class_name, java_type, member, new_array
+from ouroboros.codegen.java_printer import java_type, new_array
 from ouroboros.dialects.bytecode import JvmInstruction
 from ouroboros.passes.bytecode.stack_values import (
     OBJECT,
@@ -29,9 +29,7 @@ def test_descriptors() -> None:
     assert parameters("(I[JLjava/lang/String;D)V") == ["I", "[J", STRING, "D"]
     assert returned("()V") is None and returned("(I)[I") == "[I"
     assert java_type("[[Ljava/lang/String;") == "String[][]" and java_type(None) == "void"
-    assert class_name("java/util/Map$Entry") == "java.util.Map.Entry"
     assert new_array("[[J", "n") == "new long[n][]"
-    assert member("java/io/PrintStream.println:(I)V") == ("java/io/PrintStream", "println", "(I)V")
 
 
 @pytest.mark.parametrize(
