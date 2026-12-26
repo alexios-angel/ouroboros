@@ -27,8 +27,9 @@ from ouroboros.codegen.c_high import Writer
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.abstractions import address_of, entries_named, table_name
+from ouroboros.passes.clike.constant_tables import address_of, table_name
 from ouroboros.passes.clike.evaluate import Machine, Memory
+from ouroboros.passes.clike.function_tables import entries_named
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 

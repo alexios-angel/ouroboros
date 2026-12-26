@@ -182,3 +182,18 @@ def handed_on(value: SSAValue) -> bool:
         ):
             return False
     return True
+
+
+def placed(made: Operation, before: Operation) -> None:
+    """`made` put right before `before`, in its block."""
+    block = before.parent_block()
+    assert block is not None
+    block.insert_op_before(made, before)
+
+
+def replaced(op: Operation, made: SSAValue, old: list[SSAValue]) -> None:
+    """`made` read where what `op` gives was, and `op` and what only it read taken away."""
+    op.results[0].replace_all_uses_with(made)
+    Rewriter.erase_op(op)
+    for value in old:
+        drop(value)

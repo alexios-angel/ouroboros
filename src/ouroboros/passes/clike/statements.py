@@ -262,3 +262,12 @@ def stands_alone(assign: clike.AssignOp) -> bool:
     """Whether an assignment is a statement of its own, which nothing else reads."""
     yielded = user(assign.result)
     return isinstance(yielded, clike.YieldOp) and isinstance(yielded.parent_op(), clike.ExprOp)
+
+
+def written_in(op: Operation) -> Block | None:
+    """The block of statements an operation is written in."""
+    block = op.parent_block()
+    while block is not None and not holds_statements(block):
+        holder = block.parent_op()
+        block = None if holder is None else holder.parent_block()
+    return block

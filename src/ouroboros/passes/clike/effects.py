@@ -225,3 +225,27 @@ def never_itself(place: SSAValue) -> None:
             block = cast(Operation, statement).parent_block()
             Rewriter.erase_op(cast(Operation, statement))
             emptied(block)
+
+
+def steady(value: SSAValue) -> bool:
+    """Whether a value is the same wherever in the function it is worked out: a number, a
+    name (a value is never a place: a global is read), or a parameter nothing sets."""
+    owner = value.owner
+    if isinstance(owner, clike.ReadOp) and isinstance(owner.place.owner, clike.ParamOp):
+        return all(isinstance(use.operation, clike.ReadOp) for use in owner.place.uses)
+    return isinstance(owner, clike.ConstOp | clike.NameOp)
+
+
+def unread(place: SSAValue) -> None:
+    """Take away the statements that set a variable nothing reads, where working out what
+    they set it to changes nothing, and the variable too where it is a local one."""
+    users = [use.operation for use in place.uses]
+    sets = [op for op in users if assignment(op.parent_op()) is op]
+    if len(sets) != len(users) or any(effects(work_of(op)) for op in sets):
+        return
+    for op in sets:
+        statement = op.parent_op()
+        assert statement is not None
+        Rewriter.erase_op(statement)
+    if isinstance(place.owner, clike.LocalOp):
+        Rewriter.erase_op(place.owner)
