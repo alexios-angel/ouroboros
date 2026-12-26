@@ -9,6 +9,7 @@ holds less is the one to stand in the `if`.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence, Set
+from itertools import takewhile
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp
 from xdsl.ir import Operation, Region, SSAValue
@@ -18,6 +19,7 @@ from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.passes.c_flat import holding, whole
 from ouroboros.passes.c_idioms import LOOPS, number, taken, tree, variable
+from ouroboros.passes.c_leaps import onward
 from ouroboros.passes.c_loops import always_works, promoted
 from ouroboros.passes.c_variables import (
     Live,
@@ -237,11 +239,39 @@ def set_first(function: c.FuncOp) -> None:
             usual_first(op, lives)
 
 
+def comes_next(leap: c.GotoOp, statement: Operation) -> bool:
+    """Whether a jump goes to what comes right after a statement that holds it."""
+    after = takewhile(lambda op: isinstance(op, c.LabelOp), onward(statement))
+    return any(isinstance(op, c.LabelOp) and op.label == leap.label for op in after)
+
+
+def straight_on(leap: c.GotoOp, function: c.FuncOp) -> None:
+    """`if (t) { a; goto L; } L:` as `if (t) { a; } L:`, and `while (t) { a; goto L; } L:` as
+    `while (t) { a; break; } L:`. The label goes with the last jump to it."""
+    held, holder = leap.parent_block(), leap.parent_op()
+    # What a `break` in its place would leave.
+    while isinstance(holder, c.IfOp):
+        holder = holder.parent_op()
+    if comes_next(leap, leap):
+        Rewriter.erase_op(leap)
+        emptied(held)
+    elif isinstance(holder, (*LOOPS, c.SwitchOp)) and comes_next(leap, holder):
+        Rewriter.replace_op(leap, c.BreakOp())
+    else:
+        return
+    ops = [op for op in function.walk() if isinstance(op, c.GotoOp | c.LabelOp)]
+    named = [op for op in ops if op.label == leap.label]
+    if len(named) == 1:
+        Rewriter.erase_op(named[0])
+
+
 def answered(function: c.FuncOp) -> None:
-    """Each `goto L;` as `return x;` where that is what stands at `L`, and short."""
-    for op in list(function.walk()):
-        if isinstance(op, c.GotoOp) and not op.value.blocks:
-            answer(op, function)
+    """Each `goto L;` as `return x;` where that is what stands at `L`, and short, or without
+    the jump where `L` comes next anyway."""
+    for step in (answer, straight_on):
+        named = (op for op in function.walk() if isinstance(op, c.GotoOp) and not op.value.blocks)
+        for op in list(named):
+            step(op, function)
 
 
 def answer(leap: c.GotoOp, function: c.FuncOp) -> None:

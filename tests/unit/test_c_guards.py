@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from tests.unit.test_c_passes import U32, Built, either, named_place
+from tests.unit.test_c_passes import U32, Built, either, first_case, named_place
 from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang
 
@@ -202,6 +202,64 @@ def test_a_jump_to_a_short_return_returns() -> None:
     assert twice == "if (a()) return x; if (b()) return x; r(); return x; }"
     # The label stays for a `return` that is long.
     assert "if (a()) goto L; r(); L:" in led_to(called, long=True)
+
+
+def going_on(*names: str, held: bool = False, before: tuple[str, ...] = ()) -> str:
+    """`if (y) { r(); goto L; } L: r(); r();`, with a label for each of `names` instead, in a
+    loop that holds no more than the branch where `held`, and with jumps to L `before`."""
+    f = Built()
+    y = f.local("y")
+    for callee in before:
+        jumping(callee, f)
+
+    def branch() -> None:
+        with f.branch(f.read(y)):
+            called(f)
+            f.leap("L")
+        if held:
+            called(f)
+
+    if held:
+        with f.loop(f.call("t")):
+            branch()
+    else:
+        branch()
+    for name in names:
+        f.label(name)
+    called(f)
+    called(f)
+    return " ".join(f.printed("c_guards").split()).partition("y; ")[2]
+
+
+def test_a_jump_to_what_comes_next_is_taken_away() -> None:
+    assert going_on("L") == "if (y) { r(); } r(); r(); }"
+    # Another label may stand between, and stays as long as something leads there.
+    assert going_on("L2", "L") == "if (y) { r(); } L2: r(); r(); }"
+    assert "if (a()) goto L; if (y) { r(); } L: r();" in going_on("L", before=("a",))
+
+
+def test_a_jump_to_what_comes_after_its_loop_breaks() -> None:
+    assert going_on("L", held=True) == "while (t()) { if (y) { r(); break; } r(); } r(); r(); }"
+
+
+def test_a_jump_past_more_than_what_it_would_leave_stays() -> None:
+    f = Built()
+    y = f.local("y")
+    with f.loop(f.call("t")):
+        first_case(f, y, y, lambda: f.leap("L"))
+        called(f)
+    f.label("L")
+    called(f)
+    assert "goto L;" in f.printed("c_guards")
+    f = Built()
+    y = f.local("y")
+    with f.branch(f.read(y)):
+        f.leap("L")
+    f.label("L2")
+    called(f)
+    f.label("L")
+    called(f)
+    assert "if (y) goto L; L2: r(); L:" in " ".join(f.printed("c_guards").split())
 
 
 def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
