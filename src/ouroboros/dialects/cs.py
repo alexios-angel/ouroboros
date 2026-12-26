@@ -108,7 +108,7 @@ def kind_of(given: Attribute) -> str:
 @dataclass(frozen=True, slots=True)
 class Abstraction:
     """A piece of work as programmers name it: how many values it takes, what it gives,
-    its names in C and in C++, each with the first version that has it, and whether it
+    its names in each language, each with the first version that has it, and whether it
     reads memory, as `strlen` reads a string. A name may hold `{bits}`, the width of the
     first value, `{kind}`, what `kind_of` says of what it gives, and `{long}`, an `ll` where that
     is more than an `int` has: a `long` is no wider than one on Windows."""
@@ -116,13 +116,12 @@ class Abstraction:
     name: str
     arity: int
     work: Work
-    c: tuple[tuple[str, str], ...]
-    cxx: tuple[tuple[str, str], ...]
+    names: dict[str, tuple[tuple[str, str], ...]]
     reads: bool = False
 
     def spelled(self, target: Target, bits: int, kind: str = "") -> str:
         """Its name in `target`: the one of the latest version not after the target's."""
-        names = self.cxx if target.language == "c++" else self.c
+        names = self.names[target.language]
         found = [name for since, name in names if not since or target.at_least(since)]
         long = "ll" if bits > 32 else ""
         return found[-1].format(bits=bits, kind=kind, long=long)
@@ -132,80 +131,93 @@ ABSTRACTIONS = {
     row.name: row
     for row in (
         Abstraction(
-            "min", 2, lambda v, bits, load: min(v), (("", "min{kind}"),), (("", "std::min"),)
+            "min",
+            2,
+            lambda v, bits, load: min(v),
+            {"c": (("", "min{kind}"),), "c++": (("", "std::min"),)},
         ),
         Abstraction(
-            "max", 2, lambda v, bits, load: max(v), (("", "max{kind}"),), (("", "std::max"),)
+            "max",
+            2,
+            lambda v, bits, load: max(v),
+            {"c": (("", "max{kind}"),), "c++": (("", "std::max"),)},
         ),
         Abstraction(
-            "abs", 1, lambda v, bits, load: abs(v[0]), (("", "{long}abs"),), (("", "std::abs"),)
+            "abs",
+            1,
+            lambda v, bits, load: abs(v[0]),
+            {"c": (("", "{long}abs"),), "c++": (("", "std::abs"),)},
         ),
         Abstraction(
             "clamp",
             3,
             lambda v, bits, load: min(max(v[0], v[1]), v[2]),
-            (("", "clamp{kind}"),),
-            (("", "clamp{kind}"), ("c++17", "std::clamp")),
+            {"c": (("", "clamp{kind}"),), "c++": (("", "clamp{kind}"), ("c++17", "std::clamp"))},
         ),
         Abstraction(
             "rotl",
             2,
             lambda v, bits, load: _rotated(v, bits, left=True),
-            (("", "rotl{bits}"),),
-            (("", "rotl{bits}"), ("c++20", "std::rotl")),
+            {"c": (("", "rotl{bits}"),), "c++": (("", "rotl{bits}"), ("c++20", "std::rotl"))},
         ),
         Abstraction(
             "rotr",
             2,
             lambda v, bits, load: _rotated(v, bits, left=False),
-            (("", "rotr{bits}"),),
-            (("", "rotr{bits}"), ("c++20", "std::rotr")),
+            {"c": (("", "rotr{bits}"),), "c++": (("", "rotr{bits}"), ("c++20", "std::rotr"))},
         ),
         Abstraction(
             "popcount",
             1,
             lambda v, bits, load: (v[0] % (1 << bits)).bit_count(),
-            (("", "popcount{bits}"), ("c23", "stdc_count_ones")),
-            (("", "popcount{bits}"), ("c++20", "std::popcount")),
+            {
+                "c": (("", "popcount{bits}"), ("c23", "stdc_count_ones")),
+                "c++": (("", "popcount{bits}"), ("c++20", "std::popcount")),
+            },
         ),
         Abstraction(
             "gcd",
             2,
             # The function the listing defines for it takes no negative numbers.
             lambda v, bits, load: math.gcd(*v) if min(v) >= 0 else None,
-            (("", "gcd"),),
-            (("", "gcd"), ("c++17", "std::gcd")),
+            {"c": (("", "gcd"),), "c++": (("", "gcd"), ("c++17", "std::gcd"))},
         ),
         Abstraction(
             "clz",
             1,
             lambda v, bits, load: bits - (v[0] % (1 << bits)).bit_length(),
-            (("", "clz{bits}"), ("c23", "stdc_leading_zeros")),
-            (("", "clz{bits}"), ("c++20", "std::countl_zero")),
+            {
+                "c": (("", "clz{bits}"), ("c23", "stdc_leading_zeros")),
+                "c++": (("", "clz{bits}"), ("c++20", "std::countl_zero")),
+            },
         ),
         Abstraction(
             "ctz",
             1,
             lambda v, bits, load: _trailing_zeros(v[0], bits),
-            (("", "ctz{bits}"), ("c23", "stdc_trailing_zeros")),
-            (("", "ctz{bits}"), ("c++20", "std::countr_zero")),
+            {
+                "c": (("", "ctz{bits}"), ("c23", "stdc_trailing_zeros")),
+                "c++": (("", "ctz{bits}"), ("c++20", "std::countr_zero")),
+            },
         ),
         Abstraction(
             "bswap",
             1,
             lambda v, bits, load: _byteswapped(v[0], bits),
-            (("", "bswap{bits}"),),
-            (("", "bswap{bits}"), ("c++23", "std::byteswap")),
+            {"c": (("", "bswap{bits}"),), "c++": (("", "bswap{bits}"), ("c++23", "std::byteswap"))},
         ),
         Abstraction(
-            "strlen", 1, _of_string(len), (("", "strlen"),), (("", "std::strlen"),), reads=True
+            "strlen",
+            1,
+            _of_string(len),
+            {"c": (("", "strlen"),), "c++": (("", "std::strlen"),)},
+            reads=True,
         ),
         Abstraction(
             "fnv1a32",
             1,
             _of_string(_fnv1a32),
-            (("", "fnv1a32"),),
-            (("", "fnv1a32"),),
+            {"c": (("", "fnv1a32"),), "c++": (("", "fnv1a32"),)},
             reads=True,
         ),
     )
