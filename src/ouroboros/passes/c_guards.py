@@ -281,19 +281,30 @@ def answered(function: c.FuncOp) -> None:
             step(op, function)
 
 
+def way_out(label: c.LabelOp) -> list[Operation]:
+    """What is done from a label on until the function returns, where that is short: a few
+    statements that do not branch and the `return`, with not much of a value."""
+    way = list(takewhile(lambda op: isinstance(op, c.ExprOp), onward(label)))
+    last = way[-1].next_op if way else label.next_op
+    if not isinstance(last, c.ReturnOp) or len(way) >= SHORT:
+        return []
+    return [*way, last] if len(list(last.value.walk())) <= SHORT + 1 else []
+
+
 def answer(leap: c.GotoOp, function: c.FuncOp) -> None:
     ops = list(function.walk())
     label = next(op for op in ops if isinstance(op, c.LabelOp) and op.label == leap.label)
-    ret = label.next_op
-    if not isinstance(ret, c.ReturnOp) or len(list(ret.value.walk())) > SHORT + 1:
+    way = way_out(label)
+    if not way:
         return
-    Rewriter.replace_op(leap, ret.clone())
+    Rewriter.replace_op(leap, [op.clone() for op in way], [])
     if any(isinstance(op, c.GotoOp) and op.label == label.label for op in function.walk()):
         return
     before = label.prev_op
     Rewriter.erase_op(label)
     if away(before, frozenset()):
-        Rewriter.erase_op(ret)
+        for op in reversed(way):
+            Rewriter.erase_op(op)
 
 
 def tested(last: c.ReturnOp) -> None:

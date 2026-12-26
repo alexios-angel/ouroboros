@@ -204,6 +204,29 @@ def test_a_jump_to_a_short_return_returns() -> None:
     assert "if (a()) goto L; r(); L:" in led_to(called, long=True)
 
 
+@pytest.mark.parametrize("leaves", [False, True])
+@pytest.mark.parametrize("count", [1, 3, 4])
+def test_a_jump_to_a_short_way_out_is_that_way(count: int, leaves: bool) -> None:
+    """`if (a()) goto L; r(); L: s(); return x;`, with `s();` as often as `count` says, or
+    with `return 2;` in place of `r();`."""
+    f = Built(returns=U32)
+    x = f.local("x")
+    jumping("a", f)
+    (leaving(2) if leaves else called)(f)
+    f.label("L")
+    for _ in range(count):
+        f.statement(f.call("s"))
+    f.returning(f.read(x))
+    text = " ".join(f.printed("c_guards").split()).partition("x; ")[2]
+    way = "s(); " * count + "return x; }"
+    between = "return 2;" if leaves else "r();"
+    if count == 4:
+        assert text.endswith(f"if (a()) goto L; {between} L: {way}")
+    else:
+        # What is after the label goes with it where nothing else comes to it.
+        assert text == f"if (a()) {{ {way} {between} " + ("}" if leaves else way)
+
+
 def going_on(*names: str, held: bool = False, before: tuple[str, ...] = ()) -> str:
     """`if (y) { r(); goto L; } L: r(); r();`, with a label for each of `names` instead, in a
     loop that holds no more than the branch where `held`, and with jumps to L `before`."""
