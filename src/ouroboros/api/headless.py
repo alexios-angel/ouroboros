@@ -30,26 +30,37 @@ import math
 import os
 import shutil
 import sqlite3
-import stat
 import sys
 import tarfile
 import tempfile
 import time
 import traceback
 import zipfile
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from importlib.resources import files
 from pathlib import Path
 from string import Template
 from types import ModuleType
-from typing import IO, Any, TextIO
-
-from lark import LarkError, Token, Transformer, v_args
+from typing import TextIO
 
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
+from ouroboros.api.archives import container, members
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.headless_options import (
+    ADDRESSES,
+    EVERY_LOADER,
+    GHIDRA_OPTIONS,
+    LIBRARY_OPTIONS,
+    LOADERS,
+    NO_SERVER,
+    NOT_HERE,
+    OURO_OPTIONS,
+    REFUSED,
+    decoded,
+    parser,
+)
 from ouroboros.api.libraries import READERS, Libraries, Loaded
 from ouroboros.api.libraries import Settings as LibrarySettings
 from ouroboros.api.project import (
@@ -66,7 +77,6 @@ from ouroboros.api.project import (
     safe,
 )
 from ouroboros.api.script import SHIPPED, Current, Headless, ScriptError, run
-from ouroboros.core.grammar import Grammar
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import PluginError, registry
 from ouroboros.db.program import ProgramDB
@@ -77,253 +87,9 @@ from ouroboros.sleigh.specs import all_languages
 
 INTERRUPTED = 130
 
-# Ghidra's names for loaders, as `ouro`'s.
-LOADERS = {
-    "BinaryLoader": "raw",
-    "ElfLoader": "elf",
-    "PeLoader": "pe",
-    "MachoLoader": "macho",
-    "IntelHexLoader": "ihex",
-    "MotorolaHexLoader": "srec",
-    "JavaLoader": "class",
-}
-# Ghidra's names for the options of its loaders, as `ouro`'s.
-GHIDRA_OPTIONS = {
-    "baseAddr": "base",
-    "imagebase": "base",
-    "blockName": "block",
-    "fileOffset": "file_offset",
-    "length": "length",
-}
-# Ghidra writes an address in hexadecimal, with or without `0x`.
-ADDRESSES = frozenset({"baseAddr", "imagebase"})
-# `ouro`'s own names, and whether the value is a number.
-OURO_OPTIONS = {
-    "base": True,
-    "entry": True,
-    "block": False,
-    "file_offset": True,
-    "length": True,
-    "compiler": False,
-    "os": False,
-    "arch": False,
-    "os_build": False,
-}
-# Read by the analysis, whatever the loader.
-EVERY_LOADER = frozenset({"os_build"})
-# Options of Ghidra's loaders that `ouro`'s have nothing for, and why.
-NOT_HERE = {
-    "applyLabels": "ouro's loaders always name what the file names",
-    "anchorLabels": "ouro's loaders always name what the file names",
-    "applyRelocations": "ouro's loaders always apply what they read of relocations",
-    "applyUndefinedData": "ouro has no data types to apply",
-    "dataImageBase": "ouro places a program's data with its code",
-    "includeOtherBlocks": "ouro's loaders read the blocks a program is run from",
-    "maxSegmentDiscardSize": "ouro's loaders read the blocks a program is run from",
-    "loadOnlyLibraries": "ouro loads a program's libraries as it imports the program",
-    "ordinalLookup": "ouro names an import by ordinal by its number",
-    "parseCliHeaders": "ouro does not read .NET headers",
-    "showDebugLineNumbers": "ouro does not read line numbers from debug information yet",
-    "reexport": "ouro does not follow re-exports from one library to another",
-}
-# Ghidra's options for the libraries a program names, as `libraries.Settings` names them.
-LIBRARY_OPTIONS = {
-    "loadLibraries": "load",
-    "libraryLoadDepth": "depth",
-    "libraryDestinationFolder": "destination",
-    "linkExistingProjectLibraries": "link",
-    "projectLibrarySearchFolder": "link_folder",
-    "libraryMirrorLayout": "mirror",
-}
-# Options of Ghidra's that this command takes, to refuse them by name.
-NO_SERVER = "ouro has no project server; a project is a folder"
-REFUSED = {
-    "-connect": NO_SERVER,
-    "-p": NO_SERVER,
-    "-keystore": NO_SERVER,
-    "-commit": NO_SERVER,
-    "-allowAllAccess": NO_SERVER,
-}
-
 
 class HeadlessError(ValueError):
     """What makes the whole run impossible: no project, an option that will not do."""
-
-
-class Spelled:
-    """A parser's option names, so that one written in another case is found."""
-
-    def __init__(self, parser: argparse.ArgumentParser) -> None:
-        self.parser = parser
-        self.names: dict[str, str] = {}
-
-    def add(self, *names: str, group: Any = None, **settings: Any) -> None:
-        (group or self.parser).add_argument(*names, **settings)
-        self.names.update((name.lower(), name) for name in names)
-
-    def words(self, argv: Sequence[str]) -> list[str]:
-        """The command line with each option written as the parser has it."""
-        return [self.names.get(word.lower(), word) for word in argv]
-
-
-def parser(prog: str) -> tuple[argparse.ArgumentParser, Spelled]:
-    made = argparse.ArgumentParser(
-        prog=prog,
-        allow_abbrev=False,
-        description="Import programs into a project, analyse them and run scripts on them, as "
-        "Ghidra's analyzeHeadless does. Each option is taken as Ghidra spells it too, in any case.",
-    )
-    made.add_argument("location", type=Path, help="the folder the project is in")
-    made.add_argument("project", help="the project's name, and a folder in it: name/folder/inner")
-    spelled = Spelled(made)
-    add = spelled.add
-    mode = made.add_mutually_exclusive_group()
-    add(
-        "-import",
-        "--import",
-        group=mode,
-        dest="imports",
-        nargs="+",
-        action="extend",
-        type=Path,
-        metavar="FILE",
-        help="files, folders or patterns to import; may be given again",
-    )
-    add(
-        "-process",
-        "--process",
-        group=mode,
-        nargs="?",
-        const="*",
-        metavar="PATTERN",
-        help="work on the programs of the folder whose names match, with * and ?",
-    )
-    for names, dest, when in (
-        (("-preScript", "--pre-script"), "pre", "before"),
-        (("-postScript", "--post-script"), "post", "after"),
-    ):
-        add(
-            *names,
-            dest=dest,
-            nargs="+",
-            action="append",
-            default=[],
-            metavar=("NAME", "ARG"),
-            help=f"a script to run {when} the analysis, and its arguments; may be given again",
-        )
-    add(
-        "-scriptPath",
-        "--script-path",
-        dest="script_path",
-        metavar="FOLDERS",
-        help="folders to look for scripts in, between ;",
-    )
-    add(
-        "-propertiesPath",
-        "--properties-path",
-        dest="properties_path",
-        metavar="FOLDERS",
-        help="folders to look for .properties files in, between ;",
-    )
-    add(
-        "-scriptlog",
-        "--script-log",
-        dest="script_log",
-        type=Path,
-        metavar="FILE",
-        help="a file to add what the scripts print to",
-    )
-    add("-log", "--log", type=Path, metavar="FILE", help="a file to add this run's report to")
-    add("-overwrite", "--overwrite", action="store_true", help="replace a program the project has")
-    add(
-        "-mirror",
-        "--mirror",
-        action="store_true",
-        help="keep each imported file's whole path, as folders",
-    )
-    add(
-        "-recursive",
-        "--recursive",
-        nargs="?",
-        const=-1,
-        type=int,
-        metavar="DEPTH",
-        help="go into folders; with a depth, into that many levels of zip, tar and ar files",
-    )
-    add("-readOnly", "--read-only", dest="read_only", action="store_true", help="save nothing")
-    add(
-        "-deleteProject",
-        "--delete-project",
-        dest="delete_project",
-        action="store_true",
-        help="delete the project at the end, if this run made it",
-    )
-    add(
-        "-noanalysis",
-        "--no-analysis",
-        dest="no_analysis",
-        action="store_true",
-        help="do not analyse",
-    )
-    add(
-        "-processor",
-        "--processor",
-        metavar="LANGUAGE",
-        help="the language to read the programs as, such as x86:LE:64:default",
-    )
-    add(
-        "-cspec",
-        "--cspec",
-        metavar="COMPILER",
-        help="the compiler specification, with -processor: gcc, windows",
-    )
-    add(
-        "-analysisTimeoutPerFile",
-        "--analysis-timeout-per-file",
-        dest="timeout",
-        type=float,
-        metavar="SECONDS",
-        help="stop a program's analysis after this long; what was done is kept",
-    )
-    add(
-        "-okToDelete",
-        "--ok-to-delete",
-        dest="ok_to_delete",
-        action="store_true",
-        help="let a script delete a program in -process mode",
-    )
-    add(
-        "-max-cpu",
-        "--max-cpu",
-        dest="max_cpu",
-        type=int,
-        default=1,
-        metavar="N",
-        help="processes to decompile with, with -decompile",
-    )
-    add(
-        "-loader",
-        "--loader",
-        help="the loader to read the programs with, by Ghidra's name or ouro's",
-    )
-    add(
-        "-decompile",
-        "--decompile",
-        action="store_true",
-        help="decompile every function and keep its C (ouro's own)",
-    )
-    add(
-        "-librarySearchPaths",
-        "--library-search-paths",
-        dest="library_search_paths",
-        metavar="PATHS",
-        help="where to look for the libraries a program names, between ;, instead of the usual",
-    )
-    for name in dict.fromkeys([*GHIDRA_OPTIONS, *OURO_OPTIONS, *LIBRARY_OPTIONS, *NOT_HERE]):
-        add(f"-loader-{name}", f"--loader-{name}", dest=f"loader_{name}", help=argparse.SUPPRESS)
-    for name in REFUSED:
-        add(name, dest="refused_" + name.lstrip("-"), nargs="?", const=True, help=argparse.SUPPRESS)
-    return made, spelled
 
 
 class Log:
@@ -347,142 +113,6 @@ def _paths(text: str | None) -> list[Path]:
     """Folders between `;`, which may begin with `$USER_HOME` or `$GHIDRA_HOME`."""
     homes = {"USER_HOME": str(Path.home()), "GHIDRA_HOME": str(files("ouroboros"))}
     return [Path(Template(one).safe_substitute(homes)) for one in (text or "").split(";") if one]
-
-
-# A whole number as Ghidra reads a loader's number option, with Java's `Integer.decode`:
-# a sign, then hexadecimal after `0x` or `#`, octal after a `0`, decimal otherwise.
-_DECODED = Grammar(
-    r"""
-    start: number | "+" number | "-" number -> negative
-    ?number: C_HEX | "#" HEX_DIGITS -> hexadecimal | C_OCTAL | C_DECIMAL
-    HEX_DIGITS: HEXDIGIT+
-    %import common.HEXDIGIT
-    %import ouro (C_HEX, C_OCTAL, C_DECIMAL)
-    """
-)
-
-
-@v_args(inline=True)
-class _Decoded(Transformer[Token, int]):
-    def start(self, value: int) -> int:
-        return value
-
-    def negative(self, value: int) -> int:
-        return -value
-
-    def hexadecimal(self, digits: Token) -> int:
-        return int(digits, 16)
-
-    def C_HEX(self, token: Token) -> int:
-        return int(token, 16)
-
-    def C_OCTAL(self, token: Token) -> int:
-        return int(token, 8)
-
-    def C_DECIMAL(self, token: Token) -> int:
-        return int(token)
-
-
-def _decoded(text: str) -> int | None:
-    """The number, or None where Ghidra refuses it (Java's `int` holds 32 bits)."""
-    # ponytail: digits are ASCII; Java also reads the digits of other scripts (`١٢` is 12).
-    try:
-        value = _Decoded().transform(_DECODED.parse(text))
-    except LarkError:
-        return None
-    return value if -(2**31) <= value < 2**31 else None
-
-
-def container(path: Path) -> str | None:
-    """Which kind of archive the file is, of those this command goes into."""
-    with path.open("rb") as handle:
-        if handle.read(8) == b"!<arch>\n":
-            return "ar"
-    if zipfile.is_zipfile(path):
-        return "zip"
-    if tarfile.is_tarfile(path):
-        return "tar"
-    return None
-
-
-Members = Iterator[tuple[tuple[str, ...], Callable[[Path], None]]]
-
-
-def members(path: Path, kind: str) -> Members:
-    """Each plain file in an archive, as its folders and name and a way to write it out.
-
-    A link, a device, a folder and a name that would reach out of the archive are
-    passed over, so that what is written is plain files, where they are put.
-    """
-    if kind == "ar":
-        yield from _ar_members(path)
-    elif kind == "zip":
-        with zipfile.ZipFile(path) as zipped:
-            for info in zipped.infolist():
-                mode = info.external_attr >> 16
-                parts = safe(info.filename)
-                # A member's mode may say only who can read it, and not what it is.
-                kind_of = stat.S_IFMT(mode)
-                if info.is_dir() or kind_of not in (0, stat.S_IFREG) or parts is None:
-                    continue
-                yield parts, lambda target, info=info: _copy(zipped.open(info), target)
-    else:
-        with tarfile.open(path) as tarred:
-            for member in tarred:
-                parts = safe(member.name)
-                if member.isfile() and parts is not None:
-                    yield (
-                        parts,
-                        lambda target, member=member: _copy(tarred.extractfile(member), target),
-                    )
-
-
-def _copy(source: IO[bytes] | None, target: Path) -> None:
-    assert source is not None, "a plain file of an archive can be read"
-    # ponytail: a member is written out whole however large it says it is; a cap is for
-    # when archives nobody has looked at are imported in bulk.
-    with source, target.open("wb") as out:
-        shutil.copyfileobj(source, out)
-
-
-def _ar_members(path: Path) -> Members:
-    """The members of an `ar` archive (a static library), with GNU's and BSD's long names."""
-    with path.open("rb") as handle:
-        handle.seek(8)
-        long_names = b""
-        while len(header := handle.read(60)) == 60:
-            if header[58:60] != b"`\n":
-                raise LoaderError(f"{path} is not a whole ar archive")
-            name, size = header[:16].rstrip(b" "), int(header[48:58])
-            start, length = handle.tell(), size
-            if name.startswith(b"#1/"):
-                # BSD's: the name is the first bytes of the member.
-                skip = int(name[3:])
-                name = handle.read(skip).rstrip(b"\0")
-                start, length = start + skip, size - skip
-            elif name == b"//":
-                long_names = handle.read(size)
-            elif name[:1] == b"/" and name[1:].isdigit():
-                at = int(name[1:])
-                name = long_names[at : long_names.index(b"/\n", at)]
-            else:
-                name = name.removesuffix(b"/")
-            handle.seek(start + length + (size & 1))
-            parts = safe(name.decode("utf-8", "replace"))
-            if name in (b"", b"//", b"__.SYMDEF", b"__.SYMDEF SORTED") or parts is None:
-                continue
-            yield (
-                parts,
-                lambda target, start=start, length=length: _copy_run(path, start, length, target),
-            )
-
-
-def _copy_run(path: Path, start: int, length: int, target: Path) -> None:
-    with path.open("rb") as source, target.open("wb") as out:
-        source.seek(start)
-        while length > 0 and (data := source.read(min(length, 1 << 20))):
-            out.write(data)
-            length -= len(data)
 
 
 class Run:
@@ -572,13 +202,13 @@ class Run:
             if value is None:
                 continue
             # Ghidra takes these two words only as they are written here, and a number as
-            # `_decoded` reads it; any other value stops the import.
+            # `decoded` reads it; any other value stops the import.
             if field in ("load", "link", "mirror"):
                 if value not in ("true", "false"):
                     raise HeadlessError(f"-loader-{name} takes true or false, not {value}")
                 setattr(settings, field, value == "true")
             elif field == "depth":
-                depth = _decoded(value)
+                depth = decoded(value)
                 if depth is None:
                     raise HeadlessError(f"-loader-{name} takes a number, not {value}")
                 settings.depth = depth

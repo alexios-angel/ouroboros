@@ -41,6 +41,8 @@ from ouroboros.api.beans import Bean
 from ouroboros.api.errors import InvalidInputException
 from ouroboros.api.flat import FlatProgramAPI as Flat
 from ouroboros.api.flat import Monitor
+from ouroboros.api.headless_options import LOADERS
+from ouroboros.api.headless_options import parser as parser_of_headless
 from ouroboros.api.java import (
     FileNotFoundException,
     IOException,
@@ -183,8 +185,8 @@ def _loader(loader: Any) -> str | None:
     if not isinstance(loader, str):
         raise TypeError(f"{loader} does not implement ghidra.app.util.opinion.Loader")
     package, _, name = loader.rpartition(".")
-    if package != "ghidra.app.util.opinion" or name not in headless.LOADERS:
-        known = ", ".join(f"ghidra.app.util.opinion.{one}" for one in headless.LOADERS)
+    if package != "ghidra.app.util.opinion" or name not in LOADERS:
+        known = ", ".join(f"ghidra.app.util.opinion.{one}" for one in LOADERS)
         raise ValueError(f"no loader {loader} in ouro; it has {known}")
     return name
 
@@ -240,7 +242,7 @@ def _import(
     if loader is not None:
         words += ["-loader", loader]
     words += _language(language, compiler)
-    made, spelled = headless.parser("pyghidra")
+    made, spelled = parser_of_headless("pyghidra")
     imported = headless.Run(made.parse_args(spelled.words(words)), named=program_name)
     if imported.go() != 0:
         problem = imported.problems[-1] if imported.problems else "it was not imported"
@@ -274,11 +276,11 @@ def _opened(
     root = location / name
     if program_name is None and binary is not None:
         program_name = binary.name
-    saved = None if program_name is None else root / f"{program_name}{headless.SUFFIX}"
+    saved = None if program_name is None else root / f"{program_name}{SUFFIX}"
     if saved is not None and not saved.is_file() and binary is not None:
         _import(location, name, binary, program_name or binary.name, chosen, language, compiler)
-    elif not (root / headless.MARK).is_file():
-        headless.make_project(root)
+    elif not (root / MARK).is_file():
+        make_project(root)
     project = Project(root)
     api = None
     if saved is not None and saved.is_file():
@@ -735,7 +737,7 @@ class Builder(Bean, java="ghidra.app.util.importer.ProgramLoader$Builder"):
         """The loader, by its class's simple name, as Ghidra names it; None for any."""
         if name is not None and not isinstance(name, str):
             raise UnsupportedOperationException("ouro takes a loader by its class's simple name")
-        if name is not None and name not in headless.LOADERS:
+        if name is not None and name not in LOADERS:
             raise InvalidInputException(f"Loader '{name}' does not exist!")
         self._loader = name
         return self
@@ -804,7 +806,7 @@ class Builder(Bean, java="ghidra.app.util.importer.ProgramLoader$Builder"):
                 assert self._bytes is not None and self._name is not None
                 source = scratch / Path(self._name).name
                 source.write_bytes(self._bytes)
-            made, spelled = headless.parser("pyghidra")
+            made, spelled = parser_of_headless("pyghidra")
             words = spelled.words(self._words(scratch, source))
             named = None if self._name is None else PurePosixPath(self._name).name
             loading = headless.Run(made.parse_args(words), named=named)

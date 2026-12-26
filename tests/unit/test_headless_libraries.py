@@ -18,7 +18,7 @@ from tests.support import CORPUS
 
 from ouroboros.__main__ import main
 from ouroboros.analysis.scheduler import Scheduler
-from ouroboros.api.headless import _decoded
+from ouroboros.api.headless_options import decoded
 from ouroboros.api.libraries import KEYS, RULE, Libraries, Loaded, Settings, default_paths
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.db.program import ProgramDB
@@ -410,10 +410,10 @@ def test_libraries_of_libraries_are_loaded_to_a_depth(
 def test_a_number_is_read_as_ghidra_reads_it() -> None:
     # As Java's Integer.decode: octal after a 0, hexadecimal after 0x or #, in 32 bits.
     read = {"010": 8, "0x10": 16, "0X1f": 31, "#10": 16, "-#10": -16, "+5": 5, "0": 0}
-    assert {text: _decoded(text) for text in read} == read
-    assert _decoded("-2147483648") == -(2**31)
+    assert {text: decoded(text) for text in read} == read
+    assert decoded("-2147483648") == -(2**31)
     refused = ["08", "0b1", "0o7", "1_0", " 5", "0x-1", "2147483648", "0x", ""]
-    assert [text for text in refused if _decoded(text) is not None] == []
+    assert [text for text in refused if decoded(text) is not None] == []
 
 
 def test_the_folders_libraries_go_to_and_are_looked_for_in(
