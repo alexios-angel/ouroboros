@@ -322,6 +322,32 @@ def test_a_structure_is_copied_by_its_parts_or_by_a_call(
 
 @needs_clang
 @pytest.mark.parametrize(
+    ("apart", "names"),
+    [
+        # Where the things of a program lie is not known before it is compiled again.
+        ("(char *)f - (char *)g", ["f", "g"]),
+        ("many - few", ["many", "few"]),
+        ("(char *)&one - (char *)many", ["one", "many"]),
+        # How far two items of one array are apart is, and so are those of the same name.
+        ("&many[3] - &many[1]", []),
+        ("many - many", []),
+        # A pointer holds an address that is asked for when the program runs.
+        ("moving - few", []),
+        ("few - &one + (moving - many)", ["few", "one"]),
+    ],
+)
+def test_how_far_two_things_are_apart_is_left_to_the_compiler(
+    tmp_path: Path, apart: str, names: list[str]
+) -> None:
+    things = "int one, few[3], many[9], *moving = few; void g(void) {}\n"
+    with written(tmp_path, f"{things} long f(void) {{ return {apart}; }}") as program:
+        made = [op for op in operations(program, "f") if isinstance(op, high.SymbolOp)]
+        assert [op.symbol.data for op in made] == names
+        assert [program.name_at(op.address.data) for op in made] == names
+
+
+@needs_clang
+@pytest.mark.parametrize(
     ("kind", "wide"),
     [("signed char", 4), ("unsigned char", 4), ("int", 4), ("unsigned", 8), ("unsigned long", 16)],
 )

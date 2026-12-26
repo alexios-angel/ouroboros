@@ -139,6 +139,22 @@ def leaves(types: Types, kind: Type, at: int = 0) -> Iterator[tuple[int, int]]:
         yield at, types.width(kind)
 
 
+def thing(value: SSAValue) -> tuple[int, str] | None:
+    """Where the global or function is laid out that a pointer is the address of, and its
+    name. None for any other pointer."""
+    owner = value.owner
+    while isinstance(owner, c.CastOp):
+        owner = owner.operand.owner
+    if not isinstance(owner, c.AddrOp | c.ReadOp):
+        return None
+    # An array that is read is the address of its first item.
+    read = isinstance(owner, c.ReadOp) and not isinstance(described(c.held(owner.place)), Array)
+    place = owner.place.owner
+    if read or not isinstance(place, c.NameOp) or place.address is None:
+        return None
+    return place.address.data, place.text.data
+
+
 class Blocks:
     """Builds the blocks of a function, one operation after another."""
 
@@ -631,10 +647,22 @@ class Lowering(Values):
         step = self.types.step(left.to)
         if not isinstance(right, Pointer):
             return self.moved(self.values[lhs], sign, self.index(rhs), step)
-        apart = self.compute("INT_SUB", [self.values[lhs], self.values[rhs]], ADDRESS)
+        sides = [self.values[lhs], self.values[rhs]]
+        named = [thing(lhs), thing(rhs)]
+        if None not in named and named[0] != named[1]:
+            sides = [self.emit(self.symbol(one)) for one in named if one is not None]
+        apart = self.compute("INT_SUB", sides, ADDRESS)
         if step == 1:
             return apart
         return self.compute("INT_SDIV", [apart, self.const(step, ADDRESS)], ADDRESS)
+
+    @staticmethod
+    def symbol(one: tuple[int, str]) -> high.SymbolOp:
+        """The address of a thing as nothing but its name: how far two things are apart is
+        for whoever puts them in memory, and not for where they are laid out here."""
+        address, name = one
+        given = {"address": IntAttr(address), "symbol": StringAttr(name)}
+        return high.SymbolOp.build(properties=given, result_types=[int_type(ADDRESS)])
 
     def unary(self, op: c.UnaryOp) -> SSAValue:
         names = {"!": "BOOL_NEGATE", "~": "INT_NEGATE", "-": "INT_2COMP"}
