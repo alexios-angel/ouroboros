@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -44,11 +44,11 @@ class Deep(Built):
     @contextmanager
     def deep(self, branches: int = 3, loops: int = 3, reads: Sequence[SSAValue] = ()) -> Generator:
         """`while (n) { while (n) { while (n) { if (t) { if (t) { if (t) { ... } } } return
-        seen(reads); } } }`: the `return` keeps all but what the branches hold in place."""
+        vfork(reads); } } }`: the call keeps all but what the branches hold in place."""
         with self.loops(loops):
             with self.branches(branches):
                 yield
-            self.returning(self.call("seen", *(self.read(place) for place in reads)))
+            self.returning(self.call("vfork", *(self.read(place) for place in reads)))
 
     def set(self, *places: SSAValue) -> None:
         for place in places:
@@ -107,7 +107,7 @@ def test_deep_work_is_told_what_it_reads_and_gives_back_what_it_sets() -> None:
         "        while (n) {\n"
         "            while (n) {\n"
         "                y = f_part_1(t, x, y);\n"
-        "                return seen(y);\n"
+        "                return vfork(y);\n"
         "            }\n"
         "        }\n"
         "    }\n"
@@ -153,33 +153,38 @@ def giving(names: str, read: int) -> Work:
     return made
 
 
-def jumping(kind: type[c.BreakOp | c.ContinueOp], inside: bool) -> Work:
-    def made(f: Deep) -> None:
-        with f.deep(), f.loop(f.read(f.t)) if inside else nullcontext():
-            f.jump(kind)
+def leaving(*ways: Callable[[Deep], None], **deep: int) -> Work:
+    """Goes on, or leaves in one of these ways."""
 
-    return made
-
-
-def leaping(inside: bool) -> Work:
-    """A `goto` past a call, to right after that or to after all of it."""
+    def asked(f: Deep, way: Callable[[Deep], None]) -> None:
+        with f.branch(f.read(f.t)):
+            way(f)
 
     def made(f: Deep) -> None:
-        with f.deep():
-            with f.branch(f.read(f.t)):
-                f.leap("L1")
+        with f.deep(**deep):
+            for way in ways:
+                asked(f, way)
             f.tell()
-            if inside:
-                f.label("L1")
-        if not inside:
-            f.label("L1")
+        f.label("L1")
+        f.label("L2")
 
     return made
 
 
-def returning(f: Deep) -> None:
-    with f.deep():
-        f.returning(f.const(0))
+def leap(label: str) -> Callable[[Deep], None]:
+    return lambda f: f.leap(label)
+
+
+def stop(f: Deep) -> None:
+    f.jump(c.BreakOp)
+
+
+def proceed(f: Deep) -> None:
+    f.jump(c.ContinueOp)
+
+
+def giving_back(number: int) -> Callable[[Deep], None]:
+    return lambda f: f.returning(f.const(number))
 
 
 def calling(callee: str) -> Work:
@@ -300,10 +305,19 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "too few choices": (choices(4), choices(3)),
     "branches that go on with one another": (choosing(False), choosing(True)),
     "branches alone in an `else`": (choosing(True, more=True), choosing(True)),
-    "a jump out of a loop": (jumping(c.BreakOp, True), jumping(c.BreakOp, False)),
-    "a jump on to the next turn": (jumping(c.ContinueOp, True), jumping(c.ContinueOp, False)),
-    "a jump to a label": (leaping(True), leaping(False)),
-    "a return": (told("a"), returning),
+    "a jump out of a loop and one on to its next turn": (leaving(stop), leaving(stop, proceed)),
+    "jumps to two labels": (leaving(leap("L1")), leaving(leap("L1"), leap("L2"))),
+    "two numbers it returns": (leaving(giving_back(1)), leaving(giving_back(1), giving_back(2))),
+    # The caller's test costs two in one loop, and each jump but the caller's is saved.
+    "too little saved for the test": (told("", loops=1), leaving(stop, branches=2, loops=1)),
+    "no jump saved": (
+        leaving(*[leap("L1")] * 3, branches=0, loops=1),
+        leaving(*[stop] * 3, branches=0, loops=1),
+    ),
+    "a value it returns": (
+        leaving(giving_back(1)),
+        leaving(lambda f: f.returning(f.read(f.n))),
+    ),
     "a call that is about its caller": (calling("jump"), calling("setjmp")),
     "a register nobody set": (naming("in_use", 0x1000), naming("in_RDI", None)),
     "a table read elsewhere": (reading_a_table(False), reading_a_table(True)),
@@ -323,6 +337,97 @@ def test_what_is_taken_out_and_what_stays(taken: Work, kept: Work) -> None:
         assert len(split(f)) == functions, work
 
 
+# Ways to leave, with what the caller does where the work left in that one.
+LEAVES: dict[str, Callable[[Deep], None]] = {
+    "break;": stop,
+    "continue;": proceed,
+    "goto L1;": leap("L1"),
+    "return 7;": giving_back(7),
+}
+
+
+@pytest.mark.parametrize(("then", "way"), LEAVES.items(), ids=LEAVES)
+def test_work_that_leaves_in_one_way_tells_whether_it_did(
+    then: str, way: Callable[[Deep], None]
+) -> None:
+    f = Deep()
+    leaving(way)(f)
+    whole, part = split(f)
+    assert f"            while (n) {{\n                if (f_part_1(t)) {then}\n" in whole
+    assert part.startswith("bool f_part_1(uint32_t t)\n")
+    assert body(part) == "if (t) return true;\ng();\n}\n}\n}\nreturn false;\n}\n"
+
+
+def test_work_that_always_leaves_has_nothing_to_tell() -> None:
+    f = Deep()
+    with f.loops(3):
+        with f.branches(3):
+            f.tell()
+            f.leap("L1")
+        f.leap("L1")
+    f.label("L1")
+    whole, part = split(f)
+    assert "                f_part_1(t);\n                goto L1;\n" in whole
+    assert part.startswith("void f_part_1(uint32_t t)\n")
+    assert body(part) == "g();\nreturn;\n}\n}\n}\n}\n"
+
+
+def test_work_that_always_leaves_gives_back_what_it_sets() -> None:
+    f = Deep()
+    (x,) = f.locals("x")
+    with f.loops(3):
+        with f.branches(3):
+            f.set(x)
+            f.leap("L1")
+        f.leap("L1")
+    f.label("L1")
+    f.tell(x)
+    whole, part = split(f)
+    assert "                x = f_part_1(t, x);\n                goto L1;\n" in whole
+    assert part.startswith("uint32_t f_part_1(uint32_t t, uint32_t x)\n")
+    assert "if (t) return 1;\n" in part and part.endswith("\n    return x;\n}\n")
+
+
+def test_what_work_that_always_returns_gives_is_returned() -> None:
+    f = Deep()
+    with f.loops(3):
+        with f.branches(3):
+            f.returning(f.read(f.n))
+        f.returning(f.read(f.t))
+    whole, part = split(f)
+    assert "            while (n) {\n                return f_part_1(n, t);\n" in whole
+    assert part.startswith("uint32_t f_part_1(uint32_t n, uint32_t t)\n")
+    assert "if (t) return n;\n" in part and part.endswith("\n    return t;\n}\n")
+
+
+@pytest.mark.parametrize("way", [stop, proceed, leap("L1")])
+def test_what_is_read_where_work_leaves_to_is_set_where_it_lies(
+    way: Callable[[Deep], None],
+) -> None:
+    """As what is read after it is: the function gives back only whether it left."""
+    f = Deep()
+    (x,) = f.locals("x")
+    with f.loops(3):
+        with f.branches(3):
+            f.set(x)
+            way(f)
+        f.set(x)
+        f.statement(f.call("vfork"))
+    f.tell(x)
+    f.label("L1")
+    f.returning(f.call("vfork", f.read(x)))
+    whole, part = split(f)
+    assert "if (f_part_1(t, &x)) " in whole and "*x = 1;" in part
+
+
+def test_a_loop_nothing_leaves_does_not_go_on() -> None:
+    f = Deep()
+    with f.loops(3), f.loop(f.const(1)), f.branches(3):
+        f.returning(f.const(0))
+    whole, part = split(f)
+    assert "return f_part_1(t);" in whole and "true" not in part
+
+
 def test_what_only_it_reads_goes_along_and_what_it_always_sets_is_not_handed_to_it() -> None:
     """A call of `h` that has nothing to do with it stays, and what is given back is read
     where the call stands, as it is read once."""
@@ -334,7 +439,7 @@ def test_what_only_it_reads_goes_along_and_what_it_always_sets_is_not_handed_to_
         with f.branches(3):
             f.statement(f.assign(z, f.binary("+", f.read(x), f.read(y))))
     whole, part = split(f)
-    assert "                h();\n                return seen(f_part_1(t));\n" in whole
+    assert "                h();\n                return vfork(f_part_1(t));\n" in whole
     assert part.startswith(
         "uint32_t f_part_1(uint32_t t)\n"
         "{\n"
@@ -405,7 +510,7 @@ def test_all_but_one_of_what_goes_on_are_set_where_they_lie() -> None:
             f.statement(f.assign(x, f.binary("+", f.read(x), f.const(1))))
             f.set(y)
     whole, part = split(f)
-    assert "y = f_part_1(t, &x);\n                return seen(x, y);\n" in whole
+    assert "y = f_part_1(t, &x);\n                return vfork(x, y);\n" in whole
     assert part.startswith("uint32_t f_part_1(uint32_t t, uint32_t *x)\n{\n    uint32_t y;\n")
     assert "                *x = *x + 1;\n" in part and part.endswith("    return y;\n}\n")
 
@@ -422,7 +527,7 @@ def test_what_it_sets_on_every_way_and_never_reads_is_still_told_where_to_lie() 
     with f.deep(branches=0, reads=[x, y]):
         either(f, f.read(f.t), setting, lambda: f.set(x, y))
     whole, part = split(f)
-    assert "x = f_part_1(t, &y);\n                return seen(x, y);\n" in whole
+    assert "x = f_part_1(t, &y);\n                return vfork(x, y);\n" in whole
     assert part.startswith("uint32_t f_part_1(uint32_t t, uint32_t *y)\n{\n    uint32_t x;\n")
     assert part.count("*y = 1;") == 2
 
@@ -439,7 +544,7 @@ def test_a_test_that_stands_alone_once_a_part_is_out_joins_the_one_around_it() -
     first = ABSTRACT_PASSES.index("cs_parts") + 1
     after = ABSTRACT_PASSES[first : ABSTRACT_PASSES.index("c_guards", first)]
     whole, _ = split(f, passes=after)
-    assert "if (t && f_part_1(t)) continue;\n                return seen();" in whole
+    assert "if (t && f_part_1(t)) continue;\n                return vfork();" in whole
 
 
 def clearing(size: int, first: bool = True, after: bool = False, kept: bool = False) -> list[str]:
@@ -517,7 +622,7 @@ def test_a_structure_that_is_read_after_it_is_set_where_it_lies() -> None:
         f.statement(f.assign(pair, f.read(other)))
         with f.branches(2):
             f.set(x)
-        f.returning(f.call("seen", f.read(pair), f.read(x)))
+        f.returning(f.call("vfork", f.read(pair), f.read(x)))
     whole, part = split(f)
     assert "x = f_part_1(t, &pair, &other, x);" in whole
     assert "    *pair = *other;\n" in part
