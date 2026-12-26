@@ -86,9 +86,10 @@ def settled(function: clike.FuncOp, context: FunctionContext | None) -> None:
 
 def worked_out_first(statement: Operation) -> Region | None:
     """The region a statement works out once, before it does anything else."""
-    if isinstance(statement, clike.ExprOp | clike.ReturnOp | clike.GotoOp | clike.SwitchOp):
-        return statement.value
-    return statement.cond if isinstance(statement, clike.IfOp) else None
+    if isinstance(statement, clike.IfOp):
+        return statement.cond
+    once = clike.ExprOp | clike.ReturnOp | clike.ThrowOp | clike.GotoOp | clike.SwitchOp
+    return statement.value if isinstance(statement, once) else None
 
 
 def readers(value: SSAValue) -> Iterator[Use]:

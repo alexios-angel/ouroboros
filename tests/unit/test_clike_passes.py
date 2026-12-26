@@ -3795,3 +3795,22 @@ def test_glibc_checks_only_n_and_numbered_arguments_in_a_template() -> None:
         assert printf.unchecked(template), template
     for template in ("%n", "%hhn", "%'n", "%-5n", "%1$d", "%*2$d", "%.*3$f", "ends in %", "%5%"):
         assert not printf.unchecked(template), template
+
+
+def test_what_is_worked_out_to_be_thrown_is_written_there() -> None:
+    """The object that is thrown may be made in the same place, but not after a call that
+    comes after it."""
+    kind = clike.PointerType(clike.NamedType(StringAttr("T"), VOID))
+    for between in (False, True):
+        f = Built()
+        x = f.local("x", kind)
+        made = clike.NewOp(operands=[[f.const(1)]], result_types=[kind])
+        f.statement(f.assign(x, f.add(made)))
+        if between:
+            f.statement(f.call("g"))
+        thrown = clike.ThrowOp(regions=[f.region(f.read(x))])
+        f.block.add_op(thrown)
+        registry.get("passes", "copies").apply(ModuleOp([f.function]), cast(Any, None))
+        value = clike.expression_of(thrown.value)
+        assert value is not None
+        assert isinstance(value.owner, clike.ReadOp if between else clike.NewOp)

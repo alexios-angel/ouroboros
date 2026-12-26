@@ -304,6 +304,15 @@ class ReturnOp(Leave):
 
 
 @irdl_op_definition
+class ThrowOp(Leave):
+    """`throw`, with what is thrown in `value`."""
+
+    name = "clike.throw"
+
+    value = region_def()
+
+
+@irdl_op_definition
 class IfOp(Nest):
     """`if (cond) then else otherwise`; an empty `otherwise` has no `else`."""
 
@@ -670,6 +679,18 @@ class CallOp(Effect):
 
 
 @irdl_op_definition
+class NewOp(Effect):
+    """`new T(a, b)`, a pointer to the object it makes; or with `sized` an array with as many
+    elements as each of `arguments` says, `new T[n]`, and a pointer to its first."""
+
+    name = "clike.new"
+
+    arguments = var_operand_def()
+    sized = opt_prop_def(IntAttr)
+    result = result_def(PointerType)
+
+
+@irdl_op_definition
 class IntrinsicOp(Plain):
     """An operation C has no operator for, written as a call of its name: the one p-code
     has for it, or `FROM_BITS` and `TO_BITS`, which read the bits of a whole number as a
@@ -701,10 +722,10 @@ def expression_of(region: Region) -> SSAValue | None:
 CLike = Dialect(
     "clike",
     [
-        FuncOp, ParamOp, LocalOp, ExprOp, ReturnOp, IfOp, WhileOp, DoOp, ForOp, SwitchOp,
+        FuncOp, ParamOp, LocalOp, ExprOp, ReturnOp, ThrowOp, IfOp, WhileOp, DoOp, ForOp, SwitchOp,
         LabelledOp, BreakOp, ContinueOp, GotoOp, LabelOp, CommentOp, YieldOp, ConstOp, StringOp,
         ListOp, NameOp, UndefinedOp, ReadOp, AddrOp, DerefOp, MemberOp, SubscriptOp, CompoundOp,
-        AssignOp, StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, ChooseOp, CallOp, IntrinsicOp,
+        AssignOp, StepOp, BinaryOp, UnaryOp, CastOp, SelectOp, ChooseOp, CallOp, NewOp, IntrinsicOp,
     ],
     [
         IntType, FloatType, VoidType, PointerType, ArrayType, FunctionType, StructType,
