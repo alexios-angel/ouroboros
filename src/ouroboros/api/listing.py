@@ -12,7 +12,7 @@ from ouroboros.api.addresses import Address, AddressSet
 from ouroboros.api.beans import Bean, Wrapper
 from ouroboros.api.data import Data
 from ouroboros.api.instructions import Instruction
-from ouroboros.api.java import JavaIterator
+from ouroboros.api.java_collections import JavaIterator
 from ouroboros.api.symbols import SourceType
 from ouroboros.db.program import Bookmark as BookmarkRecord
 from ouroboros.db.program import InstructionRow

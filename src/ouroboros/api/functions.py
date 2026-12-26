@@ -9,7 +9,7 @@ from ouroboros.api import flat, symbol_table
 from ouroboros.api.addresses import Address, AddressSet
 from ouroboros.api.beans import JavaSet, Wrapper
 from ouroboros.api.errors import DuplicateNameException
-from ouroboros.api.java import JavaIterator
+from ouroboros.api.java_collections import JavaIterator
 from ouroboros.api.symbols import SourceType, Symbol
 from ouroboros.db.program import Function as FunctionRecord
 

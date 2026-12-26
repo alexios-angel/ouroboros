@@ -15,7 +15,8 @@ from ouroboros.api.errors import (
     AddressOutOfBoundsException,
     AddressOverflowException,
 )
-from ouroboros.api.java import IllegalArgumentException, JavaIterator
+from ouroboros.api.java import IllegalArgumentException
+from ouroboros.api.java_collections import JavaIterator
 from ouroboros.api.offsets import java_long, parse_offset, space_offset
 from ouroboros.sleigh.language import Space
 

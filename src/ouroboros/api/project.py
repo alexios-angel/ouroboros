@@ -23,9 +23,9 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from ouroboros.api import java
 from ouroboros.api.beans import Bean
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.java_collections import HashMap
 from ouroboros.api.program import Program
 from ouroboros.sleigh.specs import all_languages
 
@@ -235,7 +235,7 @@ class DomainFolder(
         # ponytail: the names go into the map in the order of their names, as Ghidra puts them
         # when it opens a project; while a run makes them, Ghidra puts them as they are made,
         # which differs only for two names that fall in one bucket of the map.
-        table = java.HashMap()
+        table = HashMap()
         for name in _java_sorted(_programs(self._folder())):
             table.put(name, None)
         return [DomainFile(self._project, (*self._parts, name)) for name in table]

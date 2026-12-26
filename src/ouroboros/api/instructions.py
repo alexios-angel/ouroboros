@@ -12,6 +12,7 @@ from ouroboros.api.addresses import Address
 from ouroboros.api.beans import Bean, Wrapper
 from ouroboros.api.errors import AddressOutOfBoundsException, AddressOverflowException
 from ouroboros.api.java import ByteArray, IllegalArgumentException, UnsupportedOperationException
+from ouroboros.api.java_collections import HashSet
 from ouroboros.api.references import OperandType, RefType
 from ouroboros.api.symbols import Reference
 from ouroboros.db.program import InstructionRow
@@ -434,11 +435,11 @@ class Instruction(
             return self._memory(op)
         return None if op.output is None else self._thing(op.output)
 
-    def _objects(self) -> tuple[java.HashSet, java.HashSet]:
+    def _objects(self) -> tuple[HashSet, HashSet]:
         """What the instruction's p-code reads before it writes it, and what it writes, as
         Ghidra's prototype gathers them."""
-        read = java.HashSet()
-        written = java.HashSet()
+        read = HashSet()
+        written = HashSet()
         for op in self._decoding.ops:
             read.addAll(
                 one for one in self._read(op) if one is not None and not written.contains(one)
@@ -481,7 +482,7 @@ class Instruction(
         """Where the instruction's flow references go, but the indirect ones, in the order
         Java's `HashSet` walks them, as Ghidra gives them."""
         manager = self._program.getReferenceManager()
-        found = java.HashSet()
+        found = HashSet()
         for ref in manager.getFlowReferencesFrom(self._inner.address):
             if not ref.getReferenceType().isIndirect():
                 found.add(ref.getToAddress())

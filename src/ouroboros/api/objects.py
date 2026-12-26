@@ -62,9 +62,20 @@ from ouroboros.api.java import (
     IllegalArgumentException,
     IllegalStateException,
     IndexOutOfBoundsException,
-    JavaIterator,
     JInt,
     UnsupportedOperationException,
+)
+from ouroboros.api.java_collections import (
+    ArrayList,
+    Arrays,
+    HashMap,
+    HashSet,
+    JavaIterator,
+    LinkedHashMap,
+    LinkedHashSet,
+    LinkedList,
+    TreeMap,
+    TreeSet,
 )
 from ouroboros.api.listing import Bookmark, Equate, EquateReference, Listing, unwrapped
 from ouroboros.api.memory import Memory, MemoryBlock, signed
@@ -372,18 +383,18 @@ PACKAGES: dict[str, dict[str, type]] = {
         "UnsupportedOperationException": UnsupportedOperationException,
     },
     "java.util": {
-        "ArrayList": java.ArrayList,
-        "Arrays": java.Arrays,
+        "ArrayList": ArrayList,
+        "Arrays": Arrays,
         "ConcurrentModificationException": ConcurrentModificationException,
-        "HashMap": java.HashMap,
-        "HashSet": java.HashSet,
+        "HashMap": HashMap,
+        "HashSet": HashSet,
         "Iterator": JavaIterator,
-        "LinkedHashMap": java.LinkedHashMap,
-        "LinkedHashSet": java.LinkedHashSet,
-        "LinkedList": java.LinkedList,
+        "LinkedHashMap": LinkedHashMap,
+        "LinkedHashSet": LinkedHashSet,
+        "LinkedList": LinkedList,
         "NoSuchElementException": java.NoSuchElementException,
-        "TreeMap": java.TreeMap,
-        "TreeSet": java.TreeSet,
+        "TreeMap": TreeMap,
+        "TreeSet": TreeSet,
     },
 }
 

@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 from ouroboros.api import java, references, symbol_table
 from ouroboros.api.addresses import Address, AddressSet
 from ouroboros.api.beans import Bean, Wrapper
-from ouroboros.api.java import ConcurrentModificationException, JavaIterator
+from ouroboros.api.java import ConcurrentModificationException
+from ouroboros.api.java_collections import JavaIterator
 from ouroboros.api.memory import Memory
 from ouroboros.api.references import RefType
 
