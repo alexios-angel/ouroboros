@@ -540,6 +540,42 @@ def test_an_address_compared_with_what_was_counted_from_nothing_is_its_own(
         assert named(region) == wanted
 
 
+@pytest.mark.parametrize(
+    ("start", "stop", "step", "wanted"),
+    [
+        # `while (p != text - 1)`: what lies there has nothing to do with it.
+        (0x2014, 0x200C, "a sum", ("text", -4, None)),
+        # Too far before the object to be where a walk over it ends.
+        (0x2064, 0x200C, "a sum", ("table", 0xC, None)),
+        # Where the step may be the address, what is walked may be anything.
+        (0x2014, 0x200C, "an element", ("table", 0xC, None)),
+    ],
+)
+def test_what_a_walk_down_ends_at_is_counted_from_what_it_walks(
+    start: int, stop: int, step: str, wanted: tuple[str, int, None], known: Addresses
+) -> None:
+    objects = (*TWO, Object(0x2060, 0x10, "far"))
+    known.program.add_segment(".data", 0x2060, 0x10, 0, 0)
+    known.object_at = lambda at: next((o for o in objects if o.address <= at < o.stop), None)
+    known.made |= {start, stop}
+    region = walk(start, stop, step)
+    # The loop asks before it takes the step.
+    compared = next(
+        op
+        for op in region.walk()
+        if isinstance(op, Compute) and name_of(op.result) == "INT_NOTEQUAL"
+    )
+    compared.operands[0] = region.blocks[1].args[0]
+    # What lies there is named elsewhere in the function, for a use of its own.
+    first = region.blocks[0].first_op
+    assert first is not None
+    other = ConstOp.of(stop, 8)
+    stored = StoreOp.of(first.results[0], other.result)
+    region.blocks[0].insert_ops_after([other, stored], first)
+    assert name_addresses(region, known, 8)
+    assert named(region)[-1] == wanted
+
+
 # What may be done with an address beside reading and writing through it, given another
 # number and the address.
 KEPT: dict[str, Callable[[SSAValue, SSAValue], Operation]] = {

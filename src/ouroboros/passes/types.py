@@ -556,7 +556,7 @@ def _placed(region: Region, known: Addresses) -> None:
     symbols: dict[Object | None, list[high.SymbolOp]] = {}
     for op in ops_of(region):
         if isinstance(op, high.SymbolOp):
-            symbols.setdefault(known.object_at(op.address.data), []).append(op)
+            symbols.setdefault(_home(op, known), []).append(op)
     for whole, ops in symbols.items():
         if whole is None or len(ops) < 2 or not any(map(_is_placed, ops)):
             continue
@@ -568,6 +568,12 @@ def _is_placed(op: high.SymbolOp) -> bool:
     """Whether something tells where an address is from another."""
     users = [use.operation for use in op.result.uses]
     return any(isinstance(user, Compute) and name_of(user.result) in _PLACES for user in users)
+
+
+def _home(op: high.SymbolOp, known: Addresses) -> Object | None:
+    """The object an address is counted from, which may lie beside it."""
+    offset = 0 if op.offset is None else op.offset.data
+    return known.object_at(op.address.data - offset)
 
 
 def _as_part(op: high.SymbolOp, whole: Object, known: Addresses) -> None:
@@ -613,7 +619,7 @@ def _measured_from(value: SSAValue, address: int, known: Addresses) -> int:
     """What to take from a value instead of an address: the start of the object the value is
     counted from, where the address is in none or in another, as `p - (text - 1)` is as much
     as `p - text + 1`."""
-    homes = {known.object_at(symbol.address.data) for symbol in _walked(value)}
+    homes = {_home(symbol, known) for symbol in _walked(value)}
     home = homes.pop() if len(homes) == 1 else None
     return address if home is None or home == known.object_at(address) else home.address
 
@@ -625,11 +631,11 @@ def _end(op: Operation, index: int, known: Addresses) -> Operation | None:
     address = constant(value)
     assert address is not None
     made = known.symbol(value, True) if known.is_made(address) else None
-    whole = known.object_at(address - 1)
+    whole = _passed(op.operands[1 - index], address, known) or known.object_at(address - 1)
     if whole is None:
         return made
     for other in _walked(op.operands[1 - index]):
-        if known.object_at(other.address.data) != whole:
+        if _home(other, known) != whole:
             continue
         # The start and the end are of one thing, so neither is a string of its own.
         _as_part(other, whole, known)
@@ -638,6 +644,30 @@ def _end(op: Operation, index: int, known: Addresses) -> Operation | None:
             result_types=[value.type],
         )
     return made
+
+
+def _passed(value: SSAValue, address: int, known: Addresses) -> Object | None:
+    """The object that begins a few bytes after an address, where the value compared with it is
+    only ever counted from that object: a walk down an array ends before its start."""
+    homes: set[Object | None] = set()
+    seen: set[SSAValue] = set()
+    work = [value]
+    while work:
+        value = work.pop()
+        if value in seen:
+            continue
+        seen.add(value)
+        owner = value.owner
+        if isinstance(value, BlockArgument) and (edges := predecessors(value.block)):
+            work += [edge.operands[value.index] for edge in edges]
+        elif isinstance(owner, high.SymbolOp):
+            homes.add(_home(owner, known))
+        elif (sides := match(value, "INT_ADD")) and constant(sides[1]) is not None:
+            work.append(sides[0])
+        else:
+            return None  # It may be the address of anything.
+    home = homes.pop() if len(homes) == 1 else None
+    return home if home and home.address - NEAR <= address < home.address else None
 
 
 def _walked(value: SSAValue) -> list[high.SymbolOp]:
