@@ -140,6 +140,7 @@ def variable(place: SSAValue) -> bool:
     function's own statements read and write it."""
     return (
         isinstance(place.owner, clike.Variable)
+        and place.owner.exposed is None
         and not isinstance(clike.held(place), clike.ArrayType)
         and not any(isinstance(use.operation, clike.AddrOp) for use in place.uses)
     )

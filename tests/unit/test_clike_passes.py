@@ -3797,6 +3797,22 @@ def test_glibc_checks_only_n_and_numbered_arguments_in_a_template() -> None:
         assert not printf.unchecked(template), template
 
 
+def test_a_variable_that_is_read_unseen_is_set_wherever_it_was() -> None:
+    """It is declared at the top too, as what reads it unseen may do so from there on."""
+    for exposed in (False, True):
+        f = Built()
+        x = f.local("x")
+        assert isinstance(x.owner, clike.LocalOp)
+        x.owner.exposed = IntAttr(1) if exposed else None
+        f.statement(f.call("g"))
+        f.statement(f.assign(x, f.call("g")))
+        f.statement(f.call("h", f.read(x)))
+        passes = ("copies", "returns", "coalesce", "operators", "loops", "guards", "declare")
+        plain = "void f(void)\n{\n    g();\n    h(g());\n}\n"
+        kept = "void f(void)\n{\n    uint32_t x;\n\n    g();\n    x = g();\n    h(x);\n}\n"
+        assert f.printed(*passes) == (kept if exposed else plain)
+
+
 def test_what_is_worked_out_to_be_thrown_is_written_there() -> None:
     """The object that is thrown may be made in the same place, but not after a call that
     comes after it."""

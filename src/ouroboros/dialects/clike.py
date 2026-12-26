@@ -167,9 +167,11 @@ def bare(kind: Attribute) -> Attribute:
 
 
 class Variable(IRDLOperation):
-    """What declares a variable, the place `result` gives."""
+    """What declares a variable, the place `result` gives. One that is `exposed` may be read
+    or set at any time by what the tree does not show, such as a handler of exceptions."""
 
     sym_name = prop_def(StringAttr)
+    exposed = opt_prop_def(IntAttr)
     result = result_def(LValueType)
 
 
