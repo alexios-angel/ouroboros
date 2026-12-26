@@ -201,15 +201,23 @@ def one_value(branch: c.IfOp) -> bool:
     return ended_alike(branch)
 
 
+def repeated(one: Block, other: Block) -> bool:
+    """Whether two blocks hold the same statements."""
+    return len(one.ops) == len(other.ops) and all(map(equal, one.ops, other.ops))
+
+
 def either(branch: c.IfOp, ends: Set[Operation]) -> bool:
-    """`if (a) { s; } else if (b) { s; } else { r; }` as `if (a || b) { s; } else { r; }`, and
-    `if (a) { s; return; } if (b) { s; return; }` as `if (a || b) { s; return; }`."""
+    """`if (a) { s; } else if (b) { s; } else { r; }` as `if (a || b) { s; } else { r; }`, also
+    where it is the last arm that is `s`, and `if (a) { s; return; } if (b) { s; return; }` as
+    `if (a || b) { s; return; }`."""
     then, otherwise = branch.then.block, branch.otherwise.block
     after = otherwise.first_op is None and away(then.last_op, ends)
     other = branch.next_op if after else c.lone(otherwise)
-    if not isinstance(other, c.IfOp) or len(then.ops) != len(other.then.block.ops):
+    if not isinstance(other, c.IfOp) or then.first_op is None:
         return False
-    if not all(map(equal, then.ops, other.then.block.ops)):
+    if not after and repeated(then, other.otherwise.block):
+        swapped(other)
+    if not repeated(then, other.then.block):
         return False
     both(branch.cond, "||", other.cond)
     Rewriter.insert_op(taken(other.otherwise.block), InsertPoint.before(other))

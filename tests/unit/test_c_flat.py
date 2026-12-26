@@ -311,6 +311,24 @@ BEGUN = {
         "*)m)[2] = param_2; g = 6; } else { h = param_2; g = 7; } return (int32_t)g;"
     ),
 }
+REPEATED = {
+    # Two tests of which the first and the last way do the same are one, turned round,
+    "g = 1; if (a > 3) { m[1] = b; h = 4; } else if (b < 1) { g = 6; } else { m[1] = b; h = 4; "
+    "} return g;": (
+        "g = 1; if (param_1 > 3 || param_2 >= 1) { ((uint32_t *)m)[1] = param_2; h = 4; } else "
+        "{ g = 6; } return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) { h = 4; return 2; } if (b < 1) { g = 6; } else { h = 4; return 2; } "
+    "return g;": (
+        "g = 1; if (param_1 > 3 || param_2 >= 1) { h = 4; return 2; } g = 6; return (int32_t)g;"
+    ),
+    # but not where these do not do quite the same.
+    "g = 1; if (a > 3) { m[1] = b; h = 4; } else if (b < 1) { g = 6; } else { m[1] = b; h = 5; "
+    "} return g;": (
+        "g = 1; if (param_1 > 3) { ((uint32_t *)m)[1] = param_2; h = 4; } else if (param_2 < 1) "
+        "{ g = 6; } else { ((uint32_t *)m)[1] = param_2; h = 5; } return (int32_t)g;"
+    ),
+}
 SAME = {
     # A way that adds nothing, or sets a place to what it is, is not written,
     "g = a; int x = 0; if (a > 3) x = b; else if (a == 0) x = b + 1; g += x; return g;": (
@@ -398,6 +416,7 @@ TABLES = {
     "choices": CHOICES,
     "alike": ALIKE,
     "begun": BEGUN,
+    "repeated": REPEATED,
     "same": SAME,
     "known": KNOWN,
 }
