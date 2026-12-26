@@ -126,6 +126,37 @@ def stays_in(statement: Operation) -> bool:
     )
 
 
+def left_by_break(loop: c.WhileOp) -> Operation | None:
+    """`while (1) { ...; if (t) return v; }` as `while (1) { ...; if (t) break; } return v;`,
+    and the same of a `goto`, where no `break` leaves the loop: nothing comes to what stands
+    after it. That is for its first `if` or its last statement, which can be its test. Gives
+    what stands after it then."""
+    test = expression(loop.cond)
+    if not isinstance(test, c.ConstOp) or not test.value.data or jumps(loop, c.BreakOp):
+        return None
+    body = loop.body.block
+    labels = {op.label for op in loop.walk() if isinstance(op, c.LabelOp)}
+    for guard in (next((op for op in body.ops if isinstance(op, c.IfOp)), None), body.last_op):
+        if not isinstance(guard, c.IfOp) or guard.otherwise.block.first_op is not None:
+            continue
+        leaving = guard.then.block.last_op
+        named = isinstance(leaving, c.GotoOp) and leaving.label not in labels
+        if isinstance(leaving, c.ReturnOp) or named:
+            Rewriter.insert_op(c.BreakOp(), InsertPoint.before(leaving))
+            leaving.detach()
+            Rewriter.insert_op(leaving, InsertPoint.after(loop))
+            return leaving
+    return None
+
+
+def left_at_once(loop: c.WhileOp, leaving: Operation | None) -> None:
+    """Undo `left_by_break` where that gave the loop no test."""
+    if leaving is not None and loop.parent is not None and loop.next_op is leaving:
+        (way,) = jumps(loop, c.BreakOp)
+        leaving.detach()
+        Rewriter.replace_op(way, leaving)
+
+
 def unrotated(loop: c.WhileOp) -> None:
     """`a; while (1) { b; a; }` as `while (1) { a; b; }`, as was written before a compiler
     had the loop begin with its second half."""
@@ -932,8 +963,10 @@ class Loops:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, c.FuncOp))
         # A loop comes before those it holds and those ahead of it, which may be written twice.
+        left: dict[Operation, Operation | None] = {}
         for op in list(module.walk(reverse=True)):
             if isinstance(op, c.WhileOp) and op.parent is not None:
+                left[op] = left_by_break(op)
                 unrotated(op)
         lives = lives_of(function, steps=True)
         for op in list(module.walk()):
@@ -943,6 +976,7 @@ class Loops:
                 set_early(op, lives)
                 unhoisted(op, lives)
                 promoted(op)
+                left_at_once(op, left.get(op))
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):
                 uninverted(op)

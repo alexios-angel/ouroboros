@@ -324,6 +324,50 @@ def reading(f: Turn) -> None:
         f.statement(f.call("u"))
 
 
+def left(*inside: Callable[[Turn], None]) -> str:
+    """A `while (1)` of some statements, printed after the loop pass."""
+    f = Turn()
+    with f.loop(f.const(1)):
+        for each in inside:
+            each(f)
+    text = " ".join(f.printed("c_loops").split()).partition("uint32_t y; ")[2]
+    return text.rpartition("*/ ")[2]
+
+
+def test_a_way_out_by_name_is_a_loops_test_too() -> None:
+    def s(f: Turn) -> None:
+        f.statement(f.call("s"))
+
+    def perhaps(f: Turn) -> None:
+        with f.branch(f.read(f.x)):
+            s(f)
+
+    def back(f: Turn) -> None:
+        with f.branch(f.read(f.x)):
+            f.returning(f.const(4))
+
+    def leap(f: Turn) -> None:
+        with f.branch(f.read(f.x)):
+            f.leap("L")
+
+    def out(f: Turn) -> None:
+        jumping(f, f.x, c.BreakOp)
+
+    def label(f: Turn) -> None:
+        f.block.add_op(c.LabelOp(properties={"label": c.StringAttr("L")}))
+
+    assert left(back, s) == "while (!x) { s(); } return 4; }"
+    assert left(leap, s) == "while (!x) { s(); } goto L; }"
+    assert left(s, back) == "do { s(); } while (!x); return 4; }"
+    assert left(perhaps, back) == "do { if (x) { s(); } } while (!x); return 4; }"
+    assert left(back, leap, s) == "while (!x) { if (x) goto L; s(); } return 4; }"
+    # The first way out is no test here, so it stays the jump it was.
+    assert left(s, s, leap, s) == "while (1) { s(); s(); if (x) goto L; s(); } }"
+    # What stands after the loop is come to already, or the jump stays inside.
+    assert left(back, out, s).startswith("while (1) { if (x) return 4; if (x) break;")
+    assert left(leap, s, label) == "while (1) { if (x) continue; s(); } }"
+
+
 def test_what_a_loop_begins_with_is_written_once() -> None:
     once = twice(reading, reading)
     assert once.count("t()") == once.count("u()") == 1
@@ -359,9 +403,9 @@ def test_only_what_stands_right_before_a_loop_and_ends_it_is_written_once() -> N
         other(f)
         setting(f)
 
-    assert twice(setting, other).startswith("y = 3; while (1) {")
-    assert twice(more, setting).startswith("v(); while (1) { y = 3;")
-    assert twice(more, lambda f: (setting(f), other(f))).startswith("v(); y = 3; while (1) {")
+    assert twice(setting, other).startswith("y = 3; while (!x) { s(); v(); }")
+    assert twice(more, setting).startswith("v(); y = 3; while (!x) { s(); }")
+    assert twice(more, lambda f: (setting(f), other(f))).startswith("v(); y = 3; while (!x) {")
 
 
 def test_a_loop_that_goes_on_past_its_end_stays() -> None:

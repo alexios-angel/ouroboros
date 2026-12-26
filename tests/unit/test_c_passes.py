@@ -475,14 +475,14 @@ def test_a_value_a_loop_is_left_with_is_returned_where_it_is_set() -> None:
     )
 
 
-def test_a_loop_that_begins_with_a_way_out_of_the_function_stays_as_it_is() -> None:
+def test_a_loop_that_begins_with_a_way_out_of_the_function_has_its_test() -> None:
     f = Built()
     x = f.local("x")
     with f.loop(f.const(1)):
         with f.branch(f.read(x)):
             f.returning()
         f.statement(f.assign(x, f.binary("+", f.read(x), f.const(2))))
-    assert "    while (1) {\n        if (x) return;\n" in f.printed("c_loops")
+    assert "    while (!x) {\n        x = x + 2;\n    }\n    return;\n" in f.printed("c_loops")
 
 
 class Turning(Built):
