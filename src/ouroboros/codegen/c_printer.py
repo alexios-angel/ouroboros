@@ -99,6 +99,12 @@ def math_name(name: str, bits: int) -> str:
     return name if name == "isnan" else f"{name}{REAL_ENDS.get(bits, '')}"
 
 
+def real_number(digits: str, bits: int) -> str:
+    """A constant of `bits` bits. The letter of the widest is a capital, as a small one
+    looks like a digit."""
+    return f"{digits}{REAL_ENDS.get(bits, '').replace('l', 'L')}"
+
+
 def thread_local(target: Target) -> str:
     """The word that gives each thread its own copy of a variable.
 
@@ -153,7 +159,7 @@ class CSyntax(Printer):
         return real_type(bits)
 
     def real_number(self, digits: str, bits: int) -> str:
-        return f"{digits}{REAL_ENDS.get(bits, '')}"
+        return real_number(digits, bits)
 
     def from_bits(self, text: str, bits: int) -> str:
         return real_from_bits(text, bits)

@@ -19,7 +19,7 @@ from ouroboros.abi.libraries import BUILT_IN, GENERIC, Function, Variable, inter
 from ouroboros.analysis.objects import Object, ended_at, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen import elements
-from ouroboros.codegen.c_printer import c_literal, identifier, thread_local
+from ouroboros.codegen.c_printer import REAL_TYPES, c_literal, identifier, real_number, thread_local
 from ouroboros.codegen.helpers import REALS, helpers, is_defined
 from ouroboros.codegen.names import RESERVED, defined_name, functions, rename, tokens
 from ouroboros.codegen.printer import INDENT, decimal, quote
@@ -51,6 +51,8 @@ SHOWS = {
 # the language allows.
 GIVEN = {"argc": "int", "argv": "char **", "envp": "char **"}
 OWN_MAIN = "own_main"
+# How many bits of an object of each floating-point type say its number.
+NUMBERS = {name: bits for bits, name in REAL_TYPES.items()}
 
 Piece = tuple[str, str]
 
@@ -306,8 +308,9 @@ class Unit:
         and what one of a library's own types looks like is not known."""
         if kind.removeprefix("_Atomic ") not in elements.WIDTH_OF:
             return not any(data)
-        bits = REALS.get(kind, 0)
-        parts = range(0, len(data) if bits else 0, bits // 8 or 1)
+        kind = kind.removeprefix("_Atomic ")
+        bits = NUMBERS.get(kind, 0)
+        parts = range(0, len(data) if bits else 0, elements.WIDTH_OF[kind])
         return all(decimal(self.number(data[at : at + bits // 8]), bits) for at in parts)
 
     def guards(self, shared: list[Global]) -> dict[str, Global]:
@@ -376,11 +379,13 @@ class Unit:
             value = self.number(data[at : at + width].ljust(width, b"\0"))
             if at in held:
                 written.append(held[at])
-            elif kind in REALS:
-                written.append(decimal(value, REALS[kind]) or "0.0")
+            elif kind in NUMBERS:
+                bits = NUMBERS[kind]
+                digits = decimal(value & (1 << bits) - 1, bits) or "0.0"
+                written.append(real_number(digits, bits) if bits > 64 else digits)
             else:
                 written.append(c_literal(value, 8 * width, signed=kind[0] not in "ub"))
-        while len(written) > 1 and written[-1] in ("0", "0.0"):
+        while len(written) > 1 and written[-1] in ("0", "0.0", "0.0L"):
             written.pop()
         return written
 

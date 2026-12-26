@@ -671,6 +671,20 @@ def test_a_number_has_a_type_its_first_value_can_be_written_in(
     assert accepted(text, "c", tmp_path)
 
 
+def test_a_long_double_starts_as_a_number(program: ProgramDB, tmp_path: Path) -> None:
+    held = {"tenth": "cdccccccccccccccfb3f", "endless": "0000000000000080ff7f"}
+    for at, (name, value) in enumerate(held.items()):
+        add_object(program, name, 0x3000 + 32 * at, bytes.fromhex(value).ljust(16, b"\0"))
+    add_object(program, "pair", 0x3080, bytes.fromhex(held["tenth"]).ljust(32, b"\0"))
+    body = " + ".join(f"*(long double *)&{name}" for name in (*held, "pair"))
+    text = written(program, f"long double f(void)\n{{\n    return {body};\n}}\n")
+    assert "long double tenth[1] = {0.1L};" in text
+    assert "long double pair[2] = {0.1L};" in text
+    # C has no word for an infinity.
+    assert "uint8_t endless[16] = {0, 0, 0, 0, 0, 0, 0, 128, 255, 127};" in text
+    assert accepted(text, "c", tmp_path)
+
+
 SHARED = """\
 uint64_t f(void)
 {

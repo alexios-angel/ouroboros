@@ -16,13 +16,13 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.c_printer import (
     HELPERS,
-    REAL_ENDS,
     UNSET,
     bits_of_real,
     c_type,
     identifier,
     math_name,
     real_from_bits,
+    real_number,
     real_type,
     structure_lines,
 )
@@ -86,7 +86,7 @@ def real_constant(value: int, bits: int) -> str:
     digits = decimal(value, bits)
     if digits is None:
         return real_from_bits(hex(value), bits)
-    return f"{digits}{REAL_ENDS.get(bits, '')}"
+    return real_number(digits, bits)
 
 
 def intrinsic(op: c.IntrinsicOp, arguments: list[str]) -> str:

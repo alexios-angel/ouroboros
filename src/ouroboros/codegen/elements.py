@@ -22,7 +22,7 @@ from ouroboros.codegen.names import tokens
 WIDTH_OF = {
     "char": 1, "unsigned char": 1, "bool": 1, "int8_t": 1, "uint8_t": 1, "int16_t": 2,
     "uint16_t": 2, "int": 4, "unsigned int": 4, "int32_t": 4, "uint32_t": 4, "float": 4,
-    "int64_t": 8, "uint64_t": 8, "double": 8, "int128_t": 16, "uint128_t": 16,
+    "int64_t": 8, "uint64_t": 8, "double": 8, "int128_t": 16, "uint128_t": 16, "long double": 16,
 }  # fmt: skip
 # Types of the C library that its functions take one of and never several in a row. How long
 # one is does not matter then.
