@@ -575,6 +575,52 @@ def test_a_step_is_undone_after_the_loop_for_what_reads_it_there() -> None:
     assert " if (g) break; x = y; }" in text(lambda f: f.assign(f.y, f.more(4), "+"), last=kept)
 
 
+def pointed(more: Callable[[Turn, SSAValue], None] | None = None, plain: bool = True) -> str:
+    """`while (1) { s(p); n = p + 4; if (n == q) break; p = n; } return p;`, with `more` of `n`
+    in the loop. The sum is of items, or where it is not `plain` of bytes."""
+    f = Turn()
+    kind = c.PointerType(U32)
+    p, q, n = (f.local(name, kind) for name in "pqn")
+    with f.loop(f.const(1)):
+        f.statement(f.call("s", f.read(p)))
+        total = c.BinaryOp(
+            operands=[f.read(p), f.const(4)],
+            properties={"op": c.StringAttr("+")},
+            result_types=[kind if plain else c.IntType.of(64)],
+        )
+        value = f.add(total)
+        if not plain:
+            value = f.add(c.CastOp(operands=[value], result_types=[kind]))
+        f.statement(f.assign(n, value))
+        if more:
+            more(f, n)
+        with f.branch(f.binary("==", f.read(n), f.read(q))):
+            f.jump(c.BreakOp)
+        f.statement(f.assign(p, f.read(n)))
+    f.returning(f.read(p))
+    return " ".join(f.printed("c_operators", "c_loops").split()).partition(" { ")[2]
+
+
+def test_a_pointer_is_stepped_and_taken_back_as_a_number_is() -> None:
+    assert pointed().endswith("*n; do { s(p); p += 4; } while (p != q); p -= 4; return p; }")
+    # What more than the test asks for stays,
+    kept = pointed(lambda f, n: f.statement(f.call("t", f.read(n))))
+    assert kept.endswith("n = p + 4; t(n); p = n; } while (n != q); p -= 4; return p; }")
+    # and nothing says how many items so many bytes are.
+    assert "if (n == q) break; p = n; } return p; }" in pointed(plain=False)
+
+
+def test_a_loop_two_ways_out_begin_keeps_its_step_last() -> None:
+    f = Turn()
+    with f.loop(f.const(1)):
+        with f.branch(f.read(f.x)):
+            f.returning(f.const(9))
+        jumping(f, f.y, c.BreakOp)
+        f.statement(f.step(f.x, "+"))
+    text = " ".join(f.printed("c_operators", "c_loops").split())
+    assert "while (1) { if (x) return 9; if (y) break; x++; }" in text
+
+
 def test_a_step_is_not_undone_where_the_loop_is_left_before_it() -> None:
     f = Count()
 

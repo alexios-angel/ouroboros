@@ -388,18 +388,21 @@ def more(made: c.AssignOp | c.StepOp, value: SSAValue | None, wide: int) -> int 
 
 def added(made: c.AssignOp | c.StepOp, loop: c.WhileOp) -> int | None:
     """How much a last `x += 4;` of `loop` adds, or a last `x = y;` where `y` is `x + 4`."""
-    wide = bits(made.place)
+    # What is added to a pointer counts its items: a sum of bytes is cast to one, which
+    # `more` takes for no sum.
+    wide = 64 if isinstance(c.held(made.place), c.PointerType) else bits(made.place)
     carried = carrier(made, loop, alone=False)
     return more(made, None if carried is None else carried.value, wide) if wide else None
 
 
 def undoing(place: SSAValue, by: int) -> c.ExprOp:
     """The statement `x -= 4;` that undoes `x += 4;`."""
-    kind, wide = c.held(place), bits(place)
+    kind, wide = c.held(place), bits(place) or 64
     by %= 1 << wide
     down = by < 1 << (wide - 1)
     value = IntAttr(by if down else (1 << wide) - by)
-    left = c.ConstOp(properties={"value": value}, result_types=[kind])
+    counts = c.IntType.of(wide) if isinstance(kind, c.PointerType) else kind
+    left = c.ConstOp(properties={"value": value}, result_types=[counts])
     undone = c.AssignOp(
         operands=[place, left.result],
         properties={"op": StringAttr("-" if down else "+")},
@@ -452,13 +455,32 @@ def asks_of_next(read: c.ReadOp, made: c.AssignOp | c.StepOp, loop: c.WhileOp) -
         return False
     moved_on(test.rhs, by, test)
     if carried is not None and isinstance(made, c.AssignOp):
-        statement = carried.parent_op()
-        assert statement is not None
-        written_at(work_of(carried), carried.value, cast(c.ReadOp, made.value.owner))
-        Rewriter.erase_op(statement)
-        compound(made)
-        stepped(made)
+        at_once(carried, made)
     return True
+
+
+def at_once(carried: c.AssignOp, made: c.AssignOp) -> None:
+    """`y = x + 4; ...; x = y;`, where nothing else reads `y`, as `...; x += 4;`."""
+    statement = carried.parent_op()
+    assert statement is not None
+    written_at(work_of(carried), carried.value, cast(c.ReadOp, made.value.owner))
+    Rewriter.erase_op(statement)
+    compound(made)
+    stepped(made)
+
+
+def uncarried(made: c.AssignOp | c.StepOp, loop: c.WhileOp, test: Region) -> None:
+    """`y = x + 4; ...; x = y;` before a last test that alone reads `y` besides as `...;
+    x += 4;`, with the test asking for `x`."""
+    carried = carrier(made, loop, alone=False)
+    if carried is None or not isinstance(made, c.AssignOp) or added(made, loop) is None:
+        return
+    asks = [use.operation for use in carried.place.uses if use.operation is not carried]
+    asks.remove(cast(Operation, made.value.owner))
+    if all(isinstance(op, c.ReadOp) and op.parent_region() is test for op in asks):
+        for read in asks:
+            read.operands[0] = made.place
+        at_once(carried, made)
 
 
 def asks_of_sum(read: c.ReadOp, made: c.AssignOp | c.StepOp) -> bool:
@@ -577,6 +599,13 @@ def unhoisted(loop: c.WhileOp, lives: Lives | None) -> None:
     gathered(loop)
 
 
+def returns_first(body: Block) -> bool:
+    """Whether a loop begins with a way out of the function, which makes the test it begins
+    with together with the next way out."""
+    first = body.first_op
+    return isinstance(first, c.IfOp) and isinstance(first.then.block.last_op, c.ReturnOp)
+
+
 def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     """`while (1) { a; if (t) break; x = k; }` as `while (1) { a; x = k; if (t) break; }`,
     which ends with its test. Where `x` is read after the loop, a step of it is undone there."""
@@ -584,6 +613,8 @@ def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     last = list(takewhile(setting, reversed(list(block.ops))))
     guard = way_out(loop, last[-1].prev_op) if last else None
     if guard is None or guard_of(loop, False) is not None or jumps(loop, c.ContinueOp):
+        return
+    if returns_first(block):
         return
     if lives is None or c.lone(guard.then.block) is None:
         return
@@ -604,6 +635,8 @@ def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
     block.add_op(guard)
     after = [undoing(place, by) for place in made if (by := steps.get(place)) is not None]
     Rewriter.insert_op(after, InsertPoint.after(loop))
+    for assign in made.values():
+        uncarried(assign, loop, guard.cond)
 
 
 def promoted(loop: c.WhileOp) -> None:
