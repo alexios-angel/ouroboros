@@ -21,57 +21,48 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import clike, cs
 from ouroboros.emulation.threads import STACK_TOP
+from ouroboros.passes.clike.needs import Needs, Work, acts, subtree
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.machine import outline as outline_module
+from ouroboros.passes.machine.arguments import Atoms, built, int_type, pairs
 from ouroboros.passes.machine.evaluate import OWN_START, Answer, Machine, Memory, Ran
-from ouroboros.passes.machine.outline import (
-    ARITY,
-    ENOUGH,
-    GAIN,
+from ouroboros.passes.machine.likeness import (
     LARGEST,
-    TESTS,
-    Atom,
-    Atoms,
     Index,
-    Inputs,
-    Needs,
-    Outliner,
-    Probe,
-    Replay,
-    Replayed,
-    Seen,
-    Span,
-    Work,
-    _Impure,
     acting,
-    acts,
-    alike,
-    answered,
-    built,
     c_words,
     call_in,
-    call_statement,
     calls_in,
     calls_of,
-    candidates,
-    copied,
-    first_reads,
     index_of,
-    int_type,
-    leaves,
-    own_bytes,
-    pairs,
-    span_seen,
-    spans,
-    spares,
-    stored,
-    subtree,
-    swept,
     takeable,
     words_of,
+)
+from ouroboros.passes.machine.outline import (
+    ARITY,
+    GAIN,
+    TESTS,
+    Outliner,
+    candidates,
+    copied,
+    spares,
     work_of,
-    works_out,
     worth,
+)
+from ouroboros.passes.machine.probe import Impure, Probe, first_reads, stored
+from ouroboros.passes.machine.seen import ENOUGH, Atom, Inputs, Seen, works_out
+from ouroboros.passes.machine.spans import (
+    Replay,
+    Replayed,
+    Span,
+    alike,
+    answered,
+    call_statement,
+    leaves,
+    own_bytes,
+    span_seen,
+    spans,
+    swept,
 )
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.sleigh.types import OPCODES, Varnode
@@ -430,7 +421,7 @@ def test_a_run_notes_the_bytes_it_reads_that_a_test_makes_up(basic: Analysis) ->
 
 def test_a_run_may_store_on_its_own_stack_only() -> None:
     stored(None, STACK_TOP - 8, 8)
-    with pytest.raises(_Impure):
+    with pytest.raises(Impure):
         stored(None, 0x10_0000_0000, 8)
 
 
@@ -555,7 +546,6 @@ def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_us
     memory = Memory(basic.program, False, 0)
     gone = subtree(top.owner)
     atoms = Atoms(
-        None,
         Work(top.owner, gone, [], len(gone)),
         Seen([0], [0], [{}], [memory], [set()], [1]),
         machine,
@@ -813,13 +803,17 @@ def test_a_call_must_save_more_than_it_costs_over_the_statements() -> None:
 def replayed(arm: Analysis, chosen: Callable[[Span], bool]) -> tuple[Replayed, Span, Seen, Machine]:
     """What the largest run of statements of AArch64 `main` that `chosen` takes did."""
     function = raised(arm, "main", "copies")
-    outliner = Outliner(function, FunctionContext(arm, named_in(arm, "main").entry, {}))
     span = max((span for span in spans(function) if chosen(span)), key=lambda s: s.size)
     machine = Machine(function, arm.program, arm.pointer_size, {})
-    runs = outliner.tested(machine, frozenset([span.statements[0], span.end]))
-    seen = span_seen(span, runs, arm.program)
+    seen = span_seen(span, runs_of_main(arm, span, machine), arm.program)
     assert seen is not None
-    return Replayed(outliner, span, seen, machine), span, seen, machine
+    return Replayed(arm, span, seen, machine), span, seen, machine
+
+
+def runs_of_main(arm: Analysis, span: Span, machine: Machine) -> list[Ran]:
+    context = FunctionContext(arm, named_in(arm, "main").entry, {})
+    watched = frozenset([span.statements[0], span.end])
+    return Outliner(machine.function, context).tested(machine, watched)
 
 
 Event = tuple[Any, ...]
@@ -859,18 +853,18 @@ def test_a_function_stands_for_statements_that_make_its_calls_and_stores(arm: An
         other = replace(
             seen, events=[[new for event in each for new in change(event)] for each in seen.events]
         )
-        assert not Replayed(found.outliner, span, other, machine).agrees(apply, given), why
-    runs = found.outliner.tested(machine, frozenset([span.statements[0], span.end]))
+        assert not Replayed(arm, span, other, machine).agrees(apply, given), why
+    runs = runs_of_main(arm, span, machine)
     assert span_seen(span, runs[: ENOUGH - 1], arm.program) is None, "too few tests"
 
 
 def test_a_function_reads_what_the_statements_read_but_for_what_an_argument_reads(
     arm: Analysis,
 ) -> None:
-    found, span, seen, machine = replayed(arm, lambda span: span.calls == {"*"})
+    _, span, seen, machine = replayed(arm, lambda span: span.calls == {"*"})
     first, *rest = argc_and(seen, machine, 6, 7)
     more = replace(seen, reads=[reads | {0x10} for reads in seen.reads])
-    replay = Replayed(found.outliner, span, more, machine)
+    replay = Replayed(arm, span, more, machine)
     assert not replay.agrees(named_in(arm, "apply"), (first, *rest))
     reading = replace(first, reads=({0x10},) * len(seen.tests))
     assert replay.agrees(named_in(arm, "apply"), (reading, *rest))
@@ -912,7 +906,7 @@ def test_a_function_stands_for_statements_only_where_it_leaves_memory_as_they_di
     shifted = (replace(given[0], values=tuple(v + 1 for v in given[0].values)),)
     assert not found.agrees(reverse, shifted), "a byte further on"
     other = replace(seen, after=[after | {machine.homes[frame][0]: 0x100} for after in seen.after])
-    assert not Replayed(found.outliner, span, other, machine).agrees(reverse, given)
+    assert not Replayed(arm, span, other, machine).agrees(reverse, given)
 
 
 def test_two_values_are_alike_to_their_width_and_an_unknown_only_to_an_unknown() -> None:
@@ -955,7 +949,7 @@ def test_a_call_with_more_arguments_than_registers_is_not_answered(basic: Analys
         vm.set_register(name, 0)
     vm.events = [("call", "gcd", [(0, (64, False, 0), None)] * (len(registers) + 1), 0, False)]
     vm.at = 0
-    with pytest.raises(_Impure):
+    with pytest.raises(Impure):
         answered(vm, named_in(basic, "gcd").entry)
 
 
@@ -1145,7 +1139,7 @@ def test_the_parameters_all_a_function_does_sets_are_still_its_likeliest_argumen
     machine = Machine(f.function, data.program, data.pointer_size, {})
     seen = outliner.seen(work, outliner.tested(machine, frozenset([work.top])))
     assert work.whole and seen is not None
-    atoms = Atoms(outliner, work, seen, machine, needs).made()
+    atoms = Atoms(work, seen, machine, needs).made()
     reads = [atom for atom in atoms if atom.recipe[0] == "read"]
     assert sorted(cast(clike.ParamOp, atom.recipe[1].owner).sym_name.data for atom in reads) == [
         "a",
@@ -1364,7 +1358,7 @@ def arguments_of(basic: Analysis, f: Built, top: SSAValue) -> Atoms:
     machine = Machine(f.function, basic.program, basic.pointer_size, {})
     seen = outliner.seen(work, outliner.tested(machine, frozenset([top.owner])))
     assert seen is not None
-    return Atoms(outliner, work, seen, machine, needs)
+    return Atoms(work, seen, machine, needs)
 
 
 def test_an_operation_on_a_variable_is_tried_before_what_a_variable_starts_at(
