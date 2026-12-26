@@ -547,7 +547,7 @@ class CastOp(IRDLOperation):
 
 @irdl_op_definition
 class SelectOp(IRDLOperation):
-    """`cond ? then : otherwise`, over values with no effect."""
+    """`cond ? then : otherwise`, over values with no effect but that of a call one of them is."""
 
     name = "c.select"
 

@@ -51,10 +51,7 @@ uint64_t opaque_square(void)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_1 = 7;
-    if (argc > 1) {
-        local_1 = atoi(argv[1]);
-    }
+    uint32_t local_1 = argc <= 1 ? 7 : atoi(argv[1]);
     uint32_t local_2 = argc * 3;
     printf("%u %u %u %u %lu %u %d %d\n", mba_add(local_1, local_2), mba_sub(local_1, local_2), mba_xor(local_1, local_2), mba_or(local_1, local_2), mba_long((uint64_t)local_1, (uint64_t)local_2), mba_three(local_1, local_2, 5), (uint32_t)opaque_even(), (uint32_t)opaque_square());
     return 0;

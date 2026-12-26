@@ -41,10 +41,7 @@ uint32_t flat_steps(uint32_t param_1)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_1 = 48;
-    if (argc > 1) {
-        local_1 = atoi(argv[1]);
-    }
+    uint32_t local_1 = argc <= 1 ? 48 : atoi(argv[1]);
     uint32_t local_2 = argc * 36;
     printf("%u %u %d %d\n", plain_gcd(local_1, local_2), flat_gcd(local_1, local_2), plain_steps(local_1), flat_steps(local_1));
     return 0;

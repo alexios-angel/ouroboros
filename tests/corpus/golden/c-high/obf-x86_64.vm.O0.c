@@ -106,10 +106,7 @@ uint64_t virt_triple(uint32_t param_1)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_1 = 48;
-    if (argc > 1) {
-        local_1 = atoi(argv[1]);
-    }
+    uint32_t local_1 = argc <= 1 ? 48 : atoi(argv[1]);
     uint32_t local_2 = argc * 36;
     uint32_t local_3 = virt_triple(local_1);
     uint32_t local_4 = plain_triple(local_1);

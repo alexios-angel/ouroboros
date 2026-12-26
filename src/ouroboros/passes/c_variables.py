@@ -368,10 +368,16 @@ def truthful(value: SSAValue) -> bool:
     return any(number(arm) in (0, 1) for arm in arms) and any(map(truthful, arms))
 
 
+def called(assign: c.AssignOp | None) -> c.CallOp | None:
+    """The call whose value, or that value cast, is all an assignment sets its place to."""
+    made = None if assign is None else before_cast(assign.value).owner
+    return made if isinstance(made, c.CallOp) else None
+
+
 def chosen(branch: c.IfOp, short: bool) -> None:
     """`if (t) { x = a; } else { x = b; }` as `x = t ? a : b;`, and as `x = t;` or
-    `x = !t;` where `a` and `b` are 1 and 0, when working out neither has an effect or took
-    a statement of its own (`short`)."""
+    `x = !t;` where `a` and `b` are 1 and 0, when working out neither has an effect but that
+    of a call it is, or took a statement of its own (`short`)."""
     first = assignment(c.lone(branch.then.block))
     second = assignment(c.lone(branch.otherwise.block))
     if first is None or second is None or first.place is not second.place:
@@ -382,8 +388,11 @@ def chosen(branch: c.IfOp, short: bool) -> None:
     # With a truth beside 0 or 1 it comes to be a `&&` or a `||`, where a reader looks for what
     # is done only sometimes.
     sides = {number(each.value): truthful(each.value) for each in (first, second)}
+    # A call that is all of a side is seen at once in a `?:`, as one deeper in it is not.
     if not (sides.keys() & {0, 1} and any(sides.values())) and (
-        effects(work) or not short or any(isinstance(op, c.SelectOp) for op in work)
+        not short
+        or effects([op for op in work if op not in map(called, (first, second))])
+        or any(isinstance(op, c.SelectOp) for op in work)
     ):
         return
     test = c.expression_of(branch.cond)
@@ -408,7 +417,8 @@ def arms_chosen(branch: c.IfOp) -> None:
     short = all(c.lone(arm) is not None for arm in arms)
     for arm in arms:
         fold(arm)
-    chosen(branch, short)
+    # What a call gives is put in a variable first, wherever it goes then.
+    chosen(branch, short or any(called(assignment(c.lone(arm))) for arm in arms))
 
 
 def choice(

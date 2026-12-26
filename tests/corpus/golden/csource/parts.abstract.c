@@ -117,11 +117,7 @@ static uint8_t * worked_part_1(uint8_t *param_1, int32_t *param_2)
 {
     for (int32_t local_1 = 0; local_1 < 3; local_1++) {
         if (*param_2 >= 1000) continue;
-        if ((uint32_t)(*param_2 % 3) != 0) {
-            *param_2 = worked(param_1 + 1, *param_2);
-        } else {
-            *param_2 += 2;
-        }
+        *param_2 = (uint32_t)(*param_2 % 3) != 0 ? worked(param_1 + 1, *param_2) : *param_2 + 2;
     }
     while ((int32_t)(int8_t)param_1[1] != 0 && (int32_t)(int8_t)*param_1 != 41) {
         param_1++;

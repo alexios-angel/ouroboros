@@ -1219,16 +1219,18 @@ def test_two_arms_that_set_one_variable_are_one_choice() -> None:
     # `!y` turned over is `y` only where a truth is wanted, and `y` is more than 0 or 1.
     arms(f, f.unary("!", f.read(y)), x, zero, one)
     arms(f, f.unary("!", f.binary("<", f.read(y), f.read(z))), x, zero, one)
-    # An arm that calls another function is left as a statement.
+    # An arm may be a call, but one that only holds a call is left as a statement.
     arms(f, f.read(y), x, partial(f.read, z), partial(f.call, "g"))
+    arms(f, f.read(y), x, lambda: f.binary("+", f.call("g"), f.read(z)), partial(f.call, "g"))
     assert f.printed("c_copies").split("\n\n")[1] == (
         "    x = y >= z;\n"
         "    x = y < z;\n"
         "    x = y ? 1 : 0;\n"
         "    x = !!y;\n"
         "    x = y < z;\n"
+        "    x = y ? z : g();\n"
         "    if (y) {\n"
-        "        x = z;\n"
+        "        x = g() + z;\n"
         "    } else {\n"
         "        x = g();\n"
         "    }\n"
@@ -1259,10 +1261,28 @@ def test_a_truth_that_takes_a_call_beside_0_or_1_is_and_or_or() -> None:
         "    x = y < 3 && g() == 2;\n"
         "    x = y || g() == 2;\n"
         "    x = y < 3 || g() != 2;\n"
-        "    if (y) {\n        x = g();\n    } else {\n        x = 0;\n    }\n"
+        "    x = y ? g() : 0;\n"
         "    if (y) {\n        x = g() == 2;\n    } else {\n        x = 2;\n    }\n"
         "}\n"
     )
+
+
+def test_an_arm_that_hands_on_what_a_call_gives_is_a_choice() -> None:
+    f = Built()
+    x, y = f.local("x"), f.local("y")
+    spare = iter([f.local(name) for name in "abcd"])
+
+    def handed(callee: str, step: bool = False) -> None:
+        t = next(spare)
+        f.statement(f.assign(t, f.call(callee)))
+        if step:
+            f.statement(f.call("s"))
+        f.statement(f.assign(x, f.read(t)))
+
+    either(f, f.read(y), partial(handed, "g"), partial(handed, "h"))
+    either(f, f.read(y), partial(handed, "g"), partial(handed, "h", True))
+    text = f.printed("c_copies")
+    assert "    x = y ? g() : h();\n    if (y) {\n        x = g();\n    } else {\n" in text
 
 
 def test_an_arm_of_two_statements_is_no_choice_of_numbers() -> None:
