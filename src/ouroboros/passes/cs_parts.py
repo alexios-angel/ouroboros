@@ -394,8 +394,9 @@ def is_table(place: SSAValue) -> bool:
 
 def read_beside(place: SSAValue, ops: list[Operation]) -> bool:
     """Whether a variable is a table that more than these statements read."""
-    inside = {op for statement in ops for op in statement.walk()}
-    return is_table(place) and any(use.operation not in inside for use in place.uses)
+    return is_table(place) and not all(
+        any(statement.is_ancestor(use.operation) for statement in ops) for use in place.uses
+    )
 
 
 def cleared_by(use: Use) -> int:
