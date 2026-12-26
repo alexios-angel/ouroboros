@@ -32,17 +32,12 @@ uint64_t never(uint32_t param_1)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_1;
-
+    uint32_t local_1 = 0;
     if (argc > 1) {
         local_1 = atoi(argv[1]);
-    } else {
-        local_1 = 0;
     }
-    uint32_t local_2;
-    if (argc <= 2) {
-        local_2 = 0;
-    } else {
+    uint32_t local_2 = 0;
+    if (argc > 2) {
         local_2 = atoi(argv[2]);
     }
     printf("%d %d %d\n", gate(local_1, local_2), low_bits(local_1), (uint32_t)never(local_1));

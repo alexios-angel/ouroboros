@@ -143,8 +143,8 @@ BACK = {
     ),
     # and so has what is handed on.
     "int x = 5; g = 1; if (a > 3) { int v = a * b; g = v; x = v; h = b; } return x + g;": (
-        "g = 1; uint32_t local_1; if (param_1 > 3) { local_1 = param_1 * param_2; g = "
-        "local_1; h = param_2; } else { local_1 = 5; } return (int32_t)(local_1 + g);"
+        "g = 1; uint32_t local_1 = 5; if (param_1 > 3) { local_1 = param_1 * param_2; g = "
+        "local_1; h = param_2; } return (int32_t)(local_1 + g);"
     ),
     # Nor is it read where a call may have changed it.
     "int abs(int); if (a != 77) return b; int v = a * b; g = v; h = abs(b); return v * 3;": (

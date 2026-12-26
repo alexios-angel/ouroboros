@@ -68,11 +68,8 @@ uint32_t collatz(uint64_t param_1)
 
 int main(int argc, char **argv)
 {
-    int32_t local_1;
-
-    if (argc <= 1) {
-        local_1 = 10;
-    } else {
+    int32_t local_1 = 10;
+    if (argc > 1) {
         local_1 = atoi(argv[1]);
     }
     printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), fib(local_1), (uint32_t)classify((uint32_t)(local_1 % 8)), sum_to(local_1), collatz((int64_t)(int32_t)(local_1 + 1)));

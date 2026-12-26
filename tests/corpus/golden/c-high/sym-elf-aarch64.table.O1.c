@@ -34,11 +34,8 @@ int32_t masked(uint32_t param_1)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_1;
-
-    if (argc < 2) {
-        local_1 = 0;
-    } else {
+    uint32_t local_1 = 0;
+    if (argc >= 2) {
         local_1 = atoi(argv[1]);
     }
     masked(local_1);

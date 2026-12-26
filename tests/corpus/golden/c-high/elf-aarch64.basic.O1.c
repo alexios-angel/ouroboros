@@ -58,11 +58,8 @@ uint32_t collatz(uint64_t param_1)
 
 int main(int argc, char **argv)
 {
-    int32_t local_1;
-
-    if (argc < 2) {
-        local_1 = 10;
-    } else {
+    int32_t local_1 = 10;
+    if (argc >= 2) {
         local_1 = atoi(argv[1]);
     }
     uint64_t local_2 = fib(local_1);

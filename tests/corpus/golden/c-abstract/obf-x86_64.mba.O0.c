@@ -51,11 +51,8 @@ uint64_t opaque_square(uint64_t param_1)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_1;
-
-    if (argc <= 1) {
-        local_1 = 7;
-    } else {
+    uint32_t local_1 = 7;
+    if (argc > 1) {
         local_1 = atoi(argv[1]);
     }
     uint32_t local_2 = argc * 3;

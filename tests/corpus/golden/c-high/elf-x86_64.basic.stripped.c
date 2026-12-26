@@ -15,12 +15,9 @@ uint32_t DAT_00102040[8] = {10, 21, 32, 43, 54, 65, 0xffffffff, 87};
 
 int main(int argc, char **argv)
 {
-    int32_t local_1;
-
+    int32_t local_1 = 10;
     if (argc > 1) {
         local_1 = atoi(argv[1]);
-    } else {
-        local_1 = 10;
     }
     uint32_t local_3;
     uint64_t local_4;
@@ -40,16 +37,13 @@ int main(int argc, char **argv)
             local_4 = 0;
             local_5 = 0;
         } else {
-            uint64_t local_6;
-            if (((uint8_t)local_1 & 0x1) == 0) {
-                local_6 = 0;
-            } else {
+            uint64_t local_6 = 0;
+            if (((uint8_t)local_1 & 0x1) != 0) {
                 local_2 = 2;
                 local_6 = 1;
             }
-            if (local_1 == 1) {
-                local_5 = 1;
-            } else {
+            local_5 = 1;
+            if (local_1 != 1) {
                 do {
                     local_6 = (uint32_t)(local_6 + 1 + local_2 * 2);
                     local_2 = (uint32_t)local_2 + 2;

@@ -18,8 +18,15 @@ from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.passes.c_flat import holding, whole
 from ouroboros.passes.c_idioms import LOOPS, number, taken, tree, variable
-from ouroboros.passes.c_loops import promoted
-from ouroboros.passes.c_variables import assignment, away, last_calls, swapped
+from ouroboros.passes.c_loops import always_works, promoted
+from ouroboros.passes.c_variables import (
+    assignment,
+    away,
+    effects,
+    last_calls,
+    swapped,
+    work_of,
+)
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import depth, nests
 
@@ -177,6 +184,50 @@ def one_more_case(branch: c.IfOp, ends: Set[Operation]) -> None:
     branch.otherwise.block.add_ops(rest)
 
 
+def uses(within: Operation | Region, place: SSAValue) -> list[Operation]:
+    """What reads or sets a variable in a statement or an expression."""
+    return [op for op in within.walk() if place in op.operands]
+
+
+def set_after(arm: Operation | None, place: SSAValue) -> bool:
+    """Whether a statement or one after it sets a variable that none before that one uses."""
+    while arm is not None:
+        found = assignment(arm)
+        used = uses(arm, place)
+        if found is not None and found.place is place and used == [found]:
+            return True
+        if used:
+            return False
+        arm = arm.next_op
+    return False
+
+
+def can_come_first(short: Region, long: Region, test: Region) -> bool:
+    """Whether what an arm sets a variable to can be set before the test, needed or not: the
+    other arm sets the variable too, and nothing before that asks for it."""
+    usual = assignment(c.lone(short.block))
+    if usual is None or not variable(usual.place) or not always_works(work_of(usual)):
+        return False
+    if effects(test.walk()) or uses(test, usual.place):
+        return False
+    return set_after(long.block.first_op, usual.place)
+
+
+def usual_first(branch: c.IfOp) -> None:
+    """`if (t) { a; v = x; } else { v = 7; }` as `v = 7; if (t) { a; v = x; }`."""
+    block = branch.parent_block()
+    holder = None if block is None else block.parent_op()
+    # An `else if` would have to stand deeper.
+    if isinstance(holder, c.IfOp) and c.lone(holder.otherwise.block) is branch:
+        return
+    if can_come_first(branch.then, branch.otherwise, branch.cond):
+        swapped(branch)
+    elif not can_come_first(branch.otherwise, branch.then, branch.cond):
+        return
+    assert block is not None
+    block.insert_ops_before(taken(branch.otherwise.block), branch)
+
+
 def answered(function: c.FuncOp) -> None:
     """Each `goto L;` as `return x;` where that is what stands at `L`, and short."""
     for op in list(function.walk()):
@@ -220,3 +271,5 @@ class Guards:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 promoted(op)
+            elif isinstance(op, c.IfOp):
+                usual_first(op)

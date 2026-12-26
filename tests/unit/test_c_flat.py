@@ -303,13 +303,13 @@ SAME = {
         "g = param_1; g &= param_1 > 3 ? param_2 : 0; return (int32_t)g;"
     ),
     "g = a; int x; if (a > 3) { h = 1; x = b * 3; } else x = 2; g += x; return g * b;": (
-        "g = param_1; uint32_t local_1; if (param_1 > 3) { h = 1; local_1 = param_2 * 3; } "
-        "else { local_1 = 2; } g += local_1; return (int32_t)(g * param_2);"
+        "g = param_1; uint32_t local_1 = 2; if (param_1 > 3) { h = 1; local_1 = param_2 * 3; "
+        "} g += local_1; return (int32_t)(g * param_2);"
     ),
     # what is added is read again, or the place is set or read between.
     "g = a; int x; if (a > 3) { h = 1; x = b * 3; } else x = 0; g += x; h = x; return g * b;": (
-        "g = param_1; uint32_t local_1; if (param_1 > 3) { h = 1; local_1 = param_2 * 3; } "
-        "else { local_1 = 0; } g += local_1; h = local_1; return (int32_t)(g * param_2);"
+        "g = param_1; uint32_t local_1 = 0; if (param_1 > 3) { h = 1; local_1 = param_2 * 3; "
+        "} g += local_1; h = local_1; return (int32_t)(g * param_2);"
     ),
     "g = a; int x = a > 3 ? b : 0; g += x; h = x; return g;": (
         "g = param_1; uint32_t local_1 = param_1 > 3 ? param_2 : 0; g += local_1; h = "
@@ -344,16 +344,16 @@ KNOWN = {
     ),
     # but not another number, one known of another test, or one made of more than `a`.
     "int v; if (a != 448) { h = b; v = a - 1; } else v = 446; g = v; return v * v;": (
-        "uint32_t local_1; if (param_1 != 448) { h = param_2; local_1 = param_1 - 1; } else {"
-        " local_1 = 446; } g = local_1; return (int32_t)(local_1 * local_1);"
+        "uint32_t local_1 = 446; if (param_1 != 448) { h = param_2; local_1 = param_1 - 1; } "
+        "g = local_1; return (int32_t)(local_1 * local_1);"
     ),
     "int v; if (a < 448) { h = b; v = a - 1; } else v = 447; g = v; return v * v;": (
-        "uint32_t local_1; if (param_1 < 448) { h = param_2; local_1 = param_1 - 1; } else { "
-        "local_1 = 447; } g = local_1; return (int32_t)(local_1 * local_1);"
+        "uint32_t local_1 = 447; if (param_1 < 448) { h = param_2; local_1 = param_1 - 1; } g"
+        " = local_1; return (int32_t)(local_1 * local_1);"
     ),
     "int v; if (a != 448) { h = b; v = a - b; } else v = 0; g = v; return v * v;": (
-        "uint32_t local_1; if (param_1 != 448) { h = param_2; local_1 = param_1 - param_2; } "
-        "else { local_1 = 0; } g = local_1; return (int32_t)(local_1 * local_1);"
+        "uint32_t local_1 = 0; if (param_1 != 448) { h = param_2; local_1 = param_1 - "
+        "param_2; } g = local_1; return (int32_t)(local_1 * local_1);"
     ),
 }
 TABLES = {

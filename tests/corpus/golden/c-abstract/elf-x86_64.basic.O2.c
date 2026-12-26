@@ -22,12 +22,9 @@ uint8_t CSWTCH_6[32] = {
 
 int main(int argc, char **argv)
 {
-    int32_t local_1;
-
+    int32_t local_1 = 10;
     if (argc > 1) {
         local_1 = atoi(argv[1]);
-    } else {
-        local_1 = 10;
     }
     printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", gcd(local_1 * 12, 18), fib(local_1), (uint32_t)classify(local_1 % 8), sum_to(local_1), (uint32_t)collatz(local_1 + 1));
     return 0;

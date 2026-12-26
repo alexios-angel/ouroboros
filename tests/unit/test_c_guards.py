@@ -5,6 +5,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
+import pytest
 from tests.unit.test_c_passes import U32, Built, either
 from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang
@@ -92,22 +93,21 @@ EARLY = {
     # but not where nothing then stands less deep, the number is given back as well, or more
     # than a short step comes first.
     "int v; if (a == 3) v = 7; else { h = 4; v = b * 2; } g = v; return 0;": (
-        "uint32_t local_1; if (param_1 == 3) { local_1 = 7; } else { h = 4; local_1 = param_2"
-        " * 2; } g = local_1; return 0;"
+        "uint32_t local_1 = 7; if (param_1 != 3) { h = 4; local_1 = param_2 * 2; } g = "
+        "local_1; return 0;"
     ),
     "int v; if (a == 3) v = 7; else { if (b > 1) h = 4; v = b * 2; } g = v; return v;": (
-        "int32_t local_1; if (param_1 == 3) { local_1 = 7; } else { if (param_2 > 1) { h = 4;"
-        " } local_1 = param_2 * 2; } g = local_1; return local_1;"
+        "int32_t local_1 = 7; if (param_1 != 3) { if (param_2 > 1) { h = 4; } local_1 = "
+        "param_2 * 2; } g = local_1; return local_1;"
     ),
     "int v; if (a == 3) v = 7; else { if (b > 1) h = 4; v = b * 2; } g = v; h = a; return 0;": (
-        "uint32_t local_1; if (param_1 == 3) { local_1 = 7; } else { if (param_2 > 1) { h = "
-        "4; } local_1 = param_2 * 2; } g = local_1; h = param_1; return 0;"
+        "uint32_t local_1 = 7; if (param_1 != 3) { if (param_2 > 1) { h = 4; } local_1 = "
+        "param_2 * 2; } g = local_1; h = param_1; return 0;"
     ),
     "int v; if (a == 3) v = 7; else { if (b > 1) h = 4; v = b * 2; } m[0] = v * 3 + a * b - "
     "(g ^ 9); return 0;": (
-        "uint32_t local_1; if (param_1 == 3) { local_1 = 7; } else { if (param_2 > 1) { h = "
-        "4; } local_1 = param_2 * 2; } *(uint32_t *)m = local_1 * 3 + param_1 * param_2 - (g "
-        "^ 0x9); return 0;"
+        "uint32_t local_1 = 7; if (param_1 != 3) { if (param_2 > 1) { h = 4; } local_1 = "
+        "param_2 * 2; } *(uint32_t *)m = local_1 * 3 + param_1 * param_2 - (g ^ 0x9); return 0;"
     ),
 }
 
@@ -227,3 +227,52 @@ def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
     # Something done before its test keeps it where it is.
     assert "else { r(); if (b()) { r(); return 1; } while (t())" in cases(called)
     assert "else { if (b()) { r(); return 1; } while (t())" in cases(last=lambda f: f.label("L1"))
+
+
+def choosing(case: str = "") -> str:
+    """`if (y) { h(); v = w; } else { v = 7; }`, or what `case` says instead, as it is left."""
+    f = Built()
+    v, w, y = f.local("v"), f.local("w"), f.local("y")
+    tests = {"asks for it": lambda: f.read(v), "calls": lambda: f.call("a")}
+
+    def usual() -> None:
+        f.statement(f.assign(v, f.call("g") if case == "usual calls" else f.const(7)))
+
+    def other() -> None:
+        f.statement(f.call("h", *([f.read(v)] if case == "reads it" else [])))
+        if case == "sets it in part":
+            either(f, f.read(w), lambda: f.statement(f.assign(v, f.read(w))), lambda: None)
+        elif case != "sets another":
+            f.statement(f.assign(v, f.read(w)))
+        else:
+            f.statement(f.assign(w, f.const(1)))
+
+    def both() -> None:
+        first, second = (usual, other) if case == "the other way round" else (other, usual)
+        either(f, tests.get(case, lambda: f.read(y))(), first, second)
+
+    if case == "an else if":
+        either(f, f.read(w), partial(called, f), both)
+    else:
+        both()
+    called(f)
+    return " ".join(f.printed("c_guards").split()).partition(" y; ")[2]
+
+
+def test_what_a_variable_is_most_of_the_time_is_set_before_the_test() -> None:
+    assert choosing() == "v = 7; if (y) { h(); v = w; } r(); }"
+    assert choosing("the other way round") == "v = 7; if (!y) { h(); v = w; } r(); }"
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["asks for it", "calls", "usual calls", "reads it", "sets it in part", "sets another"],
+)
+def test_an_arm_that_sets_a_variable_stays_where_it_counts(case: str) -> None:
+    text = choosing(case)
+    assert text.startswith("if (") and "else { v = " in text
+
+
+def test_an_else_if_is_not_taken_apart_to_set_a_variable_first() -> None:
+    text = choosing("an else if")
+    assert text == "if (w) { r(); } else if (y) { h(); v = w; } else { v = 7; } r(); }"

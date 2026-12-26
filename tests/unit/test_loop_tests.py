@@ -404,9 +404,9 @@ ONE_TEST = {
     ),
     "int x = a, last; if (x >= b) last = a - 2; else do { g += x; last = x; x++; } while (x <"
     " b); h = last; return 0;": (
-        "uint32_t local_1; if (param_2 <= param_1) { local_1 = param_1 - 2; } else { do { g "
-        "+= param_1; param_1++; } while (param_1 < param_2); local_1 = param_1 - 1; } h = "
-        "local_1; return 0;"
+        "uint32_t local_1 = param_1 - 2; if (param_2 > param_1) { do { g += param_1; "
+        "param_1++; } while (param_1 < param_2); local_1 = param_1 - 1; } h = local_1; return"
+        " 0;"
     ),
     "int x = a, last; if (x >= b) { last = a - 1; h = 4; } else do { g += x; last = x; x++; }"
     " while (x < b); h = last; return 0;": (
@@ -425,9 +425,9 @@ ONE_TEST = {
     ),
     "int *p = m, *q; if (a >= b) q = m - 2; else { int i = a; do { q = p; p++; i++; } while "
     "(i < b); } h = q == m + 2; return 0;": (
-        "uint64_t local_1; if (param_2 <= param_1) { local_1 = (uint64_t)m + -8; } else { "
-        "uint64_t local_2 = (uint64_t)m; do { param_1++; local_2 += 4; } while (param_1 < "
-        "param_2); local_1 = local_2 - 4; } h = local_1 == (uint64_t)m + 8; return 0;"
+        "uint64_t local_1 = (uint64_t)m + -8; if (param_2 > param_1) { uint64_t local_2 = "
+        "(uint64_t)m; do { param_1++; local_2 += 4; } while (param_1 < param_2); local_1 = "
+        "local_2 - 4; } h = local_1 == (uint64_t)m + 8; return 0;"
     ),
 }
 
