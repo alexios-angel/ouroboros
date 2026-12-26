@@ -12,6 +12,13 @@ question: *what does this program really do?*
 People ask that when they hunt for bugs, check a suspicious file, rescue an old
 program whose source code is lost, or solve hacking puzzles for fun.
 
+**Two ways in:**
+
+- 🐣 **New to this?** Read on. In two minutes you will have cracked a vault.
+- 🤿 **Do this for a living?** Jump to [the deep end](#-the-deep-end):
+  deobfuscation, an emulated Windows that can lie, a debugger that runs
+  backwards, your Ghidra scripts, and a plain list of what is missing.
+
 > An *ouroboros* is a snake that eats its own tail. A compiler turns C into
 > machine code, and `ouro` turns machine code back into C. Full circle. 🐍
 
@@ -242,7 +249,8 @@ uv run ouro link a b -o both.json        # what two analysed programs have to do
 uv run ouro export program --format json -o program.json   # also c, ascii, html, sarif, ihex
 ```
 
-Coming from Ghidra? Its scripts and command lines work here too:
+Coming from Ghidra? Its command lines work here too, and
+[many of its Python scripts](#-bring-your-ghidra-scripts):
 
 ```bash
 uv run ouro shell program                # Python's console, with the names Ghidra's scripts use
@@ -342,6 +350,170 @@ under the names is never changed.
 | function | a piece of a program that does one job and can be called by others |
 | stripped | said of a binary whose names were thrown away |
 | obfuscated | made hard to read on purpose |
+
+## 🤿 The deep end
+
+For people who read assembly before breakfast. Every command here works on a
+sample that comes with this repository, and every output is what it prints, cut
+where you see `...`.
+
+| | |
+| --- | --- |
+| **Reads** | ELF, PE, Mach-O and Actually Portable Executables for x86, x86-64 and AArch64; raw images, Intel HEX, S-records |
+| **Semantics** | Ghidra 12.2's SLEIGH files, decoded and lifted by `ouro` itself; `ouro sleigh` compiles `.slaspec` source |
+| **Middle form** | p-code in SSA form, as MLIR-style dialects on [xDSL](https://xdsl.dev); `--emitter mlir` prints it |
+| **Analyses** | strided value sets for jump tables, known bits, symbolic execution with a bit-vector solver of its own (`uv sync --extra z3` adds Z3 behind it), and `ouro analyze --superset`, which decodes at every byte offset |
+| **Writes** | C, C++ and Rust; JSON, SARIF 2.1, STIX 2.1, HTML, Intel HEX |
+| **Keeps** | one SQLite file next to the program, which survives Ctrl+C and answers SQL |
+
+### 🧩 Obfuscation it takes apart
+
+| Trick | What `ouro` does with it |
+| --- | --- |
+| mixed boolean-arithmetic | works a linear expression out for inputs that are all zeros or all ones, which settles it for every input, and writes a short one that gives the same |
+| opaque predicates | follows which bits of a value are settled; a test with one possible answer becomes a plain jump |
+| control-flow flattening | finds out which block each block hands over to, joins the two, and drops the dispatcher |
+| code decrypted at run time | follows the stub in its emulator, then decompiles what the stub wrote (`ouro unpack`) |
+| imports looked up by walking export tables | answers the call in its model of Windows and tells you the name |
+| obfuscated C source | parses it with your `clang` and sends it down the same passes |
+| bytecode virtual machines | gives back the hidden function's own control flow, from Python only for now; the interpreter stays |
+
+The source of this one is [a state machine inside a loop](tests/corpus/src/obf/flatten.c):
+
+```console
+$ uv run ouro decompile tests/corpus/obf-x86_64/flatten.O0 --function flat_gcd --high
+```
+
+```c
+uint32_t flat_gcd(uint32_t param_1, uint32_t param_2)
+{
+    while (param_2 != 0) {
+        uint32_t local_1 = param_1 % param_2;
+        param_1 = param_2;
+        param_2 = local_1;
+    }
+    return param_1;
+}
+```
+
+Next, try `mba_three` in `mba.O1` (it says `x + y + z`, the long way round) and
+`opaque_even` in `mba.O0` (it always gives 1, and pretends not to).
+
+**Where this ends:** ask for `flat_gcd` from `flatten.O1`, and the state machine
+is still there. With optimisation on, `gcc` calculates the next state, as
+`(b == 0) + 1`, and `ouro` only rewrites a dispatcher it understands completely.
+What it does not understand, it leaves as it is.
+
+### 🎭 A model that can lie
+
+`ouro emulate` interprets a program against models of Linux, Windows and macOS.
+Its files, registry, threads and network exist only in the model. With `--both`
+it runs again for every question the program asks about its surroundings, gives
+the other answer, and shows you what changes:
+
+```console
+$ uv run ouro emulate tests/corpus/env-pe-x86_64/envwin.O1.exe --both
+...
+    1401  0x1400014b0  environment check: PEB.BeingDebugged: read 0  [T1497]
+    1424  0x140001494  environment check: is a debugger attached (IsDebuggerPresent): told 0  [T1497]
+...
+asked: is a debugger attached (IsDebuggerPresent)
+  only when told 0:
+    library call: IsDebuggerPresent() = 0
+    library call: puts("no debugger") = 1
+  only when told 1:
+    library call: IsDebuggerPresent() = 1
+    library call: puts("a debugger is attached") = 1
+```
+
+The codes in brackets are ATT&CK techniques: evidence, not a verdict.
+`--techniques` adds them up, `--stix` writes the indicators as a bundle,
+`--artefacts DIR` keeps the bytes the program made, and `--json` is for your own
+tools.
+
+### ⏪ A debugger that runs backwards
+
+The same model, under your control. A run always repeats exactly, so you can
+walk back out of a check and change the answer it gets:
+
+```console
+$ uv run ouro analyze tests/corpus/env-pe-x86_64/envwin.O1.exe
+...
+$ uv run ouro debug tests/corpus/env-pe-x86_64/envwin.O1.exe
+...
+(ouro) catch environment check
+stop 1: catch environment check
+(ouro) continue
+stop 1: environment check: PEB.BeingDebugged: read 0
+step 1403  0x1400014b4 <debug_flag+0xd>  RET
+(ouro) continue
+stop 1: environment check: is a debugger attached (IsDebuggerPresent): told 0
+step 1425  0x14000149a <debugger_attached+0xa>  TEST EAX,EAX
+(ouro) reverse-step 3
+step 1408  0x140001511 <main+0x11>  CALL 0x140001490
+(ouro) answer IsDebuggerPresent 1
+from step 1408: answer IsDebuggerPresent 1
+```
+
+`analyze` comes first so that the places have names. `writes ADDRESS` tells you
+which instruction stored a byte, and `help` lists the rest.
+
+### 🐉 Bring your Ghidra scripts
+
+Python scripts run without Java and without Ghidra:
+
+```python
+# Callers.py: who calls each function
+for function in currentProgram.getFunctionManager().getFunctions(True):
+    callers = [f.getName() for f in function.getCallingFunctions(monitor)]
+    if callers:
+        print(function.getEntryPoint(), function.getName(), "<-", ", ".join(callers))
+```
+
+```bash
+mkdir projects
+uv run ouro ghidra analyzeHeadless projects demo -import tests/corpus/obf-x86_64/mba.O1 -scriptPath . -postScript Callers.py
+```
+
+The flat API is there, and so are the listing, symbols, references, memory,
+data, bookmarks, equates and p-code; `import pyghidra` works too. The tests hold
+`ouro` to what Ghidra itself printed for [these scripts](tests/corpus/scripts).
+Not there: `DecompInterface` (`decompile(function)` gives you the C instead),
+anything with a window, and scripts written in Java.
+
+### 🗃️ Ask in SQL
+
+Everything `ouro` finds out goes into `program.ouro`, a plain SQLite file. Which
+function uses which string? Here is the vault's password again, in one query:
+
+```console
+$ sqlite3 vault.ouro "
+    SELECT DISTINCT f.name, s.value
+    FROM strings s
+    JOIN xrefs x ON x.target = s.address
+    JOIN blocks b ON x.source >= b.start AND x.source < b.stop
+    JOIN functions f ON f.entry = b.function"
+main|tail-eater
+...
+```
+
+### 🔩 Make it yours
+
+Loaders, calling conventions, analyzers, passes, printers, solvers, front ends
+and observers of the emulator are plugins: a class with a name and a method or
+two, found through Python entry points such as `ouroboros.passes`.
+`ouro plugins list` shows what is there, and `--passes FILE.toml` chooses which
+passes run, and in what order.
+
+### 🕳️ What is missing
+
+- **Debug types.** Names come from the symbols. Types and parameter names in
+  DWARF or PDB files are not used yet.
+- **More processors.** x86, x86-64 and AArch64 are all there is.
+- **Drivers and kernels** in the emulator: it models ordinary programs.
+- **A window to click in.** `ouro tui` is the viewer.
+- **A promise.** This is version 0.1. Check what the C says before you bet on
+  it.
 
 ## 🛠️ Work on `ouro` itself
 
