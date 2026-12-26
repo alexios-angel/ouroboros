@@ -447,6 +447,26 @@ def test_an_else_if_is_not_taken_apart_to_set_a_variable_first() -> None:
     assert "if (a()) { v = 1; } else if (b()) {" in " ".join(f.printed("c_guards").split())
 
 
+@pytest.mark.parametrize("ends", [True, False])
+def test_a_number_the_last_step_is_done_with_stays_in_its_arm(ends: bool) -> None:
+    f = Built(U32)
+    v = f.local("v")
+
+    def worked() -> None:
+        busy(f)
+        f.statement(f.assign(v, f.call("g")))
+
+    either(f, f.call("a"), lambda: f.statement(f.assign(v, f.const(7))), worked)
+    f.statement(f.call("put", f.read(v)))
+    if not ends:
+        f.statement(f.call("more"))
+    f.returning(f.const(0))
+    # The arm is to leave with a `put(7)` of its own, for the other to stand less deep.
+    text = " ".join(f.printed("c_usual").split())
+    assert ("if (a()) { v = 7; } else {" in text) == ends
+    assert ("v = 7; if (!a()) {" in text) != ends
+
+
 def test_a_test_that_leaves_stays_the_else_if_it_will_be() -> None:
     f = Built()
     v = f.local("v")

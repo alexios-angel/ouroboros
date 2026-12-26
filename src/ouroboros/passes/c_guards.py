@@ -124,6 +124,12 @@ def last_step(branch: c.IfOp, place: SSAValue) -> tuple[c.ExprOp, c.ReturnOp] | 
     return (step, after) if used and all(isinstance(op, c.ReadOp) for op in used) else None
 
 
+def ends_early(branch: c.IfOp) -> bool:
+    """Whether `ended_early` has something to do."""
+    given = number_set(branch)
+    return given is not None and last_step(branch, given[0].place) is not None
+
+
 def ended_early(branch: c.IfOp) -> None:
     """`if (t) { v = 7; } else { b; } f(v); return 0;` as `if (t) { f(7); return 0; } b; f(v);
     return 0;`, where `b` holds something that then stands less deep."""
@@ -215,8 +221,9 @@ def usual_first(branch: c.IfOp, lives: Lives) -> None:
     not ask for `v`: an arm that only sets variables may as well do so before the test."""
     block, arms = branch.parent_block(), (branch.otherwise.block, branch.then.block)
     again = arms[0].first_op
-    # An `else if` would have to stand deeper, and so would what is about to be one.
-    if block is None or not nests(branch):
+    # An `else if` would have to stand deeper, and so would what is about to be one. What an
+    # arm that ends early leaves behind stands less deep.
+    if block is None or not nests(branch) or ends_early(branch):
         return
     if isinstance(again, c.IfOp) and (c.lone(arms[0]) or away(again.then.block.last_op, set())):
         return
