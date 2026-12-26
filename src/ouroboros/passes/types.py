@@ -235,12 +235,23 @@ class Addresses:
             properties = {"symbol": given, "text": StringAttr(text)}
         else:
             properties = {"symbol": StringAttr(name or f"DAT_{address:08x}")}
-            whole = self.object_at(address)
+            whole = (None if name else self.beside(address)) or self.object_at(address)
             if whole is not None and self.program.function_at(address) is None:
                 properties = self.part(whole, address)
         return high.SymbolOp.build(
             properties={"address": IntAttr(address), **properties}, result_types=[value.type]
         )
+
+    def beside(self, address: int) -> Object | None:
+        """The object that begins right after an address which is in none: `line - 1`. Memory
+        that is only read may hold a constant there that nothing names."""
+        segment = self.program.segment_at(address)
+        if segment is None or not segment.writable or not self.is_made(address):
+            return None
+        whole = self.object_at(address)
+        if whole is not None and self.program.name_at(whole.address) is not None:
+            return None
+        return self.counted_from(address, 1, False)
 
     @staticmethod
     def part(whole: Object, address: int) -> dict[str, Attribute]:
