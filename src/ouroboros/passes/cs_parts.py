@@ -14,19 +14,21 @@ variables the call names, is taken first, and what is left and what was taken ar
 looked through again.
 
 The work is a run of statements that control enters at the first and leaves at the last, or
-in one other way: what jumps to one label, leaves or goes on with one loop, or returns one
-number. The function then gives back whether it came to that, and the caller does it:
-`if (part(x)) goto out;`. Work that always returns is a function whose value the caller
-returns. An array, a structure, and a variable whose address is taken are handed over by
-address. An array that only the work uses, and clears before it does, is declared in the
-function that is made.
+in one other way: what jumps to one label, leaves or goes on with one loop, or returns from
+the function. The function then gives back whether it came to that, and the caller does it:
+`if (part(x)) goto out;`. What there is to return is set where the caller says, unless it
+is one number: `if (part(x, &result)) return result;`. Work that always returns is a
+function whose value the caller returns. An array, a structure, and a variable whose
+address is taken are handed over by address. An array that only the work uses, and clears
+before it does, is declared in the function that is made.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Set
-from dataclasses import dataclass
-from itertools import count
+from dataclasses import dataclass, replace
+from functools import partial
+from itertools import chain, count
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -55,6 +57,7 @@ from ouroboros.passes.c_variables import (
     statement_blocks,
 )
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.cs_loops import declared
 
 # The most variables a function made here is handed: as many as fit in registers on x86-64.
 HANDED = 6
@@ -64,6 +67,8 @@ POINTED = 2
 # names, and what the work has to cost at the least as a function by itself.
 SAVED = 2
 ALONE = 4
+# What the variable is called that a function's parts set to what it is to return.
+RESULT = "local_result"
 # How many parts are tried as the first to be taken out.
 TRIED = 12
 # Functions that are about the one that calls them: its stack, or a place in it to come back
@@ -88,6 +93,9 @@ class Part:
     exits: tuple[Operation, ...]
     falls: bool
     returns: Attribute
+
+    # Whether the caller has to be told what to return.
+    carries: bool = False
 
     @property
     def tells(self) -> bool:
@@ -209,11 +217,16 @@ class Told:
             bool(self.exits) and not falls and all(isinstance(op, c.ReturnOp) for op in self.exits)
         )
 
+    def carries(self, falls: bool) -> bool:
+        """Whether the ways out of them are to return from the function, with what is not
+        one number."""
+        one = len(self.ways) == 1 and not any(way.endswith(" x") for way in self.ways)
+        return bool(self.ways) and falls and not one and self.returns(False)
+
     def told_apart(self, falls: bool) -> bool:
         """Whether a function can tell the ways out of them apart: one from going on, or all
         by what it returns itself."""
-        one = len(self.ways) == 1 and not any(way.endswith(" x") for way in self.ways)
-        return not self.ways or one or self.returns(falls)
+        return len(self.ways) <= 1 or self.returns(False)
 
     def saves(self, deep: int, falls: bool) -> int:
         """What taking them out of so many loops, choices and branches saves. A test of which
@@ -322,21 +335,30 @@ class Parts:
         handed |= {place for place in set_here if by_address(place) or place not in run.sure}
         # Best given back is one that need not be handed over as well.
         back = self.sorted(frozenset(place for place in set_here if not by_address(place)))
-        tells = falls and bool(run.exits)
-        given = None if tells else min(back, key=lambda place: place in handed, default=None)
+        given = min(back, key=lambda place: place in handed, default=None)
+        if falls and run.exits:
+            given = None
         pointed = frozenset(place for place in back if place is not given)
         handed |= pointed
         handed -= {place for place in handed if self.begins(place, ops)}
-        saved = 2 * run.saves(deep, falls) - len(handed) - (given is not None)
-        if saved < 2 * SAVED or run.cost < ALONE or len(handed) > HANDED or len(pointed) > POINTED:
+        carries = run.carries(falls)
+        saved = 2 * run.saves(deep, falls) - len(handed) - carries - (given is not None)
+        if saved < 2 * SAVED or run.cost < ALONE or len(handed) + carries > HANDED:
             return None
-        inside = {op for statement in ops for op in statement.walk()}
-        if any(is_table(place) and read_outside(place, inside) for place in run.used):
+        if len(pointed) + carries > POINTED or any(read_beside(place, ops) for place in run.used):
             return None
-        returns = self.function.returns if run.returns(falls) else c.VoidType()
-        if given is not None or tells:
-            returns = c.BOOL if given is None else c.held(given)
-        return Part(ops, self.sorted(handed), given, pointed, saved, run.exits, falls, returns)
+        returns = self.gives(run, given, falls)
+        return Part(
+            ops, self.sorted(handed), given, pointed, saved, run.exits, falls, returns, carries
+        )
+
+    def gives(self, run: Told, given: SSAValue | None, falls: bool) -> Attribute:
+        """The type of what a part gives back."""
+        if given is not None:
+            return c.held(given)
+        if falls and run.exits:
+            return c.BOOL
+        return self.function.returns if run.returns(falls) else c.VoidType()
 
     def sorted(self, places: Live) -> list[SSAValue]:
         """Variables in the order the function declares them in."""
@@ -366,8 +388,10 @@ def is_table(place: SSAValue) -> bool:
     return isinstance(place.owner, c.LocalOp) and place.owner.constant is not None
 
 
-def read_outside(place: SSAValue, inside: set[Operation]) -> bool:
-    return any(use.operation not in inside for use in place.uses)
+def read_beside(place: SSAValue, ops: list[Operation]) -> bool:
+    """Whether a variable is a table that more than these statements read."""
+    inside = {op for statement in ops for op in statement.walk()}
+    return is_table(place) and any(use.operation not in inside for use in place.uses)
 
 
 def cleared_by(use: Use) -> int:
@@ -556,15 +580,67 @@ class Maker(TreeBuilder):
         return local.results[0]
 
 
+def result_of(function: c.FuncOp) -> SSAValue:
+    """The variable of a function that its parts set to what it is to return."""
+    places = {
+        op.sym_name.data: op.results[0]
+        for op in function.body.block.ops
+        if isinstance(op, c.ParamOp | c.LocalOp)
+    }
+    for name in chain([RESULT], (f"{RESULT}_{nth}" for nth in count(1))):
+        if name not in places:
+            break
+        if c.held(places[name]) == function.returns:
+            return places[name]
+    return declared(function, name, function.returns)
+
+
+def converted(value: SSAValue, build: TreeBuilder, place: SSAValue) -> SSAValue:
+    """A value as `place` holds it, which a `return` would convert by itself."""
+    kinds = value.type, c.held(place)
+    if kinds[0] == kinds[1]:
+        return value
+    made = c.CastOp(operands=[value], result_types=[kinds[1]])
+    if not any(isinstance(c.bare(kind), c.PointerType) for kind in kinds):
+        made.properties["implicit"] = IntAttr(1)
+    return build.add(made)
+
+
+def carried(part: Part, function: c.FuncOp) -> Part:
+    """A part that sets a variable to what is to be returned, and then returns that."""
+    place, exits = result_of(function), []
+    for op in part.exits:
+        assert isinstance(op, c.ReturnOp)
+        given = c.expression_of(op.value)
+        assert given is not None
+        if isinstance(given.owner, c.ReadOp) and given.owner.place is place:
+            exits.append(op)
+            continue
+        build, end = TreeBuilder(), given.owner.parent_block()
+        assert end is not None and end.last_op is not None
+        Rewriter.erase_op(end.last_op)
+        build.expressions = end
+        end.add_op(c.YieldOp(operands=[build.assignment(place, converted(given, build, place))]))
+        setting = c.ExprOp(regions=[Region()])
+        op.value.move_blocks(setting.value)
+        ret = c.ReturnOp(regions=[build.expressed(partial(build.read, place))])
+        Rewriter.replace_op(op, [setting, ret])
+        exits.append(ret)
+    handed = [other for other in part.handed if other is not place]
+    pointed = part.pointed | {place}
+    return replace(part, handed=[*handed, place], pointed=pointed, exits=tuple(exits))
+
+
 def is_array(place: SSAValue) -> bool:
     return isinstance(place.type, c.LValueType) and isinstance(c.held(place), c.ArrayType)
 
 
-def taken_out(part: Part, ends: Set[Operation]) -> tuple[c.FuncOp, c.CallOp]:
-    """Make a function of a part, which gives back what each way through it sets last, and
-    put a call of it where the part was."""
+def taken_out(part: Part, holder: c.FuncOp, ends: Set[Operation]) -> tuple[c.FuncOp, c.CallOp]:
+    """Make a function of a part of `holder`, which gives back what each way through it sets
+    last, and put a call of it where the part was."""
     block = part.ops[0].parent_block()
     assert block is not None
+    part = carried(part, holder) if part.carries else part
     function, call = Maker(part).made()
     fold(block)
     for op in [op for op in function.walk() if isinstance(op, c.ReturnOp)]:
@@ -603,7 +679,7 @@ def split(function: c.FuncOp, ends: Set[Operation], first: int = 0) -> dict[Oper
         looked = waiting.pop()
         parts = Parts(looked, looked is not function, ends).best()
         if parts:
-            made, call = taken_out(parts[0 if calls else first], ends)
+            made, call = taken_out(parts[0 if calls else first], looked, ends)
             calls[call] = made
             waiting += [made, looked]
     return calls

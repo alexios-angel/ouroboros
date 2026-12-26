@@ -187,6 +187,22 @@ def giving_back(number: int) -> Callable[[Deep], None]:
     return lambda f: f.returning(f.const(number))
 
 
+def returning(names: str, read: int = 0, number: int | None = None, **deep: int) -> Work:
+    """Reads these, but for the first `read`, which it sets and which are read after it, and
+    returns a variable, or a `number`, on one way."""
+
+    def made(f: Deep) -> None:
+        places = f.locals(names)
+        with f.deep(reads=places[:read], **deep):
+            f.set(*places[:read])
+            f.tell(*places[read:])
+            with f.branch(f.read(f.t)):
+                f.returning(f.read(f.t) if number is None else f.const(number))
+            f.tell()
+
+    return made
+
+
 def calling(callee: str) -> Work:
     def made(f: Deep) -> None:
         with f.deep():
@@ -307,16 +323,28 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "branches alone in an `else`": (choosing(True, more=True), choosing(True)),
     "a jump out of a loop and one on to its next turn": (leaving(stop), leaving(stop, proceed)),
     "jumps to two labels": (leaving(leap("L1")), leaving(leap("L1"), leap("L2"))),
-    "two numbers it returns": (leaving(giving_back(1)), leaving(giving_back(1), giving_back(2))),
+    "a number it returns, and a jump": (
+        leaving(giving_back(1), giving_back(2), branches=2),
+        leaving(giving_back(1), stop, branches=2),
+    ),
     # The caller's test costs two in one loop, and each jump but the caller's is saved.
     "too little saved for the test": (told("", loops=1), leaving(stop, branches=2, loops=1)),
     "no jump saved": (
         leaving(*[leap("L1")] * 3, branches=0, loops=1),
         leaving(*[stop] * 3, branches=0, loops=1),
     ),
-    "a value it returns": (
-        leaving(giving_back(1)),
-        leaving(lambda f: f.returning(f.read(f.n))),
+    # What there is to return is set where the caller says.
+    "more than six with what it returns": (
+        returning("a b c d", loops=5),
+        returning("a b c d e", loops=5),
+    ),
+    "more than two set where they lie with what it returns": (
+        returning("a b", 1, loops=5),
+        returning("a b", 2, loops=5),
+    ),
+    "too little saved with what it returns": (
+        returning("a", number=1, branches=3, loops=1),
+        returning("a", branches=3, loops=1),
     ),
     "a call that is about its caller": (calling("jump"), calling("setjmp")),
     "a register nobody set": (naming("in_use", 0x1000), naming("in_RDI", None)),
@@ -356,6 +384,49 @@ def test_work_that_leaves_in_one_way_tells_whether_it_did(
     assert f"            while (n) {{\n                if (f_part_1(t)) {then}\n" in whole
     assert part.startswith("bool f_part_1(uint32_t t)\n")
     assert body(part) == "if (t) return true;\ng();\n}\n}\n}\nreturn false;\n}\n"
+
+
+def test_what_work_may_return_is_set_where_the_caller_says() -> None:
+    """A part of the part sets the same, and one of another type is converted."""
+    f = Deep()
+    wide = f.local("wide", c.IntType.of(64))
+    leaving(giving_back(1), lambda f: f.returning(f.read(wide)), loops=5, branches=2)(f)
+    whole, *parts = split(f)
+    assert "    uint32_t local_result;\n" in whole
+    assert "if (f_part_1(t, wide, &local_result)) return local_result;\n" in whole
+    assert parts[0].startswith("bool f_part_1(uint32_t t, uint64_t wide, uint32_t *local_result)\n")
+    assert "*local_result = 1;\n" in parts[0] and "*local_result = wide;\n" in parts[0]
+    assert body(parts[0]).endswith("return false;\n}\n")
+
+
+def test_a_part_of_a_part_that_returns_sets_the_same_variable() -> None:
+    f = Deep()
+    leaving(giving_back(1), giving_back(2))(f)
+    whole, inner, outer = split(f)
+    assert whole.count("local_result") == 3
+    assert "if (f_part_1(t, local_result)) return true;\n" in outer
+    assert "*local_result = 2;\n" in inner
+
+
+@pytest.mark.parametrize(
+    ("returns", "held", "set_to"),
+    [
+        (U32, U32, "local_result = 1;"),
+        (U32, c.IntType.of(64), "local_result_1 = 1;"),
+        (c.IntType.of(64), U32, "local_result_1 = 1;"),
+        (c.PointerType(U32), U32, "local_result_1 = (uint32_t *)1;"),
+    ],
+    ids=["the same", "wider", "narrower", "a pointer"],
+)
+def test_the_variable_to_return_is_one_of_the_type_that_is_returned(
+    returns: Attribute, held: Attribute, set_to: str
+) -> None:
+    f = Deep()
+    f.function.properties["returns"] = returns
+    f.local("local_result", held)
+    leaving(giving_back(1), giving_back(2), branches=2, loops=2)(f)
+    whole, part = split(f)
+    assert f"*{set_to}" in part and f"return {set_to.split()[0]};" in whole
 
 
 def test_work_that_always_leaves_has_nothing_to_tell() -> None:
