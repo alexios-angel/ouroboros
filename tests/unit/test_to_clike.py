@@ -18,9 +18,8 @@ from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.evaluate import Machine, Memory
-from ouroboros.passes.clike.structure import Shaper
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.to_clike import Raiser
+from ouroboros.passes.pcode.to_clike import PcodeRaiser
 from ouroboros.passes.pipeline import PassPipeline
 
 
@@ -100,10 +99,8 @@ def test_a_variable_is_set_after_its_last_read(tmp_path: Path, body: str) -> Non
         assert statements_of(program, "f") == dedent(LOOPS[body])
 
 
-@pytest.mark.parametrize("raiser", [Raiser, Shaper])
-def test_a_way_out_with_a_value_nobody_set_is_a_way_out(
-    tmp_path: Path, raiser: type[Raiser]
-) -> None:
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_way_out_with_a_value_nobody_set_is_a_way_out(tmp_path: Path, nested: bool) -> None:
     """Without it, what comes after it in the text would be done as well."""
     region = function(
         store("rdi", "rsi") + '%nothing = "pcode.undef"() : () -> i64\n'
@@ -115,7 +112,7 @@ def test_a_way_out_with_a_value_nobody_set_is_a_way_out(
     whole = region.parent_op()
     assert isinstance(whole, FuncOp)
     with written(tmp_path, "int f(int a) { return a; }\n") as program:
-        made = raiser(FunctionContext(Analysis(program), 0, {}), whole).raised()
+        made = PcodeRaiser(FunctionContext(Analysis(program), 0, {}), whole, nested).raised()
     exits = [op for op in made.walk() if isinstance(op, clike.ReturnOp)]
     assert len(exits) == 2 and all(op.regions[0].blocks for op in exits)
 

@@ -203,6 +203,7 @@ class Statements:
     """What is written in place (`inline`) and which variables are signed, for one function."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.inline: set[SSAValue] = set()
         # Variables and parameters read as signed numbers and never as unsigned ones.
         self.signed_keys: set[object] = set()

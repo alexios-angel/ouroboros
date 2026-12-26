@@ -1,5 +1,5 @@
-"""Raises a function's blocks and branches straight to the statements of C: `if`, loops,
-`switch`, `break`, `continue` and `return`, with no variable that says which way to go on.
+"""Writes a function's blocks and branches as statements: `if`, loops, `switch`, `break`,
+`continue` and `return`, with no variable that says which way to go on.
 
 The blocks are taken along the dominator tree, after Ramsey's "Beyond Relooper" (ICFP
 2022), read for its idea: what is reached from one place is written there, and what several
@@ -9,11 +9,10 @@ wherever a jump goes to it.
 
 A jump that leaves more than one loop, or passes what comes next, is a `goto`. Each goes on
 to a statement further down, in a block that the `goto` stands in: none goes back, and none
-goes into a block.
+goes into a block. A function with a loop entered in more than one place is `Unshaped`.
 
-A loop entered in more than one place is given one first, by `entries`. A function with a
-computed jump is left to the lifting the default output has (`structuring` and `merge`),
-which numbers the ways on, and is raised from that.
+What the operations in the blocks are written as is the `Raiser`'s to say, so this serves
+every front end.
 """
 
 from __future__ import annotations
@@ -22,34 +21,18 @@ from collections import Counter
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
-from itertools import chain
 
-from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.dialects import cf
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
+from xdsl.ir import Block, Region, SSAValue
 
-from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import clike
-from ouroboros.dialects.pcode import BranchIndOp
 from ouroboros.passes.clike.idioms import jumps
+from ouroboros.passes.clike.nested import Nested
+from ouroboros.passes.clike.raiser import Raiser
 from ouroboros.passes.clike.variables import away
-from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.graph.dominance import Dominators, DominatorTree
-from ouroboros.passes.graph.edges import handed_on, numbered, successor_edges
-from ouroboros.passes.graph.simplify_regions import simplify_regions
-from ouroboros.passes.pcode.answered import answer_tests
-from ouroboros.passes.pcode.characters import name_characters
-from ouroboros.passes.pcode.entries import WAYS, entered_twice, single_entries
-from ouroboros.passes.pcode.late_reads import read_late
-from ouroboros.passes.pcode.loop_tests import free_tests, restore
-from ouroboros.passes.pcode.merge import Merge
-from ouroboros.passes.pcode.simplify import simplify
-from ouroboros.passes.pcode.statements import Joined, is_held
-from ouroboros.passes.pcode.stored import follow_stored
-from ouroboros.passes.pcode.straighten import straighten
-from ouroboros.passes.pcode.structuring import Structuring
-from ouroboros.passes.pcode.to_clike import Raiser
-from ouroboros.passes.pcode.unthread import spell_out, unthread
+from ouroboros.passes.graph.edges import numbered, successor_edges
 
 # The most statements of a way out of the function that is written again at each jump to it.
 SHORT = 4
@@ -284,13 +267,13 @@ class Where:
     settled: Sequence[Edge] = ()
 
 
-class Shaper(Raiser):
-    """Builds the `clike` form of a function of blocks and branches."""
+class Shaper:
+    """Writes blocks and branches as statements, with what `raiser` makes of each operation."""
 
-    graph: Graph
-
-    def __init__(self, context: FunctionContext, function: func.FuncOp) -> None:
-        super().__init__(context, function)
+    def __init__(self, raiser: Raiser, region: Region) -> None:
+        self.raiser = raiser
+        self.nested = Nested(raiser)
+        self.graph = Graph(region, self.work_of)
         # Nodes that are written after a loop, so that nothing within writes them as what its
         # own ways meet at, and those that control gets to by `break` or by going on.
         self.placed: set[Node] = set()
@@ -298,26 +281,13 @@ class Shaper(Raiser):
         # The first nodes of the loops that have begun.
         self.begun: set[Node] = set()
 
-    def webs(self, ops: Sequence[Operation]) -> Joined:
-        """What a value is handed on to is one variable with it, and has the sign it has."""
-        webs = Joined()
-        for target, source in chain.from_iterable(map(handed_on, ops)):
-            if is_held(source):
-                webs.join(self.sign_key(target), self.sign_key(source))
-        return webs
-
     def work_of(self, block: Block) -> int:
         """How many statements a block is written as, but for how it goes on."""
-        kept = [op for op in block.ops if not isinstance(op, _GOES_ON)]
-        return sum(
-            self.is_statement(op)
-            or any(result.uses and result not in self.inline for result in op.results)
-            for op in kept
-        )
+        return sum(self.raiser.stands(op) for op in block.ops if not isinstance(op, _GOES_ON))
 
-    def blocks(self, region: Region) -> None:
-        self.graph = Graph(region, self.work_of)
-        self.tree(self.graph.entry, Where())
+    def statements(self) -> Block:
+        """All the blocks as statements."""
+        return self.raiser.collected(partial(self.tree, self.graph.entry, Where()))
 
     def tree(self, node: Node, where: Where) -> None:
         """`node` and everything only reached through it."""
@@ -333,7 +303,7 @@ class Shaper(Raiser):
         seen to, then what those meet at."""
         for op in node.block.ops:
             if not isinstance(op, _GOES_ON):
-                self.statement(op)
+                self.nested.statement(op)
         meets = self.meets(node)
         if len(node.exits) > 1 and node.test is None:
             self.cases(node, meets, where)
@@ -379,7 +349,7 @@ class Shaper(Raiser):
         turns = to in self.begun
         if to is where.next or to is where.stop or to is where.again:
             if to is not where.next:
-                self.emit(clike.BreakOp() if to is where.stop else clike.ContinueOp())
+                self.raiser.emit(clike.BreakOp() if to is where.stop else clike.ContinueOp())
         elif turns or self.graph.entering[to] > 1:
             self.leap(to if turns else to.block)
         else:
@@ -390,40 +360,46 @@ class Shaper(Raiser):
     def leap(self, to: Node | Block) -> None:
         """A `goto` to where a block is written after this, or, given the first node of a
         loop, to the end of that loop's statements, from where its next turn begins."""
-        self.emit(
-            clike.GotoOp(properties={"label": StringAttr(self.label(to))}, regions=[Region()])
+        self.raiser.emit(
+            clike.GotoOp(
+                properties={"label": StringAttr(self.raiser.label(to))}, regions=[Region()]
+            )
         )
 
     def labelled(self, to: Node | Block) -> None:
         """The label of where the statements before this jump to, if any do."""
-        if to in self.labels:
-            self.emit(clike.LabelOp(properties={"label": StringAttr(self.label(to))}))
+        if to in self.raiser.labels:
+            self.raiser.emit(clike.LabelOp(properties={"label": StringAttr(self.raiser.label(to))}))
 
     def hand_on(self, edge: Edge) -> None:
-        self.copies(list(zip(edge.to.block.args, edge.values, strict=True)))
+        self.raiser.copies(list(zip(edge.to.block.args, edge.values, strict=True)))
 
     def again(self, edge: Edge) -> None:
         """A short way out of the function, written with variables of its own."""
-        block, places = edge.to.block, self.places
-        self.places = {value: place for value, place in places.items() if value not in block.args}
+        block, places = edge.to.block, self.raiser.places
+        self.raiser.places = {
+            value: place for value, place in places.items() if value not in block.args
+        }
         self.hand_on(edge)
         for op in block.ops:
-            self.statement(op)
-        self.places = places
+            self.nested.statement(op)
+        self.raiser.places = places
 
     def fork(self, test: Test, exits: Sequence[Edge], where: Where) -> None:
-        then, otherwise = (self.collected(partial(self.follow, edge, where)) for edge in exits)
+        then, otherwise = (
+            self.raiser.collected(partial(self.follow, edge, where)) for edge in exits
+        )
         asked = test.value if isinstance(test, Truth) else None
-        self.either(partial(self.tested, test), asked, then, otherwise)
+        self.raiser.either(partial(self.tested, test), asked, then, otherwise)
 
     def tested(self, test: Test, negate: bool = False) -> SSAValue:
         """A test as a truth, the other way round when `negate` is set."""
         if isinstance(test, Truth):
-            return self.condition(test.value, test.turned != negate)
+            return self.raiser.condition(test.value, test.turned != negate)
         symbol = _FLIPPED[test.symbol] if negate else test.symbol
         made = self.tested(test.parts[0], negate)
         for part in test.parts[1:]:
-            made = self.binary(symbol, made, self.tested(part, negate), clike.BOOL)
+            made = self.raiser.binary(symbol, made, self.tested(part, negate), clike.BOOL)
         return made
 
     # Loops
@@ -437,16 +413,18 @@ class Shaper(Raiser):
         inside = self.graph.held([head]) - self.graph.held(after)
         out = [edge for node in inside for edge in node.exits if edge.to is stop]
         settled = out if all(alike(out[0], edge) for edge in out) else []
-        test, side = partial(self.const, 1, 32), None
+        test, side = partial(self.raiser.const, 1, 32), None
         if head.test is not None and head.work == 0:
             leaving = [edge in settled for edge in head.exits]
             if any(leaving):
                 side = leaving.index(False)
                 test = partial(self.tested, head.test, side == 1)
                 self.reached.add(out[0].to)
-        body = self.collected(partial(self.turn, head, Where(head, stop, head, settled), side))
-        loop = clike.WhileOp(regions=[self.expressed(test), Region(body)])
-        self.emit(loop)
+        body = self.raiser.collected(
+            partial(self.turn, head, Where(head, stop, head, settled), side)
+        )
+        loop = clike.WhileOp(regions=[self.raiser.expressed(test), Region(body)])
+        self.raiser.emit(loop)
         if settled and (side is not None or jumps(loop, clike.BreakOp)):
             self.hand_on(settled[0])
         self.chain(after, where)
@@ -493,7 +471,7 @@ class Shaper(Raiser):
             if edge.to in falls.values():
                 # The case before it hands it values of its own.
                 self.hand_on(edge)
-        test = self.choice(op)[0]
+        test = self.raiser.choice(op)
         *cases, default = in_order(node.exits, falls)
         regions: list[Region] = []
         for edge in cases:
@@ -501,7 +479,7 @@ class Shaper(Raiser):
             if edge.to not in falls and not away(body.last_op, set()):
                 body.add_op(clike.BreakOp())
             regions += [*(Region(Block()) for _ in edge.numbers[1:]), Region(body)]
-        self.emit(
+        self.raiser.emit(
             clike.SwitchOp(
                 properties={
                     "values": ArrayAttr(IntAttr(at) for edge in cases for at in edge.numbers)
@@ -516,7 +494,9 @@ class Shaper(Raiser):
         begins where that does, with what it is handed set before."""
         entered = edge.to in falls.values()
         made = partial(self.tree, edge.to) if entered else partial(self.follow, edge)
-        return self.collected(partial(made, replace(where, next=falls.get(edge.to, where.stop))))
+        return self.raiser.collected(
+            partial(made, replace(where, next=falls.get(edge.to, where.stop)))
+        )
 
     def laid_out(
         self, node: Node, meets: Sequence[Node], where: Where
@@ -555,100 +535,3 @@ class Shaper(Raiser):
             if ways:
                 found[to] = ways.pop()
         return found if len(set(found.values())) == len(found) else None
-
-
-_NESTS = (clike.IfOp, clike.WhileOp, clike.DoOp, clike.ForOp, clike.SwitchOp)
-
-
-def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
-    """How hard statements are to follow: one for each jump, and for each test and loop one
-    and one more for each it stands in; and how many operations they are."""
-    points = 0
-    size = 0
-    for op in chain.from_iterable(block.ops for block in region.blocks):
-        size += 1
-        deeper = isinstance(op, _NESTS)
-        points += 1 + depth if deeper else isinstance(op, clike.GotoOp)
-        for inner in op.regions:
-            more = tangle(inner, depth + deeper)
-            points, size = points + more[0], size + more[1]
-    return points, size
-
-
-# How many loops of a function have each way tried.
-TRIED = 3
-# The passes that settle how many tests and jumps are left.
-SETTLE = ("copies", "returns", "coalesce", "loops", "branches", "guards")
-
-
-def settled(made: clike.FuncOp, context: FunctionContext) -> tuple[int, int]:
-    """The `tangle` of a function once the passes after this one had their go at it."""
-    module = ModuleOp([made.clone()])
-    apart = replace(context, notes=dict(context.notes))
-    for name in SETTLE:
-        registry.get("passes", name).apply(module, apart)
-    return tangle(module.body)
-
-
-def shaped(function: func.FuncOp, context: FunctionContext) -> clike.FuncOp | None:
-    """The function with its blocks written as statements, or None where that is not done
-    here. A loop entered in two places is given the one that leaves least to follow."""
-    body = function.body
-    simplify_regions([body])
-    if any(isinstance(op, BranchIndOp) for op in body.walk()):
-        return None
-    straighten(body)
-    told = follow_stored(body, context.analysis.program) | name_characters(body)
-    if told | answer_tests(body) | spell_out(body):
-        simplify(body)
-        straighten(body)
-    while unthread(body):
-        straighten(body)
-    if entered_twice(body) is None:
-        return written(function, [], context)
-    asked = single_entries(function.clone().body) or 0
-    plan: list[int] = []
-    best = written(function.clone(), plan, context)
-    for _ in range(min(asked, TRIED)):
-        tried = [(best, 0)]
-        tried += [(written(function.clone(), [*plan, way], context), way) for way in range(1, WAYS)]
-        found = [(made, way) for made, way in tried if made is not None]
-        if not found:
-            return None
-        best, way = min(found, key=lambda each: settled(each[0], context))
-        plan.append(way)
-    return best
-
-
-def written(
-    function: func.FuncOp, plan: Sequence[int], context: FunctionContext
-) -> clike.FuncOp | None:
-    """The function as statements, each loop entered in two places given one by `plan`."""
-    body = function.body
-    if single_entries(body, plan) is None:
-        return None
-    restore(body)
-    free_tests(body)
-    read_late(body, context.analysis.program)
-    try:
-        return Shaper(context, function).raised()
-    except Unshaped:
-        return None
-
-
-@register_pass
-class RaiseToC:
-    """Raises a function to the `clike` dialect."""
-
-    name = "to_clike"
-
-    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        function = next(op for op in module.ops if isinstance(op, func.FuncOp))
-        raised = shaped(function, context)
-        if raised is None:
-            Structuring().apply(module, context)
-            Merge().apply(module, context)
-            raised = Raiser(context, function).raised()
-        block = module.body.block
-        block.insert_op_before(raised, function)
-        block.erase_op(function, safe_erase=False)
