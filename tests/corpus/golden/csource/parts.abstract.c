@@ -45,27 +45,34 @@ int32_t primes(int32_t param_1, int32_t param_2)
     return local_2;
 }
 
+static uint8_t * spelled_part_1(uint8_t *param_1, uint32_t *frame_80, int32_t *local_2)
+{
+    if ((int32_t)(int8_t)*param_1 != 32) {
+        for (uint8_t *local_3 = param_1; (int32_t)(int8_t)*local_3 != 0 && (int32_t)(int8_t)*local_3 != 32; local_3++) {
+            if ((int32_t)(int8_t)*local_3 >= 97 && (int32_t)(int8_t)*local_3 <= 122) {
+                frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)]++;
+                *local_2 = max(*local_2, (int32_t)frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)]);
+            }
+        }
+    }
+    while ((int32_t)(int8_t)*param_1 != 0 && (int32_t)(int8_t)*param_1 != 32) {
+        param_1++;
+    }
+    while ((int32_t)(int8_t)*param_1 == 32) {
+        param_1++;
+    }
+    return param_1;
+}
+
 int32_t spelled(uint8_t *param_1)
 {
     uint32_t frame_80[26];
+    int32_t local_2;
 
     memset(frame_80, 0, 104);
-    int32_t local_2 = 0;
+    local_2 = 0;
     while (*param_1 != 0) {
-        if ((int32_t)(int8_t)*param_1 != 32) {
-            for (uint8_t *local_3 = param_1; (int32_t)(int8_t)*local_3 != 0 && (int32_t)(int8_t)*local_3 != 32; local_3++) {
-                if ((int32_t)(int8_t)*local_3 >= 97 && (int32_t)(int8_t)*local_3 <= 122) {
-                    frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)]++;
-                    local_2 = max(local_2, (int32_t)frame_80[(int32_t)((int32_t)(int8_t)*local_3 - 97)]);
-                }
-            }
-        }
-        while ((int32_t)(int8_t)*param_1 != 0 && (int32_t)(int8_t)*param_1 != 32) {
-            param_1++;
-        }
-        while ((int32_t)(int8_t)*param_1 == 32) {
-            param_1++;
-        }
+        param_1 = spelled_part_1(param_1, frame_80, &local_2);
     }
     return local_2;
 }

@@ -161,21 +161,27 @@ void reported(uint32_t param_1)
     printf("even ");
 }
 
+static uint32_t left_part_1(uint32_t local_1, int32_t local_3)
+{
+    while (1) {
+        if (local_3 > 9) {
+            if (local_3 == 15) break;
+            local_3 -= 10;
+            if (local_3 != 7) continue;
+        }
+        local_1 += local_3;
+        break;
+    }
+    return local_1;
+}
+
 int32_t left(uint32_t *param_1, int32_t param_2)
 {
     uint32_t local_1 = 0;
     for (int32_t local_2 = 0; local_2 < param_2; local_2++) {
         int32_t local_3 = param_1[local_2];
         if (local_3 == 0) return local_1;
-        while (1) {
-            if (local_3 > 9) {
-                if (local_3 == 15) break;
-                local_3 -= 10;
-                if (local_3 != 7) continue;
-            }
-            local_1 += local_3;
-            break;
-        }
+        local_1 = left_part_1(local_1, local_3);
     }
     return -local_1;
 }

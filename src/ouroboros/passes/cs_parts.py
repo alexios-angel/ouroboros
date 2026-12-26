@@ -9,9 +9,9 @@ in its place. The others it sets it is told the address of.
 
 What this saves is counted as cognitive complexity counts it: each loop, choice and
 branch costs one more for each other it stands in, so work taken out of three of them
-saves three for each it holds. The work that saves the most, less one for each variable
-the call names, is taken first, and what is left and what was taken are then looked
-through again.
+saves three for each it holds. The work that saves the most, less one for each two
+variables the call names, is taken first, and what is left and what was taken are then
+looked through again.
 
 The work is a run of statements that control enters at the first and leaves at the last, or
 in one other way: what jumps to one label, leaves or goes on with one loop, or returns one
@@ -60,8 +60,8 @@ from ouroboros.passes.context import FunctionContext
 HANDED = 6
 # The most of them that are handed over by where they are, for the part to set.
 POINTED = 2
-# What taking work out has to save at the least, less one for each variable the call names,
-# and what the work has to cost at the least as a function by itself.
+# What taking work out has to save at the least, less one for each two variables the call
+# names, and what the work has to cost at the least as a function by itself.
 SAVED = 2
 ALONE = 4
 # How many parts are tried as the first to be taken out.
@@ -81,6 +81,7 @@ class Part:
     given: SSAValue | None
     # The other variables it sets that are read after it: handed over by where they are.
     pointed: Live
+    # Twice what taking it out saves, less one for each variable the call names.
     saved: int
     # What in it goes elsewhere than on to what stands after it, whether it also goes on, and
     # the type of what it gives back.
@@ -326,8 +327,8 @@ class Parts:
         pointed = frozenset(place for place in back if place is not given)
         handed |= pointed
         handed -= {place for place in handed if self.begins(place, ops)}
-        saved = run.saves(deep, falls) - len(handed) - (given is not None)
-        if saved < SAVED or run.cost < ALONE or len(handed) > HANDED or len(pointed) > POINTED:
+        saved = 2 * run.saves(deep, falls) - len(handed) - (given is not None)
+        if saved < 2 * SAVED or run.cost < ALONE or len(handed) > HANDED or len(pointed) > POINTED:
             return None
         inside = {op for statement in ops for op in statement.walk()}
         if any(is_table(place) and read_outside(place, inside) for place in run.used):

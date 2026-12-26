@@ -324,7 +324,7 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "more than three variables that go on": (giving("a b c d", 3), giving("a b c d", 4)),
     "more than six variables": (told("a b c d e", loops=5), told("a b c d e f", loops=6)),
     "more than six with the one that goes on": (handing("a b c d"), handing("a b c d e")),
-    "too little saved": (told("a b c", loops=2), told("a b c d", loops=2)),
+    "too little saved": (told("a", loops=1), told("a b", loops=1)),
     "too little work": (told("", branches=3), told("", branches=2)),
 }
 

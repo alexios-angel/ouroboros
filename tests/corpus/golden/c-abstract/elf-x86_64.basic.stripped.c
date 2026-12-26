@@ -74,8 +74,30 @@ int main(int argc, char **argv)
     return 0;
 }
 
-static uint64_t FUN_001012e0_part_1(uint32_t *local_21, uint32_t local_27)
+static bool FUN_001012e0_part_1(uint32_t local_30, uint32_t local_34, uint32_t local_35, int32_t *local_36, int32_t local_37, uint64_t *local_38)
 {
+    while (1) {
+        uint64_t local_39 = 0;
+        do {
+            uint64_t local_40 = FUN_001012e0(local_37 - 1);
+            local_37 -= 2;
+            local_39 += local_40;
+        } while (local_37 > 1);
+        *local_38 += (*local_36 & 0x1) + local_39;
+        int32_t local_41 = *local_36 - 2;
+        if (local_30 - 6 - (local_34 & 0xfffffffe) == local_41) break;
+        if (local_35 == local_41) return true;
+        local_37 = *local_36;
+        *local_36 = local_41;
+    }
+    return false;
+}
+
+static uint64_t FUN_001012e0_part_2(uint32_t *local_21, uint32_t local_27)
+{
+    int32_t local_36;
+    uint64_t local_38;
+
     /* not structured: a jump leaves several loops or passes what comes next */
     uint32_t local_28 = *local_21 - 2;
     uint32_t local_29 = *local_21 - 3;
@@ -84,7 +106,6 @@ static uint64_t FUN_001012e0_part_1(uint32_t *local_21, uint32_t local_27)
     int32_t local_32 = *local_21 - 5;
     uint32_t local_33 = local_28;
     uint32_t local_34 = *local_21 - 4;
-    uint64_t local_38;
     uint64_t local_42;
     while (1) {
         if (local_30 == local_27 - (local_28 & 0xfffffffe)) {
@@ -93,23 +114,10 @@ static uint64_t FUN_001012e0_part_1(uint32_t *local_21, uint32_t local_27)
         }
         uint32_t local_35 = local_30 - 4 - (local_29 & 0xfffffffe);
         if (local_35 != local_32) {
-            int32_t local_36 = local_32;
+            local_36 = local_32;
             int32_t local_37 = local_32 + 2;
             local_38 = 0;
-            while (1) {
-                uint64_t local_39 = 0;
-                do {
-                    uint64_t local_40 = FUN_001012e0(local_37 - 1);
-                    local_37 -= 2;
-                    local_39 += local_40;
-                } while (local_37 > 1);
-                local_38 += (local_36 & 0x1) + local_39;
-                int32_t local_41 = local_36 - 2;
-                if (local_30 - 6 - (local_34 & 0xfffffffe) == local_41) break;
-                if (local_35 == local_41) goto L1;
-                local_37 = local_36;
-                local_36 = local_41;
-            }
+            if (FUN_001012e0_part_1(local_30, local_34, local_35, &local_36, local_37, &local_38)) goto L1;
             local_42 = (int64_t)(int32_t)(local_36 + 1) + local_38;
             goto L2;
         }
@@ -130,102 +138,106 @@ static uint64_t FUN_001012e0_part_1(uint32_t *local_21, uint32_t local_27)
     return local_31;
 }
 
-static uint64_t FUN_001012e0_part_2(uint32_t *local_6, uint32_t local_14, uint32_t *local_16)
+static uint64_t FUN_001012e0_part_3(uint32_t *local_6, uint32_t *local_17, uint32_t local_21)
 {
-    uint32_t local_21;
-
-    uint32_t local_17 = local_14 - 1;
-    uint32_t local_18 = *local_16;
-    uint32_t local_19 = local_17 - ((local_14 - 2) & 0xfffffffe);
-    uint64_t local_20 = 0;
+    uint32_t local_22 = *local_17 - 2;
+    uint32_t local_23 = local_21 - (local_22 & 0xfffffffe);
+    uint64_t local_24 = 0;
+    uint32_t local_25 = *local_6;
+    uint32_t local_26 = local_22;
     while (1) {
-        local_21 = local_17 - 1;
-        if (local_17 == local_19) {
-            *local_16 = local_18;
+        uint32_t local_27 = local_21 - 1;
+        if (local_21 == local_23) {
+            *local_6 = local_25;
+            *local_17 = local_26;
             break;
         }
-        uint32_t local_22 = local_17 - 2;
-        uint32_t local_23 = local_21 - (local_22 & 0xfffffffe);
-        uint64_t local_24 = 0;
-        uint32_t local_25 = *local_6;
-        uint32_t local_26 = local_22;
-        while (1) {
-            uint32_t local_27 = local_21 - 1;
-            if (local_21 == local_23) {
-                *local_6 = local_25;
-                local_17 = local_26;
-                break;
-            }
-            local_24 += FUN_001012e0_part_1(&local_21, local_27) + 1;
-            if (local_21 == 1) {
-                *local_6 = local_25;
-                local_17 = local_26;
-                break;
-            }
-        }
-        local_20 += local_24 + 1;
-        if (local_17 == 1) {
-            *local_16 = local_18;
+        local_24 += FUN_001012e0_part_2(&local_21, local_27) + 1;
+        if (local_21 == 1) {
+            *local_6 = local_25;
+            *local_17 = local_26;
             break;
         }
     }
-    return local_20;
+    return local_24;
 }
 
-static uint64_t FUN_001012e0_part_3(uint32_t *local_6, uint32_t *local_8, uint32_t local_9, uint32_t *local_16)
+static uint64_t FUN_001012e0_part_4(uint32_t *local_6, uint32_t local_8, uint32_t local_11, uint32_t *local_16, uint32_t *local_17)
 {
-    uint32_t local_10 = *local_6 - 2;
-    uint32_t local_11 = local_9;
-    uint64_t local_12 = 0;
-    *local_6 = local_10;
-    while (local_9 - (local_10 & 0xfffffffe) != local_11) {
-        uint32_t local_13 = local_11 - 1;
-        uint32_t local_14 = local_13;
-        uint64_t local_15 = 0;
-        *local_16 = *local_8;
-        while (local_13 - ((local_11 - 2) & 0xfffffffe) != local_14) {
-            uint64_t local_20 = FUN_001012e0_part_2(local_6, local_14, local_16);
-            local_14 -= 2;
-            local_15 += local_20 + 1;
-            if (local_14 == 1) break;
+    uint32_t local_13 = local_11 - 1;
+    uint32_t local_14 = local_13;
+    uint64_t local_15 = 0;
+    *local_16 = local_8;
+    while (local_13 - ((local_11 - 2) & 0xfffffffe) != local_14) {
+        *local_17 = local_14 - 1;
+        uint32_t local_18 = *local_16;
+        uint32_t local_19 = *local_17 - ((local_14 - 2) & 0xfffffffe);
+        uint64_t local_20 = 0;
+        while (1) {
+            uint32_t local_21 = *local_17 - 1;
+            if (*local_17 == local_19) {
+                *local_16 = local_18;
+                break;
+            }
+            local_20 += FUN_001012e0_part_3(local_6, local_17, local_21) + 1;
+            if (*local_17 == 1) {
+                *local_16 = local_18;
+                break;
+            }
         }
-        local_11 -= 2;
-        local_12 += local_15 + 1;
-        *local_8 = *local_16;
-        if (local_11 == 1) break;
+        local_14 -= 2;
+        local_15 += local_20 + 1;
+        if (local_14 == 1) break;
     }
-    return local_12;
+    return local_15;
+}
+
+static uint64_t FUN_001012e0_part_5(int32_t *local_2, uint32_t local_3, uint32_t *local_6, uint32_t *local_16, uint32_t *local_17)
+{
+    uint32_t local_5 = *local_2 - 2;
+    *local_6 = local_3;
+    uint64_t local_7 = 0;
+    uint32_t local_8 = local_5;
+    while (1) {
+        uint32_t local_9 = *local_6 - 1;
+        if (local_3 - (local_5 & 0xfffffffe) == *local_6) {
+            *local_2 = local_8;
+            break;
+        }
+        uint32_t local_10 = *local_6 - 2;
+        uint32_t local_11 = local_9;
+        uint64_t local_12 = 0;
+        *local_6 = local_10;
+        while (local_9 - (local_10 & 0xfffffffe) != local_11) {
+            uint64_t local_15 = FUN_001012e0_part_4(local_6, local_8, local_11, local_16, local_17);
+            local_11 -= 2;
+            local_12 += local_15 + 1;
+            local_8 = *local_16;
+            if (local_11 == 1) break;
+        }
+        local_7 += local_12 + 1;
+        if (*local_6 == 1) {
+            *local_2 = local_8;
+            break;
+        }
+    }
+    return local_7;
 }
 
 uint64_t FUN_001012e0(int32_t param_1)
 {
+    int32_t local_2;
     uint32_t local_6;
-    uint32_t local_8;
     uint32_t local_16;
+    uint32_t local_17;
 
     uint32_t local_1 = param_1 - 1;
     if (param_1 <= 1) return param_1;
-    int32_t local_2 = param_1;
+    local_2 = param_1;
     uint32_t local_3 = local_1;
     uint64_t local_4 = 0;
     while (local_2 != param_1 - (local_1 & 0xfffffffe)) {
-        uint32_t local_5 = local_2 - 2;
-        local_6 = local_3;
-        uint64_t local_7 = 0;
-        local_8 = local_5;
-        while (1) {
-            uint32_t local_9 = local_6 - 1;
-            if (local_3 - (local_5 & 0xfffffffe) == local_6) {
-                local_2 = local_8;
-                break;
-            }
-            local_7 += FUN_001012e0_part_3(&local_6, &local_8, local_9, &local_16) + 1;
-            if (local_6 == 1) {
-                local_2 = local_8;
-                break;
-            }
-        }
-        local_4 += local_7 + 1;
+        local_4 += FUN_001012e0_part_5(&local_2, local_3, &local_6, &local_16, &local_17) + 1;
         if (local_2 == 1) break;
         local_3 = local_2 - 1;
     }
