@@ -29,6 +29,7 @@ FOLDERS: dict[str, set[str]] = {
     "pcode": {"graph", "clike"},
     "bytecode": {"graph", "clike"},
     "js": {"graph", "clike"},
+    "java": {"graph", "clike"},
     "c": {"graph", "clike", "pcode"},
     "machine": {"graph", "clike", "c"},
 }

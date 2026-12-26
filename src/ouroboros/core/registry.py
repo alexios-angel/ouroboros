@@ -118,6 +118,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.codegen.js_printer",
     "ouroboros.passes.js.fold",
     "ouroboros.passes.bytecode.stack_values",
+    "ouroboros.passes.java.convert",
     "ouroboros.passes.frontends",
     "ouroboros.passes.c.source",
     "ouroboros.passes.c.lower",
