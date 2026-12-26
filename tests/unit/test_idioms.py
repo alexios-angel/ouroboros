@@ -362,6 +362,78 @@ def test_signed_division_and_remainder_by_a_power_of_two(
         agree(before, after)
 
 
+def fits_not(rule: Callable[[Compute, Builder], SSAValue | None], value: SSAValue) -> bool:
+    return rule(cast("Compute", value.owner), Builder(bytes_of(value))) is None
+
+
+@pytest.mark.parametrize("size", (1, 2, 4))
+def test_a_half_is_rounded_by_the_sign_bit_itself(size: int) -> None:
+    x, down = unknown(size), const(8 * size - 1, 4)
+    sign = op("INT_RIGHT", x, down, size=size)
+    for sides in ((x, sign), (sign, x)):
+        total = op("INT_ADD", *sides, size=size)
+        half = op("INT_SRIGHT", total, const(1, 4), size=size)
+        after = rewritten(idioms.power_division, half)
+        assert is_division(after, "INT_SDIV", x, 2)
+        agree(half, after)
+        rest = op("INT_SUB", op("INT_AND", total, const(1, size), size=size), sign, size=size)
+        after = rewritten(idioms.power_remainder, rest)
+        assert is_division(after, "INT_SREM", x, 2)
+        agree(rest, after)
+        # One is too little to round a quarter by.
+        assert fits_not(idioms.power_division, op("INT_SRIGHT", total, const(2, 4), size=size))
+
+
+def rest_of(whole: SSAValue, sign: SSAValue, k: int, cut: int | None = None) -> SSAValue:
+    """`((whole + b) & (2**k - 1)) - b`, with `b` made of `sign`, and with `cut` the sum kept
+    in the half of its bytes that begins there."""
+    size = bytes_of(whole)
+    source = sign if k == 1 else shifted_out(sign)
+    raised = op("INT_RIGHT", source, const(8 * size - k, 4), size=size)
+    total = op("INT_ADD", whole, raised, size=size)
+    if cut is None:
+        kept = op("INT_AND", total, const((1 << k) - 1, size), size=size)
+    else:
+        half = op("SUBPIECE", total, const(cut, 4), size=size // 2)
+        low = op("INT_AND", half, const((1 << k) - 1, size // 2), size=size // 2)
+        kept = op("INT_ZEXT", low, size=size)
+    return op("INT_SUB", kept, raised, size=size)
+
+
+@pytest.mark.parametrize("k", (1, 3))
+def test_the_rest_of_a_quotient_takes_the_sign_of_what_was_shifted(k: int) -> None:
+    x, y = unknown(2), unknown(2)
+    for by in (1, 2):
+        raised = op("INT_ADD", x, bias(x, by), size=2)
+        whole = op("INT_SDIV", x, const(1 << by, 2), size=2)
+        before = rest_of(whole, raised, k)
+        after = rewritten(idioms.power_remainder, before)
+        assert is_division(after, "INT_SREM", whole, 1 << k)
+        agree(before, after)
+        # That of another number, or of one raised for another division, says nothing.
+        for number, divisor in ((y, 1 << by), (x, 8)):
+            other = op("INT_SDIV", number, const(divisor, 2), size=2)
+            assert fits_not(idioms.power_remainder, rest_of(other, raised, k))
+
+
+def test_the_sign_of_a_quotient_is_that_of_the_number_chosen_for_it() -> None:
+    x = unknown(4)
+    shift, held = chosen(BELOW[0], x, op("INT_ADD", x, const(3, 4), size=4))
+    number = cast("Compute", shift.owner).inputs[0]
+    whole = op("INT_SDIV", x, const(4, 4), size=4)
+    after = rewritten(idioms.power_remainder, rest_of(whole, number, 1))
+    assert is_division(after, "INT_SREM", whole, 2), held
+
+
+def test_a_remainder_may_be_kept_in_half_of_its_bytes() -> None:
+    x = unknown(2)
+    before = rest_of(x, x, 3, cut=0)
+    after = rewritten(idioms.power_remainder, before)
+    assert is_division(after, "INT_SREM", x, 8)
+    agree(before, after)
+    assert fits_not(idioms.power_remainder, rest_of(x, x, 3, cut=1))
+
+
 # How `x < 0` is asked: the test, its sides, whether it is turned over, and whether what it
 # leads to where it holds is the raised number. `None` stands for `x`.
 Asked = tuple[str, int | None, int | None, bool, bool]

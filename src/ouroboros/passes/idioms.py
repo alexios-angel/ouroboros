@@ -367,20 +367,41 @@ def biased(value: SSAValue, x: SSAValue) -> int | None:
     # Two to the width less one is no positive number of the width.
     if sides is None or by is None or by < 2:
         return None
-    return bits - by if sign_of(sides[0], Scaled(x, True, 1, 0, bits)) == -1 else None
+    alike = Scaled(shifted_from(x, sides[0]) or x, True, 1, 0, bits)
+    if sign_of(value, alike) == 1:
+        return 1
+    return bits - by if sign_of(sides[0], alike) == -1 else None
+
+
+def shifted_from(x: SSAValue, sign: SSAValue) -> SSAValue | None:
+    """The `n < 0 ? n + 2**k - 1 : n` that `sign` is, or is the sign of, where `x` is
+    `n / 2**k`: that is the number shifted, and so has its sign."""
+    inner, division = match(sign, "INT_SRIGHT"), match(x, "INT_SDIV")
+    number = sign if inner is None else inner[0]
+    if division is None:
+        return None
+    found = raised_by(number) or raised_sum(number)
+    if found is None or not same(found[0], division[0]):
+        return None
+    return number if constant(division[1]) == found[1] + 1 else None
+
+
+def raised_sum(value: SSAValue) -> tuple[SSAValue, int] | None:
+    """The `x` and the `2**k - 1` of a sum of `x` and what `biased` reads."""
+    total = match(value, "INT_ADD")
+    for x, bias in (total, total[::-1]) if total is not None else ():
+        if (k := biased(bias, x)) is not None:
+            return x, (1 << k) - 1
+    return None
 
 
 @rule(GROUP, "INT_SRIGHT")
 def power_division(op: Compute, b: Builder) -> SSAValue | None:
     """`(x + b) >> k`, `b` being `2**k - 1` for a negative `x` and zero otherwise, is `x / 2**k`."""
-    total = match(op.inputs[0], "INT_ADD")
-    k = constant(op.inputs[1])
-    if total is None or k is None:
+    found, k = raised_sum(op.inputs[0]), constant(op.inputs[1])
+    if found is None or k is None or found[1] != (1 << k) - 1:
         return None
-    for x, bias in ((total[0], total[1]), (total[1], total[0])):
-        if biased(bias, x) == k:
-            return b.op("INT_SDIV", x, b.const(1 << k))
-    return None
+    return b.op("INT_SDIV", found[0], b.const(1 << k))
 
 
 def below_zero(value: SSAValue) -> tuple[SSAValue, bool] | None:
@@ -435,16 +456,23 @@ def with_number(value: SSAValue) -> tuple[SSAValue, int]:
     return (value, 0) if sides is None or more is None else (sides[0], more)
 
 
+def raised_by(value: SSAValue) -> tuple[SSAValue, int] | None:
+    """The `x` and the number `n` of a value that is `x + n` where `x` is below 0, and else
+    `x`."""
+    found = raised_below_zero(value)
+    if found is None:
+        return None
+    (x, least), (raised, most) = map(with_number, found)
+    return (found[0], (most - least) % (1 << 8 * size_of(value))) if same(x, raised) else None
+
+
 @rule(GROUP, "INT_SRIGHT")
 def chosen_division(op: Compute, b: Builder) -> SSAValue | None:
     """`(x < 0 ? x + 2**k - 1 : x) >> k`, chosen by a jump or a conditional move, is
     `x / 2**k`."""
-    found, k = raised_below_zero(op.inputs[0]), constant(op.inputs[1])
+    found, k = raised_by(op.inputs[0]), constant(op.inputs[1])
     # Two to the width less one is no positive number of the width.
-    if found is None or k is None or not 0 < k < 8 * b.size - 1:
-        return None
-    (x, least), (raised, most) = map(with_number, found)
-    if not same(x, raised) or (most - least) & ((1 << 8 * b.size) - 1) != (1 << k) - 1:
+    if found is None or k is None or not 0 < k < 8 * b.size - 1 or found[1] != (1 << k) - 1:
         return None
     return b.op("INT_SDIV", found[0], b.const(1 << k))
 
@@ -453,11 +481,18 @@ def chosen_division(op: Compute, b: Builder) -> SSAValue | None:
 def power_remainder(op: Compute, b: Builder) -> SSAValue | None:
     """`((x + b) & (2**k - 1)) - b`, with `b` as `power_division` has it, is `x % 2**k`."""
     masked, bias = op.inputs
-    sides = match(masked, "INT_AND")
-    # The mask is a constant, which `simplify` keeps on the right.
-    low = constant(sides[1]) if sides is not None else None
-    added = match(sides[0], "INT_ADD") if sides is not None else None
-    if low is None or added is None or low & (low + 1):
+    widened = match(masked, "INT_ZEXT")
+    sides = match(masked if widened is None else widened[0], "INT_AND")
+    if sides is None:
+        return None
+    # The mask is a constant, which `simplify` keeps on the right. It may be all that keeps
+    # the low half of a sum.
+    low, cut = constant(sides[1]), match(sides[0], "SUBPIECE")
+    whole = (
+        cut[0] if widened is not None and cut is not None and constant(cut[1]) == 0 else sides[0]
+    )
+    added = match(whole, "INT_ADD")
+    if low is None or added is None or low & (low + 1) or size_of(whole) != b.size:
         return None
     for x, other in ((added[0], added[1]), (added[1], added[0])):
         if same(other, bias) and biased(bias, x) == low.bit_length():
