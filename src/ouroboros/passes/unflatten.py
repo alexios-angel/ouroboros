@@ -235,6 +235,17 @@ def _reaching_constants(
     return found
 
 
+def _forwards(term: Operation, routers: dict[Block, _Router]) -> bool:
+    """Whether a block does nothing but go on from the dispatcher's tree to what `term`,
+    its end, names."""
+    block = term.parent_block()
+    return (
+        block is not None
+        and all(isinstance(op, ConstOp | cf.BranchOp) for op in block.ops)
+        and all(before.parent_block() in routers for before, _ in _edges_into(block))
+    )
+
+
 def _resolved(
     hub: Block, state: BlockArgument, routers: dict[Block, _Router]
 ) -> list[tuple[Operation, int, Block, Sequence[SSAValue]]] | None:
@@ -242,12 +253,12 @@ def _resolved(
     handlers' back-edges: each with the block that really runs next, and the values it
     carries there. None if one of them is not understood."""
     # A router's own default edge, and a forwarder that hands the same state back, go with
-    # the tree.
+    # the tree. A handler that does so is dispatched as it was, and has no other target.
     entered = [
         _reaching_constants(term, index, _successor_args(term, index), state.index)
         for term, index in _edges_into(hub)
         if term.parent_block() not in routers
-        and _successor_args(term, index)[state.index] is not state
+        and not (_successor_args(term, index)[state.index] is state and _forwards(term, routers))
     ]
     if None in entered:
         return None

@@ -52,6 +52,19 @@ MACHINES = {
         "1 | 2 | INT_EQUAL 3 4 | 2 | INT_EQUAL 5 8 | INT_SLESS 6 7 | 9 | 2"
         " | INT_EQUAL 6 10 | 2 | return"
     ),
+    # A handler that leaves the state as it is comes back to itself, which no constant says,
+    # also where that is all it does.
+    "if (s == 0) { a--; if (a & 1) { r += b; goto top; } if (a & 2) { r ^= a; goto top; } s = 1;"
+    " goto top; } return r;": (
+        "1 | 2 | INT_EQUAL 3 8 | INT_NOTEQUAL 4 5 | 2 | INT_NOTEQUAL 6 7 | 2 | 2 | return"
+    ),
+    "if (s == 0) { a--; if (a & 1) goto top; if (a & 2) { r ^= a; goto top; } s = 1; goto top; }"
+    " return r;": "1 | 2 | INT_EQUAL 3 7 | INT_NOTEQUAL 4 5 | 2 | INT_NOTEQUAL 6 4 | 2 | return",
+    # One that sets the state and does nothing else is a handler as well.
+    "if (s == 0) { s = b & 1 ? 1 : 2; goto top; } if (s == 1) { s = 2; goto top; }"
+    " if (s == 2) { r = a * 3; s = 3; goto top; } return r;": (
+        "1 | 2 | INT_NOTEQUAL 3 4 | 4 | 5 | 6 | return"
+    ),
 }
 
 
