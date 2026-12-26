@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from tests.unit.test_addresses import said
 
-from ouroboros.analysis.objects import counted_from, object_at
+from ouroboros.analysis.objects import counted_from, ended_at, object_at
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import ConstOp
 from ouroboros.passes.types import Addresses
@@ -54,4 +54,34 @@ def test_an_address_in_a_gap_is_counted_from_what_begins_after_it(
             analysis, at, step, known.made, by_letter=letter
         )
         symbol = known.symbol(ConstOp.of(address, 8).result, False)
+    assert symbol is not None and said(symbol)[:2] == wanted
+
+
+@pytest.mark.parametrize(
+    ("address", "made", "wanted"),
+    [
+        # The end of memory, which no reference is kept to, as there is nothing there.
+        (WRITTEN + 0x80, False, ("stack", 0x20)),
+        # The end of an array with a gap after it.
+        (WRITTEN + 0x20, True, ("queue", 0x20)),
+        # The same number, which no code makes as an address.
+        (WRITTEN + 0x20, False, ("DAT_00002020", 0)),
+        # An address further on is in no array.
+        (WRITTEN + 0x24, True, ("DAT_00002020", 4)),
+    ],
+)
+def test_the_end_of_an_array_is_counted_from_its_start(
+    tmp_path: Path, address: int, made: bool, wanted: tuple[str, int]
+) -> None:
+    with ProgramDB(tmp_path / "end.ouro") as program:
+        program.add_segment(".bss", WRITTEN, 0x80, 0, 0, writable=True)
+        program.add_symbol(WRITTEN, "queue", "object", 0x20)
+        program.add_symbol(WRITTEN + 0x60, "stack", "object", 0x20)
+        analysis: Any = SimpleNamespace(program=program, frontend="p-code", laid_out={})
+        known = Addresses(program, lambda at: object_at(analysis, at))
+        known.ended_at = lambda at: ended_at(analysis, at)
+        known.made |= {address} if made else set()
+        symbol = known.symbol(ConstOp.of(address, 8).result, False)
+        # Past the end of memory there is no address at all.
+        assert known.symbol(ConstOp.of(WRITTEN + 0x81, 8).result, False) is None
     assert symbol is not None and said(symbol)[:2] == wanted

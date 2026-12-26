@@ -24,7 +24,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.analysis.objects import NEAR, PAGE, Object, counted_from, object_at
+from ouroboros.analysis.objects import NEAR, PAGE, Object, counted_from, ended_at, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
@@ -81,6 +81,8 @@ class Addresses:
     object_at: Callable[[int], Object | None] = lambda _: None
     # The object that begins right after an address an index is added to, if it is one of it.
     counted_from: Callable[[int, int, bool], Object | None] = lambda _, step, by_letter: None
+    # The array that ends right at an address, where nothing else is.
+    ended_at: Callable[[int], Object | None] = lambda _: None
     # Whether a number in the program's memory is always an address there. C source is laid
     # out where no program counts to.
     surely: bool = False
@@ -98,6 +100,7 @@ class Addresses:
         surely = analysis.frontend == "c"
         found = cls(program, lambda address: object_at(analysis, address), surely=surely)
         if not surely:
+            found.ended_at = lambda address: ended_at(analysis, address)
             found.counted_from = lambda address, step, by_letter: counted_from(
                 analysis, address, step, found.made, found.merged, by_letter
             )
@@ -127,7 +130,9 @@ class Addresses:
         says itself which numbers are, and they are all those of something it has."""
         if self.surely:
             return self.is_inside(address)
-        return address in self.made or address & ~PAGE in self.pages
+        # The end of the program's memory is no reference: there is nothing there to refer to.
+        ends = self.program.segment_at(address) is None and self.ended_at(address) is not None
+        return ends or address in self.made or address & ~PAGE in self.pages
 
     def of_low_half(self, low: int, size: int) -> int:
         """The address of something C source has whose lowest `size` bytes are these, or else
@@ -153,7 +158,8 @@ class Addresses:
         """Whether the program has memory at an address, or an object the address is beside."""
         if self.program.segment_at(address) is not None:
             return True
-        return self.surely and self.object_at(address) is not None
+        found = self.object_at(address) if self.surely else self.ended_at(address)
+        return found is not None
 
     def text(self, address: int, named: bool, surely: bool = False) -> str | None:
         """The string constant at `address`: what a call may be handed, or memory made to
@@ -235,7 +241,7 @@ class Addresses:
             properties = {"symbol": given, "text": StringAttr(text)}
         else:
             properties = {"symbol": StringAttr(name or f"DAT_{address:08x}")}
-            whole = (None if name else self.beside(address)) or self.object_at(address)
+            whole = self.beside(address) or self.object_at(address)
             if whole is not None and self.program.function_at(address) is None:
                 properties = self.part(whole, address)
         return high.SymbolOp.build(
@@ -243,10 +249,15 @@ class Addresses:
         )
 
     def beside(self, address: int) -> Object | None:
-        """The object that begins right after an address which is in none: `line - 1`. Memory
-        that is only read may hold a constant there that nothing names."""
+        """The object that ends right at an address which is in none, or begins right after it:
+        `line + 80` or `line - 1`. Memory that is only read may hold a constant there that
+        nothing names."""
         segment = self.program.segment_at(address)
-        if segment is None or not segment.writable or not self.is_made(address):
+        if not self.is_made(address):
+            return None
+        if (whole := self.ended_at(address)) is not None:
+            return whole
+        if segment is None or not segment.writable:
             return None
         whole = self.object_at(address)
         if whole is not None and self.program.name_at(whole.address) is not None:
