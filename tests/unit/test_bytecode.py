@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import marshal
 import shutil
 import struct
@@ -80,6 +81,12 @@ def test_java_switches_and_calls() -> None:
     assert not table.fallthrough and table.flow == "j"
     assert "Shapes.gcd:(II)I" in [one.calls for one in found["Shapes.main"]]
     assert "zero" in [one.string for one in found["Shapes.classify"]]
+
+
+def test_a_string_of_a_class_stays_on_its_line_and_can_be_read_back() -> None:
+    held = 'say "a\\"\nthen é'
+    text = javaclass.Pool([(0, None), (1, held), (8, 1)]).text(2)
+    assert text == r'"say \"a\\\"\nthen é"' and json.loads(text) == held
 
 
 @needs_this_python

@@ -9,6 +9,7 @@ Machine Specification, chapter 4, gives; the instruction set is chapter 6's.
 
 from __future__ import annotations
 
+import json
 import struct
 import zipfile
 from collections.abc import Iterator
@@ -110,7 +111,8 @@ class Pool:
         if tag in (7, 16, 19, 20):
             return self.text(int(value))
         if tag == 8:
-            return '"' + self.text(int(value)).replace('"', '\\"') + '"'
+            # The escapes of JSON are Java's too.
+            return json.dumps(self.text(int(value)), ensure_ascii=False)
         if tag == 12:
             name, kind = value
             return f"{self.text(name)}:{self.text(kind)}"
