@@ -23,6 +23,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, SSAValue
 
 from ouroboros.codegen.stack_printer import Held, Values
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction
 from ouroboros.passes.bytecode.stack_values import KEEP, KEPT, Unvalued, to_values
@@ -433,11 +434,12 @@ class Function(Values):
 
 
 @register_emitter
-class PythonPrinter:
+class PythonPrinter(CodeEmitter):
     """Prints a function of Python bytecode as Python."""
 
     name = "python"
     reads = ("pybc",)
+    language = "python"
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         made_by = str(context.analysis.program.meta("toolchain", ""))

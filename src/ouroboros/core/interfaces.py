@@ -6,7 +6,7 @@ makes one instance and checks it against the Protocol of its kind.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -108,15 +108,54 @@ class DecompilerPass(Protocol):
     def apply(self, module: object, context: object) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class Road:
+    """What is done to a function for one kind of output, beyond the passes its front end or
+    the user names. The pipeline reads it, and so knows no output by name."""
+
+    # What runs in the place of a named pass, whether that pass is among it or not.
+    instead: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # What runs after all those named.
+    after: tuple[str, ...] = ()
+    # Options for passes; those the user gives come before them, one by one.
+    options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+
+    def steps(self, named: tuple[str, ...]) -> tuple[str, ...]:
+        """The passes that run where those of `named` are asked for. One this road has itself
+        that is named as well, as in a pipeline kept from before it had it, runs once."""
+        kept = [name for name in named if name not in self.after]
+        put = [
+            each
+            for name in kept
+            for each in self.instead.get(name, (name,))
+            if each == name or each not in kept
+        ]
+        return (*put, *self.after)
+
+    def given(self, options: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+        """The options the passes are given where the user gives `options`."""
+        given = {name: dict(told) for name, told in options.items()}
+        for name, mine in self.options.items():
+            given[name] = {**mine, **given.get(name, {})}
+        return given
+
+
 @runtime_checkable
 class CodeEmitter(Protocol):
-    """Prints the IR of one function as text."""
+    """Prints the IR of one function as text. One made from this class says only where it
+    differs from what stands here."""
 
     name: str
     # The families of IR it can print (see `Frontend.gives`).
     reads: tuple[str, ...]
+    # The language it prints, by its name in `core/languages.py`; empty for none of them.
+    language: str = ""
+    # How far a function is raised for it, for a language with several emitters: "high" and
+    # "abstract" are what `ouro decompile --high` and `--abstract` ask for.
+    level: str = ""
+    road: Road = Road()
 
-    def emit(self, module: object, context: object) -> str: ...
+    def emit(self, module: Any, context: Any) -> str: ...
 
 
 @runtime_checkable

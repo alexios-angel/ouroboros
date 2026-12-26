@@ -19,7 +19,7 @@ from ouroboros.dialects.bytecode import OPERATIONS
 from ouroboros.dialects.pcode import AT
 from ouroboros.loaders.javascript import parse
 from ouroboros.passes.pcode.lift import lift_function
-from ouroboros.passes.pipeline import DEFAULT_PASSES
+from ouroboros.passes.roads import DEFAULT_PASSES
 
 
 @register_frontend

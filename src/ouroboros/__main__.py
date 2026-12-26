@@ -28,7 +28,7 @@ from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.objects import importable
 from ouroboros.api.script import SHIPPED, Current, Headless, Script
 from ouroboros.codegen import names
-from ouroboros.core.interfaces import Frontend
+from ouroboros.core.interfaces import CodeEmitter, Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
 from ouroboros.emulation import both, keep, report
@@ -154,9 +154,10 @@ def aimed(pipeline: PassPipeline, emitter: str | None, to: str | None) -> None:
             target = Target.parse(to)
         except ValueError as problem:
             raise PluginError(str(problem)) from None
-        emitter = LANGUAGES[target.language].emitter
-        if emitter is None:
+        printer = emitter_of(target.language)
+        if printer is None:
             raise PluginError(f"printing {target.language} is planned and not built yet")
+        emitter = printer.name
         default = LANGUAGES[target.language].default
         pipeline.version = "" if target.version == default else target.version
     if emitter is not None:
@@ -166,16 +167,22 @@ def aimed(pipeline: PassPipeline, emitter: str | None, to: str | None) -> None:
         pipeline.emitter = emitter
 
 
+def emitter_of(language: str, level: str = "") -> CodeEmitter | None:
+    """The emitter that prints a language from a function raised as far as `level`."""
+    printers = registry.all("emitters")
+    return next((one for one in printers if (one.language, one.level) == (language, level)), None)
+
+
 def raised(pipeline: PassPipeline, level: str) -> None:
     """With `level` (`high`, or `abstract` for the abstractions of the dialect `cs` as
-    well), print C or C++ from C's syntax tree, after the passes that output has
-    (`PassPipeline.steps`)."""
+    well), print the same language from the syntax tree of C's family."""
     if not level:
         return
-    language = pipeline.emitter.partition("-")[0]
-    if language not in ("c", "c++"):
-        raise PluginError(f"--{level} prints C or C++, not {pipeline.emitter}")
-    pipeline.emitter = f"{language}-{level}"
+    printer = emitter_of(registry.get("emitters", pipeline.emitter).language, level)
+    if printer is None:
+        can = {one.language.capitalize() for one in registry.all("emitters") if one.level == level}
+        raise PluginError(f"--{level} prints {' or '.join(sorted(can))}, not {pipeline.emitter}")
+    pipeline.emitter = printer.name
 
 
 def analyse(analysis: Analysis) -> None:
@@ -643,7 +650,7 @@ def _languages(args: argparse.Namespace) -> int:
             f"[{version}]" if version == language.default else version
             for version in language.versions
         )
-        built = "" if language.emitter else "   (planned, not built)"
+        built = "" if emitter_of(language.name) else "   (planned, not built)"
         print(f"  {language.name:8} {versions}{built}")
     return 0
 

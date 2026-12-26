@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from tests.support import CORPUS
 
-from ouroboros.__main__ import main
+from ouroboros.__main__ import emitter_of, main
 from ouroboros.codegen.c_printer import thread_local
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import registry
@@ -144,11 +144,14 @@ def test_ouro_languages_prints_the_table(capsys: pytest.CaptureFixture[str]) -> 
 
 
 def test_every_printable_language_has_its_emitter() -> None:
-    for language in LANGUAGES.values():
-        if language.emitter is not None:
-            reads = registry.get("emitters", language.emitter).reads
-            gives = {registry.get("frontends", name).gives for name in registry.names("frontends")}
-            assert gives & set(reads)
+    gives = {frontend.gives for frontend in registry.all("frontends")}
+    for language in LANGUAGES:
+        printer = emitter_of(language)
+        assert printer is not None and gives & set(printer.reads)
+    # An emitter names a language there is, and no two print one language at one level.
+    printers = [(one.language, one.level) for one in registry.all("emitters") if one.language]
+    assert {language for language, _ in printers} <= set(LANGUAGES)
+    assert len(set(printers)) == len(printers)
 
 
 def toolchain(tmp_path: Path, binary: Path, capsys: pytest.CaptureFixture[str]) -> str:

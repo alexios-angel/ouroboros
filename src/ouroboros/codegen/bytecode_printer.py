@@ -9,13 +9,14 @@ from __future__ import annotations
 
 from xdsl.dialects.builtin import ModuleOp
 
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import register_emitter, registry
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction
 from ouroboros.passes.context import FunctionContext, body_of
 
 
 @register_emitter
-class BytecodePrinter:
+class BytecodePrinter(CodeEmitter):
     name = "bytecode"
     reads = ("jvm", "pybc")
 

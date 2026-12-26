@@ -44,7 +44,8 @@ from ouroboros.passes.graph.loop_guards import recover_loop_guards
 from ouroboros.passes.graph.simplify_regions import simplify_regions
 from ouroboros.passes.pcode import flat, structuring, tidy_scf
 from ouroboros.passes.pcode.tidy_scf import tidy
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.roads import DEFAULT_PASSES
 
 pytestmark = pytest.mark.skipif(
     native.twin("structure") is None, reason="the compiled structuring is not built"

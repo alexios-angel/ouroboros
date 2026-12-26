@@ -32,7 +32,8 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode import dataflow, flat, known_bits
 from ouroboros.passes.pcode import simplify as simplify_module
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.roads import DEFAULT_PASSES
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 pytestmark = pytest.mark.skipif(

@@ -73,7 +73,8 @@ from ouroboros.passes.pcode.ssa import (
     second_register,
     to_cf,
 )
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.roads import DEFAULT_PASSES
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]

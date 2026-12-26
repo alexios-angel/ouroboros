@@ -15,6 +15,7 @@ from typing import Any
 from xdsl.dialects.builtin import ModuleOp
 
 from ouroboros.codegen.js_lower import lower
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import register_emitter
 from ouroboros.dialects.jsir import to_tree
@@ -560,11 +561,12 @@ def print_tree(tree: Tree) -> str:
 
 
 @register_emitter
-class JavaScriptPrinter:
+class JavaScriptPrinter(CodeEmitter):
     """Prints JavaScript's IR as JavaScript, for the edition asked for."""
 
     name = "javascript"
     reads = ("tree",)
+    language = "javascript"
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         target = Target.of("javascript", context.version)

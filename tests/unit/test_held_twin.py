@@ -31,7 +31,8 @@ from ouroboros.passes.pcode import double_prec, flat, heritage, known_bits, mba,
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pcode.flat import lay_out
 from ouroboros.passes.pcode.lift import module_of
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.roads import DEFAULT_PASSES
 
 pytestmark = pytest.mark.skipif(
     native.twin("lift") is None or native.twin("simplify") is None,

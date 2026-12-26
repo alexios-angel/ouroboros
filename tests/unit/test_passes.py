@@ -66,7 +66,8 @@ from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.pcode.simplify import simplify
 from ouroboros.passes.pcode.ssa import call_effects, clobber, overwritten, register_key
 from ouroboros.passes.pcode.types import narrow_calls, narrow_returns
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
+from ouroboros.passes.pipeline import PassPipeline, callee_first
+from ouroboros.passes.roads import DEFAULT_PASSES
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 
@@ -663,7 +664,12 @@ def test_what_a_pass_left_at_rest_reaches_the_next_pass_only(
             context.left_at_rest = frozenset(("this",))
 
     passes = {"quiet": Quiet(), "says": Says()}
-    monkeypatch.setattr(type(registry), "get", lambda self, kind, name: passes[name])
+    get = registry.get
+    monkeypatch.setattr(
+        type(registry),
+        "get",
+        lambda self, kind, name: passes[name] if kind == "passes" else get(kind, name),
+    )
     pipeline = PassPipeline(passes=("says", "quiet", "quiet", "says", "says"))
     pipeline.run_passes(function_of(), FunctionContext(cast("Any", None), 0))
     this = frozenset(("this",))

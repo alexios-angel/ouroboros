@@ -7,11 +7,12 @@ import io
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.printer import Printer
 
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import register_emitter
 
 
 @register_emitter
-class MlirPrinter:
+class MlirPrinter(CodeEmitter):
     name = "mlir"
     reads = ("high", "jvm", "pybc", "tree")
 

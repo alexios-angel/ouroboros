@@ -34,7 +34,8 @@ from ouroboros.dialects.pcode import (
 from ouroboros.dialects.pcode import size_of as bytes_of
 from ouroboros.passes.pcode import idioms
 from ouroboros.passes.pcode.rules import Builder, match, rules_in
-from ouroboros.passes.pipeline import DEFAULT_PASSES, HIGH_PASSES, PassPipeline
+from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.roads import DEFAULT_PASSES, HIGH_PASSES
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 from ouroboros.solver import expr as E
 from ouroboros.solver.solve import SAT, UNSAT, same

@@ -35,64 +35,13 @@ from xdsl.dialects.builtin import ModuleOp
 
 from ouroboros.analysis.objects import object_at
 from ouroboros.analysis.session import Analysis
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import registry
 from ouroboros.db.program import Function, ProgramDB, Xref
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pcode.flat import lay_out
+from ouroboros.passes.roads import DEFAULT_PASSES
 
-DEFAULT_PASSES = (
-    "heritage",
-    "double_prec",
-    "mba",
-    "known_bits",
-    "unflatten",
-    "atomics",
-    "system",
-    "types",
-    "shared",
-    "structuring",
-    "merge",
-)
-
-# The passes that raise a function to C's syntax tree and make it read better, run after
-# the others when the output is printed from that tree (`ouro decompile --high`).
-HIGH_PASSES = (
-    "to_clike",
-    "copies",
-    "outline",
-    "returns",
-    "coalesce",
-    "pointers",
-    "narrow",
-    "c_library",
-    "operators",
-    "c_casts",
-    "loops",
-    "c_main",
-    "branches",
-    "guards",
-    "declare",
-    "c_convert",
-)
-# With the abstractions programmers name found as well (`ouro decompile --abstract`), and
-# deep parts of a function made functions of their own: before the declarations are placed,
-# so that a variable a `swap` or a rotation takes the place of is gone by then, and each
-# function declares its own. A test that stood alone in another but for work that is taken
-# out is joined to it after that.
-_MAIN = HIGH_PASSES.index("c_main")
-ABSTRACT_PASSES = (
-    *HIGH_PASSES[:_MAIN],
-    "tables",
-    "abstractions",
-    "c_fills",
-    "c_main",
-    "branches",
-    "usual",
-    "parts",
-    "branches",
-    "guards",
-    *HIGH_PASSES[_MAIN + 3 :],
-)
 # Raised whenever the passes change what they produce, so that stored output is redone.
 PASS_SET_VERSION = 236
 # How many times one run does a function over when signatures it reads keep moving.
@@ -190,45 +139,16 @@ class PassPipeline:
     # The version of the emitter's language to print; empty means its default.
     version: str = ""
 
+    def printer(self) -> CodeEmitter:
+        return registry.get("emitters", self.emitter)
+
     def steps(self) -> tuple[str, ...]:
-        """The passes that run: those named, and for output printed from C's syntax
-        tree, `idioms` after `known_bits`, `unread` and `results` before `types` and the
-        passes over the tree after them all. `idioms` reads division by a constant back, and
-        the other two take away parameters and results that are none; the default list
-        leaves them out because they change the C of committed goldens."""
-        if not self.emitter.endswith(("-high", "-abstract")):
-            return self.passes
-        # A pipeline kept from before these were added here names the tree's already, and
-        # the first of the tree's passes makes statements of blocks itself.
-        done = {*ABSTRACT_PASSES, "structuring", "merge"}
-        named = [name for name in self.passes if name not in done]
-        if "known_bits" in named and "idioms" not in named:
-            named.insert(named.index("known_bits") + 1, "idioms")
-        if "types" in named and "results" not in named:
-            named.insert(named.index("types"), "results")
-        if "results" in named and "unread" not in named:
-            named.insert(named.index("results"), "unread")
-        return (*named, *(HIGH_PASSES if self.emitter.endswith("-high") else ABSTRACT_PASSES))
+        """The passes that run: those named, and those the emitter has on its road."""
+        return self.printer().road.steps(self.passes)
 
     def given(self) -> dict[str, dict[str, Any]]:
-        """The options the passes are given: those named and, for output printed from C's
-        syntax tree, pointers to structures and to arrays of them recovered and casts by the
-        rules of the language asked for, and for the abstract output, work written out in
-        place tried against the algorithms programmers name, unless the options say
-        otherwise."""
-        if not self.emitter.endswith(("-high", "-abstract")):
-            return self.options
-        types = {
-            "structures": True,
-            "structure_arrays": True,
-            **self.options.get("types", {}),
-        }
-        given = {**self.options, "types": types}
-        given["c_convert"] = {"cplusplus": self.emitter.startswith("c++")}
-        if self.emitter.endswith("-abstract"):
-            outline = {"abstractions": True, **self.options.get("outline", {})}
-            given["outline"] = outline
-        return given
+        """The options the passes are given: those named, and those of the emitter's road."""
+        return self.printer().road.given(self.options)
 
     @classmethod
     def from_file(cls, path: Path) -> PassPipeline:
@@ -255,7 +175,7 @@ class PassPipeline:
         context = FunctionContext(analysis, entry, self.given(), self.version)
         module = self.begin(context, hold=True)
         self.run_passes(module, context)
-        text = registry.get("emitters", self.emitter).emit(module, context)
+        text = self.printer().emit(module, context)
         return Made(
             text,
             context.notes.get("signature"),

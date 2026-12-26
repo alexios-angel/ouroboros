@@ -15,6 +15,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, SSAValue
 
 from ouroboros.codegen.stack_printer import INDENT, Held, Values
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction, ValueType
 from ouroboros.loaders.javaclass import SYNCHRONIZED, switch_cases
@@ -416,11 +417,12 @@ class Method(Values):
 
 
 @register_emitter
-class JavaPrinter:
+class JavaPrinter(CodeEmitter):
     """Prints a method of Java bytecode as Java."""
 
     name = "java"
     reads = ("jvm",)
+    language = "java"
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         try:

@@ -17,8 +17,7 @@ class Language:
     versions: tuple[str, ...]
     # The version meant when none is asked for.
     default: str
-    # The emitter plugin that prints it; None while there is none.
-    emitter: str | None = None
+
     # Other things people call it.
     spellings: tuple[str, ...] = ()
     # What its version names start with, when that is not its own name.
@@ -28,24 +27,15 @@ class Language:
 LANGUAGES: dict[str, Language] = {
     language.name: language
     for language in (
-        Language("c", ("c99", "c11", "c17", "c23"), "c11", "c"),
-        Language(
-            "c++", ("c++11", "c++14", "c++17", "c++20", "c++23"), "c++17", "c++", ("cpp", "cxx")
-        ),
-        Language("rust", ("2015", "2018", "2021", "2024"), "2024", "rust", ("rs",)),
-        Language("java", ("8", "11", "17", "21"), "17", "java"),
-        Language(
-            "python",
-            ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"),
-            "3.12",
-            "python",
-            ("py",),
-        ),
+        Language("c", ("c99", "c11", "c17", "c23"), "c11"),
+        Language("c++", ("c++11", "c++14", "c++17", "c++20", "c++23"), "c++17", ("cpp", "cxx")),
+        Language("rust", ("2015", "2018", "2021", "2024"), "2024", ("rs",)),
+        Language("java", ("8", "11", "17", "21"), "17"),
+        Language("python", ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"), "3.12", ("py",)),
         Language(
             "javascript",
             ("es5", "es2015", "es2016", "es2017", "es2018", "es2019", "es2020", "es2021", "es2022"),
             "es2022",
-            "javascript",
             ("js", "ecmascript", "es"),
             "es",
         ),

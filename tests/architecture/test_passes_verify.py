@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from tests.support import CORPUS, analysed
 
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
+from ouroboros.passes.pipeline import PassPipeline
+from ouroboros.passes.roads import DEFAULT_PASSES
 
 BINARIES = sorted(
     path

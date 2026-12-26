@@ -26,7 +26,7 @@ from xdsl.dialects.builtin import (
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 import ouroboros.abi.printf as printf
-from ouroboros.codegen.c_high import Writer, named, written
+from ouroboros.codegen.c_high import CHighPrinter, Writer, named
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute, int_type
@@ -1725,7 +1725,7 @@ def test_a_computed_jump_could_go_back() -> None:
     program = SimpleNamespace(function_named=lambda name: None, symbol_named=lambda name: None)
     why = {"structured": "a computed jump is not resolved"}
     context = SimpleNamespace(analysis=SimpleNamespace(program=program), version="", notes=why)
-    text = written(cast(ModuleOp, f.function.parent_op()), cast(Any, context), cplusplus=False)
+    text = CHighPrinter().emit(cast(ModuleOp, f.function.parent_op()), cast(Any, context))
     assert text.endswith("    /* not structured: a computed jump is not resolved */\n" + work)
 
 

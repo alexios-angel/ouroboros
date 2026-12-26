@@ -17,7 +17,7 @@ from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike
 from ouroboros.passes.clike import parts as parts_module
-from ouroboros.passes.pipeline import ABSTRACT_PASSES
+from ouroboros.passes.roads import ABSTRACT_PASSES
 
 
 class Deep(Built):

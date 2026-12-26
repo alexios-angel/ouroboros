@@ -44,12 +44,14 @@ from ouroboros.codegen.printer import (
     decimal,
     quote,
 )
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects import clike, cs
 from ouroboros.dialects.clike import UNSET
 from ouroboros.passes.c.convert import is_mask, literal
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.roads import c_road
 
 SELECT = LOGIC_OR + 1
 ASSIGN = SELECT + 1
@@ -475,69 +477,71 @@ class Writer:
         return "\n".join([*structure_lines(notes), heading, "{", *self.lines, "}"]) + "\n"
 
 
-def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
-    functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
-    if not functions:
-        raise PluginError(
-            "the high-level printer prints what the pass `to_clike` raises; "
-            "`ouro decompile --high` runs it"
+class TreePrinter(CodeEmitter):
+    """Prints a function from the `clike` dialect."""
+
+    reads = ("high",)
+
+    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
+        functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
+        if not functions:
+            raise PluginError(
+                "the high-level printer prints what the pass `to_clike` raises; "
+                "`ouro decompile --high` runs it"
+            )
+        program = context.analysis.program
+
+        def taken(name: str) -> bool:
+            return (program.function_named(name) or program.symbol_named(name)) is not None
+
+        why = context.notes.get("structured", "")
+        # The function stands last, after those that were taken out of it.
+        function, *parts = (
+            Writer(op, self.language == "c++", context.version, taken, why).text({})
+            for op in functions
         )
-    program = context.analysis.program
-
-    def taken(name: str) -> bool:
-        return (program.function_named(name) or program.symbol_named(name)) is not None
-
-    why = context.notes.get("structured", "")
-    # The function stands last, after those that were taken out of it.
-    function, *parts = (
-        Writer(op, cplusplus, context.version, taken, why).text({}) for op in functions
-    )
-    structures = "\n".join([*structure_lines(context.notes), ""])
-    return structures + "\n".join([*(f"static {part}" for part in parts), function])
+        structures = "\n".join([*structure_lines(context.notes), ""])
+        return structures + "\n".join([*(f"static {part}" for part in parts), function])
 
 
 @register_emitter
-class CHighPrinter:
+class CHighPrinter(TreePrinter):
     """C from the `clike` dialect."""
 
     name = "c-high"
-    reads = ("high",)
-
-    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
-        return written(module, context, cplusplus=False)
+    language = "c"
+    level = "high"
+    road = c_road(cplusplus=False, abstract=False)
 
 
 @register_emitter
-class CxxHighPrinter:
+class CxxHighPrinter(TreePrinter):
     """C++ from the `clike` dialect: memory is reached through named casts."""
 
     name = "c++-high"
-    reads = ("high",)
-
-    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
-        return written(module, context, cplusplus=True)
+    language = "c++"
+    level = "high"
+    road = c_road(cplusplus=True, abstract=False)
 
 
 @register_emitter
-class CAbstractPrinter:
+class CAbstractPrinter(TreePrinter):
     """C from the `clike` dialect with the abstractions of `cs` found in it: `max(a, b)`,
     `rotl32(x, n)`, `swap(a, b)`."""
 
     name = "c-abstract"
-    reads = ("high",)
-
-    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
-        return written(module, context, cplusplus=False)
+    language = "c"
+    level = "abstract"
+    road = c_road(cplusplus=False, abstract=True)
 
 
 @register_emitter
-class CxxAbstractPrinter:
+class CxxAbstractPrinter(TreePrinter):
     """C++ from the `clike` dialect with the abstractions of `cs` found in it, by the
     standard library's name where the version asked for has one: `std::max(a, b)`,
     `std::rotl(x, n)` from C++20, `std::swap(a, b)`."""
 
     name = "c++-abstract"
-    reads = ("high",)
-
-    def emit(self, module: ModuleOp, context: FunctionContext) -> str:
-        return written(module, context, cplusplus=True)
+    language = "c++"
+    level = "abstract"
+    road = c_road(cplusplus=True, abstract=True)

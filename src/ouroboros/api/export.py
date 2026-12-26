@@ -34,6 +34,7 @@ from ouroboros.analysis.signatures import KNOWN_FUNCTIONS
 from ouroboros.codegen import names
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
+from ouroboros.core.registry import registry
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.passes.pcode.shared import report_unguarded
 from ouroboros.passes.pipeline import PassPipeline
@@ -219,7 +220,7 @@ def listing(
     A whole program in C is one file a compiler takes: it leaves out what the C library,
     the linker and the compiler add, and declares first what the functions need."""
     texts = function_texts(analysis, emitter, thunks)
-    language = emitter.removesuffix("-high").removesuffix("-abstract")
+    language = registry.get("emitters", emitter).language
     parts = []
     if not only and language in ("c", "c++"):
         parts = left_out(analysis.program, texts)

@@ -22,6 +22,7 @@ from ouroboros.codegen.printer import (
     number,
     quote,
 )
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import register_emitter
 from ouroboros.dialects import high
@@ -433,18 +434,20 @@ class CxxSyntax(CSyntax):
 
 
 @register_emitter
-class CxxPrinter:
+class CxxPrinter(CodeEmitter):
     name = "c++"
     reads = ("high",)
+    language = "c++"
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         return CxxSyntax(module, context).emit()
 
 
 @register_emitter
-class CPrinter:
+class CPrinter(CodeEmitter):
     name = "c"
     reads = ("high",)
+    language = "c"
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         return CSyntax(module, context).emit()

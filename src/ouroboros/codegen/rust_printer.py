@@ -25,6 +25,7 @@ from ouroboros.codegen.printer import (
     is_poison,
     quote,
 )
+from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import register_emitter
 from ouroboros.dialects.clike import OPPOSITE
 from ouroboros.dialects.pcode import BranchIndOp, Compute, ReturnOp, opcode_of
@@ -285,9 +286,10 @@ class RustSyntax(Printer):
 
 
 @register_emitter
-class RustPrinter:
+class RustPrinter(CodeEmitter):
     name = "rust"
     reads = ("high",)
+    language = "rust"
 
     def emit(self, module: ModuleOp, context: FunctionContext) -> str:
         return RustSyntax(module, context).emit()
