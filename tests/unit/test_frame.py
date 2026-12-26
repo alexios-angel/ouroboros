@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+from tests.unit.test_addresses import program_of
 from tests.unit.test_reals import RSP, back, function, number, store
 from xdsl.ir import Operation, Region
 
+from ouroboros.analysis.session import Analysis
 from ouroboros.dialects.high import VarOp
 from ouroboros.dialects.pcode import InputOp, StoreOp, constant
 from ouroboros.passes import frame
@@ -127,7 +131,7 @@ def recovered(body: str, extra_pop: int = 0) -> tuple[Region, list[tuple[int, in
     """A function once its frame is recovered, and the objects of that."""
     given = SimpleNamespace(stack_pointer="RSP", default=SimpleNamespace(extra_pop=extra_pop))
     context: Any = SimpleNamespace(
-        analysis=SimpleNamespace(language=LANGUAGE, conventions=given), notes={}
+        analysis=SimpleNamespace(language=LANGUAGE, conventions=given), notes={}, entry=0
     )
     region = function(body + back("rax"))
     recover_frame(region, context, lambda _: None)
@@ -259,6 +263,51 @@ def test_an_address_right_before_an_object_is_counted_from_it() -> None:
     assert framed(slots + kept + called("puts", "line")) == [(-84, 3), (-81, 1), (-80, 80)]
     assert framed(slots + read + kept) == [(-84, 84)]
     assert framed(slots + read + called("puts", "before")) == [(-84, 84)]
+
+
+def filled_down(step: int, first: str = "", down: int = -40) -> list[tuple[int, int]]:
+    """The frame of a function that stores at an address `down` bytes and then on from there,
+    a `step` at a time, with what it does `first`."""
+    slots = at("end", down) + at("saved", -32) + store("saved", "rdi") + first
+    loop = f"cf.br ^head(%end : i64)\n^head(%p : i64):\n{number('by', step, 8)}"
+    loop += add("next", "p", "by") + store("next", "rdi")
+    loop += '%more = "pcode.trunc"(%rdi) : (i64) -> i1\n'
+    return framed(slots + loop + "cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n")
+
+
+def test_what_a_loop_fills_from_its_end_begins_where_there_is_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`for (p = text + 80; n; n /= 10) *--p = n % 10 + '0';`"""
+    # A number is kept 128 bytes down, which ends 8 bytes on.
+    count = at("count", -128) + store("count", "rdi")
+    assert filled_down(-1, count) == [(-120, 88)]
+    # A loop that goes on begins where the object does.
+    assert filled_down(1, count) == [(-40, 8)]
+    # Another object ends there.
+    used = at("line", -80) + called("puts", "line")
+    assert filled_down(-1, count + used) == [(-80, 48)]
+    # With nothing below it, it begins where the frame does. The stack pointer of a function
+    # that calls nothing may stay above what is stored.
+    monkeypatch.setattr(frame, "depth", lambda *_: -136)
+    assert filled_down(-1) == [(-136, 104)]
+    monkeypatch.setattr(frame, "depth", lambda *_: 0)
+    assert filled_down(-1) == [(-40, 8)]
+
+
+def test_the_depth_of_a_frame_is_what_the_first_block_takes_from_the_stack_pointer(
+    tmp_path: Path,
+) -> None:
+    code = [("55", "push rbp"), ("4889e5", "mov rbp, rsp"), ("4883ec60", "sub rsp, 0x60")]
+    code += [("4883c408", "add rsp, 8"), ("4801cc", "add rsp, rcx"), ("4883e810", "sub rax, 16")]
+    with program_of(tmp_path, *((held, text, 0) for held, text in code)) as program:
+        program.set_meta("language", "x86:LE:64:default")
+        program.set_meta("pointer_size", 8)
+        analysis = Analysis(program)
+        try:
+            assert frame.depth(analysis, 0x1000) == -8 - 0x60 + 8
+        finally:
+            analysis.close()
 
 
 def is_pointer(op: Operation) -> bool:

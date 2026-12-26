@@ -238,6 +238,17 @@ fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
     Ok(found)
 }
 
+/// `is_walked_down`: whether a loop begins at an address and only ever moves
+/// back from there.
+pub(crate) fn is_walked_down(function: &Function, address: ValueId) -> Result<bool, Stop> {
+    for walk in carried(function, address)? {
+        if strides(function, walk)?.is_some_and(|(_, most)| most < 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `filled`: how many bytes a loop fills that moves on from `address` while
 /// another number counts down, as x86's `rep stos` does.
 pub(crate) fn filled(function: &Function, address: ValueId) -> Result<i64, Stop> {

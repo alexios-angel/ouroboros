@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 use crate::Stop;
 use crate::carried::{Carried, More, Place};
 use crate::dialect::{compute, constant_of, write_of};
-use crate::frame_sums::{Steps, begun, both, filled, gather_constants, steps_from};
+use crate::frame_sums::{Steps, begun, both, filled, gather_constants, is_walked_down, steps_from};
 use crate::function::{Function, NewOp, Use, ValueId};
 use crate::kinds::opcode::{INT_ADD, INT_EQUAL, INT_LESS, INT_LESSEQUAL, INT_NOTEQUAL};
 use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
@@ -540,6 +540,14 @@ fn name_objects(
     let written = written_from(function, addresses, conventions)?;
     let goes_on = cleared_on(function, addresses, slots)?;
     let frame = slots.objects(&steps_of(function, addresses)?, &written, &goes_on)?;
+    // `from_their_starts`: where such an object begins is not said by what is
+    // done with its address.
+    for (value, offset) in &addresses.found {
+        let begins = frame.iter().any(|(start, _)| start == offset);
+        if begins && is_walked_down(function, *value)? {
+            return Err(Stop::NotRepeated("an object filled from its end"));
+        }
+    }
     for (start, size) in frame.iter().copied() {
         let ty = ty.ok_or(Stop::Malformed("an object in a frame with no address"))?;
         let carried = function.records.id_of(Carried {
@@ -1096,6 +1104,25 @@ mod tests {
         assert_eq!(taken_at(-9, -8), Err(stop));
         // Nothing begins right after the first, and the second is that number's own.
         assert!(taken_at(-10, -8).is_ok() && taken_at(-16, -8).is_ok());
+    }
+
+    #[test]
+    fn an_object_a_loop_fills_from_its_end_is_left_to_the_python() {
+        let filled = |step: i64| {
+            let (mut build, block, pointer) = entered();
+            let end = slot(&mut build, block, pointer, -40);
+            let by = build.constant(block, step as u64, QUAD);
+            let head = build.block(&[QUAD]);
+            build.branch(block, head, &[end]);
+            let walk = build.argument(head, 0);
+            let next = build.op(head, INT_ADD, &[walk, by], QUAD);
+            store(&mut build, head, next, by);
+            build.branch(head, head, &[next]);
+            recovered(&mut build.done(), &conventions())
+        };
+        let stop = Stop::NotRepeated("an object filled from its end");
+        assert_eq!(filled(-1), Err(stop));
+        assert_eq!(filled(1), Ok(vec![(-40, 40)]));
     }
 
     #[test]

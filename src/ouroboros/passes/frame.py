@@ -35,7 +35,7 @@ from ouroboros.passes.cfg_to_scf import predecessors, successor_edges
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.ssa import REGISTER, STACK, Key, cover, promote, register_key
-from ouroboros.sleigh.types import INT_ADD
+from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS
 
 # An object above the return address has no known end.
 FAR = 1 << 31
@@ -43,6 +43,8 @@ FAR = 1 << 31
 ARRAY = 16
 # On x86-64, where the return address and an array of that length begin at such addresses.
 CALLED, BOUNDARY = 8, 16
+# What moves the stack pointer by a constant, and which way.
+MOVES = {INT_ADD: 1, OPCODE_NUMBERS["INT_SUB"]: -1}
 # How a loop asks whether its pointer is where it ends.
 COMPARED = ("INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL")
 
@@ -412,10 +414,32 @@ def walked_from(value: SSAValue, addresses: dict[SSAValue, int]) -> int | None:
     return began.pop() if len(began) == 1 else None
 
 
+def is_walked_down(address: SSAValue) -> bool:
+    """Whether a loop begins at an address and only ever moves back from there: `*--p`."""
+    walks = [set(_strides(argument)) for argument in _carried(address)]
+    return any(walk and max(walk) < 0 for walk in walks)
+
+
+def depth(analysis: Analysis, entry: int) -> int:
+    """How far below where it was on entry a function first puts the stack pointer: what its
+    first block takes from it."""
+    program = analysis.program
+    (stop,) = program.execute("SELECT max(stop) FROM blocks WHERE start = ?", (entry,)).fetchone()
+    pointer = analysis.language.register(analysis.conventions.stack_pointer)
+    return sum(
+        MOVES[number] * _signed(inputs[1].offset, inputs[1].size)
+        for row in program.instructions(entry, stop or entry)
+        for number, output, inputs in analysis.pcode(row.address)[1]
+        if number in MOVES and output == inputs[0] == pointer and not inputs[1].space
+    )
+
+
 class Slots:
     """What a function does with the slots of its stack frame."""
 
-    def __init__(self, region: Region, pointer: Key, kept: set[int]) -> None:
+    def __init__(
+        self, region: Region, pointer: Key, kept: set[int], used: Set[int] = frozenset()
+    ) -> None:
         self.addresses = stack_addresses(region, pointer)
         # Offsets loaded from or stored to directly, with the widest access of each.
         self.direct: dict[int, int] = {}
@@ -436,6 +460,8 @@ class Slots:
                 self.ends.append((use, began))
             elif not (op.results and op.results[0] in self.addresses):
                 taken.append((use, offset))
+        # Where each slot ends that is loaded from or stored to directly, or was.
+        self.used = used | {at + size for at, size in self.direct.items()}
         # Where the caller's registers and the stack guard are kept, no object of
         # the function's own reaches: the compiler puts them above the locals.
         self.kept = kept | {at for value, at in self.addresses.items() if _keeps(value, pointer)}
@@ -504,6 +530,22 @@ class Slots:
                 stops[at] = max(stops[at], min(end, self.next_of(kept, at)))
         return objects_of(stops, self.addresses, held, word, boundary)
 
+    def from_their_starts(
+        self, frame: list[tuple[int, int]], lowest: Callable[[], int]
+    ) -> list[tuple[int, int]]:
+        """The objects of the frame, with one that a loop fills from its end made as long as
+        there is room for before that: nothing else says where `text` begins in
+        `p = text + 80`. The frame goes down to `lowest`."""
+        down = {at for value, at in self.addresses.items() if is_walked_down(value)}
+        found = []
+        for start, extent in frame:
+            first = start
+            if start in down:
+                below = [end for end in self.used if end <= start]
+                first = max(below) if below else min(lowest(), start)
+            found.append((first, extent + start - first))
+        return found
+
 
 def into_variables(region: Region, slots: Slots, bigendian: bool) -> None:
     """Make variables of the slots nothing else can reach."""
@@ -540,9 +582,10 @@ def recover_frame(
     # An address may have been kept in such a slot before the last was added to it.
     if gather_constants(region, analysis):
         simplify(region)
-        slots = Slots(region, pointer, slots.kept)
+        slots = Slots(region, pointer, slots.kept, slots.used)
         into_variables(region, slots, analysis.language.default_space.bigendian)
     called = analysis.conventions.default.extra_pop == CALLED == pointer[2]
     frame = slots.objects(pointer[2], BOUNDARY if called else 1)
+    frame = slots.from_their_starts(frame, lambda: depth(analysis, context.entry))
     name_frame(region, slots.addresses, frame, slots.ends)
     context.notes["frame"] = frame
