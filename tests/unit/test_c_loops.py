@@ -151,6 +151,55 @@ def test_what_something_else_could_tell_is_set_after_the_test() -> None:
     assert Turn().text(five, test=lambda f: f.call("v")).startswith(STAYS)
 
 
+def ahead(
+    *late: Made, test: Made | None = None, after: Made | None = None, again: bool = False
+) -> str:
+    """`while (1) { y = t(); x = ...; if (y == 7) break; s(x); } return ...;`, with another
+    way out before the call where it is left `again`."""
+    f = Turn()
+    with f.loop(f.const(1)):
+        f.statement(f.assign(f.y, f.call("t")))
+        for each in late:
+            f.statement(each(f))
+        with f.branch(test(f) if test else f.binary("==", f.read(f.y), f.const(7))):
+            f.jump(c.BreakOp)
+        if again:
+            jumping(f, f.x, c.BreakOp)
+        f.statement(f.call("s", f.read(f.x)))
+    f.returning(after(f) if after else f.const(0))
+    text = " ".join(f.printed("c_operators", "c_loops").split())
+    return "while" + text.partition("while")[2]
+
+
+def test_what_both_ways_begin_with_is_worked_out_on_each() -> None:
+    def x(f: Turn) -> SSAValue:
+        return f.read(f.x)
+
+    def set_x(f: Turn) -> SSAValue:
+        return f.assign(f.x, f.named())
+
+    def long(f: Turn) -> SSAValue:
+        total = f.named()
+        for _ in range(12):
+            total = f.binary("+", total, f.named())
+        return f.assign(f.x, total)
+
+    asked = "while (t() != 7) { x = g; s(x); }"
+    assert ahead(set_x) == f"{asked} return 0; }}"
+    assert ahead(set_x, after=x) == f"{asked} return g; }}"
+    more = ahead(set_x, lambda f: f.step(f.x), after=x)
+    assert more.startswith("while (1) {")  # a step is no plain assignment
+    # What is only read there needs no second place, however long it is.
+    assert ahead(long).startswith("while (t() != 7) {")
+    # The other way out leaves with what it was before.
+    stays = "while (1) { y = t(); x = "
+    assert ahead(set_x, after=x, again=True).startswith(stays)
+    assert ahead(long, after=x).startswith(stays)
+    assert ahead(lambda f: f.assign(f.x, f.call("u"))).startswith(stays)
+    assert ahead(set_x, test=lambda f: f.binary("==", f.read(f.y), x(f))).startswith(stays)
+    assert ahead(set_x, test=lambda f: f.call("v", f.read(f.y))).startswith(stays)
+
+
 def test_a_loop_that_begins_with_its_test_has_one_already() -> None:
     f = Turn()
     with f.loop(f.const(1)):

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from itertools import takewhile
 from typing import cast
 
@@ -52,6 +52,9 @@ from ouroboros.passes.c_variables import (
 )
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.statements import OPPOSITE
+
+# The most operations that are written twice so that a loop has a test.
+TWICE = 24
 
 
 def sets(place: SSAValue, within: Operation) -> list[Operation]:
@@ -187,17 +190,26 @@ def set_inside(before: list[Operation], test: Region) -> None:
         carried(*before, test)
 
 
+def taken_in(
+    setting: Operation, test: Region
+) -> tuple[c.AssignOp | c.StepOp, c.ReadOp] | tuple[None, None]:
+    """What `x = e;` or `x++;` does, and where the test after it reads the `x` it can set."""
+    made = expression(setting.value) if isinstance(setting, c.ExprOp) else None
+    if not isinstance(made, c.AssignOp | c.StepOp):
+        return None, None
+    read = settable(made.place, made.place, work_of(made), test)
+    return (None, None) if read is None else (made, read)
+
+
 def kept(setting: Operation, test: Region) -> None:
     """Take `x = e;` or `x++;` into the test after it, as `x = e` or `++x` where that reads
     `x`."""
-    made = expression(setting.value) if isinstance(setting, c.ExprOp) else None
-    if not isinstance(made, c.AssignOp | c.StepOp):
-        return
-    read = settable(made.place, made.place, work_of(made), test)
-    if read is None:
+    made, read = taken_in(setting, test)
+    if made is None or read is None:
         return
     if isinstance(made, c.StepOp):
         made.properties["post"] = IntAttr(0)
+
     set_at(made, read)
 
 
@@ -467,6 +479,71 @@ def asks_ahead(
     test = read.parent_region()
     assert test is not None
     return asks_of_next(read, made, loop) or asks_of_sum(read, made) or steps_in(made, last, test)
+
+
+def hoisted(guard: c.IfOp) -> list[Operation]:
+    """The last statements before a way out that set a variable it does not ask for, and do
+    nothing else."""
+    asked = [op.place for op in guard.cond.walk() if isinstance(op, c.ReadOp)]
+    found: list[Operation] = []
+    for statement in reversed(statements_before(guard)):
+        assign = assignment(statement)
+        if assign is None or not variable(assign.place) or effects(work_of(assign)):
+            break
+        if assign.place in asked:
+            break
+        found.insert(0, statement)
+    return found
+
+
+def needed(statements: list[Operation], live: Set[SSAValue]) -> list[Operation]:
+    """Which of some assignments, one after the other, work out what is read in the end."""
+    found: list[Operation] = []
+    wanted = set(live)
+    for statement in reversed(statements):
+        assign = assignment(statement)
+        if assign is not None and assign.place in wanted:
+            wanted |= {op.place for op in work_of(assign) if isinstance(op, c.ReadOp)}
+            found.insert(0, statement)
+    return found
+
+
+def asked_itself(setting: Operation, test: Region) -> None:
+    """Take `x = e;` into the test after it as `e`, where nothing but that reads `x`."""
+    made, read = taken_in(setting, test)
+    if not isinstance(made, c.AssignOp) or read is None:
+        return
+    if isinstance(made.place.owner, c.LocalOp) and len(list(made.place.uses)) == 2:
+        written_at(work_of(made), made.value, read)
+        Rewriter.erase_op(setting)
+
+
+def unhoisted(loop: c.WhileOp, lives: Lives | None) -> None:
+    """`while (1) { v = f(); t = *p; if (v) break; ... }` as `while (1) { v = f(); if (v)
+    break; t = *p; ... } t = *p;`, which begins with its test. What two ways both begin with
+    a compiler works out once, before it is known which is taken."""
+    guard = early_way_out(loop)
+    if guard is None or lives is None or effects(guard.cond.walk()):
+        return
+    late = hoisted(guard)
+    first = statements_before(guard)[: -len(late) or None]
+    if not late or len(first) > 1 or (first and taken_in(first[0], guard.cond)[0] is None):
+        return
+    if jumps(loop, c.BreakOp) != [guard.then.block.last_op]:
+        return
+    places = {assign.place for op in late if (assign := assignment(op)) is not None}
+    live = lives.after.get(loop, lives.places) | (places - lives.places)
+    after = needed(late, live)
+    if sum(len(list(op.walk())) for op in after) > TWICE:
+        return
+    # What the way out does before it leaves may ask for them too.
+    Rewriter.insert_op([op.clone() for op in after], InsertPoint.at_start(guard.then.block))
+    for op in reversed(late):
+        op.detach()
+        loop.body.block.insert_op_after(op, guard)
+    if first:
+        asked_itself(first[0], guard.cond)
+    gathered(loop)
 
 
 def set_early(loop: c.WhileOp, lives: Lives | None) -> None:
@@ -864,6 +941,7 @@ class Loops:
                 set_before(op)
                 gathered(op)
                 set_early(op, lives)
+                unhoisted(op, lives)
                 promoted(op)
         for op in list(module.walk()):
             if isinstance(op, c.DoOp):

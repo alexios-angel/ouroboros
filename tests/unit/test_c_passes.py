@@ -810,8 +810,16 @@ STAYS: dict[str, tuple[Making, Making]] = {
 @pytest.mark.parametrize("case", STAYS)
 def test_what_a_test_cannot_hold_is_set_before_it(case: str) -> None:
     before, test = STAYS[case]
-    # What the call does would be done once more before the loop is left.
-    text = Turning().turned(before, test, lambda f: f.statement(f.call("last")))
+
+    def last(f: Turning) -> None:
+        # What the call does would be done once more before the loop is left, and the other
+        # way out leaves with the variables as they are set by then.
+        f.statement(f.call("last"))
+        with f.branch(f.call("done")):
+            f.jump(c.BreakOp)
+        f.statement(f.call("next"))
+
+    text = Turning().turned(before, test, last)
     assert text.startswith("    while (1) {\n")
     assert ") break;\n        y += x;\n        last();\n" in text
 

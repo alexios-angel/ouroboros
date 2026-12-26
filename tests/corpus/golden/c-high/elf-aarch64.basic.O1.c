@@ -14,10 +14,9 @@ uint64_t gcd(uint64_t param_1, uint32_t param_2)
 {
     if (param_2 == 0) return param_1;
     uint32_t local_1 = param_1;
-    while (1) {
-        uint32_t local_2 = param_2 == 0 ? 0 : local_1 / param_2;
+    uint32_t local_2;
+    while (local_1 != (local_2 = param_2 == 0 ? 0 : local_1 / param_2) * param_2) {
         uint32_t local_3 = local_1 - local_2 * param_2;
-        if (local_1 == local_2 * param_2) break;
         local_1 = param_2;
         param_2 = local_3;
     }

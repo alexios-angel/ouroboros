@@ -17,11 +17,11 @@ int32_t looped(int32_t param_1)
         local_1 += local_2;
     }
     int32_t local_3;
-    while (1) {
+    while (local_1 >= 10) {
         local_3 = local_1 - 1;
-        if (local_1 < 10) break;
         local_1 = local_3;
     }
+    local_3 = local_1 - 1;
     while (param_1 - 1 != 0xffffffff) {
         local_3 += param_1 - 1;
         param_1--;
