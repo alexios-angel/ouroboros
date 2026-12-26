@@ -12,7 +12,7 @@ a test that each of several ways ends with.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence, Set
+from collections.abc import Callable, Iterable, Sequence, Set
 from itertools import chain
 from typing import cast
 
@@ -70,7 +70,7 @@ def recall(region: Region) -> bool:
     variable on another way; whether any was."""
     webs = webs_of(region)
     changed = False
-    for block, known in known_in(region).items():
+    for block, known in known_in(region, found_by).items():
         for edge, found in zip(successor_edges(block), found_by(block), strict=True):
             changed |= handed_back(edge, (*known, *found), webs)
     return changed
@@ -82,7 +82,7 @@ def spell_out(region: Region) -> bool:
     used for has nothing to do with it. `recall` hands `n` on again where that goes on."""
     found = [
         (op, index, value)
-        for block, known in known_in(region).items()
+        for block, known in known_in(region, found_by).items()
         for zeros in [{variable for variable, number in known if number == 0}]
         for op in (block.ops if zeros else ())
         for index, value in enumerate(op.operands)
@@ -105,10 +105,13 @@ def webs_of(region: Region) -> Joined:
     return webs
 
 
-def known_in(region: Region) -> dict[Block, Known]:
-    """The variables that are known to be numbers in each block."""
+def known_in[T](
+    region: Region, found_by: Callable[[Block], list[tuple[T, ...]]]
+) -> dict[Block, tuple[T, ...]]:
+    """What is known in each block of what `found_by` says that the test at the end of one
+    finds, for each way on from there."""
     tree = DominatorTree(region)
-    known: dict[Block, Known] = {tree.order[0]: ()}
+    known: dict[Block, tuple[T, ...]] = {tree.order[0]: ()}
     # A block comes after the ones that control has to come through to get there.
     for block in tree.order:
         here = known[block]

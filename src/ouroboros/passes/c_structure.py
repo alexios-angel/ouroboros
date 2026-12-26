@@ -31,6 +31,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import c
 from ouroboros.dialects.pcode import BranchIndOp
+from ouroboros.passes.answered import answer_tests
 from ouroboros.passes.c_idioms import jumps
 from ouroboros.passes.c_raise import Raiser
 from ouroboros.passes.c_variables import away
@@ -594,7 +595,7 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     if any(isinstance(op, BranchIndOp) for op in body.walk()):
         return None
     straighten(body)
-    if follow_stored(body, context.analysis.program) | spell_out(body):
+    if follow_stored(body, context.analysis.program) | answer_tests(body) | spell_out(body):
         simplify(body)
         straighten(body)
     while unthread(body):
