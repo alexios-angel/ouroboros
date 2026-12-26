@@ -559,6 +559,22 @@ def test_what_is_counted_from_an_object_is_measured_from_its_start(known: Addres
     assert far(known, 0x2010, 0x2020)[0][-1] == ("at_2000", 15, None)
 
 
+def test_a_number_worked_out_from_an_address_is_measured_from_that(known: Addresses) -> None:
+    # `p + 4 - table`, as `p` less an address before the table that no instruction makes.
+    known.made = {0x9000}
+    region = less(0x1FFC, 0x9000)
+    assert not name_addresses(region, known, 8)
+    known.merged = {0x2000, 0x2010, 0x1F00}
+    assert name_addresses(region, known, 8)
+    assert named(region)[-1] == ("table", 0, None)
+    [ended] = [op for op in region.walk() if isinstance(op, ReturnOp)]
+    sides = match(ended.values[0], "INT_ADD")
+    assert sides is not None and constant(sides[1]) == 4
+    # One too far from any the code makes is a number.
+    known.merged = {0x203F}
+    assert not name_addresses(less(0x1FFC, 0x9000), known, 8)
+
+
 def test_texts_of_one_object_nothing_is_measured_from_stay_texts(known: Addresses) -> None:
     known.made = {0x2010}
     region = Region([less(0, 0x2010).detach_block(0) for _ in range(2)])

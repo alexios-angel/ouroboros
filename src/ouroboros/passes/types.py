@@ -24,7 +24,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.analysis.objects import PAGE, Object, counted_from, object_at
+from ouroboros.analysis.objects import NEAR, PAGE, Object, counted_from, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
@@ -120,6 +120,12 @@ class Addresses:
     def is_made(self, address: int) -> bool:
         """Whether a number is an address because the function's code makes it as one."""
         return self.surely or address in self.made or address & ~PAGE in self.pages
+
+    def nearest_merged(self, address: int) -> int | None:
+        """The address the code makes that a number was worked out from: `p + 4 - a` is held
+        as `p` less what lies before `a`."""
+        near = [one for one in self.merged if abs(one - address) <= NEAR]
+        return min(near, key=lambda one: abs(one - address), default=None)
 
     def is_moved(self, address: int) -> bool:
         """Whether a number lies in an object after an address the function's code makes in it:
@@ -499,9 +505,10 @@ def _less_an_address(op: Compute, known: Addresses, pointer: int) -> bool:
     if whole is None or size_of(whole[0]) != pointer or (whole[1] and constant(whole[1])):
         return False
     address = -step % (1 << 8 * size)
-    if known.is_made(step) or not known.is_made(address):
+    taken = address if known.is_made(address) else known.nearest_merged(address)
+    if known.is_made(step) or taken is None:
         return False
-    start = _measured_from(whole[0], address, known)
+    start = _measured_from(whole[0], taken, known)
     named = known.symbol(ConstOp.of(start, pointer).result, False)
     if named is None:
         return False
