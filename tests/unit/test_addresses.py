@@ -6,7 +6,7 @@ from collections.abc import Callable
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import pytest
 from xdsl.dialects import cf
@@ -43,6 +43,7 @@ from ouroboros.passes.types import (
     name_bases,
     recover_types,
     split_accesses,
+    width_reached,
 )
 from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS, Varnode
 
@@ -221,6 +222,71 @@ def test_only_what_an_index_is_added_to_is_counted_from_the_array_after_it(
         assert isinstance(named, ConstOp)
     else:
         assert isinstance(named, high.SymbolOp) and said(named) == ("nums", -4, None)
+
+
+def filled(start: int, before: int, width: int, first: str) -> Region:
+    """`*(start + i) = v; *(before + i + n) = v;`, with `n` added `first`, `last` or not at
+    all, and `width` bytes at each; the last 4 are read."""
+    block = Block(arg_types=[int_type(8), int_type(8), int_type(width)])
+    i, n, value = block.args
+
+    def add(left: SSAValue, right: SSAValue | int) -> SSAValue:
+        if isinstance(right, int):
+            block.add_op(made := ConstOp.of(right, 8))
+            right = made.result
+        block.add_op(total := compute(INT_ADD, [left, right], 8))
+        return total.result
+
+    block.add_op(StoreOp.of(add(i, start), value))
+    last = add(add(i, n), before) if first == "first" else add(i, before)
+    last = add(last, n) if first == "last" else last
+    block.add_op(LoadOp.of(last, width) if width == 4 else StoreOp.of(last, value))
+    return Region(block)
+
+
+@pytest.mark.parametrize(
+    ("start", "before", "width", "first", "whole"),
+    [
+        # The last piece of what goes on for `n` from `i`, whichever is added first.
+        (0x2010, 0x2008, 8, "last", ("text", -8, None)),
+        (0x2010, 0x2008, 8, "first", ("text", -8, None)),
+        (0x2010, 0x200C, 4, "last", ("text", -4, None)),
+        # It ends elsewhere, nothing begins there, or `i` is never added to the start.
+        (0x2010, 0x200C, 8, "last", None),
+        (0x2018, 0x2010, 8, "last", None),
+        (0x2000, 0x2008, 8, "last", None),
+    ],
+)
+def test_the_last_piece_of_a_block_is_in_the_object_the_first_is_in(
+    known: Addresses, start: int, before: int, width: int, first: str, whole: Any
+) -> None:
+    region = filled(start, before, width, first)
+    name_bases(region, known, 8)
+    assert named(region) == ([] if whole is None else [whole])
+
+
+def test_the_byte_before_an_array_is_no_object_for_a_block_to_end_at(known: Addresses) -> None:
+    # `text[i - 1]` is set as well as `text[i + n - 2]`, which ends where that begins.
+    region = filled(0x200F, 0x200E, 1, "last")
+    known.object_at = lambda at: Object(at, 1, "gap") if at < 0x2010 else TWO[1]
+    known.counted_from = lambda address, step, by_letter: TWO[1]
+    name_bases(region, known, 8)
+    assert named(region) == [("text", -1, None), ("text", -2, None)]
+
+
+def test_an_address_kept_or_reached_in_two_widths_has_none() -> None:
+    block = Block(arg_types=[int_type(8), int_type(4), int_type(8)])
+    address, value, pointer = block.args
+    assert width_reached(address) == 0
+    block.add_op(StoreOp.of(address, pointer))
+    assert (width_reached(address), width_reached(pointer)) == (8, 0)
+    block.erase_op(cast(Operation, block.last_op))
+    block.add_op(StoreOp.of(address, value))
+    assert width_reached(address) == 4
+    block.add_op(LoadOp.of(address, 4))
+    assert width_reached(address) == 4
+    block.add_op(StoreOp.of(address, address))
+    assert width_reached(address) == 0
 
 
 def test_an_address_inside_the_frame_is_written_out_wherever_it_is_used() -> None:

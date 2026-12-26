@@ -323,9 +323,46 @@ def is_letter(value: SSAValue, seen: Set[SSAValue] = frozenset()) -> bool:
     return is_letter(inner[0], seen) if inner else known is not None and known >> 7 == 0
 
 
+def width_reached(address: SSAValue) -> int:
+    """How many bytes are read or written wherever a value is the address of that, or 0 where
+    it is something else as well or the widths differ."""
+    widths = set()
+    for use in address.uses:
+        op, width = use.operation, 0
+        if isinstance(op, LoadOp):
+            width = size_of(op.result)
+        elif isinstance(op, StoreOp) and use.index == 0:
+            width = size_of(op.value)
+        widths.add(width)
+    return widths.pop() if len(widths) == 1 else 0
+
+
+def last_piece(op: Compute, known: Addresses, begun: Set[tuple[SSAValue, int]]) -> Object | None:
+    """The object whose first `i + n` bytes end with what is reached at `i + n` past the address
+    in `op`: the last 8 of `memset(a + i, 0, n)` are written at `a - 8 + i + n`. The function
+    has to add `i` to the start of `a` as well, as whatever ends right before `a` is no array
+    of one item that takes two indexes."""
+    address = cast(int, constant(op.operands[1]))
+    use = op.result.get_unique_use()
+    total, indexes = op.result, [op.operands[0], *(match(op.operands[0], "INT_ADD") or ())]
+    if use is not None and isinstance(use.operation, Compute):
+        total = use.operation.result if match(use.operation.result, "INT_ADD") else total
+    start = address + width_reached(total)
+    if start == address or not any((index, start) in begun for index in indexes):
+        return None
+    whole = known.object_at(start)
+    return whole if whole is not None and whole.address == start else None
+
+
 def name_bases(region: Region, known: Addresses, pointer: int) -> bool:
     """Name each address an index is added to that lies right before an object it is one of."""
     changed = False
+    sums = [
+        op.operands
+        for op in ops_of(region)
+        if isinstance(op, Compute) and name_of(op.result) == "INT_ADD"
+    ]
+    begun = {(index, start) for index, by in sums if (start := constant(by)) is not None}
     known.merged = known.made - {
         constant(op.result) for op in ops_of(region) if isinstance(op, ConstOp)
     }
@@ -340,7 +377,8 @@ def name_bases(region: Region, known: Addresses, pointer: int) -> bool:
         # What is counted down from an address is before it.
         if step is None or step >> 31 or match(op.operands[0], "INT_2COMP"):
             continue
-        whole = known.counted_from(address, step, is_letter(times[0] if times else op.operands[0]))
+        letter = is_letter(times[0] if times else op.operands[0])
+        whole = known.counted_from(address, step, letter) or last_piece(op, known, begun)
         if whole is not None:
             named = high.SymbolOp.build(
                 properties={"address": IntAttr(address), **known.part(whole, address)},
