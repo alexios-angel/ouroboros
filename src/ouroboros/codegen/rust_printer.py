@@ -14,7 +14,8 @@ from xdsl.dialects import cf, scf
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.codegen.printer import BINARY, Printer, bits_of, is_poison
+from ouroboros.codegen.expression_printer import BINARY, is_poison
+from ouroboros.codegen.printer import Printer, bits_of
 from ouroboros.codegen.spelling import EQUALITY, INDENT, PRIMARY, UNARY, quote
 from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import register_emitter

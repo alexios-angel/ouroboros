@@ -22,7 +22,8 @@ from ouroboros.codegen.c_spelling import (
     structure_lines,
 )
 from ouroboros.codegen.elements import settled
-from ouroboros.codegen.printer import Pointer, Printer
+from ouroboros.codegen.expression_printer import Pointer
+from ouroboros.codegen.printer import Printer
 from ouroboros.codegen.spelling import INDENT, LOOSEST, PRIMARY, UNARY, quote
 from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import register_emitter
