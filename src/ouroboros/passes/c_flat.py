@@ -4,7 +4,7 @@ A machine, a macro or a puzzle nests what can stand side by side, and writes twi
 stand once. Here two tests of which one stands in the other, and which choose nothing else, are
 one `a && b`, and a way out that a loop begins with, or a `do` ends with, is a part of the
 loop's test. A way that changes nothing is not written. Two tests that lead to the same are one
-`a || b`, and what both arms of an `if` end with comes after it.
+`a || b`, and what both arms of an `if` begin or end with comes before or after it.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from ouroboros.passes.c_variables import (
     last_calls,
     settings,
     swapped,
+    told,
     work_of,
 )
 from ouroboros.passes.context import FunctionContext
@@ -117,6 +118,26 @@ def ended_alike(branch: c.IfOp) -> bool:
     Rewriter.erase_op(other)
     last.detach()
     Rewriter.insert_op(last, InsertPoint.after(branch))
+    emptied(branch.then.block)
+    return True
+
+
+def began_alike(branch: c.IfOp) -> bool:
+    """`if (t) { s; a; } else { s; b; }` as `s; if (t) { a; } else { b; }`, where `t` does
+    nothing but ask, and nothing that `s` changes."""
+    first, other = branch.then.block.first_op, branch.otherwise.block.first_op
+    if first is None or other is None or not nests(branch) or not equal(first, other):
+        return False
+    asked, work = list(branch.cond.walk()), list(first.walk())
+    sets = [op for op in work if isinstance(op, c.AssignOp | c.StepOp)]
+    places = {op.operands[0] for op in sets}
+    # No one but the function itself sees what a variable holds.
+    seen = [op for op in work if op not in sets or not variable(op.operands[0])]
+    if effects(asked) or any(told(op, seen) or places & set(op.operands) for op in asked):
+        return False
+    Rewriter.erase_op(other)
+    first.detach()
+    Rewriter.insert_op(first, InsertPoint.before(branch))
     emptied(branch.then.block)
     return True
 
@@ -495,7 +516,7 @@ def flattened(op: Operation, ends: Set[Operation]) -> bool:
     if isinstance(op, c.ExprOp):
         return kept_else(op) or passed_on(op)
     if isinstance(op, c.IfOp):
-        if leapt(op) or joined(op) or ended_alike(op):
+        if leapt(op) or joined(op) or ended_alike(op) or began_alike(op):
             return True
         return one_value(op) or either(op, ends) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):

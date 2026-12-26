@@ -2,6 +2,7 @@
 its blocks did."""
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -275,6 +276,41 @@ ALIKE = {
         " = 7; ((uint32_t *)m)[1] = 4; g = 3; } else { g = 6; } return (int32_t)g;"
     ),
 }
+BEGUN = {
+    # What both arms begin with comes before the test,
+    "g = 1; if (a > 3) { h = b; m[1] = 4; } else { h = b; m[2] = b; g = 7; } return g;": (
+        "g = 1; h = param_2; if (param_1 > 3) { ((uint32_t *)m)[1] = 4; } else { ((uint32_t "
+        "*)m)[2] = param_2; g = 7; } return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) { h = b * 3; m[1] = 5; g = 4; } else { h = b * 3; m[1] = 5; m[2] = b; } "
+    "return g;": (
+        "g = 1; h = param_2 * 3; ((uint32_t *)m)[1] = 5; if (param_1 > 3) { g = 4; } else { "
+        "((uint32_t *)m)[2] = param_2; } return (int32_t)g;"
+    ),
+    "g = 1; if (a > 3) { h = b; } else { h = b; m[2] = b; g = 7; } return g;": (
+        "g = 1; h = param_2; if (param_1 <= 3) { ((uint32_t *)m)[2] = param_2; g = 7; } return "
+        "(int32_t)g;"
+    ),
+    "h = a; if (h > 3) { g = b; m[1] = 4; } else { g = b; m[2] = b; h = 7; } return h;": (
+        "h = param_1; g = param_2; if ((int32_t)h > 3) { ((uint32_t *)m)[1] = 4; } else { "
+        "((uint32_t *)m)[2] = param_2; h = 7; } return (int32_t)h;"
+    ),
+    # after which what is left may be one test,
+    "g = 1; if (a > 3) { h = b; } else { h = b; if (b < 1) { m[2] = b; g = 7; } } return g;": (
+        "g = 1; h = param_2; if (param_1 <= 3 && param_2 < 1) { ((uint32_t *)m)[2] = param_2; "
+        "g = 7; } return (int32_t)g;"
+    ),
+    # but not where the test asks what it sets, or that would take an `else if` a level deeper.
+    "g = a; h = 1; if (g > 3) { g = b; m[1] = 4; } else { g = b; m[2] = b; h = 7; } return h;": (
+        "g = param_1; h = 1; if ((int32_t)g > 3) { g = param_2; ((uint32_t *)m)[1] = 4; } else "
+        "{ g = param_2; ((uint32_t *)m)[2] = param_2; h = 7; } return (int32_t)h;"
+    ),
+    "g = 1; if (a > 3) { h = 2; } else if (a < 1) { h = b; m[2] = b; g = 6; } else { h = b; g = "
+    "7; } return g;": (
+        "g = 1; if (param_1 > 3) { h = 2; } else if (param_1 < 1) { h = param_2; ((uint32_t "
+        "*)m)[2] = param_2; g = 6; } else { h = param_2; g = 7; } return (int32_t)g;"
+    ),
+}
 SAME = {
     # A way that adds nothing, or sets a place to what it is, is not written,
     "g = a; int x = 0; if (a > 3) x = b; else if (a == 0) x = b + 1; g += x; return g;": (
@@ -361,6 +397,7 @@ TABLES = {
     "rows": ROWS,
     "choices": CHOICES,
     "alike": ALIKE,
+    "begun": BEGUN,
     "same": SAME,
     "known": KNOWN,
 }
@@ -396,6 +433,33 @@ def test_a_number_known_only_where_nothing_sets_the_variable_or_jumps_in() -> No
     assert "v = 6" not in known_arm(lambda f, x: f.statement(f.call("g", f.read(x))))
     assert "v = 6" in known_arm(lambda f, x: f.statement(f.assign(x, f.call("g"))))
     assert "v = 6" in known_arm(lambda f, x: f.label("L"))
+
+
+def asked_and_begun(asks: str, sets: str) -> bool:
+    """Whether what both arms begin with comes before the test: `asks` says what the test
+    reads or calls, and `sets` what they set or call."""
+    f = Built()
+    kept, shared = f.local("v"), f.local("w")
+    f.statement(f.call("h", f.add(c.AddrOp(operands=[shared], result_types=[c.PointerType(U32)]))))
+    test = f.call("t") if asks == "calls" else f.read({"v": kept, "w": shared}[asks])
+
+    def arm(callee: str) -> None:
+        if sets == "calls":
+            f.statement(f.call("s"))
+        else:
+            f.statement(f.assign({"v": kept, "w": shared}[sets], f.const(3)))
+        f.statement(f.call(callee))
+
+    either(f, test, partial(arm, "a"), partial(arm, "b"))
+    return "else { b(); }" in " ".join(f.printed("c_flat").split())
+
+
+def test_what_both_arms_begin_with_comes_first_where_the_test_cannot_tell() -> None:
+    # A variable that something else was told of may be what a call changes.
+    assert asked_and_begun("v", "w") and asked_and_begun("w", "v") and asked_and_begun("v", "calls")
+    assert not asked_and_begun("v", "v") and not asked_and_begun("w", "w")
+    assert not asked_and_begun("w", "calls")
+    assert not asked_and_begun("calls", "v") and not asked_and_begun("calls", "calls")
 
 
 def ways_out() -> Built:

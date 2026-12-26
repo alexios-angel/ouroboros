@@ -238,11 +238,10 @@ uint64_t collatz(uint64_t param_1)
 {
     uint32_t local_1 = 0;
     while (param_1 != 1) {
+        local_1++;
         if (((uint8_t)param_1 & 0x1) != 0) {
-            local_1++;
             param_1 = param_1 * 3 + 1;
         } else {
-            local_1++;
             param_1 >>= 1;
         }
     }
