@@ -183,8 +183,8 @@ pub(crate) fn steps_from(function: &Function, value: ValueId) -> Result<Steps, S
         sums_with(function, one, &mut totals);
         totals.retain(|total| *total != one);
         for total in &totals {
-            for step in weights(function, *total, one, DEPTH)?.into_values() {
-                found = both(found, Some((step, step)));
+            for (index, step) in weights(function, *total, one, DEPTH)? {
+                found = both(found, index.map(|_| (step, step)));
             }
         }
         for argument in carried(function, one)? {
@@ -273,20 +273,38 @@ fn run(function: &Function, walk: ValueId, address: ValueId) -> Result<i64, Stop
     Ok(step.saturating_mul(times))
 }
 
+/// `begun`: how many bytes from an address on an object goes at the least
+/// that is indexed from it: `line[i + 80]` is past the first 80 of `line`.
+pub(crate) fn begun(function: &Function, address: ValueId) -> Result<i64, Stop> {
+    let mut totals = Vec::new();
+    sums_with(function, address, &mut totals);
+    let mut found = 0;
+    for total in totals.into_iter().filter(|total| *total != address) {
+        let past = weights(function, total, address, DEPTH)?.remove(&None);
+        found = past.map_or(0, |past| past.saturating_add(1)).max(found);
+    }
+    Ok(found)
+}
+
 /// `weights`: by how much `value` grows with each thing it is worked out
-/// from, `base` left out: `8 * k + k` by nine with `k`.
+/// from, `base` left out: `8 * k + k` by nine with `k`. The number it has
+/// besides is that of None.
 fn weights(
     function: &Function,
     value: ValueId,
     base: ValueId,
     depth: u32,
-) -> Result<FxHashMap<ValueId, i64>, Stop> {
+) -> Result<FxHashMap<Option<ValueId>, i64>, Stop> {
     let mut found = FxHashMap::default();
-    if value == base || function.constant(value).is_some() {
+    if let Some(known) = function.constant(value) {
+        found.insert(None, signed(known, function.size_of(value)?)?);
+        return Ok(found);
+    }
+    if value == base {
         return Ok(found);
     }
     let Some((parts, times)) = parts_of(function, value)?.filter(|_| depth > 0) else {
-        found.insert(value, 1);
+        found.insert(Some(value), 1);
         return Ok(found);
     };
     for part in parts {

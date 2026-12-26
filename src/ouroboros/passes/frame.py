@@ -176,7 +176,8 @@ def steps_from(value: SSAValue) -> set[int]:
     reached = [value]
     for one in reached:
         totals = [total for total in _sums_with(one) if total is not one]
-        found.update(step for total in totals for step in weights(total, one).values())
+        steps = [weights(total, one) for total in totals]
+        found.update(each[index] for each in steps for index in each if index is not None)
         carried = list(_carried(one))
         found.update(step for argument in carried for step in _strides(argument))
         reached += [new for new in dict.fromkeys(totals + carried) if new not in reached]
@@ -201,12 +202,22 @@ def _strides(argument: SSAValue) -> Iterator[int]:
             yield sum(numbers)
 
 
-def weights(value: SSAValue, base: SSAValue, depth: int = 12) -> dict[SSAValue, int]:
+def begun(address: SSAValue) -> int:
+    """How many bytes from an address on an object goes at the least that is indexed from it:
+    `line[i + 80]` is past the first 80 of `line`."""
+    totals = [total for total in _sums_with(address) if total is not address]
+    return max((weights(total, address).get(None, -1) + 1 for total in totals), default=0)
+
+
+def weights(value: SSAValue, base: SSAValue, depth: int = 12) -> dict[SSAValue | None, int]:
     """By how much `value` grows with each thing it is worked out from, `base` left out:
-    `8 * k + k` by nine with `k`."""
+    `8 * k + k` by nine with `k`. The number it has besides is that of None."""
     # ponytail: what is deeper than this counts as one thing, which gives too small a step.
-    found: dict[SSAValue, int] = {}
-    if value is base or constant(value) is not None:
+    found: dict[SSAValue | None, int] = {}
+    known = constant(value)
+    if known is not None:
+        return {None: _signed(known, size_of(value))}
+    if value is base:
         return found
     parts, times = [value], 1
     if (sides := match(value, "INT_ADD")) is not None:
@@ -457,12 +468,12 @@ class Slots:
         """What is left in memory, once `into_variables` is done."""
         held = {at: size for at, size in self.direct.items() if self.in_memory(at, size)}
         stops = {at: self.reach(at) for at in self.escaped}
-        # What a call or a loop may write is of one object, as far as to what is kept for the
-        # caller.
+        # What a call or a loop may write, or an index begins past, is of one object, as far
+        # as to what is kept for the caller.
         kept = sorted(self.kept)
         for value, at in self.addresses.items():
             if at in stops:
-                size = max(written(value), filled(value))
+                size = max(written(value), filled(value), begun(value))
                 end = max(at + size, self.walked.get(at, at))
                 stops[at] = max(stops[at], min(end, self.next_of(kept, at)))
         return objects_of(stops, self.addresses, held, word, boundary)

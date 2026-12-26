@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 use crate::Stop;
 use crate::carried::{Carried, More, Place};
 use crate::dialect::{compute, constant_of, write_of};
-use crate::frame_sums::{Steps, both, filled, gather_constants, steps_from};
+use crate::frame_sums::{Steps, begun, both, filled, gather_constants, steps_from};
 use crate::function::{Function, NewOp, Use, ValueId};
 use crate::kinds::opcode::{INT_ADD, INT_EQUAL, INT_LESS, INT_LESSEQUAL, INT_NOTEQUAL};
 use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
@@ -355,9 +355,9 @@ fn next_of<'a>(offsets: impl IntoIterator<Item = &'a i64>, offset: i64) -> i64 {
     later.copied().unwrap_or(if offset < 0 { 0 } else { FAR })
 }
 
-/// `written` and `filled`, for the addresses at each offset: how many bytes
-/// from there on the calls they are given to say they may write, or a loop
-/// does.
+/// `written`, `filled` and `begun`, for the addresses at each offset: how
+/// many bytes from there on the calls they are given to say they may write,
+/// or a loop does, or an index begins past.
 fn written_from(
     function: &Function,
     addresses: &Addresses,
@@ -365,10 +365,8 @@ fn written_from(
 ) -> Result<FxHashMap<i64, i64>, Stop> {
     let mut found: FxHashMap<i64, i64> = FxHashMap::default();
     for (value, offset) in &addresses.found {
-        found.insert(
-            *offset,
-            filled(function, *value)?.max(known(&found, *offset)),
-        );
+        let least = filled(function, *value)?.max(begun(function, *value)?);
+        found.insert(*offset, least.max(known(&found, *offset)));
         for reader in function.readers(*value) {
             let More::Named(name) = function.carried(reader.op)?.more else {
                 continue;
