@@ -150,9 +150,6 @@ class PcodeRaiser(Expressions):
         return self.finished(statements, self.function.sym_name, self.returns(ops))
 
 
-_NESTS = (clike.IfOp, clike.WhileOp, clike.DoOp, clike.ForOp, clike.SwitchOp)
-
-
 def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
     """How hard statements are to follow: one for each jump, and for each test and loop one
     and one more for each it stands in; and how many operations they are."""
@@ -160,7 +157,7 @@ def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
     size = 0
     for op in chain.from_iterable(block.ops for block in region.blocks):
         size += 1
-        deeper = isinstance(op, _NESTS)
+        deeper = isinstance(op, clike.Nest)
         points += 1 + depth if deeper else isinstance(op, clike.GotoOp)
         for inner in op.regions:
             more = tangle(inner, depth + deeper)

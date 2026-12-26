@@ -26,7 +26,6 @@ from ouroboros.passes.clike.expressions import (
 
 # What a `for` steps its counter by.
 STEPS = frozenset({"+", "-", "*", "/", "<<", ">>"})
-LOOPS = (clike.WhileOp, clike.DoOp, clike.ForOp)
 
 
 def taken(block: Block) -> list[Operation]:
@@ -40,9 +39,11 @@ def taken(block: Block) -> list[Operation]:
 def target(jump: Operation) -> Operation | None:
     """The loop or `switch` a `break` leaves, or the loop a `continue` goes on with, or any
     other statement stands in."""
-    catches = (*LOOPS, clike.SwitchOp) if isinstance(jump, clike.BreakOp) else LOOPS
+    ends_a_switch = isinstance(jump, clike.BreakOp)
     holder = jump.parent_op()
-    while holder is not None and not isinstance(holder, catches):
+    while holder is not None and not (
+        isinstance(holder, clike.Loop) or (ends_a_switch and isinstance(holder, clike.SwitchOp))
+    ):
         holder = holder.parent_op()
     return holder
 
@@ -119,7 +120,7 @@ def assignment(statement: Operation | None) -> clike.AssignOp | None:
     return found if isinstance(found, clike.AssignOp) and not found.op.data else None
 
 
-def work_of(assign: clike.AssignOp | clike.StepOp) -> list[Operation]:
+def work_of(assign: clike.Store) -> list[Operation]:
     """What works out the value a statement sets a place to, and which place that is."""
     block = assign.parent_block()
     assert block is not None
@@ -127,15 +128,10 @@ def work_of(assign: clike.AssignOp | clike.StepOp) -> list[Operation]:
 
 
 def holds_statements(block: Block) -> bool:
-    holder = block.parent_op()
-    region = block.parent_region()
-    if isinstance(holder, clike.FuncOp):
-        return True
-    if isinstance(holder, clike.IfOp):
-        return region is not holder.cond
-    if isinstance(holder, LOOPS):
-        return region is holder.body
-    return isinstance(holder, clike.SwitchOp) and region is not holder.value
+    holder, region = block.parent_op(), block.parent_region()
+    if isinstance(holder, clike.Nest):
+        return any(region is body for body in holder.bodies)
+    return isinstance(holder, clike.FuncOp)
 
 
 def statement_blocks(module: Operation) -> list[Block]:
@@ -162,16 +158,13 @@ def copied(op: Operation | None) -> SSAValue | None:
     return value.owner.place if isinstance(value.owner, clike.ReadOp) else None
 
 
-_AWAY = (clike.ReturnOp, clike.BreakOp, clike.ContinueOp, clike.GotoOp)
-
-
 def away(op: Operation | None, ends: Set[Operation]) -> bool:
     """Whether none of the statements after `op` in its block runs: it goes elsewhere, as an
     `if` does whose arms both do, or is one of `ends`, the calls of functions that never
     come back."""
     if isinstance(op, clike.IfOp):
         return all(away(arm.block.last_op, ends) for arm in (op.then, op.otherwise))
-    return isinstance(op, _AWAY) or op in ends
+    return isinstance(op, clike.Leave) or op in ends
 
 
 def closing(block: Block) -> Operation | None:
@@ -245,7 +238,7 @@ def nests(op: Operation) -> bool:
         holder = None if block is None else block.parent_op()
         alone = op.prev_op is None and op.next_op is None
         return not (alone and isinstance(holder, clike.IfOp) and block is holder.otherwise.block)
-    return isinstance(op, (*LOOPS, clike.SwitchOp, clike.SelectOp))
+    return isinstance(op, clike.Nest | clike.SelectOp)
 
 
 def depth(block: Block) -> int:

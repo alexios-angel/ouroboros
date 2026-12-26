@@ -24,7 +24,6 @@ from ouroboros.passes.clike.leaps import onward
 from ouroboros.passes.clike.liveness import Lives, lives_of
 from ouroboros.passes.clike.loops import promoted
 from ouroboros.passes.clike.statements import (
-    LOOPS,
     assignment,
     away,
     depth,
@@ -59,7 +58,7 @@ def goes_on(statement: Operation) -> Operation | None:
         jump = isinstance(after, clike.BreakOp | clike.ContinueOp | clike.ReturnOp)
         return after if jump and (value is None or len(list(tree(value))) <= SHORT) else None
     holder = statement.parent_op()
-    if isinstance(holder, LOOPS):
+    if isinstance(holder, clike.Loop):
         return clike.ContinueOp()
     if isinstance(holder, clike.FuncOp) and isinstance(holder.returns, clike.VoidType):
         return clike.ReturnOp(regions=[Region()])
@@ -243,7 +242,7 @@ def straight_on(leap: clike.GotoOp, function: clike.FuncOp) -> None:
     if comes_next(leap, leap):
         Rewriter.erase_op(leap)
         emptied(held)
-    elif isinstance(holder, (*LOOPS, clike.SwitchOp)) and comes_next(leap, holder):
+    elif isinstance(holder, clike.Loop | clike.SwitchOp) and comes_next(leap, holder):
         Rewriter.replace_op(leap, clike.BreakOp())
     else:
         return

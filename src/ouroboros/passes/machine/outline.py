@@ -64,7 +64,7 @@ from ouroboros.passes.clike.expressions import drop, variable
 from ouroboros.passes.clike.liveness import unset_at
 from ouroboros.passes.clike.numbers import REAL, Kind, fit
 from ouroboros.passes.clike.signatures import callee_named
-from ouroboros.passes.clike.statements import LOOPS, assignment, jumps, onward, target
+from ouroboros.passes.clike.statements import assignment, jumps, onward, target
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.machine.evaluate import Answer, Machine, Memory, Ran, clobber, own
 from ouroboros.sleigh.language import DecodeError
@@ -123,10 +123,7 @@ _C_WORDS = {
 }  # fmt: skip
 _BRANCHES = {code for code, name in OPCODES.items() if name in ("BRANCH", "CBRANCH")}
 
-_STATEMENTS = (
-    clike.ExprOp, clike.ReturnOp, clike.IfOp, clike.WhileOp, clike.DoOp, clike.SwitchOp,
-    clike.BreakOp, clike.ContinueOp, clike.GotoOp, clike.LabelOp, clike.CommentOp,
-)  # fmt: skip
+
 _TRIVIAL = (
     clike.ConstOp,
     clike.NameOp,
@@ -137,10 +134,7 @@ _TRIVIAL = (
 )
 # What work must hold to be worth a call: a branch, a loop or a read of memory. A call
 # of a function that only adds or multiplies reads no better than the sum or product.
-_WORTH = (
-    clike.IfOp, clike.WhileOp, clike.DoOp, clike.SwitchOp, clike.SelectOp, clike.DerefOp,
-    clike.SubscriptOp, clike.MemberOp,
-)  # fmt: skip
+_WORTH = (clike.Nest, clike.SelectOp, clike.DerefOp, clike.SubscriptOp, clike.MemberOp)
 
 
 class _Impure(Exception):
@@ -206,9 +200,9 @@ def c_words(ops: Iterable[Operation]) -> Counter[str]:
             words[_C_WORDS[op.op.data]] += 1
         elif isinstance(op, clike.ReadOp) and not variable(op.place):
             words["load"] += not isinstance(clike.held(op.place), clike.ArrayType)
-        elif isinstance(op, clike.AssignOp | clike.StepOp) and not variable(op.place):
+        elif isinstance(op, clike.Store) and not variable(op.place):
             words["store"] += 1
-        elif isinstance(op, LOOPS):
+        elif isinstance(op, clike.Loop):
             words.update(("loop", "branch"))
         elif isinstance(op, clike.IfOp | clike.SwitchOp | clike.SelectOp | clike.CallOp):
             words["call" if isinstance(op, clike.CallOp) else "branch"] += 1
@@ -379,13 +373,13 @@ def index_of(analysis: Analysis) -> Index:
 # Which statements are needed
 
 
-def statement(op: Operation) -> bool:
-    return isinstance(op, _STATEMENTS)
+def statements_of(ops: Iterable[Operation | None]) -> list[Operation]:
+    return [op for op in ops if isinstance(op, clike.Statement)]
 
 
 def holder(op: Operation) -> Operation:
     """The statement an operation is part of, or itself if it is one."""
-    while not statement(op):
+    while not isinstance(op, clike.Statement):
         op = cast(Operation, op.parent_op())
     return op
 
@@ -405,7 +399,7 @@ def set_places(op: Operation) -> list[SSAValue]:
     return [
         inner.place
         for inner in own_ops(op)
-        if isinstance(inner, clike.AssignOp | clike.StepOp) and variable(inner.place)
+        if isinstance(inner, clike.Store) and variable(inner.place)
     ]
 
 
@@ -422,7 +416,7 @@ def passed(jump: clike.GotoOp) -> Iterator[Operation]:
     while at is not None and not (isinstance(at, clike.LabelOp) and at.label == jump.label):
         later = at.next_op
         at = later or at.parent_op()
-        if at is not None and (at is later or isinstance(at, (*LOOPS, clike.SwitchOp))):
+        if at is not None and (at is later or isinstance(at, clike.Loop | clike.SwitchOp)):
             yield at
 
 
@@ -435,7 +429,7 @@ class Needs:
 
     def __init__(self, function: clike.FuncOp) -> None:
         self.function = function
-        self.statements = [op for op in function.walk() if statement(op)]
+        self.statements = statements_of(function.walk())
         self.setters: dict[SSAValue, list[Operation]] = {}
         # The `goto`s that pass each statement, and the label each goes to.
         self.passing: dict[Operation, list[Operation]] = {}
@@ -467,12 +461,11 @@ class Needs:
 
     def reasons(self, op: Operation, gone: set[Operation]) -> list[Operation]:
         """The statements a needed statement makes needed."""
-        holder = op.parent_op()
-        found = [holder] if holder is not None and statement(holder) else []
+        found = statements_of([op.parent_op()])
         for inner in own_ops(op):
             if inner not in gone:
                 found += [s for place in read_places(inner) for s in self.setters.get(place, [])]
-        if isinstance(op, (*LOOPS, clike.SwitchOp)):
+        if isinstance(op, clike.Loop | clike.SwitchOp):
             found += jumps(op, clike.BreakOp) + jumps(op, clike.ContinueOp)
         if op in self.labels:
             found.append(self.labels[op])
@@ -500,7 +493,7 @@ def acts(ops: Iterable[Operation]) -> bool:
     a store to a place that is not a variable."""
     return any(
         (isinstance(op, clike.CallOp) and op.pure is None)
-        or (isinstance(op, clike.AssignOp | clike.StepOp) and not variable(op.place))
+        or (isinstance(op, clike.Store) and not variable(op.place))
         for op in ops
     )
 
@@ -536,7 +529,7 @@ def owned(op: Operation, inside: set[Operation]) -> Iterable[Operation]:
 def in_a_loop(op: Operation) -> bool:
     holder = op.parent_op()
     while holder is not None:
-        if isinstance(holder, LOOPS):
+        if isinstance(holder, clike.Loop):
             return True
         holder = holder.parent_op()
     return False
@@ -548,7 +541,9 @@ def candidates(function: clike.FuncOp) -> list[Operation]:
     return [
         op
         for holder in function.walk()
-        if statement(holder) and not in_a_loop(holder) and not isinstance(holder, LOOPS)
+        if isinstance(holder, clike.Statement)
+        and not in_a_loop(holder)
+        and not isinstance(holder, clike.Loop)
         for op in own_ops(holder)
         if not isinstance(op, (*_TRIVIAL, clike.YieldOp))
         and len(op.results) == 1
@@ -598,7 +593,7 @@ def worth(ops: Iterable[Operation]) -> bool:
 def copied(top: Operation, dead: set[Operation], function: clike.FuncOp) -> bool:
     """Whether the work is all a function does, so that the call would be all that is
     left of it: the function is then a copy of the other, not a caller."""
-    left = [op for op in function.body.block.ops if statement(op) and op not in dead]
+    left = [op for op in statements_of(function.body.block.ops) if op not in dead]
     return len(left) == 1 and isinstance(left[0], clike.ReturnOp) and left[0].is_ancestor(top)
 
 
@@ -814,7 +809,7 @@ class Outliner:
     def seen(self, work: Work, runs: Sequence[Ran]) -> Seen | None:
         """What the tests saw of a piece of work, if enough of them knew its value."""
         ops = set(work.ops())
-        statements = [inner for op in work.dead for inner in op.walk() if statement(inner)]
+        statements = [inner for op in work.dead for inner in statements_of(op.walk())]
         found = Seen([], [], [], [], [], [])
         for test, run in enumerate(runs):
             value, variables, memory = run.seen.get(work.top, (None, {}, None))
@@ -1174,11 +1169,7 @@ class Atoms:
 
     def recipes(self) -> list[tuple[tuple[Any, ...], int]]:
         function = self.machine.function
-        places = [
-            op.results[0]
-            for op in function.body.block.ops
-            if isinstance(op, clike.LocalOp | clike.ParamOp)
-        ]
+        places = [op.results[0] for op in function.body.block.ops if isinstance(op, clike.Variable)]
         found: list[tuple[tuple[Any, ...], int]] = [
             (("op", place, symbol, number), 1 if (symbol, number) in self.pairs else 2)
             for place in self.inputs
@@ -1340,7 +1331,7 @@ class Span:
 
 def spans(function: clike.FuncOp) -> list[Span]:
     """Each run of statements of a block outside a loop that a call could stand for."""
-    whole = [op for op in function.body.block.ops if statement(op)]
+    whole = statements_of(function.body.block.ops)
     leaps = [op for op in function.walk() if isinstance(op, clike.GotoOp)]
     return [
         span
@@ -1356,7 +1347,7 @@ def outside_loops(function: clike.FuncOp) -> list[Block]:
     return [
         region.block
         for op in function.walk()
-        if not isinstance(op, LOOPS) and not in_a_loop(op)
+        if not isinstance(op, clike.Loop) and not in_a_loop(op)
         for region in op.regions
         if region.blocks
     ]
@@ -1364,7 +1355,7 @@ def outside_loops(function: clike.FuncOp) -> list[Block]:
 
 def runs_of(block: Block) -> Iterable[list[Operation]]:
     """Each run of at most `SPAN` statements of a block."""
-    statements = [op for op in block.ops if statement(op)]
+    statements = statements_of(block.ops)
     for start, stop in combinations(range(len(statements) + 1), 2):
         if stop - start <= SPAN:
             yield statements[start:stop]
@@ -1381,7 +1372,7 @@ def span_of(run: list[Operation], block: Block, leaps: Sequence[clike.GotoOp]) -
     labels = {op.label for op in ops if isinstance(op, clike.LabelOp)}
     if any((leap in inside) != (leap.label in labels) for leap in leaps):
         return None
-    set_here = dict.fromkeys(place for op in ops if statement(op) for place in set_places(op))
+    set_here = dict.fromkeys(place for op in statements_of(ops) for place in set_places(op))
     live = [place for place in set_here if read_outside(place, inside)]
     if len(live) > 1:
         return None
@@ -1419,7 +1410,7 @@ def span_seen(span: Span, runs: Sequence[Ran], program: ProgramDB) -> Seen | Non
     it did, the bytes it read, and how many times its statements ran."""
     ops = span.ops()
     inside = set(ops)
-    statements = [op for op in ops if statement(op)]
+    statements = statements_of(ops)
     found = Seen([], [], [], [], [], [])
     for test, run in enumerate(runs):
         start, end = run.marks.get(span.statements[0]), run.marks.get(span.end)

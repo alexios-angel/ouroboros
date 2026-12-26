@@ -106,7 +106,7 @@ def holders(value: SSAValue) -> set[SSAValue]:
 
 
 def variable(value: SSAValue) -> bool:
-    return isinstance(value.owner, clike.ParamOp | clike.LocalOp)
+    return isinstance(value.owner, clike.Variable)
 
 
 def base(value: SSAValue) -> SSAValue | None:
@@ -231,9 +231,7 @@ class Evidence:
 
 def gathered(function: clike.FuncOp) -> Evidence:
     evidence = Evidence()
-    declared = [
-        op for op in function.body.block.ops if isinstance(op, clike.ParamOp | clike.LocalOp)
-    ]
+    declared = [op for op in function.body.block.ops if isinstance(op, clike.Variable)]
     evidence.parent = {op.results[0]: op.results[0] for op in declared}
     for op in declared:
         place = op.results[0]

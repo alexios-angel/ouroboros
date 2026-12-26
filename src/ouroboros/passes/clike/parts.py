@@ -239,9 +239,7 @@ class Parts:
         self.function = function
         self.ends = ends
         self.order = [
-            op.results[0]
-            for op in function.body.block.ops
-            if isinstance(op, clike.ParamOp | clike.LocalOp)
+            op.results[0] for op in function.body.block.ops if isinstance(op, clike.Variable)
         ]
         self.places = frozenset(self.order)
         self.apart = frozenset(place for place in self.order if stays(place))
@@ -462,7 +460,7 @@ class Maker(TreeBuilder):
         used = dict.fromkeys(value for op in self.ops for value in op.operands)
         inner = {place: self.parameter(place) for place in part.handed}
         for place in used:
-            if place not in inner and isinstance(place.owner, clike.ParamOp | clike.LocalOp):
+            if place not in inner and isinstance(place.owner, clike.Variable):
                 inner[place] = self.own(place)
         for statement in part.ops:
             statement.detach()
@@ -536,7 +534,7 @@ class Maker(TreeBuilder):
             kind = clike.PointerType(kind.element)
         elif self.far(place):
             kind = clike.PointerType(kind)
-        properties = {"sym_name": cast(clike.ParamOp | clike.LocalOp, place.owner).sym_name}
+        properties = {"sym_name": cast(clike.Variable, place.owner).sym_name}
         param = clike.ParamOp(properties=properties, result_types=[clike.LValueType(kind)])
         self.emit(param)
         if self.far(place):
@@ -577,7 +575,7 @@ class Maker(TreeBuilder):
     def own(self, place: SSAValue) -> SSAValue:
         """A variable of the function that is made: a table that only the part reads as it is,
         or a new one for a variable whose value does not come from outside."""
-        local = cast(clike.ParamOp | clike.LocalOp, place.owner)
+        local = cast(clike.Variable, place.owner)
         if is_table(place):
             local.detach()
         else:
@@ -595,7 +593,7 @@ def result_of(function: clike.FuncOp) -> SSAValue:
     places = {
         op.sym_name.data: op.results[0]
         for op in function.body.block.ops
-        if isinstance(op, clike.ParamOp | clike.LocalOp)
+        if isinstance(op, clike.Variable)
     }
     for name in chain([RESULT], (f"{RESULT}_{nth}" for nth in count(1))):
         if name not in places:

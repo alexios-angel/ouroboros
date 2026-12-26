@@ -401,7 +401,7 @@ class Lowering(Values):
         self.declared(op)
         self.store(self.places[op.result], value, kind)
 
-    def declared(self, op: clike.LocalOp | clike.ParamOp) -> None:
+    def declared(self, op: clike.Variable) -> None:
         """Where a variable is kept: in memory if something takes its address."""
         kind = described(clike.held(op.result))
         alone = all(

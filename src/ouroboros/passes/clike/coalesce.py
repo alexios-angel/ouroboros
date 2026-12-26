@@ -76,7 +76,7 @@ def renumbered(function: clike.FuncOp) -> None:
         for op in found
         if op.parent_block() is body and op.sym_name.data.removeprefix("local_").isdigit()
     ]
-    first = next((op for op in body.ops if not isinstance(op, clike.ParamOp | clike.LocalOp)), None)
+    first = next((op for op in body.ops if not isinstance(op, clike.Variable)), None)
     for index, local in enumerate(numbered, 1):
         local.properties["sym_name"] = StringAttr(f"local_{index}")
         local.detach()

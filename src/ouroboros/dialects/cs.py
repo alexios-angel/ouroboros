@@ -24,7 +24,6 @@ from dataclasses import dataclass
 from xdsl.dialects.builtin import StringAttr
 from xdsl.ir import Attribute, Dialect, SSAValue
 from xdsl.irdl import (
-    IRDLOperation,
     irdl_op_definition,
     operand_def,
     prop_def,
@@ -214,7 +213,7 @@ ABSTRACTIONS = {
 
 
 @irdl_op_definition
-class ApplyOp(IRDLOperation):
+class ApplyOp(clike.Plain):
     """An abstraction worked out on values, written as a call of its name: `max(a, b)`,
     `rotl32(x, r)`. It changes nothing, and reads memory only where its row says it does,
     as `strlen` reads a string."""
@@ -240,7 +239,7 @@ class ApplyOp(IRDLOperation):
 
 
 @irdl_op_definition
-class SwapOp(IRDLOperation):
+class SwapOp(clike.Effect):
     """Two places exchange what they hold: `swap(a, b)`. It gives nothing."""
 
     name = "cs.swap"

@@ -285,7 +285,7 @@ class Writer:
     def place(self, value: SSAValue) -> tuple[str, int]:
         """The text of a place."""
         op = value.owner
-        if isinstance(op, clike.ParamOp | clike.LocalOp):
+        if isinstance(op, clike.Variable):
             return op.sym_name.data, PRIMARY
         if isinstance(op, clike.NameOp):
             return named(op), PRIMARY
@@ -353,7 +353,7 @@ class Writer:
             self.branch(op)
         elif isinstance(op, clike.LocalOp):
             self.declare(op)
-        elif isinstance(op, clike.WhileOp | clike.DoOp | clike.ForOp | clike.SwitchOp):
+        elif isinstance(op, clike.Loop | clike.SwitchOp):
             self.loop(op)
         elif isinstance(op, clike.LabelOp):
             # Before C23 a label stands before a statement, which a declaration is not.
@@ -390,8 +390,10 @@ class Writer:
             otherwise = chained.otherwise.block
         self.line("}")
 
-    def loop(self, op: clike.WhileOp | clike.DoOp | clike.ForOp | clike.SwitchOp) -> None:
-        if isinstance(op, clike.WhileOp):
+    def loop(self, op: clike.Loop | clike.SwitchOp) -> None:
+        if isinstance(op, clike.SwitchOp):
+            self.switch(op)
+        elif isinstance(op, clike.WhileOp):
             self.line(f"while ({self.loose(op.cond)}) {{")
             self.block(op.body.block)
             self.line("}")
@@ -399,12 +401,11 @@ class Writer:
             self.line("do {")
             self.block(op.body.block)
             self.line(f"}} while ({self.loose(op.cond)});")
-        elif isinstance(op, clike.ForOp):
+        else:
+            assert isinstance(op, clike.ForOp)
             self.line(f"for ({self.start(op)}; {self.loose(op.cond)}; {self.loose(op.step)}) {{")
             self.block(op.body.block)
             self.line("}")
-        else:
-            self.switch(op)
 
     def start(self, op: clike.ForOp) -> str:
         """What a `for` does before its first turn: an expression, or a declaration."""

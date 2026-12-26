@@ -168,7 +168,7 @@ def began_alike(branch: clike.IfOp) -> bool:
     if first is None or other is None or not nests(branch) or not equal(first, other):
         return False
     asked, work = list(branch.cond.walk()), list(first.walk())
-    sets = [op for op in work if isinstance(op, clike.AssignOp | clike.StepOp)]
+    sets = [op for op in work if isinstance(op, clike.Store)]
     places = {op.operands[0] for op in sets}
     # No one but the function itself sees what a variable holds.
     seen = [op for op in work if op not in sets or not variable(op.operands[0])]
@@ -217,7 +217,7 @@ def equal_arm(branch: clike.IfOp) -> tuple[SSAValue, int, Block, Block] | None:
         # A jump to a label comes from where `x` may be anything.
         if isinstance(op, clike.LabelOp):
             return None
-        if isinstance(op, clike.AssignOp | clike.StepOp) and op.operands[0] is read.place:
+        if isinstance(op, clike.Store) and op.operands[0] is read.place:
             return None
     return read.place, known, equal, other
 
@@ -362,7 +362,7 @@ def carrier(statement: Operation) -> clike.LocalOp | None:
     read = None if assign is None else assign.value.owner
     if assign is None or not isinstance(read, clike.ReadOp):
         return None
-    if not isinstance(assign.place.owner, clike.LocalOp | clike.ParamOp | clike.NameOp):
+    if not isinstance(assign.place.owner, clike.Variable | clike.NameOp):
         return None
     local = read.place.owner
     found = (
@@ -374,9 +374,7 @@ def carrier(statement: Operation) -> clike.LocalOp | None:
 def beside(statement: Operation, place: SSAValue) -> bool:
     """Whether a statement only sets another place than `place`, and does not read that."""
     other = assignment(statement)
-    if other is None or not isinstance(
-        other.place.owner, clike.LocalOp | clike.ParamOp | clike.NameOp
-    ):
+    if other is None or not isinstance(other.place.owner, clike.Variable | clike.NameOp):
         return False
     if not (variable(other.place) or variable(place) or apart(other.place, place)):
         return False

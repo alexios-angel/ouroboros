@@ -126,7 +126,7 @@ class Narrow:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         for op in list(module.walk()):
-            if not isinstance(op, clike.ParamOp | clike.LocalOp):
+            if not isinstance(op, clike.Variable):
                 continue
             if kind := narrowed(op.result):
                 narrow(op.result, kind)

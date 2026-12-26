@@ -117,7 +117,7 @@ def cleared(statement: Operation) -> SSAValue | None:
 def stepped_up(statement: Operation) -> SSAValue | None:
     """For `n++;`, `++n;` or `n += 1;`, the variable `n`."""
     found = expression(statement.value) if isinstance(statement, clike.ExprOp) else None
-    if not isinstance(found, clike.StepOp | clike.AssignOp) or found.op.data != "+":
+    if not isinstance(found, clike.Store) or found.op.data != "+":
         return None
     if isinstance(found, clike.AssignOp) and number(found.value) != 1:
         return None

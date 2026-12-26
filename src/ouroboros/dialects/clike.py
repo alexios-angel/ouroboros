@@ -162,6 +162,65 @@ def bare(kind: Attribute) -> Attribute:
     return kind.canonical if isinstance(kind, NamedType) else kind
 
 
+# What an operation is, said by the class it is made from. A pass that asks for one of these
+# holds for an operation added later, without a list of its own to add it to.
+
+
+class Variable(IRDLOperation):
+    """What declares a variable, the place `result` gives."""
+
+    sym_name = prop_def(StringAttr)
+    result = result_def(LValueType)
+
+
+class Statement(IRDLOperation):
+    """What stands in a block of statements, which run one after the other."""
+
+
+class Leave(Statement):
+    """A statement that goes elsewhere: none after it in its block runs."""
+
+
+class Nest(Statement):
+    """A statement that holds others, and decides whether, or how often, they run."""
+
+    traits = traits_def(NoTerminator())
+
+    @property
+    def bodies(self) -> tuple[Region, ...]:
+        """The regions that hold statements; the others work out expressions."""
+        raise NotImplementedError
+
+
+class Loop(Nest):
+    """A statement that runs those it holds again for as long as `cond` is true."""
+
+    cond = region_def()
+    body = region_def()
+
+    @property
+    def bodies(self) -> tuple[Region, ...]:
+        return (self.body,)
+
+
+class Plain(IRDLOperation):
+    """An expression that only works out a value, or a place, and that gives the same
+    again, from the same operands, where nothing was stored in between."""
+
+
+class Effect(IRDLOperation):
+    """An expression that does something besides what it gives."""
+
+
+class Store(Effect):
+    """An expression that changes what the place `place` holds, with the operator `op`, and
+    gives what it holds then."""
+
+    place = operand_def(LValueType)
+    op = prop_def(StringAttr)
+    result = result_def()
+
+
 # The function and its variables
 
 
@@ -205,34 +264,29 @@ def made_before(value: SSAValue, user: Operation) -> bool:
 
 
 @irdl_op_definition
-class ParamOp(IRDLOperation):
+class ParamOp(Variable):
     """A parameter, in the order the function takes them."""
 
     name = "clike.param"
 
-    sym_name = prop_def(StringAttr)
-    result = result_def(LValueType)
-
 
 @irdl_op_definition
-class LocalOp(IRDLOperation):
+class LocalOp(Variable):
     """A local variable, with the expression it starts as in `init`, if it has one.
     `constant` marks a table the program holds in data nothing writes, written `static
     const`: the same on every call, and only read."""
 
     name = "clike.local"
 
-    sym_name = prop_def(StringAttr)
     init = region_def()
     constant = opt_prop_def(IntAttr)
-    result = result_def(LValueType)
 
 
 # Statements
 
 
 @irdl_op_definition
-class ExprOp(IRDLOperation):
+class ExprOp(Statement):
     """An expression worked out for what it does: `x = y;`, `f(x);`."""
 
     name = "clike.expr"
@@ -241,7 +295,7 @@ class ExprOp(IRDLOperation):
 
 
 @irdl_op_definition
-class ReturnOp(IRDLOperation):
+class ReturnOp(Leave):
     """`return`, with the value in `value` unless it is empty."""
 
     name = "clike.return"
@@ -250,7 +304,7 @@ class ReturnOp(IRDLOperation):
 
 
 @irdl_op_definition
-class IfOp(IRDLOperation):
+class IfOp(Nest):
     """`if (cond) then else otherwise`; an empty `otherwise` has no `else`."""
 
     name = "clike.if"
@@ -259,31 +313,26 @@ class IfOp(IRDLOperation):
     then = region_def()
     otherwise = region_def()
 
-    traits = traits_def(NoTerminator())
+    @property
+    def bodies(self) -> tuple[Region, ...]:
+        return (self.then, self.otherwise)
 
 
 @irdl_op_definition
-class WhileOp(IRDLOperation):
+class WhileOp(Loop):
     name = "clike.while"
 
-    cond = region_def()
-    body = region_def()
-
-    traits = traits_def(NoTerminator())
-
 
 @irdl_op_definition
-class DoOp(IRDLOperation):
+class DoOp(Loop):
     name = "clike.do"
 
     body = region_def()
     cond = region_def()
 
-    traits = traits_def(NoTerminator())
-
 
 @irdl_op_definition
-class ForOp(IRDLOperation):
+class ForOp(Loop):
     """`for (init; cond; step) body`; any of the first three may be empty."""
 
     name = "clike.for"
@@ -293,11 +342,9 @@ class ForOp(IRDLOperation):
     step = region_def()
     body = region_def()
 
-    traits = traits_def(NoTerminator())
-
 
 @irdl_op_definition
-class SwitchOp(IRDLOperation):
+class SwitchOp(Nest):
     """`switch (value)`: case `values[i]` runs `cases[i]`, and `default` runs when none
     matches; as in C, a case that does not end in `clike.break` goes on into the next."""
 
@@ -308,21 +355,23 @@ class SwitchOp(IRDLOperation):
     default = region_def()
     cases = var_region_def()
 
-    traits = traits_def(NoTerminator())
+    @property
+    def bodies(self) -> tuple[Region, ...]:
+        return (self.default, *self.cases)
 
 
 @irdl_op_definition
-class BreakOp(IRDLOperation):
+class BreakOp(Leave):
     name = "clike.break"
 
 
 @irdl_op_definition
-class ContinueOp(IRDLOperation):
+class ContinueOp(Leave):
     name = "clike.continue"
 
 
 @irdl_op_definition
-class GotoOp(IRDLOperation):
+class GotoOp(Leave):
     """`goto label;`, or with `value`, a jump to the address it works out."""
 
     name = "clike.goto"
@@ -332,14 +381,14 @@ class GotoOp(IRDLOperation):
 
 
 @irdl_op_definition
-class LabelOp(IRDLOperation):
+class LabelOp(Statement):
     name = "clike.label"
 
     label = prop_def(StringAttr)
 
 
 @irdl_op_definition
-class CommentOp(IRDLOperation):
+class CommentOp(Statement):
     name = "clike.comment"
 
     text = prop_def(StringAttr)
@@ -360,7 +409,7 @@ class YieldOp(IRDLOperation):
 
 
 @irdl_op_definition
-class ConstOp(IRDLOperation):
+class ConstOp(Plain):
     name = "clike.const"
 
     value = prop_def(IntAttr)
@@ -370,7 +419,7 @@ class ConstOp(IRDLOperation):
 
 
 @irdl_op_definition
-class StringOp(IRDLOperation):
+class StringOp(Plain):
     name = "clike.string"
 
     text = prop_def(StringAttr)
@@ -393,7 +442,7 @@ class ListOp(IRDLOperation):
 
 
 @irdl_op_definition
-class NameOp(IRDLOperation):
+class NameOp(Plain):
     """A thing C knows by its name: a global, a function, a named constant, or a value
     from outside the function (`in_RAX`). A global is a place. `address` is where the
     program keeps what the program itself names."""
@@ -424,7 +473,7 @@ class UndefinedOp(IRDLOperation):
 
 
 @irdl_op_definition
-class ReadOp(IRDLOperation):
+class ReadOp(Plain):
     """The value a place holds."""
 
     name = "clike.read"
@@ -434,7 +483,7 @@ class ReadOp(IRDLOperation):
 
 
 @irdl_op_definition
-class AddrOp(IRDLOperation):
+class AddrOp(Plain):
     """`&place`."""
 
     name = "clike.addr"
@@ -446,7 +495,7 @@ class AddrOp(IRDLOperation):
 
 
 @irdl_op_definition
-class DerefOp(IRDLOperation):
+class DerefOp(Plain):
     """`*pointer`, a place."""
 
     name = "clike.deref"
@@ -458,7 +507,7 @@ class DerefOp(IRDLOperation):
 
 
 @irdl_op_definition
-class MemberOp(IRDLOperation):
+class MemberOp(Plain):
     """A field of the structure a place holds: `s.f`, written `p->f` for `(*p).f`."""
 
     name = "clike.member"
@@ -471,7 +520,7 @@ class MemberOp(IRDLOperation):
 
 
 @irdl_op_definition
-class SubscriptOp(IRDLOperation):
+class SubscriptOp(Plain):
     """`base[index]`, a place."""
 
     name = "clike.subscript"
@@ -494,31 +543,26 @@ class CompoundOp(IRDLOperation):
 
 
 @irdl_op_definition
-class AssignOp(IRDLOperation):
+class AssignOp(Store):
     """`place = value`, or `place op= value` with `op` one of C's binary operators."""
 
     name = "clike.assign"
 
     place = operand_def(LValueType)
     value = operand_def()
-    op = prop_def(StringAttr)
-    result = result_def()
 
 
 @irdl_op_definition
-class StepOp(IRDLOperation):
+class StepOp(Store):
     """`++place` or `--place` (`op` is `+` or `-`), or `place++` with `post`."""
 
     name = "clike.step"
 
-    place = operand_def(LValueType)
-    op = prop_def(StringAttr)
     post = prop_def(IntAttr)
-    result = result_def()
 
 
 @irdl_op_definition
-class BinaryOp(IRDLOperation):
+class BinaryOp(Plain):
     """`lhs op rhs`, `op` as C writes it; `&&` and `||` only over values with no effect.
     `floating` marks a comparison of floating-point numbers, which `!` does not turn into
     the opposite comparison: a NaN is neither less than a number nor not less."""
@@ -539,7 +583,7 @@ OPPOSITE = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 
 
 @irdl_op_definition
-class UnaryOp(IRDLOperation):
+class UnaryOp(Plain):
     """`-x`, `~x` or `!x`."""
 
     name = "clike.unary"
@@ -552,7 +596,7 @@ class UnaryOp(IRDLOperation):
 
 
 @irdl_op_definition
-class CastOp(IRDLOperation):
+class CastOp(Plain):
     """`(type)value`, the type being the result's; one C makes anyway is `implicit`, and
     not written."""
 
@@ -566,7 +610,7 @@ class CastOp(IRDLOperation):
 
 
 @irdl_op_definition
-class SelectOp(IRDLOperation):
+class SelectOp(Plain):
     """`cond ? then : otherwise`, over values with no effect but that of a call one of them is."""
 
     name = "clike.select"
@@ -593,7 +637,7 @@ class ChooseOp(IRDLOperation):
 
 
 @irdl_op_definition
-class CallOp(IRDLOperation):
+class CallOp(Effect):
     """A call of the function `callee` names, or, with no `callee`, of the address its
     first argument works out. A `pure` call changes nothing its caller could see but
     what it gives back; it may read memory."""
@@ -607,7 +651,7 @@ class CallOp(IRDLOperation):
 
 
 @irdl_op_definition
-class IntrinsicOp(IRDLOperation):
+class IntrinsicOp(Plain):
     """An operation C has no operator for, written as a call of its name: the one p-code
     has for it, or `FROM_BITS` and `TO_BITS`, which read the bits of a whole number as a
     floating-point one and the other way round."""

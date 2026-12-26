@@ -244,7 +244,7 @@ class Machine:
         self.homes: dict[SSAValue, tuple[int, int]] = {}
         start = OWN_START + 0x1000
         for op in function.walk():
-            if isinstance(op, clike.LocalOp | clike.ParamOp) and self.in_memory(op.results[0]):
+            if isinstance(op, clike.Variable) and self.in_memory(op.results[0]):
                 size = self.size(clike.held(op.results[0]))
                 self.homes[op.results[0]] = (start, size)
                 start += (size + 15) & ~15
@@ -472,7 +472,7 @@ class Machine:
         elif op.otherwise.blocks:
             self.block(op.otherwise.block)
 
-    def loop(self, op: clike.WhileOp | clike.DoOp | clike.ForOp) -> None:
+    def loop(self, op: clike.Loop) -> None:
         """The body for as long as the test holds, or for ever where a `for` has none: a
         `do`'s once before the first test, and a `for`'s after its start."""
         first = isinstance(op, clike.DoOp)
@@ -494,7 +494,7 @@ class Machine:
         self.left -= 1
         return True
 
-    def iteration(self, op: clike.WhileOp | clike.DoOp | clike.ForOp) -> None:
+    def iteration(self, op: clike.Loop) -> None:
         """A loop's body once, as far as a `continue`, then a `for`'s step. The budget is
         asked after each time round, so that a loop with no statement in it spends it
         too."""
@@ -570,7 +570,7 @@ class Machine:
         """Each variable made a place, and each parameter given its input."""
         index = 0
         for op in self.function.walk():
-            if not isinstance(op, clike.LocalOp | clike.ParamOp):
+            if not isinstance(op, clike.Variable):
                 continue
             place = op.results[0]
             home = self.homes.get(place)

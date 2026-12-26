@@ -11,16 +11,11 @@ from xdsl.dialects.builtin import StringAttr
 from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.dialects import clike, cs
+from ouroboros.dialects import clike
 from ouroboros.dialects.clike import OPPOSITE
 
 # Operations that work out one value wherever they stand in an expression, which has
 # no effect before its last operation.
-_PURE = (
-    clike.ReadOp, clike.DerefOp, clike.MemberOp, clike.SubscriptOp, clike.AddrOp,
-    clike.BinaryOp, clike.UnaryOp, clike.CastOp, clike.ConstOp, clike.NameOp, clike.StringOp,
-    clike.SelectOp, clike.IntrinsicOp, cs.ApplyOp,
-)  # fmt: skip
 
 
 def same(a: SSAValue, b: SSAValue, alias: Mapping[SSAValue, SSAValue] | None = None) -> bool:
@@ -29,7 +24,7 @@ def same(a: SSAValue, b: SSAValue, alias: Mapping[SSAValue, SSAValue] | None = N
     if a is b or (alias and alias.get(a) is b):
         return True
     x, y = a.owner, b.owner
-    if not isinstance(x, _PURE) or type(x) is not type(y) or a.type != b.type:
+    if not isinstance(x, clike.Plain) or type(x) is not type(y) or a.type != b.type:
         return False
     assert isinstance(y, Operation)
     return (
@@ -60,7 +55,7 @@ def number(value: SSAValue) -> int | None:
 def drop(value: SSAValue) -> None:
     """Take away what works out `value` once nothing reads it, and so on down."""
     owner = value.owner
-    if value.uses or not isinstance(owner, _PURE):
+    if value.uses or not isinstance(owner, clike.Plain):
         return
     operands = list(owner.operands)
     Rewriter.erase_op(owner)
@@ -71,7 +66,7 @@ def drop(value: SSAValue) -> None:
 def tree(value: SSAValue) -> list[Operation]:
     """The operations of an expression that work out `value`."""
     op = value.owner
-    if not isinstance(op, Operation) or isinstance(op, clike.LocalOp | clike.ParamOp):
+    if not isinstance(op, Operation) or isinstance(op, clike.Variable):
         return []
     return [op, *(found for operand in op.operands for found in tree(operand))]
 
@@ -144,7 +139,7 @@ def variable(place: SSAValue) -> bool:
     """Whether a place is a variable whose address is never taken, so that only the
     function's own statements read and write it."""
     return (
-        isinstance(place.owner, clike.LocalOp | clike.ParamOp)
+        isinstance(place.owner, clike.Variable)
         and not isinstance(clike.held(place), clike.ArrayType)
         and not any(isinstance(use.operation, clike.AddrOp) for use in place.uses)
     )

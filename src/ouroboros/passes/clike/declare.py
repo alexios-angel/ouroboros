@@ -12,7 +12,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.expressions import variable
-from ouroboros.passes.clike.statements import LOOPS, assignment, holds_statements, onward
+from ouroboros.passes.clike.statements import assignment, holds_statements, onward
 from ouroboros.passes.context import FunctionContext
 
 
@@ -32,7 +32,8 @@ def looped(block: Block) -> bool:
     """Whether a block of statements may be worked through more than once a call."""
     holder = block.parent_op()
     return holder is not None and (
-        isinstance(holder, LOOPS) or any(isinstance(b.parent_op(), LOOPS) for b in scopes(holder))
+        isinstance(holder, clike.Loop)
+        or any(isinstance(b.parent_op(), clike.Loop) for b in scopes(holder))
     )
 
 

@@ -53,8 +53,7 @@ def sets(place: SSAValue, within: Operation) -> list[Operation]:
     return [
         use.operation
         for use in place.uses
-        if isinstance(use.operation, clike.AssignOp | clike.StepOp)
-        and within.is_ancestor(use.operation)
+        if isinstance(use.operation, clike.Store) and within.is_ancestor(use.operation)
     ]
 
 
@@ -215,10 +214,10 @@ def set_inside(before: list[Operation], test: Region) -> None:
 
 def taken_in(
     setting: Operation, test: Region
-) -> tuple[clike.AssignOp | clike.StepOp, clike.ReadOp] | tuple[None, None]:
+) -> tuple[clike.Store, clike.ReadOp] | tuple[None, None]:
     """What `x = e;` or `x++;` does, and where the test after it reads the `x` it can set."""
     made = expression(setting.value) if isinstance(setting, clike.ExprOp) else None
-    if not isinstance(made, clike.AssignOp | clike.StepOp):
+    if not isinstance(made, clike.Store):
         return None, None
     read = settable(made.place, made.place, work_of(made), test)
     return (None, None) if read is None else (made, read)
@@ -322,7 +321,7 @@ def holds(place: SSAValue, other: SSAValue) -> bool:
     ) <= bits(place)
 
 
-def set_at(made: clike.AssignOp | clike.StepOp, read: clike.ReadOp) -> None:
+def set_at(made: clike.Store, read: clike.ReadOp) -> None:
     """Have what a statement sets set where an expression has `read`, for the value it
     gives."""
     statement = made.parent_op()
@@ -339,16 +338,14 @@ def always_works(ops: list[Operation]) -> bool:
     return not (effects(ops) or any(isinstance(op, follows) for op in ops) or any(divides))
 
 
-def setting(statement: Operation) -> clike.AssignOp | clike.StepOp | None:
+def setting(statement: Operation) -> clike.Store | None:
     """The `x = e`, `x += e` or `x++` a statement is, but for one that divides."""
     made = expression(statement.value) if isinstance(statement, clike.ExprOp) else None
-    kept = isinstance(made, clike.StepOp | clike.AssignOp) and made.op.data not in ("/", "%")
+    kept = isinstance(made, clike.Store) and made.op.data not in ("/", "%")
     return made if kept else None
 
 
-def carrier(
-    made: clike.AssignOp | clike.StepOp, loop: clike.WhileOp, alone: bool = True
-) -> clike.AssignOp | None:
+def carrier(made: clike.Store, loop: clike.WhileOp, alone: bool = True) -> clike.AssignOp | None:
     """The `y = x + 4;` before a last `x = y;` of `loop`, where nothing else sets either, or
     reads `y` if that is to be `alone`."""
     read = made.value.owner if isinstance(made, clike.AssignOp) and not made.op.data else None
@@ -364,10 +361,10 @@ def carrier(
     return found if beside and assignment(holder) is found else None
 
 
-def more(made: clike.AssignOp | clike.StepOp, value: SSAValue | None, wide: int) -> int | None:
+def more(made: clike.Store, value: SSAValue | None, wide: int) -> int | None:
     """How much more `x` holds after `x++`, `x -= 4`, or `x = value` where that is `x + 4`,
     in its lowest `wide` bits."""
-    if isinstance(made, clike.StepOp):
+    if not isinstance(made, clike.AssignOp):
         return 1 if made.op.data == "+" else -1
     symbol, by = made.op.data, made.value
     if not symbol:
@@ -382,7 +379,7 @@ def more(made: clike.AssignOp | clike.StepOp, value: SSAValue | None, wide: int)
     return None if known is None else {"+": known, "-": -known}.get(symbol)
 
 
-def added(made: clike.AssignOp | clike.StepOp, loop: clike.WhileOp) -> int | None:
+def added(made: clike.Store, loop: clike.WhileOp) -> int | None:
     """How much a last `x += 4;` of `loop` adds, or a last `x = y;` where `y` is `x + 4`."""
     # What is added to a pointer counts its items: a sum of bytes is cast to one, which
     # `more` takes for no sum.
@@ -437,9 +434,7 @@ def moved_on(last: SSAValue, by: int, test: clike.BinaryOp) -> None:
     test.set_operands([test.lhs, total.result])
 
 
-def asks_of_next(
-    read: clike.ReadOp, made: clike.AssignOp | clike.StepOp, loop: clike.WhileOp
-) -> bool:
+def asks_of_next(read: clike.ReadOp, made: clike.Store, loop: clike.WhileOp) -> bool:
     """Whether a test only asks `x == e` of an `x` that is about to be 4 more, say, or `x !=
     e`: it then asks `x == e + 4` instead, of the new value."""
     value: SSAValue = read.result
@@ -471,7 +466,7 @@ def at_once(carried: clike.AssignOp, made: clike.AssignOp) -> None:
     stepped(made)
 
 
-def uncarried(made: clike.AssignOp | clike.StepOp, loop: clike.WhileOp, test: Region) -> None:
+def uncarried(made: clike.Store, loop: clike.WhileOp, test: Region) -> None:
     """`y = x + 4; ...; x = y;` before a last test that alone reads `y` besides as `...;
     x += 4;`, with the test asking for `x`."""
     carried = carrier(made, loop, alone=False)
@@ -485,7 +480,7 @@ def uncarried(made: clike.AssignOp | clike.StepOp, loop: clike.WhileOp, test: Re
         at_once(carried, made)
 
 
-def asks_of_sum(read: clike.ReadOp, made: clike.AssignOp | clike.StepOp) -> bool:
+def asks_of_sum(read: clike.ReadOp, made: clike.Store) -> bool:
     """Whether a test asks for `x + 1` or `x * 6 + 6` of an `x` that is about to be 1 more: it
     then asks for `x` or `x * 6` instead, of the new value."""
     by, value, wide = more(made, None, bits(made.place)), read.result, bits(made.place)
@@ -513,7 +508,7 @@ def asks_of_sum(read: clike.ReadOp, made: clike.AssignOp | clike.StepOp) -> bool
     return False
 
 
-def steps_in(made: clike.AssignOp | clike.StepOp, last: list[Operation], test: Region) -> bool:
+def steps_in(made: clike.Store, last: list[Operation], test: Region) -> bool:
     """Whether a test that asks for an `x` which is about to be 1 more can step it itself, as in
     `*x++ == 7`; it then does."""
     statement = made.parent_op()
@@ -529,7 +524,7 @@ def steps_in(made: clike.AssignOp | clike.StepOp, last: list[Operation], test: R
 
 def asks_ahead(
     read: clike.ReadOp,
-    made: clike.AssignOp | clike.StepOp,
+    made: clike.Store,
     last: list[Operation],
     loop: clike.WhileOp,
 ) -> bool:
@@ -970,7 +965,7 @@ def counted(loop: clike.WhileOp) -> None:
     if not isinstance(step, clike.ExprOp):
         return
     last = expression(step.value)
-    if not isinstance(last, clike.StepOp | clike.AssignOp):
+    if not isinstance(last, clike.Store):
         return
     if isinstance(last, clike.AssignOp) and last.op.data not in STEPS:
         return
@@ -996,7 +991,7 @@ def as_for(start: clike.ExprOp, loop: clike.WhileOp, step: clike.ExprOp) -> None
     Rewriter.replace_op(loop, clike.ForOp(regions=regions))
 
 
-def gone_on(loop: clike.WhileOp | clike.DoOp | clike.ForOp) -> None:
+def gone_on(loop: clike.Loop) -> None:
     """`goto L;` as `continue;` where `L` is the last statement of the loop it is in, and
     no other loop stands between: past `L` comes the step of a `for`, or the test."""
     last = loop.body.block.last_op
@@ -1049,7 +1044,7 @@ class Loops:
                 # What a way out of a loop sets may stand right before it by now.
                 returned(op, function.returns, frozenset())
         for op in list(module.walk()):
-            if isinstance(op, clike.WhileOp | clike.DoOp | clike.ForOp):
+            if isinstance(op, clike.Loop):
                 gone_on(op)
         for op in list(module.walk()):
             if isinstance(op, clike.DoOp):

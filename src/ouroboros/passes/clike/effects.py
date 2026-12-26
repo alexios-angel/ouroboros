@@ -18,12 +18,9 @@ from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.clike.statements import assignment, copied, swapped, work_of
 from ouroboros.passes.context import FunctionContext
 
-# What does something when an expression is worked out.
-_EFFECTS = (clike.CallOp, clike.AssignOp, clike.StepOp, cs.SwapOp)
-
 
 def effects(ops: Iterable[Operation]) -> bool:
-    return any(isinstance(op, _EFFECTS) and not pure(op) for op in ops)
+    return any(isinstance(op, clike.Effect) and not pure(op) for op in ops)
 
 
 def pure(op: Operation) -> bool:
@@ -60,7 +57,7 @@ def own(place: SSAValue) -> bool:
             and isinstance(clike.held(base.place), clike.ArrayType)
             and own(base.place)
         )
-    return isinstance(owner, clike.LocalOp | clike.ParamOp)
+    return isinstance(owner, clike.Variable)
 
 
 def settled(function: clike.FuncOp, context: FunctionContext | None) -> None:
@@ -75,7 +72,7 @@ def settled(function: clike.FuncOp, context: FunctionContext | None) -> None:
     ]
     changes = any(
         (isinstance(op, clike.CallOp) and op not in selves and not pure(op))
-        or (isinstance(op, clike.AssignOp | clike.StepOp) and not own(op.place))
+        or (isinstance(op, clike.Store) and not own(op.place))
         or (isinstance(op, clike.GotoOp) and op.value.blocks)
         for op in function.walk()
     )
@@ -157,9 +154,7 @@ def spot(place: SSAValue) -> tuple[SSAValue | None, int] | None:
         if number(total.rhs) is None:
             return None
     read = base.owner
-    own = isinstance(read, clike.ReadOp) and isinstance(
-        read.place.owner, clike.LocalOp | clike.ParamOp
-    )
+    own = isinstance(read, clike.ReadOp) and isinstance(read.place.owner, clike.Variable)
     return (read.place, past) if own else None
 
 
@@ -181,10 +176,7 @@ def told(op: Operation, work: list[Operation]) -> bool:
     made = [each for each in work if effects([each])]
     return not (
         isinstance(op, clike.ReadOp)
-        and all(
-            isinstance(each, clike.AssignOp | clike.StepOp) and apart(op.place, each.place)
-            for each in made
-        )
+        and all(isinstance(each, clike.Store) and apart(op.place, each.place) for each in made)
     )
 
 

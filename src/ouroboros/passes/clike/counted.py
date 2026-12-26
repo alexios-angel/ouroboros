@@ -34,7 +34,7 @@ from ouroboros.passes.clike.expressions import (
 )
 from ouroboros.passes.clike.loops import as_for, invariant, more, sets, setting
 from ouroboros.passes.clike.numbers import fit
-from ouroboros.passes.clike.statements import LOOPS, assignment, jumps, untouched
+from ouroboros.passes.clike.statements import assignment, jumps, untouched
 
 # Names an index takes: the first one the function does not use. ponytail: a fourth loop
 # in one function keeps its shape; loops that follow one another could share a name.
@@ -488,7 +488,7 @@ def later(op: Operation, loop: Operation) -> bool:
 def looped(op: Operation) -> bool:
     """Whether a loop holds `op`."""
     holder = op.parent_op()
-    while holder is not None and not isinstance(holder, LOOPS):
+    while holder is not None and not isinstance(holder, clike.Loop):
         holder = holder.parent_op()
     return holder is not None
 
@@ -617,7 +617,7 @@ def declared(function: clike.FuncOp, name: str, kind: Attribute) -> SSAValue:
         result_types=[clike.LValueType(kind)],
     )
     block = function.body.block
-    first = next(op for op in block.ops if not isinstance(op, clike.LocalOp | clike.ParamOp))
+    first = next(op for op in block.ops if not isinstance(op, clike.Variable))
     block.insert_op_before(local, first)
     return local.result
 
@@ -625,7 +625,7 @@ def declared(function: clike.FuncOp, name: str, kind: Attribute) -> SSAValue:
 def copy_of(value: SSAValue, into: list[Operation]) -> SSAValue:
     """A copy of the expression that works out `value`, its operations added to `into`."""
     owner = value.owner
-    if not isinstance(owner, Operation) or isinstance(owner, clike.LocalOp | clike.ParamOp):
+    if not isinstance(owner, Operation) or isinstance(owner, clike.Variable):
         return value
     mapping = {old: copy_of(old, into) for old in dict.fromkeys(owner.operands)}
     made = owner.clone(value_mapper=mapping)

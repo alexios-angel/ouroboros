@@ -12,7 +12,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.effects import decides, path
 from ouroboros.passes.clike.expressions import number, variable
-from ouroboros.passes.clike.statements import LOOPS, copied
+from ouroboros.passes.clike.statements import copied
 
 
 class Unfollowed(Exception):
@@ -36,7 +36,7 @@ def followed(place: SSAValue, steps: bool = False) -> bool:
 # What a set of variables is: those read before they are set again.
 Live = frozenset[SSAValue]
 NOTHING: Live = frozenset()
-type Loop = clike.WhileOp | clike.DoOp | clike.ForOp
+type Loop = clike.Loop
 # Where `break` and `continue` go on, as what is read from there; None outside a loop.
 Jumps = tuple[Live | None, Live | None]
 # For each operation that sets a variable: the variable, those read after it before they
@@ -93,7 +93,7 @@ class Lives:
         if isinstance(op, clike.IfOp):
             then = self.block(op.then.block, live, jumps)
             return self.expression(op.cond, then, self.block(op.otherwise.block, live, jumps))
-        if isinstance(op, LOOPS):
+        if isinstance(op, clike.Loop):
             return self.loop(op, live)
         if isinstance(op, clike.SwitchOp):
             return self.switch(op, live, jumps[1])
