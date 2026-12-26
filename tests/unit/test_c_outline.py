@@ -569,6 +569,32 @@ def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_us
     assert atoms.read(v, 0) == -1, "as its type holds it"
 
 
+@pytest.mark.parametrize(
+    ("kind", "wanted"),
+    [
+        (U32, ["%", "*", "+"]),
+        (c.PointerType(U32), ["+"]),
+        (c.FloatType.of(64), ["*", "+"]),
+    ],
+)
+def test_an_argument_takes_no_operation_that_the_type_of_a_variable_has_not(
+    basic: Analysis, kind: Attribute, wanted: list[str]
+) -> None:
+    """`p` beside `k % 11 + k * 3 + (k + 5)`: there is no `p % 11` where `p` is a pointer."""
+    f = Built(U32)
+    p, k = param(f, "p", kind), param(f, "k", U32)
+    f.statement(f.read(p))
+    terms = [
+        f.binary(symbol, f.read(k), f.const(n)) for symbol, n in (("%", 11), ("*", 3), ("+", 5))
+    ]
+    top = f.binary("+", f.binary("+", terms[0], terms[1]), terms[2])
+    f.returning(top)
+    atoms = arguments_of(basic, f, top)
+    atoms.inputs = [p]
+    assert sorted(r[2] for r, _ in atoms.recipes() if r[0] == "op") == wanted
+    assert atoms.made()
+
+
 def test_the_call_that_takes_the_works_place_changes_nothing(basic: Analysis) -> None:
     f = Built(U32)
     x = f.local("x")

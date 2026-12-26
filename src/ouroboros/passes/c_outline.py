@@ -1176,6 +1176,7 @@ class Atoms:
             for place in self.inputs
             if variable(place)
             for symbol, number in sorted(self.pairs | self.other_pairs)
+            if self.allows(place, symbol)
         ]
         found += [(("read", place), 0 if place in self.inputs else 2) for place in places]
         found += [(("start", *ops), 1) for ops in self.starts()]
@@ -1195,6 +1196,11 @@ class Atoms:
             and not op.text.data.startswith(("stack_", "uninit_"))
         }
         return found + [(("addr", op), 2) for op in names.values()]
+
+    def allows(self, place: SSAValue, symbol: str) -> bool:
+        """Whether C has the operation for what a variable holds: a pointer can only be moved."""
+        step = self.machine.kind(c.held(place))[2]
+        return not step or symbol in ("+", "-") or (step == REAL and symbol in ("*", "/"))
 
     def starts(self) -> list[list[Operation]]:
         """What works out each value the work sets a variable to outside a loop: a walk
