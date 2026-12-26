@@ -9,6 +9,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Region
 
 from ouroboros.dialects.bytecode import JvmFlow, JvmInstruction
+from ouroboros.passes.bytecode.jvm_blocks import to_branches
 from ouroboros.passes.bytecode.stack_values import to_values
 
 
@@ -53,3 +54,14 @@ def followed(code: str) -> dict[str, Block]:
     made = func.FuncOp("f", ((), ()), Region(list(blocks.values())))
     to_values(ModuleOp([made]), "jvm")
     return blocks
+
+
+def branched(
+    code: str, method: bytes = b"", at: Mapping[int, str] | None = None
+) -> tuple[dict[str, Block], dict[Block, Block]]:
+    """The same blocks ending in branches, and those that handle an exception, each with the
+    one it is gone to from. For a `switch`, the bytes of the `method` have its cases, and the
+    blocks are `at` the offsets they go to."""
+    blocks = followed(code)
+    places = {offset: blocks[name] for offset, name in (at or {}).items()}
+    return blocks, to_branches(body_of(blocks), method, places)

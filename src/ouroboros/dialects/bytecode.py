@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from xdsl.dialects.builtin import IntAttr, StringAttr
+from xdsl.dialects.builtin import IntAttr, IntegerType, StringAttr
 from xdsl.ir import Block, Dialect, ParametrizedAttribute, SSAValue, TypeAttribute
 from xdsl.irdl import (
     IRDLOperation,
@@ -24,6 +24,7 @@ from xdsl.irdl import (
     irdl_op_definition,
     param_def,
     prop_def,
+    result_def,
     traits_def,
     var_operand_def,
     var_result_def,
@@ -107,6 +108,18 @@ class JvmFlow(StackFlow):
 
 
 @irdl_op_definition
+class JvmAskOp(IRDLOperation):
+    """What a branch goes by, named as the branch is: whether what an `if` asks of `args`
+    holds, or the number a `switch` picks a case by."""
+
+    name = "jvm.ask"
+
+    mnemonic = prop_def(StringAttr)
+    args = var_operand_def()
+    result = result_def(IntegerType)
+
+
+@irdl_op_definition
 class PythonInstruction(StackInstruction):
     name = "pybc.instruction"
 
@@ -116,7 +129,7 @@ class PythonFlow(StackFlow):
     name = "pybc.flow"
 
 
-Jvm = Dialect("jvm", [JvmInstruction, JvmFlow], [ValueType])
+Jvm = Dialect("jvm", [JvmInstruction, JvmFlow, JvmAskOp], [ValueType])
 Pybc = Dialect("pybc", [PythonInstruction, PythonFlow], [ValueType])
 
 # Per front end: the operation for an instruction and the one for the end of a block.
