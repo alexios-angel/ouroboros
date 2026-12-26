@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 import pytest
 from xdsl.dialects import cf
-from xdsl.dialects.builtin import IntAttr
+from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.objects import Object, counted_from
@@ -410,8 +410,9 @@ def test_an_address_compared_with_what_was_counted_from_nothing_is_its_own(
         (0x2010, 0x9000, [("s_00002010", None, "text")]),
         # A number that is an address with text as well, which no code makes.
         (0x2015, 0x9000, []),
-        # A walk that ends before it begins, or past the end, is of something else.
-        (0x2010, 0x2014, [("text", 4, None), ("s_00002010", None, "text")]),
+        # A walk that ends before it begins is of one object as well, and one that ends past
+        # the end is of something else.
+        (0x2010, 0x2014, [("text", 4, None), ("text", 0, None)]),
         (0x2014, 0x2000, [("table", 0, None), ("text", 4, None)]),
     ):
         known.made = {0x2000, 0x2010, 0x2014}
@@ -464,6 +465,85 @@ def test_an_address_the_code_makes_is_named_where_it_is_kept(how: str, known: Ad
     name_addresses(region, known, 8)
     text = ("text", 0, None) if how == "added to" else ("s_00002010", None, "text")
     assert named(region) == [text]
+
+
+def less(places: int, text: int, width: int = 8, skipped: int = 0) -> Region:
+    """What a call gives for a text, less an address, or the low bytes of the difference as
+    the simplifier leaves them: the sum of the low bytes and the address's negative. The bytes
+    are the lowest but for those `skipped`."""
+    handed = ConstOp.of(text, 8)
+    found = high.CallOp.build(
+        operands=[[handed.result]],
+        properties={"callee": StringAttr("strchr")},
+        result_types=[[int_type(8)]],
+    )
+    zero, step = ConstOp.of(skipped, 4), ConstOp.of(-places % (1 << 8 * width), width)
+    low = compute(OPCODE_NUMBERS["SUBPIECE"], [found.results[0], zero.result], width)
+    cut = [zero, low] if width < 8 else []
+    total = compute(INT_ADD, [(cut or [found])[-1].results[0], step.result], width)
+    return Region(
+        Block([handed, found, *cut, step, total, ReturnOp.build(operands=[[total.result]])])
+    )
+
+
+@pytest.mark.parametrize("width", (8, 4))
+def test_a_text_another_address_is_taken_from_is_one_object(width: int, known: Addresses) -> None:
+    known.made = {0x2010, 0x2015}
+    # The place of what was found in a text: both are of the one object.
+    region = less(0x2010, 0x2010, width)
+    recover_types(region, known)
+    assert name_addresses(region, known, 8)
+    assert named(region) == [("text", 0, None)] * 2
+    # The whole addresses are taken from each other, and what is read of that is cut from it.
+    made = {name_of(op.result): op for op in region.walk() if isinstance(op, Compute)}
+    assert size_of(made["INT_SUB"].result) == 8 and "INT_ADD" not in made
+    [ended] = [op for op in region.walk() if isinstance(op, ReturnOp)]
+    assert name_of(ended.values[0]) == ("INT_SUB" if width == 8 else "SUBPIECE")
+    assert size_of(ended.values[0]) == width
+    # The high half is no address, whatever is taken from it.
+    assert not name_addresses(less(0x2010, 0x9000, 4, skipped=4), known, 8)
+    # A text of another object stays one, and so does a text nothing is taken from.
+    known.object_at = lambda at: Object(at, 5, f"at_{at:x}")
+    region = less(0x2010, 0x2015, width)
+    recover_types(region, known)
+    name_addresses(region, known, 8)
+    assert named(region) == [("s_00002015", None, "text"), ("at_2010", 0, None)]
+
+
+def far(known: Addresses, *starts: int) -> tuple[list[tuple[str, int | None, str | None]], int]:
+    """What is said of each address once 0x200F is taken from the sum of some others, and the
+    last number of the function."""
+    known.made = {0x200F, *starts}
+    block = Block([ConstOp.of(0x9000, 8)])
+    total = block.ops.last.results[0]
+    for number in (*starts, -0x200F % (1 << 64)):
+        step = ConstOp.of(number, 8)
+        added = compute(INT_ADD, [total, step.result], 8)
+        block.add_ops([step, added])
+        total = added.result
+    block.add_op(ReturnOp.build(operands=[[total]]))
+    region = Region(block)
+    name_addresses(region, known, 8)
+    numbers = [constant(op.result) for op in region.walk() if isinstance(op, ConstOp)]
+    return named(region), numbers[-1] or 0
+
+
+def test_what_is_counted_from_an_object_is_measured_from_its_start(known: Addresses) -> None:
+    # The byte before the text is of the table, which has nothing to do with it.
+    names, last = far(known, 0x2010)
+    assert names == [("text", 0, None)] * 2 and last == 1
+    assert far(known, 0x2000)[0] == [("table", 0, None), ("table", 15, None)]
+    # Nor can it be said which object two addresses count from.
+    known.object_at = lambda at: Object(at & ~0xF, 16, f"at_{at & ~0xF:x}")
+    assert far(known, 0x2010, 0x2020)[0][-1] == ("at_2000", 15, None)
+
+
+def test_texts_of_one_object_nothing_is_measured_from_stay_texts(known: Addresses) -> None:
+    known.made = {0x2010}
+    region = Region([less(0, 0x2010).detach_block(0) for _ in range(2)])
+    recover_types(region, known)
+    name_addresses(region, known, 8)
+    assert named(region) == [("s_00002010", None, "text")] * 2
 
 
 # The ways to go through an address, given it and a number.

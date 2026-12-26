@@ -420,6 +420,8 @@ def _part(value: SSAValue, start: int, width: int) -> list[Operation]:
 
 
 _COMPARES = frozenset({"INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL"})
+# Operations that tell where one address is from another.
+_PLACES = _COMPARES | {"INT_SUB"}
 
 
 def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
@@ -429,9 +431,6 @@ def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
     changed = False
     ends: list[tuple[Operation, int]] = []
     for op in ops_of(region):
-        if isinstance(op, Compute) and _less_an_address(op, known, pointer):
-            changed = True
-            continue
         held = [
             (index, value, address)
             for index, value in enumerate(op.operands)
@@ -454,25 +453,75 @@ def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
             changed |= _replace(op, index, known.symbol(value, not summed and not added))
     for op, index in ends:
         changed |= _replace(op, index, _end(op, index, known))
+    for op in ops_of(region):
+        changed |= isinstance(op, Compute) and _less_an_address(op, known, pointer)
+    _placed(region, known)
     return changed
+
+
+def _placed(region: Region, known: Addresses) -> None:
+    """Write the texts of one object as addresses in it where another address is taken from
+    one of them, or is compared with one: a string written twice may be in two places."""
+    symbols: dict[Object | None, list[high.SymbolOp]] = {}
+    for op in ops_of(region):
+        if isinstance(op, high.SymbolOp):
+            symbols.setdefault(known.object_at(op.address.data), []).append(op)
+    for whole, ops in symbols.items():
+        if whole is None or len(ops) < 2 or not any(map(_is_placed, ops)):
+            continue
+        for op in ops:
+            _as_part(op, whole, known)
+
+
+def _is_placed(op: high.SymbolOp) -> bool:
+    """Whether something tells where an address is from another."""
+    users = [use.operation for use in op.result.uses]
+    return any(isinstance(user, Compute) and name_of(user.result) in _PLACES for user in users)
+
+
+def _as_part(op: high.SymbolOp, whole: Object, known: Addresses) -> None:
+    """Make a symbol the address in an object, and no string of its own."""
+    for attr in ("text", "symbol", "offset", "size"):
+        op.properties.pop(attr, None)
+    op.properties |= known.part(whole, op.address.data)
 
 
 def _less_an_address(op: Compute, known: Addresses, pointer: int) -> bool:
     """Write a sum with an address below zero, which is how the address taken from another is
-    held, as the difference again, with the address named. Whether `op` is one."""
+    held, as the difference again, with the address named. Only the low half of both may be
+    summed, where no more of the difference is read. Whether `op` is one."""
     sides = match(op.result, "INT_ADD")
     step = None if sides is None else constant(sides[1])
-    if sides is None or step is None or size_of(op.result) != pointer:
+    if sides is None or step is None:
         return False
-    address = -step % (1 << 8 * pointer)
+    size = size_of(op.result)
+    whole = (sides[0], None) if size == pointer else match(sides[0], "SUBPIECE")
+    if whole is None or size_of(whole[0]) != pointer or (whole[1] and constant(whole[1])):
+        return False
+    address = -step % (1 << 8 * size)
     if known.is_made(step) or not known.is_made(address):
         return False
-    held = ConstOp.of(address, pointer)
-    named = known.symbol(held.result, False)
+    start = _measured_from(whole[0], address, known)
+    named = known.symbol(ConstOp.of(start, pointer).result, False)
     if named is None:
         return False
-    Rewriter.replace_op(op, [named, compute(INT_SUB, [sides[0], named.result], pointer)])
+    made: list[Operation] = [named, compute(INT_SUB, [whole[0], named.result], pointer)]
+    if start != address:
+        step = ConstOp.of(start - address, pointer)
+        made += [step, compute(INT_ADD, [made[-1].results[0], step.result], pointer)]
+    if size != pointer:
+        made += _part(made[-1].results[0], 0, size)
+    Rewriter.replace_op(op, made)
     return True
+
+
+def _measured_from(value: SSAValue, address: int, known: Addresses) -> int:
+    """What to take from a value instead of an address: the start of the object the value is
+    counted from, where the address is in none or in another, as `p - (text - 1)` is as much
+    as `p - text + 1`."""
+    homes = {known.object_at(symbol.address.data) for symbol in _walked(value)}
+    home = homes.pop() if len(homes) == 1 else None
+    return address if home is None or home == known.object_at(address) else home.address
 
 
 def _end(op: Operation, index: int, known: Addresses) -> Operation | None:
@@ -489,9 +538,7 @@ def _end(op: Operation, index: int, known: Addresses) -> Operation | None:
         if known.object_at(other.address.data) != whole:
             continue
         # The start and the end are of one thing, so neither is a string of its own.
-        for attr in ("text", "symbol", "offset", "size"):
-            other.properties.pop(attr, None)
-        other.properties |= known.part(whole, other.address.data)
+        _as_part(other, whole, known)
         made = high.SymbolOp.build(
             properties={"address": IntAttr(address), **known.part(whole, address)},
             result_types=[value.type],
