@@ -61,14 +61,6 @@ def _call(target: int) -> CallOp:
     return CallOp.build(operands=[[]], properties={"target": IntAttr(target)}, result_types=[[]])
 
 
-def spans_of(program: ProgramDB, entry: int) -> list[tuple[int, int]]:
-    """The blocks of the function at `entry`, lowest first: where each starts and stops."""
-    rows = program.execute(
-        "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
-    )
-    return [(row[0], row[1]) for row in rows]
-
-
 def module_of(program: ProgramDB, entry: int, region: Region) -> ModuleOp:
     """A module that holds the function at `entry`, with `region` for its body."""
     function = program.function_at(entry)
@@ -344,7 +336,7 @@ class _Lifter:
             self.enter((following, 0))
 
     def run(self) -> ModuleOp:
-        spans = spans_of(self.program, self.entry)
+        spans = self.program.spans(self.entry)
         for start, _ in spans:
             self.block((start, 0))
         for start, stop in spans:

@@ -109,9 +109,7 @@ class Method(Values):
         last = function.name.rpartition(".")[2]
         self.name = last.split(">")[0] + ">" if last.startswith("<") else last
         self.blocks = list(body_of(module).blocks)
-        rows = program.execute(
-            "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (context.entry,)
-        ).fetchall()
+        rows = program.spans(context.entry)
         # Where each block starts in the method, to find the block a switch case names.
         self.at = {start - context.entry: index for index, (start, _) in enumerate(rows)}
         self.code = program.read(context.entry, rows[-1][1] - context.entry)

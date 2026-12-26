@@ -457,11 +457,7 @@ def _json(program: ProgramDB) -> Iterator[str]:
         for index, values in enumerate(cursor):
             row: dict[str, Any] = dict(zip(keys, values, strict=True))
             if table == "functions":
-                blocks = program.execute(
-                    "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start",
-                    (row["entry"],),
-                )
-                row["blocks"] = blocks.fetchall()
+                row["blocks"] = program.spans(row["entry"])
             yield ("\n" if index == 0 else ",\n") + json.dumps(row, default=_plain)
         yield "\n]"
     yield "\n}\n"

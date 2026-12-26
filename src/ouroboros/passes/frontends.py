@@ -42,9 +42,7 @@ def lift_bytecode(analysis: Analysis, entry: int) -> ModuleOp:
     """The function at `entry` of a bytecode program, one operation an instruction."""
     program = analysis.program
     instruction, flow = OPERATIONS[analysis.frontend]
-    bounds = program.execute(
-        "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
-    ).fetchall()
+    bounds = program.spans(entry)
     blocks = {start: Block() for start, _ in bounds}
     for index, (start, stop) in enumerate(bounds):
         rows = list(program.instructions(start, stop))
@@ -123,7 +121,5 @@ class JavaScript:
 
     def lift(self, analysis: Analysis, entry: int) -> ModuleOp:
         program = analysis.program
-        ((start, stop),) = program.execute(
-            "SELECT start, stop FROM blocks WHERE function = ?", (entry,)
-        ).fetchall()
+        ((start, stop),) = program.spans(entry)
         return jsir.to_ir(parse(program.read(start, stop - start).decode("utf-8")))

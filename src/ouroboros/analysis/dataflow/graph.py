@@ -155,9 +155,7 @@ def _step(op: RawPcodeOp) -> int:
 def function_graph(analysis: Analysis, entry: int) -> Graph:
     """The graph of the function at `entry`, from its blocks in the project file."""
     program = analysis.program
-    blocks = program.execute(
-        "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
-    ).fetchall()
+    blocks = program.spans(entry)
     starts = {start for start, _ in blocks}
     nodes: dict[Point, Node] = {}
     exits: list[Point] = []

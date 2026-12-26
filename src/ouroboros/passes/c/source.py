@@ -66,9 +66,7 @@ def types_of(program: ProgramDB) -> Types:
 
 def tree_of(program: ProgramDB, entry: int) -> Node:
     """The tree of the function at `entry`."""
-    ((start, stop),) = program.execute(
-        "SELECT start, stop FROM blocks WHERE function = ?", (entry,)
-    ).fetchall()
+    ((start, stop),) = program.spans(entry)
     return dict(json.loads(program.read(start, stop - start)))
 
 

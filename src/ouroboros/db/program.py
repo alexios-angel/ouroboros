@@ -541,6 +541,12 @@ class ProgramDB:
         ).fetchone()
         return None if row is None else self.function_at(row[0])
 
+    def spans(self, entry: int) -> list[tuple[int, int]]:
+        """The blocks of the function at `entry`, lowest first: where each starts and stops."""
+        return self._db.execute(
+            "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
+        ).fetchall()
+
     def describe(self, address: int) -> list[str]:
         """What is known about an address, one fact a line."""
         segment = self.segment_at(address)

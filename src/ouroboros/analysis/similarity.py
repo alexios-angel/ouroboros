@@ -225,17 +225,11 @@ class Lifted:
     data: bytes
 
 
-def _blocks(program: ProgramDB, entry: int) -> list[tuple[int, int]]:
-    return program.execute(
-        "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
-    ).fetchall()
-
-
 # Only the function last asked for is kept, so one function is in memory at a time.
 @lru_cache(maxsize=1)
 def lifted(analysis: Analysis, entry: int) -> Lifted:
     program = analysis.program
-    ranges = _blocks(program, entry)
+    ranges = program.spans(entry)
     number = {start: at for at, (start, _) in enumerate(ranges)}
     blocks = []
     edges = set()
@@ -290,7 +284,7 @@ def direct_calls(analysis: Analysis, entry: int) -> tuple[list[str], list[int]]:
     program = analysis.program
     names: list[tuple[int, str]] = []
     callees = []
-    for start, stop in _blocks(program, entry):
+    for start, stop in program.spans(entry):
         for xref in program.xrefs_within(start, stop):
             if xref.kind == "slot":
                 name = program.import_at(xref.target)
@@ -474,7 +468,7 @@ def code_fingerprint(analysis: Analysis, entry: int) -> str:
     digest = sha256(
         repr((SKETCH_VERSION, registry.names("views"), program.meta("packing"))).encode()
     )
-    for start, stop in _blocks(program, entry):
+    for start, stop in program.spans(entry):
         digest.update(f"{start - entry:x}:".encode() + program.read(start, stop - start))
     digest.update(repr(reached_calls(analysis, entry)[0]).encode())
     return digest.hexdigest()

@@ -72,10 +72,7 @@ def features(analysis: Analysis, entry: int) -> Features:
     operations: Counter[int] = Counter()
     constants: set[int] = set()
     calls: list[int] = []
-    blocks = program.execute(
-        "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
-    ).fetchall()
-    for start, stop in blocks:
+    for start, stop in program.spans(entry):
         at = start
         while at < stop:
             length, lifted = analysis.pcode(at)

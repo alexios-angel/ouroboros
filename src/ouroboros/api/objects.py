@@ -1308,9 +1308,7 @@ class Function(
         """The addresses of the function's code: those of its blocks, or its entry alone
         where it has none, as in Ghidra."""
         entry = self._inner.entry
-        rows = self._program._inner.database.execute(
-            "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
-        ).fetchall()
+        rows = self._program._inner.database.spans(entry)
         space = self._program._space
         body = AddressSet()
         for start, stop in rows or [(entry, entry + 1)]:

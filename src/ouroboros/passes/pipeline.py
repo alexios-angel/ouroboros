@@ -361,10 +361,7 @@ class PassPipeline:
             # ponytail: not the other functions' code, which no command changes once a
             # program is analysed; digest their blocks as well if one ever does.
             digest.update(program.functions_digest())
-        blocks = program.execute(
-            "SELECT start, stop FROM blocks WHERE function = ? ORDER BY start", (entry,)
-        ).fetchall()
-        for start, stop in blocks:
+        for start, stop in program.spans(entry):
             digest.update(f"{start:x}:".encode() + program.read(start, stop - start))
             # What the code refers to: a callee's signature, a name, a string.
             for xref in program.xrefs_within(start, stop):

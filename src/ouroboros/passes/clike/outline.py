@@ -80,7 +80,6 @@ from ouroboros.passes.clike.variables import (
     variable,
 )
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.lift import spans_of
 from ouroboros.sleigh.language import DecodeError
 from ouroboros.sleigh.types import OPCODES, Varnode
 
@@ -166,7 +165,7 @@ class _Impure(Exception):
 
 def instructions(analysis: Analysis, entry: int) -> Iterable[tuple[int, list[Any]]]:
     """The address and p-code of each instruction of the function at `entry`."""
-    for start, stop in spans_of(analysis.program, entry):
+    for start, stop in analysis.program.spans(entry):
         yield from span(analysis, start, stop)
 
 
@@ -230,7 +229,7 @@ def c_words(ops: Iterable[Operation]) -> Counter[str]:
 
 
 def size_of(analysis: Analysis, entry: int) -> int:
-    return sum(stop - start for start, stop in spans_of(analysis.program, entry))
+    return sum(stop - start for start, stop in analysis.program.spans(entry))
 
 
 def takeable(function: Function, size: int, words: Counter[str]) -> bool:
@@ -257,7 +256,7 @@ def calls_of(analysis: Analysis, entry: int) -> frozenset[str | int]:
     the name a call of it in C has, and `*` for each call through a pointer. A jump out of
     the function is a call, and so is a computed jump to none of its own code."""
     program = analysis.program
-    inside = partial(within, spans_of(program, entry))
+    inside = partial(within, program.spans(entry))
     return frozenset(
         called
         for address, ops in instructions(analysis, entry)
@@ -1583,7 +1582,7 @@ class Replayed:
         try:
             why = vm.run(function.entry)
             if why == INDIRECT and not within(
-                spans_of(vm.analysis.program, function.entry), vm.target or 0
+                vm.analysis.program.spans(function.entry), vm.target or 0
             ):
                 # A jump through a pointer out of the function is a call that comes back
                 # where the function would, as lifting makes it.

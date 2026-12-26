@@ -44,7 +44,7 @@ from ouroboros.passes.frontends import Machine
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.pcode import flat
 from ouroboros.passes.pcode.frame import recover_frame
-from ouroboros.passes.pcode.lift import Facts, module_of, spans_of
+from ouroboros.passes.pcode.lift import Facts, module_of
 from ouroboros.passes.pcode.pairs import KEPT, PAIR, arithmetic_of
 from ouroboros.passes.pcode.prototype import (
     Called,
@@ -383,8 +383,7 @@ def lift_by_twin(
     if told is None or image is None or context is None or program.gives_pair(entry):
         return None
     blocks = [
-        (start, stop, program.read_run(start, stop, WINDOW))
-        for start, stop in spans_of(program, entry)
+        (start, stop, program.read_run(start, stop, WINDOW)) for start, stop in program.spans(entry)
     ]
     held = (
         0 <= entry < _WORDS
