@@ -7,9 +7,9 @@ from collections.abc import Mapping
 import pytest
 from tests.jvm import body_of, branched
 
+from ouroboros.passes.bytecode.jvm_effects import OBJECT, STRING
 from ouroboros.passes.bytecode.jvm_kinds import Kinds
 from ouroboros.passes.bytecode.jvm_locals import Locals, stores
-from ouroboros.passes.bytecode.stack_values import OBJECT, STRING
 
 
 def kinds(code: str, returns: str = "V", given: Mapping[int, str] | None = None) -> list[str]:

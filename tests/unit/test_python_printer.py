@@ -15,7 +15,8 @@ from tests.support import CORPUS
 from ouroboros.__main__ import main
 from ouroboros.codegen.python_printer import identifier, spliced, variable_name
 from ouroboros.loaders.pyc import LEAVES, decoded
-from ouroboros.passes.bytecode.stack_values import SHUFFLES, Unvalued, python_effect
+from ouroboros.passes.bytecode.python_effects import python_effect
+from ouroboros.passes.bytecode.stack_values import SHUFFLES
 
 PYC = CORPUS / "bytecode" / "shapes.pyc"
 
@@ -43,7 +44,7 @@ def test_the_table_agrees_with_pythons_own_count() -> None:
                 continue
             try:
                 takes, gives = python_effect(mnemonic, argument)
-            except Unvalued:
+            except LookupError:
                 continue
             assert gives - takes == dis.stack_effect(one.opcode, one.arg), ours.text
             checked.add(mnemonic)
@@ -75,7 +76,7 @@ def test_what_an_instruction_takes_and_gives(
 def test_what_the_table_does_not_know_is_refused() -> None:
     for text in ("LIST_APPEND 2", "MATCH_KEYS", "WITH_EXCEPT_START", "LIST_EXTEND 2"):
         mnemonic, _, argument = text.partition(" ")
-        with pytest.raises(Unvalued, match="not an instruction"):
+        with pytest.raises(LookupError, match="not an instruction"):
             python_effect(mnemonic, argument)
 
 

@@ -21,6 +21,7 @@ from ouroboros.dialects import clike
 from ouroboros.dialects.bytecode import JvmAskOp, StackInstruction
 from ouroboros.passes.bytecode.in_place import InPlace
 from ouroboros.passes.bytecode.jvm_blocks import to_branches
+from ouroboros.passes.bytecode.jvm_effects import returned
 from ouroboros.passes.bytecode.jvm_expressions import (
     COMPARES,
     DOES,
@@ -32,7 +33,7 @@ from ouroboros.passes.bytecode.jvm_expressions import (
 from ouroboros.passes.bytecode.jvm_kinds import Kinds
 from ouroboros.passes.bytecode.jvm_locals import Locals, plain
 from ouroboros.passes.bytecode.jvm_types import Method, typed
-from ouroboros.passes.bytecode.stack_values import CAUGHT, Unvalued, returned, to_values
+from ouroboros.passes.bytecode.stack_values import CAUGHT, Unvalued, to_values
 from ouroboros.passes.clike.raiser import prepend
 from ouroboros.passes.clike.structure import Shaper, Unshaped
 from ouroboros.passes.context import FunctionContext

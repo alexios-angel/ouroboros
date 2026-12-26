@@ -3,21 +3,14 @@
 from __future__ import annotations
 
 import pytest
+from tests.jvm import followed
 from xdsl.dialects import func
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Region
 
 from ouroboros.dialects.bytecode import JvmFlow, JvmInstruction
-from ouroboros.passes.bytecode.stack_values import (
-    OBJECT,
-    STRING,
-    Unvalued,
-    _shuffle,
-    jvm_effect,
-    parameters,
-    returned,
-    to_values,
-)
+from ouroboros.passes.bytecode.jvm_effects import OBJECT, STRING, jvm_effect, parameters, returned
+from ouroboros.passes.bytecode.stack_values import Unvalued, _shuffle, to_values
 
 
 def test_descriptors() -> None:
@@ -69,10 +62,24 @@ def test_the_number_of_a_local_may_take_two_bytes() -> None:
 
 
 def test_subroutines_and_unknown_instructions_are_refused() -> None:
-    with pytest.raises(Unvalued, match="subroutine"):
+    with pytest.raises(LookupError, match="subroutine"):
         jvm_effect("jsr", "12")
-    with pytest.raises(Unvalued, match="not an instruction"):
+    with pytest.raises(LookupError, match="not an instruction"):
         jvm_effect("frobnicate", "")
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("jsr 12", "`jsr 12` at 1: a subroutine"),
+        ("iadd", "`iadd` at 1: takes 2 values where the stack holds 1"),
+        ("dup_x1", "`dup_x1` at 1: needs more values"),
+        ("swap", "`swap` at 1: "),
+    ],
+)
+def test_where_a_stack_cannot_be_followed_is_said(text: str, why: str) -> None:
+    with pytest.raises(Unvalued, match=why):
+        followed(f"all: iconst_1\n{text}\nreturn")
 
 
 def test_stack_shuffles_move_places_not_values() -> None:
@@ -90,8 +97,6 @@ def test_stack_shuffles_move_places_not_values() -> None:
     stack = [wide, one]
     _shuffle("dup_x2", stack)
     assert stack == [one, wide, one]
-    with pytest.raises(Unvalued):
-        _shuffle("dup_x1", [one])
 
 
 def test_a_value_left_for_another_block_is_kept_in_a_named_place() -> None:

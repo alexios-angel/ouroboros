@@ -20,16 +20,11 @@ from ouroboros.core.registry import PluginError
 from ouroboros.dialects import clike
 from ouroboros.dialects.bytecode import JvmAskOp, StackInstruction
 from ouroboros.passes.bytecode.in_place import WORLD, Touch
+from ouroboros.passes.bytecode.jvm_effects import OBJECT, of_class, parameters, returned
 from ouroboros.passes.bytecode.jvm_kinds import Kinds, array_of, small
 from ouroboros.passes.bytecode.jvm_locals import Locals, plain
 from ouroboros.passes.bytecode.jvm_types import Method, class_name, member, typed
-from ouroboros.passes.bytecode.stack_values import (
-    CAUGHT,
-    OBJECT,
-    of_class,
-    parameters,
-    returned,
-)
+from ouroboros.passes.bytecode.stack_values import CAUGHT
 from ouroboros.passes.clike.operators import keeps_every
 from ouroboros.passes.clike.raiser import Raiser
 

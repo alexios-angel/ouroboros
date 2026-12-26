@@ -10,7 +10,7 @@ from xdsl.ir import Attribute
 
 from ouroboros.dialects import clike
 from ouroboros.loaders.javaclass import SYNCHRONIZED
-from ouroboros.passes.bytecode.stack_values import PRIMITIVE, parameters
+from ouroboros.passes.bytecode.jvm_effects import PRIMITIVE, parameters
 from ouroboros.passes.context import FunctionContext
 
 PRIMITIVES: dict[str, Attribute] = {

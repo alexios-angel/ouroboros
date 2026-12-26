@@ -13,9 +13,9 @@ from collections.abc import Hashable, Iterator, Sequence
 from xdsl.ir import BlockArgument, Operation, Region, SSAValue
 
 from ouroboros.dialects.bytecode import JvmAskOp, StackInstruction, ValueType
+from ouroboros.passes.bytecode.jvm_effects import OBJECT, of_class, parameters
 from ouroboros.passes.bytecode.jvm_locals import Locals, local_of, plain, stores
 from ouroboros.passes.bytecode.jvm_types import member
-from ouroboros.passes.bytecode.stack_values import OBJECT, of_class, parameters
 from ouroboros.passes.graph.edges import handed_on
 from ouroboros.passes.graph.joined import Joined
 
