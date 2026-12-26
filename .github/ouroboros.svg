@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 240" role="img" aria-labelledby="t">
+<title id="t">Ouroboros: machine code goes in, readable C comes out</title>
+<style>
+text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace }
+.snake { transform-origin: 120px 120px; animation: turn 40s linear infinite }
+.cursor { animation: blink 1.2s steps(2, jump-none) infinite }
+@keyframes turn { to { transform: rotate(360deg) } }
+@keyframes blink { to { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .snake, .cursor { animation: none } }
+</style>
+<defs>
+<linearGradient id="skin" x1="0" y1="1" x2="1" y2="0">
+<stop offset="0" stop-color="#2ea043"/><stop offset="1" stop-color="#7ee787"/>
+</linearGradient>
+<path id="way" d="M183.9 91.5A70 70 0 1 1 76.9 64.8"/>
+</defs>
+<rect x="1" y="1" width="878" height="238" rx="16" fill="#0d1117" stroke="#30363d" stroke-width="2"/>
+<g class="snake">
+<g transform="translate(76.5 60.1) rotate(-22)"><path d="M20 2 52-9 46 14Z" fill="#5c1a1f"/></g>
+<path d="M109.5 45.2L116.3 43.8L123.2 42.9L130.3 42.7L137.4 43.2L144.5 44.3L151.5 46.2L158.4 48.6L165.1 51.8L171.6 55.6L177.7 60.0L183.4 65.0L188.6 70.6L193.3 76.7L197.4 83.3L200.9 90.2L203.8 97.6L205.9 105.1L207.3 112.9L208.0 120.9L207.9 128.9L207.0 136.8L205.4 144.7L203.0 152.4L199.9 159.8L196.1 167.0L191.6 173.7L186.4 180.0L180.8 185.7L174.6 190.9L167.9 195.6L160.9 199.6L153.5 203.0L145.9 205.7L138.0 207.7L130.0 208.9L122.0 209.5L113.9 209.3L105.8 208.4L97.9 206.7L90.1 204.4L82.6 201.3L75.4 197.6L68.6 193.3L62.2 188.3L56.2 182.8L50.8 176.8L46.0 170.3L41.7 163.4L38.1 156.1L35.2 148.6L33.0 140.8L31.4 132.8L30.6 124.8L30.6 116.7L31.2 108.6L32.6 100.6L34.7 92.8L37.5 85.2L41.0 77.9L45.2 70.9L49.9 64.4L55.2 58.3L61.1 52.6L67.4 47.6L85.6 72.7L81.5 76.0L77.7 79.6L74.2 83.6L71.1 87.9L68.4 92.5L66.1 97.3L64.3 102.2L62.9 107.3L62.0 112.6L61.5 117.8L61.6 123.1L62.1 128.4L63.1 133.6L64.6 138.7L66.5 143.6L68.8 148.4L71.6 152.9L74.8 157.1L78.3 161.0L82.2 164.6L86.4 167.9L90.9 170.7L95.6 173.2L100.5 175.1L105.5 176.7L110.7 177.8L116.0 178.4L121.3 178.5L126.6 178.1L131.8 177.3L136.9 176.0L141.9 174.2L146.7 172.0L151.3 169.4L155.7 166.4L159.7 163.0L163.4 159.2L166.8 155.1L169.9 150.8L172.5 146.2L174.8 141.4L176.8 136.4L178.3 131.3L179.3 126.0L180.0 120.6L180.2 115.1L179.9 109.6L179.2 104.1L178.0 98.7L176.3 93.3L174.2 88.0L171.5 82.9L168.5 78.0L164.9 73.3L160.9 68.9L156.5 64.8L151.8 61.1L146.6 57.7L141.1 54.8L135.3 52.4L129.2 50.5L122.9 49.2L116.5 48.4L109.9 48.2Z" fill="url(#skin)"/>
+<text font-size="11.5" font-weight="700" fill="#04260f"><textPath href="#way">f3 0f 1e fa 53 83 ff 02 75 39 48 8b 7e 08</textPath></text>
+<g transform="translate(76.5 60.1) rotate(-22)">
+<path d="M-6-15C4-24 16-28 30-27 44-26 53-20 56-9 57-5 53-4 49-5L25 1 45 11C49 13 48 17 44 19 32 25 10 22-6 15Z" fill="#5ccb6d"/>
+<path d="M-4-19H48V-15H46V-9H43V-6H33V-9H30V-15H25V-9H22V-6H12V-9H9V-15H-4Z" fill="#010409"/>
+<path d="M12-14h3v3h3v3h-3v-3h-3zM33-14h3v3h3v3h-3v-3h-3z" fill="#fff"/>
+</g>
+</g>
+<text x="250" y="104" font-size="56" font-weight="700" fill="#e6edf3">ouroboros</text>
+<text x="252" y="142" font-size="19" fill="#9da7b3">machine code goes in, readable C comes out</text>
+<text x="252" y="186" font-size="17" fill="#7ee787">$ ouro decompile vault --high <tspan class="cursor">█</tspan></text>
+</svg>
