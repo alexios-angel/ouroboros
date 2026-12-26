@@ -10,7 +10,7 @@ import pytest
 from tests.unit.test_c_source import needs_clang, written
 from xdsl.ir import Attribute, Operation, Region
 
-from ouroboros.codegen.c_high import Writer
+from ouroboros.codegen.c_writer import CWriter
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.loaders.c_types import Record, Types
@@ -48,7 +48,7 @@ def shape(folder: Path, body: str) -> str:
     What the writer says of a function with a `goto` is left out.
     """
     with written(folder, AROUND.format(body)) as program:
-        lines = Writer(read(program, "f"), cplusplus=False).text({}).splitlines()
+        lines = CWriter(read(program, "f")).text().splitlines()
     said = [line.strip() for line in lines[2:-1] if line]
     return " ".join(line for line in said if not line.startswith("/* not structured: "))
 
@@ -57,7 +57,7 @@ def steps(folder: Path, body: str) -> list[str]:
     """Each call and each assignment of a function, in the order they are made."""
     with written(folder, AROUND.format(body)) as program:
         made = read(program, "f")
-        writer = Writer(made, cplusplus=False)
+        writer = CWriter(made)
         return [
             writer.expression(op.results[0])[0]
             for op in made.walk()
@@ -69,7 +69,7 @@ def steps(folder: Path, body: str) -> list[str]:
 def test_a_function_has_its_name_its_parameters_and_its_type(tmp_path: Path) -> None:
     source = "unsigned short *g(const char *s, double x) { return 0; }"
     with written(tmp_path, source) as program:
-        text = Writer(read(program, "g"), cplusplus=False).text({})
+        text = CWriter(read(program, "g")).text()
     assert " ".join(text.split()) == "uint16_t * g(int8_t *s, double x) { return (uint16_t *)0; }"
 
 

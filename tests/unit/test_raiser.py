@@ -18,7 +18,7 @@ from xdsl.dialects.scf import Scf
 from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.parser import Parser
 
-from ouroboros.codegen.c_high import Writer
+from ouroboros.codegen.c_writer import CWriter
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.nested import Nested
 from ouroboros.passes.clike.raiser import Raiser
@@ -78,7 +78,7 @@ def raised(body: str, blocks: bool) -> str:
     )
     made = raiser.finished(statements, function.sym_name, clike.VoidType())
     made.verify()
-    return Writer(made, cplusplus=False).text({})
+    return CWriter(made).text()
 
 
 def does(name: str, gives: str = "", *takes: str) -> str:

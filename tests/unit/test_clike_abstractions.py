@@ -23,7 +23,7 @@ from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
-from ouroboros.codegen.c_high import Writer
+from ouroboros.codegen.c_writer import CWriter, CxxWriter
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, cs
@@ -147,17 +147,18 @@ def test_what_the_program_has_by_a_name_leaves_it_the_capitals() -> None:
     test = operation(f, "<", f.read(a), f.read(b))
     f.returning(choice(f, test, (f.read(a), f.read(b)), I32))
     changed(f)
-    for name, cplusplus, shown in (
-        ("min", False, "MIN(a, b)"), ("max", False, "min(a, b)"), ("min", True, "std::min(a, b)"),
+    for name, writes, shown in (
+        ("min", CWriter, "MIN(a, b)"), ("max", CWriter, "min(a, b)"),
+        ("min", CxxWriter, "std::min(a, b)"),
     ):  # fmt: skip
-        writer = Writer(f.function, cplusplus, taken=partial(eq, name))
-        assert f"return {shown};" in writer.text({})
+        writer = writes(f.function, taken=partial(eq, name))
+        assert f"return {shown};" in writer.text()
     g = Built(U32)
     exchanged(g, "")
     changed(g)
-    for cplusplus, shown in ((False, "SWAP(*p, *q);"), (True, "std::swap(*p, *q);")):
-        writer = Writer(g.function, cplusplus, taken=lambda name: True)
-        assert shown in writer.text({})
+    for writes, shown in ((CWriter, "SWAP(*p, *q);"), (CxxWriter, "std::swap(*p, *q);")):
+        writer = writes(g.function, taken=lambda name: True)
+        assert shown in writer.text()
     assert writer.abstraction("strlen") == "strlen", "the library's, which no listing defines"
 
 
@@ -760,7 +761,7 @@ def test_each_byte_of_a_number_moved_to_the_other_end_is_a_byte_swap(
     f.returning(swapped if bits > 16 else cast(f, swapped, kind))
     before, text = changed(f)
     assert f"return bswap{bits}(x);" in text
-    assert "return std::byteswap(x);" in Writer(f.function, True, "c++23").text({})
+    assert "return std::byteswap(x);" in CxxWriter(f.function, "c++23").text()
     values = [0, 1, 0x80, 0x1234, 0xDEAD_BEEF, 0x0123_4567_89AB_CDEF, -1]
     inputs = [(value % (1 << bits),) for value in values]
     assert agrees(before, f.function, basic, map(given, inputs)) == len(inputs)
@@ -888,8 +889,8 @@ def test_the_counts_of_bits_pcode_has_are_named_as_each_language_and_version_nam
     f.returning(intrinsic(f, name, f.read(x), U32))
     before, text = changed(f)
     assert f"return {c11};" in text
-    assert f"return {c23};" in Writer(f.function, False, "c23").text({})
-    assert f"return {cxx20};" in Writer(f.function, True, "c++20").text({})
+    assert f"return {c23};" in CWriter(f.function, "c23").text()
+    assert f"return {cxx20};" in CxxWriter(f.function, "c++20").text()
     bits = kind.bits.data
     values = [0, 1, 0x80, -1, 1 << (bits - 1), (1 << bits) - 1, 0x0123_4567_89AB_CDEF]
     assert agrees(before, f.function, basic, map(given, [(v,) for v in values])) == len(values)
@@ -1314,8 +1315,8 @@ def test_the_lowest_one_found_by_a_loop_is_named_as_each_language_and_version_na
     f = Built(U32)
     scanning(f, "up")
     changed(f)
-    assert " r = stdc_trailing_zeros(x);\n" in Writer(f.function, False, "c23").text({})
-    assert " r = std::countr_zero(x);\n" in Writer(f.function, True, "c++20").text({})
+    assert " r = stdc_trailing_zeros(x);\n" in CWriter(f.function, "c23").text()
+    assert " r = std::countr_zero(x);\n" in CxxWriter(f.function, "c++20").text()
 
 
 @pytest.mark.parametrize(
@@ -1757,13 +1758,13 @@ def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() ->
     f = Built(U32)
     traded(f)
     f.printed(*WRITING)
-    assert "std::swap(*p, *q);" in Writer(f.function, True, "c++17").text({})
+    assert "std::swap(*p, *q);" in CxxWriter(f.function, "c++17").text()
     g = Built(U32)
     x, n = param(g, "x", U32), param(g, "n", U32)
     rotated(g, x, counts_of(g, n, "masked", 32))
     g.printed(*WRITING)
-    assert "return rotl32(x, n);" in Writer(g.function, True, "c++17").text({})
-    assert "return std::rotl(x, n);" in Writer(g.function, True, "c++20").text({})
+    assert "return rotl32(x, n);" in CxxWriter(g.function, "c++17").text()
+    assert "return std::rotl(x, n);" in CxxWriter(g.function, "c++20").text()
 
 
 # Text a local array starts as
@@ -1855,7 +1856,7 @@ def test_an_array_whose_stores_do_not_give_text_then_zeros_is_left_as_it_is(case
         f.statement(f.assign(through(f, t, offset, kind), number(f, value, kind)))
     f.statement(f.call("g", decayed(f, t)))
     before, after = changed(f)
-    assert after == Writer(before, False).text({})
+    assert after == CWriter(before).text()
 
 
 def test_an_array_whose_stores_give_it_only_zeros_starts_as_zeros() -> None:
@@ -1926,7 +1927,7 @@ def test_an_array_whose_stores_do_not_give_each_element_once_is_left_as_it_is(ca
         f.statement(f.assign(through(f, a, index, kind), number(f, value, kind)))
     f.statement(f.call("g", decayed(f, a)))
     before, after = changed(f)
-    assert after == Writer(before, False).text({})
+    assert after == CWriter(before).text()
 
 
 # Several elements given at once
@@ -2065,7 +2066,7 @@ def test_an_array_of_bytes_whose_elements_are_not_found_is_left_as_it_is(case: s
     moved = operation(f, "+", decayed(f, t), number(f, 4, U64)) if case == "moved" else None
     f.statement(f.call("g", decayed(f, t) if moved is None else moved))
     before, after = changed(f)
-    assert after == Writer(before, False).text({})
+    assert after == CWriter(before).text()
 
 
 def text_given(f: Built, case: str) -> None:
@@ -2094,7 +2095,7 @@ def test_an_array_given_text_after_or_beside_other_work_is_left_as_it_is(case: s
     f = Built()
     text_given(f, case)
     before, after = changed(f)
-    assert after == Writer(before, False).text({})
+    assert after == CWriter(before).text()
     g = Built()
     text_given(g, "")
     assert '[8] = "abc";' in changed(g)[1]
@@ -2467,7 +2468,7 @@ def test_a_function_in_a_list_is_named_as_c_can_write_it() -> None:
     listed = clike.ListOp(operands=[numbers], result_types=[clike.ArrayType(U64, IntAttr(2))])
     f.add(listed)
     entries_named(listed, program, 8)
-    assert Writer(f.function, False).expression(listed.results[0])[0] == "{add_part_0, sub}"
+    assert CWriter(f.function).expression(listed.results[0])[0] == "{add_part_0, sub}"
 
 
 # Loops that walk an array
@@ -3443,7 +3444,7 @@ def test_a_loop_that_tests_first_and_is_no_walk_is_left_as_it_was(case: str, for
     f = Built(U64)
     first_tested(f, form, case)
     before, text = changed(f)
-    assert text == Writer(before, cplusplus=False).text({})
+    assert text == CWriter(before).text()
 
 
 @pytest.mark.parametrize("form", ["do", *(f"for without {part}" for part in PARTS)])
@@ -3453,7 +3454,7 @@ def test_a_do_that_may_have_no_turns_and_a_for_with_a_part_left_out_are_left_as_
     f = Built(U64)
     first_tested(f, form)
     before, text = changed(f)
-    assert text == Writer(before, cplusplus=False).text({})
+    assert text == CWriter(before).text()
 
 
 # Tables in read-only data

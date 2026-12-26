@@ -26,7 +26,7 @@ from xdsl.dialects.builtin import (
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 import ouroboros.abi.printf as printf
-from ouroboros.codegen.c_high import CHighPrinter, Writer, named
+from ouroboros.codegen.c_writer import CHighPrinter, CWriter, CxxWriter
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute, int_type
@@ -170,7 +170,7 @@ class Built:
         for name in passes:
             registry.get("passes", name).apply(module, cast(Any, context))
         module.verify()
-        return Writer(self.function, cplusplus=False).text({})
+        return CWriter(self.function).text()
 
 
 def test_an_assignment_that_reads_its_place_is_compound() -> None:
@@ -1871,7 +1871,7 @@ def test_a_declaration_moves_where_a_jump_goes_on_past_it() -> None:
     after = "    g(y);\nL1:;\n    uint32_t z = h();\n    g(z);\n}\n"
     assert f.printed("declare") == f"{before}    uint32_t y = h();\n{after}"
     # C++ forbids to jump past a declaration with a value.
-    text = Writer(f.function, cplusplus=True).text({}).replace("f(void)", "f()")
+    text = CxxWriter(f.function).text().replace("f(void)", "f()")
     assert text == f"{before.replace('f(void)', 'f()')}    uint32_t y;\n    y = h();\n{after}"
     assert jumped_past(back=True).printed("declare") == jumped_past(back=True).printed()
 
@@ -1892,7 +1892,7 @@ def test_a_jump_out_of_a_block_passes_no_declaration_of_it() -> None:
     f.statement(f.call("g"))
     f.label("L2")
     f.printed("declare")
-    assert "        uint32_t x = h();\n" in Writer(f.function, cplusplus=True).text({})
+    assert "        uint32_t x = h();\n" in CxxWriter(f.function).text()
 
 
 def test_a_number_reads_in_the_base_whose_digits_are_rounder() -> None:
@@ -2157,7 +2157,7 @@ def raised_tree(ops: list[Operation], *given: SSAValue) -> clike.FuncOp:
 
 
 def raised_text(ops: list[Operation]) -> str:
-    return Writer(raised_tree(ops), cplusplus=False).text({})
+    return CWriter(raised_tree(ops)).text()
 
 
 @pytest.mark.parametrize(("place", "width", "shown"), GLOBALS)
@@ -2166,13 +2166,13 @@ def test_the_tree_counts_what_lies_in_a_global_from_its_start(
 ) -> None:
     made = into_a_global(place, width)
     raised = raised_tree(made, made[-1].results[0])
-    assert f"    return {shown};\n" in Writer(raised, cplusplus=False).text({})
+    assert f"    return {shown};\n" in CWriter(raised).text()
     # Whatever is read or taken of it, its name is of where it starts.
     names = [op.address for op in raised.walk() if isinstance(op, clike.NameOp)]
     assert names == [IntAttr(0x2000)]
     made = turned_over()
     raised = raised_tree(made, made[-1].results[0])
-    assert "-*(double *)&table" in Writer(raised, cplusplus=False).text({})
+    assert "-*(double *)&table" in CWriter(raised).text()
 
 
 def test_a_name_the_program_gave_is_written_as_c_can_write_it() -> None:
@@ -2187,11 +2187,13 @@ def test_a_name_the_program_gave_is_written_as_c_can_write_it() -> None:
     )
     raised = raised_tree([place, called])
     raised.sym_name = StringAttr("f.cold")
-    text = Writer(raised, cplusplus=False).text({})
+    text = CWriter(raised).text()
     assert text == "void f_cold(void)\n{\n    g_part_0(table_3);\n    return;\n}\n"
     # What is no name of the program's is C as it stands.
-    field = {"text": StringAttr("NtCurrentTeb()->Self")}
-    assert named(clike.NameOp(properties=field, result_types=[clike.INT])) == field["text"].data
+    field = clike.NameOp(
+        properties={"text": StringAttr("NtCurrentTeb()->Self")}, result_types=[clike.INT]
+    )
+    assert CWriter(raised).place(field.result)[0] == "NtCurrentTeb()->Self"
 
 
 def test_what_nothing_in_the_function_sets_is_declared_with_no_value() -> None:
@@ -2208,7 +2210,7 @@ def test_what_nothing_in_the_function_sets_is_declared_with_no_value() -> None:
 
     given = [read("in_EAX"), read("in_EAX"), read("in_use", address=IntAttr(0x2000)), read("errno")]
     f.statement(f.call("g", *given, read("stack_8", clike.ArrayType(U8, IntAttr(16)))))
-    text = Writer(f.function, cplusplus=False).text({})
+    text = CWriter(f.function).text()
     assert text == (
         "void f(void)\n{\n    uint32_t in_EAX;\n    uint8_t stack_8[16];\n\n"
         "    g(in_EAX, in_EAX, in_use, errno, stack_8);\n}\n"

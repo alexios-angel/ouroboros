@@ -108,7 +108,7 @@ BUILTIN_MODULES: list[str] = [
     "ouroboros.passes.c.fills",
     "ouroboros.passes.clike.parts",
     "ouroboros.codegen.c_printer",
-    "ouroboros.codegen.c_high",
+    "ouroboros.codegen.c_writer",
     "ouroboros.codegen.mlir_printer",
     "ouroboros.codegen.rust_printer",
     "ouroboros.codegen.bytecode_printer",

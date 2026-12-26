@@ -13,7 +13,7 @@ from tests.unit.test_clike_passes import U32, Built, either, element, member
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
-from ouroboros.codegen.c_high import Writer
+from ouroboros.codegen.c_writer import CWriter
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike
 from ouroboros.passes.clike import parts as parts_module
@@ -95,7 +95,7 @@ def split(
         registry.get("passes", name).apply(module, cast(Any, context))
     module.verify()
     functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
-    return [Writer(op, cplusplus=False).text({}) for op in functions]
+    return [CWriter(op).text() for op in functions]
 
 
 def test_deep_work_is_told_what_it_reads_and_gives_back_what_it_sets() -> None:

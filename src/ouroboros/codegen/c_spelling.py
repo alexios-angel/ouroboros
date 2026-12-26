@@ -1,7 +1,7 @@
 """How C and C++ spell what a function is made of: a type, a constant, a name, a structure.
 
 Both printers of C use it, the one from the graph of blocks (`c_printer.py`) and the one from
-the syntax tree (`c_high.py`), and so does what writes a whole program as one file.
+the syntax tree (`c_writer.py`), and so does what writes a whole program as one file.
 """
 
 from __future__ import annotations
