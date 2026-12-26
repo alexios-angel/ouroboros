@@ -197,20 +197,26 @@ int32_t leaves(int32_t param_1)
     return local_1;
 }
 
+static uint32_t summed_part_1(uint32_t *param_1, uint32_t local_1, int32_t local_2)
+{
+    for (int32_t local_3 = 0; local_3 < (int32_t)param_1[local_2]; local_3++) {
+        if ((local_3 & 0x1) != 0) {
+            local_1 += local_3;
+        }
+    }
+    return local_1;
+}
+
 int32_t summed(uint32_t *param_1, int32_t param_2)
 {
     uint32_t local_1 = 0;
     for (int32_t local_2 = 0; local_2 < param_2; local_2++) {
         if ((int32_t)param_1[local_2] <= 0) {
             local_1--;
-            continue;
+        } else {
+            local_1 = summed_part_1(param_1, local_1, local_2);
+            g += local_1;
         }
-        for (int32_t local_3 = 0; local_3 < (int32_t)param_1[local_2]; local_3++) {
-            if ((local_3 & 0x1) != 0) {
-                local_1 += local_3;
-            }
-        }
-        g += local_1;
     }
     return local_1;
 }

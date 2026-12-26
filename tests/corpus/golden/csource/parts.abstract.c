@@ -189,20 +189,27 @@ int32_t first(uint32_t *param_1, int32_t param_2, int32_t param_3, uint32_t para
     return -1;
 }
 
+static int32_t both_part_1(int32_t local_2, int32_t *local_3, int32_t local_5)
+{
+    if ((local_5 & 0x1) != 0) {
+        if (local_2 < local_5) {
+            local_2 = local_5 + *local_3;
+        }
+    } else if (*local_3 < local_5) {
+        *local_3 = local_5 + local_2;
+    }
+    return local_2;
+}
+
 int32_t both(uint32_t *param_1, int32_t param_2, int32_t param_3)
 {
+    int32_t local_3;
+
     int32_t local_2 = 1;
-    int32_t local_3 = 0;
+    local_3 = 0;
     for (int32_t local_1 = 0; local_1 < param_3; local_1++) {
         for (int32_t local_4 = 0; local_4 < param_2; local_4++) {
-            int32_t local_5 = param_1[(int32_t)(local_1 * param_2 + local_4)];
-            if ((local_5 & 0x1) != 0) {
-                if (local_2 < local_5) {
-                    local_2 = local_5 + local_3;
-                }
-            } else if (local_3 < local_5) {
-                local_3 = local_5 + local_2;
-            }
+            local_2 = both_part_1(local_2, &local_3, (int32_t)param_1[(int32_t)(local_1 * param_2 + local_4)]);
         }
     }
     return local_3 * 1000 + local_2;

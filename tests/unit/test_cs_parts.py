@@ -15,6 +15,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c
+from ouroboros.passes import cs_parts
 from ouroboros.passes.pipeline import ABSTRACT_PASSES
 
 
@@ -264,10 +265,10 @@ def branched(f: Deep, count: int, chained: bool, more: bool) -> None:
             f.tell()
 
 
-def choosing(chained: bool, more: bool = False) -> Work:
+def choosing(chained: bool, more: bool = False, count: int = 4) -> Work:
     def made(f: Deep) -> None:
         with f.deep(branches=0):
-            branched(f, 4, chained, more)
+            branched(f, count, chained, more)
 
     return made
 
@@ -313,14 +314,14 @@ def nesting(kind: type[Operation], count: int) -> Work:
 
 
 PAIRS: dict[str, tuple[Work, Work]] = {
-    # A function of three in one another costs 1 + 2 + 3, one of two 1 + 2.
+    # A function of two in one another costs 1 + 2, one of one 1.
     **{
-        f"too few of `{kind.name}`": (nesting(kind, 3), nesting(kind, 2))
+        f"too few of `{kind.name}`": (nesting(kind, 2), nesting(kind, 1))
         for kind in (c.IfOp, c.WhileOp, c.DoOp, c.ForOp, c.SwitchOp)
     },
-    "too few choices": (choices(4), choices(3)),
+    "too few choices": (choices(3), choices(2)),
     "branches that go on with one another": (choosing(False), choosing(True)),
-    "branches alone in an `else`": (choosing(True, more=True), choosing(True)),
+    "branches alone in an `else`": (choosing(True, True, 3), choosing(True, False, 3)),
     "a jump out of a loop and one on to its next turn": (leaving(stop), leaving(stop, proceed)),
     "jumps to two labels": (leaving(leap("L1")), leaving(leap("L1"), leap("L2"))),
     "a number it returns, and a jump": (
@@ -352,8 +353,15 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     "more than three variables that go on": (giving("a b c d", 3), giving("a b c d", 4)),
     "more than six variables": (told("a b c d e", loops=5), told("a b c d e f", loops=6)),
     "more than six with the one that goes on": (handing("a b c d"), handing("a b c d e")),
-    "too little saved": (told("a", loops=1), told("a b", loops=1)),
-    "too little work": (told("", branches=3), told("", branches=2)),
+    "too little saved": (
+        told("a b c", branches=2, loops=2),
+        told("a b c d", branches=2, loops=2),
+    ),
+    "too little work": (told("", branches=2), told("", branches=1)),
+    "too little work but for jumps that leave": (
+        leaving(*[leap("L1")] * 3, branches=0),
+        leaving(*[leap("L1")] * 2, branches=0),
+    ),
 }
 
 
@@ -558,6 +566,13 @@ def test_a_way_that_ends_the_program_gives_nothing_back() -> None:
     )
 
 
+@pytest.fixture
+def one_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Has a part hold more, so that none is taken out of what these take out."""
+    monkeypatch.setattr(cs_parts, "ALONE", 4)
+
+
+@pytest.mark.usefixtures("one_part")
 def test_what_is_read_only_past_the_end_of_the_program_is_not_given_back() -> None:
     f = Deep()
     (x,) = f.locals("x")
@@ -603,6 +618,7 @@ def test_what_it_sets_on_every_way_and_never_reads_is_still_told_where_to_lie() 
     assert part.count("*y = 1;") == 2
 
 
+@pytest.mark.usefixtures("one_part")
 def test_a_test_that_stands_alone_once_a_part_is_out_joins_the_one_around_it() -> None:
     f = Deep()
     (y,) = f.locals("y")
@@ -702,7 +718,7 @@ def test_a_structure_that_is_read_after_it_is_set_where_it_lies() -> None:
 def test_what_the_next_turn_goes_on_with_is_given_back() -> None:
     f = Deep()
     x, y = f.locals("x y")
-    with f.loop(f.read(f.n)), f.loop(f.read(f.n)), f.loop(f.read(f.n)), f.branches(3):
+    with f.loop(f.read(f.n)), f.loop(f.read(f.n)), f.branches(3):
         f.statement(f.assign(y, f.binary("+", f.read(x), f.const(1))))
         f.statement(f.assign(x, f.binary("*", f.read(y), f.read(y))))
     whole, part = split(f)
@@ -745,26 +761,25 @@ def called(texts: Sequence[str]) -> list[tuple[str, int, list[str]]]:
 
 def test_a_part_of_a_part_comes_before_it_and_has_a_name_of_its_own() -> None:
     f = Deep()
-    with f.deep(branches=8):
+    with f.deep(branches=5):
         f.tell()
     assert called(split(f, function="f_part_1", symbol="f_part_3")) == [
-        ("f", 1, ["f_part_4"]),
-        ("f_part_2", 4, []),
-        ("f_part_4", 3, ["f_part_2"]),
+        ("f", 0, ["f_part_4"]),
+        ("f_part_2", 3, []),
+        ("f_part_4", 2, ["f_part_2"]),
     ]
 
 
 def test_what_is_taken_out_first_is_what_leaves_the_least_in_the_end() -> None:
-    """Cut in the middle, which saves the most at first, ten branches would end as two, five
-    and three. The functions made are left more than a test and a call."""
+    """Cut in the middle, which saves the most at first, six branches would end as three and
+    three. The functions made are left more than a test and a call."""
     f = Deep()
-    with f.branches(10):
+    with f.branches(6):
         f.tell()
     assert called(split(f)) == [
-        ("f", 1, ["f_part_3"]),
-        ("f_part_1", 3, []),
-        ("f_part_2", 3, ["f_part_1"]),
-        ("f_part_3", 3, ["f_part_2"]),
+        ("f", 2, ["f_part_2"]),
+        ("f_part_1", 2, []),
+        ("f_part_2", 2, ["f_part_1"]),
     ]
 
 
@@ -783,10 +798,10 @@ def test_a_label_stays_with_what_jumps_to_it() -> None:
     with f.loops(3):
         with f.branch(f.read(f.t)):
             f.leap("L1")
-        with f.branches(3):
+        with f.branches(2):
             f.tell()
         f.label("L1")
-        with f.branches(3):
+        with f.branches(2):
             f.tell()
         f.returning(f.const(0))
     whole, *parts = split(f)

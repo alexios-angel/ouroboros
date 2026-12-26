@@ -66,7 +66,7 @@ POINTED = 2
 # What taking work out has to save at the least, less one for each two variables the call
 # names, and what the work has to cost at the least as a function by itself.
 SAVED = 2
-ALONE = 4
+ALONE = 3
 # What the variable is called that a function's parts set to what it is to return.
 RESULT = "local_result"
 # How many parts are tried as the first to be taken out.
@@ -231,9 +231,13 @@ class Told:
     def saves(self, deep: int, falls: bool) -> int:
         """What taking them out of so many loops, choices and branches saves. A test of which
         way they went, and one jump there, stay behind."""
-        leaps = sum(isinstance(op, c.GotoOp) for op in self.exits)
         test = 1 + deep if falls and self.exits else 0
-        return deep * self.held + max(leaps - 1, 0) - test
+        return deep * self.held + max(self.leaps - 1, 0) - test
+
+    @property
+    def leaps(self) -> int:
+        """How many `goto` out of them there are, each a `return` in a function of its own."""
+        return sum(isinstance(op, c.GotoOp) for op in self.exits)
 
 
 class Parts:
@@ -343,7 +347,7 @@ class Parts:
         handed -= {place for place in handed if self.begins(place, ops)}
         carries = run.carries(falls)
         saved = 2 * run.saves(deep, falls) - len(handed) - carries - (given is not None)
-        if saved < 2 * SAVED or run.cost < ALONE or len(handed) + carries > HANDED:
+        if saved < 2 * SAVED or run.cost - run.leaps < ALONE or len(handed) + carries > HANDED:
             return None
         if len(pointed) + carries > POINTED or any(read_beside(place, ops) for place in run.used):
             return None
