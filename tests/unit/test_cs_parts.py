@@ -208,6 +208,13 @@ def always(first: Callable[[Deep], None], *others: Callable[[Deep], None], loops
     return made
 
 
+def forked(f: Deep) -> None:
+    """Jumps to one place on both ways of a branch."""
+    with f.loops(3):
+        either(f, f.read(f.t), lambda: f.leap("L1"), lambda: f.leap("L1"))
+    f.label("L1")
+
+
 def returning(names: str, read: int = 0, number: int | None = None, **deep: int) -> Work:
     """Reads these, but for the first `read`, which it sets and which are read after it, and
     returns a variable, or a `number`, on one way."""
@@ -339,7 +346,7 @@ PAIRS: dict[str, tuple[Work, Work]] = {
         f"too few of `{kind.name}`": (nesting(kind, 2), nesting(kind, 1))
         for kind in (c.IfOp, c.WhileOp, c.DoOp, c.ForOp, c.SwitchOp)
     },
-    "too few choices": (choices(3), choices(2)),
+    "too few choices": (choices(2), choices(1)),
     "branches that go on with one another": (choosing(False), choosing(True)),
     "branches alone in an `else`": (choosing(True, True, 3), choosing(True, False, 3)),
     "a jump out of a loop and one on to its next turn": (leaving(stop), leaving(stop, proceed)),
@@ -394,8 +401,8 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     ),
     "too little work": (told("", branches=2), told("", branches=1)),
     "too little work but for jumps that leave": (
-        leaving(*[leap("L1")] * 3, branches=0),
         leaving(*[leap("L1")] * 2, branches=0),
+        forked,
     ),
 }
 

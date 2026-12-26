@@ -68,7 +68,7 @@ POINTED = 2
 # What taking work out has to save at the least, less one for each two variables the call
 # names, and what the work has to cost at the least as a function by itself.
 SAVED = 2
-ALONE = 3
+ALONE = 2
 # What the variable is called that a function's parts set to what it is to return.
 RESULT = "local_result"
 # How many parts are tried as the first to be taken out.
