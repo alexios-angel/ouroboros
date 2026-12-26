@@ -32,9 +32,10 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes.context import FunctionContext, laid_out
+from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.pcode.dataflow import propagate_constants
+from ouroboros.passes.pcode.flat import laid_out
 from ouroboros.passes.pcode.rules import TRUTH, Builder, match, rule
 from ouroboros.passes.pcode.simplify import (
     EVERY,

@@ -10,7 +10,6 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Operation, Region
 
 from ouroboros.analysis.session import Analysis
-from ouroboros.passes.pcode import flat
 
 
 @dataclass(slots=True)
@@ -37,7 +36,8 @@ class FunctionContext:
     # The function, while the compiled twins hold it from one pass to the next: written
     # out as numbers, with no xDSL object made for it, and the module's body empty. A
     # pass that says `takes_held` asks for it as it is, and lays it out with `laid_out`
-    # where it needs the objects. Before any other pass the pipeline lays it out.
+    # (`pcode/flat.py`) where it needs the objects. Before any other pass the pipeline
+    # lays it out.
     held: Any = None
 
 
@@ -45,24 +45,6 @@ def body_of(module: ModuleOp) -> Region:
     """The body of the one function a module holds."""
     function = next(op for op in module.ops if isinstance(op, func.FuncOp))
     return function.body
-
-
-def lay_out(module: ModuleOp, context: FunctionContext) -> None:
-    """Make the xDSL objects of a function the compiled twins still hold.
-
-    It is then held no more. A module nothing is held of is not looked at: it need not
-    be one function, as a front end for another kind of program makes its own.
-    """
-    held, context.held = context.held, None
-    if held is not None:
-        spaces = [space.name for space in context.analysis.language.spaces]
-        flat.build(body_of(module), held.numbers(), spaces)
-
-
-def laid_out(module: ModuleOp, context: FunctionContext) -> Region:
-    """The body of the one function a module holds, as xDSL objects."""
-    lay_out(module, context)
-    return body_of(module)
 
 
 def ops_of(region: Region) -> list[Operation]:

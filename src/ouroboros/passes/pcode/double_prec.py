@@ -17,7 +17,8 @@ from xdsl.ir import SSAValue
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import Compute, constant, size_of
-from ouroboros.passes.context import FunctionContext, laid_out
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.pcode.flat import laid_out
 from ouroboros.passes.pcode.rules import Builder, any_fits, match, rule
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.pcode.simplify import held_fits, repeated_by_twin, simplify, simplify_held

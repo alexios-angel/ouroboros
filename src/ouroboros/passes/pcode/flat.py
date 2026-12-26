@@ -130,6 +130,7 @@ from xdsl.dialects.builtin import (
     IndexType,
     IntAttr,
     IntegerType,
+    ModuleOp,
     Signedness,
     StringAttr,
     i1,
@@ -165,6 +166,7 @@ from ouroboros.dialects.pcode import (
     int_type,
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
+from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.graph.simplify_regions import _FACTS, _learn
 from ouroboros.passes.pcode.ssa import STACK
 
@@ -1229,3 +1231,21 @@ def build(region: Region, numbers: Sequence[int], spaces: Sequence[str]) -> None
     if before_block is None:
         region._first_block = None
     region._last_block = before_block
+
+
+def lay_out(module: ModuleOp, context: FunctionContext) -> None:
+    """Make the xDSL objects of a function the compiled twins still hold.
+
+    It is then held no more. A module nothing is held of is not looked at: it need not
+    be one function, as a front end for another kind of program makes its own.
+    """
+    held, context.held = context.held, None
+    if held is not None:
+        spaces = [space.name for space in context.analysis.language.spaces]
+        build(body_of(module), held.numbers(), spaces)
+
+
+def laid_out(module: ModuleOp, context: FunctionContext) -> Region:
+    """The body of the one function a module holds, as xDSL objects."""
+    lay_out(module, context)
+    return body_of(module)

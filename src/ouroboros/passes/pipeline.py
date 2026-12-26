@@ -37,7 +37,8 @@ from ouroboros.analysis.objects import object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import Function, ProgramDB, Xref
-from ouroboros.passes.context import FunctionContext, lay_out
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.pcode.flat import lay_out
 
 DEFAULT_PASSES = (
     "heritage",

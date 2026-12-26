@@ -27,10 +27,10 @@ from ouroboros.codegen.c_high import Writer
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.constant_tables import address_of, table_name
-from ouroboros.passes.clike.evaluate import Machine, Memory
-from ouroboros.passes.clike.function_tables import entries_named
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.machine.constant_tables import address_of, table_name
+from ouroboros.passes.machine.evaluate import Machine, Memory
+from ouroboros.passes.machine.function_tables import entries_named
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 
 I64 = clike.IntType.of(64, signed=True)

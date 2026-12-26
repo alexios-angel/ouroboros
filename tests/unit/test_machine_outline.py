@@ -12,8 +12,8 @@ from typing import Any, cast
 
 import pytest
 from tests.support import CORPUS, analysed
-from tests.unit.test_clike_evaluate import main_given, printed, raised
 from tests.unit.test_clike_passes import U8, U32, U64, Built, global_place, param
+from tests.unit.test_machine_evaluate import main_given, printed, raised
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
@@ -21,9 +21,10 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import clike, cs
 from ouroboros.emulation.threads import STACK_TOP
-from ouroboros.passes.clike import outline as outline_module
-from ouroboros.passes.clike.evaluate import OWN_START, Answer, Machine, Memory, Ran
-from ouroboros.passes.clike.outline import (
+from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.machine import outline as outline_module
+from ouroboros.passes.machine.evaluate import OWN_START, Answer, Machine, Memory, Ran
+from ouroboros.passes.machine.outline import (
     ARITY,
     ENOUGH,
     GAIN,
@@ -72,7 +73,6 @@ from ouroboros.passes.clike.outline import (
     works_out,
     worth,
 )
-from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.sleigh.types import OPCODES, Varnode
 

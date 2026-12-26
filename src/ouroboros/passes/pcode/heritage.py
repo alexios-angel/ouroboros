@@ -39,10 +39,11 @@ from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import COMPUTE, NO_PCODE
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes.context import FunctionContext, laid_out
+from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.pcode import flat
+from ouroboros.passes.pcode.flat import laid_out
 from ouroboros.passes.pcode.frame import recover_frame
 from ouroboros.passes.pcode.lift import Facts, module_of
 from ouroboros.passes.pcode.pairs import KEPT, PAIR, arithmetic_of

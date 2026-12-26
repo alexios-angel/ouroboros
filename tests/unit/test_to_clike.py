@@ -17,8 +17,8 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.evaluate import Machine, Memory
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.machine.evaluate import Machine, Memory
 from ouroboros.passes.pcode.to_clike import PcodeRaiser
 from ouroboros.passes.pipeline import PassPipeline
 

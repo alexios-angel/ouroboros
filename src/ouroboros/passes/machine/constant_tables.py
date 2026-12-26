@@ -13,10 +13,10 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.arrays import made_of
 from ouroboros.passes.clike.effects import steady
 from ouroboros.passes.clike.expressions import drop, expression, number, placed, same, tree
 from ouroboros.passes.clike.statements import away
+from ouroboros.passes.machine.arrays import made_of
 
 # How a test bounds the index of a subscript worked out after it: by its comparison, and
 # whether it held, what is added to the number compared with to give how many elements from

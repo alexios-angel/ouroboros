@@ -14,12 +14,12 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.dialects.clike import CODE
 from ouroboros.passes.c.casts import implied
-from ouroboros.passes.clike.arrays import array_of
 from ouroboros.passes.clike.effects import effects, unread
 from ouroboros.passes.clike.expressions import drop, number, placed, size_of, tree
 from ouroboros.passes.clike.signatures import takes, typed
 from ouroboros.passes.clike.statements import written_in
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.machine.arrays import array_of
 
 
 def set_once(place: SSAValue) -> SSAValue | None:

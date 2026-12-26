@@ -9,11 +9,11 @@ from xdsl.dialects.builtin import ModuleOp
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.arrays import arrays_started
-from ouroboros.passes.clike.constant_tables import tables
 from ouroboros.passes.clike.copies import tidied
-from ouroboros.passes.clike.function_tables import lists_named, table_call_cut, tables_typed
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.machine.arrays import arrays_started
+from ouroboros.passes.machine.constant_tables import tables
+from ouroboros.passes.machine.function_tables import lists_named, table_call_cut, tables_typed
 
 
 @register_pass

@@ -21,6 +21,28 @@ LAYERS = [
     {"codegen", "api", "ui"},
 ]
 LAYER_OF = {name: index for index, names in enumerate(LAYERS) for name in names}
+# What the passes of a folder may take from the folders beside it. What every language of C's
+# family shares, `graph` and `clike`, knows of no one of them, nor of a machine.
+FOLDERS: dict[str, set[str]] = {
+    "graph": set(),
+    "clike": {"graph"},
+    "pcode": {"graph", "clike"},
+    "bytecode": {"graph", "clike"},
+    "js": {"graph", "clike"},
+    "c": {"graph", "clike", "pcode"},
+    "machine": {"graph", "clike", "c"},
+}
+SHARED = {"graph", "clike"}
+# All that those two may take from the rest of the package.
+COMMON = (
+    "ouroboros.core.",
+    "ouroboros.db.",
+    "ouroboros.analysis.flow",
+    "ouroboros.dialects.clike",
+    "ouroboros.dialects.cs",
+    "ouroboros.dialects.upstream",
+    "ouroboros.passes.context",
+)
 ALLOWED_THIRD_PARTY = {"xdsl", "lark", "demangle", "esprima"}
 NATIVE_SUFFIXES = {".so", ".pyd", ".dll", ".dylib", ".c", ".cc", ".cpp", ".h", ".rs", ".java"}
 
@@ -83,6 +105,45 @@ def test_imports_respect_layers(path: Path) -> None:
             continue
         other = layer(target)
         assert other is not None and other <= own, f"{module_name(path)} imports {target}"
+
+
+def folder_of(module: str) -> str | None:
+    """The folder of `passes` a module is in."""
+    parts = module.split(".")
+    return parts[2] if parts[1:2] == ["passes"] and len(parts) > 3 else None
+
+
+def strays(module: str, targets: set[str]) -> set[str]:
+    """What a pass imports, of `targets`, that its folder may not know of."""
+    own, found = folder_of(module), set()
+    assert own is not None
+    for target in targets:
+        if target not in MODULES or MODULES[target].name == "__init__.py":
+            continue
+        other = folder_of(target)
+        if other is None:
+            known = own not in SHARED or target.startswith(COMMON)
+        else:
+            known = other == own or other in FOLDERS[own]
+        if not known:
+            found.add(target)
+    return found
+
+
+@pytest.mark.parametrize("module", [name for name in MODULES if folder_of(name)])
+def test_a_pass_knows_only_what_its_folder_may(module: str) -> None:
+    assert not strays(module, imports(MODULES[module], runtime_only=False))
+
+
+def test_every_folder_of_passes_says_what_it_may_know() -> None:
+    assert {folder_of(name) for name in MODULES} - {None} == set(FOLDERS)
+
+
+def test_a_pass_that_languages_share_is_caught_asking_of_a_machine() -> None:
+    machine = {"ouroboros.passes.pcode.flat", "ouroboros.emulation.vm"}
+    fine = {"ouroboros.core.registry", "ouroboros.passes.graph.edges", "ouroboros.dialects.cs"}
+    assert strays("ouroboros.passes.clike.copies", machine | fine) == machine
+    assert not strays("ouroboros.passes.pcode.lift", machine | fine)
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: module_name(p))

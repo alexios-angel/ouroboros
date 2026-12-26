@@ -18,10 +18,10 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.dialects.pcode import BranchIndOp, ConstOp, InputOp, LoadOp, ReturnOp, constant
 from ouroboros.passes.c.lower import LowerC
-from ouroboros.passes.clike.evaluate import Machine, Memory
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.graph.edges import predecessors, successor_edges
 from ouroboros.passes.graph.simplify_regions import simplify_regions
+from ouroboros.passes.machine.evaluate import Machine, Memory
 from ouroboros.passes.pcode.straighten import lift_numbers, straighten
 from ouroboros.passes.pcode.to_clike import shaped
 

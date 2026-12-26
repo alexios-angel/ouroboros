@@ -16,10 +16,10 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core.floating import encode
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.evaluate import OWN_START, Machine, Memory, Ran, clobber
 from ouroboros.passes.clike.numbers import INT
 from ouroboros.passes.clike.signatures import callee_named
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.machine.evaluate import OWN_START, Machine, Memory, Ran, clobber
 from ouroboros.passes.pipeline import PassPipeline
 
 I8 = clike.IntType.of(8, True)

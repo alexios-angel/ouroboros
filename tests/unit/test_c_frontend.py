@@ -23,7 +23,7 @@ from ouroboros.passes.c.source import (
     tree_of,
     types_of,
 )
-from ouroboros.passes.clike.evaluate import Machine, Memory
+from ouroboros.passes.machine.evaluate import Machine, Memory
 
 needs_gcc = pytest.mark.skipif(shutil.which("gcc") is None, reason="needs gcc")
 
