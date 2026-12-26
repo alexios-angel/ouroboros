@@ -81,7 +81,9 @@ HIGH_PASSES = (
 _MAIN = HIGH_PASSES.index("c_main")
 ABSTRACT_PASSES = (
     *HIGH_PASSES[:_MAIN],
+    "tables",
     "abstractions",
+    "c_fills",
     "c_main",
     "branches",
     "usual",

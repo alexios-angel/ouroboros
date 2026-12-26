@@ -5,6 +5,7 @@ After rev.ng's Clift transforms, read for their ideas; none of their code is her
 
 from __future__ import annotations
 
+from collections.abc import Set
 from typing import cast
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
@@ -24,6 +25,7 @@ from ouroboros.passes.clike.expressions import (
     truth,
     variable,
 )
+from ouroboros.passes.clike.operators import dereferenced
 from ouroboros.passes.clike.statements import assignment, statement_blocks, sunk, work_of
 from ouroboros.passes.context import FunctionContext
 
@@ -227,6 +229,18 @@ def choice(
         value = select.result
     properties = {"op": StringAttr("")}
     return clike.AssignOp(operands=[place, value], properties=properties, result_types=[kind])
+
+
+def tidied(module: Operation, made: Set[Block | None]) -> None:
+    """The blocks an abstraction was written in, `made`, with a value read once written where
+    it is read, since the work an abstraction takes the place of may have read it more than
+    once, and a read through a pointer with a number added to it written as an index."""
+    for block in statement_blocks(module):
+        if block not in made:
+            continue
+        fold(block)
+        for op in [op for op in block.walk() if isinstance(op, clike.DerefOp)]:
+            dereferenced(op)
 
 
 @register_pass

@@ -1,4 +1,4 @@
-"""The abstractions of the `cs` dialect, found in a function raised to C.
+"""The abstractions of the `cs` dialect, found where a function did their work.
 
 A choice between two numbers by their order is their `min` or `max`, a `min` of a `max`
 of numbers is a `clamp`, and a choice between a number and its negation by its sign is
@@ -11,10 +11,8 @@ the counts of the ones of each byte of a number, and a loop that takes the lowes
 a number and counts it until none is left. A loop that walks the bits of a number to its
 highest one, or to its lowest, as x86's `bsr` and `bsf` are lifted, is the number of that
 bit, from the count of its leading zeros, or of its trailing zeros, `ctz`. Each is put
-where the C that did its work was, and nothing it rests on is guessed: a rewrite holds
-for every input C gives a meaning to. A local array given its first values by stores
-before anything else is done with it is declared with them: as text, as zeros, or as a
-list of the values of its first elements.
+where what did its work was, and nothing it rests on is guessed: a rewrite holds for every
+input that has a meaning in C.
 """
 
 from __future__ import annotations
@@ -23,11 +21,10 @@ from collections.abc import Callable
 from typing import Any
 
 from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Block, Operation
+from xdsl.ir import Operation
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.arrays import arrays_started
 from ouroboros.passes.clike.bit_counts import (
     bit_found,
     bit_walked_to,
@@ -36,12 +33,8 @@ from ouroboros.passes.clike.bit_counts import (
     ones_counted,
 )
 from ouroboros.passes.clike.choices import OTHER, chosen, clamped, extreme_kept
-from ouroboros.passes.clike.constant_tables import tables
-from ouroboros.passes.clike.copies import fold
-from ouroboros.passes.clike.counted import walks
-from ouroboros.passes.clike.fills import filled, numbers_read
-from ouroboros.passes.clike.function_tables import lists_named, table_call_cut, tables_typed
-from ouroboros.passes.clike.operators import dereferenced
+from ouroboros.passes.clike.copies import tidied
+from ouroboros.passes.clike.counted import numbers_read, walks
 from ouroboros.passes.clike.rotations import (
     TURNED,
     byte_swap,
@@ -67,14 +60,6 @@ def operated(op: clike.BinaryOp) -> None:
         rotation(op)
 
 
-def tidied(block: Block) -> None:
-    """A block an abstraction was written in, with a value read once written where it is
-    read, and a read through a pointer with a number added to it written as an index."""
-    fold(block)
-    for op in [op for op in block.walk() if isinstance(op, clike.DerefOp)]:
-        dereferenced(op)
-
-
 # What may write each kind of loop as an abstraction, and then each kind of expression and
 # choice.
 Rules = dict[type[Operation], Callable[[Any], object]]
@@ -98,54 +83,27 @@ def rewritten(module: ModuleOp, rules: Rules) -> None:
 
 @register_pass
 class Abstractions:
-    """Writes the abstractions of the `cs` dialect where C did their work: `min` and `max` (of
-    a choice, or of a variable given a number only where it is the larger, or the smaller),
-    `abs`, rotations, byte swaps, counts of bits, loops that count ones or find the highest
-    or the lowest one, and `swap`, and a loop that walks an array by pointers or counts
-    down as the `for` over an index it was (`counted.py`). Then, in each block it wrote
-    one in, a value read once is written where it is read, as `copies` writes it, since
-    the work an abstraction took the place of may have read it more than once, and a read
-    through a pointer with a number added to it is an index, as `operators` writes it;
-    and a rotation's count is read through to what it was masked or negated from. First, a
-    local array given its first values by stores is declared with them, and a call through
-    such an array of the program's functions is given only as many values as they take,
-    and a table of numbers in data nothing writes that is read at indices the function
-    bounds is declared as a constant array of what the program holds there. Last, such an
-    array of functions that is only called through is typed as an array of pointers to the
-    type they have, and a `min` of a `max` of numbers is a `clamp`."""
+    """Writes the abstractions of the `cs` dialect where operators and loops did their work:
+    `min` and `max` (of a choice, or of a variable given a number only where it is the larger,
+    or the smaller), `abs`, rotations, byte swaps, counts of bits, loops that count ones or
+    find the highest or the lowest one, and `swap`, and a loop that walks an array by pointers
+    or counts down as the `for` over an index it was (`counted.py`). Last, a rotation's count
+    is read through to what it was masked or negated from, and a `min` of a `max` of numbers
+    is a `clamp`."""
 
     name = "abstractions"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        # A function built by hand, with no program, is taken to be little-endian.
-        bigendian = context is not None and context.analysis.language.bigendian
-        program = None if context is None else context.analysis.program
-        for op in module.ops:
-            if isinstance(op, clike.FuncOp):
-                arrays_started(op, bigendian)
-                lists_named(op, context)
-                tables(op, program, bigendian)
-        calls = [op for op in module.walk() if isinstance(op, clike.CallOp)]
-        cut = set() if program is None else {table_call_cut(op, program) for op in calls}
         rewritten(module, LOOPS)
         rewritten(module, RULES)
         for block in statement_blocks(module):
             swaps(block)
-        fors = [loop for op in module.ops if isinstance(op, clike.FuncOp) for loop in walks(op)]
-        made = cut | {
-            written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)
-        }
-        made |= {loop.body.block for loop in fors}
-        for op in module.ops:
-            if isinstance(op, clike.FuncOp) and fors:
-                numbers_read(op)
-        made |= {filled(op) for op in list(module.walk()) if isinstance(op, clike.ForOp)}
-        for block in statement_blocks(module):
-            if block in made:
-                tidied(block)
-        for op in module.ops:
-            if isinstance(op, clike.FuncOp) and program is not None:
-                tables_typed(op, program)
+        functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
+        loops = [loop for function in functions for loop in walks(function)]
+        for function in functions if loops else ():
+            numbers_read(function)
+        found = {written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)}
+        tidied(module, found | {loop.body.block for loop in loops})
         for op in list(module.walk()):
             if isinstance(op, cs.ApplyOp) and op.abstraction.data in TURNED:
                 counted(op)

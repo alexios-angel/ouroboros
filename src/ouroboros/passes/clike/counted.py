@@ -33,6 +33,7 @@ from ouroboros.passes.clike.expressions import (
     variable,
 )
 from ouroboros.passes.clike.loops import as_for, invariant, more, sets, setting
+from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.clike.statements import LOOPS, assignment, jumps, untouched
 
 # Names an index takes: the first one the function does not use. ponytail: a fourth loop
@@ -821,3 +822,42 @@ def index_of(terms: list[tuple[str, SSAValue]], into: list[Operation]) -> SSAVal
     if total := sum(numbers):
         value = binary("+" if total > 0 else "-", value, abs(total), into)
     return value
+
+
+def numbers_read(function: clike.FuncOp) -> None:
+    """Read the number a variable is given once and for all where the variable is read: how
+    often a loop goes round, whose count nothing steps once the loop has an index."""
+    for local in [op for op in function.walk() if isinstance(op, clike.LocalOp)]:
+        users = [use.operation for use in local.result.uses]
+        sets = [op for op in users if not isinstance(op, clike.ReadOp)]
+        given = given_once(sets[0]) if len(sets) == 1 else None
+        if given is None or given.result.type != clike.held(local.result):
+            continue
+        for read in [op for op in users if isinstance(op, clike.ReadOp)]:
+            reader = next(iter(read.result.uses)).operation
+            Rewriter.replace_op(read, given.clone())
+            multiplied(reader)
+        statement = sets[0].parent_op()
+        assert statement is not None
+        Rewriter.erase_op(statement)
+        Rewriter.erase_op(local)
+
+
+def given_once(op: Operation) -> clike.ConstOp | None:
+    """The number a statement gives a variable, and does nothing else."""
+    assign = assignment(op.parent_op())
+    if assign is not op or not isinstance(assign, clike.AssignOp) or assign.op.data:
+        return None
+    given = assign.value.owner
+    return given if isinstance(given, clike.ConstOp) else None
+
+
+def multiplied(op: Operation) -> None:
+    """Work out a product of two numbers."""
+    if isinstance(op, clike.BinaryOp) and op.op.data == "*":
+        sides = number(op.lhs), number(op.rhs)
+        kind = clike.bare(op.result.type)
+        if sides[0] is not None and sides[1] is not None and isinstance(kind, clike.IntType):
+            whole = fit(sides[0] * sides[1], (kind.bits.data, bool(kind.signed.data), 0))
+            value = {"value": IntAttr(whole)}
+            Rewriter.replace_op(op, clike.ConstOp(properties=value, result_types=[op.result.type]))

@@ -42,6 +42,9 @@ U8 = clike.IntType.of(8)
 POINTER = clike.PointerType(U32)
 Answer = Callable[[tuple[Any, ...], Any], int | None]
 
+# The passes that write abstractions, in the order they are run.
+WRITING = ("tables", "abstractions", "c_fills")
+
 
 @pytest.fixture(scope="module")
 def basic(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
@@ -109,9 +112,9 @@ def agrees(
 
 
 def changed(f: Built) -> tuple[clike.FuncOp, str]:
-    """The function as it was, and the C of it after the pass `abstractions`."""
+    """The function as it was, and the C of it after the passes `WRITING`."""
     before = f.function.clone()
-    return before, f.printed("abstractions")
+    return before, f.printed(*WRITING)
 
 
 # Choices by order
@@ -1753,12 +1756,12 @@ def test_a_copy_of_a_strings_length_stays_before_a_call_and_of_a_gcd_does_not() 
 def test_cxx_names_a_swap_and_from_cxx20_a_rotation_by_the_standard_library() -> None:
     f = Built(U32)
     traded(f)
-    f.printed("abstractions")
+    f.printed(*WRITING)
     assert "std::swap(*p, *q);" in Writer(f.function, True, "c++17").text({})
     g = Built(U32)
     x, n = param(g, "x", U32), param(g, "n", U32)
     rotated(g, x, counts_of(g, n, "masked", 32))
-    g.printed("abstractions")
+    g.printed(*WRITING)
     assert "return rotl32(x, n);" in Writer(g.function, True, "c++17").text({})
     assert "return std::rotl(x, n);" in Writer(g.function, True, "c++20").text({})
 
@@ -1826,7 +1829,7 @@ def test_a_stores_bytes_are_taken_in_the_order_the_target_keeps_them() -> None:
     f.statement(f.call("g", decayed(f, t)))
     language = SimpleNamespace(bigendian=True)
     big = SimpleNamespace(analysis=SimpleNamespace(language=language, program=None))
-    assert 'uint8_t t[4] = "abc";' in f.printed("abstractions", context=big)
+    assert 'uint8_t t[4] = "abc";' in f.printed(*WRITING, context=big)
 
 
 # Stores into `t`, an array of eight bytes, that do not give it text then zeros:
@@ -1952,7 +1955,7 @@ def test_a_store_of_a_number_of_several_elements_gives_each_its_part(basic: Anal
     g.statement(g.call("g", decayed(g, b)))
     language = SimpleNamespace(bigendian=True)
     big = SimpleNamespace(analysis=SimpleNamespace(language=language, program=None))
-    assert "uint32_t b[4] = {3, 9};" in g.printed("abstractions", context=big)
+    assert "uint32_t b[4] = {3, 9};" in g.printed(*WRITING, context=big)
 
 
 def test_an_array_of_floating_point_numbers_given_two_at_once_holds_them() -> None:
@@ -2321,17 +2324,17 @@ def test_a_call_through_a_table_of_functions_is_given_as_many_values_as_they_tak
     context = SimpleNamespace(analysis=tabled)
     f = table_called()
     before = f.function.clone()
-    text = f.printed("abstractions", context=context)
+    text = f.printed(*WRITING, context=context)
     assert "    uint32_t (*t[3])(uint32_t, uint32_t) = {add, sub, mul};\n" in text
     assert "    return t[i % 3](a, b);\n" in text
     assert read_as_held(f.function) and read_once(f.function)
     assert agrees(before, f.function, tabled, map(answers, range(8))) > 0
-    directly = table_called("read directly").printed("abstractions", context=context)
+    directly = table_called("read directly").printed(*WRITING, context=context)
     assert "    return t[i % 3](a, b);\n" in directly
     for case in REFUSED:
-        text = table_called(case).printed("abstractions", context=context)
+        text = table_called(case).printed(*WRITING, context=context)
         assert ", v);\n" in text and "    uint64_t t[3] = {" in text, case
-    exact = table_called("given what they take").printed("abstractions", context=context)
+    exact = table_called("given what they take").printed(*WRITING, context=context)
     assert "    return (*(code *)v)((uint64_t)a, (uint64_t)b);\n" in exact
 
 
@@ -2359,7 +2362,7 @@ def test_a_table_of_functions_only_called_through_is_typed_as_pointers_to_them(
     to what it gave before, by a cast written where C would not make it."""
     f = table_called(case)
     before = f.function.clone()
-    assert line in f.printed("abstractions", context=SimpleNamespace(analysis=tabled))
+    assert line in f.printed(*WRITING, context=SimpleNamespace(analysis=tabled))
     # Sixteen runs, so that a function found signed gives back a negative number in some.
     assert agrees(before, f.function, tabled, map(answers, range(16))) > 0
 
@@ -2383,9 +2386,7 @@ def test_a_variable_only_what_a_call_through_a_table_is_not_given_read_goes(
     where it is read again, there written where it is read, or set by a call."""
     f = table_called(case)
     before = f.function.clone()
-    lines = f.printed("abstractions", context=SimpleNamespace(analysis=tabled)).splitlines(
-        keepends=True
-    )
+    lines = f.printed(*WRITING, context=SimpleNamespace(analysis=tabled)).splitlines(keepends=True)
     assert ("uint32_t w)" in lines[0]) == (case == "a parameter")
     assert lines[2] == "    uint32_t (*t[3])(uint32_t, uint32_t) = {add, sub, mul};\n"
     assert lines[-2] == "    return t[i % 3](a, b);\n"
@@ -2409,7 +2410,7 @@ def test_a_table_of_numbers_where_functions_start_is_one_of_the_functions(
     entries = entries_of(tabled, "add", "sub")
     f = table_called(entries=entries)
     before = f.function.clone()
-    text = f.printed("abstractions", context=SimpleNamespace(analysis=tabled))
+    text = f.printed(*WRITING, context=SimpleNamespace(analysis=tabled))
     assert "    uint32_t (*t[3])(uint32_t, uint32_t) = {add, sub, mul};\n" in text
     assert "    return t[i % 3](a, b);\n" in text
     assert agrees(before, f.function, tabled, map(answers, range(8))) > 0
@@ -2449,12 +2450,12 @@ def test_numbers_are_named_in_a_list_of_addresses_that_are_all_functions_or_zero
     zeros: not where one is another number or a global, nor where one is a function."""
     entries = entries_of(tabled, "add", "sub")
     text = functions_listed(values, entries, kind).printed(
-        "abstractions", context=SimpleNamespace(analysis=tabled)
+        *WRITING, context=SimpleNamespace(analysis=tabled)
     )
     for name, entry in entries.items():
         listed = listed.replace(name.upper(), f"{entry:#x}")
     assert f"_t t[3] = {listed};" in text
-    alone = functions_listed(["add", "sub"], entries, U64).printed("abstractions")
+    alone = functions_listed(["add", "sub"], entries, U64).printed(*WRITING)
     assert f"t[3] = {{{entries['add']:#x}, {entries['sub']:#x}}};" in alone
 
 
@@ -3554,7 +3555,7 @@ def test_a_table_in_read_only_data_read_at_bounded_indices_is_declared_with_its_
     f = Built(U32)
     looked_up(f, case)
     before = f.function.clone()
-    text = f.printed("abstractions", context=SimpleNamespace(analysis=basic))
+    text = f.printed(*WRITING, context=SimpleNamespace(analysis=basic))
     declared = f"    static const uint32_t {DECLARED.get(case, '')};\n"
     assert (declared in text) == (case in DECLARED) and ("static" in text) == (case in DECLARED)
     if case in DECLARED:
@@ -3623,7 +3624,7 @@ def test_a_table_read_where_an_if_before_bounds_the_index_is_declared(
     f = Built(U32)
     looked_up_past(f, case)
     before = f.function.clone()
-    text = f.printed("abstractions", context=SimpleNamespace(analysis=basic))
+    text = f.printed(*WRITING, context=SimpleNamespace(analysis=basic))
     assert ("CSWTCH_6[8] = " in text) == (case in BRANCHED)
     if case in BRANCHED:
         assert "CSWTCH_6[x]" in text
@@ -3736,19 +3737,20 @@ def answers(seed: int) -> Answer:
 
 
 def raised(analysis: Analysis, entry: int) -> tuple[clike.FuncOp, clike.FuncOp]:
-    """A function raised to C as far as the pass `abstractions`, and a copy of it
-    after that pass. The signature it was found to have is stored for its callers, as
-    `ouro decompile` stores it."""
+    """A function raised to C as far as the passes `WRITING`, and a copy of it after them.
+    The signature it was found to have is stored for its callers, as `ouro decompile`
+    stores it."""
     pipeline = PassPipeline(emitter="c-abstract")
     steps = pipeline.steps()
     context = FunctionContext(analysis, entry, pipeline.given())
     module = pipeline.begin(context)
-    for step in steps[: steps.index("abstractions")]:
+    for step in steps[: steps.index(WRITING[0])]:
         registry.get("passes", step).apply(module, context)
     if (signature := context.notes.get("signature")) is not None:
         analysis.program.set_function(entry, signature=json.dumps(signature))
     after = module.clone()
-    registry.get("passes", "abstractions").apply(after, context)
+    for step in WRITING:
+        registry.get("passes", step).apply(after, context)
     after.verify()
     functions = (next(op for op in m.ops if isinstance(op, clike.FuncOp)) for m in (module, after))
     return next(functions), next(functions)
