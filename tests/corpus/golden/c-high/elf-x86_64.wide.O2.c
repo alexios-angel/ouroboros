@@ -38,16 +38,11 @@ uint128_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t 
 
 double average(double *param_1, int32_t param_2)
 {
-    double local_1;
-
-    if (param_2 <= 0) {
+    double local_1 = 0.0;
+    if (param_2 > 0) {
+        double *local_2 = param_1;
         local_1 = 0.0;
-    } else {
-        double *local_2;
-        if ((param_2 & 0x1) == 0) {
-            local_2 = param_1;
-            local_1 = 0.0;
-        } else {
+        if ((param_2 & 0x1) != 0) {
             local_2 = param_1 + 1;
             local_1 = 0.0 + *param_1;
         }

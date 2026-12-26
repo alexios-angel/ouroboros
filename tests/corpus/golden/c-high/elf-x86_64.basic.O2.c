@@ -181,14 +181,11 @@ uint64_t classify(uint32_t param_1)
 uint32_t sum_to(int32_t param_1)
 {
     if (param_1 <= 0) return 0;
-    uint64_t local_1;
-    uint64_t local_2;
+    uint64_t local_1 = 2;
+    uint64_t local_2 = 1;
     if ((param_1 & 0x1) == 0) {
         local_1 = 1;
         local_2 = 0;
-    } else {
-        local_1 = 2;
-        local_2 = 1;
     }
     if (param_1 == 1) return 1;
     do {

@@ -30,12 +30,10 @@ uint128_t add128(uint64_t param_1, uint64_t param_2, uint64_t param_3, uint64_t 
 
 double average(double *param_1, uint32_t param_2)
 {
-    double local_1;
-
-    if ((int32_t)param_2 < 1) {
+    double local_1 = 0.0;
+    if ((int32_t)param_2 >= 1) {
+        uint64_t local_2 = 0;
         local_1 = 0.0;
-    } else {
-        uint64_t local_2;
         if (param_2 >= 4) {
             local_2 = (uint64_t)param_2 & 0x7ffffffc;
             double *local_3 = param_1 + 2;
@@ -46,9 +44,6 @@ double average(double *param_1, uint32_t param_2)
                 local_1 = local_1 + local_3[-2] + local_3[-1] + *local_3 + local_3[1];
                 local_3 += 4;
             } while (local_4 != 0);
-        } else {
-            local_2 = 0;
-            local_1 = 0.0;
         }
         uint64_t local_5 = param_2 - local_2;
         double *local_6 = param_1 + local_2;

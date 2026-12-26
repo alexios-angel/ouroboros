@@ -534,6 +534,8 @@ class Lives:
         self.sets: Sets = {}
         # What is read after each statement before it is set again.
         self.after: dict[Operation, Live] = {}
+        # What is read from the start of each block on.
+        self.before: dict[Block, Live] = {}
         # What is read from each label on.
         self.labels: dict[str, Live] = {}
         # What each loop needed at its start in the walk before, and whether this walk
@@ -558,7 +560,8 @@ class Lives:
         return live
 
     def block(self, block: Block, live: Live, jumps: Jumps) -> Live:
-        return self.run(block.ops, live, jumps)
+        self.before[block] = self.run(block.ops, live, jumps)
+        return self.before[block]
 
     def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
         if isinstance(op, c.ReturnOp) or op in self.ends:
@@ -890,6 +893,26 @@ def settings(
     return [setting for arm in each for setting in arm or ()]
 
 
+def set_in_arm(
+    branch: Operation | None, place: SSAValue, ends: Set[Operation], loops: bool
+) -> None:
+    """`x = 7; if (t) { a; x = b; } return x;` as `if (t) { a; x = b; } else { x = 7; }
+    return x;`, where neither `t` nor `a` uses `x`: each way then sets what it returns."""
+    if not isinstance(branch, c.IfOp) or branch.prev_op is None:
+        return
+    before, arms = branch.prev_op, [branch.then.block, branch.otherwise.block]
+    usual = assignment(before)
+    if usual is None or usual.place is not place or not isinstance(usual.value.owner, c.ConstOp):
+        return
+    arms.sort(key=lambda arm: arm.first_op is not None)
+    users = [op for op in branch.walk() if place in op.operands]
+    if arms[0].first_op or not settings(closing(arms[1]), place, ends, loops):
+        return
+    if all(isinstance(op, c.AssignOp) and not op.op.data for op in users):
+        before.detach()
+        arms[0].add_op(before)
+
+
 def to_return(statement: Operation, returns: Attribute) -> None:
     """`x = e;` as `return e;`, and without the `break` after it in a case."""
     assert isinstance(statement, c.ExprOp)
@@ -923,6 +946,7 @@ def returned(ret: c.ReturnOp, returns: Attribute, ends: Set[Operation], loops: b
     if not isinstance(read, c.ReadOp):
         return
     place = read.place
+    set_in_arm(ret.prev_op, place, ends, loops)
     found = settings(ret.prev_op, place, ends, loops)
     kinds = {c.held(place), returns}
     if not found or (len(kinds) > 1 and not all(isinstance(kind, c.IntType) for kind in kinds)):

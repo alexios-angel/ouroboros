@@ -8,7 +8,7 @@ holds less is the one to stand in the `if`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Set
+from collections.abc import Iterable, Sequence, Set
 
 from xdsl.dialects.builtin import IntAttr, ModuleOp
 from xdsl.ir import Operation, Region, SSAValue
@@ -20,10 +20,14 @@ from ouroboros.passes.c_flat import holding, whole
 from ouroboros.passes.c_idioms import LOOPS, number, taken, tree, variable
 from ouroboros.passes.c_loops import always_works, promoted
 from ouroboros.passes.c_variables import (
+    Live,
+    Lives,
     assignment,
     away,
     effects,
+    emptied,
     last_calls,
+    lives_of,
     swapped,
     work_of,
 )
@@ -34,6 +38,8 @@ from ouroboros.passes.cs_parts import depth, nests
 SHORT = 4
 # How many operations a statement before a `return` may hold to be written twice with it.
 STEP = 8
+# How many operations a value may take that a variable is set to before a test, needed or not.
+USUAL = 5
 
 
 def links(branch: c.IfOp) -> list[c.IfOp]:
@@ -184,48 +190,51 @@ def one_more_case(branch: c.IfOp, ends: Set[Operation]) -> None:
     branch.otherwise.block.add_ops(rest)
 
 
-def uses(within: Operation | Region, place: SSAValue) -> list[Operation]:
-    """What reads or sets a variable in a statement or an expression."""
-    return [op for op in within.walk() if place in op.operands]
+def usual(statements: Sequence[Operation], test: Region) -> Live | None:
+    """The variables that statements set, where they do nothing else and can as well be done
+    before a test: it uses none of them and does not change what they are set to."""
+    asked = list(test.walk())
+    used = {value for op in asked for value in op.operands}
+    changes = effects(asked)
+    found: set[SSAValue] = set()
+    for statement in statements:
+        made = assignment(statement)
+        work = [] if made is None else work_of(made)
+        if made is None or made.place in used or not always_works(work):
+            return None
+        if len(work) > USUAL or (changes and any(isinstance(op, c.ReadOp) for op in work)):
+            return None
+        found.add(made.place)
+    return frozenset(found)
 
 
-def set_after(arm: Operation | None, place: SSAValue) -> bool:
-    """Whether a statement or one after it sets a variable that none before that one uses."""
-    while arm is not None:
-        found = assignment(arm)
-        used = uses(arm, place)
-        if found is not None and found.place is place and used == [found]:
-            return True
-        if used:
-            return False
-        arm = arm.next_op
-    return False
-
-
-def can_come_first(short: Region, long: Region, test: Region) -> bool:
-    """Whether what an arm sets a variable to can be set before the test, needed or not: the
-    other arm sets the variable too, and nothing before that asks for it."""
-    usual = assignment(c.lone(short.block))
-    if usual is None or not variable(usual.place) or not always_works(work_of(usual)):
-        return False
-    if effects(test.walk()) or uses(test, usual.place):
-        return False
-    return set_after(long.block.first_op, usual.place)
-
-
-def usual_first(branch: c.IfOp) -> None:
-    """`if (t) { a; v = x; } else { v = 7; }` as `v = 7; if (t) { a; v = x; }`."""
-    block = branch.parent_block()
-    holder = None if block is None else block.parent_op()
-    # An `else if` would have to stand deeper.
-    if isinstance(holder, c.IfOp) and c.lone(holder.otherwise.block) is branch:
+def usual_first(branch: c.IfOp, lives: Lives) -> None:
+    """`if (t) { a; v = x; } else { v = 7; }` as `v = 7; if (t) { a; v = x; }`, where `a` does
+    not ask for `v`: an arm that only sets variables may as well do so before the test."""
+    block, arms = branch.parent_block(), (branch.otherwise.block, branch.then.block)
+    again = arms[0].first_op
+    # An `else if` would have to stand deeper, and so would what is about to be one.
+    if block is None or not nests(branch):
         return
-    if can_come_first(branch.then, branch.otherwise, branch.cond):
-        swapped(branch)
-    elif not can_come_first(branch.otherwise, branch.then, branch.cond):
+    if isinstance(again, c.IfOp) and (c.lone(arms[0]) or away(again.then.block.last_op, set())):
         return
-    assert block is not None
-    block.insert_ops_before(taken(branch.otherwise.block), branch)
+    for short, long in (arms, arms[::-1]):
+        places = usual(list(short.ops), branch.cond)
+        if places is None or not places <= lives.places - lives.before.get(long, lives.places):
+            continue
+        block.insert_ops_before(taken(short), branch)
+        emptied(short)
+        return
+
+
+def set_first(function: c.FuncOp) -> None:
+    """`usual_first` for each `if` of a function."""
+    lives = lives_of(function, steps=True)
+    if lives is None:
+        return
+    for op in list(function.walk()):
+        if isinstance(op, c.IfOp):
+            usual_first(op, lives)
 
 
 def answered(function: c.FuncOp) -> None:
@@ -269,6 +278,18 @@ def tested(function: c.FuncOp) -> None:
 
 
 @register_pass
+class Usual:
+    """Sets what variables usually are before a test, for the parts of a function to be
+    looked for in what is left."""
+
+    name = "c_usual"
+
+    def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
+            set_first(function)
+
+
+@register_pass
 class Guards:
     """Has an arm with little to do leave, where nothing is left to do after its `if`."""
 
@@ -289,7 +310,6 @@ class Guards:
         for op in list(module.walk()):
             if isinstance(op, c.WhileOp):
                 promoted(op)
-            elif isinstance(op, c.IfOp):
-                usual_first(op)
         for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
+            set_first(function)
             tested(function)

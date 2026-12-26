@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from tests.unit.test_c_passes import U32, Built, either
+from tests.unit.test_c_passes import U32, Built, either, named_place
 from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang
 
@@ -261,11 +261,22 @@ def test_a_function_that_does_more_where_a_test_fails_does_not_return_it() -> No
 def choosing(case: str = "") -> str:
     """`if (y) { h(); v = w; } else { v = 7; }`, or what `case` says instead, as it is left."""
     f = Built()
-    v, w, y = f.local("v"), f.local("w"), f.local("y")
-    tests = {"asks for it": lambda: f.read(v), "calls": lambda: f.call("a")}
+    u, v, w, y = (f.local(name) for name in "uvwy")
+    tests = {"asks for it": lambda: f.read(v), "changes it": lambda: f.call("a")}
+    held = {
+        "usual calls": lambda: f.call("g"),
+        "changes it": lambda: f.read(named_place(f, "g", 64)),
+        "is long": lambda: f.binary(
+            "^", f.binary("*", f.binary("+", f.read(w), f.const(3)), f.const(5)), f.const(6)
+        ),
+    }
 
     def usual() -> None:
-        f.statement(f.assign(v, f.call("g") if case == "usual calls" else f.const(7)))
+        if case == "does more":
+            called(f)
+        f.statement(f.assign(v, held.get(case, lambda: f.const(7))()))
+        if case == "sets two":
+            f.statement(f.assign(u, f.const(8)))
 
     def other() -> None:
         f.statement(f.call("h", *([f.read(v)] if case == "reads it" else [])))
@@ -275,6 +286,8 @@ def choosing(case: str = "") -> str:
             f.statement(f.assign(v, f.read(w)))
         else:
             f.statement(f.assign(w, f.const(1)))
+        if case == "sets two":
+            f.statement(f.assign(u, f.const(9)))
 
     def both() -> None:
         first, second = (usual, other) if case == "the other way round" else (other, usual)
@@ -284,24 +297,92 @@ def choosing(case: str = "") -> str:
         either(f, f.read(w), partial(called, f), both)
     else:
         both()
+    f.statement(f.call("r", f.read(v)))
     called(f)
     return " ".join(f.printed("c_guards").split()).partition(" y; ")[2]
 
 
 def test_what_a_variable_is_most_of_the_time_is_set_before_the_test() -> None:
-    assert choosing() == "v = 7; if (y) { h(); v = w; } r(); }"
-    assert choosing("the other way round") == "v = 7; if (!y) { h(); v = w; } r(); }"
+    assert choosing() == "v = 7; if (y) { h(); v = w; } r(v); r(); }"
+    assert choosing("the other way round") == "v = 7; if (!y) { h(); v = w; } r(v); r(); }"
+    assert choosing("sets two") == "v = 7; u = 8; if (y) { h(); v = w; u = 9; } r(v); r(); }"
 
 
 @pytest.mark.parametrize(
     "case",
-    ["asks for it", "calls", "usual calls", "reads it", "sets it in part", "sets another"],
+    [
+        "asks for it",
+        "changes it",
+        "usual calls",
+        "is long",
+        "does more",
+        "reads it",
+        "sets it in part",
+        "sets another",
+    ],
 )
 def test_an_arm_that_sets_a_variable_stays_where_it_counts(case: str) -> None:
     text = choosing(case)
-    assert text.startswith("if (") and "else { v = " in text
+    assert text.startswith("if (") and " else { " in text
+
+
+def set_before(case: str = "", second: bool = False) -> str:
+    """`v = 1; if (y) { r(); v = w; } return v;`, or what `case` says instead, or with the arm
+    that is the `second`, as it is left."""
+    f = Built(returns=U32)
+    u, v, w, y = (f.local(name) for name in "uvwy")
+    first = u if case == "sets another" else v
+    f.statement(f.assign(first, f.call("g") if case == "calls" else f.const(1)))
+
+    def arm() -> None:
+        f.statement(f.call("r", *([f.read(v)] if case == "reads it" else [])))
+        if case == "steps it":
+            f.statement(f.assign(v, f.const(2), "+"))
+        if case == "sets it in part":
+            either(f, f.read(w), lambda: f.statement(f.assign(v, f.read(w))), lambda: None)
+        else:
+            f.statement(f.assign(v, f.read(w)))
+
+    arms = (lambda: None, arm) if second else (arm, lambda: None)
+    either(f, f.read(v if case == "asks for it" else y), *arms)
+    f.returning(f.read(v))
+    return " ".join(f.printed("c_returns").split()).partition(" y; ")[2]
+
+
+def test_a_value_set_first_is_returned_where_nothing_else_sets_it() -> None:
+    assert set_before() == "if (!y) return 1; r(); return w; }"
+    assert set_before(second=True) == "if (y) return 1; r(); return w; }"
+
+
+@pytest.mark.parametrize(
+    "case", ["calls", "reads it", "steps it", "asks for it", "sets it in part", "sets another"]
+)
+def test_a_value_that_is_asked_for_or_not_always_set_stays_first(case: str) -> None:
+    text = set_before(case)
+    assert text.startswith(("v = ", "u = ")) and "return v;" in text
 
 
 def test_an_else_if_is_not_taken_apart_to_set_a_variable_first() -> None:
-    text = choosing("an else if")
-    assert text == "if (w) { r(); } else if (y) { h(); v = w; } else { v = 7; } r(); }"
+    f = Built()
+    v = f.local("v")
+
+    def sets(value: int) -> Callable[[], None]:
+        return lambda: f.statement(f.assign(v, f.const(value)))
+
+    either(f, f.call("a"), sets(1), lambda: either(f, f.call("b"), sets(2), sets(3)))
+    f.returning(f.read(v))
+    assert "if (a()) { v = 1; } else if (b()) {" in " ".join(f.printed("c_guards").split())
+
+
+def test_a_test_that_leaves_stays_the_else_if_it_will_be() -> None:
+    f = Built()
+    v = f.local("v")
+
+    def leaving_first() -> None:
+        with f.branch(f.call("b")):
+            f.returning(f.const(2))
+        f.statement(f.assign(v, f.call("d")))
+
+    either(f, f.call("a"), lambda: f.statement(f.assign(v, f.const(1))), leaving_first)
+    f.returning(f.read(v))
+    assert "if (a()) { v = 1; } else {" in " ".join(f.printed("c_usual").split())

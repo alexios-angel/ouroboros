@@ -121,15 +121,11 @@ int32_t again(int32_t param_1, int32_t param_2)
 
 int32_t unless(int32_t param_1, int32_t param_2)
 {
-    int32_t local_1;
-    int32_t local_2;
-
+    int32_t local_1 = param_2;
+    int32_t local_2 = 7;
     if (param_1 > 3) {
         local_1 = next();
         local_2 = param_2 * 2;
-    } else {
-        local_1 = param_2;
-        local_2 = 7;
     }
     if (local_2 < param_2) {
         h = local_1;

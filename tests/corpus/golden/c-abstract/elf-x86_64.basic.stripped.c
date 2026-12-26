@@ -44,9 +44,9 @@ int main(int argc, char **argv)
     if (argc > 1) {
         local_1 = atoi(argv[1]);
     }
-    uint32_t local_3;
-    uint64_t local_4;
-    uint32_t local_5;
+    uint64_t local_4 = 0;
+    uint32_t local_3 = 0;
+    uint32_t local_5 = 0;
     if (local_1 != 0) {
         uint64_t local_2 = (int32_t)(local_1 + 1);
         local_3 = 0;
@@ -58,17 +58,12 @@ int main(int argc, char **argv)
             }
             local_3++;
         } while (local_2 != 1);
-        if (local_1 <= 0) {
-            local_4 = 0;
-            local_5 = 0;
-        } else {
+        local_4 = 0;
+        local_5 = 0;
+        if (local_1 > 0) {
             local_5 = main_part_1(local_1, local_2);
             local_4 = local_1 & 0x7;
         }
-    } else {
-        local_4 = 0;
-        local_3 = 0;
-        local_5 = 0;
     }
     printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", (uint32_t)gcd(local_1 * 12, 18), FUN_001012e0(local_1), (uint32_t)(local_1 % 8) <= 7 ? DAT_00102040[local_4] : 0xffffffff, local_5, local_3);
     return 0;

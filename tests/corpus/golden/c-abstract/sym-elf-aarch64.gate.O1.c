@@ -58,21 +58,16 @@ uint32_t never(uint32_t param_1)
 
 int main(int argc, char **argv)
 {
-    uint32_t local_1;
-    uint32_t local_2;
-
-    if (argc < 2) {
-        local_1 = 0;
-        local_2 = 0;
-    } else {
+    uint32_t local_1 = 0;
+    uint32_t local_2 = 0;
+    if (argc >= 2) {
         uint32_t local_3 = atoi(argv[1]);
+        local_1 = local_3;
+        local_2 = 0;
         if (argc != 2) {
             uint32_t local_4 = atoi(argv[2]);
             local_1 = local_3;
             local_2 = local_4;
-        } else {
-            local_1 = local_3;
-            local_2 = 0;
         }
     }
     uint8_t local_5 = gate(local_1, local_2);
