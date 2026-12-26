@@ -11,7 +11,7 @@ from tests.support import CORPUS, analysed
 from ouroboros.__main__ import main as ouro
 from ouroboros.db.program import ProgramDB
 from ouroboros.emulation.threads import Threads
-from ouroboros.passes.shared import STARTS, UNGUARDED
+from ouroboros.passes.pcode.shared import STARTS, UNGUARDED
 
 FOLDERS = ("mt-elf-x86_64", "mt-elf-aarch64")
 

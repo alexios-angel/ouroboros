@@ -2,7 +2,7 @@
 //!
 //! A function the lifting raised whole has one block in every region, and no
 //! operation of it leads to a block. The loops' guards and the clearing away
-//! keep it so. That makes the clean-ups of `passes/simplify_regions.py` short
+//! keep it so. That makes the clean-ups of `passes/graph/simplify_regions.py` short
 //! here: no block is out of reach, and no branch hands a block its arguments.
 //!
 //! | Here                | Repeats                                           |
@@ -103,7 +103,7 @@ impl Function {
         self[self[op].block?].region
     }
 
-    /// `_region_of` of `passes/loop_guards.py`: the region a value is made
+    /// `_region_of` of `passes/graph/loop_guards.py`: the region a value is made
     /// directly in.
     pub(crate) fn made_in(&self, value: ValueId) -> Option<RegionId> {
         self[self.home(value)?].region
@@ -166,7 +166,7 @@ impl Function {
         (region, block)
     }
 
-    /// `_inside` of `passes/loop_guards.py`: whether an operation is anywhere
+    /// `_inside` of `passes/graph/loop_guards.py`: whether an operation is anywhere
     /// within a region.
     pub(crate) fn is_inside(&self, op: OpId, region: RegionId) -> bool {
         let mut around = self.region_around(op);

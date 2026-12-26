@@ -71,8 +71,8 @@ from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import PluginError, registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import LoaderError, load_binary
+from ouroboros.passes.pcode.shared import report_unguarded
 from ouroboros.passes.pipeline import PassPipeline, processes
-from ouroboros.passes.shared import report_unguarded
 from ouroboros.sleigh.specs import all_languages
 
 INTERRUPTED = 130

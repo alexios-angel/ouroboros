@@ -1,5 +1,5 @@
 //! The clearing away of the bookkeeping that lifting to structured control
-//! flow leaves: `tidy` of `passes/tidy_scf.py`.
+//! flow leaves: `tidy` of `passes/pcode/tidy_scf.py`.
 //!
 //! The lifting gives every way out of a loop or a branch a number and a
 //! flag, and hands back a value from every arm even where one arm has none

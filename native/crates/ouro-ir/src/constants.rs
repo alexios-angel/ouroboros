@@ -1,6 +1,6 @@
 //! Which blocks of a function can run, and which of its values are one
 //! number whichever way they are reached: the two analyses of
-//! `passes/dataflow.py`.
+//! `passes/pcode/dataflow.py`.
 //!
 //! The Python asks xDSL's solver two things that feed each other: which
 //! blocks and edges can run, and which values are one number over the edges
@@ -21,7 +21,7 @@ use crate::kinds::{BOOL, BRANCH, CJUMP, CONST, JUMP, JUMPIND, SPLIT, is_computat
 use crate::number::{Number, ONE, ZERO};
 use crate::{Host, Stop};
 
-/// What is known of a value: `Constant.value` of `passes/dataflow.py`.
+/// What is known of a value: `Constant.value` of `passes/pcode/dataflow.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Seen {
     /// Nothing: no way that can run has given it anything (`UNSEEN`).
@@ -47,7 +47,7 @@ impl Seen {
 }
 
 /// What the dead-code analysis and the constant propagation of
-/// `passes/dataflow.py` end with for one function.
+/// `passes/pcode/dataflow.py` end with for one function.
 pub(crate) struct Constants<'a> {
     function: &'a Function,
     /// What is known of each value, by the value's number.
@@ -61,7 +61,7 @@ pub(crate) struct Constants<'a> {
 }
 
 impl<'a> Constants<'a> {
-    /// `run` of `passes/dataflow.py`.
+    /// `run` of `passes/pcode/dataflow.py`.
     ///
     /// Stops where the Python would go by something this crate does not
     /// know: a block left by an operation of a class nothing more is known

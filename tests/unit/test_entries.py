@@ -15,8 +15,8 @@ from ouroboros.dialects.pcode import (
     constant,
     int_type,
 )
-from ouroboros.passes.cfg_to_scf import predecessors
-from ouroboros.passes.entries import begin_outside, entered_twice, shared, single_entries
+from ouroboros.passes.graph.cfg_to_scf import predecessors
+from ouroboros.passes.pcode.entries import begin_outside, entered_twice, shared, single_entries
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 # A block and what it is handed.

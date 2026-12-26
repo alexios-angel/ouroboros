@@ -18,8 +18,7 @@ from ouroboros.core import native
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import CallOtherOp, ConstOp, ReturnOp
 from ouroboros.loaders.common import load_binary
-from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.system import (
+from ouroboros.passes.pcode.system import (
     BLOCK,
     ENVIRONMENT,
     FIXED,
@@ -28,6 +27,7 @@ from ouroboros.passes.system import (
     describe,
     name_traps,
 )
+from ouroboros.passes.pipeline import PassPipeline
 
 X64 = "x86:LE:64:default"
 

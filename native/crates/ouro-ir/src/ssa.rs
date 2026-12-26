@@ -1,4 +1,4 @@
-//! The steps that put a function into SSA form: `passes/ssa.py`.
+//! The steps that put a function into SSA form: `passes/pcode/ssa.py`.
 //!
 //! A function comes in as decoded: every operation reads its inputs from
 //! registers and temporaries with `pcode.read` and puts its output back with
@@ -105,7 +105,7 @@ impl Conventions {
 
 /// Which places a run of [`cover`] takes for variables, and how their bytes
 /// are ordered: the `wanted` and the `bigendian` that `cover` of
-/// `passes/ssa.py` is given.
+/// `passes/pcode/ssa.py` is given.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Variables {
     /// The spaces whose places are variables.

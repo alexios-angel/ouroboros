@@ -1,5 +1,5 @@
 //! The operations to look at again, fed by every change: `_Rewriter` of
-//! `passes/loop_guards.py`, which is MLIR's greedy driver.
+//! `passes/graph/loop_guards.py`, which is MLIR's greedy driver.
 //!
 //! The order the patterns fire in decides what is left of a function, and
 //! the order comes from this list. So every change is made through the

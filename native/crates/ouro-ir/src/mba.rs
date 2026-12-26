@@ -1,4 +1,4 @@
-//! The rule of the group `mba`: `passes/mba.py`, a function here for each
+//! The rule of the group `mba`: `passes/pcode/mba.py`, a function here for each
 //! function there, under the same name.
 //!
 //! An obfuscator hides `x + y` as `(x ^ y) + 2 * (x & y)`: arithmetic over
@@ -48,7 +48,7 @@ const MOST: usize = 4;
 const DEEPEST: usize = 500;
 
 /// The rules of a kind of operation: what `rules._GROUPS["mba"]` holds once
-/// `passes/mba.py` is loaded. The kinds are `BITWISE` and `ARITHMETIC` there.
+/// `passes/pcode/mba.py` is loaded. The kinds are `BITWISE` and `ARITHMETIC` there.
 pub(crate) fn of(kind: Kind) -> &'static [Rule] {
     match kind {
         INT_AND | INT_OR | INT_XOR | INT_NEGATE | INT_ADD | INT_SUB | INT_MULT | INT_2COMP

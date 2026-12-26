@@ -8,8 +8,8 @@ from tests.unit.test_reals import back, function, number
 from tests.unit.test_straighten import changed
 from xdsl.ir import Region
 
-from ouroboros.passes.simplify_regions import simplify_regions
-from ouroboros.passes.unflatten import _unflatten
+from ouroboros.passes.graph.simplify_regions import simplify_regions
+from ouroboros.passes.pcode.unflatten import _unflatten
 
 
 def unflattened(region: Region) -> None:

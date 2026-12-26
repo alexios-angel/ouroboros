@@ -1,4 +1,4 @@
-//! The rounds of `simplify`: `simplify` of `passes/simplify.py`.
+//! The rounds of `simplify`: `simplify` of `passes/pcode/simplify.py`.
 
 use crate::cleanups::{drop_unused_loads, merge_repeats, narrow_arguments};
 use crate::function::Function;

@@ -1,7 +1,7 @@
 //! The decompiler's `heritage`: one run of it on a function written whole.
 //!
 //! [`heritage`] takes the place of the steps of `Heritage.apply` in
-//! `ouroboros.passes.heritage`, between `ouroboros.passes.flat.write` with
+//! `ouroboros.passes.pcode.heritage`, between `ouroboros.passes.pcode.flat.write` with
 //! the language's spaces and `flat.build`. What it computes is `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};

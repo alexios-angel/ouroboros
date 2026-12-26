@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from ouroboros.passes.dominance import Dominators
+from ouroboros.passes.graph.dominance import Dominators
 
 Graph = dict[int, list[int]]
 

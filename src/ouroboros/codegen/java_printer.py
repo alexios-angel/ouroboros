@@ -1,6 +1,6 @@
 """Prints a Java method's bytecode as Java statements.
 
-The operand stack is followed first (`passes/stack_values.py`), so that each
+The operand stack is followed first (`passes/bytecode/stack_values.py`), so that each
 instruction knows the values it uses; a value used once is then written where
 it is used, and what is left is statements. A method of more than one block
 is printed as a loop over a `switch` on the block to run next, since Java has
@@ -18,8 +18,7 @@ from ouroboros.codegen.stack_printer import INDENT, Held, Values
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction, ValueType
 from ouroboros.loaders.javaclass import SYNCHRONIZED, switch_cases
-from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.stack_values import (
+from ouroboros.passes.bytecode.stack_values import (
     CAUGHT,
     KEEP,
     KEPT,
@@ -30,6 +29,7 @@ from ouroboros.passes.stack_values import (
     returned,
     to_values,
 )
+from ouroboros.passes.context import FunctionContext, body_of
 
 PRIMITIVES = {
     "I": "int",

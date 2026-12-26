@@ -2,7 +2,7 @@
 //! written out as numbers can run, and which of its values are one number.
 //!
 //! [`constants`] takes the place of xDSL's solver in
-//! `ouroboros.passes.dataflow.propagate_constants`, which then writes what
+//! `ouroboros.passes.pcode.dataflow.propagate_constants`, which then writes what
 //! was found into the function itself. What it computes is `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -25,7 +25,7 @@ pub enum Answer {
     Left(String),
 }
 
-/// Find what `run` of `ouroboros.passes.dataflow` finds in a function as
+/// Find what `run` of `ouroboros.passes.pcode.dataflow` finds in a function as
 /// `flat.write` wrote it. `evaluate` is `ouroboros.emulation.vm.evaluate`.
 /// Nothing is changed.
 #[pyfunction]

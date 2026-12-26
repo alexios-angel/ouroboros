@@ -31,16 +31,16 @@ ROOT: Final = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
 BUILT: Final = ROOT / "build" / "native"
 MANIFEST: Final = BUILT / "ouro.json"
 _SIMPLIFY: Final = (
-    "passes/simplify.py",
-    "passes/rules.py",
-    "passes/known_bits.py",
-    "passes/mba.py",
-    "passes/double_prec.py",
-    "passes/dataflow.py",
-    "passes/simplify_regions.py",
-    "passes/dominance.py",
-    "passes/cfg_to_scf.py",
-    "passes/flat.py",
+    "passes/pcode/simplify.py",
+    "passes/pcode/rules.py",
+    "passes/pcode/known_bits.py",
+    "passes/pcode/mba.py",
+    "passes/pcode/double_prec.py",
+    "passes/pcode/dataflow.py",
+    "passes/graph/simplify_regions.py",
+    "passes/graph/dominance.py",
+    "passes/graph/cfg_to_scf.py",
+    "passes/pcode/flat.py",
     "dialects/pcode.py",
     "sleigh/types.py",
 )
@@ -53,13 +53,13 @@ _DECODER: Final = (
 )
 # `heritage` runs `simplify` between its steps, and makes operations of the `high` dialect.
 _HERITAGE: Final = (
-    "passes/heritage.py",
-    "passes/ssa.py",
-    "passes/prototype.py",
-    "passes/pairs.py",
-    "passes/reals.py",
-    "passes/lanes.py",
-    "passes/frame.py",
+    "passes/pcode/heritage.py",
+    "passes/pcode/ssa.py",
+    "passes/pcode/prototype.py",
+    "passes/pcode/pairs.py",
+    "passes/pcode/reals.py",
+    "passes/pcode/lanes.py",
+    "passes/pcode/frame.py",
     "dialects/high.py",
     *_SIMPLIFY,
 )
@@ -70,16 +70,16 @@ TWINS: Final = {
     # Structuring begins with the clean-ups of `simplify`, and makes operations of
     # the dialects of structured control flow.
     "structure": (
-        "passes/structuring.py",
-        "passes/loop_guards.py",
-        "passes/tidy_scf.py",
+        "passes/pcode/structuring.py",
+        "passes/graph/loop_guards.py",
+        "passes/pcode/tidy_scf.py",
         "dialects/upstream.py",
         *_SIMPLIFY,
     ),
     # Lifting decodes the function's instructions from the program's bytes, and goes
     # on into those steps.
     "lift": (
-        "passes/lift.py",
+        "passes/pcode/lift.py",
         "analysis/session.py",
         "sleigh/context.py",
         "db/program.py",

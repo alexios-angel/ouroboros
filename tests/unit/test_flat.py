@@ -59,8 +59,9 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
-from ouroboros.passes import flat, simplify_regions
 from ouroboros.passes.context import body_of
+from ouroboros.passes.graph import simplify_regions
+from ouroboros.passes.pcode import flat
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]

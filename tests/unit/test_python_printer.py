@@ -15,7 +15,7 @@ from tests.support import CORPUS
 from ouroboros.__main__ import main
 from ouroboros.codegen.python_printer import identifier, spliced, variable_name
 from ouroboros.loaders.pyc import LEAVES, decoded
-from ouroboros.passes.stack_values import SHUFFLES, Unvalued, python_effect
+from ouroboros.passes.bytecode.stack_values import SHUFFLES, Unvalued, python_effect
 
 PYC = CORPUS / "bytecode" / "shapes.pyc"
 

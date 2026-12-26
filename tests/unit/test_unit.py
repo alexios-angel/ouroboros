@@ -17,7 +17,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
 from ouroboros.db.program import LIBRARY, ProgramDB
-from ouroboros.passes.shared import Global
+from ouroboros.passes.pcode.shared import Global
 
 # What the made program has in its data: each object's name and the bytes in it.
 OBJECTS = {

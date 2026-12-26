@@ -17,7 +17,7 @@ from ouroboros.dialects.jsir import to_ir, to_tree
 from ouroboros.loaders import js_acorn
 from ouroboros.loaders.common import LoaderError
 from ouroboros.loaders.javascript import concurrency, constructs, edition, parse
-from ouroboros.passes import js_primitives as js
+from ouroboros.passes.js import primitives as js
 
 FIXTURES = sorted((CORPUS / "js").glob("*.js"))
 ES5 = Target.parse("es5")

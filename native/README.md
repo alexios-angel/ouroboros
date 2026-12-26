@@ -8,7 +8,7 @@ built.
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/heritage.py` with what it runs: the steps of `passes/ssa.py` that put a decoded function into SSA form, `passes/prototype.py`, the taking out of the stack guard's check and `passes/frame.py`, with the `simplify` after each; and `passes/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/dataflow.py` finds in one; and `passes/structuring.py`: its clean-ups, `lift` of `passes/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/loop_guards.py` and `tidy` of `passes/tidy_scf.py` | (nothing; it knows no Python) |
+| `crates/ouro-ir` | `passes/pcode/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/pcode/dataflow.py` finds in one; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | (nothing; it knows no Python) |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py`, the order `analysis/dataflow/graph.py` gives a function's nodes, and `evaluate` of `emulation/vm.py` | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
@@ -62,14 +62,14 @@ name some 150 crates that are never built.
   stops (`Stop::Unsupported` in the decoder, `Stop::NotRepeated` in
   `simplify`) and the Python does that one piece of work: one instruction,
   or one function. A panic is caught and treated the same way, and counted.
-- `simplify` works on a copy of the function that `passes/flat.py` writes
+- `simplify` works on a copy of the function that `passes/pcode/flat.py` writes
   out as numbers, and its answer is put onto the Python's objects only when
   it is whole, so a stop leaves the function untouched.
-- After a `simplify` that `settle` of `passes/known_bits.py` asks for, the
+- After a `simplify` that `settle` of `passes/pcode/known_bits.py` asks for, the
   twin says which of the four folds `settle` runs next would find nothing
   in the function as it left it, and `settle` leaves those out. It says so
   only where that is sure; where it is not, the fold looks for itself.
-- The constant propagation of `passes/dataflow.py` asks the twin which
+- The constant propagation of `passes/pcode/dataflow.py` asks the twin which
   blocks can run and which values are one number, in place of xDSL's
   solver, and writes what was found itself. Every rule of that analysis
   only ever lets more run or says less of a value, so there is one answer
@@ -85,12 +85,12 @@ name some 150 crates that are never built.
   by then, so no Python object is made for it. What the twin has to know
   of a callee (its name, how its arguments are counted, how many values a
   format's text asks for) it asks the Python: `Calls` of
-  `passes/prototype.py`, which answers the Python's own pass too. A stop
+  `passes/pcode/prototype.py`, which answers the Python's own pass too. A stop
   leaves the decoded function as it was, and the Python's own pass runs.
 - Lifting is given the bytes of each of the function's blocks and decodes
   them itself. What else it has to know of the program (where a call really
   goes, whether it comes back, where a computed jump leads, which service a
-  system call asks for) it asks the Python: `Facts` of `passes/lift.py`,
+  system call asks for) it asks the Python: `Facts` of `passes/pcode/lift.py`,
   which answers the Python's own lifter too. It goes straight on into
   `heritage`, so no Python object is made for the function as decoded. A
   stop (an instruction the compiled decoder does not take, an answer there
@@ -106,7 +106,7 @@ name some 150 crates that are never built.
 - Structuring is given a function as `simplify` is, and answers region by
   region, for `flat.put_nested` to give the function that shape. Which
   ways out of the function are of one class it asks the Python
-  (`exits_of` of `passes/flat.py`): returns from different places are
+  (`exits_of` of `passes/pcode/flat.py`): returns from different places are
   one way out, as the pass has them. It stops where the Python's lifting
   would refuse the function or leave a branch in it, and the Python then
   does the whole pass.

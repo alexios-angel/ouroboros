@@ -59,12 +59,12 @@ from ouroboros.dialects.pcode import (
     constant,
 )
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import flat, heritage, pairs, prototype, rules
-from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.frame import FAR
-from ouroboros.passes.prototype import Called, Calls, integer_registers
-from ouroboros.passes.ssa import STACK, register_key
+from ouroboros.passes.pcode import flat, heritage, pairs, prototype, rules
+from ouroboros.passes.pcode import simplify as simplify_module
+from ouroboros.passes.pcode.frame import FAR
+from ouroboros.passes.pcode.prototype import Called, Calls, integer_registers
+from ouroboros.passes.pcode.ssa import STACK, register_key
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 pytestmark = pytest.mark.skipif(

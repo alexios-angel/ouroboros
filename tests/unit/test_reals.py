@@ -20,11 +20,18 @@ from ouroboros.codegen.printer import decimal
 from ouroboros.core.floating import encode, operate, read
 from ouroboros.dialects.high import High
 from ouroboros.dialects.pcode import CallOp, Pcode, ReturnOp, size_of
-from ouroboros.passes.c_eval import REAL as REAL_KIND
-from ouroboros.passes.c_eval import converted, real_operated
-from ouroboros.passes.lanes import take_from_lanes
-from ouroboros.passes.prototype import AS_SET, EXACTLY, Called, Calls, recover_signature, trim_calls
-from ouroboros.passes.reals import Reals
+from ouroboros.passes.clike.evaluate import REAL as REAL_KIND
+from ouroboros.passes.clike.evaluate import converted, real_operated
+from ouroboros.passes.pcode.lanes import take_from_lanes
+from ouroboros.passes.pcode.prototype import (
+    AS_SET,
+    EXACTLY,
+    Called,
+    Calls,
+    recover_signature,
+    trim_calls,
+)
+from ouroboros.passes.pcode.reals import Reals
 
 RAX, RDI, RSI, RSP = (("register", at, 8) for at in (0x0, 0x38, 0x30, 0x20))
 XMM0, XMM1 = (("register", at, 8) for at in (0x1200, 0x1220))

@@ -1,5 +1,5 @@
 //! The lifting of a function's blocks and branches to structured control
-//! flow: `lift` of `passes/cfg_to_scf.py`, itself a port of MLIR's
+//! flow: `lift` of `passes/graph/cfg_to_scf.py`, itself a port of MLIR's
 //! `transformCFGToSCF`.
 //!
 //! Every cycle becomes a loop with one way in and one way out, and then an

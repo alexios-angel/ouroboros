@@ -48,7 +48,7 @@ from ouroboros.codegen.printer import (
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects import c, cs
-from ouroboros.passes.c_convert import is_mask, literal
+from ouroboros.passes.c.convert import is_mask, literal
 from ouroboros.passes.context import FunctionContext
 
 SELECT = LOGIC_OR + 1

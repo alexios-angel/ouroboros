@@ -20,7 +20,7 @@ from ouroboros.analysis.fingerprints import (
     likeness,
 )
 from ouroboros.db.program import ProgramDB
-from ouroboros.passes.types import called_as
+from ouroboros.passes.pcode.types import called_as
 
 ROOT = Path(__file__).resolve().parents[2]
 STRIPPED = CORPUS / "libs-elf-x86_64" / "packs.O1"

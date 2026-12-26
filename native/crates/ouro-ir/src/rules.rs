@@ -1,4 +1,4 @@
-//! The rules of the group `simplify`: `passes/simplify.py`, a function here
+//! The rules of the group `simplify`: `passes/pcode/simplify.py`, a function here
 //! for each function there, under the same name and asked in the same order.
 //!
 //! A rule is given one computation and a builder. It answers with the value
@@ -27,7 +27,7 @@ pub(crate) type Answer = Result<Option<ValueId>, Stop>;
 
 /// One rule, with the name its Python function has.
 pub struct Rule {
-    /// The name of the function in `passes/simplify.py`.
+    /// The name of the function in `passes/pcode/simplify.py`.
     pub name: &'static str,
     pub(crate) apply: fn(&mut Builder<'_>, OpId) -> Answer,
 }
@@ -50,7 +50,7 @@ const GOES_RIGHT: Rule = rule!(constant_goes_right);
 const OVERFLOW: Rule = rule!(nothing_overflows_from_zero);
 
 /// The rules of a kind of operation, in the order they are asked: what
-/// `rules._GROUPS["simplify"]` holds once `passes/simplify.py` is loaded. A
+/// `rules._GROUPS["simplify"]` holds once `passes/pcode/simplify.py` is loaded. A
 /// test on the Python side holds the two against each other by name.
 pub(crate) fn of(kind: Kind) -> &'static [Rule] {
     match kind {
@@ -101,7 +101,7 @@ pub(crate) fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
         .ok_or(Stop::NotRepeated("a computation with too few inputs"))
 }
 
-/// `match(value, name)` of `passes/rules.py`: the inputs of the computation
+/// `match(value, name)` of `passes/pcode/rules.py`: the inputs of the computation
 /// that made `value`, if it is of this kind.
 pub(crate) fn inputs_of(function: &Function, value: ValueId, kind: Kind) -> Option<Operands> {
     let maker = function.maker(value)?;
@@ -121,7 +121,7 @@ fn sides(
     Ok(Some((at(&found, 0)?, at(&found, 1)?)))
 }
 
-/// `is_truth` of `passes/rules.py`: whether a value can only be zero or one.
+/// `is_truth` of `passes/pcode/rules.py`: whether a value can only be zero or one.
 fn is_truth(function: &Function, value: ValueId) -> bool {
     function.maker(value).is_some_and(|maker| {
         let made = &function[maker];
@@ -133,7 +133,7 @@ fn is_truth(function: &Function, value: ValueId) -> bool {
     })
 }
 
-/// `same` of `passes/rules.py`: whether two values are surely equal, being
+/// `same` of `passes/pcode/rules.py`: whether two values are surely equal, being
 /// one value or one constant.
 fn same(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
     if a == b {

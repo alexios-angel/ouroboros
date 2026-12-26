@@ -1,6 +1,6 @@
 """Prints a function of Python bytecode as Python statements.
 
-The operand stack is followed first (`passes/stack_values.py`), and
+The operand stack is followed first (`passes/bytecode/stack_values.py`), and
 `stack_printer.py` writes each value where it is used. A function of more
 than one block is a loop over a chain of `if block == N`, until structured
 control flow comes with the lowering to the shared middle form.
@@ -25,10 +25,10 @@ from xdsl.ir import Block, SSAValue
 from ouroboros.codegen.stack_printer import Held, Values
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction
+from ouroboros.passes.bytecode.stack_values import KEEP, KEPT, Unvalued, to_values
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.stack_values import KEEP, KEPT, Unvalued, to_values
 
-# The Python whose stack table `passes/stack_values.py` holds.
+# The Python whose stack table `passes/bytecode/stack_values.py` holds.
 TABLE_FOR = "CPython 3.14"
 # The value `next` gives back when an iterator has no more.
 STOP = "kept_stop"

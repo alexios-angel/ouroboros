@@ -1,9 +1,9 @@
 //! What is left for the folds of `settle` to find in a function. Nothing is
 //! folded here.
 //!
-//! `settle` of `passes/known_bits.py` runs four folds after `simplify`:
+//! `settle` of `passes/pcode/known_bits.py` runs four folds after `simplify`:
 //! `fold_loads`, `recover_switches` and `fold_branches` of that file, and
-//! `propagate_constants` of `passes/dataflow.py`. Each looks the whole
+//! `propagate_constants` of `passes/pcode/dataflow.py`. Each looks the whole
 //! function over and changes it where it finds what it is after, and most
 //! functions hold nothing for any of them. [`nothing_for`] says which of the
 //! four would find nothing in a function as it stands, and `settle` leaves
@@ -31,7 +31,7 @@ const CONSTANTS: i64 = 1 << 4;
 /// The folds of `settle` by the Python's names for them, each with the bit
 /// that says it would find nothing. The lowest bit of the same number is
 /// `simplify`'s own answer. A test on the Python side holds these against
-/// `passes/known_bits.py`.
+/// `passes/pcode/known_bits.py`.
 pub const FOLDS: &[(&str, i64)] = &[
     ("fold_loads", LOADS),
     ("recover_switches", SWITCHES),

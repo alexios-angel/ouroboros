@@ -1,4 +1,4 @@
-//! One function of a program as decoded: `passes/lift.py`.
+//! One function of a program as decoded: `passes/pcode/lift.py`.
 //!
 //! The function's blocks are its basic blocks, cut again wherever an
 //! instruction branches inside its own p-code. Nothing is simplified here:
@@ -76,7 +76,7 @@ pub enum Userop {
 }
 
 /// What lifting asks of the program: `Analysis.pcode`, and `Facts` of
-/// `passes/lift.py`.
+/// `passes/pcode/lift.py`.
 pub trait Program {
     /// Put the p-code of the instruction at `address` into `ops`, in place of
     /// what is there, and give the instruction's length: `Analysis.pcode`.

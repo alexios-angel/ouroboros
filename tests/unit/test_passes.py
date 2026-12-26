@@ -39,11 +39,18 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.loaders.common import load_binary
-from ouroboros.passes import double_prec, known_bits, mba, simplify_regions
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.known_bits import known_bits as bits
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
-from ouroboros.passes.prototype import (
+from ouroboros.passes.graph import simplify_regions
+from ouroboros.passes.graph.simplify_regions import (
+    clean_regions,
+    drop_redundant_arguments,
+    fed_argument,
+    post_order,
+    successor_operands,
+)
+from ouroboros.passes.pcode import double_prec, known_bits, mba
+from ouroboros.passes.pcode.known_bits import known_bits as bits
+from ouroboros.passes.pcode.prototype import (
     EXACTLY,
     FORMATTED,
     Called,
@@ -53,19 +60,13 @@ from ouroboros.passes.prototype import (
     pass_whole,
     stacked_of,
 )
-from ouroboros.passes.reals import Reals
-from ouroboros.passes.rules import Builder, any_fits, match, name_of, rules_in
-from ouroboros.passes.simplify import GROUP as SIMPLIFY
-from ouroboros.passes.simplify import simplify
-from ouroboros.passes.simplify_regions import (
-    clean_regions,
-    drop_redundant_arguments,
-    fed_argument,
-    post_order,
-    successor_operands,
-)
-from ouroboros.passes.ssa import call_effects, clobber, overwritten, register_key
-from ouroboros.passes.types import narrow_calls, narrow_returns
+from ouroboros.passes.pcode.reals import Reals
+from ouroboros.passes.pcode.rules import Builder, any_fits, match, name_of, rules_in
+from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
+from ouroboros.passes.pcode.simplify import simplify
+from ouroboros.passes.pcode.ssa import call_effects, clobber, overwritten, register_key
+from ouroboros.passes.pcode.types import narrow_calls, narrow_returns
+from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline, callee_first
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 
 
@@ -462,7 +463,7 @@ def test_a_constant_survives_a_loop_whose_changing_path_never_runs() -> None:
     from xdsl.ir import Block, Region
 
     from ouroboros.dialects.pcode import BoolOp
-    from ouroboros.passes.dataflow import propagate_constants
+    from ouroboros.passes.pcode.dataflow import propagate_constants
 
     wide = int_type(8)
     entry, loop, change, join, leave = (

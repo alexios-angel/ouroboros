@@ -13,7 +13,7 @@ from xdsl.dialects import cf
 from xdsl.ir import Operation, Region
 
 from ouroboros.dialects.pcode import ConstOp
-from ouroboros.passes.answered import answer_tests, compared, true_for
+from ouroboros.passes.pcode.answered import answer_tests, compared, true_for
 
 COMPARES: dict[str, Callable[[int, int], bool]] = {
     "INT_EQUAL": eq,

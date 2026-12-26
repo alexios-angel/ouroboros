@@ -4,14 +4,14 @@ from collections.abc import Collection
 from pathlib import Path
 
 import pytest
-from tests.unit.test_c_raise import finished
 from tests.unit.test_c_source import needs_clang, written
+from tests.unit.test_to_clike import finished
 from xdsl.dialects.builtin import IntAttr, StringAttr, i64
 from xdsl.ir import Block, Region
 
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, StoreOp, compute
-from ouroboros.passes.characters import name_characters
+from ouroboros.passes.pcode.characters import name_characters
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 TABLE = "const unsigned short **__ctype_b_loc(void), **others(void);\n"

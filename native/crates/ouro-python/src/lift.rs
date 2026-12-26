@@ -1,12 +1,12 @@
 //! Lifting: one function made from the bytes of its blocks and taken through
 //! `heritage`, with no Python object made for the function as decoded.
 //!
-//! [`lift`] takes the place of `ouroboros.passes.lift.lift_function`, of
-//! `ouroboros.passes.flat.write` and of [`heritage`](crate::heritage::heritage)
+//! [`lift`] takes the place of `ouroboros.passes.pcode.lift.lift_function`, of
+//! `ouroboros.passes.pcode.flat.write` and of [`heritage`](crate::heritage::heritage)
 //! after them. What it computes is `ouro_ir::lift`. The instructions that
 //! asks for are decoded here by `ouro_sleigh`, each from the bytes
 //! `Analysis.pcode` of `ouroboros.analysis.session` would show its decoder.
-//! Everything else it asks goes to `ouroboros.passes.lift.Facts`.
+//! Everything else it asks goes to `ouroboros.passes.pcode.lift.Facts`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -66,7 +66,7 @@ struct Shown<'a, 'py> {
     context: u64,
     window: usize,
     blocks: &'a [Block<'py>],
-    /// `ouroboros.passes.lift.Facts`, with each name the language has for
+    /// `ouroboros.passes.pcode.lift.Facts`, with each name the language has for
     /// something given as the number `flat.py` writes it as.
     facts: &'a Bound<'py, PyAny>,
     /// What the Python raised that is no error of its own, to be raised

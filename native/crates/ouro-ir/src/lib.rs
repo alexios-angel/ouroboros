@@ -116,7 +116,7 @@ pub use structuring::Until;
 /// Why the twin gave a function back untouched.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Stop {
-    /// The numbers are not a function as `passes/flat.py` writes one.
+    /// The numbers are not a function as `passes/pcode/flat.py` writes one.
     #[error("not a written function: {0}")]
     Malformed(&'static str),
     /// The Python would do something here that this crate does not repeat.
@@ -169,7 +169,7 @@ pub enum Step {
     /// `clean_regions`.
     CleanRegions,
     /// `simplify`, and then a look at what is left in the function for the
-    /// folds that `settle` of `passes/known_bits.py` runs after it.
+    /// folds that `settle` of `passes/pcode/known_bits.py` runs after it.
     SimplifyAndLook,
 }
 
@@ -190,20 +190,20 @@ impl Step {
     }
 }
 
-/// A group of rules, as `passes/rules.py` keeps them under a name.
+/// A group of rules, as `passes/pcode/rules.py` keeps them under a name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Group {
-    /// `simplify`: the rules of `passes/simplify.py`.
+    /// `simplify`: the rules of `passes/pcode/simplify.py`.
     Simplify,
-    /// `known_bits`: the rules of `passes/known_bits.py`.
+    /// `known_bits`: the rules of `passes/pcode/known_bits.py`.
     KnownBits,
-    /// `mba`: the rule of `passes/mba.py`.
+    /// `mba`: the rule of `passes/pcode/mba.py`.
     Mba {
         /// `mba.variables` as it stands for this run: the most variables an
         /// expression may have.
         variables: i64,
     },
-    /// `double_prec`: the rules of `passes/double_prec.py`.
+    /// `double_prec`: the rules of `passes/pcode/double_prec.py`.
     DoublePrec,
 }
 
@@ -313,7 +313,7 @@ pub fn simplify_whole(
 }
 
 /// Whether a rule of `groups` has an answer for some computation of a
-/// written function: `any_fits` of `passes/rules.py`. Nothing is changed.
+/// written function: `any_fits` of `passes/pcode/rules.py`. Nothing is changed.
 ///
 /// # Errors
 ///
@@ -333,7 +333,7 @@ pub struct Found {
 }
 
 /// Which blocks of a written function can run, and which of its values are
-/// one number whichever way they are reached: `run` of `passes/dataflow.py`.
+/// one number whichever way they are reached: `run` of `passes/pcode/dataflow.py`.
 /// Nothing is changed; `propagate_constants` of the Python writes what this
 /// finds.
 ///
@@ -350,7 +350,7 @@ pub fn constants(written: &[i64], host: &mut dyn Host) -> Result<Found, Stop> {
 }
 
 /// Take a function as decoded through `Heritage.apply` of
-/// `passes/heritage.py`, as far as `upto` says: into SSA form, each call cut
+/// `passes/pcode/heritage.py`, as far as `upto` says: into SSA form, each call cut
 /// down to the arguments it passes, the check of the stack guard taken out
 /// and the stack frame recovered, with a `simplify` after each.
 ///
@@ -374,7 +374,7 @@ pub fn heritage(
 }
 
 /// Take a written function through `Structuring.apply` of
-/// `passes/structuring.py`, as far as `until` says, and describe what is left
+/// `passes/pcode/structuring.py`, as far as `until` says, and describe what is left
 /// of it: its blocks and branches raised to `scf.if`, `scf.index_switch` and
 /// `scf.while`.
 ///
@@ -411,7 +411,7 @@ pub struct Layout<'a> {
 }
 
 /// Lift a function and do with it as [`heritage`] does: all of
-/// `lift_function` of `passes/lift.py`, and then `Heritage.apply`, as far as
+/// `lift_function` of `passes/pcode/lift.py`, and then `Heritage.apply`, as far as
 /// `upto` says.
 ///
 /// # Errors

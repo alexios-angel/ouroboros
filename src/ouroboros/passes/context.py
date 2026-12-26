@@ -10,7 +10,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Operation, Region
 
 from ouroboros.analysis.session import Analysis
-from ouroboros.passes import flat
+from ouroboros.passes.pcode import flat
 
 
 @dataclass(slots=True)

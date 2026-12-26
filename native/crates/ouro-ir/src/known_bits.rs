@@ -1,5 +1,5 @@
 //! The rules of the group `known_bits`, and how the bits of a value are
-//! worked out: `passes/known_bits.py` down to its three rules, a function
+//! worked out: `passes/pcode/known_bits.py` down to its three rules, a function
 //! here for each function there, under the same name.
 //!
 //! What that module does besides (a load folded, a switch recovered, a
@@ -68,7 +68,7 @@ impl Kept {
 const EVERY: Rule = rule!(every_bit_is_known);
 
 /// The rules of a kind of operation, in the order they are asked: what
-/// `rules._GROUPS["known_bits"]` holds once `passes/known_bits.py` is loaded.
+/// `rules._GROUPS["known_bits"]` holds once `passes/pcode/known_bits.py` is loaded.
 pub(crate) fn of(kind: Kind) -> &'static [Rule] {
     match kind {
         INT_AND => &[EVERY, rule!(mask_that_clears_nothing)],

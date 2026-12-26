@@ -4,17 +4,17 @@ from pathlib import Path
 
 import pytest
 from tests.support import CORPUS, analysed
-from tests.unit.test_c_raise import high as printed
 from tests.unit.test_c_source import needs_clang, written
-from tests.unit.test_c_structure import in_blocks
+from tests.unit.test_clike_structure import in_blocks
 from tests.unit.test_straighten import answers
+from tests.unit.test_to_clike import high as printed
 from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import SSAValue
 
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, compute, int_type
-from ouroboros.passes.late_reads import Stretch, read_late, stretch
-from ouroboros.passes.simplify_regions import simplify_regions
+from ouroboros.passes.graph.simplify_regions import simplify_regions
+from ouroboros.passes.pcode.late_reads import Stretch, read_late, stretch
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 DOWN = {

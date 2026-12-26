@@ -1,5 +1,5 @@
 //! How the rules are applied all over a function: `run_rules` of
-//! `passes/rules.py`, which runs on xDSL's pattern rewriter
+//! `passes/pcode/rules.py`, which runs on xDSL's pattern rewriter
 //! (`xdsl/pattern_rewriter.py`).
 //!
 //! The order of work is part of the answer, because every change moves
@@ -15,7 +15,7 @@ use crate::worklist::Worklist;
 use crate::{Group, Host, Stop, known_bits, mba, nested};
 
 /// What rules have worked out about the function as it stands, for the next
-/// rule that asks: `Builder.kept` of `passes/rules.py`. Each group keeps its
+/// rule that asks: `Builder.kept` of `passes/pcode/rules.py`. Each group keeps its
 /// own.
 #[derive(Default)]
 pub(crate) struct Kept {
@@ -34,7 +34,7 @@ impl Kept {
 }
 
 /// Makes the operations a rule's answer is built from: `Builder` of
-/// `passes/rules.py`.
+/// `passes/pcode/rules.py`.
 pub(crate) struct Builder<'a> {
     pub function: &'a mut Function,
     pub host: &'a mut dyn Host,
@@ -109,7 +109,7 @@ impl<'a> Builder<'a> {
 }
 
 /// The groups whose rules are asked, and what those rules keep: `_Apply` of
-/// `passes/rules.py`.
+/// `passes/pcode/rules.py`.
 pub(crate) struct Apply {
     /// The groups, in the order their rules are asked.
     groups: SmallVec<[Group; 4]>,
@@ -202,7 +202,7 @@ impl Apply {
     }
 }
 
-/// `any_fits` of `passes/rules.py`: whether a rule of `groups` has an answer
+/// `any_fits` of `passes/pcode/rules.py`: whether a rule of `groups` has an answer
 /// for some computation in the function. Nothing is changed: what a rule
 /// builds on the way to its answer is taken out again.
 pub(crate) fn any_fits(

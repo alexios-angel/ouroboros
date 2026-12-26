@@ -1,4 +1,4 @@
-//! A function as `passes/flat.py` writes it, read; and a function as it is
+//! A function as `passes/pcode/flat.py` writes it, read; and a function as it is
 //! when the work is done, written for `flat.py` to put back.
 //!
 //! Both are lists of whole numbers, and the docstring of `flat.py` is where

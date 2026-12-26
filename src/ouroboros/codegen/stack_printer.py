@@ -1,6 +1,6 @@
 """What the printers of stack-machine code share: values written where they are used.
 
-Once the operand stack has been followed (`passes/stack_values.py`) an
+Once the operand stack has been followed (`passes/bytecode/stack_values.py`) an
 instruction names the values it takes. A printer holds each value as text
 until its use is written, and gives it a name of its own only when a
 statement in between could change what that text means. The Java and Python

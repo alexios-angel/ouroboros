@@ -18,9 +18,9 @@ from xdsl.ir import BlockArgument, SSAValue
 from ouroboros.core import native
 from ouroboros.dialects.pcode import Compute, ConstOp, opcode_of, size_of
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import flat
-from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import body_of
+from ouroboros.passes.pcode import flat
+from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD, SUB, XOR, PART, WIDEN, EQUAL, NOTEQUAL, LESS, SLESS, BORROWS = (

@@ -67,7 +67,7 @@ impl Held {
     }
 
     /// Whether a rule of `groups` has an answer for some computation of the
-    /// function: `any_fits` of `ouroboros.passes.rules`. `groups` are told as
+    /// function: `any_fits` of `ouroboros.passes.pcode.rules`. `groups` are told as
     /// `simplify` is told them. Gives the answer or, when the question is
     /// left to the Python, the reason in words.
     fn fits(&self, groups: Vec<Told>, evaluate: &Bound<'_, PyAny>) -> PyResult<Fits> {
@@ -88,7 +88,7 @@ impl Held {
 
     /// `simplify` of the function with the rules of `groups` and, with
     /// `look`, the look at what is left for the folds of `settle`. Gives what
-    /// `ouroboros.passes.simplify._run` answers for it and the function as it
+    /// `ouroboros.passes.pcode.simplify._run` answers for it and the function as it
     /// then is or, when it is left to the Python, the reason in words.
     fn simplified(
         &self,

@@ -2,7 +2,7 @@
 //!
 //! On the Python side these are an operation's attributes and properties:
 //! the address of the instruction it came from, the register a read reads,
-//! where a call goes. `passes/flat.py` writes them as *records* (its
+//! where a call goes. `passes/pcode/flat.py` writes them as *records* (its
 //! docstring has the layout), and operations that carry the same share one.
 //!
 //! The crate keeps them the same way. An operation holds the [`CarriedId`]
@@ -30,7 +30,7 @@ pub struct Place {
 
 impl Place {
     /// The space the slots of the stack frame are in: `STACK` of
-    /// `passes/ssa.py`. It is no space of the language, and so has no place
+    /// `passes/pcode/ssa.py`. It is no space of the language, and so has no place
     /// among them.
     pub const STACK: u32 = u32::MAX;
 

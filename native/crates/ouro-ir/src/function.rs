@@ -464,7 +464,7 @@ impl Function {
         self[RegionId::TOP].first_block
     }
 
-    /// Where a block's last operation leads: `successors` of `passes/dominance.py`.
+    /// Where a block's last operation leads: `successors` of `passes/graph/dominance.py`.
     pub(crate) fn successors(&self, block: BlockId) -> &[BlockId] {
         match self[block].last_op {
             Some(last) => &self[last].successors,
@@ -480,7 +480,7 @@ impl Function {
     }
 
     /// The block that makes a value, when it is in one: `_block_of` of
-    /// `passes/simplify_regions.py`.
+    /// `passes/graph/simplify_regions.py`.
     pub(crate) fn home(&self, value: ValueId) -> Option<BlockId> {
         match self[value].def {
             Def::Argument { block, .. } => Some(block),
@@ -1144,7 +1144,7 @@ impl Function {
     }
 }
 
-/// One successor of a block's last operation: `Edge` of `passes/cfg_to_scf.py`.
+/// One successor of a block's last operation: `Edge` of `passes/graph/cfg_to_scf.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Edge {
     pub source: BlockId,
@@ -1169,14 +1169,14 @@ impl Function {
     }
 
     /// Whether an operation hands values to its successors' arguments:
-    /// `_is_branch` of `passes/simplify_regions.py`.
+    /// `_is_branch` of `passes/graph/simplify_regions.py`.
     pub(crate) fn is_branch(&self, op: Option<OpId>) -> bool {
         op.is_some_and(|op| matches!(self[op].kind, BRANCH | SPLIT))
     }
 
     /// Where among its operands a branch keeps what it hands each successor,
     /// as (first, how many): `successor_operands` of
-    /// `passes/simplify_regions.py`. None for anything but the two branches.
+    /// `passes/graph/simplify_regions.py`. None for anything but the two branches.
     pub(crate) fn handed(&self, op: OpId) -> Option<SmallVec<[(usize, usize); 2]>> {
         let held = &self[op];
         match held.kind {

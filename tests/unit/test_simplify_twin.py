@@ -36,10 +36,10 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import double_prec, flat, known_bits, mba, rules
-from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import body_of
-from ouroboros.passes.simplify_regions import clean_regions
+from ouroboros.passes.graph.simplify_regions import clean_regions
+from ouroboros.passes.pcode import double_prec, flat, known_bits, mba, rules
+from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 pytestmark = pytest.mark.skipif(

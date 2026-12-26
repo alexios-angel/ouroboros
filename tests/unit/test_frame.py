@@ -14,9 +14,9 @@ from xdsl.ir import Operation, Region
 from ouroboros.analysis.session import Analysis
 from ouroboros.dialects.high import VarOp
 from ouroboros.dialects.pcode import InputOp, StoreOp, constant
-from ouroboros.passes import frame
-from ouroboros.passes.frame import joined, recover_frame, steps_from, weights, whole_objects
-from ouroboros.passes.rules import match
+from ouroboros.passes.pcode import frame
+from ouroboros.passes.pcode.frame import joined, recover_frame, steps_from, weights, whole_objects
+from ouroboros.passes.pcode.rules import match
 
 APART: dict[int, set[int]] = {}
 

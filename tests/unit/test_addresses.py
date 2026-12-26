@@ -33,11 +33,10 @@ from ouroboros.dialects.pcode import (
 from ouroboros.emulation.vm import evaluate
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import ops_of
-from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.rules import Builder, match, name_of
-from ouroboros.passes.simplify import part_of_a_whole
-from ouroboros.passes.statements import Statements
-from ouroboros.passes.types import (
+from ouroboros.passes.pcode.rules import Builder, match, name_of
+from ouroboros.passes.pcode.simplify import part_of_a_whole
+from ouroboros.passes.pcode.statements import Statements
+from ouroboros.passes.pcode.types import (
     Addresses,
     is_letter,
     name_addresses,
@@ -46,6 +45,7 @@ from ouroboros.passes.types import (
     split_accesses,
     width_reached,
 )
+from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS, Varnode
 
 type Order = Literal["little", "big"]

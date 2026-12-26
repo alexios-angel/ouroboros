@@ -12,7 +12,7 @@ from tests.support import CORPUS
 from ouroboros.__main__ import main
 from ouroboros.codegen.java_printer import class_name, java_type, member
 from ouroboros.dialects.bytecode import JvmInstruction
-from ouroboros.passes.stack_values import (
+from ouroboros.passes.bytecode.stack_values import (
     OBJECT,
     STRING,
     Unvalued,
@@ -122,7 +122,7 @@ def test_a_value_left_for_another_block_is_kept_in_a_named_place() -> None:
     from xdsl.ir import Block, Region
 
     from ouroboros.dialects.bytecode import JvmFlow
-    from ouroboros.passes.stack_values import to_values
+    from ouroboros.passes.bytecode.stack_values import to_values
 
     last = Block([JvmFlow("ireturn", 3)])
     first = Block([JvmInstruction("iconst_1", 0), JvmFlow("goto 3", 1, [last])])

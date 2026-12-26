@@ -1,5 +1,5 @@
 //! The clean-ups of how control flows through a function: `clean_regions` of
-//! `passes/simplify_regions.py`.
+//! `passes/graph/simplify_regions.py`.
 //!
 //! Four steps, in the Python's order: erase the blocks nothing reaches, take
 //! away what nothing live reads ([`crate::liveness`]), merge the blocks that

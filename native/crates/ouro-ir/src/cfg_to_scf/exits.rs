@@ -1,5 +1,5 @@
 //! One block for every kind of way out of a region: `_ExitCombiner` of
-//! `passes/cfg_to_scf.py`.
+//! `passes/graph/cfg_to_scf.py`.
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;

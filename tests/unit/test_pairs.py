@@ -7,7 +7,7 @@ from tests.unit.test_reals import LOW, RAX, RDI, XMM0, back, function, given
 from xdsl.ir import Region, SSAValue
 
 from ouroboros.dialects.pcode import CallOp, ReturnOp, StoreOp, UndefOp, size_of
-from ouroboros.passes.pairs import (
+from ouroboros.passes.pcode.pairs import (
     KEPT,
     NOTHING,
     ONE,
@@ -20,7 +20,7 @@ from ouroboros.passes.pairs import (
     join_returns,
     settle,
 )
-from ouroboros.passes.rules import match, name_of
+from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 RDX = ("register", 0x10, 8)

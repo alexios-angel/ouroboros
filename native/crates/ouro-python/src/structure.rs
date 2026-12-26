@@ -2,8 +2,8 @@
 //! written out as numbers.
 //!
 //! [`structure`] takes the place of the steps of
-//! `ouroboros.passes.structuring.Structuring.apply` for one function, between
-//! `ouroboros.passes.flat.write` and `flat.put_nested`. What it computes is
+//! `ouroboros.passes.pcode.structuring.Structuring.apply` for one function, between
+//! `ouroboros.passes.pcode.flat.write` and `flat.put_nested`. What it computes is
 //! `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};

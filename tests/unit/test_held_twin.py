@@ -26,10 +26,10 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import double_prec, flat, heritage, known_bits, mba, rules
-from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of, lay_out
-from ouroboros.passes.lift import module_of
+from ouroboros.passes.pcode import double_prec, flat, heritage, known_bits, mba, rules
+from ouroboros.passes.pcode import simplify as simplify_module
+from ouroboros.passes.pcode.lift import module_of
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
 
 pytestmark = pytest.mark.skipif(

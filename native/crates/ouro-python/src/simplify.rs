@@ -2,8 +2,8 @@
 //! numbers.
 //!
 //! [`simplify`] takes the place of the rounds of
-//! `ouroboros.passes.simplify.simplify` for one function, between
-//! `ouroboros.passes.flat.write` and `flat.put`. What it computes is `ouro_ir`.
+//! `ouroboros.passes.pcode.simplify.simplify` for one function, between
+//! `ouroboros.passes.pcode.flat.write` and `flat.put`. What it computes is `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -25,8 +25,8 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
-from ouroboros.passes import idioms
-from ouroboros.passes.rules import Builder, name_of
+from ouroboros.passes.pcode import idioms
+from ouroboros.passes.pcode.rules import Builder, name_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 NUMBERS = (0.0, -0.0, 1.0, 50.0, -3.5, math.inf, -math.inf, math.nan)

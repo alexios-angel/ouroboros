@@ -1,6 +1,6 @@
 //! What an operation is, as a number, and what its class settles of it.
 //!
-//! `passes/flat.py` gives every operation a *kind*: the p-code number of a
+//! `passes/pcode/flat.py` gives every operation a *kind*: the p-code number of a
 //! computation (`sleigh/types.py`, `OPCODES`), one of the numbers below for
 //! the classes this crate knows by name, or [`OTHER`] and upward for any
 //! other class, in the order `flat.py` wrote their facts.
@@ -79,7 +79,7 @@ pub const FUNC_RETURN: Kind = 230;
 /// The first of the kinds given to classes this crate knows nothing more of.
 pub const OTHER: Kind = 1000;
 
-/// The last of the kinds `passes/flat.py` writes by name. The kinds from
+/// The last of the kinds `passes/pcode/flat.py` writes by name. The kinds from
 /// there to [`OTHER`] are of structured control flow, which is only made
 /// here.
 pub const LAST_WRITTEN: Kind = HIGH_VAR;
@@ -196,7 +196,7 @@ pub const OPCODE_NAMES: &[(&str, u32)] = &[
 ];
 
 /// The name xDSL has for the class of each kind above, for a test on the
-/// Python side to hold against `_NAMED` of `passes/flat.py`.
+/// Python side to hold against `_NAMED` of `passes/pcode/flat.py`.
 pub const CLASS_NAMES: &[(&str, Kind)] = &[
     ("pcode.const", CONST),
     ("pcode.bool", BOOL),
@@ -220,7 +220,7 @@ pub const CLASS_NAMES: &[(&str, Kind)] = &[
 ];
 
 /// The name xDSL has for the class of each kind that is only made here, for
-/// a test on the Python side to hold against `passes/flat.py`.
+/// a test on the Python side to hold against `passes/pcode/flat.py`.
 pub const MADE_NAMES: &[(&str, Kind)] = &[
     ("cf.switch", SWITCH),
     ("scf.if", IF),
@@ -244,7 +244,7 @@ pub const fn is_computation(kind: Kind) -> bool {
 }
 
 /// Whether the two inputs of a computation may change places: `COMMUTATIVE` of
-/// `passes/rules.py`.
+/// `passes/pcode/rules.py`.
 #[must_use]
 pub const fn is_commutative(kind: Kind) -> bool {
     use opcode::{
@@ -269,7 +269,7 @@ pub const fn is_commutative(kind: Kind) -> bool {
 }
 
 /// Whether a computation's result can only be zero or one: `TRUTH` of
-/// `passes/rules.py`.
+/// `passes/pcode/rules.py`.
 #[must_use]
 pub const fn is_truth(kind: Kind) -> bool {
     use opcode::{
@@ -301,7 +301,7 @@ pub const fn is_truth(kind: Kind) -> bool {
 }
 
 /// What the class of an operation settles of it: `_Facts` of
-/// `passes/simplify_regions.py`.
+/// `passes/graph/simplify_regions.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Facts {
     /// How many successors it hands values to: one or two for the two

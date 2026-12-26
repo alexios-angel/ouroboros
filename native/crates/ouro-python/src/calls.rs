@@ -1,6 +1,6 @@
 //! Where a function's calls go, as the twin of `heritage` asks the Python.
 //!
-//! [`Callees`] is `ouroboros.passes.prototype.Calls` seen from the twin. It
+//! [`Callees`] is `ouroboros.passes.pcode.prototype.Calls` seen from the twin. It
 //! answers the Python's own `trim_calls` as well, so both are told the same.
 
 use ouro_ir::{Called, Calls, Count, Gives, Runs, Stop};

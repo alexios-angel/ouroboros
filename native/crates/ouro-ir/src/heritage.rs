@@ -1,4 +1,4 @@
-//! `Heritage.apply` of `passes/heritage.py`: the steps that take a function
+//! `Heritage.apply` of `passes/pcode/heritage.py`: the steps that take a function
 //! as decoded to the form the passes after it work on, in their order.
 //!
 //! | Steps                                     | What they leave                      |

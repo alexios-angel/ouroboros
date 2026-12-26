@@ -1,5 +1,5 @@
 //! Every cycle of a region made an `scf.while`: `_cycles_to_loops` of
-//! `passes/cfg_to_scf.py`, and what it calls.
+//! `passes/graph/cfg_to_scf.py`, and what it calls.
 
 use indexmap::IndexSet;
 use rustc_hash::{FxBuildHasher, FxHashSet};

@@ -1,5 +1,5 @@
 //! A function's blocks and branches raised to structured control flow:
-//! `Structuring.apply` of `passes/structuring.py`.
+//! `Structuring.apply` of `passes/pcode/structuring.py`.
 
 use crate::cfg_to_scf::{self, Exits};
 use crate::function::Function;
@@ -13,11 +13,11 @@ use crate::{Host, Stop, loop_guards, nested, regions, tidy_scf, wire};
 pub enum Until {
     /// `simplify_regions`: the one pass of clean-ups the pass begins with.
     Cleaned,
-    /// `lift` of `passes/cfg_to_scf.py`.
+    /// `lift` of `passes/graph/cfg_to_scf.py`.
     Lifted,
-    /// `recover_loop_guards` of `passes/loop_guards.py`.
+    /// `recover_loop_guards` of `passes/graph/loop_guards.py`.
     Guarded,
-    /// `tidy` of `passes/tidy_scf.py`, which is the last the pass does to
+    /// `tidy` of `passes/pcode/tidy_scf.py`, which is the last the pass does to
     /// a function.
     Tidied,
 }

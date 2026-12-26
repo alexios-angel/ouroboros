@@ -14,8 +14,7 @@ from ouroboros.codegen.c_high import Writer
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c
 from ouroboros.loaders.c_types import Record, Types
-from ouroboros.passes.c_eval import Machine, Memory
-from ouroboros.passes.c_source import (
+from ouroboros.passes.c.source import (
     COMPARISONS,
     Reader,
     Unsupported,
@@ -24,6 +23,7 @@ from ouroboros.passes.c_source import (
     tree_of,
     types_of,
 )
+from ouroboros.passes.clike.evaluate import Machine, Memory
 
 needs_gcc = pytest.mark.skipif(shutil.which("gcc") is None, reason="needs gcc")
 

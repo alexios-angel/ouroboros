@@ -24,9 +24,9 @@ from ouroboros.dialects.pcode import (
     compute,
     int_type,
 )
+from ouroboros.passes.pcode.structures import elements_of, layout_of, recover_structures
+from ouroboros.passes.pcode.types import Addresses, readable, recover_types
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.structures import elements_of, layout_of, recover_structures
-from ouroboros.passes.types import Addresses, readable, recover_types
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ABSTRACT = {"abstractions": True}

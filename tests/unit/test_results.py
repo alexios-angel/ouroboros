@@ -12,8 +12,8 @@ from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.dialects.pcode import ConstOp, compute
 from ouroboros.loaders.common import load_binary
+from ouroboros.passes.pcode.results import only_called, partly_set
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.results import only_called, partly_set
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 BASE, CALLER = 0x1000, 0x1010

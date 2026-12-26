@@ -1,6 +1,6 @@
 //! Which blocks can be reached, in what order, and which block every path to
-//! a block goes through: `passes/dominance.py`, and `post_order` of
-//! `passes/simplify_regions.py`.
+//! a block goes through: `passes/graph/dominance.py`, and `post_order` of
+//! `passes/graph/simplify_regions.py`.
 
 use std::collections::hash_map::Entry;
 

@@ -5,18 +5,18 @@ from pathlib import Path
 
 import pytest
 from tests.unit.test_c_lower import lowered
-from tests.unit.test_c_raise import high
 from tests.unit.test_c_source import needs_clang, written
 from tests.unit.test_straighten import answers, changed, form
+from tests.unit.test_to_clike import high
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import IntAttr, i64
 from xdsl.ir import Block, Region
 
 from ouroboros.dialects.high import ArrayIndexOp, FieldAccessOp, PtrCastOp
 from ouroboros.dialects.pcode import BoolOp, ConstOp, constant
-from ouroboros.passes import loop_tests
-from ouroboros.passes.loop_tests import free_tests, restore, worked_out
-from ouroboros.passes.straighten import straighten
+from ouroboros.passes.pcode import loop_tests
+from ouroboros.passes.pcode.loop_tests import free_tests, restore, worked_out
+from ouroboros.passes.pcode.straighten import straighten
 from ouroboros.solver import expr as E
 
 

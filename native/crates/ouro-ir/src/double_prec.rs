@@ -1,4 +1,4 @@
-//! The rules of the group `double_prec`: `passes/double_prec.py`, a function
+//! The rules of the group `double_prec`: `passes/pcode/double_prec.py`, a function
 //! here for each function there, under the same name.
 //!
 //! A machine adds two numbers twice its word size in halves: the low halves
@@ -21,7 +21,7 @@ use crate::rules::{Answer, Rule, at, inputs_of, rule, two};
 const WIDEST: u32 = 16;
 
 /// The rules of a kind of operation, in the order they are asked: what
-/// `rules._GROUPS["double_prec"]` holds once `passes/double_prec.py` is
+/// `rules._GROUPS["double_prec"]` holds once `passes/pcode/double_prec.py` is
 /// loaded. A test on the Python side holds the two against each other by
 /// name.
 pub(crate) fn of(kind: Kind) -> &'static [Rule] {

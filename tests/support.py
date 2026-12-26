@@ -45,22 +45,21 @@ from ouroboros.dialects.pcode import (
     int_type,
 )
 from ouroboros.loaders.common import load_binary
-from ouroboros.passes import flat
-from ouroboros.passes import heritage as heritage_module
-from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.frame import recover_frame
-from ouroboros.passes.pairs import join_returns
-from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
-from ouroboros.passes.prototype import (
+from ouroboros.passes.pcode import flat
+from ouroboros.passes.pcode import heritage as heritage_module
+from ouroboros.passes.pcode import simplify as simplify_module
+from ouroboros.passes.pcode.frame import recover_frame
+from ouroboros.passes.pcode.pairs import join_returns
+from ouroboros.passes.pcode.prototype import (
     Calls,
     integer_registers,
     recover_signature,
     stacked_of,
     trim_calls,
 )
-from ouroboros.passes.reals import reals_of
-from ouroboros.passes.ssa import (
+from ouroboros.passes.pcode.reals import reals_of
+from ouroboros.passes.pcode.ssa import (
     REGISTER,
     STACK,
     UNIQUE,
@@ -74,6 +73,7 @@ from ouroboros.passes.ssa import (
     second_register,
     to_cf,
 )
+from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
@@ -952,7 +952,7 @@ def ssa_steps(
     calls: Calls | None = None,
     changes: dict[int, Any] | None = None,
 ) -> list[Callable[[], object]]:
-    """What `into_ssa` of `passes/heritage.py` does to a function, a step at a time.
+    """What `into_ssa` of `passes/pcode/heritage.py` does to a function, a step at a time.
 
     Each is run after the one before it. The last is the `simplify`, by the Python alone,
     and gives whether the function came to rest. `changes` is told what a call of each

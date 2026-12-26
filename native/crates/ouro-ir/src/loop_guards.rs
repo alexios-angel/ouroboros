@@ -1,5 +1,5 @@
 //! Each lifted loop turned back into a `while` whose body is the guarded
-//! part: `recover_loop_guards` of `passes/loop_guards.py`.
+//! part: `recover_loop_guards` of `passes/graph/loop_guards.py`.
 //!
 //! Lifting writes a loop as a do-while: the test runs an `scf.if` that yields
 //! one or zero, and the loop goes round again while that flag, cut down to

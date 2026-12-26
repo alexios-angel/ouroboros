@@ -2,7 +2,7 @@
 
 After `simplify`, the twin says which folds of `known_bits.settle` would find nothing in
 the function as it left it, and `settle` leaves those out. It also finds what the
-constant propagation of `passes/dataflow.py` finds, in place of xDSL's solver. Both are
+constant propagation of `passes/pcode/dataflow.py` finds, in place of xDSL's solver. Both are
 held here against the Python: a fold the twin ruled out must find nothing, the twin's
 blocks and numbers must be the solver's, and `settle` must leave the function it left
 before the twin said anything.
@@ -29,9 +29,9 @@ from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import BoolOp, BranchIndOp, ConstOp, LoadOp, compute, int_type
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import dataflow, flat, known_bits
-from ouroboros.passes import simplify as simplify_module
 from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.pcode import dataflow, flat, known_bits
+from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 

@@ -32,9 +32,9 @@ from ouroboros.dialects.pcode import (
     opcode_of,
 )
 from ouroboros.dialects.pcode import size_of as bytes_of
-from ouroboros.passes import idioms
+from ouroboros.passes.pcode import idioms
+from ouroboros.passes.pcode.rules import Builder, match, rules_in
 from ouroboros.passes.pipeline import DEFAULT_PASSES, HIGH_PASSES, PassPipeline
-from ouroboros.passes.rules import Builder, match, rules_in
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 from ouroboros.solver import expr as E
 from ouroboros.solver.solve import SAT, UNSAT, same

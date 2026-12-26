@@ -37,10 +37,10 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes.c_lower import ARGUMENTS, ROOM, LowerC, Lowering
-from ouroboros.passes.c_source import Unsupported, types_of
+from ouroboros.passes.c.lower import ARGUMENTS, ROOM, LowerC, Lowering
+from ouroboros.passes.c.source import Unsupported, types_of
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.dataflow import branch_operands
+from ouroboros.passes.pcode.dataflow import branch_operands
 from ouroboros.sleigh.types import OPCODES
 
 

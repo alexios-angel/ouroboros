@@ -1,7 +1,7 @@
 //! Which functions the Python has to look at for floating-point numbers.
 //!
-//! `passes/reals.py` finds the numbers a function is given, passes on and
-//! hands back in floating-point registers, and `passes/lanes.py` takes them
+//! `passes/pcode/reals.py` finds the numbers a function is given, passes on and
+//! hands back in floating-point registers, and `passes/pcode/lanes.py` takes them
 //! out of the wide registers they are kept in. Neither is repeated here. Each
 //! question below is whether they could find anything at all, asked at the
 //! step where they look. When they could, the function is left to them. A

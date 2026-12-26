@@ -25,9 +25,9 @@ from ouroboros.codegen.names import RESERVED, defined_name, functions, rename, t
 from ouroboros.codegen.printer import INDENT, decimal, quote
 from ouroboros.core.languages import Target
 from ouroboros.db.program import LIBRARY
-from ouroboros.passes.shared import ATOMIC, THREAD, Global, shared_globals
-from ouroboros.passes.statements import SCALARS
-from ouroboros.passes.types import Addresses, readable
+from ouroboros.passes.pcode.shared import ATOMIC, THREAD, Global, shared_globals
+from ouroboros.passes.pcode.statements import SCALARS
+from ouroboros.passes.pcode.types import Addresses, readable
 
 WIDTH = 96
 

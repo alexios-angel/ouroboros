@@ -6,8 +6,8 @@ import pytest
 from tests.unit.test_reals import LINUX, RDI, RSI, SUM, answering, back, call, function
 
 from ouroboros.dialects.pcode import CallOp, UndefOp
-from ouroboros.passes.pairs import find_pairs
-from ouroboros.passes.prototype import AS_SET, EXACTLY, Called, trim_calls
+from ouroboros.passes.pcode.pairs import find_pairs
+from ouroboros.passes.pcode.prototype import AS_SET, EXACTLY, Called, trim_calls
 
 NOTHING = '%nothing = "pcode.undef"() : () -> i64\n'
 

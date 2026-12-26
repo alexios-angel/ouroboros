@@ -45,7 +45,7 @@ class StackInstruction(IRDLOperation):
     """One instruction of a stack machine: its name, its operand as written, and where it sat.
 
     As lifted it says only which instruction it is. Once the operand stack
-    has been followed (`passes/stack_values.py`), `args` are the values it
+    has been followed (`passes/bytecode/stack_values.py`), `args` are the values it
     takes off the stack and `outs` the ones it puts there.
     """
 

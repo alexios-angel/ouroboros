@@ -16,15 +16,15 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from tests.unit.test_c_passes import COMPARES, Built, param
+from tests.unit.test_clike_passes import COMPARES, Built, param
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Block, Region, SSAValue
 
 from ouroboros.codegen.c_printer import c_type
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c, cs
-from ouroboros.passes.c_convert import literal, literal_type, written_type
-from ouroboros.passes.c_eval import COMPARE, Kind, common, divided, fit, promoted
+from ouroboros.passes.c.convert import literal, literal_type, written_type
+from ouroboros.passes.clike.evaluate import COMPARE, Kind, common, divided, fit, promoted
 
 CONTEXT = SimpleNamespace(
     analysis=SimpleNamespace(program=None, pointer_size=8), options={}, notes={}

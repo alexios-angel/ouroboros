@@ -12,7 +12,7 @@ from tests.unit.test_addresses import said
 from ouroboros.analysis.objects import counted_from, ended_at, object_at
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import ConstOp
-from ouroboros.passes.types import Addresses
+from ouroboros.passes.pcode.types import Addresses
 
 # Where a program has data that is only read, and data that is written, with two objects in
 # each: one of 4 bytes, and one that begins 0x20 bytes on.

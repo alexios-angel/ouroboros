@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from ouroboros.db.program import ProgramDB
-from ouroboros.passes.shared import IPC, STARTS
+from ouroboros.passes.pcode.shared import IPC, STARTS
 
 VERSION = 1
 # How many shared names of one kind are listed for a pair of programs.

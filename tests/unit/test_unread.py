@@ -13,9 +13,9 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.dialects.pcode import ConstOp, compute
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.lanes import demands
+from ouroboros.passes.pcode.lanes import demands
+from ouroboros.passes.pcode.unread import Unread
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.unread import Unread
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 # `for (; *p != 0; p++) *p = -(*p == 5);`, which keeps the answer in the low byte of `esi`:

@@ -1,12 +1,12 @@
 //! What each call passes, and what the function itself takes and hands back:
-//! `passes/prototype.py`.
+//! `passes/pcode/prototype.py`.
 //!
 //! SSA form hands every call all the argument registers of the calling
 //! convention. [`trim_calls`] cuts each call down to the arguments its callee
 //! takes: as many as the Python knows it to take ([`Calls`]), or as many as
 //! the caller set. [`trim_returns`] and [`own_signature`] then see what the
 //! function hands back, and the second counts the parameters it reads. A
-//! result that takes two registers (`passes/pairs.py`) is not repeated here:
+//! result that takes two registers (`passes/pcode/pairs.py`) is not repeated here:
 //! a function that may have one to do with is left to the Python.
 
 use rustc_hash::FxHashSet;
@@ -73,7 +73,7 @@ impl Count {
 }
 
 /// Which of its result registers a callee gives something back in: the ways
-/// of `passes/pairs.py` the twin repeats. The Python keeps the others, where
+/// of `passes/pcode/pairs.py` the twin repeats. The Python keeps the others, where
 /// both registers hold one result or the second is left alone, to itself.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Gives {
@@ -112,7 +112,7 @@ impl Gives {
 const SECOND: usize = 2;
 
 /// What the Python knows of where a call goes: `Called` of
-/// `passes/prototype.py`.
+/// `passes/pcode/prototype.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Called {
     /// The number `flat.py` writes the callee's name as, when it has a name.
@@ -124,7 +124,7 @@ pub struct Called {
     pub gives: Gives,
 }
 
-/// What [`trim_calls`] asks of the program: `Calls` of `passes/prototype.py`.
+/// What [`trim_calls`] asks of the program: `Calls` of `passes/pcode/prototype.py`.
 pub trait Calls {
     /// The function at `target`, for a call of a known address.
     ///
@@ -429,7 +429,7 @@ fn exits_of(function: &Function) -> Vec<OpId> {
 }
 
 /// Whether two values may be the halves of one product, sum or difference:
-/// where `is_upper_half` of `passes/pairs.py` says so, and more often. A yes
+/// where `is_upper_half` of `passes/pcode/pairs.py` says so, and more often. A yes
 /// too many costs time and never an answer.
 fn may_be_upper_half(function: &Function, high: ValueId, low: ValueId) -> bool {
     let kind = |value: ValueId| function.maker(value).map(|maker| function[maker].kind);

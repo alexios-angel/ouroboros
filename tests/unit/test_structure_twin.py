@@ -1,8 +1,8 @@
 """The compiled structuring against the Python: one function after each of its steps.
 
 The twin does what `Structuring.apply` does: the clean-ups of `simplify_regions`, `lift`
-of `passes/cfg_to_scf.py`, `recover_loop_guards` of `passes/loop_guards.py` and `tidy`
-of `passes/tidy_scf.py`. Its answer is put onto the function, and must leave what the
+of `passes/graph/cfg_to_scf.py`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy`
+of `passes/pcode/tidy_scf.py`. Its answer is put onto the function, and must leave what the
 Python leaves, to the order of every value's readers. Where the Python refuses a
 function or leaves a branch in it, the twin must stop and say so.
 
@@ -36,14 +36,15 @@ from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import BoolOp, BranchIndOp, ConstOp, StoreOp, compute, int_type
 from ouroboros.emulation.vm import evaluate
-from ouroboros.passes import flat, loop_guards, structuring, tidy_scf
-from ouroboros.passes.cfg_to_scf import NotStructurable, _switch, lift
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.dominance import Dominance
-from ouroboros.passes.loop_guards import recover_loop_guards
+from ouroboros.passes.graph import loop_guards
+from ouroboros.passes.graph.cfg_to_scf import NotStructurable, _switch, lift
+from ouroboros.passes.graph.dominance import Dominance
+from ouroboros.passes.graph.loop_guards import recover_loop_guards
+from ouroboros.passes.graph.simplify_regions import simplify_regions
+from ouroboros.passes.pcode import flat, structuring, tidy_scf
+from ouroboros.passes.pcode.tidy_scf import tidy
 from ouroboros.passes.pipeline import DEFAULT_PASSES, PassPipeline
-from ouroboros.passes.simplify_regions import simplify_regions
-from ouroboros.passes.tidy_scf import tidy
 
 pytestmark = pytest.mark.skipif(
     native.twin("structure") is None, reason="the compiled structuring is not built"

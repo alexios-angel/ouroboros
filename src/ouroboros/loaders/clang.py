@@ -8,7 +8,7 @@ The program is then laid out in memory as a compiler would lay it out: each glob
 an address of its own, with what it holds at the start, and each string. A function's code is
 its tree, trimmed to what it says and with addresses for names, kept as the bytes at its
 address. So the project file, the references between functions and the queue of work are what
-they are for machine code, and `passes/c_source.py` makes the first IR of a function from it.
+they are for machine code, and `passes/c/source.py` makes the first IR of a function from it.
 """
 
 from __future__ import annotations

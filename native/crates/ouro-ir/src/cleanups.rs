@@ -1,5 +1,5 @@
 //! The three clean-ups `simplify` runs after the rules: `narrow_arguments`,
-//! `merge_repeats` and `drop_unused_loads` of `passes/simplify.py`.
+//! `merge_repeats` and `drop_unused_loads` of `passes/pcode/simplify.py`.
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;

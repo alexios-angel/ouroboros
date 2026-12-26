@@ -20,8 +20,8 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import ConstOp, InputOp, UndefOp, VarnodeAttr, compute, int_type
 from ouroboros.dialects.upstream import IndexCastUIOp
+from ouroboros.passes.pcode.statements import Statements, numbered
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.statements import Statements, numbered
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 

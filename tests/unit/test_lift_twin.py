@@ -47,12 +47,12 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.loaders.common import load_binary
-from ouroboros.passes import flat, heritage, simplify
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frontends import Machine
-from ouroboros.passes.lift import Facts, lift_function
+from ouroboros.passes.pcode import flat, heritage, simplify
+from ouroboros.passes.pcode.lift import Facts, lift_function
+from ouroboros.passes.pcode.prototype import Calls
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.prototype import Calls
 from ouroboros.sleigh.context import ContextDatabase
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import CBRANCH, CONST_SPACE, COPY, RawPcodeOp, Varnode

@@ -1,5 +1,5 @@
 //! Blocks that do the same thing made one: `_merge_identical_blocks_in` and
-//! `_Cluster` of `passes/simplify_regions.py`.
+//! `_Cluster` of `passes/graph/simplify_regions.py`.
 //!
 //! Two blocks do the same thing when they lead to the same places and their
 //! operations pair up, each pair alike but for what it reads from outside

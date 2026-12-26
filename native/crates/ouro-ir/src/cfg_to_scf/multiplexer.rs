@@ -1,5 +1,5 @@
 //! One block standing in front of several: `_switch`, `_Multiplexer` and
-//! `_single_entry_block` of `passes/cfg_to_scf.py`.
+//! `_single_entry_block` of `passes/graph/cfg_to_scf.py`.
 
 use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;

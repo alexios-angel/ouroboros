@@ -35,8 +35,8 @@ from ouroboros.codegen import names
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
 from ouroboros.db.program import Function, ProgramDB
+from ouroboros.passes.pcode.shared import report_unguarded
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.passes.shared import report_unguarded
 
 FORMATS = ("c", "ascii", "html", "json", "sarif", "ihex")
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"

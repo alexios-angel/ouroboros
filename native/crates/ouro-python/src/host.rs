@@ -43,7 +43,7 @@ where
 pub struct Asked<'a, 'py> {
     /// `ouroboros.emulation.vm.evaluate`.
     pub evaluate: &'a Bound<'py, PyAny>,
-    /// What `ouroboros.passes.flat.extras_of` gave for the written function.
+    /// What `ouroboros.passes.pcode.flat.extras_of` gave for the written function.
     /// None for a function written whole, which nobody has to be asked of.
     pub extras: Option<&'a Bound<'py, PyAny>>,
     /// What the Python raised that is no error of its own (the user's

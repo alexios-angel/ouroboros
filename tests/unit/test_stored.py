@@ -4,8 +4,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
-from tests.unit.test_c_raise import finished
 from tests.unit.test_c_source import needs_clang, written
+from tests.unit.test_to_clike import finished
 
 from ouroboros.abi.prototypes import asked, reaches
 

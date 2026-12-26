@@ -8,13 +8,13 @@
 /// A whole number from zero up, of 512 bits.
 pub type Number = ruint::aliases::U512;
 
-/// How many bits a [`Number`] has: `WIDEST` of `passes/flat.py`.
+/// How many bits a [`Number`] has: `WIDEST` of `passes/pcode/flat.py`.
 pub(crate) const WIDEST: u32 = Number::BITS as u32;
 
 pub(crate) const ZERO: Number = Number::ZERO;
 pub(crate) const ONE: Number = Number::ONE;
 
-/// All ones, `size` bytes wide: `_mask` of `passes/simplify.py`. None when
+/// All ones, `size` bytes wide: `_mask` of `passes/pcode/simplify.py`. None when
 /// that is more than a number holds, and so more than any constant there is.
 pub(crate) fn mask(size: u32) -> Option<Number> {
     size.checked_mul(8)

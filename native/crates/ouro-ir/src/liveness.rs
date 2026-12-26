@@ -1,5 +1,5 @@
 //! What something with an effect depends on, and the taking away of the
-//! rest: `_Liveness` and `_delete_dead` of `passes/simplify_regions.py`.
+//! rest: `_Liveness` and `_delete_dead` of `passes/graph/simplify_regions.py`.
 //!
 //! An operation is live when it ends a block, when it does something besides
 //! making its results, or when something live reads one of them. What a

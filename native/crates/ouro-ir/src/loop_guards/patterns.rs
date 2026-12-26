@@ -1,5 +1,5 @@
 //! The seven patterns that tidy an `scf.while`: `_PATTERNS` of
-//! `passes/loop_guards.py`, which are MLIR's for the operation.
+//! `passes/graph/loop_guards.py`, which are MLIR's for the operation.
 //!
 //! Each takes a loop and says whether it changed the function. They are
 //! tried in the order they stand in here, and the first that changes
