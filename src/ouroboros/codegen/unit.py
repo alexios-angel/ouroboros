@@ -19,10 +19,16 @@ from ouroboros.abi.libraries import BUILT_IN, GENERIC, Function, Variable, inter
 from ouroboros.analysis.objects import Object, ended_at, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen import elements
-from ouroboros.codegen.c_printer import REAL_TYPES, c_literal, identifier, real_number, thread_local
+from ouroboros.codegen.c_spelling import (
+    REAL_TYPES,
+    c_literal,
+    identifier,
+    real_number,
+    thread_local,
+)
 from ouroboros.codegen.helpers import REALS, helpers, is_defined
 from ouroboros.codegen.names import RESERVED, defined_name, functions, rename, tokens
-from ouroboros.codegen.printer import INDENT, decimal, quote
+from ouroboros.codegen.spelling import INDENT, decimal, quote
 from ouroboros.core.languages import Target
 from ouroboros.db.program import LIBRARY
 from ouroboros.passes.pcode.shared import ATOMIC, THREAD, Global, shared_globals

@@ -10,7 +10,7 @@ import pytest
 from tests.support import CORPUS
 
 from ouroboros.__main__ import emitter_of, main
-from ouroboros.codegen.c_printer import thread_local
+from ouroboros.codegen.c_spelling import thread_local
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import registry
 

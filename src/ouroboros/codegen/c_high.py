@@ -14,7 +14,7 @@ from typing import Any
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
-from ouroboros.codegen.c_printer import (
+from ouroboros.codegen.c_spelling import (
     HELPERS,
     bits_of_real,
     c_type,
@@ -26,7 +26,7 @@ from ouroboros.codegen.c_printer import (
     structure_lines,
 )
 from ouroboros.codegen.helpers import ABSTRACTIONS
-from ouroboros.codegen.printer import (
+from ouroboros.codegen.spelling import (
     AND,
     EQUALITY,
     INDENT,

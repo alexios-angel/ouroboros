@@ -16,7 +16,7 @@ from xdsl.ir import Region
 from xdsl.parser import Parser
 
 from ouroboros.abi.printf import REAL, takes
-from ouroboros.codegen.printer import decimal
+from ouroboros.codegen.spelling import decimal
 from ouroboros.core.floating import encode, operate, read
 from ouroboros.dialects.high import High
 from ouroboros.dialects.pcode import CallOp, Pcode, ReturnOp, size_of

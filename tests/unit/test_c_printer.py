@@ -15,9 +15,11 @@ from xdsl.dialects import func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region
 
-from ouroboros.codegen.c_printer import CSyntax, CxxSyntax, c_literal, c_type
-from ouroboros.codegen.printer import Printer, quote
+from ouroboros.codegen.c_printer import CSyntax, CxxSyntax
+from ouroboros.codegen.c_spelling import c_literal, c_type
+from ouroboros.codegen.printer import Printer
 from ouroboros.codegen.rust_printer import RustSyntax
+from ouroboros.codegen.spelling import quote
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     BranchIndOp,

@@ -11,7 +11,7 @@ from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Block, Region, SSAValue
 
 from ouroboros.analysis.objects import Object
-from ouroboros.codegen.c_printer import structure_lines
+from ouroboros.codegen.c_spelling import structure_lines
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
