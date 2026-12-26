@@ -1,9 +1,9 @@
 """Prints a function of Python bytecode as Python statements.
 
 The operand stack is followed first (`passes/bytecode/stack_values.py`), and
-`stack_printer.py` writes each value where it is used. A function of more
-than one block is a loop over a chain of `if block == N`, until structured
-control flow comes with the lowering to the shared middle form.
+each value is written where it is used. A function of more than one block is a
+loop over a chain of `if block == N`: Python is not raised to the syntax tree
+that has the loops and choices of C's family.
 
 This is what the bytecode does, written in Python, and not the file it was
 compiled from: every function, class body and nested function is printed on
@@ -18,18 +18,19 @@ from __future__ import annotations
 
 import ast
 import keyword
+from dataclasses import dataclass
 
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, SSAValue
 
-from ouroboros.codegen.stack_printer import Held, Values
 from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction
 from ouroboros.passes.bytecode.stack_values import KEEP, KEPT, Unvalued, to_values
 from ouroboros.passes.context import FunctionContext, body_of
 
-# The Python whose stack table `passes/bytecode/stack_values.py` holds.
+INDENT = "    "
+# The Python whose stack table `passes/bytecode/python_effects.py` holds.
 TABLE_FOR = "CPython 3.14"
 # The value `next` gives back when an iterator has no more.
 STOP = "kept_stop"
@@ -82,6 +83,86 @@ def spliced(more: str) -> str:
     return repr(list(items))[1:-1] if isinstance(items, tuple) else "*" + more
 
 
+@dataclass(slots=True)
+class Held:
+    """A value not yet written anywhere: its text, and what could make that text stale."""
+
+    text: str
+    # Whether it can stand as an operand without parentheses.
+    atom: bool
+    # How many of its uses are still to come.
+    left: int
+    # The variable it reads, when it is only that; None for anything computed.
+    local: str | None = None
+    # Whether it is the same wherever it is written: a constant, a named value.
+    fixed: bool = False
+    # Set for a value that has no text of its own: the nothing Python puts before a call.
+    fresh: str = ""
+
+
+class Values:
+    """The values of one function being printed, and the lines written so far. Each value is held
+    as text until its use is written, and gets a name of its own only when a statement in between
+    could change what that text means."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.depth = 1
+        self.held: dict[SSAValue, Held] = {}
+        self.named = 0
+        self.notes: list[str] = []
+
+    def line(self, text: str) -> None:
+        self.lines.append(INDENT * self.depth + text)
+
+    def take(self, value: SSAValue, tight: bool = False) -> str:
+        """The text of `value` for the use being written now."""
+        held = self.held[value]
+        held.left -= 1
+        if held.left <= 0:
+            del self.held[value]
+        return f"({held.text})" if tight and not held.atom else held.text
+
+    def settle(self, writes: str | None = None, calls: bool = True) -> None:
+        """Before a statement: write out what it could change the meaning of.
+
+        Something computed is given a name before any statement that does not
+        use it up, so it is still worked out first; a plain read of a variable
+        only before a statement that writes that variable.
+        """
+        for value, held in list(self.held.items()):
+            if held.fixed or held.fresh:
+                continue
+            if (held.local is None and calls) or (held.local is not None and held.local == writes):
+                self.name_it(value, held)
+
+    def name_it(self, value: SSAValue, held: Held) -> str:
+        """Give a held value a name of its own, and work it out here."""
+        name = f"value_{self.named}"
+        self.named += 1
+        self.line(f"{name} = {held.text}")
+        self.held[value] = Held(name, True, held.left, fixed=True)
+        return name
+
+    def hold(
+        self,
+        value: SSAValue,
+        text: str,
+        atom: bool = False,
+        local: str | None = None,
+        fixed: bool = False,
+        fresh: str = "",
+    ) -> None:
+        uses = sum(1 for _ in value.uses)
+        held = Held(text, atom, uses, local, fixed, fresh)
+        self.held[value] = held
+        # Something computed and used more than once is worked out once, here.
+        if uses != 1 and local is None and not fixed and not fresh:
+            self.settle()
+            if not self.held[value].fixed:
+                self.name_it(value, held)
+
+
 class Function(Values):
     """One code object being printed."""
 
@@ -99,9 +180,6 @@ class Function(Values):
         self.machine = len(self.blocks) > 1
         self.stops = False
         self.globals: list[str] = []
-
-    def declared(self, value: SSAValue, held: Held, name: str) -> str:
-        return f"{name} = {held.text}"
 
     # Values
 
