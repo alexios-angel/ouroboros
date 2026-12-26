@@ -186,6 +186,43 @@ def test_casts_both_arms_have_stay_outside_and_a_place_converts(basic: Analysis)
     assert agrees(before, f.function, basic, map(given, PAIRS)) == len(PAIRS)
 
 
+@pytest.mark.parametrize(
+    ("symbol", "tested", "constant", "kind", "text"),
+    [
+        (">", 12, 12, U8, "return (uint8_t)min(a, 12);"),
+        ("<", 3, 3, U8, "return (uint8_t)max(a, 3);"),
+        ("<", -1, 255, U8, "return (uint8_t)max(a, -1);"),
+        ("<", -1, 0xFFFFFFFF, U32, "return (uint32_t)max(a, -1);"),
+        (">", 12, 13, U8, "a > 12 ? 13 : (uint8_t)a"),
+        # Cast to a wider type, the -1 of the test would be another number.
+        ("<", 0xFFFFFFFF, 0xFFFFFFFF, U64, "? 0xffffffff : (uint64_t)a"),
+    ],
+)
+@pytest.mark.parametrize("first", [True, False])
+def test_a_number_beside_an_arm_that_is_cast_is_the_one_its_test_has(
+    symbol: str,
+    tested: int,
+    constant: int,
+    kind: Attribute,
+    text: str,
+    first: bool,
+    basic: Analysis,
+) -> None:
+    """`a > 12 ? 12 : (uint8_t)a`, and with the arms the other way round."""
+    f = Built(kind)
+    a = param(f, "a", I32)
+    other = {"<": ">=", ">": "<="}[symbol]
+    test = operation(f, symbol if first else other, f.read(a), number(f, tested, I32))
+    arms = number(f, constant, kind), cast(f, f.read(a), kind)
+    f.returning(choice(f, test, arms if first else (arms[1], arms[0]), kind))
+    before, shown = changed(f)
+    if first or "?" not in text:
+        assert text in shown
+    assert ("?" in shown.partition("return")[2]) == ("?" in text)
+    pairs = [(edge, 0) for edge in (*EDGES, 12, 13, 255, 256)]
+    assert agrees(before, f.function, basic, map(given, pairs)) == len(pairs)
+
+
 def test_casts_c_makes_anyway_on_both_arms_stay_unwritten() -> None:
     f = Built(U64)
     a, b = param(f, "a", I32), param(f, "b", I32)

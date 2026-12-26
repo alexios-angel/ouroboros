@@ -32,6 +32,7 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import c, cs
 from ouroboros.passes.c_eval import fit, takes, typed
 from ouroboros.passes.c_idioms import (
+    bits,
     dereferenced,
     drop,
     expression,
@@ -218,6 +219,21 @@ def as_tested(arm: SSAValue, test: c.BinaryOp) -> SSAValue:
     return arm
 
 
+def cut_alike(test: c.BinaryOp, arm: SSAValue, other: SSAValue) -> tuple[c.CastOp, SSAValue] | None:
+    """For `x > 12 ? 12 : (uint8_t)x`, the cast and the 12 of the test, which gives the 12
+    of the `other` arm when it is cast like that."""
+    cast, constant = arm.owner, number(other)
+    if not isinstance(cast, c.CastOp) or constant is None:
+        return None
+    if not bits(cast.operand) >= bits(arm) > 1:
+        return None
+    for side in (test.lhs, test.rhs):
+        held = number(side)
+        if held is not None and side.type == cast.operand.type:
+            return (cast, side) if (held - constant) % 2 ** bits(arm) == 0 else None
+    return None
+
+
 def chosen(select: c.SelectOp) -> None:
     """A choice that is a `min`, a `max` or an `abs`, as that, under the casts both its
     arms had. An arm may lack the cast its side of the test has where the choice is set to
@@ -226,6 +242,12 @@ def chosen(select: c.SelectOp) -> None:
     if not isinstance(test, c.BinaryOp) or test.op.data not in SMALLER:
         return
     then, otherwise, casts = peeled(select.then, select.otherwise)
+    if (cut := cut_alike(test, then, otherwise)) is not None:
+        casts.append(cut[0])
+        then, otherwise = cut[0].operand, cut[1]
+    elif (cut := cut_alike(test, otherwise, then)) is not None:
+        casts.append(cut[0])
+        then, otherwise = cut[1], cut[0].operand
     outer = casts[0].result.type if casts else then.type
     if outer != select.result.type and set_as(select) is None:
         return
