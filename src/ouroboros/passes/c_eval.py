@@ -251,8 +251,9 @@ def clobber(memory: Memory, homes: Iterable[tuple[int, int]], values: Iterable[i
         for home in homes
         if home[0] <= value < home[0] + home[1]
     ]
-    for start, size in hit:
-        memory.update(dict.fromkeys(range(start, start + size)))
+    # No byte of a run's own memory is known that it did not write.
+    for address in [at for at in memory if any(at in range(n, n + size) for n, size in hit)]:
+        del memory[address]
 
 
 class Memory(dict[int, int | None]):

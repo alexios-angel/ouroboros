@@ -16,7 +16,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core.floating import encode
 from ouroboros.core.registry import registry
 from ouroboros.dialects import c
-from ouroboros.passes.c_eval import INT, OWN_START, Machine, Memory, Ran, callee_named
+from ouroboros.passes.c_eval import INT, OWN_START, Machine, Memory, Ran, callee_named, clobber
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline
 
@@ -185,6 +185,16 @@ def switched(value: int | None) -> Built:
 
 def test_a_switch_runs_from_its_case_on_to_a_break(basic: Analysis) -> None:
     assert [ran(switched(value), basic).value for value in (1, 2, 3)] == [15, 6, 99]
+
+
+def test_what_a_call_is_handed_is_unknown_however_large_it_is(basic: Analysis) -> None:
+    memory = Memory(basic.program, False, 1)
+    large, other = (OWN_START, 1 << 40), (OWN_START + (1 << 40), 8)
+    for start in (large[0], large[0] + 4096, other[0]):
+        memory.store(start, 4, 7)
+    # A pointer to the middle of an array reaches all of it, and a number is no pointer.
+    clobber(memory, [large, other], [OWN_START + 64, None, 5])
+    assert [memory.load(at, 4) for at in (large[0], large[0] + 4096, other[0])] == [None, None, 7]
 
 
 def test_a_test_of_an_unknown_value_ends_the_run(basic: Analysis) -> None:
