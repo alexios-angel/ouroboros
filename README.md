@@ -519,7 +519,7 @@ passes run, and in what order.
 
 ```bash
 uv sync
-pre-commit install      # checks each commit's Python and message in the Linux kernel's style
+pre-commit install      # checks each commit's style, and that it names the AI model that helped
 uv run tools/check.py   # every check a change has to pass
 ```
 

@@ -2,9 +2,14 @@
 #   pre-commit install
 # A commit is checked in the Linux kernel's style as it is made: the Python it adds at git's
 # pre-commit stage, and its message at the commit-msg stage, since at the pre-commit stage
-# the message is not written yet.
+# the message is not written yet. The message also names the AI model that helped write the
+# commit; one made without a model is committed with SKIP=ai-coauthor.
 default_install_hook_types: [pre-commit, commit-msg]
 repos:
+  - repo: https://github.com/alexios-angel/ai-coauthor-hook
+    rev: v1.0.0
+    hooks:
+      - id: ai-coauthor
   - repo: local
     hooks:
       - id: kernel-code-style
