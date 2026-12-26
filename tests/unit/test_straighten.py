@@ -13,7 +13,7 @@ from xdsl.ir import Block, Operation, Region
 
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, StoreOp, opcode_of, size_of
-from ouroboros.passes.graph.cfg_to_scf import successor_edges
+from ouroboros.passes.graph.edges import successor_edges
 from ouroboros.passes.graph.simplify_regions import simplify_regions
 from ouroboros.passes.pcode.straighten import straighten
 from ouroboros.sleigh.types import OPCODES

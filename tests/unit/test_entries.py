@@ -15,7 +15,7 @@ from ouroboros.dialects.pcode import (
     constant,
     int_type,
 )
-from ouroboros.passes.graph.cfg_to_scf import predecessors
+from ouroboros.passes.graph.edges import predecessors
 from ouroboros.passes.pcode.entries import begin_outside, entered_twice, shared, single_entries
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 

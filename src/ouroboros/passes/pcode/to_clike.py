@@ -43,7 +43,7 @@ from ouroboros.dialects.pcode import (
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.clike.build import TreeBuilder
 from ouroboros.passes.context import FunctionContext, ops_of
-from ouroboros.passes.pcode.merge import identity_loop
+from ouroboros.passes.graph.edges import bits_of, handed_on, identity_loop, numbered
 from ouroboros.passes.pcode.rules import match
 from ouroboros.passes.pcode.statements import (
     CALLS,
@@ -51,10 +51,7 @@ from ouroboros.passes.pcode.statements import (
     REAL_READS,
     SCALARS,
     Statements,
-    bits_of,
     fork_sides,
-    handed_on,
-    numbered,
     real_places,
 )
 from ouroboros.passes.pcode.types import called_as

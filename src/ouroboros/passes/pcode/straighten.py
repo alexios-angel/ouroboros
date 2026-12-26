@@ -20,7 +20,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.dialects.pcode import ConstOp, ReturnOp
-from ouroboros.passes.graph.cfg_to_scf import Edge, predecessors, successor_edges
+from ouroboros.passes.graph.edges import Edge, predecessors, successor_edges
 from ouroboros.passes.graph.simplify_regions import is_trivially_dead
 
 

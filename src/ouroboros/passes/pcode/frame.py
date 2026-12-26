@@ -32,7 +32,7 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.graph.cfg_to_scf import predecessors, successor_edges
+from ouroboros.passes.graph.edges import predecessors, successor_edges
 from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.passes.pcode.ssa import REGISTER, STACK, Key, cover, promote, register_key
 from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS

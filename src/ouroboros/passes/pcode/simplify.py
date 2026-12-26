@@ -31,8 +31,8 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.graph.cfg_to_scf import predecessors
 from ouroboros.passes.graph.dominance import DominatorTree
+from ouroboros.passes.graph.edges import predecessors
 from ouroboros.passes.graph.simplify_regions import clean_regions
 from ouroboros.passes.pcode import flat
 from ouroboros.passes.pcode.rules import (

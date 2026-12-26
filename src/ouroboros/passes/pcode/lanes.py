@@ -13,7 +13,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.irdl import Operand
 
 from ouroboros.dialects.pcode import ConstOp, LoadOp, compute, constant, int_type, size_of
-from ouroboros.passes.graph.cfg_to_scf import predecessors, successor_edges
+from ouroboros.passes.graph.edges import predecessors, successor_edges
 from ouroboros.passes.pcode.reals import BRANCHES, MAKES_REAL, cut
 from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.sleigh.types import OPCODE_NUMBERS

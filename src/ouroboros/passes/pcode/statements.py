@@ -24,7 +24,6 @@ from collections.abc import Container, Iterable, Iterator, Sequence
 from typing import cast
 
 from xdsl.dialects import arith, cf, func, scf, ub
-from xdsl.dialects.builtin import IntegerType
 from xdsl.ir import BlockArgument, Operation, SSAValue
 
 from ouroboros.dialects import high
@@ -47,7 +46,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.graph.cfg_to_scf import successor_edges
+from ouroboros.passes.graph.edges import bits_of, handed_on, numbered
 from ouroboros.passes.pcode.reals import MAKES_REAL
 from ouroboros.sleigh.types import OPCODES
 
@@ -94,27 +93,6 @@ _IS_STATEMENT = fits(*STATEMENTS, *CALLS)
 _IS_TRANSPARENT = fits(*TRANSPARENT)
 _IS_WRITTEN_IN_PLACE = fits(*LEAVES, *TRANSPARENT)
 _COMPUTES = fits(Compute)
-
-
-def bits_of(value: SSAValue) -> int:
-    kind = value.type
-    return kind.width.data if isinstance(kind, IntegerType) else 64
-
-
-def numbered(op: cf.SwitchOp | scf.IndexSwitchOp) -> tuple[SSAValue, bool | None, list[int]]:
-    """What a `switch` goes by, whether it is a signed number, and the number of each case read
-    the same way. What was meant is the reading that has the cases closer together, or nearer
-    to zero; None says that both readings are the same."""
-    flag = op.operands[0]
-    if isinstance(flag.owner, IndexCastUIOp):
-        flag = flag.owner.operands[0]
-    held = op.case_values if isinstance(op, cf.SwitchOp) else op.cases
-    signed = [int(number) for number in held.get_values()] if held is not None else []
-    plain = [number % (1 << bits_of(flag)) for number in signed]
-    if signed == plain:
-        return flag, None, plain
-    keeps = max(signed) < 0 or max(signed) - min(signed) < max(plain) - min(plain)
-    return flag, keeps, signed if keeps else plain
 
 
 def read_as(op: Operation) -> tuple[Sequence[SSAValue], bool | None]:
@@ -191,28 +169,6 @@ def real_places(context: FunctionContext) -> set[tuple[str, int]]:
     keys = context.notes.get("parameters", [])
     reals = context.notes.get("signature", {}).get("reals", ())
     return {keys[index][:2] for index in reals}
-
-
-def handed_on(op: Operation) -> list[tuple[SSAValue, SSAValue]]:
-    """What takes what from where control goes on from `op`: a branch's results from its
-    arms, a loop's variables from what goes in and from each turn, a block's arguments."""
-    pairs: list[tuple[SSAValue, SSAValue]] = []
-    if isinstance(op, cf.BranchOp | cf.ConditionalBranchOp | cf.SwitchOp):
-        assert op.parent is not None
-        for edge in successor_edges(op.parent):
-            pairs += zip(edge.successor.args, edge.operands, strict=True)
-    elif isinstance(op, scf.IfOp | scf.IndexSwitchOp):
-        lasts = [region.block.last_op for region in op.regions if region.blocks]
-        for last in (last for last in lasts if isinstance(last, scf.YieldOp)):
-            pairs += zip(op.results, last.operands, strict=True)
-    elif isinstance(op, scf.WhileOp):
-        before, after = op.before_region.block, op.after_region.block
-        handed = cast(scf.ConditionOp, before.last_op).args
-        pairs += zip(before.args, op.arguments, strict=True)
-        pairs += zip(after.args, handed, strict=True)
-        pairs += zip(op.results, handed, strict=True)
-        pairs += zip(before.args, cast(scf.YieldOp, after.last_op).operands, strict=True)
-    return pairs
 
 
 def is_held(value: SSAValue) -> bool:

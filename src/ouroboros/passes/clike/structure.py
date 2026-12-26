@@ -34,8 +34,8 @@ from ouroboros.dialects.pcode import BranchIndOp
 from ouroboros.passes.clike.idioms import jumps
 from ouroboros.passes.clike.variables import away
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.graph.cfg_to_scf import successor_edges
 from ouroboros.passes.graph.dominance import Dominators, DominatorTree
+from ouroboros.passes.graph.edges import handed_on, numbered, successor_edges
 from ouroboros.passes.graph.simplify_regions import simplify_regions
 from ouroboros.passes.pcode.answered import answer_tests
 from ouroboros.passes.pcode.characters import name_characters
@@ -44,7 +44,7 @@ from ouroboros.passes.pcode.late_reads import read_late
 from ouroboros.passes.pcode.loop_tests import free_tests, restore
 from ouroboros.passes.pcode.merge import Merge
 from ouroboros.passes.pcode.simplify import simplify
-from ouroboros.passes.pcode.statements import Joined, handed_on, is_held, numbered
+from ouroboros.passes.pcode.statements import Joined, is_held
 from ouroboros.passes.pcode.stored import follow_stored
 from ouroboros.passes.pcode.straighten import straighten
 from ouroboros.passes.pcode.structuring import Structuring

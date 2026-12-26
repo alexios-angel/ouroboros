@@ -17,8 +17,8 @@ from xdsl.dialects.builtin import i1
 from xdsl.ir import Attribute, Block, Region, SSAValue
 
 from ouroboros.dialects.pcode import BoolOp, ConstOp, UndefOp, int_type
-from ouroboros.passes.graph.cfg_to_scf import Edge, predecessors
 from ouroboros.passes.graph.dominance import DominatorTree, successors
+from ouroboros.passes.graph.edges import Edge, predecessors
 from ouroboros.passes.graph.simplify_regions import drop_redundant_arguments
 from ouroboros.passes.pcode.loop_tests import way_of
 from ouroboros.passes.pcode.unthread import joins

@@ -38,9 +38,9 @@ from ouroboros.dialects.pcode import (
     constant,
     size_of,
 )
-from ouroboros.passes.graph.cfg_to_scf import Edge, predecessors, successor_edges
 from ouroboros.passes.graph.dominance import DominatorTree
-from ouroboros.passes.pcode.statements import CASTS, bits_of
+from ouroboros.passes.graph.edges import Edge, bits_of, predecessors, successor_edges
+from ouroboros.passes.pcode.statements import CASTS
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr

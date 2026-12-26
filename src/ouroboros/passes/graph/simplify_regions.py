@@ -29,8 +29,8 @@ from xdsl.traits import (
     is_side_effect_free,
 )
 
-from ouroboros.passes.graph.cfg_to_scf import Edge, predecessors
 from ouroboros.passes.graph.dominance import successors
+from ouroboros.passes.graph.edges import Edge, predecessors
 
 # What the class of an operation settles of it: how many successors it hands values to
 # (one or two for `cf`'s branches, none for anything else), whether it ends a block, and

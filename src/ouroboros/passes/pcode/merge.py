@@ -16,11 +16,12 @@ from typing import cast
 
 from xdsl.dialects import scf
 from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.ir import Operation, Region, SSAValue
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import fits
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
+from ouroboros.passes.graph.edges import identity_loop
 
 Branching = scf.IfOp | scf.IndexSwitchOp
 PREFIX = "m"
@@ -58,19 +59,6 @@ class _Groups:
     def members(self, value: SSAValue) -> list[SSAValue]:
         """The values that are one variable with `value`, in no order to rely on."""
         return self.held[self.find(value)]
-
-
-def identity_loop(op: scf.WhileOp) -> tuple[Block, scf.ConditionOp] | None:
-    """The body and closing condition of a loop whose second region only hands values back."""
-    before, after = op.before_region.blocks.first, op.after_region.blocks.first
-    assert before is not None and after is not None
-    condition, forward = before.last_op, after.first_op
-    if not isinstance(condition, scf.ConditionOp) or not isinstance(forward, scf.YieldOp):
-        return None
-    count = len(op.arguments)
-    if tuple(forward.operands) != tuple(after.args) or len(op.results) != count:
-        return None
-    return (before, condition) if len(condition.operands) == count + 1 else None
 
 
 def _reads(op: Operation, values: set[SSAValue]) -> bool:

@@ -16,7 +16,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.dialects.pcode import BoolOp, ConstOp, constant, size_of
-from ouroboros.passes.graph.cfg_to_scf import successor_edges
+from ouroboros.passes.graph.edges import successor_edges
 from ouroboros.passes.pcode.known_bits import fold_branches
 from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.passes.pcode.unthread import known_in

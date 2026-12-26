@@ -48,7 +48,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
-from ouroboros.passes.graph.cfg_to_scf import predecessors
+from ouroboros.passes.graph.edges import predecessors
 from ouroboros.passes.pcode.frame import carried
 from ouroboros.passes.pcode.prototype import by_header, c_string
 from ouroboros.passes.pcode.rules import match, name_of

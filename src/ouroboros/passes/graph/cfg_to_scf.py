@@ -22,7 +22,6 @@ its JavaScript dialect taken out.
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple
 
 from xdsl.dialects import arith, cf, func, scf, ub
 from xdsl.dialects.builtin import (
@@ -32,19 +31,18 @@ from xdsl.dialects.builtin import (
     LocationAttr,
     VectorType,
     i1,
-    i32,
     i64,
 )
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.graph.dominance import Dominance, successors
+from ouroboros.passes.graph.edges import Edge, last_of, predecessors, successor_edges
 
 SwitchValue = Callable[[int], SSAValue]
 UndefValue = Callable[[Attribute], SSAValue]
 
 _BRANCHES = (cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp)
-_SEGMENTS = "operandSegmentSizes"
 
 
 class NotStructurable(Exception):
@@ -66,12 +64,6 @@ def _erase(op: Operation) -> None:
     block.erase_op(op)
 
 
-def _terminator(block: Block) -> Operation:
-    last = block.last_op
-    assert last is not None
-    return last
-
-
 def _add_argument(block: Block, kind: Attribute, location: LocationAttr) -> SSAValue:
     return block.insert_arg(kind, len(block.args), location)
 
@@ -79,84 +71,6 @@ def _add_argument(block: Block, kind: Attribute, location: LocationAttr) -> SSAV
 def _add_arguments_from(block: Block, other: Block) -> None:
     for argument in other.args:
         _add_argument(block, argument.type, argument.location)
-
-
-def _successor_operand_counts(op: Operation) -> list[int]:
-    match op:
-        case cf.BranchOp():
-            return [len(op.operands)]
-        case cf.ConditionalBranchOp():
-            return [len(op.then_arguments), len(op.else_arguments)]
-        case cf.SwitchOp():
-            return [len(op.default_operands), *op.case_operand_segments.get_values()]
-        case _:
-            # Any other branch names one operand group per successor and nothing else.
-            sizes = op.properties.get(_SEGMENTS)
-            if isinstance(sizes, DenseArrayBase) and len(sizes) == len(op.successors):
-                return list(sizes.get_values())
-            raise TypeError(f"{op.name} forwards no operands to its successors")
-
-
-def predecessors(block: Block) -> list["Edge"]:
-    """The edges into `block`, newest first, which is the order MLIR keeps them in."""
-    edges: list[Edge] = []
-    for use in block.uses:
-        source = use.operation.parent
-        assert source is not None
-        edges.append(Edge(source, use.index))
-    return edges
-
-
-class Edge(NamedTuple):
-    """One successor of a block's terminator."""
-
-    source: Block
-    index: int
-
-    @property
-    def successor(self) -> Block:
-        return _terminator(self.source).successors[self.index]
-
-    def set_successor(self, block: Block) -> None:
-        _terminator(self.source).successors[self.index] = block
-
-    def _span(self) -> tuple[Operation, list[int], int]:
-        op = _terminator(self.source)
-        counts = _successor_operand_counts(op)
-        leading = 1 if isinstance(op, cf.ConditionalBranchOp | cf.SwitchOp) else 0
-        return op, counts, leading + sum(counts[: self.index])
-
-    @property
-    def operands(self) -> tuple[SSAValue, ...]:
-        op, counts, start = self._span()
-        return tuple(op.operands[start : start + counts[self.index]])
-
-    def assign(self, values: Sequence[SSAValue]) -> None:
-        """Replaces the operands this edge forwards, in place."""
-        op, counts, start = self._span()
-        operands = list(op.operands)
-        operands[start : start + counts[self.index]] = values
-        counts[self.index] = len(values)
-        op.set_operands(operands)
-        match op:
-            case cf.ConditionalBranchOp():
-                op.properties[_SEGMENTS] = DenseArrayBase.from_list(i32, [1, *counts])
-            case cf.SwitchOp():
-                op.properties[_SEGMENTS] = DenseArrayBase.from_list(
-                    i32, [1, counts[0], sum(counts[1:])]
-                )
-                op.properties["case_operand_segments"] = DenseArrayBase.from_list(i32, counts[1:])
-            case cf.BranchOp():
-                pass
-            case _:
-                op.properties[_SEGMENTS] = DenseArrayBase.from_list(i32, counts)
-
-    def append(self, *values: SSAValue) -> None:
-        self.assign([*self.operands, *values])
-
-
-def successor_edges(block: Block) -> list[Edge]:
-    return [Edge(block, index) for index in range(len(successors(block)))]
 
 
 def _switch(
@@ -578,11 +492,11 @@ def _cycles_to_loops(
         header = edges.entry[0].successor
         if len(edges.entry) > 1:
             header = _single_entry_block(
-                _terminator(header).location, [*edges.entry, *edges.back], switch_value, undef_value
+                last_of(header).location, [*edges.entry, *edges.back], switch_value, undef_value
             ).block
         cycle[header] = None
         latch, repeats, leave = _single_exiting_latch(
-            _terminator(edges.back[0].source).location,
+            last_of(edges.back[0].source).location,
             edges.back,
             edges.exit,
             switch_value,
@@ -601,7 +515,7 @@ def _cycles_to_loops(
         for block in (header, *(b for b in cycle if b is not latch and b is not header), latch):
             region.detach_block(block)
             body.add_block(block)
-        old_terminator = _terminator(latch)
+        old_terminator = last_of(latch)
         old_terminator.detach()
         loop = _while(old_terminator.location, parent.args, repeats, next_iteration, body)
         parent.add_op(loop)
@@ -699,7 +613,7 @@ def _branches_to_structured(
         (only,) = following
         for old, new in zip(only.args, Edge(entry, 0).operands, strict=False):
             old.replace_all_uses_with(new)
-        _erase(_terminator(entry))
+        _erase(last_of(entry))
         _splice(entry, only)
         return [entry]
 
@@ -738,7 +652,7 @@ def _branches_to_structured(
     continuation = next(iter(targets)) if len(targets) == 1 else None
     if continuation is None or not post_dominates:
         continuation = _single_entry_block(
-            _terminator(continuation_edges[0].source).location,
+            last_of(continuation_edges[0].source).location,
             continuation_edges,
             switch_value,
             undef_value,
@@ -767,7 +681,7 @@ def _branches_to_structured(
             first.erase_arg(argument)
         to_lift.append(first)
 
-    terminator = _terminator(entry)
+    terminator = last_of(entry)
     made = _branch_region_op(terminator, [argument.type for argument in continuation.args], regions)
     entry.insert_ops_before(made, terminator)
     structured = made[-1]
@@ -813,7 +727,7 @@ def _check_preconditions(region: Region, effectful: tuple[type[Operation], ...])
         if not isinstance(op, _BRANCHES):
             raise NotStructurable(refusal("non-branch-terminator", op=op.name))
     for block in region.blocks:
-        terminator = _terminator(block)
+        terminator = last_of(block)
         if len(terminator.successors) > 1 and not isinstance(
             terminator, cf.ConditionalBranchOp | cf.SwitchOp
         ):
@@ -866,7 +780,7 @@ def lift(
     block: Block | None = entry
     while block is not None:  # the blocks the combiner adds are visited too
         if not successors(block):
-            combiner.combine(_terminator(block), switch_value)
+            combiner.combine(last_of(block), switch_value)
         block = block.next_block
     dominance.invalidate(region)
 

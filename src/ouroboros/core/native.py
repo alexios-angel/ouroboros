@@ -39,6 +39,7 @@ _SIMPLIFY: Final = (
     "passes/pcode/dataflow.py",
     "passes/graph/simplify_regions.py",
     "passes/graph/dominance.py",
+    "passes/graph/edges.py",
     "passes/graph/cfg_to_scf.py",
     "passes/pcode/flat.py",
     "dialects/pcode.py",

@@ -22,10 +22,10 @@ from xdsl.rewriter import InsertPoint, Rewriter
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, StoreOp, constant
-from ouroboros.passes.graph.cfg_to_scf import predecessors
+from ouroboros.passes.graph.edges import bits_of, predecessors
 from ouroboros.passes.pcode.rules import name_of
 from ouroboros.passes.pcode.simplify import apart
-from ouroboros.passes.pcode.statements import CALLS, LEAVES, STATEMENTS, bits_of
+from ouroboros.passes.pcode.statements import CALLS, LEAVES, STATEMENTS
 
 # What a call is marked with that writes to nothing the program has, and one that reads
 # nothing of it either.

@@ -41,7 +41,7 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
-from ouroboros.passes.graph.cfg_to_scf import predecessors, successor_edges
+from ouroboros.passes.graph.edges import predecessors, successor_edges
 from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.passes.pcode.ssa import Key, register_key
 from ouroboros.sleigh.types import OPCODE_NUMBERS

@@ -47,7 +47,7 @@ from ouroboros.core.floating import decode
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import BoolOp, Compute, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.graph.cfg_to_scf import Edge, predecessors, successor_edges
+from ouroboros.passes.graph.edges import Edge, predecessors, successor_edges
 from ouroboros.passes.pcode.loop_tests import harmless
 from ouroboros.passes.pcode.rules import Builder, match, name_of, rule, same
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY

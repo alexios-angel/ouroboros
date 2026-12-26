@@ -17,7 +17,7 @@ from ouroboros.abi.prototypes import UNSETTLING, asked, known, reaches
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import LoadOp, StoreOp, constant
-from ouroboros.passes.graph.cfg_to_scf import predecessors, successor_edges
+from ouroboros.passes.graph.edges import predecessors, successor_edges
 from ouroboros.passes.pcode.late_reads import (
     READS_NOTHING,
     SETS_NOTHING,

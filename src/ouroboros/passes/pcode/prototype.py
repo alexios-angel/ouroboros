@@ -38,7 +38,7 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.graph.cfg_to_scf import predecessors
+from ouroboros.passes.graph.edges import predecessors
 from ouroboros.passes.pcode.lanes import take_from_lanes
 from ouroboros.passes.pcode.pairs import (
     KEPT,

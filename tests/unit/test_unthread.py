@@ -13,7 +13,7 @@ from xdsl.dialects import cf
 from xdsl.ir import Region, SSAValue
 
 from ouroboros.dialects.pcode import constant, opcode_of
-from ouroboros.passes.graph.cfg_to_scf import Edge, predecessors, successor_edges
+from ouroboros.passes.graph.edges import Edge, predecessors, successor_edges
 from ouroboros.passes.pcode.loop_tests import home
 from ouroboros.passes.pcode.straighten import straighten
 from ouroboros.passes.pcode.unthread import (

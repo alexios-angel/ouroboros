@@ -29,8 +29,8 @@ from ouroboros.dialects.pcode import (
     compute,
     int_type,
 )
-from ouroboros.passes.graph.cfg_to_scf import successor_edges
 from ouroboros.passes.graph.dominance import DominatorTree, successors
+from ouroboros.passes.graph.edges import successor_edges
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import OPCODE_NUMBERS
