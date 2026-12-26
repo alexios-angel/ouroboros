@@ -48,6 +48,7 @@ from ouroboros.dialects.pcode import (
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.cfg_to_scf import predecessors
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
+from ouroboros.passes.frame import carried
 from ouroboros.passes.prototype import by_header, c_string, library_function
 from ouroboros.passes.rules import match, name_of
 from ouroboros.passes.simplify import simplify
@@ -307,10 +308,14 @@ def _is_written(program: ProgramDB, source: int, target: int) -> bool:
 def _replace(op: Operation, index: int, made: Operation | None) -> bool:
     if made is None:
         return False
-    block = op.parent_block()
-    assert block is not None
-    block.insert_op_before(made, op)
+    old = op.operands[index]
+    # What branches hand on stays one value, or a loop would count with two that are alike.
+    place = old.owner if op.successors else op
+    assert isinstance(place, Operation) and place.parent is not None
+    place.parent.insert_op_before(made, place)
     op.operands[index] = made.results[0]
+    if op.successors:
+        old.replace_uses_with_if(made.results[0], lambda use: bool(use.operation.successors))
     return True
 
 
@@ -523,31 +528,48 @@ def name_addresses(region: Region, known: Addresses, pointer: int) -> bool:
     ends: list[tuple[Operation, int]] = []
     for op in ops_of(region):
         held = [
-            (index, value, address)
+            index
             for index, value in enumerate(op.operands)
-            if (address := constant(value)) is not None and size_of(value) == pointer
+            if constant(value) is not None and size_of(value) == pointer
         ]
-        name = name_of(op.result) if isinstance(op, Compute) else None
-        if name in _COMPARES:
-            ends += [(op, index) for index, *_ in held]
+        if isinstance(op, Compute) and name_of(op.result) in _COMPARES:
+            ends += [(op, index) for index in held]
             continue
-        summed = isinstance(op, high.ArrayIndexOp | LoadOp | StoreOp)
-        added = name == "INT_ADD"
-        named = [
-            (index, value)
-            for index, value, address in held
-            if (summed and index == 0)
-            or known.is_made(address)
-            or (added and known.is_moved(address))
-        ]
-        for index, value in named:
-            changed |= _replace(op, index, known.symbol(value, not summed and not added))
+        for index in held:
+            changed |= _replace(op, index, _kept(op, index, known))
     for op, index in ends:
         changed |= _replace(op, index, _end(op, index, known))
     for op in ops_of(region):
         changed |= isinstance(op, Compute) and _less_an_address(op, known, pointer)
     _placed(region, known)
     return changed
+
+
+def _kept(op: Operation, index: int, known: Addresses) -> Operation | None:
+    """The name of an address that an operation is given and does not compare. One that the
+    code works out from an address it makes in the same object is known by what is done with
+    it: it is added to, or a loop walks on from there."""
+    value = op.operands[index]
+    address = constant(value)
+    if address is None:
+        return None  # Another branch hands it on as well, and it has its name.
+    summed = isinstance(op, high.ArrayIndexOp | LoadOp | StoreOp)
+    added = isinstance(op, Compute) and name_of(op.result) == "INT_ADD"
+    if (summed and index == 0) or known.is_made(address):
+        return known.symbol(value, not summed and not added)
+    if not known.is_moved(address) or not (added or (op.successors and _is_walked(value))):
+        return None
+    return known.symbol(value, False)
+
+
+def _is_walked(value: SSAValue) -> bool:
+    """Whether a loop that begins at a number reads or writes through what it walks with."""
+    reached = list(dict.fromkeys(carried(value)))
+    for one in reached:
+        if any(isinstance(use.operation, LoadOp | StoreOp) and not use.index for use in one.uses):
+            return True
+        reached += [new for new in dict.fromkeys(carried(one)) if new not in reached]
+    return False
 
 
 def _placed(region: Region, known: Addresses) -> None:

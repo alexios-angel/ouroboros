@@ -576,6 +576,35 @@ def test_what_a_walk_down_ends_at_is_counted_from_what_it_walks(
     assert named(region)[-1] == wanted
 
 
+@pytest.mark.parametrize(
+    ("made", "stores", "wanted"),
+    [
+        # `for (p = table + 3; ...) *p = 0;` with `table` named in the function.
+        (0x2000, True, [("table", 0xC, None)]),
+        # A number that nothing is read or written through may be any.
+        (0x2000, False, []),
+        # The function has nothing to do with `table`.
+        (0x2010, True, []),
+    ],
+)
+def test_a_walk_begins_at_an_address_in_an_object_the_code_names(
+    made: int, stores: bool, wanted: list[tuple[str, int, None]], known: Addresses
+) -> None:
+    known.made = {made}
+    first, by = ConstOp.of(0x200C, 8), ConstOp.of(4, 8)
+    outer, inner = Block(arg_types=[int_type(8)] * 2), Block(arg_types=[int_type(8)])
+    moved = STEPS["a sum"](inner.args[0], by.result)
+    kept = StoreOp.of(inner.args[0] if stores else by.result, by.result)
+    outer.add_op(cf.BranchOp(inner, outer.args[0]))
+    inner.add_ops([by, kept, moved, cf.BranchOp(outer, moved.results[0], moved.results[0])])
+    # What is handed on twice has one name.
+    begun = cf.BranchOp(outer, first.result, first.result)
+    region = Region([Block([first, begun]), outer, inner])
+    assert name_addresses(region, known, 8) == bool(wanted)
+    assert named(region) == wanted
+    assert begun.operands[0] is begun.operands[1]
+
+
 # What may be done with an address beside reading and writing through it, given another
 # number and the address.
 KEPT: dict[str, Callable[[SSAValue, SSAValue], Operation]] = {

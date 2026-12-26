@@ -180,13 +180,13 @@ def steps_from(value: SSAValue) -> set[int]:
         totals = [total for total in _sums_with(one) if total is not one]
         steps = [weights(total, one) for total in totals]
         found.update(each[index] for each in steps for index in each if index is not None)
-        carried = list(_carried(one))
-        found.update(step for argument in carried for step in _strides(argument))
-        reached += [new for new in dict.fromkeys(totals + carried) if new not in reached]
+        walks = list(carried(one))
+        found.update(step for argument in walks for step in _strides(argument))
+        reached += [new for new in dict.fromkeys(totals + walks) if new not in reached]
     return found
 
 
-def _carried(value: SSAValue) -> Iterator[SSAValue]:
+def carried(value: SSAValue) -> Iterator[SSAValue]:
     """The arguments of blocks that `value` is handed on as."""
     for block in {use.operation.parent for use in value.uses if use.operation.successors}:
         assert block is not None
@@ -255,7 +255,7 @@ def written(address: SSAValue) -> int:
 def filled(address: SSAValue) -> int:
     """How many bytes a loop fills that moves on from an address while another number counts
     down, as x86's `rep stos` does."""
-    return max((_run(walk, address) for walk in _carried(address)), default=0)
+    return max((_run(walk, address) for walk in carried(address)), default=0)
 
 
 def _run(walk: SSAValue, address: SSAValue) -> int:
@@ -416,7 +416,7 @@ def walked_from(value: SSAValue, addresses: dict[SSAValue, int]) -> int | None:
 
 def is_walked_down(address: SSAValue) -> bool:
     """Whether a loop begins at an address and only ever moves back from there: `*--p`."""
-    walks = [set(_strides(argument)) for argument in _carried(address)]
+    walks = [set(_strides(argument)) for argument in carried(address)]
     return any(walk and max(walk) < 0 for walk in walks)
 
 
