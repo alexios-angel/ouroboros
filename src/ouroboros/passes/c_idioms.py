@@ -197,16 +197,24 @@ def stepped_first(total: c.BinaryOp) -> None:
         drop(one)
 
 
-def logical(select: c.SelectOp) -> None:
+def truth(value: SSAValue) -> SSAValue | None:
+    """The truth a value is, by itself or as a whole number."""
+    if isinstance(value.owner, c.CastOp) and bits(value) > 1:
+        value = value.owner.operand
+    return value if value.type == c.BOOL else None
+
+
+def logical(select: c.SelectOp, returns: Attribute) -> None:
     """`t ? 1 : u` as `t || u` and `t ? u : 0` as `t && u`, and `t ? 0 : u` and
     `t ? u : 1` as the same with `t` turned over, where `u` is a truth: each works out
-    `u` exactly when the choice would."""
+    `u` exactly when the choice would. It is made a number again where `u` was."""
     test, then, otherwise = select.operands
-    if number(then) in (0, 1) and otherwise.type == c.BOOL:
-        constant, other = then, otherwise
-    elif number(otherwise) in (0, 1) and then.type == c.BOOL:
-        constant, other = otherwise, then
+    if number(then) in (0, 1):
+        constant, given = then, otherwise
     else:
+        constant, given = otherwise, then
+    other = truth(given)
+    if number(constant) not in (0, 1) or other is None:
         return
     symbol = "||" if number(constant) else "&&"
     # `t ? 0 : u` and `t ? u : 1` work out `u` where `t` is false.
@@ -214,8 +222,14 @@ def logical(select: c.SelectOp) -> None:
     made = c.BinaryOp(
         operands=[left, other], properties={"op": StringAttr(symbol)}, result_types=[c.BOOL]
     )
-    Rewriter.replace_op(select, made)
+    if given is other:
+        Rewriter.replace_op(select, made)
+    else:
+        whole = c.CastOp(operands=[made.result], result_types=[select.result.type])
+        Rewriter.replace_op(select, [made, whole])
+        implied(whole, returns)
     drop(constant)
+    drop(given)
 
 
 def turns_freely(value: SSAValue) -> bool:
@@ -428,7 +442,7 @@ class Operators:
                 compound(op)
                 stepped(op)
             elif isinstance(op, c.SelectOp):
-                logical(op)
+                logical(op, returns)
             elif isinstance(op, c.UnaryOp):
                 pushed(op)
             elif isinstance(op, c.BinaryOp):

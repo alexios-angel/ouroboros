@@ -1233,6 +1233,55 @@ def test_two_arms_that_set_one_variable_are_one_choice() -> None:
     )
 
 
+def test_a_truth_that_takes_a_call_beside_0_or_1_is_and_or_or() -> None:
+    f = Built()
+    x, y, t = f.local("x"), f.local("y"), f.local("t")
+    zero, one = partial(f.const, 0), partial(f.const, 1)
+
+    def asked() -> SSAValue:
+        return f.binary("==", f.call("g"), f.const(2))
+
+    def kept() -> None:
+        f.statement(f.assign(t, f.call("g")))
+        f.statement(f.assign(x, f.binary("!=", f.read(t), f.const(2))))
+
+    arms(f, f.binary("<", f.read(y), f.const(3)), x, asked, zero)
+    # As a whole number, which setting `x` makes of it anyway.
+    arms(f, f.read(y), x, one, lambda: f.add(c.CastOp(operands=[asked()], result_types=[U32])))
+    either(f, f.binary("<", f.read(y), f.const(3)), lambda: f.statement(f.assign(x, one())), kept)
+    # What the call gives is no truth, or stands beside another number.
+    arms(f, f.read(y), x, partial(f.call, "g"), zero)
+    arms(f, f.read(y), x, asked, partial(f.const, 2))
+    assert f.printed("c_copies", "c_operators").split("\n\n")[1] == (
+        "    x = y < 3 && g() == 2;\n"
+        "    x = y || g() == 2;\n"
+        "    x = y < 3 || g() != 2;\n"
+        "    if (y) {\n        x = g();\n    } else {\n        x = 0;\n    }\n"
+        "    if (y) {\n        x = g() == 2;\n    } else {\n        x = 2;\n    }\n"
+        "}\n"
+    )
+
+
+def test_an_arm_of_two_statements_is_no_choice_of_numbers() -> None:
+    f = Built()
+    x, y, t = f.local("x"), f.local("y"), f.local("t")
+
+    def worked() -> None:
+        f.statement(f.assign(t, pure(f.call("g", f.read(y)))))
+        f.statement(f.assign(x, f.binary("+", f.read(t), f.const(2))))
+
+    either(f, f.read(y), worked, lambda: f.statement(f.assign(x, f.read(y))))
+    assert "    if (y) {\n        x = g(y) + 2;\n    } else {" in f.printed("c_copies")
+
+
+def test_a_number_made_of_a_choice_of_truths_is_still_one() -> None:
+    f = Built()
+    x, y = f.local("x"), f.local("y")
+    number = f.add(c.CastOp(operands=[f.binary("<", f.read(x), f.read(y))], result_types=[U32]))
+    f.statement(f.call("g", f.select(f.read(y), number, f.const(0))))
+    assert "    g((uint32_t)(y && x < y));\n" in f.printed("c_operators")
+
+
 def cases(
     f: Built,
     test: SSAValue,

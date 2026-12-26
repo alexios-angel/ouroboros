@@ -33,6 +33,7 @@ from ouroboros.passes.c_idioms import (
     same,
     sunk,
     tree,
+    truth,
     turned_test,
     variable,
 )
@@ -357,15 +358,21 @@ def fold(block: Block) -> None:
             statement = statement.next_op
 
 
-def chosen(branch: c.IfOp) -> None:
+def chosen(branch: c.IfOp, short: bool) -> None:
     """`if (t) { x = a; } else { x = b; }` as `x = t ? a : b;`, and as `x = t;` or
-    `x = !t;` where `a` and `b` are 1 and 0, when working out neither has an effect."""
+    `x = !t;` where `a` and `b` are 1 and 0, when working out neither has an effect or took
+    a statement of its own (`short`)."""
     first = assignment(c.lone(branch.then.block))
     second = assignment(c.lone(branch.otherwise.block))
     if first is None or second is None or first.place is not second.place:
         return
     work = [*work_of(first), *work_of(second)]
-    if not variable(first.place) or effects(work) or any(isinstance(op, c.SelectOp) for op in work):
+    if not variable(first.place) or any(isinstance(op, c.SelectOp) for op in work):
+        return
+    # With a truth beside 0 or 1 it comes to be a `&&` or a `||`, where a reader looks for what
+    # is done only sometimes.
+    sides = {number(each.value): truth(each.value) for each in (first, second)}
+    if not (sides.keys() & {0, 1} and any(sides.values())) and (effects(work) or not short):
         return
     test = c.expression_of(branch.cond)
     yielded = branch.cond.block.last_op
@@ -381,6 +388,15 @@ def chosen(branch: c.IfOp) -> None:
     Rewriter.replace_op(branch, statement)
     for side in (first.value, second.value, test):
         drop(side)
+
+
+def arms_chosen(branch: c.IfOp) -> None:
+    """Make each arm as few statements as it can be, then `chosen`."""
+    arms = branch.then.block, branch.otherwise.block
+    short = all(c.lone(arm) is not None for arm in arms)
+    for arm in arms:
+        fold(arm)
+    chosen(branch, short)
 
 
 def choice(
@@ -439,7 +455,7 @@ class Copies:
         # The innermost first, so that an arm made one assignment can be chosen in turn.
         for op in reversed(list(module.walk())):
             if isinstance(op, c.IfOp):
-                chosen(op)
+                arms_chosen(op)
             elif isinstance(op, c.WhileOp):
                 sunk(op)
         for block in statement_blocks(module):
