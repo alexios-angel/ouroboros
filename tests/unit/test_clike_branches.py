@@ -493,7 +493,7 @@ def known_arm(between: Callable[[Built, SSAValue], object]) -> str:
 
     either(f, f.binary("==", f.read(x), f.const(7)), equal, other)
     f.statement(f.call("h", f.read(v)))
-    return f.printed("c_flat")
+    return f.printed("branches")
 
 
 def test_a_number_known_only_where_nothing_sets_the_variable_or_jumps_in() -> None:
@@ -515,7 +515,7 @@ def test_a_variable_is_set_before_two_tests_only_where_nothing_else_reads_it() -
                 f.statement(f.call("s"))
         if behind:
             f.statement(f.call("t", f.read(v)))
-        return f.printed("c_flat")
+        return f.printed("branches")
 
     assert "    v = x + 3;\n    if (x && v != v) {" in tested()
     assert "    if (x) {\n        v = x + 3;\n" in tested(behind=True)
@@ -540,7 +540,7 @@ def asked_and_begun(asks: str, sets: str) -> bool:
         f.statement(f.call(callee))
 
     either(f, test, partial(arm, "a"), partial(arm, "b"))
-    return "else { b(); }" in " ".join(f.printed("c_flat").split())
+    return "else { b(); }" in " ".join(f.printed("branches").split())
 
 
 def test_what_both_arms_begin_with_comes_first_where_the_test_cannot_tell() -> None:
@@ -578,7 +578,7 @@ def ways_out() -> Built:
 
 
 def test_a_way_out_stays_where_there_is_no_test_or_more_to_do() -> None:
-    assert ways_out().printed("c_flat") == ways_out().printed()
+    assert ways_out().printed("branches") == ways_out().printed()
 
 
 class Search(Built):
@@ -603,7 +603,7 @@ def searched(
             f.jump(clike.BreakOp)
         then(f)
     f.returning(f.const(0))
-    return " ".join(f.printed("c_flat").split()).partition("y; ")[2]
+    return " ".join(f.printed("branches").split()).partition("y; ")[2]
 
 
 def test_two_ways_out_of_a_loop_are_its_test() -> None:
@@ -644,7 +644,7 @@ def test_a_side_of_a_choice_keeps_the_type_of_the_choice() -> None:
         lambda: f.statement(f.call("s")),
         lambda: f.statement(f.assign(wide, f.select(f.call("t"), f.read(x), f.const(5)))),
     )
-    assert "wide = (uint32_t)x;" in f.printed("c_flat")
+    assert "wide = (uint32_t)x;" in f.printed("branches")
 
 
 def test_a_choice_between_values_of_which_one_changes_nothing_is_a_row_of_tests() -> None:
@@ -652,7 +652,7 @@ def test_a_choice_between_values_of_which_one_changes_nothing_is_a_row_of_tests(
     x, y = f.local("x"), f.local("y")
     inner = f.select(f.call("b"), f.read(y), f.const(0))
     f.statement(f.assign(x, f.select(f.call("a"), inner, f.const(5)), "+"))
-    text = " ".join(f.printed("c_flat").split())
+    text = " ".join(f.printed("branches").split())
     assert text.endswith("if (!a()) { x += 5; } else if (b()) { x += y; } }")
 
 
@@ -683,7 +683,7 @@ def two_loops(
         with f.loop(inner(f)):
             left_in_the_middle(f, last)
         after(f)
-    return " ".join(f.printed("c_flat").split()).partition("{ ")[2]
+    return " ".join(f.printed("branches").split()).partition("{ ")[2]
 
 
 def asked(f: Built) -> None:
@@ -726,4 +726,4 @@ def test_a_way_out_from_a_branch_in_the_inner_loop_keeps_both_loops() -> None:
         with f.loop(f.const(1)), f.branch(f.call("a")):
             left_deep(f)
         f.statement(f.call("t"))
-    assert f.printed("c_flat").count("while (") == 2
+    assert f.printed("branches").count("while (") == 2

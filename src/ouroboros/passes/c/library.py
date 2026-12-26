@@ -91,9 +91,9 @@ WRITTEN_BACK: dict[str, Callable[[clike.CallOp], None]] = {
 class Library:
     """Writes back the calls glibc's headers make of others: `atoi(s)` where a program
     reads `strtol(s, 0, 10)` as an `int`, and `printf` where the checked printf of
-    `_FORTIFY_SOURCE` checks nothing. It runs after `c_outline`, which holds runs of
+    `_FORTIFY_SOURCE` checks nothing. It runs after `outline`, which holds runs of
     statements to the calls the binary makes by the names it gives them, and after
-    `c_narrow`, which gives a variable the width its reads take of it."""
+    `narrow`, which gives a variable the width its reads take of it."""
 
     name = "c_library"
 

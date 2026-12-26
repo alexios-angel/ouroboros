@@ -33,7 +33,7 @@ def stepped(kinds: tuple[Attribute, Attribute], after: bool, symbol: str = "+", 
     value = more(f.read(t)) if after else f.read(t)
     f.statement(f.assign(g, converted(f, value, kinds[0])))
     f.statement(f.call("h", f.read(t)))
-    lines = f.printed("c_copies").split("{\n")[1].splitlines()
+    lines = f.printed("copies").split("{\n")[1].splitlines()
     return " ".join(line.strip() for line in lines if line.strip() not in ("", "}"))
 
 
@@ -71,7 +71,7 @@ def test_what_is_no_step_stays(case: str) -> None:
         f.assign(to, f.binary("+", f.read(y if case == "another value" else t), f.const(1)))
     )
     f.statement(f.call("h", f.read(t)))
-    text = f.printed("c_copies")
+    text = f.printed("copies")
     assert "++" not in text and "+ 1;" in text
 
 
@@ -85,4 +85,4 @@ def test_one_more_than_a_step_gives_is_the_step_done_first(symbol: str, by: int,
     f.statement(f.assign(t, f.read(global_place(f))))
     f.statement(f.assign(global_place(f), f.binary("+", f.read(t), f.const(1))))
     f.statement(f.call("h", f.binary(symbol, f.read(t), f.const(by))))
-    assert left in f.printed("c_copies", "c_operators")
+    assert left in f.printed("copies", "operators")

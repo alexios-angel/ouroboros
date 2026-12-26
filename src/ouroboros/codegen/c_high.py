@@ -478,7 +478,7 @@ def written(module: ModuleOp, context: FunctionContext, cplusplus: bool) -> str:
     functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
     if not functions:
         raise PluginError(
-            "the high-level printer prints what the pass `c` raises; "
+            "the high-level printer prints what the pass `to_clike` raises; "
             "`ouro decompile --high` runs it"
         )
     program = context.analysis.program

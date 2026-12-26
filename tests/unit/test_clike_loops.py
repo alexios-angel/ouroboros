@@ -44,7 +44,7 @@ class Turn(Built):
             for each in last:
                 self.statement(each(self))
         self.returning(after(self) if after else self.const(0))
-        printed = self.printed("c_operators", "c_loops")
+        printed = self.printed("operators", "loops")
         return " ".join(printed.split()).partition("uint32_t y; ")[2]
 
 
@@ -169,7 +169,7 @@ def ahead(
             jumping(f, f.x, clike.BreakOp)
         f.statement(f.call("s", f.read(f.x)))
     f.returning(after(f) if after else f.const(0))
-    text = " ".join(f.printed("c_operators", "c_loops").split())
+    text = " ".join(f.printed("operators", "loops").split())
     return "while" + text.partition("while")[2]
 
 
@@ -208,7 +208,7 @@ def test_a_loop_that_begins_with_its_test_has_one_already() -> None:
         jumping(f, f.y, clike.BreakOp)
         jumping(f, f.y, clike.BreakOp)
         f.statement(f.assign(f.x, f.const(5)))
-    assert "while (!y) { if (y) break; x = 5; }" in " ".join(f.printed("c_loops").split())
+    assert "while (!y) { if (y) break; x = 5; }" in " ".join(f.printed("loops").split())
 
 
 # A loop its own test guards, which needs no guard as a `while`, and those near it that do.
@@ -274,7 +274,7 @@ def guarded_loop(f: Turn, first: Made, after: str = "", last: Made | None = None
             f.statement(f.call("s", f.read(y)))
             f.statement(f.assign(x, f.const(1), "+"))
     f.returning(f.read(y) if after == "y" else f.const(0))
-    return " ".join(f.printed("c_loops").split()).partition("uint32_t y; ")[2]
+    return " ".join(f.printed("loops").split()).partition("uint32_t y; ")[2]
 
 
 def test_a_guard_stays_where_what_it_guards_is_asked_for_elsewhere() -> None:
@@ -314,7 +314,7 @@ def twice(
             f.returning(f.const(1))
         f.statement(f.call("s"))
         ends(f)
-    return " ".join(f.printed("c_loops").split()).partition("uint32_t y; ")[2]
+    return " ".join(f.printed("loops").split()).partition("uint32_t y; ")[2]
 
 
 def reading(f: Turn) -> None:
@@ -332,7 +332,7 @@ def left(*inside: Callable[[Turn], None]) -> str:
     with f.loop(f.const(1)):
         for each in inside:
             each(f)
-    text = " ".join(f.printed("c_loops").split()).partition("uint32_t y; ")[2]
+    text = " ".join(f.printed("loops").split()).partition("uint32_t y; ")[2]
     return text.rpartition("*/ ")[2]
 
 
@@ -434,7 +434,7 @@ def test_a_way_out_is_not_written_once_for_two_loops() -> None:
         with f.loop(f.const(1)):
             f.statement(f.call("u"))
             leaving(f)
-    assert f.printed("c_loops").count("s()") == 2
+    assert f.printed("loops").count("s()") == 2
 
 
 def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
@@ -461,7 +461,7 @@ def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
             with f.branch(f.binary("==", asked, f.read(slot(q if other else p, b)))):
                 f.jump(clike.BreakOp)
             f.statement(f.call("s"))
-        return "while (1)" not in f.printed("c_operators", "c_loops")
+        return "while (1)" not in f.printed("operators", "loops")
 
     assert joined(8, 12) and joined(8, 4) and joined(0, -4)
     assert not (joined(8, 10) or joined(8, 5) or joined(0, -2) or joined(8, 12, other=True))
@@ -494,7 +494,7 @@ class Count(Turn):
                 self.jump(clike.BreakOp)
             self.statement(last(self))
         self.returning(after(self) if after else self.const(0))
-        text = " ".join(self.printed("c_operators", "c_loops").split())
+        text = " ".join(self.printed("operators", "loops").split())
         return text.partition("s(")[2].removesuffix(" return 0; }").removesuffix(" }").rstrip(";")
 
 
@@ -600,7 +600,7 @@ def pointed(more: Callable[[Turn, SSAValue], None] | None = None, plain: bool = 
             f.jump(clike.BreakOp)
         f.statement(f.assign(p, f.read(n)))
     f.returning(f.read(p))
-    return " ".join(f.printed("c_operators", "c_loops").split()).partition(" { ")[2]
+    return " ".join(f.printed("operators", "loops").split()).partition(" { ")[2]
 
 
 def test_a_pointer_is_stepped_and_taken_back_as_a_number_is() -> None:
@@ -619,7 +619,7 @@ def test_a_loop_two_ways_out_begin_keeps_its_step_last() -> None:
             f.returning(f.const(9))
         jumping(f, f.y, clike.BreakOp)
         f.statement(f.step(f.x, "+"))
-    text = " ".join(f.printed("c_operators", "c_loops").split())
+    text = " ".join(f.printed("operators", "loops").split())
     assert "while (1) { if (x) return 9; if (y) break; x++; }" in text
 
 
@@ -636,7 +636,7 @@ def test_a_step_is_not_undone_where_the_loop_is_left_before_it() -> None:
         left_by_a_test()
         f.statement(f.assign(f.x, f.const(1), "+"))
     f.returning(f.read(f.x))
-    assert " if (g) break; x += 1; } return x;" in " ".join(f.printed("c_loops").split())
+    assert " if (g) break; x += 1; } return x;" in " ".join(f.printed("loops").split())
 
 
 def test_a_step_done_in_fewer_bits_is_asked_for_in_those() -> None:

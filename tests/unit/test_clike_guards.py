@@ -127,7 +127,7 @@ def test_a_function_that_gives_nothing_is_left_and_no_way_out_is_added_twice() -
     with f.loop(f.const(1)):
         either(f, f.call("a"), lambda: f.jump(clike.BreakOp), lambda: busy(f))
     either(f, f.call("b"), lambda: called(f), lambda: busy(f))
-    text = " ".join(f.printed("c_guards").split())
+    text = " ".join(f.printed("guards").split())
     assert "while (!a()) { while (t()) { s(); } }" in text
     assert text.endswith("if (b()) { r(); return; } while (t()) { s(); } }")
 
@@ -143,7 +143,7 @@ def guarded(f: Built, *made: Callable[[Built], object]) -> str:
         made[0](f)
     for each in made[1:]:
         each(f)
-    return " ".join(f.printed("c_guards").split()).partition("{ ")[2]
+    return " ".join(f.printed("guards").split()).partition("{ ")[2]
 
 
 def leaving(value: int, *before: Callable[[Built], object]) -> Callable[[Built], None]:
@@ -190,7 +190,7 @@ def led_to(*made: Callable[[Built], object], long: bool = False) -> str:
         each(f)
     f.label("L")
     f.returning(f.call("g", *(f.read(x) for _ in range(4))) if long else f.read(x))
-    return " ".join(f.printed("c_guards").split()).partition("x; ")[2]
+    return " ".join(f.printed("guards").split()).partition("x; ")[2]
 
 
 def test_a_jump_to_a_short_return_returns() -> None:
@@ -217,7 +217,7 @@ def test_a_jump_to_a_short_way_out_is_that_way(count: int, leaves: bool) -> None
     for _ in range(count):
         f.statement(f.call("s"))
     f.returning(f.read(x))
-    text = " ".join(f.printed("c_guards").split()).partition("x; ")[2]
+    text = " ".join(f.printed("guards").split()).partition("x; ")[2]
     way = "s(); " * count + "return x; }"
     between = "return 2;" if leaves else "r();"
     if count == 4:
@@ -251,7 +251,7 @@ def going_on(*names: str, held: bool = False, before: tuple[str, ...] = ()) -> s
         f.label(name)
     called(f)
     called(f)
-    return " ".join(f.printed("c_guards").split()).partition("y; ")[2]
+    return " ".join(f.printed("guards").split()).partition("y; ")[2]
 
 
 def test_a_jump_to_what_comes_next_is_taken_away() -> None:
@@ -273,7 +273,7 @@ def test_a_jump_past_more_than_what_it_would_leave_stays() -> None:
         called(f)
     f.label("L")
     called(f)
-    assert "goto L;" in f.printed("c_guards")
+    assert "goto L;" in f.printed("guards")
     f = Built()
     y = f.local("y")
     with f.branch(f.read(y)):
@@ -282,7 +282,7 @@ def test_a_jump_past_more_than_what_it_would_leave_stays() -> None:
     called(f)
     f.label("L")
     called(f)
-    assert "if (y) goto L; L2: r(); L:" in " ".join(f.printed("c_guards").split())
+    assert "if (y) goto L; L2: r(); L:" in " ".join(f.printed("guards").split())
 
 
 def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
@@ -299,7 +299,7 @@ def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
         either(f, f.call("a"), lambda: called(f), lambda: rest(f))
         called(f)
         leaving(2, called)(f)
-        return " ".join(f.printed("c_guards").split())
+        return " ".join(f.printed("guards").split())
 
     assert (
         "{ r(); } else if (b()) { r(); return 1; } else { while (t()) { s(); } r(); } r();"
@@ -327,7 +327,7 @@ def test_a_function_that_says_whether_a_test_holds_returns_it(
     with f.branch(f.call("a")):
         leaving(values[0])(f)
     leaving(values[1])(f)
-    assert " ".join(f.printed("c_guards").split()).endswith(f") {wanted}")
+    assert " ".join(f.printed("guards").split()).endswith(f") {wanted}")
 
 
 def test_a_test_is_returned_from_within_an_arm_as_well() -> None:
@@ -341,7 +341,7 @@ def test_a_test_is_returned_from_within_an_arm_as_well() -> None:
     with f.branch(f.call("d")):
         leaving(1)(f)
     leaving(0)(f)
-    text = " ".join(f.printed("c_guards").split())
+    text = " ".join(f.printed("guards").split())
     assert text.endswith("{ if (a()) { r(); return b(); } r(); return d(); }")
 
 
@@ -349,9 +349,7 @@ def test_a_function_that_does_more_where_a_test_fails_does_not_return_it() -> No
     f = Built(returns=clike.BOOL)
     either(f, f.call("a"), partial(leaving(1), f), partial(called, f))
     leaving(0)(f)
-    assert "if (a()) { return 1; } else { r(); } return 0;" in " ".join(
-        f.printed("c_guards").split()
-    )
+    assert "if (a()) { return 1; } else { r(); } return 0;" in " ".join(f.printed("guards").split())
 
 
 def choosing(case: str = "") -> str:
@@ -395,7 +393,7 @@ def choosing(case: str = "") -> str:
         both()
     f.statement(f.call("r", f.read(v)))
     called(f)
-    return " ".join(f.printed("c_guards").split()).partition(" y; ")[2]
+    return " ".join(f.printed("guards").split()).partition(" y; ")[2]
 
 
 def test_what_a_variable_is_most_of_the_time_is_set_before_the_test() -> None:
@@ -442,7 +440,7 @@ def set_before(case: str = "", second: bool = False) -> str:
     arms = (lambda: None, arm) if second else (arm, lambda: None)
     either(f, f.read(v if case == "asks for it" else y), *arms)
     f.returning(f.read(v))
-    return " ".join(f.printed("c_returns").split()).partition(" y; ")[2]
+    return " ".join(f.printed("returns").split()).partition(" y; ")[2]
 
 
 def test_a_value_set_first_is_returned_where_nothing_else_sets_it() -> None:
@@ -467,7 +465,7 @@ def test_an_else_if_is_not_taken_apart_to_set_a_variable_first() -> None:
 
     either(f, f.call("a"), sets(1), lambda: either(f, f.call("b"), sets(2), sets(3)))
     f.returning(f.read(v))
-    assert "if (a()) { v = 1; } else if (b()) {" in " ".join(f.printed("c_guards").split())
+    assert "if (a()) { v = 1; } else if (b()) {" in " ".join(f.printed("guards").split())
 
 
 @pytest.mark.parametrize("ends", [True, False])
@@ -485,7 +483,7 @@ def test_a_number_the_last_step_is_done_with_stays_in_its_arm(ends: bool) -> Non
         f.statement(f.call("more"))
     f.returning(f.const(0))
     # The arm is to leave with a `put(7)` of its own, for the other to stand less deep.
-    text = " ".join(f.printed("c_usual").split())
+    text = " ".join(f.printed("usual").split())
     assert ("if (a()) { v = 7; } else {" in text) == ends
     assert ("v = 7; if (!a()) {" in text) != ends
 
@@ -501,4 +499,4 @@ def test_a_test_that_leaves_stays_the_else_if_it_will_be() -> None:
 
     either(f, f.call("a"), lambda: f.statement(f.assign(v, f.const(1))), leaving_first)
     f.returning(f.read(v))
-    assert "if (a()) { v = 1; } else {" in " ".join(f.printed("c_usual").split())
+    assert "if (a()) { v = 1; } else {" in " ".join(f.printed("usual").split())

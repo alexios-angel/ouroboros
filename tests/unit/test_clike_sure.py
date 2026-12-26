@@ -68,7 +68,7 @@ class Written(Built):
                 self.statement(self.call("s", self.read(self.x)))
                 self.statement(self.assign(self.x, self.call("h")))
             last(self)
-        return " ".join(self.printed("c_loops").split()).partition("p; ")[2]
+        return " ".join(self.printed("loops").split()).partition("p; ")[2]
 
 
 def test_a_loop_each_way_into_which_asks_its_test_is_a_while() -> None:

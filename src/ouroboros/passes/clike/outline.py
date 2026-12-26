@@ -736,7 +736,7 @@ class Outliner:
         self.arities: dict[int, int] = {}
         # The algorithms work may be written as. A function never gives itself as one, which
         # would read as a call of itself.
-        asked = context.options.get("c_outline", {}).get("abstractions")
+        asked = context.options.get("outline", {}).get("abstractions")
         own = function.sym_name.data
         self.algorithms = [name for name in ALGORITHMS if name != own] if asked else []
         # What the runs note the value of, and where.
@@ -1161,7 +1161,7 @@ class Atoms:
         self.inputs = [place for place in read if self.outside(place) or place in self.given]
         self.constants = {op.value.data for op in ops if isinstance(op, clike.ConstOp)}
         self.pairs = pairs(ops)
-        # A variable may be wider than the work uses of it, until `c_narrow`, as a compiler
+        # A variable may be wider than the work uses of it, until `narrow`, as a compiler
         # leaves a number of 32 bits in a register of 64.
         self.casts = dict.fromkeys(kind for op in ops if (kind := cut(op)) is not None)
         # A compiler may keep part of what an argument was worked out from alive for
@@ -1315,7 +1315,7 @@ def cut(op: Operation) -> Attribute | None:
 
 
 def narrower(kind: Attribute, held: Attribute) -> bool:
-    """Whether `kind` is a whole number no wider than `held` and not it, as `c_narrow` has
+    """Whether `kind` is a whole number no wider than `held` and not it, as `narrow` has
     a narrower number."""
     if (
         not isinstance(kind, clike.IntType)
@@ -1648,7 +1648,7 @@ class Outline:
     """Writes work a compiler wrote out in place as a call of the function it came from,
     where testing finds a function and arguments that give the same value."""
 
-    name = "c_outline"
+    name = "outline"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next((op for op in module.ops if isinstance(op, clike.FuncOp)), None)
@@ -1660,5 +1660,5 @@ class Outline:
             rounds += 1
         if rounds:
             # What the work read more than once the call may read once: it is written where
-            # it is read, as `c_copies` writes every other value.
+            # it is read, as `copies` writes every other value.
             Copies().apply(module, context)

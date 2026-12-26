@@ -1023,7 +1023,7 @@ def gone_on(loop: clike.WhileOp | clike.DoOp | clike.ForOp) -> None:
 class Loops:
     """Writes loops as `for`, `while (t)` and `do ... while (t)` where their shape allows."""
 
-    name = "c_loops"
+    name = "loops"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, clike.FuncOp))

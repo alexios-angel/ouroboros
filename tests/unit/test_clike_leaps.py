@@ -43,7 +43,7 @@ class Leap(Built):
             between(self)
         self.label("L")
         self.does("t")
-        return " ".join(self.printed("c_flat").split())
+        return " ".join(self.printed("branches").split())
 
 
 def both_sides(f: Leap) -> None:
@@ -115,7 +115,7 @@ def test_what_holds_more_branches_is_not_put_one_deeper() -> None:
         f.tested(number=1)
     f.tested()
     f.label("L")
-    assert "goto L;" in f.printed("c_flat")
+    assert "goto L;" in f.printed("branches")
 
 
 def test_a_label_others_jump_to_stays() -> None:

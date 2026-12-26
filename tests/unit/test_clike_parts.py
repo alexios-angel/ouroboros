@@ -16,7 +16,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike
-from ouroboros.passes.clike import parts as cs_parts
+from ouroboros.passes.clike import parts as parts_module
 from ouroboros.passes.pipeline import ABSTRACT_PASSES
 
 
@@ -91,7 +91,7 @@ def split(
         function_named=own.get, symbol_named=lambda name: name == symbol or None
     )
     context = SimpleNamespace(analysis=SimpleNamespace(program=program))
-    for name in ("cs_parts", *passes):
+    for name in ("parts", *passes):
         registry.get("passes", name).apply(module, cast(Any, context))
     module.verify()
     functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
@@ -643,7 +643,7 @@ def test_a_way_that_ends_the_program_gives_nothing_back() -> None:
 @pytest.fixture
 def one_part(monkeypatch: pytest.MonkeyPatch) -> None:
     """Has a part hold more, so that none is taken out of what these take out."""
-    monkeypatch.setattr(cs_parts, "ALONE", 4)
+    monkeypatch.setattr(parts_module, "ALONE", 4)
 
 
 @pytest.mark.usefixtures("one_part")
@@ -702,8 +702,8 @@ def test_a_test_that_stands_alone_once_a_part_is_out_joins_the_one_around_it() -
             f.statement(f.assign(y, f.const(2)))
         with f.branch(f.read(y)):
             f.jump(clike.ContinueOp)
-    first = ABSTRACT_PASSES.index("cs_parts") + 1
-    after = ABSTRACT_PASSES[first : ABSTRACT_PASSES.index("c_guards", first)]
+    first = ABSTRACT_PASSES.index("parts") + 1
+    after = ABSTRACT_PASSES[first : ABSTRACT_PASSES.index("guards", first)]
     whole, _ = split(f, passes=after)
     assert "if (t && f_part_1(t)) continue;\n                return vfork();" in whole
 

@@ -308,7 +308,7 @@ class Usual:
     """Sets what variables usually are before a test, for the parts of a function to be
     looked for in what is left."""
 
-    name = "c_usual"
+    name = "usual"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         for function in [op for op in module.ops if isinstance(op, clike.FuncOp)]:
@@ -319,7 +319,7 @@ class Usual:
 class Guards:
     """Has an arm with little to do leave, where nothing is left to do after its `if`."""
 
-    name = "c_guards"
+    name = "guards"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         ends = set() if context is None else last_calls(module, context.analysis.program)

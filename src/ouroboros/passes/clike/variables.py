@@ -476,7 +476,7 @@ class Copies:
     A loop's step goes last first, where nothing after it reads or sets its variable, so
     that what was worked out before the step is written where it is read after it."""
 
-    name = "c_copies"
+    name = "copies"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         for function in module.ops:
@@ -828,7 +828,7 @@ class Coalesce:
     that a loop changes its variables in place and no value is copied from one variable
     to another only to be read there; then numbers its variables again."""
 
-    name = "c_coalesce"
+    name = "coalesce"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, clike.FuncOp))
@@ -1056,7 +1056,7 @@ class Returns:
     that ends a function. A call that never comes back is a statement, not a value
     returned, and no `return` follows it."""
 
-    name = "c_returns"
+    name = "returns"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         if not onward(module):
@@ -1183,7 +1183,7 @@ def declared(local: clike.LocalOp) -> None:
 class Declarations:
     """Declares each variable in the innermost block that uses it, where it is first set."""
 
-    name = "c_declare"
+    name = "declare"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         if not onward(module):

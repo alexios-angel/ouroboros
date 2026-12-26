@@ -56,20 +56,20 @@ DEFAULT_PASSES = (
 # The passes that raise a function to C's syntax tree and make it read better, run after
 # the others when the output is printed from that tree (`ouro decompile --high`).
 HIGH_PASSES = (
-    "c",
-    "c_copies",
-    "c_outline",
-    "c_returns",
-    "c_coalesce",
-    "c_pointers",
-    "c_narrow",
+    "to_clike",
+    "copies",
+    "outline",
+    "returns",
+    "coalesce",
+    "pointers",
+    "narrow",
     "c_library",
-    "c_operators",
-    "c_loops",
+    "operators",
+    "loops",
     "c_main",
-    "c_flat",
-    "c_guards",
-    "c_declare",
+    "branches",
+    "guards",
+    "declare",
     "c_convert",
 )
 # With the abstractions programmers name found as well (`ouro decompile --abstract`), and
@@ -80,13 +80,13 @@ HIGH_PASSES = (
 _MAIN = HIGH_PASSES.index("c_main")
 ABSTRACT_PASSES = (
     *HIGH_PASSES[:_MAIN],
-    "cs",
+    "abstractions",
     "c_main",
-    "c_flat",
-    "c_usual",
-    "cs_parts",
-    "c_flat",
-    "c_guards",
+    "branches",
+    "usual",
+    "parts",
+    "branches",
+    "guards",
     *HIGH_PASSES[_MAIN + 3 :],
 )
 # Raised whenever the passes change what they produce, so that stored output is redone.
@@ -222,8 +222,8 @@ class PassPipeline:
         given = {**self.options, "types": types}
         given["c_convert"] = {"cplusplus": self.emitter.startswith("c++")}
         if self.emitter.endswith("-abstract"):
-            outline = {"abstractions": True, **self.options.get("c_outline", {})}
-            given["c_outline"] = outline
+            outline = {"abstractions": True, **self.options.get("outline", {})}
+            given["outline"] = outline
         return given
 
     @classmethod
@@ -356,7 +356,7 @@ class PassPipeline:
         settings += ["pair"] if program.gives_pair(entry) else []
 
         digest.update(json.dumps(settings, sort_keys=True).encode())
-        if "c_outline" in self.steps():
+        if "outline" in self.steps():
             # Outlining may write a function's work as a call of any other.
             # ponytail: not the other functions' code, which no command changes once a
             # program is analysed; digest their blocks as well if one ever does.

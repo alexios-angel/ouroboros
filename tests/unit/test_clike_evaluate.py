@@ -795,7 +795,7 @@ def main_given(argc: int, n: int) -> Callable[[tuple[Any, ...], Any], int]:
 
 
 def test_a_corpus_main_prints_what_its_source_works_out(basic: Analysis) -> None:
-    function = raised(basic, "main", "c_copies")
+    function = raised(basic, "main", "copies")
     machine = Machine(function, basic.program, basic.pointer_size, {})
     for argc, n in [(1, 10), (2, 0), (2, 1), (2, 5), (2, 7), (2, 12), (2, 100), (2, -1)]:
         found = machine.run(main_given(argc, n), Memory(basic.program, False, 7))

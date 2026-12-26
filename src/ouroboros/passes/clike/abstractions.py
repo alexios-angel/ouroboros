@@ -1,4 +1,4 @@
-"""The pass `cs`: the abstractions of the `cs` dialect, found in a function raised to C.
+"""The abstractions of the `cs` dialect, found in a function raised to C.
 
 A choice between two numbers by their order is their `min` or `max`, a `min` of a `max`
 of numbers is a `clamp`, and a choice between a number and its negation by its sign is
@@ -1859,9 +1859,9 @@ class Abstractions:
     `abs`, rotations, byte swaps, counts of bits, loops that count ones or find the highest
     or the lowest one, and `swap`, and a loop that walks an array by pointers or counts
     down as the `for` over an index it was (`counted.py`). Then, in each block it wrote
-    one in, a value read once is written where it is read, as `c_copies` writes it, since
+    one in, a value read once is written where it is read, as `copies` writes it, since
     the work an abstraction took the place of may have read it more than once, and a read
-    through a pointer with a number added to it is an index, as `c_operators` writes it;
+    through a pointer with a number added to it is an index, as `operators` writes it;
     and a rotation's count is read through to what it was masked or negated from. First, a
     local array given its first values by stores is declared with them, and a call through
     such an array of the program's functions is given only as many values as they take,
@@ -1870,7 +1870,7 @@ class Abstractions:
     array of functions that is only called through is typed as an array of pointers to the
     type they have, and a `min` of a `max` of numbers is a `clamp`."""
 
-    name = "cs"
+    name = "abstractions"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         # A function built by hand, with no program, is taken to be little-endian.

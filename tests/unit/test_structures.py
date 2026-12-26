@@ -148,7 +148,7 @@ def test_the_high_output_asks_for_structures_unless_told_not_to() -> None:
     # Which casts are needed is a question of the language.
     high = {"types": types, "c_convert": {"cplusplus": False}}
     assert PassPipeline(emitter="c-high").given() == high
-    assert PassPipeline(emitter="c-abstract").given() == {**high, "c_outline": ABSTRACT}
+    assert PassPipeline(emitter="c-abstract").given() == {**high, "outline": ABSTRACT}
     told = {"types": {"structures": False, "structure_arrays": False}}
     given = PassPipeline(options=told, emitter="c++-high").given()
     assert given == {**told, "c_convert": {"cplusplus": True}}

@@ -21,7 +21,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import clike, cs
 from ouroboros.emulation.threads import STACK_TOP
-from ouroboros.passes.clike import outline as c_outline
+from ouroboros.passes.clike import outline as outline_module
 from ouroboros.passes.clike.evaluate import OWN_START, Answer, Machine, Memory, Ran
 from ouroboros.passes.clike.outline import (
     ARITY,
@@ -625,7 +625,7 @@ def test_what_outlining_leaves_read_once_is_written_where_it_is_read(
         x = f.local("x")
         f.statement(f.assign(x, f.const(7)))
         f.returning(f.read(x))
-        c_outline.Outline().apply(ModuleOp([f.function]), context)
+        outline_module.Outline().apply(ModuleOp([f.function]), context)
         assigned = any(isinstance(op, clike.AssignOp) for op in f.function.walk())
         assert assigned is not found, "folded only where something was outlined"
 
@@ -638,7 +638,7 @@ def fib_is_77(made: Answer) -> Answer:
 def test_the_outlined_main_prints_what_its_source_works_out(basic: Analysis) -> None:
     """`main` with its copies of four functions written as calls, which a run follows into
     the emulator; `fib` calls itself, so it is answered with a number."""
-    function = raised(basic, "main", "c_outline")
+    function = raised(basic, "main", "outline")
     pure = [op for op in function.walk() if isinstance(op, clike.CallOp) and op.pure is not None]
     assert {op.callee.data for op in pure if op.callee} == {"gcd", "classify", "sum_to", "collatz"}
     machine = Machine(function, basic.program, basic.pointer_size, {})
@@ -660,18 +660,18 @@ def test_a_function_with_a_jump_back_is_left_as_it_is(
     def made_one(*given: object) -> None:
         raise Made
 
-    monkeypatch.setattr(c_outline, "Outliner", made_one)
+    monkeypatch.setattr(outline_module, "Outliner", made_one)
     context = FunctionContext(basic, named_in(basic, "main").entry, {})
     f = Built()
     f.leap("L1")
     f.label("L1")
     f.returning()
     with pytest.raises(Made):
-        c_outline.Outline().apply(ModuleOp([f.function]), context)
+        outline_module.Outline().apply(ModuleOp([f.function]), context)
     g = Built()
     g.label("L1")
     g.leap("L1")
-    c_outline.Outline().apply(ModuleOp([g.function]), context)
+    outline_module.Outline().apply(ModuleOp([g.function]), context)
 
 
 # Statements that act
@@ -812,7 +812,7 @@ def test_a_call_must_save_more_than_it_costs_over_the_statements() -> None:
 
 def replayed(arm: Analysis, chosen: Callable[[Span], bool]) -> tuple[Replayed, Span, Seen, Machine]:
     """What the largest run of statements of AArch64 `main` that `chosen` takes did."""
-    function = raised(arm, "main", "c_copies")
+    function = raised(arm, "main", "copies")
     outliner = Outliner(function, FunctionContext(arm, named_in(arm, "main").entry, {}))
     span = max((span for span in spans(function) if chosen(span)), key=lambda s: s.size)
     machine = Machine(function, arm.program, arm.pointer_size, {})
@@ -995,7 +995,7 @@ def test_runs_of_statements_are_tried_largest_first(
     tried: list[int] = []
     monkeypatch.setattr(Outliner, "outlined", lambda *_: False)
     monkeypatch.setattr(Outliner, "stood_for", lambda _, span, *__: tried.append(span.size))
-    function = raised(arm, "main", "c_copies")
+    function = raised(arm, "main", "copies")
     Outliner(function, FunctionContext(arm, named_in(arm, "main").entry, {})).once()
     assert len(set(tried)) > 1 and tried == sorted(tried, reverse=True)
 
@@ -1006,7 +1006,7 @@ def test_a_function_stands_for_statements_of_a_larger_caller_where_it_saves_enou
     """The copy of `apply` in `main` is written as the call, but not were `main` no larger
     than `apply`, nor were a call to save more than the copy holds. Where something in it
     came out one way in every run it is run more often, and is the call still."""
-    function = raised(arm, "main", "c_copies")
+    function = raised(arm, "main", "copies")
     span = max((span for span in spans(function) if span.calls == {"*"}), key=lambda s: s.size)
     machine = Machine(function, arm.program, arm.pointer_size, {})
     needs = Needs(function)
@@ -1026,7 +1026,7 @@ def test_a_function_stands_for_statements_of_a_larger_caller_where_it_saves_enou
 
     assert stands("apply") == (False, 32)
     with monkeypatch.context() as patched:
-        patched.setattr(c_outline, "GAIN", span.size)
+        patched.setattr(outline_module, "GAIN", span.size)
         assert stands("main") == (False, 32)
     assert stands("main") == (True, 256)
 
@@ -1041,7 +1041,7 @@ def stripped(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
         yield found
 
 
-ABSTRACT = {"c_outline": {"abstractions": True}}
+ABSTRACT = {"outline": {"abstractions": True}}
 
 
 def gcd_of_copies(name: str, acting: bool = True) -> Built:
@@ -1090,7 +1090,9 @@ def test_work_no_function_gives_is_an_algorithm_where_the_output_asks(data: Anal
     found: list[cs.ApplyOp] = []
     for options, name, wanted in (({}, "f", 0), (ABSTRACT, "gcd", 0), (ABSTRACT, "f", 1)):
         f = gcd_of_copies(name)
-        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        outline_module.Outline().apply(
+            ModuleOp([f.function]), FunctionContext(data, entry, options)
+        )
         found = applied_in(f.function)
         loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         assert (len(found), len(loops)) == (wanted, 1 - wanted), (options, name)
@@ -1118,7 +1120,9 @@ def test_a_function_that_is_all_an_algorithm_is_that_algorithm_of_what_it_was_gi
         (ABSTRACT, gcd_in_place()),
         (ABSTRACT, gcd_of_copies("f", acting=False)),
     ):
-        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        outline_module.Outline().apply(
+            ModuleOp([f.function]), FunctionContext(data, entry, options)
+        )
         found = applied_in(f.function)
         loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         if not options:
@@ -1160,12 +1164,14 @@ def test_a_programs_own_function_comes_before_an_algorithm_but_not_for_a_copy(
     entry = named_in(basic, "main").entry
     for options, more, wanted in ((ABSTRACT, True, (1, 0)), ({}, False, (0, 0))):
         f = gcd_of_copies("f", more)
-        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(basic, entry, options))
+        outline_module.Outline().apply(
+            ModuleOp([f.function]), FunctionContext(basic, entry, options)
+        )
         calls = [op for op in f.function.walk() if isinstance(op, clike.CallOp) and op.callee]
         mine = [op for op in calls if op.callee and op.callee.data == "gcd"]
         assert (len(mine), len(applied_in(f.function))) == wanted, (options, more)
     f = gcd_of_copies("f", acting=False)
-    c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(basic, entry, ABSTRACT))
+    outline_module.Outline().apply(ModuleOp([f.function]), FunctionContext(basic, entry, ABSTRACT))
     calls = [op for op in f.function.walk() if isinstance(op, clike.CallOp)]
     assert not calls and [op.abstraction.data for op in applied_in(f.function)] == ["gcd"]
 
@@ -1181,9 +1187,9 @@ def test_a_flattened_gcd_is_the_algorithm_of_what_it_reads_of_its_parameters(
     flattened: Analysis,
 ) -> None:
     """`flat_gcd`, a gcd whose flow is flattened into a loop over states, has its second
-    parameter in a register of 64 bits, of which it works on the 32 `c_narrow` later
+    parameter in a register of 64 bits, of which it works on the 32 `narrow` later
     leaves it: it is `return gcd(param_1, (uint32_t)param_2);`, and answers so."""
-    function = raised(flattened, "flat_gcd", "c_outline", "c-abstract")
+    function = raised(flattened, "flat_gcd", "outline", "c-abstract")
     (made,) = applied_in(function)
     first, second = (value.owner for value in made.arguments)
     assert isinstance(first, clike.ReadOp) and isinstance(second, clike.CastOp)
@@ -1287,7 +1293,9 @@ def test_a_string_walked_to_its_zero_is_the_algorithm_of_it_where_the_output_ask
     entry = named_in(data, "main").entry
     for options, wanted in (({}, 0), (ABSTRACT, 1)):
         f = built()
-        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        outline_module.Outline().apply(
+            ModuleOp([f.function]), FunctionContext(data, entry, options)
+        )
         loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted), options
     (made,) = applied_in(f.function)
@@ -1339,7 +1347,7 @@ def test_a_string_walked_in_place_is_given_as_what_the_walk_starts_at(
     is all the function does, and nothing is left that moves it."""
     f = hashed_first(noted, moved)
     context = FunctionContext(data, named_in(data, "main").entry, ABSTRACT)
-    c_outline.Outline().apply(ModuleOp([f.function]), context)
+    outline_module.Outline().apply(ModuleOp([f.function]), context)
     loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
     assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted)
     for made in applied_in(f.function):
@@ -1506,7 +1514,9 @@ def test_an_algorithm_stands_for_work_only_where_all_it_asks_came_out_both_ways(
     for asking, wanted in ((zeros, 1), (hidden, 0), (odd, 0)):
         asked.clear()
         f = counted(asking)
-        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, ABSTRACT))
+        outline_module.Outline().apply(
+            ModuleOp([f.function]), FunctionContext(data, entry, ABSTRACT)
+        )
         assert len(applied_in(f.function)) == wanted and asked[0], asking
         assert wanted or asked == [True, True, True, False], "32 runs, doubled up to 256"
 
@@ -1520,7 +1530,9 @@ def test_a_loop_that_counts_each_bit_is_the_count_of_ones_where_the_output_asks(
     entry = named_in(data, "main").entry
     for options, wanted in (({}, 0), (ABSTRACT, 1)):
         f = counted()
-        c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
+        outline_module.Outline().apply(
+            ModuleOp([f.function]), FunctionContext(data, entry, options)
+        )
         loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted), options
     (made,) = applied_in(f.function)
@@ -1579,7 +1591,7 @@ def test_the_stripped_main_gives_its_gcd_as_its_source_does(stripped: Analysis) 
     """The stripped build has no `gcd`: the compiler wrote it out in `main` and left it
     out, so the abstract output's `main` holds the abstraction, and prints what its source
     works out; `FUN_001012e0`, which is `fib` and calls itself, is answered with 77."""
-    function = raised(stripped, "main", "c_outline", "c-abstract")
+    function = raised(stripped, "main", "outline", "c-abstract")
     assert [op.abstraction.data for op in applied_in(function)] == ["gcd"]
     machine = Machine(function, stripped.program, stripped.pointer_size, {})
     for argc, n in [(1, 10), (2, 0), (2, 1), (2, 5), (2, 7), (2, 12), (2, 100)]:
@@ -1595,7 +1607,7 @@ def test_the_stripped_main_gives_its_gcd_as_its_source_does(stripped: Analysis) 
 
 def test_statements_a_compiler_wrote_out_in_place_are_written_as_the_calls(arm: Analysis) -> None:
     """`main` of the AArch64 build holds the work of `reverse` and of `apply`."""
-    function = raised(arm, "main", "c_outline")
+    function = raised(arm, "main", "outline")
     calls = [op.callee.data for op in function.walk() if isinstance(op, clike.CallOp) and op.callee]
     assert calls == ["reverse", "apply", "printf"]
     assert not any(isinstance(op, clike.StepOp) for op in function.walk()), "counter++ went too"

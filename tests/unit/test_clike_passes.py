@@ -192,7 +192,7 @@ def test_an_assignment_that_reads_its_place_is_compound() -> None:
     f.statement(f.assign(f.deref(p), f.binary("+", f.read(f.deref(x)), f.const(1))))
     # A step whose value is read comes first.
     f.statement(f.assign(y, f.assign(x, f.binary("+", f.read(x), f.const(1)))))
-    assert f.printed("c_operators").split("\n\n")[1] == (
+    assert f.printed("operators").split("\n\n")[1] == (
         "    x += y;\n"
         "    x *= y;\n"
         "    x = y - x;\n"
@@ -224,7 +224,7 @@ def test_a_choice_of_a_truth_and_0_or_1_is_and_or_or() -> None:
     f.statement(f.assign(x, f.unary("!", f.binary("||", less(), f.unary("!", f.read(z))))))
     f.statement(f.assign(x, f.unary("!", f.binary("&&", less(), f.read(z)))))
     f.statement(f.assign(x, f.unary("!", f.binary("||", less(), f.unary("~", f.read(z))))))
-    assert f.printed("c_operators").split("\n\n")[1] == (
+    assert f.printed("operators").split("\n\n")[1] == (
         "    x = y || y < z;\n"
         "    x = !y && y < z;\n"
         "    x = y < z && y < z;\n"
@@ -268,19 +268,17 @@ def counting(
 def test_a_loop_with_a_start_a_test_and_a_step_is_a_for() -> None:
     work = "        y += x;\n    }\n}\n"
     assert (
-        counting()
-        .printed("c_operators", "c_loops")
-        .endswith("    for (x = 0; x < 10; x++) {\n" + work)
+        counting().printed("operators", "loops").endswith("    for (x = 0; x < 10; x++) {\n" + work)
     )
     assert (
         counting(clike.BreakOp)
-        .printed("c_operators", "c_loops")
+        .printed("operators", "loops")
         .endswith("    for (x = 0; x < 10; x++) {\n        if (y) break;\n" + work)
     )
     # A `continue` would leave out the step, and a test that does not read the
     # counter does not count.
     for f in (counting(clike.ContinueOp), counting(tested=False)):
-        assert "for (" not in f.printed("c_operators", "c_loops")
+        assert "for (" not in f.printed("operators", "loops")
 
 
 def ended_at(start: int | None, symbol: str = "!=", kind: Attribute = U32, by: int = 1) -> Built:
@@ -297,7 +295,7 @@ def ended_at(start: int | None, symbol: str = "!=", kind: Attribute = U32, by: i
 
 
 def test_a_loop_whose_test_holds_of_its_start_is_tested_first() -> None:
-    passes = ("c_operators", "c_loops")
+    passes = ("operators", "loops")
     assert "    for (x = 0; x != 7; x++) {\n        y++;\n    }\n" in ended_at(0).printed(*passes)
     assert "for (x = 0; x < 7; x += 2) {" in ended_at(0, "<", by=2).printed(*passes)
     # The number may be written without its sign, and is read as its type says.
@@ -356,18 +354,18 @@ def ending_early(kind: str, case: str) -> Built:
 
 @pytest.mark.parametrize("kind", LOOPING)
 def test_a_jump_to_the_end_of_its_loop_is_a_continue(kind: str) -> None:
-    text = ending_early(kind, "").printed("c_loops")
+    text = ending_early(kind, "").printed("loops")
     assert "        if (h()) continue;\n        g();\n    }" in text and "L1" not in text
-    text = ending_early(kind, "in a switch").printed("c_loops")
+    text = ending_early(kind, "in a switch").printed("loops")
     assert "        case 0:\n            continue;\n" in text and "L1" not in text
-    text = ending_early(kind, "out of the loop").printed("c_loops")
+    text = ending_early(kind, "out of the loop").printed("loops")
     assert "        if (h()) goto L2;\n        if (h()) continue;\n        g();\n    }" in text
     # `continue` in an inner loop goes on with that, and the label stays for its jump.
-    text = ending_early(kind, "in both").printed("c_loops")
+    text = ending_early(kind, "in both").printed("loops")
     assert "            if (h()) goto L1;\n        }\n        if (h()) continue;\n" in text
     assert "        g();\n    L1:;\n    }" in text
     for case in ("in an inner loop", "work after the label"):
-        assert ending_early(kind, case).printed("c_loops") == ending_early(kind, case).printed()
+        assert ending_early(kind, case).printed("loops") == ending_early(kind, case).printed()
 
 
 def summing(case: str = "") -> Built:
@@ -404,7 +402,7 @@ def summing(case: str = "") -> Built:
 def test_a_step_and_a_start_nothing_else_touches_move_to_where_a_for_has_them() -> None:
     """The step goes last, so that what was worked out before it is written where it is
     read; and a start that is a number goes just before the loop."""
-    passes = ("c_copies", "c_operators", "c_loops")
+    passes = ("copies", "operators", "loops")
     loop = "    for (x = 0; x < 10; x++) {\n        "
     assert summing().printed(*passes).endswith("    y = 0;\n" + loop + "y += g(x);\n    }\n}\n")
     assert loop in summing("two steps").printed(*passes)
@@ -444,33 +442,33 @@ def leaving(
 def test_a_loop_that_begins_or_ends_by_leaving_tests_there() -> None:
     assert (
         leaving(first=True)
-        .printed("c_loops")
+        .printed("loops")
         .endswith("    while (x < 10) {\n        x = x + 2;\n    }\n    y = 1;\n}\n")
     )
     assert (
         leaving(first=False)
-        .printed("c_loops")
+        .printed("loops")
         .endswith("    do {\n        x = x + 2;\n    } while (x < 10);\n    y = 1;\n}\n")
     )
     # A `continue` goes on with a loop that tests first, so it may stay.
-    assert "while (x < 10)" in leaving(first=True, extra=clike.ContinueOp).printed("c_loops")
+    assert "while (x < 10)" in leaving(first=True, extra=clike.ContinueOp).printed("loops")
     # Another way out does without what is set on this one, and a `continue` would go to
     # the test of a `do`: they keep the loop as it was.
     for f in (leaving(False, clike.BreakOp), leaving(False, clike.ContinueOp)):
-        assert "while (1)" in f.printed("c_loops")
-    other = leaving(True, clike.BreakOp).printed("c_loops")
+        assert "while (1)" in f.printed("loops")
+    other = leaving(True, clike.BreakOp).printed("loops")
     assert "    do {\n        if (x >= 10) {\n            y = 1;\n            break;\n" in other
     assert other.endswith("        x = x + 2;\n    } while (!y);\n}\n")
-    assert "while (1)" in leaving(False, clike.ContinueOp, sets=False).printed("c_loops")
+    assert "while (1)" in leaving(False, clike.ContinueOp, sets=False).printed("loops")
     # Where nothing is set, the ways out are alike.
     assert (
         leaving(True, clike.BreakOp, sets=False)
-        .printed("c_loops")
+        .printed("loops")
         .endswith("    while (!x) {\n        if (y) break;\n        x = x + 2;\n    }\n}\n")
     )
     assert (
         leaving(False, clike.BreakOp, sets=False)
-        .printed("c_loops")
+        .printed("loops")
         .endswith("    do {\n        x = x + 2;\n        if (y) break;\n    } while (!x);\n}\n")
     )
 
@@ -482,7 +480,7 @@ def test_a_value_a_loop_is_left_with_is_returned_where_it_is_set() -> None:
         guard(f, x, y)
         f.statement(f.assign(x, f.binary("+", f.read(x), f.const(2))))
     f.returning(f.read(y))
-    assert f.printed("c_loops").split("\n\n")[1] == (
+    assert f.printed("loops").split("\n\n")[1] == (
         "    while (x < 10) {\n        x = x + 2;\n    }\n    return 1;\n}\n"
     )
 
@@ -494,7 +492,7 @@ def test_a_loop_that_begins_with_a_way_out_of_the_function_has_its_test() -> Non
         with f.branch(f.read(x)):
             f.returning()
         f.statement(f.assign(x, f.binary("+", f.read(x), f.const(2))))
-    assert "    while (!x) {\n        x = x + 2;\n    }\n    return;\n" in f.printed("c_loops")
+    assert "    while (!x) {\n        x = x + 2;\n    }\n    return;\n" in f.printed("loops")
 
 
 class Turning(Built):
@@ -547,7 +545,7 @@ class Turning(Built):
                 self.jump(clike.BreakOp)
             self.put(self.y, self.binary("+", self.read(self.y), self.read(self.x)))
             last(self)
-        return self.printed("c_operators", "c_loops").split("\n\n")[1]
+        return self.printed("operators", "loops").split("\n\n")[1]
 
 
 type Making = Callable[[Turning], SSAValue | None]
@@ -952,15 +950,15 @@ def test_a_loop_tested_once_before_it_goes_in_is_a_while() -> None:
         (counted_ones(start=1, given=1), 1, "x != 0"),
         (counted_ones(guard="<", test=">="), 0, "x >= 0"),
     ):
-        text = f.printed("c_loops")
+        text = f.printed("loops")
         assert text.endswith(f"    uint32_t y;\n\n    n = {start};\n    while ({test})" + body)
     # Of two numbers a variable is set to before the loop, the later is the one it starts at.
-    text = counted_ones(case="set twice").printed("c_loops")
+    text = counted_ones(case="set twice").printed("loops")
     assert "    n = 1;\n    n = 0;\n    while (x != 0) {" in text
     # The copy that ends the loop is what the test reads.
     assert (
         euclid()
-        .printed("c_loops")
+        .printed("loops")
         .endswith(
             "    uint32_t t;\n\n    while (b != 0) {\n        t = a % b;\n        a = b;\n"
             "        b = t;\n    }\n    return a;\n}\n"
@@ -1003,7 +1001,7 @@ def test_a_loop_whose_guard_asks_or_gives_back_otherwise_stays() -> None:
         counted_ones(case="not a return"),
         counted_ones(case="goes on"),
     ):
-        assert "do {" in f.printed("c_loops")
+        assert "do {" in f.printed("loops")
 
 
 def given_to(place: Attribute, variable: Attribute, value: str = "call", op: str = "") -> str:
@@ -1013,7 +1011,7 @@ def given_to(place: Attribute, variable: Attribute, value: str = "call", op: str
     p = f.local("p", clike.PointerType(U32))
     f.statement(f.assign(v, f.call("f") if value == "call" else f.read(p)))
     f.statement(f.assign(x, f.read(v), op))
-    return f.printed("c_copies").split("\n\n")[1].splitlines()[0].strip()
+    return f.printed("copies").split("\n\n")[1].splitlines()[0].strip()
 
 
 def test_a_cast_that_storing_makes_anyway_is_left_out() -> None:
@@ -1048,7 +1046,7 @@ def test_a_value_read_once_by_the_next_statement_is_written_there() -> None:
     f.statement(f.call("g", f.call("h"), f.read(w)))
     f.statement(f.assign(r, f.call("f")))
     f.returning(f.binary("&&", f.read(x), f.read(r)))
-    assert f.printed("c_copies").split("\n\n")[1] == (
+    assert f.printed("copies").split("\n\n")[1] == (
         "    x = f();\n"
         "    x = x + 1;\n"
         "    x = f();\n"
@@ -1081,7 +1079,7 @@ def test_a_step_moves_past_what_is_certainly_elsewhere() -> None:
             made = clike.StepOp(operands=[left], properties=STEP, result_types=[U32])
             f.statement(f.assign(t, f.add(made)))
         f.statement(f.call("h", f.read(named_place(f, "other", address)), f.read(t)))
-        return f.printed("c_copies")
+        return f.printed("copies")
 
     assert "    h(other, left++);\n" in beside(0x104)
     for text in (beside(0x102), beside(None), beside(0x104, call=True)):
@@ -1094,7 +1092,7 @@ def test_a_call_moves_past_the_name_of_an_array() -> None:
     frame = f.local("frame", clike.ArrayType(U8, IntAttr(8)))
     f.statement(f.assign(t, f.call("f")))
     f.statement(f.call("g", f.read(frame), f.read(t)))
-    assert f.printed("c_copies").split("\n\n")[1] == "    g(frame, f());\n}\n"
+    assert f.printed("copies").split("\n\n")[1] == "    g(frame, f());\n}\n"
 
 
 def pure(value: SSAValue) -> SSAValue:
@@ -1113,7 +1111,7 @@ def test_a_pure_call_moves_past_another_but_not_past_what_changes_memory() -> No
     f.statement(f.call("g", f.call("h"), f.read(u)))
     f.statement(f.assign(v, f.call("h")))
     f.statement(f.call("g", pure(f.call("sub", f.read(a))), f.read(v)))
-    assert f.printed("c_copies").split("\n\n")[1] == (
+    assert f.printed("copies").split("\n\n")[1] == (
         "    g(add(a), sub(a));\n"
         "    u = sub(a);\n"
         "    g(h(), u);\n"
@@ -1126,7 +1124,7 @@ def test_a_pure_call_moves_past_another_but_not_past_what_changes_memory() -> No
 def changes(f: Built) -> object:
     """What the copies pass notes of whether `f` changes what its caller could see."""
     context = SimpleNamespace(notes={"signature": {"params": 0}})
-    f.printed("c_copies", context=context)
+    f.printed("copies", context=context)
     return context.notes["signature"]["changes"]
 
 
@@ -1217,7 +1215,7 @@ def raised_call(signature: str | None, entry: int = 64) -> clike.CallOp:
     body = Block([call, ReturnOp.build(operands=[[call.res[0]]])])
     module = ModuleOp([func.FuncOp("f", ((), (i32,)), Region(body))])
     analysis = SimpleNamespace(language=None, abi=None, program=program)
-    registry.get("passes", "c").apply(module, FunctionContext(cast(Any, analysis), 0))
+    registry.get("passes", "to_clike").apply(module, FunctionContext(cast(Any, analysis), 0))
     return next(op for op in module.walk() if isinstance(op, clike.CallOp))
 
 
@@ -1258,7 +1256,7 @@ def test_two_arms_that_set_one_variable_are_one_choice() -> None:
     # An arm may be a call, but one that only holds a call is left as a statement.
     arms(f, f.read(y), x, partial(f.read, z), partial(f.call, "g"))
     arms(f, f.read(y), x, lambda: f.binary("+", f.call("g"), f.read(z)), partial(f.call, "g"))
-    assert f.printed("c_copies").split("\n\n")[1] == (
+    assert f.printed("copies").split("\n\n")[1] == (
         "    x = y >= z;\n"
         "    x = y < z;\n"
         "    x = y ? 1 : 0;\n"
@@ -1293,7 +1291,7 @@ def test_a_truth_that_takes_a_call_beside_0_or_1_is_and_or_or() -> None:
     # What the call gives is no truth, or stands beside another number.
     arms(f, f.read(y), x, partial(f.call, "g"), zero)
     arms(f, f.read(y), x, asked, partial(f.const, 2))
-    assert f.printed("c_copies", "c_operators").split("\n\n")[1] == (
+    assert f.printed("copies", "operators").split("\n\n")[1] == (
         "    x = y < 3 && g() == 2;\n"
         "    x = y || g() == 2;\n"
         "    x = y < 3 || g() != 2;\n"
@@ -1317,7 +1315,7 @@ def test_an_arm_that_hands_on_what_a_call_gives_is_a_choice() -> None:
 
     either(f, f.read(y), partial(handed, "g"), partial(handed, "h"))
     either(f, f.read(y), partial(handed, "g"), partial(handed, "h", True))
-    text = f.printed("c_copies")
+    text = f.printed("copies")
     assert "    x = y ? g() : h();\n    if (y) {\n        x = g();\n    } else {\n" in text
 
 
@@ -1330,7 +1328,7 @@ def test_an_arm_of_two_statements_is_no_choice_of_numbers() -> None:
         f.statement(f.assign(x, f.binary("+", f.read(t), f.const(2))))
 
     either(f, f.read(y), worked, lambda: f.statement(f.assign(x, f.read(y))))
-    assert "    if (y) {\n        x = g(y) + 2;\n    } else {" in f.printed("c_copies")
+    assert "    if (y) {\n        x = g(y) + 2;\n    } else {" in f.printed("copies")
 
 
 def test_a_number_made_of_a_choice_of_truths_is_still_one() -> None:
@@ -1338,7 +1336,7 @@ def test_a_number_made_of_a_choice_of_truths_is_still_one() -> None:
     x, y = f.local("x"), f.local("y")
     number = f.add(clike.CastOp(operands=[f.binary("<", f.read(x), f.read(y))], result_types=[U32]))
     f.statement(f.call("g", f.select(f.read(y), number, f.const(0))))
-    assert "    g((uint32_t)(y && x < y));\n" in f.printed("c_operators")
+    assert "    g((uint32_t)(y && x < y));\n" in f.printed("operators")
 
 
 def cases(
@@ -1381,7 +1379,7 @@ def test_a_value_carried_to_a_return_is_returned_where_it_is_set() -> None:
     arms(f, f.binary("<", f.read(y), f.const(2)), x, partial(f.read, y), partial(f.call, "f"))
     f.returning(f.read(x))
     # The variable goes with the last of its uses.
-    assert f.printed("c_returns") == (
+    assert f.printed("returns") == (
         "uint32_t f(void)\n{\n    uint32_t y;\n\n    if (y < 2) return y;\n    return f();\n}\n"
     )
     f = Built(returns=U32)
@@ -1395,14 +1393,14 @@ def test_a_value_carried_to_a_return_is_returned_where_it_is_set() -> None:
     f.returning(f.read(x))
     # A way that goes elsewhere does not reach the `return`, and a read of the
     # variable before it is set stays.
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         "    if (!y) return 5;\n    return x + 1;\n}\n"
     )
     f = Built(returns=U32)
     x, y = f.local("x"), f.local("y")
     cases(f, f.read(y), x, partial(f.const, 10), partial(f.const, 20), partial(f.const, 0))
     f.returning(f.read(x))
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         "    switch (y) {\n"
         "    case 0:\n"
         "        return 10;\n"
@@ -1419,7 +1417,7 @@ def test_a_value_carried_to_a_return_is_returned_where_it_is_set() -> None:
     f.statement(f.call("g", f.read(x)))
     f.statement(f.assign(x, f.binary("+", f.read(x), f.const(1))))
     f.returning(f.read(x))
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         "    x = h();\n    g(x);\n    return x + 1;\n}\n"
     )
 
@@ -1442,7 +1440,7 @@ def test_a_case_that_leaves_on_every_way_does_not_go_on_into_the_next() -> None:
     x, y = f.local("x"), f.local("y")
     first_case(f, x, y, lambda: f.returning(f.const(8)))
     f.returning(f.read(x))
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         "    switch (y) {\n"
         "    case 0:\n"
         "        if (y) return 7;\n"
@@ -1520,7 +1518,7 @@ def test_a_value_read_or_set_elsewhere_is_still_returned_from_its_variable() -> 
         x, y = f.local("x"), f.local("y")
         shape(f, x, y)
         f.returning(f.read(x))
-        assert f.printed("c_returns").endswith("    return x;\n}\n"), shape.__name__
+        assert f.printed("returns").endswith("    return x;\n}\n"), shape.__name__
 
 
 def left_with(f: Built, x: SSAValue, value: int) -> None:
@@ -1540,9 +1538,9 @@ def test_a_value_a_loop_is_left_with_is_returned_from_the_loop() -> None:
         f.returning(f.read(x))
         return " ".join(f.printed(name).split())
 
-    assert text("c_loops").endswith("{ while (1) { if (h()) return 3; if (h()) return 4; } }")
+    assert text("loops").endswith("{ while (1) { if (h()) return 3; if (h()) return 4; } }")
     # Before a loop has its test, a `break` may yet be that.
-    assert "break;" in text("c_returns")
+    assert "break;" in text("returns")
 
 
 def test_a_value_not_every_way_out_of_a_loop_sets_is_returned_after_it() -> None:
@@ -1551,7 +1549,7 @@ def test_a_value_not_every_way_out_of_a_loop_sets_is_returned_after_it() -> None
         x, y = f.local("x"), f.local("y")
         shape(f, x, y)
         f.returning(f.read(x))
-        assert f.printed("c_loops").endswith("    return x;\n}\n"), shape.__name__
+        assert f.printed("loops").endswith("    return x;\n}\n"), shape.__name__
 
 
 def test_a_value_returned_where_it_is_set_is_what_its_variable_would_have_held() -> None:
@@ -1562,7 +1560,7 @@ def test_a_value_returned_where_it_is_set_is_what_its_variable_would_have_held()
             arms(f, f.read(y), x, partial(f.read, y), partial(f.call, "g"))
             f.returning(f.read(x))
     # Kept in 8 bits it loses the others, and in 64 nothing the `return` does not see.
-    assert f.printed("c_returns", "c_operators").split("\n\n")[1] == (
+    assert f.printed("returns", "operators").split("\n\n")[1] == (
         "    if (y) {\n"
         "        if (y) return (uint8_t)y;\n"
         "        return (uint8_t)g();\n"
@@ -1588,7 +1586,7 @@ def test_no_else_follows_an_arm_that_goes_elsewhere() -> None:
     f.returning()
     # Only the second arm goes elsewhere, so it comes first; the `return;` that ends
     # the function goes.
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         "    if (y >= z) {\n        h();\n        return;\n    }\n    g();\n    k();\n}\n"
     )
 
@@ -1602,7 +1600,7 @@ def test_the_shorter_of_two_arms_that_go_elsewhere_comes_first() -> None:
         f.returning(f.const(1))
 
     either(f, f.binary("<", f.read(y), f.read(z)), longer, lambda: f.returning(f.const(2)))
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         "    if (y >= z) return 2;\n    g();\n    return 1;\n}\n"
     )
 
@@ -1616,7 +1614,7 @@ def test_an_arm_whose_last_if_goes_elsewhere_both_ways_goes_elsewhere() -> None:
 
     either(f, f.binary("<", f.read(y), f.read(z)), inner, lambda: f.statement(f.call("g")))
     f.returning(f.const(3))
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         "    if (y < z) {\n"
         "        if (y) return 1;\n"
         "        return 2;\n"
@@ -1652,7 +1650,7 @@ def test_a_call_that_never_comes_back_is_a_statement_not_a_value_returned() -> N
     )
     # `exit` is the C library's, `fail` one of the program's found not to come back, `stub`
     # one that only goes on to `exit`, and `err` one of the program's that comes back.
-    assert f.printed("c_returns", context=context).split("\n\n")[1] == (
+    assert f.printed("returns", context=context).split("\n\n")[1] == (
         "    if (y) {\n        exit(1);\n    }\n"
         "    if (z) {\n        fail(1);\n    }\n"
         "    if (y) {\n        stub(1);\n    }\n"
@@ -1675,7 +1673,7 @@ def test_a_way_that_ends_in_a_call_that_never_comes_back_goes_elsewhere() -> Non
         build(f, f.local("x"), f.local("y"), lambda: f.statement(f.call(last, f.const(1))))
         program = SimpleNamespace(function_named=lambda name: None)
         context = SimpleNamespace(analysis=SimpleNamespace(program=program))
-        return f.printed("c_returns", context=context).split("\n\n", 1)[1]
+        return f.printed("returns", context=context).split("\n\n", 1)[1]
 
     def carried(f: Built, x: SSAValue, y: SSAValue, leave: Callable[[], None]) -> None:
         either(f, f.read(y), leave, lambda: f.statement(f.assign(x, f.const(2))))
@@ -1715,7 +1713,7 @@ def test_a_function_with_a_jump_back_keeps_its_statements() -> None:
     f.returning()
     # The jump could reach what would move.
     text = f"void f(void)\n{{\n{WHY}L1:\n    if (h()) goto L1;\n    return;\n}}\n"
-    assert f.printed("c_returns") == text
+    assert f.printed("returns") == text
 
 
 def test_a_computed_jump_could_go_back() -> None:
@@ -1724,7 +1722,7 @@ def test_a_computed_jump_could_go_back() -> None:
         f.leap("", f.const(64))
     f.returning()
     work = "    if (h()) goto *64;\n    return;\n}\n"
-    assert f.printed("c_returns").endswith(work)
+    assert f.printed("returns").endswith(work)
     program = SimpleNamespace(function_named=lambda name: None, symbol_named=lambda name: None)
     why = {"structured": "a computed jump is not resolved"}
     context = SimpleNamespace(analysis=SimpleNamespace(program=program), version="", notes=why)
@@ -1739,7 +1737,7 @@ def test_a_way_that_ends_in_a_jump_goes_elsewhere() -> None:
     f.returning(f.read(x))
     f.label("L1")
     f.returning(f.const(3))
-    assert f.printed("c_returns").split("\n\n")[1] == (
+    assert f.printed("returns").split("\n\n")[1] == (
         f"{WHY}    if (y) goto L1;\n    return 2;\nL1:\n    return 3;\n}}\n"
     )
     # What is set before a label is not all that comes to what follows it.
@@ -1750,7 +1748,7 @@ def test_a_way_that_ends_in_a_jump_goes_elsewhere() -> None:
     f.statement(f.assign(x, f.const(2)))
     f.label("L1")
     f.returning(f.read(x))
-    assert f.printed("c_returns").endswith("    x = 2;\nL1:\n    return x;\n}\n")
+    assert f.printed("returns").endswith("    x = 2;\nL1:\n    return x;\n}\n")
 
 
 def test_a_label_stands_before_a_statement() -> None:
@@ -1767,7 +1765,7 @@ def test_a_label_stands_before_a_statement() -> None:
     f.statement(f.call("g", f.read(y)))
     f.label("L3")
     f.returning()
-    assert f.printed("c_returns", "c_declare") == (
+    assert f.printed("returns", "declare") == (
         f"void f(void)\n{{\n    uint32_t x;\n\n{WHY}    if (x) {{\n"
         "        if (h()) goto L1;\n        g();\n    L1:;\n    }\n"
         "L2:;\n    uint32_t y = h();\n    g(y);\nL3:;\n}\n"
@@ -1791,7 +1789,7 @@ def test_a_variable_is_declared_where_it_is_first_set() -> None:
         f.statement(f.call("g", f.read(i)))
         f.statement(f.assign(i, f.binary("+", f.read(i), f.const(1))))
     del unused
-    assert f.printed("c_operators", "c_loops", "c_declare") == (
+    assert f.printed("operators", "loops", "declare") == (
         "void f(void)\n"
         "{\n"
         "    uint32_t x = f();\n"
@@ -1846,7 +1844,7 @@ def test_a_declaration_makes_no_else_of_an_else_if(first: bool, more: bool, want
         either(f, test, *(lambda name=name: f.statement(f.call(name, f.read(x))) for name in "gk"))
 
     either(f, f.call("t"), *((tested, other) if first else (other, tested)))
-    assert wanted in f.printed("c_declare")
+    assert wanted in f.printed("declare")
 
 
 def jumped_past(back: bool) -> Built:
@@ -1872,11 +1870,11 @@ def test_a_declaration_moves_where_a_jump_goes_on_past_it() -> None:
     f = jumped_past(back=False)
     before = f"void f(void)\n{{\n{WHY}    uint32_t x = h();\n    if (x) goto L1;\n"
     after = "    g(y);\nL1:;\n    uint32_t z = h();\n    g(z);\n}\n"
-    assert f.printed("c_declare") == f"{before}    uint32_t y = h();\n{after}"
+    assert f.printed("declare") == f"{before}    uint32_t y = h();\n{after}"
     # C++ forbids to jump past a declaration with a value.
     text = Writer(f.function, cplusplus=True).text({}).replace("f(void)", "f()")
     assert text == f"{before.replace('f(void)', 'f()')}    uint32_t y;\n    y = h();\n{after}"
-    assert jumped_past(back=True).printed("c_declare") == jumped_past(back=True).printed()
+    assert jumped_past(back=True).printed("declare") == jumped_past(back=True).printed()
 
 
 def test_a_jump_out_of_a_block_passes_no_declaration_of_it() -> None:
@@ -1894,7 +1892,7 @@ def test_a_jump_out_of_a_block_passes_no_declaration_of_it() -> None:
         f.statement(f.call("g"))
     f.statement(f.call("g"))
     f.label("L2")
-    f.printed("c_declare")
+    f.printed("declare")
     assert "        uint32_t x = h();\n" in Writer(f.function, cplusplus=True).text({})
 
 
@@ -1923,7 +1921,7 @@ def test_a_number_compared_goes_on_the_right() -> None:
     # Two numbers, and an operator that is no comparison, stay as they are.
     f.statement(f.assign(x, f.binary("<", f.const(1), f.const(2))))
     f.statement(f.assign(x, f.binary("-", f.const(1), f.read(y))))
-    assert f.printed("c_operators").split("\n\n")[1] == (
+    assert f.printed("operators").split("\n\n")[1] == (
         "    x = y > 1;\n"
         "    x = y <= 1;\n"
         "    x = y == 0;\n"
@@ -1977,7 +1975,7 @@ def test_a_cast_c_makes_anyway_is_not_written() -> None:
     with f.branch(f.read(x)):
         f.returning(converted(f, clike.IntType.of(8), f.read(y)))
     f.returning(converted(f, U32, f.read(y)))
-    assert f.printed("c_operators").split("\n\n")[1] == (
+    assert f.printed("operators").split("\n\n")[1] == (
         "    x = y;\n"
         "    y = x;\n"
         "    s = x;\n"
@@ -2002,7 +2000,7 @@ def test_a_side_widened_as_c_widens_it_is_not_cast() -> None:
     x, y, z = f.local("x"), f.local("y", wide), f.local("z", wide)
     f.statement(f.assign(z, f.binary("*", f.read(y), converted(f, wide, f.read(x)))))
     f.statement(f.assign(z, f.binary("<", converted(f, wide, f.read(x)), f.read(y))))
-    assert f.printed("c_operators").split("\n\n")[1] == "    z = y * x;\n    z = x < y;\n}\n"
+    assert f.printed("operators").split("\n\n")[1] == "    z = y * x;\n    z = x < y;\n}\n"
 
 
 def test_a_side_cast_otherwise_than_c_widens_it_keeps_its_cast() -> None:
@@ -2023,7 +2021,7 @@ def test_a_side_cast_otherwise_than_c_widens_it_keeps_its_cast() -> None:
     floated = f.binary("<", converted(f, wide, f.read(x)), f.read(y))
     cast(clike.BinaryOp, floated.owner).properties["floating"] = IntAttr(1)
     f.statement(f.assign(z, floated))
-    assert f.printed("c_operators").split("\n\n")[1] == (
+    assert f.printed("operators").split("\n\n")[1] == (
         "    z = (uint64_t)x << y;\n"
         "    z = (uint64_t)x * 3;\n"
         "    z = (uint64_t)x * (uint64_t)x;\n"
@@ -2057,7 +2055,7 @@ def test_a_read_through_a_pointer_with_a_number_added_is_an_index() -> None:
     # to it is no pointer.
     f.statement(f.assign(x, f.read(reached_by(f, p, "+", f.read(q)))))
     f.statement(f.assign(x, f.read(through(f, U32, f.binary("+", f.read(n), f.read(i))))))
-    assert f.printed("c_operators").split("\n\n")[1] == (
+    assert f.printed("operators").split("\n\n")[1] == (
         "    x = p[i];\n"
         "    p[i] = 1;\n"
         "    x = *(p - 2);\n"
@@ -2121,7 +2119,7 @@ def test_a_cast_of_a_cast_is_written_as_one_where_it_converts_the_same() -> None
     read_into(f, p, x, converted(f, s32, f.binary("&", f.read(x), f.const(0x80000000))))
     read_into(f, p, x, converted(f, s32, f.binary("&", f.read(x), f.const(-4))))
     read_into(f, p, x, converted(f, s32, f.binary("|", f.read(x), f.const(3))))
-    assert f.printed("c_operators").split("\n\n")[1] == (
+    assert f.printed("operators").split("\n\n")[1] == (
         "    g(s);\n"
         "    g((uint64_t)s);\n"
         "    g((int64_t)b);\n"
@@ -2153,7 +2151,7 @@ def raised_tree(ops: list[Operation], *given: SSAValue) -> clike.FuncOp:
     module = ModuleOp([func.FuncOp("f", ((), ()), Region(body))])
     program = SimpleNamespace(function_at={}.get, function_named={}.get, segment_at={}.get)
     analysis = SimpleNamespace(language=None, abi=None, program=program)
-    registry.get("passes", "c").apply(module, FunctionContext(cast(Any, analysis), 0))
+    registry.get("passes", "to_clike").apply(module, FunctionContext(cast(Any, analysis), 0))
     return cast(clike.FuncOp, module.body.block.first_op)
 
 
@@ -2299,7 +2297,7 @@ def test_a_value_carried_round_a_loop_is_changed_in_place() -> None:
     f = Built()
     _, y = turn(f, lambda x: None)
     f.statement(f.call("g", f.read(y)))
-    assert f.printed("c_coalesce") == (
+    assert f.printed("coalesce") == (
         "void f(void)\n{\n    uint32_t x;\n\n"
         "    x = 0;\n"
         "    while (1) {\n"
@@ -2582,7 +2580,7 @@ def test_variables_that_hold_two_wanted_values_at_once_are_not_merged() -> None:
         before, after = Built(), Built()
         shape(before)
         shape(after)
-        assert after.printed("c_coalesce") == before.printed(), shape.__name__
+        assert after.printed("coalesce") == before.printed(), shape.__name__
 
 
 def test_a_variable_is_merged_past_a_label() -> None:
@@ -2595,7 +2593,7 @@ def test_a_variable_is_merged_past_a_label() -> None:
     f.label("L1")
     f.statement(f.assign(x, f.read(y)))
     f.statement(f.call("g", f.read(x)))
-    assert f.printed("c_coalesce").split("\n\n")[1] == (
+    assert f.printed("coalesce").split("\n\n")[1] == (
         f"{WHY}    x = h();\n    if (t()) goto L1;\n    g(x);\nL1:\n    g(x);\n}}\n"
     )
 
@@ -2700,7 +2698,7 @@ def test_a_parameter_keeps_its_name_where_a_copy_of_it_is_merged() -> None:
         f.statement(f.assign(x, f.binary("-", f.read(x), f.const(1))))
         jumping(f, x, clike.BreakOp)
     f.returning(f.read(x))
-    assert f.printed("c_coalesce") == (
+    assert f.printed("coalesce") == (
         "uint32_t f(uint32_t p)\n{\n"
         "    while (1) {\n"
         "        p = p - 1;\n"
@@ -2719,7 +2717,7 @@ def emptied(both: bool) -> str:
     second = partial(f.read, y) if both else partial(f.const, 1)
     arms(f, f.read(t), x, partial(f.read, y), second)
     f.statement(f.call("g", f.read(x)))
-    return f.printed("c_coalesce").split("\n\n")[1]
+    return f.printed("coalesce").split("\n\n")[1]
 
 
 def test_an_arm_a_merge_empties_is_turned_round_or_taken_out() -> None:
@@ -2750,7 +2748,7 @@ def test_a_copy_through_whole_numbers_as_wide_is_a_copy(
         value = f.add(clike.CastOp(operands=[value], result_types=[kind]))
     f.statement(f.assign(x, value))
     f.statement(f.call("g", f.read(x)))
-    text = f.printed("c_coalesce").split("\n\n")[1]
+    text = f.printed("coalesce").split("\n\n")[1]
     assert (text == "    x = h();\n    g(x);\n}\n") == merges, text
 
 
@@ -2764,7 +2762,7 @@ def test_a_loop_that_tests_after_its_turn_is_followed() -> None:
     test = f.region(f.binary("<", f.read(y), f.read(t)))
     f.block.add_op(clike.DoOp(regions=[Region(body), test]))
     f.statement(f.call("g", f.read(x)))
-    assert f.printed("c_coalesce").split("\n\n")[1] == (
+    assert f.printed("coalesce").split("\n\n")[1] == (
         "    do {\n        x = x * 3;\n    } while (x < t);\n    g(x);\n}\n"
     )
 
@@ -2838,7 +2836,7 @@ def test_variables_are_numbered_again_in_the_order_they_are_used() -> None:
     f.statement(f.assign(third, f.call("h")))
     f.statement(f.assign(seventh, f.binary("+", f.read(third), f.read(n))))
     f.statement(f.call("g", f.read(seventh)))
-    assert f.printed("c_coalesce") == (
+    assert f.printed("coalesce") == (
         "void f(void)\n{\n"
         "    uint32_t n;\n    uint32_t local_1;\n    uint32_t local_2;\n    uint32_t local_3;\n\n"
         "    local_1 = h();\n    local_2 = local_1 + n;\n    g(local_2);\n}\n"
@@ -2864,7 +2862,7 @@ def test_merges_go_on_while_a_copy_is_left_to_merge() -> None:
     test = f.region(f.read(t))
     f.block.add_op(clike.SwitchOp(properties=numbers, regions=[test, regions[1], regions[:1]]))
     f.returning(f.read(z))
-    assert f.printed("c_coalesce").split("\n\n")[1] == (
+    assert f.printed("coalesce").split("\n\n")[1] == (
         "    z = h();\n"
         "    if (t) {\n        z = z + 1;\n        return z;\n    }\n"
         "    switch (t) {\n    case 0:\n        break;\n    default:\n        z = 1;\n    }\n"
@@ -2884,7 +2882,7 @@ def set_between(z_first: bool) -> str:
     f.statement(f.call("g", f.read(x)))
     f.statement(f.assign(z, f.read(x)))
     f.statement(f.call("g", f.read(z)))
-    return f.printed("c_coalesce").split("\n\n")[1]
+    return f.printed("coalesce").split("\n\n")[1]
 
 
 def test_a_merge_is_held_to_the_merges_before_it() -> None:
@@ -2900,7 +2898,7 @@ def test_a_merge_is_held_to_the_merges_before_it() -> None:
     f.statement(f.assign(w, f.read(y)))
     f.statement(f.call("g", f.read(x)))
     f.statement(f.call("g", f.read(w)))
-    assert f.printed("c_coalesce").split("\n\n")[1] == "    w = h();\n    g(w);\n    g(w);\n}\n"
+    assert f.printed("coalesce").split("\n\n")[1] == "    w = h();\n    g(w);\n    g(w);\n}\n"
 
 
 # Pointers
@@ -2941,7 +2939,7 @@ def test_a_variable_reached_through_at_one_type_is_a_pointer() -> None:
     # A copy goes with what it is copied from, though nothing reads through it.
     f.statement(f.assign(r, f.read(q)))
     f.statement(f.call("g", f.read(r)))
-    assert f.printed("c_pointers") == (
+    assert f.printed("pointers") == (
         "void f(uint8_t *p)\n{\n    uint8_t *q;\n    uint8_t *r;\n    uint8_t x;\n\n"
         "    x = *p;\n"
         "    x = p[1];\n"
@@ -2973,7 +2971,7 @@ def test_an_array_of_bytes_reached_through_at_one_type_is_an_array_of_it() -> No
     f.statement(
         f.call("g", f.read(element), f.read(frame), f.binary("+", f.read(frame), f.const(8)))
     )
-    declared, body = f.printed("c_pointers").split("\n\n")
+    declared, body = f.printed("pointers").split("\n\n")
     assert declared.endswith("    uint32_t i;\n    uint64_t frame[3];")
     assert body == "    frame[0] = 1;\n    frame[2] = 2;\n    g(frame[i], frame, frame + 1);\n}\n"
 
@@ -2995,7 +2993,7 @@ def test_an_array_reached_through_otherwise_stays_an_array_of_bytes() -> None:
     f.statement(f.call("g", f.binary("+", f.read(walked), f.read(i))))
     put(f, U64, f.read(ragged), f.const(8))
     put(f, U8, f.binary("+", f.read(one), f.const(3)), f.const(7))
-    declared, body = f.printed("c_pointers").split("\n\n")
+    declared, body = f.printed("pointers").split("\n\n")
     assert declared.endswith(
         "    uint32_t i;\n    uint8_t two[8];\n    uint8_t odd[8];\n"
         "    uint8_t walked[8];\n    uint8_t one[8];\n    uint8_t ragged[12];"
@@ -3022,7 +3020,7 @@ def test_an_index_into_what_a_pointer_reaches_counts_elements() -> None:
     loaded(f, w, U32, f.binary("+", f.read(p), f.binary("*", f.read(i), f.const(12))))
     loaded(f, w, U32, f.binary("+", f.read(p), f.binary("<<", f.read(i), f.const(2))))
     f.statement(f.call("g", f.binary("+", f.read(p), f.binary("*", f.read(i), f.const(8)))))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    w = p[2];\n"
         "    w = p[i];\n"
         "    w = p[i << 1];\n"
@@ -3046,7 +3044,7 @@ def test_a_pointer_to_bytes_is_indexed_by_any_whole_number_on_either_side() -> N
     f.statement(f.assign(q, f.binary("+", f.binary("+", f.read(s), f.const(2)), f.read(i))))
     loaded(f, x, U8, f.read(q))
     loaded(f, x, U8, f.binary("+", f.binary("+", f.read(s), f.const(2)), f.read(i)))
-    declared, body = f.printed("c_pointers").split("\n\n")
+    declared, body = f.printed("pointers").split("\n\n")
     assert declared.startswith("void f(uint8_t *s, uint8_t *p)\n")
     assert "    uint8_t *q;\n" in declared
     assert body == (
@@ -3072,7 +3070,7 @@ def test_a_copy_of_a_number_or_the_right_of_a_difference_holds_no_address() -> N
     loaded(f, x, U8, f.binary("+", f.read(u), f.read(k)))
     moved = f.binary("-", f.read(i), f.binary("+", f.read(m), f.read(n)))
     loaded(f, x, U8, f.binary("+", f.read(e), moved))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    g(i * 3);\n    k = i;\n    x = u[k];\n    x = e[i - (m + n)];\n}\n"
     )
 
@@ -3091,7 +3089,7 @@ def test_a_sum_of_two_variables_either_of_which_may_be_an_address_is_left() -> N
     loaded(f, x, U8, f.binary("+", f.read(h), f.binary("+", f.read(k), f.read(m))))
     loaded(f, x, U8, f.binary("+", f.binary("+", f.read(r), f.read(k)), f.read(m)))
     f.statement(f.call("g", f.read(m)))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    x = *(uint8_t *)(a + b);\n"
         "    x = *(uint8_t *)n;\n"
         "    x = *(uint8_t *)(n + (m + 1));\n"
@@ -3116,7 +3114,7 @@ def test_a_variable_worked_on_as_a_number_stays_one() -> None:
         f.call("g", f.add(clike.AddrOp(operands=[i], result_types=[clike.PointerType(U32)])))
     )
     loaded(f, x, U8, f.read(s))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    x = *(uint8_t *)a;\n"
         "    y = a * 2;\n"
         "    x = *(uint8_t *)h;\n"
@@ -3139,7 +3137,7 @@ def test_a_variable_moved_by_no_whole_step_stays_a_number() -> None:
     loaded(f, x, U8, f.binary("+", f.read(z), address))
     moved = f.binary("+", f.read(a), f.const(2))
     loaded(f, y, U32, f.binary("+", moved, f.binary("*", f.read(y), f.const(4))))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    x = *(uint8_t *)(w + 0x404000);\n"
         "    x = *(uint8_t *)(z + &v);\n"
         "    y = *(uint32_t *)(a + 2 + y * 4);\n"
@@ -3160,7 +3158,7 @@ def test_a_variable_reached_at_two_types_or_between_elements_stays_one() -> None
     loaded(f, y, U32, f.binary("-", f.read(d), f.binary("*", f.read(y), f.const(4))))
     loaded(f, y, U32, f.binary("+", f.read(e), f.binary("<<", f.read(y), f.const(8))))
     loaded(f, y, U32, f.binary("+", f.read(j), f.binary("*", f.read(y), f.read(y))))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    x = *(uint8_t *)b;\n"
         "    y = *(uint32_t *)b;\n"
         "    y = *(uint32_t *)n;\n"
@@ -3190,7 +3188,7 @@ def test_a_variable_compared_or_stepped_as_a_number_stays_one() -> None:
         operands=[o, f.const(4)], properties={"op": StringAttr("+")}, result_types=[U32]
     )
     f.statement(f.add(compound))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    x = *(uint8_t *)k;\n"
         "    if (k < 5) {\n"
         "        x = *(uint8_t *)v;\n"
@@ -3215,7 +3213,7 @@ def test_a_pointer_set_to_a_number_takes_a_cast_and_one_stored_stays_a_number() 
     f.statement(f.assign(z, f.call("g")))
     f.statement(f.assign(v, f.const(0)))
     put(f, U32, f.read(z), f.read(through(f, U32, f.read(v))))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    *u = m;\n"
         "    y = *(uint32_t *)m;\n"
         "    z = (uint32_t *)g();\n"
@@ -3235,7 +3233,7 @@ def test_a_variable_compared_with_or_copied_to_a_number_stays_one() -> None:
     f.statement(f.assign(y, f.assign(r, f.call("g"))))
     put(f, U8, f.read(wide), f.const(1))
     f.statement(f.assign(wide, f.read(y)))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    y = *(uint32_t *)h;\n"
         "    if (h == *u) {\n"
         "        y = *(uint32_t *)r;\n"
@@ -3268,7 +3266,7 @@ def test_a_variable_called_or_set_where_it_is_declared_stays_one() -> None:
     put(f, U8, f.read(a), f.const(1))
     called(f, c_, a)
     put(f, U8, f.read(start.result), f.const(1))
-    assert f.printed("c_pointers").split("\n\n")[1] == (
+    assert f.printed("pointers").split("\n\n")[1] == (
         "    uint32_t l = 5;\n"
         "    *(uint32_t *)w = 1;\n"
         "    (*(code *)w)(w);\n"
@@ -3332,7 +3330,7 @@ def printing(system: str) -> str:
     own = {"warn": SimpleNamespace(thunk=None)}
     program = SimpleNamespace(meta={"os": system}.get, function_named=own.get)
     analysis = SimpleNamespace(pointer_size=8, program=program)
-    text = f.printed("c_operators", context=SimpleNamespace(analysis=analysis))
+    text = f.printed("operators", context=SimpleNamespace(analysis=analysis))
     return text.split("\n\n")[1]
 
 
@@ -3383,7 +3381,7 @@ def test_a_variable_only_read_cut_narrower_is_the_narrower_number() -> None:
     f.statement(f.call("h", converted(f, U32, f.read(y)), f.read(y)))
     # A variable read with the other sign only has that sign.
     f.statement(f.call("h", converted(f, clike.IntType.of(32, True), f.read(u))))
-    assert f.printed("c_narrow") == (
+    assert f.printed("narrow") == (
         "void f(uint32_t p)\n{\n    uint32_t x;\n    uint64_t y;\n    int32_t s;\n"
         "    int32_t u;\n\n"
         "    x = g();\n"
@@ -3407,7 +3405,7 @@ def test_a_variable_that_was_cut_itself_is_not_copied_to_itself() -> None:
         f.statement(f.assign(x, converted(f, U64, converted(f, U32, f.read(x)))))
         f.statement(f.call("s"))
     f.statement(f.call("h", converted(f, U32, f.read(x))))
-    text = " ".join(f.printed("c_narrow").split())
+    text = " ".join(f.printed("narrow").split())
     assert text.endswith("uint32_t x; uint32_t y; x = y; if (t()) { s(); } h(x); }")
 
 
@@ -3422,7 +3420,7 @@ def test_a_variable_uncut_or_cut_two_ways_or_to_a_truth_or_wider_stays_as_wide()
     f.statement(f.call("h", converted(f, clike.IntType.of(128), f.read(d))))
     f.statement(f.call("h", converted(f, U8_P, f.read(e))))
     f.statement(f.call("h", converted(f, U32, f.read(q))))
-    assert f.printed("c_narrow").split("\n\n")[1] == (
+    assert f.printed("narrow").split("\n\n")[1] == (
         "    h(w < 1);\n"
         "    h((uint32_t)z, z);\n"
         "    h((uint32_t)a, (uint8_t)a);\n"
@@ -3453,7 +3451,7 @@ def test_a_variable_set_but_as_a_statement_or_declared_with_a_value_stays_as_wid
     f.statement(f.call("h", f.assign(d, f.const(1))))
     for place in (a, b, d, start.result):
         f.statement(f.call("h", converted(f, U32, f.read(place))))
-    assert f.printed("c_narrow").split("\n\n")[1] == (
+    assert f.printed("narrow").split("\n\n")[1] == (
         "    uint64_t l = 5;\n"
         "    h(&a);\n"
         "    b += 1;\n"
@@ -3633,7 +3631,7 @@ def test_a_strtol_in_base_ten_read_as_an_int_is_atoi() -> None:
         assert not any(isinstance(op, clike.ConstOp) for op in f.function.walk())
     assert "x = (uint32_t)atoi(s);" in strtol_read(U64, cast=U32)[0]
     # The cast of an `int` to what the variable holds is one C makes anyway.
-    assert "x = atoi(s);" in strtol_read(cast=U32, passes=("c_library", "c_operators"))[0]
+    assert "x = atoi(s);" in strtol_read(cast=U32, passes=("c_library", "operators"))[0]
     # A cast to 64 bits says no more than what is read of it says.
     for cut, callee in ((U32, "atoi(s)"), (clike.IntType.of(64, True), "strtol(s, 0, 10)")):
         f = Built()
@@ -3727,7 +3725,7 @@ def test_a_checked_printf_given_a_flag_alone_stays() -> None:
 def flag_set(*values: str, op: str = "", kind: Attribute = U32, step: bool = False) -> str:
     """A variable `x` of `kind` set, a statement each, to each of `values` (a number,
     `t` for a truth, `y` for a number that is no truth), stepped where `step` says, and
-    given back, after `c_narrow`."""
+    given back, after `narrow`."""
     f = Built(returns=U32)
     x, y = f.local("x", kind), f.local("y")
     for value in values:
@@ -3741,7 +3739,7 @@ def flag_set(*values: str, op: str = "", kind: Attribute = U32, step: bool = Fal
     if step:
         f.statement(f.add(clike.StepOp(operands=[x], properties=STEP, result_types=[U32])))
     f.returning(f.read(x))
-    return f.printed("c_narrow")
+    return f.printed("narrow")
 
 
 def test_a_variable_set_only_to_truths_is_a_bool() -> None:
@@ -3754,7 +3752,7 @@ def test_a_variable_set_only_to_truths_is_a_bool() -> None:
     local = cast(clike.LocalOp, x.owner)
     f.statement(f.assign(x, f.const(1)))
     f.returning(f.read(x))
-    f.printed("c_narrow")
+    f.printed("narrow")
     reads = [use.operation for use in local.result.uses if isinstance(use.operation, clike.ReadOp)]
     assert reads and all(op.result.type == clike.BOOL for op in reads)
 
@@ -3786,7 +3784,7 @@ def test_a_parameter_a_started_variable_and_a_set_in_an_expression_stay() -> Non
     f.statement(f.assign(y, f.const(1)))
     f.statement(f.assign(w, f.assign(z, f.const(1))))
     f.returning(f.binary("+", f.read(x), f.binary("+", f.read(y), f.read(w))))
-    assert "bool" not in f.printed("c_narrow")
+    assert "bool" not in f.printed("narrow")
 
 
 def test_glibc_checks_only_n_and_numbered_arguments_in_a_template() -> None:

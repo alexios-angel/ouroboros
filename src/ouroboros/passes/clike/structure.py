@@ -578,7 +578,7 @@ def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
 # How many loops of a function have each way tried.
 TRIED = 3
 # The passes that settle how many tests and jumps are left.
-SETTLE = ("c_copies", "c_returns", "c_coalesce", "c_loops", "c_flat", "c_guards")
+SETTLE = ("copies", "returns", "coalesce", "loops", "branches", "guards")
 
 
 def settled(made: clike.FuncOp, context: FunctionContext) -> tuple[int, int]:
@@ -640,7 +640,7 @@ def written(
 class RaiseToC:
     """Raises a function to the `clike` dialect."""
 
-    name = "c"
+    name = "to_clike"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, func.FuncOp))

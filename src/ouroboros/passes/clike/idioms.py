@@ -474,7 +474,7 @@ class Operators:
     keeps its number, or between a cast and what it is given where converting straight
     gives the same, and `p[i]` for `*(p + i)`."""
 
-    name = "c_operators"
+    name = "operators"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         returns = next(op for op in module.ops if isinstance(op, clike.FuncOp)).returns

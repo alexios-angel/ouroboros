@@ -585,7 +585,7 @@ def flattened(op: Operation, ends: Set[Operation]) -> bool:
 class Flat:
     """Joins tests that stand one in another."""
 
-    name = "c_flat"
+    name = "branches"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         ends = set() if context is None else last_calls(module, context.analysis.program)

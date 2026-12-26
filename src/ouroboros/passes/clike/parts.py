@@ -746,7 +746,7 @@ class Split:
     called where the part stood. The functions made come after the one they are called by, in
     the order they are to be written: each after those it calls."""
 
-    name = "cs_parts"
+    name = "parts"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         program = context.analysis.program

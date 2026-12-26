@@ -412,7 +412,7 @@ class Pointers:
     copied into one, compared with one or stepped with one goes with it. An array of
     bytes reached through at one type becomes an array of that type in the same way."""
 
-    name = "c_pointers"
+    name = "pointers"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         function = next(op for op in module.ops if isinstance(op, clike.FuncOp))
@@ -508,7 +508,7 @@ class Narrow:
     `x` of 32 bits: C casts what is set to it as each read did. A variable set to
     nothing but truths, 0 and 1 is made a `bool`, the flag it is."""
 
-    name = "c_narrow"
+    name = "narrow"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         for op in list(module.walk()):
