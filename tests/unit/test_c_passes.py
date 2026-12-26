@@ -3566,6 +3566,25 @@ def test_a_strtol_in_base_ten_read_as_an_int_is_atoi() -> None:
         assert callee in f.printed("c_library")
 
 
+def rooted(callee: str, wide: int = 64, own: bool = False) -> bool:
+    """Whether a call of `callee` with a number so `wide` is the processor's square root, and
+    still printed as the call; the program has a function by that name of its `own`."""
+    kind = c.FloatType(IntAttr(wide))
+    f = Built()
+    x = f.local("x", kind)
+    f.statement(f.assign(x, library_call(f, callee, f.read(x), kind=kind)))
+    found = SimpleNamespace(thunk=None if own else 0x1000)
+    program = SimpleNamespace(function_named=lambda name: found)
+    context = SimpleNamespace(analysis=SimpleNamespace(program=program))
+    assert f"x = {callee}(x);" in f.printed("c_library", context=context)
+    return any(isinstance(op, c.IntrinsicOp) for op in f.function.walk())
+
+
+def test_a_square_root_is_the_same_called_or_worked_out() -> None:
+    assert rooted("sqrt") and rooted("sqrtf", 32)
+    assert not rooted("sqrt", 32) and not rooted("sin") and not rooted("sqrt", own=True)
+
+
 def test_other_strtol_calls_stay() -> None:
     for text in (
         # Another base, an end that is asked for, and the whole of a long read.

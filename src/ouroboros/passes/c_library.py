@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from xdsl.dialects.builtin import ModuleOp, StringAttr
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Use
 from xdsl.rewriter import Rewriter
 
@@ -68,9 +68,22 @@ def checked_printf(call: c.CallOp) -> None:
         drop(flag)
 
 
+def square_root(call: c.CallOp) -> None:
+    """`sqrt(x)`, which a compiler calls beside the processor's own square root for `errno`
+    alone, where `x < 0`: both are written `sqrt(x)`, so both are the same operation here."""
+    kinds = [value.type for value in (*call.arguments, call.result)]
+    wide = {"sqrt": 64, "sqrtf": 32}[call.callee.data if call.callee else ""]
+    if kinds == [c.FloatType(IntAttr(wide))] * 2:
+        name = {"callee": StringAttr("FLOAT_SQRT")}
+        made = c.IntrinsicOp(operands=[call.arguments], properties=name, result_types=kinds[1:])
+        Rewriter.replace_op(call, made)
+
+
 WRITTEN_BACK: dict[str, Callable[[c.CallOp], None]] = {
     "strtol": atoi,
     "__printf_chk": checked_printf,
+    "sqrt": square_root,
+    "sqrtf": square_root,
 }
 
 
@@ -85,7 +98,11 @@ class Library:
     name = "c_library"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
+        program = None if context is None else context.analysis.program
         for call in [op for op in module.walk() if isinstance(op, c.CallOp)]:
-            rewrite = WRITTEN_BACK.get(call.callee.data if call.callee else "")
-            if rewrite is not None:
+            name = call.callee.data if call.callee else ""
+            rewrite = WRITTEN_BACK.get(name)
+            found = program.function_named(name) if program and rewrite else None
+            # A function of the program's own may do anything by that name.
+            if rewrite is not None and (found is None or found.thunk is not None):
                 rewrite(call)
