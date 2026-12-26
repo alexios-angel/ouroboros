@@ -4,15 +4,15 @@
 //! objects.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use smallvec::smallvec;
+use smallvec::{SmallVec, smallvec};
 
 use crate::Stop;
 use crate::carried::More;
 use crate::dialect::{compute, constant_of};
 use crate::frame::{keeps, signed};
-use crate::function::{Def, Function, OpId, Operands, ValueId};
+use crate::function::{Def, Function, OpId, ValueId};
 use crate::kinds::INPUT;
-use crate::kinds::opcode::{INT_2COMP, INT_ADD, INT_MULT, INT_SEXT, INT_ZEXT};
+use crate::kinds::opcode::{INT_2COMP, INT_ADD, INT_MULT, INT_SEXT, INT_SUB, INT_ZEXT};
 use crate::number::Number;
 use crate::rules::{at, inputs_of};
 use crate::ssa::Conventions;
@@ -303,11 +303,12 @@ fn weights(
     if value == base {
         return Ok(found);
     }
-    let Some((parts, times)) = parts_of(function, value)?.filter(|_| depth > 0) else {
+    let parts = parts_of(function, value)?;
+    if parts.is_empty() || depth == 0 {
         found.insert(Some(value), 1);
         return Ok(found);
-    };
-    for part in parts {
+    }
+    for (part, times) in parts {
         for (one, step) in weights(function, part, base, depth - 1)? {
             let sum = found.entry(one).or_insert(0);
             let more = step.checked_mul(times).ok_or_else(too_large)?;
@@ -317,25 +318,23 @@ fn weights(
     Ok(found)
 }
 
-/// What a value is the sum of, and how many times that sum it is. None for
+/// What a value is the sum of, each with how many times it counts. Empty for
 /// what is no such sum.
-fn parts_of(function: &Function, value: ValueId) -> Result<Option<(Operands, i64)>, Stop> {
+fn parts_of(function: &Function, value: ValueId) -> Result<SmallVec<[(ValueId, i64); 2]>, Stop> {
     let Some(maker) = function.maker(value) else {
-        return Ok(None);
+        return Ok(smallvec![]);
     };
     let made = &function[maker];
     let first = || at(&made.operands, 0);
     Ok(match made.kind {
-        INT_ADD => Some((smallvec![first()?, at(&made.operands, 1)?], 1)),
-        INT_SEXT | INT_ZEXT => Some((smallvec![first()?], 1)),
-        INT_2COMP => Some((smallvec![first()?], -1)),
+        INT_ADD => smallvec![(first()?, 1), (at(&made.operands, 1)?, 1)],
+        INT_SUB => smallvec![(first()?, 1), (at(&made.operands, 1)?, -1)],
+        INT_SEXT | INT_ZEXT => smallvec![(first()?, 1)],
+        INT_2COMP => smallvec![(first()?, -1)],
         INT_MULT => match function.constant(at(&made.operands, 1)?) {
-            Some(known) => Some((
-                smallvec![first()?],
-                signed(known, function.size_of(value)?)?,
-            )),
-            None => None,
+            Some(known) => smallvec![(first()?, signed(known, function.size_of(value)?)?)],
+            None => smallvec![],
         },
-        _ => None,
+        _ => smallvec![],
     })
 }

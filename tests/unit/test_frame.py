@@ -160,11 +160,12 @@ def test_a_call_that_says_how_much_it_writes_says_what_is_one_object() -> None:
 
 
 def test_an_index_that_begins_past_the_next_address_is_of_one_object_with_it() -> None:
-    def indexed(past: int, by: str = "one") -> list[tuple[int, int]]:
+    def indexed(past: int, by: str = "one", how: str = "add(%low, %past)") -> list[tuple[int, int]]:
         slots = at("line", -96) + at("other", -64) + at("saved", -16) + store("saved", "rdi")
         slots += called("puts", "line", "other") + number("past", past, 4) + number("one", 1, 8)
         index = '%low = "pcode.trunc"(%rdi) : (i64) -> i32\n'
-        index += '%sum = "pcode.int_add"(%low, %past) : (i32, i32) -> i32\n'
+        name, given = how.split("(")
+        index += f'%sum = "pcode.int_{name}"({given} : (i32, i32) -> i32\n'
         index += '%long = "pcode.int_sext"(%sum) : (i32) -> i64\n'
         index += f'%n = "pcode.int_mult"(%long, %{by}) : (i64, i64) -> i64\n'
         return framed(slots + index + add("item", "line", "n") + store("item", "rdi"))
@@ -172,6 +173,9 @@ def test_an_index_that_begins_past_the_next_address_is_of_one_object_with_it() -
     apart, whole = [(-96, 32), (-64, 48)], [(-96, 80)]
     assert indexed(31) == indexed(-32) == indexed(3, "eight") == apart
     assert indexed(32) == indexed(4, "eight") == whole
+    # It may count down from there, but not up from as far below.
+    assert indexed(4, "eight", "sub(%past, %low)") == whole
+    assert indexed(4, "eight", "sub(%low, %past)") == apart
     # What is kept for the caller is in no object.
     assert indexed(4096) == whole
 

@@ -219,18 +219,20 @@ def weights(value: SSAValue, base: SSAValue, depth: int = 12) -> dict[SSAValue |
         return {None: _signed(known, size_of(value))}
     if value is base:
         return found
-    parts, times = [value], 1
+    parts: list[tuple[SSAValue, int]] = []
     if (sides := match(value, "INT_ADD")) is not None:
-        parts = list(sides)
+        parts = [(side, 1) for side in sides]
+    elif (sides := match(value, "INT_SUB")) is not None:
+        parts = [(sides[0], 1), (sides[1], -1)]
     elif (sides := match(value, "INT_SEXT") or match(value, "INT_ZEXT")) is not None:
-        parts = [sides[0]]
+        parts = [(sides[0], 1)]
     elif (sides := match(value, "INT_2COMP")) is not None:
-        parts, times = [sides[0]], -1
+        parts = [(sides[0], -1)]
     elif (sides := match(value, "INT_MULT")) and (known := constant(sides[1])) is not None:
-        parts, times = [sides[0]], _signed(known, size_of(value))
-    if parts == [value] or not depth:
+        parts = [(sides[0], _signed(known, size_of(value)))]
+    if not parts or not depth:
         return {value: 1}
-    for part in parts:
+    for part, times in parts:
         for one, step in weights(part, base, depth - 1).items():
             found[one] = found.get(one, 0) + step * times
     return found
