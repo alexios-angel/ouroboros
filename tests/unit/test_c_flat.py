@@ -501,3 +501,76 @@ def test_a_choice_between_values_of_which_one_changes_nothing_is_a_row_of_tests(
     f.statement(f.assign(x, f.select(f.call("a"), inner, f.const(5)), "+"))
     text = " ".join(f.printed("c_flat").split())
     assert text.endswith("if (!a()) { x += 5; } else if (b()) { x += y; } }")
+
+
+def left_in_the_middle(f: Built, last: Callable[[Built], object]) -> None:
+    f.statement(f.call("r"))
+    with f.branch(f.call("a")):
+        f.jump(c.BreakOp)
+    last(f)
+
+
+def left_deep(f: Built) -> None:
+    f.statement(f.call("s"))
+    with f.branch(f.call("b")):
+        f.jump(c.BreakOp)
+    f.statement(f.call("r"))
+
+
+def two_loops(
+    after: Callable[[Built], object] = lambda f: f.statement(f.call("t")),
+    last: Callable[[Built], object] = lambda f: f.statement(f.call("s")),
+    outer: Callable[[Built], SSAValue] = lambda f: f.const(1),
+    inner: Callable[[Built], SSAValue] = lambda f: f.const(1),
+) -> str:
+    """`while (1) { while (1) { r(); if (a()) break; s(); } t(); }`, or with something else
+    in it."""
+    f = Built()
+    with f.loop(outer(f)):
+        with f.loop(inner(f)):
+            left_in_the_middle(f, last)
+        after(f)
+    return " ".join(f.printed("c_flat").split()).partition("{ ")[2]
+
+
+def asked(f: Built) -> None:
+    with f.branch(f.call("b")):
+        f.statement(f.call("t"))
+
+
+def test_an_endless_loop_that_begins_with_another_is_one_loop() -> None:
+    assert two_loops() == "while (1) { r(); if (a()) { t(); continue; } s(); } }"
+
+
+def test_what_leaves_the_outer_loop_leaves_the_one_loop() -> None:
+    text = two_loops(after=lambda f: f.jump(c.BreakOp))
+    assert text == "while (1) { r(); if (a()) { break; } s(); } }".replace("{ break; }", "break;")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"outer": lambda f: f.call("o")},
+        {"inner": lambda f: f.call("i")},
+        {"last": left_again},
+        {"after": asked},
+    ],
+    ids=["an outer test", "an inner test", "a second way out", "more work after it"],
+)
+def test_two_loops_stay_where_one_would_not_do_the_same_or_be_deeper(
+    changes: dict[str, Any],
+) -> None:
+    assert two_loops(**changes).count("while (") == 2
+
+
+def test_work_as_deep_as_the_rest_of_the_loop_may_stand_deeper() -> None:
+    assert two_loops(after=asked, last=asked).count("while (") == 1
+
+
+def test_a_way_out_from_a_branch_in_the_inner_loop_keeps_both_loops() -> None:
+    f = Built()
+    with f.loop(f.const(1)):
+        with f.loop(f.const(1)), f.branch(f.call("a")):
+            left_deep(f)
+        f.statement(f.call("t"))
+    assert f.printed("c_flat").count("while (") == 2

@@ -40,6 +40,7 @@ from ouroboros.passes.c_variables import (
     away,
     effects,
     emptied,
+    endless,
     last_calls,
     settings,
     swapped,
@@ -452,6 +453,30 @@ def asked_twice(loop: c.WhileOp) -> bool:
     return True
 
 
+def one_loop(loop: c.WhileOp, ends: Set[Operation]) -> bool:
+    """`while (1) { while (1) { r; if (a) break; s; } t; }` as `while (1) { r; if (a) { t;
+    continue; } s; }`, where `t` holds no more than `s`, as it comes to stand deeper."""
+    inner = loop.body.block.first_op
+    if not (isinstance(inner, c.WhileOp) and endless(inner) and endless(loop)):
+        return False
+    ways = jumps(inner, c.BreakOp)
+    guard = ways[0].parent_op() if len(ways) == 1 else None
+    if not only_leaves(guard) or guard.parent_op() is not inner:
+        return False
+    rest = list(loop.body.block.ops)[1:]
+    if sum(nests(op) for top in rest for op in top.walk()) > holding(inner.body.block) - 1:
+        return False
+    Rewriter.erase_op(ways[0])
+    for op in rest:
+        op.detach()
+    guard.then.block.add_ops(rest)
+    if not away(guard.then.block.last_op, ends):
+        guard.then.block.add_op(c.ContinueOp())
+    loop.body.block.insert_ops_before(taken(inner.body.block), inner)
+    Rewriter.erase_op(inner)
+    return True
+
+
 def asked_last(loop: c.DoOp) -> bool:
     """`do { s; if (!b) break; } while (a);` as `do { s; } while (b && a);`."""
     guard = loop.body.block.last_op
@@ -474,7 +499,9 @@ def flattened(op: Operation, ends: Set[Operation]) -> bool:
             return True
         return one_value(op) or either(op, ends) or second(op)
     if isinstance(op, c.WhileOp | c.ForOp):
-        return asked_first(op) or (isinstance(op, c.WhileOp) and asked_twice(op))
+        return asked_first(op) or (
+            isinstance(op, c.WhileOp) and (asked_twice(op) or one_loop(op, ends))
+        )
     return isinstance(op, c.DoOp) and asked_last(op)
 
 
