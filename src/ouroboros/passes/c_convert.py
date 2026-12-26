@@ -37,6 +37,7 @@ from ouroboros.passes.prototype import library_function
 
 INT = c.IntType.of(32, True)
 VOID = c.PointerType(c.VoidType())
+BYTES = c.PointerType(c.IntType.of(8))
 # Operators whose low bits depend on the low bits of their sides alone.
 LOW = frozenset({"+", "-", "*", "&", "|", "^"})
 JOINS = frozenset({"&&", "||"})
@@ -96,6 +97,13 @@ def plain(kind: Attribute) -> Attribute:
     if isinstance(kind, c.FunctionType):
         return c.FunctionType(plain(kind.returns), ArrayAttr(plain(one) for one in kind.params))
     return kind
+
+
+def is_global_array(value: SSAValue) -> bool:
+    """Whether a value is where an array of the program begins."""
+    read = value.owner
+    named = isinstance(read, c.ReadOp) and isinstance(read.place.owner, c.NameOp)
+    return named and isinstance(c.bare(c.held(read.place)), c.ArrayType)
 
 
 def alike(given: Attribute, wanted: Attribute, cplusplus: bool) -> bool:
@@ -283,6 +291,8 @@ class Converter:
         elif is_pointer(wanted):
             nothing = isinstance(value.owner, c.ConstOp) and value.owner.value.data == 0
             same = is_pointer(given.kind) and alike(given.kind, wanted, self.cplusplus)
+            # What a global's elements are is settled by every use of it, so each says its own.
+            same = same and not (is_global_array(value) and plain(wanted) == BYTES)
             if not nothing and not same:
                 self.address(op, index)
                 self.cast(op, index, wanted)

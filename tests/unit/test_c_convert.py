@@ -726,6 +726,25 @@ def test_a_variable_starts_as_what_goes_into_it() -> None:
     assert "uint8_t *a[2] = {(uint8_t *)x, 0};" in text and "uint32_t *b = (uint32_t *)x;" in text
 
 
+def test_a_global_array_is_handed_on_as_bytes_with_a_cast() -> None:
+    """What its elements are is settled by the whole program, once every function is written."""
+    f = Built()
+    v = Terms(f)
+
+    def table() -> Term:
+        place = v.name("table", c.LValueType(c.ArrayType(U8, IntAttr(36)))).value
+        return Term(f, f.add(c.ReadOp(operands=[place], result_types=[BYTES])))
+
+    f.statement(v.let("p", table()).value)
+    f.statement(v.let("x", v.call("memset", table())).value)
+    f.statement(v.let("p", v.name("next", BYTES)).value)
+    assert [line.strip() for line in converted(f).splitlines()[-4:-1]] == [
+        "p = (uint8_t *)table;",
+        "x = (uint64_t)memset(table);",
+        "p = next;",
+    ]
+
+
 def test_a_variable_that_is_only_read_is_no_larger_than_it_starts() -> None:
     """`uint8_t few = 3;`, and `few + 250`, which no byte is too small for unless `few` is
     set again."""
