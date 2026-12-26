@@ -374,11 +374,16 @@ def name_frame(
     into it is then made from, and where a loop over it ends."""
     entry = region.first_block
     assert entry is not None and entry.first_op is not None
+    named = []
     for start, extent in frame:
         properties = {"offset": IntAttr(start), "size": IntAttr(extent)}
         made = high.VarOp.build(properties=properties, result_types=[next(iter(addresses)).type])
         entry.insert_op_before(made, entry.first_op)
+        named.append(made)
+    # An address that is counted from one object may lie in another.
+    for made in named:
         end_at(made, addresses, ends)
+    for (start, extent), made in zip(frame, named, strict=True):
         inside = [
             (value, offset - start)
             for value, offset in addresses.items()
@@ -418,16 +423,19 @@ class Slots:
         # The uses of an address that only say where a loop over an object before it ends,
         # with where that loop began.
         self.ends: list[tuple[Use, int]] = []
+        loaded: dict[int, int] = {}
+        taken: list[tuple[Use, int]] = []
         for use, offset in self.uses():
             op = use.operation
             if isinstance(op, LoadOp) and use.index == 0:
                 self.direct[offset] = max(self.direct.get(offset, 0), size_of(op.result))
+                loaded[offset] = max(loaded.get(offset, 0), size_of(op.result))
             elif isinstance(op, StoreOp) and use.index == 0:
                 self.direct[offset] = max(self.direct.get(offset, 0), size_of(op.value))
             elif (began := self.ended(use, offset)) is not None:
                 self.ends.append((use, began))
             elif not (op.results and op.results[0] in self.addresses):
-                self.escaped.add(offset)
+                taken.append((use, offset))
         # Where the caller's registers and the stack guard are kept, no object of
         # the function's own reaches: the compiler puts them above the locals.
         self.kept = kept | {at for value, at in self.addresses.items() if _keeps(value, pointer)}
@@ -436,7 +444,23 @@ class Slots:
         for use, began in self.ends:
             end = self.addresses[use.operation.operands[use.index]]
             self.walked[began] = max(self.walked.get(began, end), end)
+        self.escaped, before = self.before_objects(taken, loaded)
+        self.ends += before
         self.ordered = sorted(self.escaped | self.kept | set(self.walked.values()))
+
+    def before_objects(
+        self, taken: list[tuple[Use, int]], loaded: dict[int, int]
+    ) -> tuple[set[int], list[tuple[Use, int]]]:
+        """Where the objects are whose addresses are taken, and the uses of the address one
+        byte before one, with where that is: `p = line - 1`. It is of that object and not of
+        the one it lies in, where that is a number, which is read whole."""
+        places = {at for _, at in taken}
+        before = {
+            at
+            for at in places - self.direct.keys()
+            if at + 1 in places and any(start < at < start + size for start, size in loaded.items())
+        }
+        return places - before, [(use, at + 1) for use, at in taken if at in before]
 
     def ended(self, use: Use, offset: int) -> int | None:
         """Where a loop began that goes on until its pointer is the address of a use: what

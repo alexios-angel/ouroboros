@@ -212,6 +212,7 @@ impl Slots {
     ) -> Result<Self, Stop> {
         let mut direct: FxHashMap<i64, u32> = FxHashMap::default();
         let mut escaped = BTreeSet::new();
+        let mut loaded = Vec::new();
         for (value, offset) in &addresses.found {
             if keeps(function, *value, conventions)? {
                 kept.insert(*offset);
@@ -221,6 +222,9 @@ impl Slots {
                 if let Some(size) = direct_access(function, reader)? {
                     let widest = direct.entry(*offset).or_insert(0);
                     *widest = size.max(*widest);
+                    if op.kind == LOAD {
+                        loaded.push((*offset, i64::from(size)));
+                    }
                 } else if matches!(op.kind, INT_EQUAL | INT_NOTEQUAL | INT_LESS | INT_LESSEQUAL) {
                     // `ended`: it may be where a loop over the object before it ends.
                     return Err(Stop::NotRepeated("a stack address that is compared"));
@@ -229,6 +233,16 @@ impl Slots {
                     escaped.insert(*offset);
                 }
             }
+        }
+        // `before_objects`: it may be right before the object after that number.
+        let is_before = |at: &i64| {
+            let mut numbers = loaded.iter();
+            escaped.contains(&(at + 1))
+                && !direct.contains_key(at)
+                && numbers.any(|(start, size)| start < at && *at < start + size)
+        };
+        if escaped.iter().any(is_before) {
+            return Err(Stop::NotRepeated("a stack address inside a number"));
         }
         let ordered = escaped.union(&kept).copied().collect();
         let called = conventions.extra_pop == CALLED && conventions.pointer.size == 8;
@@ -1063,6 +1077,25 @@ mod tests {
             let stop = Stop::NotRepeated("a stack address that is compared");
             assert_eq!(found, Err(stop));
         }
+    }
+
+    #[test]
+    fn a_stack_address_inside_a_number_is_left_to_the_python() {
+        let taken_at = |offset, after| {
+            let (mut build, block, pointer) = entered();
+            let number = slot(&mut build, block, pointer, -16);
+            let read = build.op(block, LOAD, &[number], QUAD);
+            for one in [offset, after] {
+                let address = slot(&mut build, block, pointer, one);
+                store(&mut build, block, read, address);
+            }
+            ret(&mut build, block, &[]);
+            recovered(&mut build.done(), &conventions())
+        };
+        let stop = Stop::NotRepeated("a stack address inside a number");
+        assert_eq!(taken_at(-9, -8), Err(stop));
+        // Nothing begins right after the first, and the second is that number's own.
+        assert!(taken_at(-10, -8).is_ok() && taken_at(-16, -8).is_ok());
     }
 
     #[test]

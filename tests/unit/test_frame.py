@@ -243,6 +243,24 @@ def test_an_address_no_loop_goes_on_to_is_an_object() -> None:
     assert framed(either) == [(-96, 16), (-80, 16), (-64, 48)]
 
 
+def test_an_address_right_before_an_object_is_counted_from_it() -> None:
+    """`p = line - 1` lies in the number before `line`, which is no part of that array."""
+    slots = at("count", -84) + at("before", -81) + at("line", -80)
+    read = '%n = "pcode.load"(%count) : (i64) -> i32\n'
+    kept = called("puts", "before") + called("scanf", "count")
+    region, frame_of = recovered(slots + read + kept + called("puts", "line"))
+    assert frame_of == [(-84, 4), (-80, 80)]
+    [first, *_] = [op for op in region.walk() if op.name == "high.call"]
+    sides = match(first.operands[0], "INT_ADD")
+    assert sides is not None and constant(sides[1]) == (1 << 64) - 1
+    assert isinstance(sides[0].owner, VarOp) and sides[0].owner.offset.data == -80
+    # Bytes no number is read from may be an array of their own, and where no object begins
+    # right after it, it is an address in the one it is in.
+    assert framed(slots + kept + called("puts", "line")) == [(-84, 3), (-81, 1), (-80, 80)]
+    assert framed(slots + read + kept) == [(-84, 84)]
+    assert framed(slots + read + called("puts", "before")) == [(-84, 84)]
+
+
 def is_pointer(op: Operation) -> bool:
     return isinstance(op, InputOp) and op.varnode.key == RSP
 
