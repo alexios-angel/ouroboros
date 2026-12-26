@@ -31,8 +31,8 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, ReturnOp, StoreOp, compute, int_type
 from ouroboros.dialects.upstream import IndexCastUIOp
-from ouroboros.passes.clike.evaluate import fit
 from ouroboros.passes.clike.idioms import keeps_every, straight
+from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.clike.pointers import INT
 from ouroboros.passes.clike.variables import Lives, unset_at
 from ouroboros.passes.context import FunctionContext

@@ -136,6 +136,10 @@ class NamedType(ParametrizedAttribute, TypeAttribute):
     canonical: Attribute
 
 
+# What an address is called through: C has no type for code of unknown shape.
+CODE = PointerType(NamedType(StringAttr("code"), VoidType()))
+
+
 @irdl_attr_definition
 class LValueType(ParametrizedAttribute, TypeAttribute):
     """The type of a place that holds a value of type `of`."""
@@ -401,6 +405,11 @@ class NameOp(IRDLOperation):
     traits = traits_def(Pure())
 
 
+# How the names begin of what was in a register or on the stack when the function was
+# entered and is no parameter: a variable nothing was put in.
+UNSET = ("in_", "stack_", "uninit_")
+
+
 @irdl_op_definition
 class UndefinedOp(IRDLOperation):
     """A value nothing gave."""
@@ -521,6 +530,10 @@ class BinaryOp(IRDLOperation):
     result = result_def()
 
     traits = traits_def(Pure())
+
+
+# The comparison that is true exactly when another is false.
+OPPOSITE = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 
 
 @irdl_op_definition

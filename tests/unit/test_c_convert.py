@@ -24,7 +24,7 @@ from ouroboros.codegen.c_printer import c_type
 from ouroboros.core.registry import registry
 from ouroboros.dialects import clike, cs
 from ouroboros.passes.c.convert import literal, literal_type, written_type
-from ouroboros.passes.clike.evaluate import COMPARE, Kind, common, divided, fit, promoted
+from ouroboros.passes.clike.numbers import COMPARE, Kind, common, divided, fit, promoted
 
 CONTEXT = SimpleNamespace(
     analysis=SimpleNamespace(program=None, pointer_size=8), options={}, notes={}

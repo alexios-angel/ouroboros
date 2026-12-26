@@ -30,8 +30,8 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike, cs
+from ouroboros.dialects.clike import CODE
 from ouroboros.passes.clike.counted import binary, load, put, read_later, walks
-from ouroboros.passes.clike.evaluate import fit, takes, typed
 from ouroboros.passes.clike.fills import filled, numbers_read
 from ouroboros.passes.clike.idioms import (
     bits,
@@ -44,7 +44,9 @@ from ouroboros.passes.clike.idioms import (
     same,
     tree,
 )
+from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.clike.pointers import handed_on, size_of
+from ouroboros.passes.clike.signatures import takes, typed
 from ouroboros.passes.clike.variables import (
     assignment,
     away,
@@ -56,7 +58,6 @@ from ouroboros.passes.clike.variables import (
     work_of,
 )
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.to_clike import CODE
 
 # The comparisons a choice of the smaller or the larger is made by, and whether each,
 # true, says its left side is the smaller.

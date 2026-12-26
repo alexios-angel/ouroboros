@@ -24,6 +24,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
+from ouroboros.abi.libraries import library_function
 from ouroboros.analysis.objects import NEAR, PAGE, Object, counted_from, ended_at, object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_pass
@@ -49,7 +50,7 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.graph.cfg_to_scf import predecessors
 from ouroboros.passes.pcode.frame import carried
-from ouroboros.passes.pcode.prototype import by_header, c_string, library_function
+from ouroboros.passes.pcode.prototype import by_header, c_string
 from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.passes.pcode.simplify import simplify
 from ouroboros.passes.pcode.ssa import INT_ADD, PIECE, SUBPIECE

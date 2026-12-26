@@ -40,7 +40,7 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
-from ouroboros.passes.c.convert import UNSET
+from ouroboros.dialects.clike import UNSET
 from ouroboros.passes.clike.build import TreeBuilder
 from ouroboros.passes.clike.counted import declared
 from ouroboros.passes.clike.idioms import LOOPS, expression, jumps, number, target, variable

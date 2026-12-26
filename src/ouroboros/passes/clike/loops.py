@@ -14,7 +14,7 @@ from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.evaluate import COMPARE, fit
+from ouroboros.dialects.clike import OPPOSITE
 from ouroboros.passes.clike.idioms import (
     MIRRORED,
     STEPS,
@@ -34,6 +34,7 @@ from ouroboros.passes.clike.idioms import (
     untouched,
     variable,
 )
+from ouroboros.passes.clike.numbers import COMPARE, fit
 from ouroboros.passes.clike.variables import (
     Lives,
     apart,
@@ -51,7 +52,6 @@ from ouroboros.passes.clike.variables import (
     written_at,
 )
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.statements import OPPOSITE
 
 # The most operations that are written twice so that a loop has a test.
 TWICE = 24

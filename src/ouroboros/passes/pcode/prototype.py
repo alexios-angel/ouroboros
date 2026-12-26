@@ -131,14 +131,6 @@ def by_header(name: str | None) -> Function | None:
     return described
 
 
-def library_function(program: ProgramDB, name: str) -> Function | None:
-    """The library function a call of `name` goes to. None where that is one of the
-    program's own."""
-    function = program.function_named(name)
-    own = function is not None and not function.thunk
-    return None if own else interfaces().functions.get(name)
-
-
 def counted_by(
     program: ProgramDB, name: str | None, signature: dict[str, Any] | None
 ) -> tuple[int, int, int]:

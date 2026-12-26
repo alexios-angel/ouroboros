@@ -65,8 +65,6 @@ OPERATORS: dict[str, tuple[str, bool]] = {
     "FLOAT_NOTEQUAL": ("!=", False), "FLOAT_LESS": ("<", False),
     "FLOAT_LESSEQUAL": ("<=", False),
 }  # fmt: skip
-# The comparison that is true exactly when another is false.
-OPPOSITE = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 # Operations that read their inputs as signed numbers, and their unsigned twins.
 SIGNED_READS = frozenset(
     {"INT_SLESS", "INT_SLESSEQUAL", "INT_SDIV", "INT_SREM", "INT_SRIGHT", "INT_SEXT", "INT2FLOAT"}

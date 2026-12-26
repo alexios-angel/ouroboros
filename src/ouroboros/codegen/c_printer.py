@@ -25,6 +25,7 @@ from ouroboros.codegen.printer import (
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import register_emitter
 from ouroboros.dialects import high
+from ouroboros.dialects.clike import UNSET
 from ouroboros.dialects.pcode import InputOp, constant
 from ouroboros.passes.context import FunctionContext
 
@@ -37,9 +38,6 @@ HELPERS = {
 
 # How many bits wide the whole numbers are that C has types for.
 WIDTHS = (8, 16, 32, 64, 128)
-# How the names begin of what was in a register or on the stack when the function was
-# entered and is no parameter: a variable nothing was put in.
-UNSET = ("in_", "stack_", "uninit_")
 # The types C's standard gives what `main` is passed. A compiler takes no others.
 OF_MAIN = {"param_1": "int", "param_2": "char **", "param_3": "char **"}
 

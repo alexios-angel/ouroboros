@@ -18,7 +18,6 @@ from ouroboros.codegen.printer import (
     BINARY,
     EQUALITY,
     INDENT,
-    OPPOSITE,
     PRIMARY,
     UNARY,
     Printer,
@@ -27,6 +26,7 @@ from ouroboros.codegen.printer import (
     quote,
 )
 from ouroboros.core.registry import register_emitter
+from ouroboros.dialects.clike import OPPOSITE
 from ouroboros.dialects.pcode import BranchIndOp, Compute, ReturnOp, opcode_of
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.types import OPCODES

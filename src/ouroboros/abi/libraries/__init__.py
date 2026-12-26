@@ -20,6 +20,8 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
+from ouroboros.db.program import ProgramDB
+
 # The headers of what C defines for numbers of any type, by how the names begin.
 GENERIC = {"atomic_": "stdatomic.h", "stdc_": "stdbit.h"}
 # How the names begin of what needs no declaration, and takes each argument as it is.
@@ -221,3 +223,11 @@ def interfaces() -> Interfaces:
         _add(profiles, ((n, _profile_of(library, n, seen)) for n, seen in data["profiles"].items()))
         _add(variables, _variables_of(data))
     return Interfaces(others | functions, profiles, variables)
+
+
+def library_function(program: ProgramDB, name: str) -> Function | None:
+    """The library function a call of `name` goes to. None where that is one of the
+    program's own."""
+    function = program.function_named(name)
+    own = function is not None and not function.thunk
+    return None if own else interfaces().functions.get(name)

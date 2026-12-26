@@ -18,7 +18,6 @@ from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.evaluate import ARITHMETIC, fit
 from ouroboros.passes.clike.idioms import (
     bits,
     compound,
@@ -34,6 +33,7 @@ from ouroboros.passes.clike.idioms import (
 )
 from ouroboros.passes.clike.leaps import leapt
 from ouroboros.passes.clike.loops import always_works, equal, meets, set_inside, statements_before
+from ouroboros.passes.clike.numbers import ARITHMETIC, fit
 from ouroboros.passes.clike.parts import nests
 from ouroboros.passes.clike.variables import (
     Live,

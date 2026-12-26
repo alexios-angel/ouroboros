@@ -16,7 +16,6 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.c_printer import (
     HELPERS,
-    UNSET,
     bits_of_real,
     c_type,
     identifier,
@@ -48,6 +47,7 @@ from ouroboros.codegen.printer import (
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import PluginError, register_emitter
 from ouroboros.dialects import clike, cs
+from ouroboros.dialects.clike import UNSET
 from ouroboros.passes.c.convert import is_mask, literal
 from ouroboros.passes.context import FunctionContext
 

@@ -29,10 +29,11 @@ from xdsl.dialects import arith, cf, func, scf, ub
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
-from ouroboros.abi.libraries import Function
+from ouroboros.abi.libraries import Function, library_function
 from ouroboros.core import floating
 from ouroboros.core.languages import Target
 from ouroboros.dialects import high
+from ouroboros.dialects.clike import OPPOSITE
 from ouroboros.dialects.pcode import (
     NUMBER_OF,
     BoolOp,
@@ -54,12 +55,10 @@ from ouroboros.dialects.pcode import (
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.pcode.merge import identity_loop
-from ouroboros.passes.pcode.prototype import library_function
 from ouroboros.passes.pcode.rules import match
 from ouroboros.passes.pcode.statements import (
     CALLS,
     OPERATORS,
-    OPPOSITE,
     REAL_READS,
     SCALARS,
     Statements,

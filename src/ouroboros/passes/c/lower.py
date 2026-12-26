@@ -28,6 +28,7 @@ from xdsl.dialects.builtin import (
 from xdsl.dialects.builtin import i1 as TRUTH
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
+from ouroboros.abi.libraries import library_function
 from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
@@ -60,7 +61,6 @@ from ouroboros.loaders.c_types import (
 from ouroboros.passes.c.source import Unsupported, described, types_of
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pcode.lift import module_of
-from ouroboros.passes.pcode.prototype import library_function
 from ouroboros.passes.pcode.simplify import simplify
 from ouroboros.passes.pcode.ssa import promote
 from ouroboros.sleigh.types import OPCODE_NUMBERS

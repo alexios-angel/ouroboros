@@ -16,11 +16,11 @@ from xdsl.rewriter import Rewriter
 
 import ouroboros.abi.printf as printf
 from ouroboros.abi import prototypes
+from ouroboros.abi.libraries import library_function
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike, cs
+from ouroboros.dialects.clike import OPPOSITE
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.prototype import library_function
-from ouroboros.passes.pcode.statements import OPPOSITE
 
 # Operators C has a compound assignment for, and those whose sides can change places.
 COMPOUND = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})

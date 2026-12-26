@@ -20,7 +20,6 @@ from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.evaluate import fit
 from ouroboros.passes.clike.idioms import (
     LOOPS,
     before_cast,
@@ -38,6 +37,7 @@ from ouroboros.passes.clike.idioms import (
     turned_test,
     variable,
 )
+from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.context import FunctionContext
 
 # What does something when an expression is worked out.

@@ -24,16 +24,16 @@ from xdsl.dialects.builtin import ArrayAttr, Builtin, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, SSAValue
 from xdsl.parser import Parser
 
-from ouroboros.abi.libraries import BUILT_IN, Function
+from ouroboros.abi.libraries import BUILT_IN, Function, library_function
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike, cs
-from ouroboros.passes.clike.evaluate import REAL, Kind, common, promoted, stored
-from ouroboros.passes.clike.evaluate import typed as sized
+from ouroboros.dialects.clike import CODE, UNSET
 from ouroboros.passes.clike.idioms import read_of
+from ouroboros.passes.clike.numbers import REAL, Kind, common, promoted
+from ouroboros.passes.clike.signatures import stored
+from ouroboros.passes.clike.signatures import typed as sized
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.prototype import library_function
-from ouroboros.passes.pcode.to_clike import CODE
 
 INT = clike.IntType.of(32, True)
 VOID = clike.PointerType(clike.VoidType())
@@ -735,11 +735,6 @@ class Converter:
         clike.CastOp: casted, clike.SelectOp: select, clike.CallOp: call,
         clike.IntrinsicOp: intrinsic, cs.ApplyOp: apply, cs.SwapOp: itself,
     }  # fmt: skip
-
-
-# How the names begin of what was in a register or on the stack when the function was
-# entered and is no parameter: a variable nothing was put in.
-UNSET = ("in_", "stack_", "uninit_")
 
 
 def is_mask(op: clike.ConstOp) -> bool:

@@ -21,9 +21,9 @@ from xdsl.rewriter import Rewriter
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.build import TreeBuilder
 from ouroboros.passes.clike.counted import copy_of, positive, times
-from ouroboros.passes.clike.evaluate import fit
 from ouroboros.passes.clike.idioms import bits, expression, number, reads, tree, variable
 from ouroboros.passes.clike.loops import always_works, sets
+from ouroboros.passes.clike.numbers import fit
 from ouroboros.passes.clike.pointers import INT
 from ouroboros.passes.clike.variables import assignment, uncast
 

@@ -22,6 +22,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import Constants, interfaces
 from ouroboros.dialects import clike, high
+from ouroboros.dialects.clike import CODE, OPPOSITE
 from ouroboros.dialects.pcode import (
     NUMBER_OF,
     BoolOp,
@@ -47,7 +48,6 @@ from ouroboros.passes.pcode.rules import match
 from ouroboros.passes.pcode.statements import (
     CALLS,
     OPERATORS,
-    OPPOSITE,
     REAL_READS,
     SCALARS,
     Statements,
@@ -60,8 +60,6 @@ from ouroboros.passes.pcode.statements import (
 from ouroboros.passes.pcode.types import called_as
 from ouroboros.sleigh.types import OPCODES
 
-# What an address is called through: C has no type for code of unknown shape.
-CODE = clike.PointerType(clike.NamedType(StringAttr("code"), clike.VoidType()))
 # Signed operators whose result is read back as an unsigned number.
 SIGNED_RESULTS = frozenset({"/", "%", ">>"})
 _ENDS_A_BODY = (scf.YieldOp, scf.ConditionOp, func.ReturnOp)

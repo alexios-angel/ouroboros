@@ -20,8 +20,8 @@ from ouroboros.codegen.printer import decimal
 from ouroboros.core.floating import encode, operate, read
 from ouroboros.dialects.high import High
 from ouroboros.dialects.pcode import CallOp, Pcode, ReturnOp, size_of
-from ouroboros.passes.clike.evaluate import REAL as REAL_KIND
-from ouroboros.passes.clike.evaluate import converted, real_operated
+from ouroboros.passes.clike.numbers import REAL as REAL_KIND
+from ouroboros.passes.clike.numbers import converted, real_operated
 from ouroboros.passes.pcode.lanes import take_from_lanes
 from ouroboros.passes.pcode.prototype import (
     AS_SET,

@@ -58,19 +58,10 @@ from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import clike, cs
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.emulation.vm import INDIRECT, RETURNED, VM
-from ouroboros.passes.clike.evaluate import (
-    REAL,
-    Answer,
-    Kind,
-    Machine,
-    Memory,
-    Ran,
-    callee_named,
-    clobber,
-    fit,
-    own,
-)
+from ouroboros.passes.clike.evaluate import Answer, Machine, Memory, Ran, clobber, own
 from ouroboros.passes.clike.idioms import LOOPS, drop, jumps, onward, target
+from ouroboros.passes.clike.numbers import REAL, Kind, fit
+from ouroboros.passes.clike.signatures import callee_named
 from ouroboros.passes.clike.variables import (
     Copies,
     assignment,
