@@ -8,7 +8,7 @@ import pytest
 from tests.unit.test_clike_passes import Built
 from xdsl.ir import SSAValue
 
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.passes.clike.variables import Lives
 
 Test = Callable[["Asking"], SSAValue]
@@ -29,8 +29,10 @@ class Asking(Built):
         return self.assign(self.x, self.const(1))
 
     def denied(self, value: SSAValue) -> SSAValue:
-        properties = {"op": c.StringAttr("!")}
-        return self.add(c.UnaryOp(operands=[value], properties=properties, result_types=[c.BOOL]))
+        properties = {"op": clike.StringAttr("!")}
+        return self.add(
+            clike.UnaryOp(operands=[value], properties=properties, result_types=[clike.BOOL])
+        )
 
     def needs(self, test: Test, reads: str) -> bool:
         """Whether `x` is needed before the `if`, whose arms in `reads` read it."""
@@ -38,7 +40,7 @@ class Asking(Built):
             if "then" in reads:
                 self.statement(self.call("s", self.read(self.x)))
         branch = self.block.last_op
-        assert isinstance(branch, c.IfOp)
+        assert isinstance(branch, clike.IfOp)
         if "else" in reads:
             with self.inside(branch.otherwise.block):
                 self.statement(self.call("s", self.read(self.x)))

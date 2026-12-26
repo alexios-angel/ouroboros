@@ -11,8 +11,8 @@ from tests.unit.test_clike_passes import U32, Built, jumping
 from tests.unit.test_to_clike import high
 from xdsl.ir import SSAValue
 
-from ouroboros.dialects import c
-from ouroboros.dialects.c import NameOp
+from ouroboros.dialects import clike
+from ouroboros.dialects.clike import NameOp
 
 Made = Callable[["Turn"], SSAValue]
 
@@ -26,8 +26,10 @@ class Turn(Built):
 
     def named(self) -> SSAValue:
         """What the program keeps in `g`."""
-        properties = {"text": c.StringAttr("g")}
-        return self.read(self.add(NameOp(properties=properties, result_types=[c.LValueType(U32)])))
+        properties = {"text": clike.StringAttr("g")}
+        return self.read(
+            self.add(NameOp(properties=properties, result_types=[clike.LValueType(U32)]))
+        )
 
     def step(self, place: SSAValue, op: str = "-") -> SSAValue:
         return self.assign(place, self.const(1), op)
@@ -38,7 +40,7 @@ class Turn(Built):
             self.statement(self.assign(self.y, self.call("t")))
             asked = self.binary("==", self.read(self.y), self.const(7)) if not test else test(self)
             with self.branch(asked):
-                self.jump(c.BreakOp)
+                self.jump(clike.BreakOp)
             for each in last:
                 self.statement(each(self))
         self.returning(after(self) if after else self.const(0))
@@ -108,7 +110,7 @@ def test_a_test_of_a_sum_asks_of_what_its_counter_is_next() -> None:
 
     # Bits that are cut off are cut off either way, those that are added are not.
     def low(f: Turn) -> SSAValue:
-        return f.add(c.CastOp(operands=[x(f)], result_types=[c.IntType.of(8)]))
+        return f.add(clike.CastOp(operands=[x(f)], result_types=[clike.IntType.of(8)]))
 
     assert left(lambda f: more(low(f), f, 1), up) == "} while ((uint8_t)x++ + 1 <= 90);"
     # A difference is no sum.
@@ -162,9 +164,9 @@ def ahead(
         for each in late:
             f.statement(each(f))
         with f.branch(test(f) if test else f.binary("==", f.read(f.y), f.const(7))):
-            f.jump(c.BreakOp)
+            f.jump(clike.BreakOp)
         if again:
-            jumping(f, f.x, c.BreakOp)
+            jumping(f, f.x, clike.BreakOp)
         f.statement(f.call("s", f.read(f.x)))
     f.returning(after(f) if after else f.const(0))
     text = " ".join(f.printed("c_operators", "c_loops").split())
@@ -203,8 +205,8 @@ def test_what_both_ways_begin_with_is_worked_out_on_each() -> None:
 def test_a_loop_that_begins_with_its_test_has_one_already() -> None:
     f = Turn()
     with f.loop(f.const(1)):
-        jumping(f, f.y, c.BreakOp)
-        jumping(f, f.y, c.BreakOp)
+        jumping(f, f.y, clike.BreakOp)
+        jumping(f, f.y, clike.BreakOp)
         f.statement(f.assign(f.x, f.const(5)))
     assert "while (!y) { if (y) break; x = 5; }" in " ".join(f.printed("c_loops").split())
 
@@ -320,7 +322,7 @@ def reading(f: Turn) -> None:
     f.statement(f.assign(f.x, f.call("t")))
     with f.loop(f.const(1)):
         with f.branch(f.read(f.y)):
-            f.jump(c.BreakOp)
+            f.jump(clike.BreakOp)
         f.statement(f.call("u"))
 
 
@@ -351,10 +353,10 @@ def test_a_way_out_by_name_is_a_loops_test_too() -> None:
             f.leap("L")
 
     def out(f: Turn) -> None:
-        jumping(f, f.x, c.BreakOp)
+        jumping(f, f.x, clike.BreakOp)
 
     def label(f: Turn) -> None:
-        f.block.add_op(c.LabelOp(properties={"label": c.StringAttr("L")}))
+        f.block.add_op(clike.LabelOp(properties={"label": clike.StringAttr("L")}))
 
     assert left(back, s) == "while (!x) { s(); } return 4; }"
     assert left(leap, s) == "while (!x) { s(); } goto L; }"
@@ -381,7 +383,7 @@ def test_a_loop_ahead_is_compared_as_it_was_written() -> None:
     def skipping(f: Turn) -> None:
         with f.loop(f.const(1)):
             with f.branch(f.read(f.y)):
-                f.jump(c.BreakOp)
+                f.jump(clike.BreakOp)
             f.statement(f.assign(f.x, f.call("t")))
 
     def first(f: Turn) -> None:
@@ -412,7 +414,7 @@ def test_a_loop_that_goes_on_past_its_end_stays() -> None:
 
     def going_on(f: Turn) -> SSAValue:
         with f.branch(f.read(f.y)):
-            f.jump(c.ContinueOp)
+            f.jump(clike.ContinueOp)
         return f.read(f.x)
 
     assert twice(reading, reading, first=going_on).startswith("x = t();")
@@ -424,7 +426,7 @@ def test_a_way_out_is_not_written_once_for_two_loops() -> None:
     def leaving(f: Turn) -> None:
         f.statement(f.call("s"))
         with f.branch(f.read(f.x)):
-            f.jump(c.BreakOp)
+            f.jump(clike.BreakOp)
 
     f = Turn()
     with f.loop(f.const(1)):
@@ -440,24 +442,24 @@ def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
     statements are one where neither place reaches into the other."""
 
     def joined(a: int, b: int, other: bool = False) -> bool:
-        f, wide = Turn(), c.IntType.of(64)
+        f, wide = Turn(), clike.IntType.of(64)
         p, q = f.local("p", wide), f.local("q", wide)
 
         def slot(base: SSAValue, past: int) -> SSAValue:
-            total = c.BinaryOp(
+            total = clike.BinaryOp(
                 operands=[f.read(base), f.const(past % 2**64, wide)],
-                properties={"op": c.StringAttr("+")},
+                properties={"op": clike.StringAttr("+")},
                 result_types=[wide],
             )
-            pointer = c.CastOp(operands=[f.add(total)], result_types=[c.PointerType(U32)])
-            place = c.DerefOp(operands=[f.add(pointer)], result_types=[c.LValueType(U32)])
+            pointer = clike.CastOp(operands=[f.add(total)], result_types=[clike.PointerType(U32)])
+            place = clike.DerefOp(operands=[f.add(pointer)], result_types=[clike.LValueType(U32)])
             return f.add(place)
 
         with f.loop(f.const(1)):
             f.statement(f.assign(slot(p, a), f.read(f.x)))
             asked = f.read(slot(p, a))
             with f.branch(f.binary("==", asked, f.read(slot(q if other else p, b)))):
-                f.jump(c.BreakOp)
+                f.jump(clike.BreakOp)
             f.statement(f.call("s"))
         return "while (1)" not in f.printed("c_operators", "c_loops")
 
@@ -465,7 +467,7 @@ def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
     assert not (joined(8, 10) or joined(8, 5) or joined(0, -2) or joined(8, 12, other=True))
 
 
-U64 = c.IntType.of(64)
+U64 = clike.IntType.of(64)
 
 
 class Count(Turn):
@@ -477,8 +479,8 @@ class Count(Turn):
         if wide:
             self.x = self.local("w", U64)
 
-    def cast(self, value: SSAValue, kind: c.IntType) -> SSAValue:
-        return self.add(c.CastOp(operands=[value], result_types=[kind]))
+    def cast(self, value: SSAValue, kind: clike.IntType) -> SSAValue:
+        return self.add(clike.CastOp(operands=[value], result_types=[kind]))
 
     def more(self, by: int, op: str = "+") -> SSAValue:
         return self.binary(op, self.read(self.x), self.const(by))
@@ -489,7 +491,7 @@ class Count(Turn):
             for each in made:
                 self.statement(each(self))
             with self.branch(test(self)):
-                self.jump(c.BreakOp)
+                self.jump(clike.BreakOp)
             self.statement(last(self))
         self.returning(after(self) if after else self.const(0))
         text = " ".join(self.printed("c_operators", "c_loops").split())
@@ -579,23 +581,23 @@ def pointed(more: Callable[[Turn, SSAValue], None] | None = None, plain: bool = 
     """`while (1) { s(p); n = p + 4; if (n == q) break; p = n; } return p;`, with `more` of `n`
     in the loop. The sum is of items, or where it is not `plain` of bytes."""
     f = Turn()
-    kind = c.PointerType(U32)
+    kind = clike.PointerType(U32)
     p, q, n = (f.local(name, kind) for name in "pqn")
     with f.loop(f.const(1)):
         f.statement(f.call("s", f.read(p)))
-        total = c.BinaryOp(
+        total = clike.BinaryOp(
             operands=[f.read(p), f.const(4)],
-            properties={"op": c.StringAttr("+")},
-            result_types=[kind if plain else c.IntType.of(64)],
+            properties={"op": clike.StringAttr("+")},
+            result_types=[kind if plain else clike.IntType.of(64)],
         )
         value = f.add(total)
         if not plain:
-            value = f.add(c.CastOp(operands=[value], result_types=[kind]))
+            value = f.add(clike.CastOp(operands=[value], result_types=[kind]))
         f.statement(f.assign(n, value))
         if more:
             more(f, n)
         with f.branch(f.binary("==", f.read(n), f.read(q))):
-            f.jump(c.BreakOp)
+            f.jump(clike.BreakOp)
         f.statement(f.assign(p, f.read(n)))
     f.returning(f.read(p))
     return " ".join(f.printed("c_operators", "c_loops").split()).partition(" { ")[2]
@@ -615,7 +617,7 @@ def test_a_loop_two_ways_out_begin_keeps_its_step_last() -> None:
     with f.loop(f.const(1)):
         with f.branch(f.read(f.x)):
             f.returning(f.const(9))
-        jumping(f, f.y, c.BreakOp)
+        jumping(f, f.y, clike.BreakOp)
         f.statement(f.step(f.x, "+"))
     text = " ".join(f.printed("c_operators", "c_loops").split())
     assert "while (1) { if (x) return 9; if (y) break; x++; }" in text
@@ -627,7 +629,7 @@ def test_a_step_is_not_undone_where_the_loop_is_left_before_it() -> None:
     def left_by_a_test() -> None:
         f.statement(f.call("s"))
         with f.branch(f.named()):
-            f.jump(c.BreakOp)
+            f.jump(clike.BreakOp)
 
     with f.loop(f.const(1)):
         left_by_a_test()
@@ -645,14 +647,14 @@ def test_a_step_done_in_fewer_bits_is_asked_for_in_those() -> None:
         return f.binary("==", f.cast(f.read(f.x), U32), f.const(7))
 
     def whole(f: Count) -> SSAValue:
-        seven = f.add(c.ConstOp(properties={"value": c.IntAttr(7)}, result_types=[U64]))
+        seven = f.add(clike.ConstOp(properties={"value": clike.IntAttr(7)}, result_types=[U64]))
         return f.binary("==", f.read(f.x), seven)
 
     step = "w = (uint32_t)w + 1"
     assert Count(True).loop_of(test=narrow, last=last) == f"w); {step}; }} while ((uint32_t)w != 8)"
 
     def widened(f: Count) -> SSAValue:
-        seven = f.add(c.ConstOp(properties={"value": c.IntAttr(7)}, result_types=[U64]))
+        seven = f.add(clike.ConstOp(properties={"value": clike.IntAttr(7)}, result_types=[U64]))
         return f.binary("==", f.cast(f.cast(f.read(f.x), U32), U64), seven)
 
     # One more than the most that 32 bits hold is no number the cut one ever is.

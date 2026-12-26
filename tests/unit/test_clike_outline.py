@@ -19,7 +19,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import Function, ProgramDB
-from ouroboros.dialects import c, cs
+from ouroboros.dialects import clike, cs
 from ouroboros.emulation.threads import STACK_TOP
 from ouroboros.passes.clike import outline as c_outline
 from ouroboros.passes.clike.evaluate import OWN_START, Answer, Machine, Memory, Ran
@@ -170,7 +170,7 @@ def test_work_that_is_all_a_function_does_is_a_copy_not_a_call() -> None:
     f.statement(f.assign(x, f.const(5)))
     product = f.binary("*", f.read(x), f.const(3))
     f.returning(product)
-    setter = next(op for op in f.body.ops if isinstance(op, c.ExprOp))
+    setter = next(op for op in f.body.ops if isinstance(op, clike.ExprOp))
     assert copied(product.owner, {setter}, f.function)
     assert not copied(product.owner, set(), f.function), "the setter is left beside the call"
     g = Built()
@@ -179,7 +179,7 @@ def test_work_that_is_all_a_function_does_is_a_copy_not_a_call() -> None:
     g.statement(g.assign(y, product))
     assert not copied(product.owner, set(), g.function), "what is left is no return"
     g.returning()
-    setter = next(op for op in g.body.ops if isinstance(op, c.ExprOp))
+    setter = next(op for op in g.body.ops if isinstance(op, clike.ExprOp))
     assert not copied(product.owner, {setter}, g.function), "the return does not hold it"
 
 
@@ -206,14 +206,14 @@ def test_a_statement_is_needed_when_what_a_caller_sees_depends_on_it() -> None:
     read = f.read(x)
     f.statement(f.assign(global_place(f), read))
     f.returning()
-    set_x, set_y, stored, returned = [op for op in f.body.ops if not isinstance(op, c.LocalOp)]
+    set_x, set_y, stored, returned = [op for op in f.body.ops if not isinstance(op, clike.LocalOp)]
     needs = Needs(f.function)
     assert needs.needed(set()) == {set_x, stored, returned}
     assert needs.needed({read.owner}) == {stored, returned}, "the read of x is taken away"
     assert set_y in needs.needed(set(), [y]), "y is read by what takes the work's place"
     needs.sweep([set_x, set_y])
     assert set_y.parent is None and set_x.parent is not None
-    assert [op for op in f.body.ops if isinstance(op, c.LocalOp)] == [x.owner]
+    assert [op for op in f.body.ops if isinstance(op, clike.LocalOp)] == [x.owner]
 
 
 def jumping_on(case: str) -> Built:
@@ -239,10 +239,10 @@ def test_a_jump_is_needed_with_its_label_where_it_passes_what_is_needed() -> Non
     for case in ("passed", "nothing passed", "a loop left", "beside"):
         f = jumping_on(case)
         needed, stays = Needs(f.function).needed(set()), case in ("passed", "a loop left")
-        jumps = [op for op in f.function.walk() if isinstance(op, c.GotoOp | c.LabelOp)]
+        jumps = [op for op in f.function.walk() if isinstance(op, clike.GotoOp | clike.LabelOp)]
         assert [op in needed for op in jumps] == [stays] * 2, case
         swept(f.function, set(Needs(f.function).statements))
-        left = [op for op in f.function.walk() if isinstance(op, c.GotoOp | c.LabelOp)]
+        left = [op for op in f.function.walk() if isinstance(op, clike.GotoOp | clike.LabelOp)]
         assert left == (jumps if stays else []), case
 
 
@@ -254,10 +254,10 @@ def test_an_if_a_sweep_leaves_empty_is_taken_out() -> None:
     arm = Block()
     with f.inside(arm):
         f.statement(f.assign(y, f.const(2)))
-    f.block.add_op(c.IfOp(regions=[f.region(f.read(x)), Region(arm), Region(Block())]))
+    f.block.add_op(clike.IfOp(regions=[f.region(f.read(x)), Region(arm), Region(Block())]))
     f.returning()
     Needs(f.function).sweep(list(arm.ops))
-    assert [type(op) for op in f.body.ops] == [c.ReturnOp], "x is read by nothing left"
+    assert [type(op) for op in f.body.ops] == [clike.ReturnOp], "x is read by nothing left"
 
 
 def test_an_operation_with_a_constant_on_its_right_is_a_pair() -> None:
@@ -269,8 +269,8 @@ def test_an_operation_with_a_constant_on_its_right_is_a_pair() -> None:
 
 
 def test_a_constant_argument_is_as_wide_as_its_value_needs() -> None:
-    narrow = c.IntType.of(32, True)
-    wide = c.IntType.of(64, True)
+    narrow = clike.IntType.of(32, True)
+    wide = clike.IntType.of(64, True)
     assert [int_type(n) for n in (-(1 << 31), (1 << 31) - 1)] == [narrow, narrow]
     assert [int_type(n) for n in (1 << 31, -(1 << 31) - 1)] == [wide, wide]
 
@@ -363,18 +363,20 @@ def test_values_outside_loops_are_candidates_and_addresses_too() -> None:
     """`x = x + 1; p = p + 4; while (x < 9) x = x * 2; return x;`"""
     f = Built(U32)
     x = f.local("x")
-    p = f.local("p", c.PointerType(U32))
+    p = f.local("p", clike.PointerType(U32))
     total = f.binary("+", f.read(x), f.const(1))
     f.statement(f.assign(x, total))
     properties = {"op": StringAttr("+")}
-    step = c.BinaryOp(
-        operands=[f.read(p), f.const(4)], properties=properties, result_types=[c.PointerType(U32)]
+    step = clike.BinaryOp(
+        operands=[f.read(p), f.const(4)],
+        properties=properties,
+        result_types=[clike.PointerType(U32)],
     )
     f.statement(f.assign(p, f.add(step)))
     with f.loop(f.binary("<", f.read(x), f.const(9))):
         f.statement(f.assign(x, f.binary("*", f.read(x), f.const(2))))
     f.returning(f.read(x))
-    found = [op for op in candidates(f.function) if isinstance(op, c.BinaryOp)]
+    found = [op for op in candidates(f.function) if isinstance(op, clike.BinaryOp)]
     assert found == [total.owner, step]
 
 
@@ -397,7 +399,7 @@ def test_work_must_save_more_than_the_call_costs() -> None:
     `*p + 1` save three, too few; `*p + 1 + 2` saves five."""
     for wanted, more in ((False, 0), (True, 1)):
         f = Built(U32)
-        p = f.local("p", c.PointerType(U32))
+        p = f.local("p", clike.PointerType(U32))
         f.statement(f.assign(f.local("y"), f.const(2)))
         top = f.binary("+", f.read(f.deref(p)), f.const(1))
         for _ in range(more):
@@ -439,7 +441,7 @@ def test_a_call_that_changes_nothing_of_a_function_of_the_program_is_run(basic: 
         f = Built(U32)
         x = f.local("x")
         properties = {"callee": StringAttr("gcd")} | ({"pure": IntAttr(1)} if pure else {})
-        call = c.CallOp(operands=[[f.read(x)]], properties=properties, result_types=[U32])
+        call = clike.CallOp(operands=[[f.read(x)]], properties=properties, result_types=[U32])
         f.returning(f.add(call))
         machine = Machine(f.function, basic.program, 8, {})
         given = outliner_of(basic, f).answer(machine, lambda key, kind: 77)
@@ -511,25 +513,25 @@ def test_a_function_of_more_arguments_than_a_call_is_given_is_not_tried(
 
 
 def test_an_array_given_as_an_argument_is_read_as_a_pointer_to_its_first_element() -> None:
-    frame = Built().local("frame", c.ArrayType(U32, IntAttr(4)))
+    frame = Built().local("frame", clike.ArrayType(U32, IntAttr(4)))
     (read,) = built(("read", frame))
-    assert read.results[0].type == c.PointerType(U32)
+    assert read.results[0].type == clike.PointerType(U32)
 
 
-def kept(kind: Attribute) -> c.NameOp:
+def kept(kind: Attribute) -> clike.NameOp:
     """The global `g`, which the program has at 0x2000, read as a `kind`."""
     properties = {"text": StringAttr("g"), "address": IntAttr(0x2000)}
-    return c.NameOp(properties=properties, result_types=[c.LValueType(kind)])
+    return clike.NameOp(properties=properties, result_types=[clike.LValueType(kind)])
 
 
-@pytest.mark.parametrize("kind", [U32, c.ArrayType(U32, IntAttr(4))])
+@pytest.mark.parametrize("kind", [U32, clike.ArrayType(U32, IntAttr(4))])
 def test_a_global_given_as_an_argument_is_named_as_the_work_names_it(kind: Attribute) -> None:
     name = kept(kind)
     again, taken = built(("addr", name))
     assert again is not name and again.is_structurally_equivalent(name)
     # The name of an array is its address already.
-    assert isinstance(taken, c.AddrOp if kind == U32 else c.ReadOp)
-    assert taken.results[0].type == c.PointerType(U32)
+    assert isinstance(taken, clike.AddrOp if kind == U32 else clike.ReadOp)
+    assert taken.results[0].type == clike.PointerType(U32)
 
 
 def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_use(
@@ -538,11 +540,13 @@ def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_us
     """`x = 9; y = 70000; &v; stack_8; return x % 8 + g;`"""
     f = Built(U32)
     x = f.local("x")
-    v = f.local("v", c.IntType.of(32, True))
+    v = f.local("v", clike.IntType.of(32, True))
     f.statement(f.assign(x, f.const(9)))
     f.statement(f.assign(f.local("y"), f.const(70000)))
-    f.statement(f.add(c.AddrOp(operands=[v], result_types=[c.PointerType(c.held(v))])))
-    stack = c.NameOp(properties={"text": StringAttr("stack_8")}, result_types=[c.LValueType(U32)])
+    f.statement(f.add(clike.AddrOp(operands=[v], result_types=[clike.PointerType(clike.held(v))])))
+    stack = clike.NameOp(
+        properties={"text": StringAttr("stack_8")}, result_types=[clike.LValueType(U32)]
+    )
     f.statement(f.read(f.add(stack)))
     f.statement(f.read(f.add(kept(U8))))
     top = f.binary("+", f.binary("%", f.read(x), f.const(8)), f.read(f.add(kept(U32))))
@@ -563,7 +567,9 @@ def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_us
     assert ("const", 70000, int_type(70000)) not in recipes, "a number too big to be a count"
     # The global, once for each type it is read as, and nothing of the caller's stack.
     assert [
-        (r[1].text.data, c.held(r[1].result), atoms.value(r, 0)) for r in recipes if r[0] == "addr"
+        (r[1].text.data, clike.held(r[1].result), atoms.value(r, 0))
+        for r in recipes
+        if r[0] == "addr"
     ] == [("g", U8, 0x2000), ("g", U32, 0x2000)]
     memory.store(machine.homes[v][0], 4, -1)
     assert atoms.read(v, 0) == -1, "as its type holds it"
@@ -573,8 +579,8 @@ def test_arguments_tried_are_the_variables_numbers_and_globals_the_work_could_us
     ("kind", "wanted"),
     [
         (U32, ["%", "*", "+"]),
-        (c.PointerType(U32), ["+"]),
-        (c.FloatType.of(64), ["*", "+"]),
+        (clike.PointerType(U32), ["+"]),
+        (clike.FloatType.of(64), ["*", "+"]),
     ],
 )
 def test_an_argument_takes_no_operation_that_the_type_of_a_variable_has_not(
@@ -603,7 +609,7 @@ def test_the_call_that_takes_the_works_place_changes_nothing(basic: Analysis) ->
     gone = subtree(top.owner)
     work = Work(top.owner, gone, [], len(gone))
     outliner_of(basic, f).replace(work, named_in(basic, "gcd"), (Atom(("read", x), (0,), 0),))
-    (call,) = [op for op in f.function.walk() if isinstance(op, c.CallOp)]
+    (call,) = [op for op in f.function.walk() if isinstance(op, clike.CallOp)]
     assert call.callee is not None and call.callee.data == "gcd" and call.pure is not None
 
 
@@ -620,7 +626,7 @@ def test_what_outlining_leaves_read_once_is_written_where_it_is_read(
         f.statement(f.assign(x, f.const(7)))
         f.returning(f.read(x))
         c_outline.Outline().apply(ModuleOp([f.function]), context)
-        assigned = any(isinstance(op, c.AssignOp) for op in f.function.walk())
+        assigned = any(isinstance(op, clike.AssignOp) for op in f.function.walk())
         assert assigned is not found, "folded only where something was outlined"
 
 
@@ -633,7 +639,7 @@ def test_the_outlined_main_prints_what_its_source_works_out(basic: Analysis) -> 
     """`main` with its copies of four functions written as calls, which a run follows into
     the emulator; `fib` calls itself, so it is answered with a number."""
     function = raised(basic, "main", "c_outline")
-    pure = [op for op in function.walk() if isinstance(op, c.CallOp) and op.pure is not None]
+    pure = [op for op in function.walk() if isinstance(op, clike.CallOp) and op.pure is not None]
     assert {op.callee.data for op in pure if op.callee} == {"gcd", "classify", "sum_to", "collatz"}
     machine = Machine(function, basic.program, basic.pointer_size, {})
     outliner = Outliner(function, FunctionContext(basic, named_in(basic, "main").entry, {}))
@@ -683,9 +689,9 @@ def test_a_function_stands_for_statements_when_small_on_whole_numbers_and_acting
 
 def test_a_call_acts_unless_it_changes_nothing_and_a_store_unless_to_a_variable() -> None:
     f = Built()
-    x, p = f.local("x"), f.local("p", c.PointerType(U32))
+    x, p = f.local("x"), f.local("p", clike.PointerType(U32))
     properties = {"callee": StringAttr("g"), "pure": IntAttr(1)}
-    pure = f.add(c.CallOp(operands=[[]], properties=properties, result_types=[U32]))
+    pure = f.add(clike.CallOp(operands=[[]], properties=properties, result_types=[U32]))
     assert not acts(made(f, f.assign(x, pure)))
     assert acts(made(f, f.assign(x, f.call("g"))))
     assert acts(made(f, f.assign(f.deref(p), f.const(1))))
@@ -720,7 +726,7 @@ def test_a_jump_is_a_call_where_it_leaves_the_function(arm: Analysis) -> None:
 def test_the_calls_of_c_are_named_by_their_callee_or_as_through_a_pointer() -> None:
     f = Built()
     x = f.local("x")
-    through = f.add(c.CallOp(operands=[[f.read(x)]], result_types=[U32]))
+    through = f.add(clike.CallOp(operands=[[f.read(x)]], result_types=[U32]))
     assert calls_in(made(f, f.call("g", through))) == {"g", "*"}
 
 
@@ -739,7 +745,7 @@ def test_a_run_of_statements_that_acts_and_sets_one_variable_read_after_it_is_a_
     """`x = g(1); y = x + 1; *p = y; return y;`. A run with the `return` leaves early;
     the first three are all the function does; the addition alone acts on nothing."""
     f = Built(U32)
-    x, y, p = f.local("x"), f.local("y"), f.local("p", c.PointerType(U32))
+    x, y, p = f.local("x"), f.local("y"), f.local("p", clike.PointerType(U32))
     f.statement(f.assign(x, f.call("g", f.const(1))))
     f.statement(f.assign(y, f.binary("+", f.read(x), f.const(1))))
     f.statement(f.assign(f.deref(p), f.read(y)))
@@ -766,7 +772,7 @@ def test_a_run_that_sets_two_variables_read_after_it_or_is_in_a_loop_is_no_span(
     f.statement(f.assign(y, f.call("h")))
     with f.loop(f.read(x)):
         f.statement(f.call("k"))
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
     f.returning(f.binary("+", f.read(x), f.read(y)))
     statements = list(f.body.ops)[2:]
     found = {
@@ -878,7 +884,7 @@ def raised_after_the_first_test(given: tuple[Atom, ...]) -> tuple[Atom, ...]:
 
 def argc_and(seen: Seen, machine: Machine, *numbers: int) -> tuple[Atom, ...]:
     """`argc`, then `numbers`, as arguments in each test seen."""
-    argc = next(op.results[0] for op in machine.function.walk() if isinstance(op, c.ParamOp))
+    argc = next(op.results[0] for op in machine.function.walk() if isinstance(op, clike.ParamOp))
     read = Atom(("read", argc), tuple(variables[argc] for variables in seen.variables), 0)
     count = len(seen.tests)
     return (read, *(replace(atom, values=atom.values * count) for atom in constants(*numbers)))
@@ -890,7 +896,7 @@ def called_first(span: Span) -> bool:
     return (
         span.calls == {"strlen"}
         and span.live is None
-        and any(isinstance(op, c.CallOp) for op in first)
+        and any(isinstance(op, clike.CallOp) for op in first)
     )
 
 
@@ -899,7 +905,7 @@ def test_a_function_stands_for_statements_only_where_it_leaves_memory_as_they_di
 ) -> None:
     """The copy of `reverse` in `main`, which swaps the bytes of `main`'s own array."""
     found, span, seen, machine = replayed(arm, called_first)
-    frame = next(place for place in machine.homes if isinstance(c.held(place), c.ArrayType))
+    frame = next(place for place in machine.homes if isinstance(clike.held(place), clike.ArrayType))
     given = (Atom(("read", frame), (machine.homes[frame][0],) * len(seen.tests), 0),)
     reverse = named_in(arm, "reverse")
     assert span.live is None and found.agrees(reverse, given)
@@ -963,10 +969,10 @@ def test_the_call_put_in_is_handed_its_arguments_in_order_and_sets_the_variable(
     f = Built()
     x = f.local("x")
     ops = list(call_statement(function(), constants(6, 7), x).value.block.ops)
-    call = next(op for op in ops if isinstance(op, c.CallOp))
+    call = next(op for op in ops if isinstance(op, clike.CallOp))
     assert call.callee is not None and call.callee.data == "g"
-    assert [cast(c.ConstOp, value.owner).value.data for value in call.arguments] == [6, 7]
-    assignment = next(op for op in ops if isinstance(op, c.AssignOp))
+    assert [cast(clike.ConstOp, value.owner).value.data for value in call.arguments] == [6, 7]
+    assignment = next(op for op in ops if isinstance(op, clike.AssignOp))
     assert assignment.operands[0] is x and assignment.operands[1] is call.results[0]
 
 
@@ -978,7 +984,7 @@ def test_a_sweep_takes_away_only_what_was_needed_before_and_is_not_now() -> None
     f.statement(f.assign(x, f.const(1)))
     f.statement(f.assign(y, f.const(2)))
     f.returning(f.const(2))
-    set_x, set_y, returned = [op for op in f.body.ops if not isinstance(op, c.LocalOp)]
+    set_x, set_y, returned = [op for op in f.body.ops if not isinstance(op, clike.LocalOp)]
     swept(f.function, {set_y})
     assert list(f.body.ops) == [x.owner, set_x, returned]
 
@@ -1006,7 +1012,9 @@ def test_a_function_stands_for_statements_of_a_larger_caller_where_it_saves_enou
     needs = Needs(function)
     before = needs.needed(set())
 
-    value = next(op for op in span.ops() if op.results and not isinstance(op, c.ConstOp)).results[0]
+    value = next(
+        op for op in span.ops() if op.results and not isinstance(op, clike.ConstOp)
+    ).results[0]
 
     def stands(caller: str) -> tuple[bool, int]:
         outliner = Outliner(function, FunctionContext(arm, named_in(arm, caller).entry, {}))
@@ -1070,7 +1078,7 @@ def gcd_in_place() -> Built:
     return f
 
 
-def applied_in(function: c.FuncOp) -> list[cs.ApplyOp]:
+def applied_in(function: clike.FuncOp) -> list[cs.ApplyOp]:
     return [op for op in function.walk() if isinstance(op, cs.ApplyOp)]
 
 
@@ -1084,18 +1092,18 @@ def test_work_no_function_gives_is_an_algorithm_where_the_output_asks(data: Anal
         f = gcd_of_copies(name)
         c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
         found = applied_in(f.function)
-        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         assert (len(found), len(loops)) == (wanted, 1 - wanted), (options, name)
     (made,) = found
     assert made.abstraction.data == "gcd"
-    places = [cast(c.ReadOp, value.owner).place.owner for value in made.arguments]
-    assert sorted(cast(c.ParamOp, place).sym_name.data for place in places) == ["a", "b"]
+    places = [cast(clike.ReadOp, value.owner).place.owner for value in made.arguments]
+    assert sorted(cast(clike.ParamOp, place).sym_name.data for place in places) == ["a", "b"]
 
 
 def given_names(made: cs.ApplyOp) -> list[str]:
     """The parameters each argument of `made` reads, by name."""
-    places = [cast(c.ReadOp, value.owner).place.owner for value in made.arguments]
-    return sorted(cast(c.ParamOp, place).sym_name.data for place in places)
+    places = [cast(clike.ReadOp, value.owner).place.owner for value in made.arguments]
+    return sorted(cast(clike.ParamOp, place).sym_name.data for place in places)
 
 
 def test_a_function_that_is_all_an_algorithm_is_that_algorithm_of_what_it_was_given(
@@ -1112,13 +1120,13 @@ def test_a_function_that_is_all_an_algorithm_is_that_algorithm_of_what_it_was_gi
     ):
         c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
         found = applied_in(f.function)
-        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         if not options:
             assert (len(found), len(loops)) == (0, 1)
             continue
         (made,) = found
         assert not loops and given_names(made) == ["a", "b"]
-        assert isinstance(made.parent_op(), c.ReturnOp)
+        assert isinstance(made.parent_op(), clike.ReturnOp)
 
 
 def test_the_parameters_all_a_function_does_sets_are_still_its_likeliest_arguments(
@@ -1135,7 +1143,7 @@ def test_the_parameters_all_a_function_does_sets_are_still_its_likeliest_argumen
     assert work.whole and seen is not None
     atoms = Atoms(outliner, work, seen, machine, needs).made()
     reads = [atom for atom in atoms if atom.recipe[0] == "read"]
-    assert sorted(cast(c.ParamOp, atom.recipe[1].owner).sym_name.data for atom in reads) == [
+    assert sorted(cast(clike.ParamOp, atom.recipe[1].owner).sym_name.data for atom in reads) == [
         "a",
         "b",
     ]
@@ -1153,12 +1161,12 @@ def test_a_programs_own_function_comes_before_an_algorithm_but_not_for_a_copy(
     for options, more, wanted in ((ABSTRACT, True, (1, 0)), ({}, False, (0, 0))):
         f = gcd_of_copies("f", more)
         c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(basic, entry, options))
-        calls = [op for op in f.function.walk() if isinstance(op, c.CallOp) and op.callee]
+        calls = [op for op in f.function.walk() if isinstance(op, clike.CallOp) and op.callee]
         mine = [op for op in calls if op.callee and op.callee.data == "gcd"]
         assert (len(mine), len(applied_in(f.function))) == wanted, (options, more)
     f = gcd_of_copies("f", acting=False)
     c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(basic, entry, ABSTRACT))
-    calls = [op for op in f.function.walk() if isinstance(op, c.CallOp)]
+    calls = [op for op in f.function.walk() if isinstance(op, clike.CallOp)]
     assert not calls and [op.abstraction.data for op in applied_in(f.function)] == ["gcd"]
 
 
@@ -1178,8 +1186,8 @@ def test_a_flattened_gcd_is_the_algorithm_of_what_it_reads_of_its_parameters(
     function = raised(flattened, "flat_gcd", "c_outline", "c-abstract")
     (made,) = applied_in(function)
     first, second = (value.owner for value in made.arguments)
-    assert isinstance(first, c.ReadOp) and isinstance(second, c.CastOp)
-    assert second.results[0].type == c.IntType.of(32, False)
+    assert isinstance(first, clike.ReadOp) and isinstance(second, clike.CastOp)
+    assert second.results[0].type == clike.IntType.of(32, False)
     machine = Machine(function, flattened.program, flattened.pointer_size, {})
     for a, b in ((12, 18), (7, 0), (0, 9), (48, (1 << 32) + 36)):
         given = {("param", 0): a, ("param", 1): b}
@@ -1212,18 +1220,20 @@ def test_an_algorithm_agrees_on_the_values_seen_and_stands_for_no_copy() -> None
     assert not agreed("popcount", [1, 0], (1, 0))
 
 
-BYTES = c.PointerType(U8)
+BYTES = clike.PointerType(U8)
 
 
-def number(f: Built, value: int, kind: c.IntType) -> SSAValue:
-    return f.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
+def number(f: Built, value: int, kind: clike.IntType) -> SSAValue:
+    return f.add(clike.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
 
 
 def stepped(f: Built, place: SSAValue) -> None:
     """`place++;`"""
     properties = {"op": StringAttr("+"), "post": IntAttr(1)}
     f.statement(
-        f.add(c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)]))
+        f.add(
+            clike.StepOp(operands=[place], properties=properties, result_types=[clike.held(place)])
+        )
     )
 
 
@@ -1233,7 +1243,9 @@ def measured() -> Built:
     s = param(f, "s", BYTES)
     n = f.local("n", U64)
     f.statement(f.assign(n, number(f, 0, U64)))
-    byte = f.add(c.SubscriptOp(operands=[f.read(s), f.read(n)], result_types=[c.LValueType(U8)]))
+    byte = f.add(
+        clike.SubscriptOp(operands=[f.read(s), f.read(n)], result_types=[clike.LValueType(U8)])
+    )
     with f.loop(f.binary("!=", f.read(byte), number(f, 0, U8))):
         stepped(f, n)
     f.returning(f.read(n))
@@ -1245,10 +1257,10 @@ def hashing(f: Built, p: SSAValue) -> SSAValue:
     the FNV-1a hash of 32 bits of the string `p` in the variable this gives."""
     h = f.local("h", U32)
     f.statement(f.assign(h, number(f, 0x811C9DC5, U32)))
-    first = f.add(c.DerefOp(operands=[f.read(p)], result_types=[c.LValueType(U8)]))
+    first = f.add(clike.DerefOp(operands=[f.read(p)], result_types=[clike.LValueType(U8)]))
     with f.loop(f.binary("!=", f.read(first), number(f, 0, U8))):
-        byte = f.add(c.DerefOp(operands=[f.read(p)], result_types=[c.LValueType(U8)]))
-        widened = f.add(c.CastOp(operands=[f.read(byte)], result_types=[U32]))
+        byte = f.add(clike.DerefOp(operands=[f.read(p)], result_types=[clike.LValueType(U8)]))
+        widened = f.add(clike.CastOp(operands=[f.read(byte)], result_types=[U32]))
         mixed = f.binary("^", f.read(h), widened)
         f.statement(f.assign(h, f.binary("*", mixed, number(f, 0x01000193, U32))))
         stepped(f, p)
@@ -1276,7 +1288,7 @@ def test_a_string_walked_to_its_zero_is_the_algorithm_of_it_where_the_output_ask
     for options, wanted in (({}, 0), (ABSTRACT, 1)):
         f = built()
         c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
-        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted), options
     (made,) = applied_in(f.function)
     assert made.abstraction.data == name and given_names(made) == [given]
@@ -1303,11 +1315,11 @@ def hashed_first(noted: bool, moved: bool) -> Built:
     """`p = *names;` and the hash of `p`; where `noted`, after a call of `note`, so that the
     hash is not all the function does; where `moved`, with `names++;` after `p` is set."""
     f = Built(U32)
-    names = param(f, "names", c.PointerType(BYTES))
+    names = param(f, "names", clike.PointerType(BYTES))
     p = f.local("p", BYTES)
     if noted:
         f.statement(f.call("note"))
-    first = f.add(c.DerefOp(operands=[f.read(names)], result_types=[c.LValueType(BYTES)]))
+    first = f.add(clike.DerefOp(operands=[f.read(names)], result_types=[clike.LValueType(BYTES)]))
     f.statement(f.assign(p, f.read(first)))
     if moved:
         stepped(f, names)
@@ -1328,11 +1340,11 @@ def test_a_string_walked_in_place_is_given_as_what_the_walk_starts_at(
     f = hashed_first(noted, moved)
     context = FunctionContext(data, named_in(data, "main").entry, ABSTRACT)
     c_outline.Outline().apply(ModuleOp([f.function]), context)
-    loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+    loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
     assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted)
     for made in applied_in(f.function):
-        (read,) = (cast(c.ReadOp, value.owner) for value in made.arguments)
-        assert isinstance(read.place.owner, c.DerefOp), "of `*names`"
+        (read,) = (cast(clike.ReadOp, value.owner) for value in made.arguments)
+        assert isinstance(read.place.owner, clike.DerefOp), "of `*names`"
     answer_alike(data, hashed_first(noted, moved), f)
 
 
@@ -1382,7 +1394,7 @@ def test_a_variable_some_way_leaves_unset_is_no_argument(basic: Analysis, always
 def test_an_operation_on_a_narrow_variable_makes_an_argument_as_narrow(basic: Analysis) -> None:
     """`x + 255` of an 8-bit `x` is written as 8 bits, so it is never more than they hold."""
     f = Built(U32)
-    x = param(f, "x", c.IntType.of(8))
+    x = param(f, "x", clike.IntType.of(8))
     top = f.binary("%", f.binary("+", f.read(x), f.const(255)), f.const(7))
     f.returning(top)
     atoms = arguments_of(basic, f, top)
@@ -1400,7 +1412,7 @@ def test_what_a_variable_starts_at_is_no_argument_where_it_changes_something(
     first = f.binary("+", f.read(x), f.const(1))
     f.statement(f.assign(y, first))
     properties = {"op": StringAttr("+"), "post": IntAttr(1)}
-    moved = f.add(c.StepOp(operands=[x], properties=properties, result_types=[U32]))
+    moved = f.add(clike.StepOp(operands=[x], properties=properties, result_types=[U32]))
     f.statement(f.assign(y, moved))
     f.statement(f.assign(y, f.call("g")))
     top = f.read(y)
@@ -1509,7 +1521,7 @@ def test_a_loop_that_counts_each_bit_is_the_count_of_ones_where_the_output_asks(
     for options, wanted in (({}, 0), (ABSTRACT, 1)):
         f = counted()
         c_outline.Outline().apply(ModuleOp([f.function]), FunctionContext(data, entry, options))
-        loops = [op for op in f.function.walk() if isinstance(op, c.WhileOp)]
+        loops = [op for op in f.function.walk() if isinstance(op, clike.WhileOp)]
         assert (len(applied_in(f.function)), len(loops)) == (wanted, 1 - wanted), options
     (made,) = applied_in(f.function)
     assert made.abstraction.data == "popcount" and given_names(made) == ["x"]
@@ -1584,6 +1596,6 @@ def test_the_stripped_main_gives_its_gcd_as_its_source_does(stripped: Analysis) 
 def test_statements_a_compiler_wrote_out_in_place_are_written_as_the_calls(arm: Analysis) -> None:
     """`main` of the AArch64 build holds the work of `reverse` and of `apply`."""
     function = raised(arm, "main", "c_outline")
-    calls = [op.callee.data for op in function.walk() if isinstance(op, c.CallOp) and op.callee]
+    calls = [op.callee.data for op in function.walk() if isinstance(op, clike.CallOp) and op.callee]
     assert calls == ["reverse", "apply", "printf"]
-    assert not any(isinstance(op, c.StepOp) for op in function.walk()), "counter++ went too"
+    assert not any(isinstance(op, clike.StepOp) for op in function.walk()), "counter++ went too"

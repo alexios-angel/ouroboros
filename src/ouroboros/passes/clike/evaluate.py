@@ -1,4 +1,4 @@
-"""Runs a function of the `c` dialect on numbers, as C would run it.
+"""Runs a function of the `clike` dialect on numbers, as C would run it.
 
 The outliner asks what a function works out for inputs it makes up, so as to compare a
 part of it with what another function's machine code works out in the emulator for the
@@ -34,7 +34,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.core import floating
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c, cs
+from ouroboros.dialects import clike, cs
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.clike.idioms import tree, variable
 from ouroboros.sleigh.types import OPCODES
@@ -220,7 +220,7 @@ def takes(program: ProgramDB, name: str | int) -> int | None:
     return None if found is None else int(found["params"])
 
 
-def typed(program: ProgramDB, name: str | int) -> c.FunctionType | None:
+def typed(program: ProgramDB, name: str | int) -> clike.FunctionType | None:
     """A function's type by the signature stored for it, where that gives the size of each
     value it takes and of the one it gives back: numbers of those sizes, the whole ones
     unsigned but for a value given back that was found signed."""
@@ -233,13 +233,15 @@ def typed(program: ProgramDB, name: str | int) -> c.FunctionType | None:
     # ponytail: sizes alone; a parameter's own C type (signed, a pointer) is not stored.
     reals = found.get("reals", ())
     params: list[Attribute] = [
-        (c.FloatType if index in reals else c.IntType).of(8 * sizes[str(index)])
+        (clike.FloatType if index in reals else clike.IntType).of(8 * sizes[str(index)])
         for index in range(found["params"])
     ]
-    returned: Attribute = c.IntType.of(8 * found["return_size"], bool(found.get("return_signed")))
+    returned: Attribute = clike.IntType.of(
+        8 * found["return_size"], bool(found.get("return_signed"))
+    )
     if found.get("returns_real"):
-        returned = c.FloatType.of(8 * found["return_size"])
-    return c.FunctionType(returned, ArrayAttr(params))
+        returned = clike.FloatType.of(8 * found["return_size"])
+    return clike.FunctionType(returned, ArrayAttr(params))
 
 
 def clobber(memory: Memory, homes: Iterable[tuple[int, int]], values: Iterable[int | None]) -> None:
@@ -361,11 +363,11 @@ class Mark:
 
 
 class Machine:
-    """Runs one function of the `c` dialect, as many times as it is asked."""
+    """Runs one function of the `clike` dialect, as many times as it is asked."""
 
     def __init__(
         self,
-        function: c.FuncOp,
+        function: clike.FuncOp,
         program: ProgramDB,
         pointer_size: int,
         layouts: dict[str, list[tuple[int, int]]],
@@ -380,15 +382,15 @@ class Machine:
         self.homes: dict[SSAValue, tuple[int, int]] = {}
         start = OWN_START + 0x1000
         for op in function.walk():
-            if isinstance(op, c.LocalOp | c.ParamOp) and self.in_memory(op.results[0]):
-                size = self.size(c.held(op.results[0]))
+            if isinstance(op, clike.LocalOp | clike.ParamOp) and self.in_memory(op.results[0]):
+                size = self.size(clike.held(op.results[0]))
                 self.homes[op.results[0]] = (start, size)
                 start += (size + 15) & ~15
         self.start_run(lambda key, kind: None, Memory(program, False, 0), 0, frozenset())
 
     @staticmethod
     def in_memory(place: SSAValue) -> bool:
-        return not variable(place) or isinstance(c.held(place), c.StructType)
+        return not variable(place) or isinstance(clike.held(place), clike.StructType)
 
     def start_run(
         self, answer: Answer, memory: Memory, budget: int, watched: frozenset[Operation | Block]
@@ -450,33 +452,33 @@ class Machine:
         return found
 
     def kind_of_type(self, kind: Attribute) -> Kind:
-        if isinstance(kind, c.LValueType):
+        if isinstance(kind, clike.LValueType):
             return self.kind(kind.of)
-        if isinstance(kind, c.NamedType):
+        if isinstance(kind, clike.NamedType):
             return self.kind(kind.canonical)
-        if isinstance(kind, c.IntType):
+        if isinstance(kind, clike.IntType):
             return (kind.bits.data, bool(kind.signed.data), 0)
-        if isinstance(kind, c.FloatType):
+        if isinstance(kind, clike.FloatType):
             return (kind.width.data, False, REAL)
-        if isinstance(kind, c.PointerType):
+        if isinstance(kind, clike.PointerType):
             return (self.word, False, max(1, self.size(kind.pointee)))
-        if isinstance(kind, c.ArrayType):
+        if isinstance(kind, clike.ArrayType):
             return (self.word, False, max(1, self.size(kind.element)))
         raise Stuck(f"a value of type {kind.name}")
 
     def size(self, kind: Attribute) -> int:
         """How many bytes a value of a type takes, as `sizeof` says."""
-        if isinstance(kind, c.NamedType):
+        if isinstance(kind, clike.NamedType):
             return self.size(kind.canonical)
-        if isinstance(kind, c.IntType):
+        if isinstance(kind, clike.IntType):
             return max(1, (kind.bits.data + 7) // 8)
-        if isinstance(kind, c.FloatType):
+        if isinstance(kind, clike.FloatType):
             return kind.width.data // 8
-        if isinstance(kind, c.PointerType):
+        if isinstance(kind, clike.PointerType):
             return self.word // 8
-        if isinstance(kind, c.ArrayType):
+        if isinstance(kind, clike.ArrayType):
             return kind.count.data * self.size(kind.element)
-        if isinstance(kind, c.StructType):
+        if isinstance(kind, clike.StructType):
             fields = self.layouts.get(kind.tag.data, [])
             return max((offset + size for offset, size in fields), default=1)
         return 1
@@ -545,34 +547,34 @@ class Machine:
         counts = self.ran.counts
         counts[op] = counts.get(op, 0) + 1
         match op:
-            case c.ExprOp():
+            case clike.ExprOp():
                 self.worked(op.regions[0])
-            case c.IfOp():
+            case clike.IfOp():
                 self.branch(op)
-            case c.WhileOp() | c.DoOp() | c.ForOp():
+            case clike.WhileOp() | clike.DoOp() | clike.ForOp():
                 self.loop(op)
-            case c.SwitchOp():
+            case clike.SwitchOp():
                 self.switch(op)
-            case c.ReturnOp():
+            case clike.ReturnOp():
                 region = op.regions[0]
-                raise _Return(None if c.expression_of(region) is None else self.worked(region))
-            case c.BreakOp():
+                raise _Return(None if clike.expression_of(region) is None else self.worked(region))
+            case clike.BreakOp():
                 raise _Break
-            case c.ContinueOp():
+            case clike.ContinueOp():
                 raise _Continue
-            case c.GotoOp():
+            case clike.GotoOp():
                 raise _Goto(op.label.data)
-            case c.LocalOp() if op.init.blocks:
+            case clike.LocalOp() if op.init.blocks:
                 self.started(op)
-            case c.LocalOp() | c.ParamOp() | c.CommentOp() | c.LabelOp():
+            case clike.LocalOp() | clike.ParamOp() | clike.CommentOp() | clike.LabelOp():
                 pass
             case _:
                 raise Stuck(f"a {op.name} statement")
 
-    def started(self, op: c.LocalOp) -> None:
+    def started(self, op: clike.LocalOp) -> None:
         """A variable declared with a value, which it takes in its own type."""
-        given, held = c.expression_of(op.init), c.held(op.result)
-        if given is None or isinstance(c.bare(held), c.ArrayType | c.StructType):
+        given, held = clike.expression_of(op.init), clike.held(op.result)
+        if given is None or isinstance(clike.bare(held), clike.ArrayType | clike.StructType):
             self.filled(op)
             return
         value = self.worked(op.init)
@@ -580,20 +582,20 @@ class Machine:
             value = converted(value, self.kind_of(given), self.kind(held))
         self.put(self.at[op.result], held, value)
 
-    def filled(self, op: c.LocalOp) -> None:
+    def filled(self, op: clike.LocalOp) -> None:
         """An array declared with text or a list of values: its bytes, or its elements, then
         zeros to its end."""
-        given = c.expression_of(op.init)
+        given = clike.expression_of(op.init)
         literal = None if given is None else given.owner
-        held = c.held(op.result)
+        held = clike.held(op.result)
         home = self.homes.get(op.result)
-        if not isinstance(literal, c.StringOp | c.ListOp) or home is None:
+        if not isinstance(literal, clike.StringOp | clike.ListOp) or home is None:
             raise Stuck("a declaration that gives a value")
-        if not isinstance(held, c.ArrayType):
+        if not isinstance(held, clike.ArrayType):
             raise Stuck("a declaration of a value that is no array")
         start, size = home
         self.memory.update(dict.fromkeys(range(start, start + size), 0))
-        if isinstance(literal, c.StringOp):
+        if isinstance(literal, clike.StringOp):
             data = literal.text.data.encode("latin-1")
             self.memory.update(zip(range(start, start + size), data, strict=False))
             return
@@ -602,18 +604,18 @@ class Machine:
         for index, value in enumerate(literal.elements):
             self.put((start + index * width, held.element), held.element, self.at[value])
 
-    def branch(self, op: c.IfOp) -> None:
+    def branch(self, op: clike.IfOp) -> None:
         if self.truth(op.cond):
             self.block(op.then.block)
         elif op.otherwise.blocks:
             self.block(op.otherwise.block)
 
-    def loop(self, op: c.WhileOp | c.DoOp | c.ForOp) -> None:
+    def loop(self, op: clike.WhileOp | clike.DoOp | clike.ForOp) -> None:
         """The body for as long as the test holds, or for ever where a `for` has none: a
         `do`'s once before the first test, and a `for`'s after its start."""
-        first = isinstance(op, c.DoOp)
-        if isinstance(op, c.ForOp):
-            if c.expression_of(op.init) is not None:
+        first = isinstance(op, clike.DoOp)
+        if isinstance(op, clike.ForOp):
+            if clike.expression_of(op.init) is not None:
                 self.worked(op.init)
             elif op.init.blocks:
                 self.block(op.init.block)  # the declaration of what it counts with
@@ -625,29 +627,29 @@ class Machine:
     def holds(self, test: Region) -> bool:
         """Whether a loop's test holds: always where it has none, which spends the step a
         test of a number would."""
-        if c.expression_of(test) is not None:
+        if clike.expression_of(test) is not None:
             return self.truth(test)
         self.left -= 1
         return True
 
-    def iteration(self, op: c.WhileOp | c.DoOp | c.ForOp) -> None:
+    def iteration(self, op: clike.WhileOp | clike.DoOp | clike.ForOp) -> None:
         """A loop's body once, as far as a `continue`, then a `for`'s step. The budget is
         asked after each time round, so that a loop with no statement in it spends it
         too."""
         with contextlib.suppress(_Continue):
             self.block(op.body.block)
-        if isinstance(op, c.ForOp) and c.expression_of(op.step) is not None:
+        if isinstance(op, clike.ForOp) and clike.expression_of(op.step) is not None:
             self.worked(op.step)
         if self.left < 0:
             raise Stuck("its step budget is spent")
 
-    def switch(self, op: c.SwitchOp) -> None:
+    def switch(self, op: clike.SwitchOp) -> None:
         """The case whose number the value is, and those after it, then the default, as
         far as the first `break`; the default alone where no case is the value's."""
         value = self.worked(op.value)
         if value is None:
             raise Stuck("a switch on an unknown value")
-        tested = c.expression_of(op.value)
+        tested = clike.expression_of(op.value)
         assert tested is not None
         kind = promoted(self.kind_of(tested))
         numbers = [fit(number.data, kind) for number in op.values.data]
@@ -661,7 +663,7 @@ class Machine:
 
     def truth(self, region: Region) -> bool:
         value = self.worked(region)
-        test = c.expression_of(region)
+        test = clike.expression_of(region)
         assert test is not None
         if self.asked(test, value) is None:
             raise Stuck("a test of an unknown value")
@@ -706,15 +708,17 @@ class Machine:
         """Each variable made a place, and each parameter given its input."""
         index = 0
         for op in self.function.walk():
-            if not isinstance(op, c.LocalOp | c.ParamOp):
+            if not isinstance(op, clike.LocalOp | clike.ParamOp):
                 continue
             place = op.results[0]
             home = self.homes.get(place)
-            self.at[place] = place if home is None else (home[0], c.held(place))
-            if isinstance(op, c.ParamOp):
-                kind = self.kind(c.held(place))
+            self.at[place] = place if home is None else (home[0], clike.held(place))
+            if isinstance(op, clike.ParamOp):
+                kind = self.kind(clike.held(place))
                 given = self.answer(("param", index), kind)
-                self.put(self.at[place], c.held(place), None if given is None else fit(given, kind))
+                self.put(
+                    self.at[place], clike.held(place), None if given is None else fit(given, kind)
+                )
                 index += 1
 
     def address(self, text: str) -> int | None:
@@ -736,7 +740,7 @@ class Machine:
                 self.env[place] = self.answer(("name", place), self.kind(held))
             return self.env.get(place)
         address = place[0]
-        if isinstance(held, c.ArrayType):
+        if isinstance(held, clike.ArrayType):
             # An array, read, is where it starts.
             return address
         kind = self.kind(held)
@@ -761,16 +765,16 @@ class Machine:
 
     # Operations
 
-    def const(self, op: c.ConstOp) -> int:
+    def const(self, op: clike.ConstOp) -> int:
         return fit(op.value.data, self.kind(op.result.type))
 
     def unknown(self, op: Operation) -> None:
         return None
 
-    def name(self, op: c.NameOp) -> Any:
+    def name(self, op: clike.NameOp) -> Any:
         text = op.text.data
         kind = op.result.type
-        if isinstance(kind, c.LValueType):
+        if isinstance(kind, clike.LValueType):
             if op.address is not None:
                 return (op.address.data, kind.of)
             if text.startswith(("stack_", "uninit_")):
@@ -780,38 +784,38 @@ class Machine:
         if text.startswith("in_"):
             given = self.answer(("name", text), self.kind(kind))
             return None if given is None else fit(given, self.kind(kind))
-        return self.address(text) if isinstance(kind, c.PointerType) else None
+        return self.address(text) if isinstance(kind, clike.PointerType) else None
 
-    def read(self, op: c.ReadOp) -> int | None:
-        return self.load(self.at[op.place], c.held(op.place), op)
+    def read(self, op: clike.ReadOp) -> int | None:
+        return self.load(self.at[op.place], clike.held(op.place), op)
 
-    def addr(self, op: c.AddrOp) -> int | None:
+    def addr(self, op: clike.AddrOp) -> int | None:
         place = self.at[op.place]
         if type(place) is not tuple:
             raise Stuck("the address of a variable kept in no memory")
         return place[0]
 
-    def deref(self, op: c.DerefOp) -> tuple[int | None, Attribute]:
-        return (self.at[op.pointer], c.held(op.result))
+    def deref(self, op: clike.DerefOp) -> tuple[int | None, Attribute]:
+        return (self.at[op.pointer], clike.held(op.result))
 
-    def member(self, op: c.MemberOp) -> tuple[int | None, Attribute]:
+    def member(self, op: clike.MemberOp) -> tuple[int | None, Attribute]:
         place = self.at[op.base]
         name = op.field.data.removeprefix("field_")
         if type(place) is not tuple or not name.isalnum():
             raise Stuck(f"the field {op.field.data}")
         # A field is named by its offset in hexadecimal.
         address = place[0]
-        return (None if address is None else address + int(name, 16), c.held(op.result))
+        return (None if address is None else address + int(name, 16), clike.held(op.result))
 
-    def subscript(self, op: c.SubscriptOp) -> tuple[int | None, Attribute]:
+    def subscript(self, op: clike.SubscriptOp) -> tuple[int | None, Attribute]:
         base, index = self.at[op.base], self.at[op.index]
-        held = c.held(op.result)
+        held = clike.held(op.result)
         if base is None or index is None:
             return (None, held)
         return (fit(base + index * self.size(held), (self.word, False, 0)), held)
 
-    def assign(self, op: c.AssignOp) -> int | None:
-        place, held = self.at[op.place], c.held(op.place)
+    def assign(self, op: clike.AssignOp) -> int | None:
+        place, held = self.at[op.place], clike.held(op.place)
         kind = self.kind(held)
         value, given = self.at[op.value], self.kind_of(op.value)
         if op.op.data:
@@ -821,15 +825,15 @@ class Machine:
         self.put(place, held, value)
         return value
 
-    def step(self, op: c.StepOp) -> int | None:
-        place, held = self.at[op.place], c.held(op.place)
+    def step(self, op: clike.StepOp) -> int | None:
+        place, held = self.at[op.place], clike.held(op.place)
         kind = self.kind(held)
         old = self.load(place, held, op)
         new = self.operated(op.op.data, old, kind, 1, INT, kind)
         self.put(place, held, new)
         return old if op.post.data else new
 
-    def binary(self, op: c.BinaryOp) -> int | None:
+    def binary(self, op: clike.BinaryOp) -> int | None:
         a, symbol = self.at[op.lhs], op.op.data
         if symbol in ("&&", "||"):
             settled = joined(symbol, self.asked(op.lhs, a), None)
@@ -841,7 +845,7 @@ class Machine:
         value = self.operated(symbol, a, ka, b, kb, self.kind_of(op.result))
         return self.asked(op.result, value) if symbol in COMPARE else value
 
-    def unary(self, op: c.UnaryOp) -> int | None:
+    def unary(self, op: clike.UnaryOp) -> int | None:
         a = self.at[op.operand]
         if a is None:
             return None
@@ -852,12 +856,12 @@ class Machine:
             return a ^ 1 << (kind[0] - 1)  # Its sign is its top bit.
         return fit(-a if op.op.data == "-" else ~a, kind)
 
-    def cast(self, op: c.CastOp) -> int | None:
+    def cast(self, op: clike.CastOp) -> int | None:
         a = self.at[op.operand]
         kind = self.kind(op.result.type)
         return None if a is None else converted(a, self.kind_of(op.operand), kind)
 
-    def select(self, op: c.SelectOp) -> int | None:
+    def select(self, op: clike.SelectOp) -> int | None:
         test = self.asked(op.cond, self.at[op.cond])
         kind = self.kind_of(op.result)
         sides = (op.then, op.otherwise) if test is None else (op.then if test else op.otherwise,)
@@ -868,7 +872,7 @@ class Machine:
         }
         return found.pop() if len(found) == 1 else None
 
-    def call(self, op: c.CallOp) -> int | None:
+    def call(self, op: clike.CallOp) -> int | None:
         callee, values = self.callee(op)
         # Through a pointer, a function the program knows is handed values of the types it
         # takes and gives back one of the type it gives, as a call of it by name is. Given
@@ -899,19 +903,23 @@ class Machine:
         return made, kind, text_of(value)
 
     def given_back(
-        self, op: c.CallOp, callee: str | int, kind: c.FunctionType | None, arguments: list[Any]
+        self,
+        op: clike.CallOp,
+        callee: str | int,
+        kind: clike.FunctionType | None,
+        arguments: list[Any],
     ) -> int | None:
         """What a call's function gives back: of the type it gives, where that is known,
         and else of the call's own, which `call` converts it to."""
         returned = op.result.type
-        if isinstance(returned, c.VoidType):
+        if isinstance(returned, clike.VoidType):
             return None
         asked = self.kind(returned if kind is None else kind.returns)
         numbers = tuple(value for value, _, _ in arguments)
         given = self.answer(("call", callee, self.calls, numbers), asked)
         return None if given is None else fit(given, asked)
 
-    def callee(self, op: c.CallOp) -> tuple[str | int, Sequence[SSAValue]]:
+    def callee(self, op: clike.CallOp) -> tuple[str | int, Sequence[SSAValue]]:
         """What a call is of, and the values it is given: through a pointer, as many as
         the function it reaches takes, where the program knows, since it reads no more."""
         if op.callee is not None:
@@ -922,7 +930,7 @@ class Machine:
         callee = callee_named(self.program, target)
         return callee, op.arguments[1:][: takes(self.program, callee)]
 
-    def intrinsic(self, op: c.IntrinsicOp) -> int | None:
+    def intrinsic(self, op: clike.IntrinsicOp) -> int | None:
         """An operation of p-code C has no operator for, worked out as the emulator does."""
         if op.callee.data in ("FROM_BITS", "TO_BITS"):
             bits = self.at[op.arguments[0]]
@@ -956,18 +964,20 @@ class Machine:
         return self.memory.byte(address)
 
     def swap(self, op: cs.SwapOp) -> None:
-        held = c.held(op.first)
+        held = clike.held(op.first)
         first, second = self.at[op.first], self.at[op.second]
         a, b = self.load(first, held, op), self.load(second, held, op)
         self.put(first, held, b)
         self.put(second, held, a)
 
     OPS: ClassVar[dict[type[Operation], Callable[[Any, Any], Any]]] = {
-        c.ConstOp: const, c.StringOp: unknown, c.ListOp: unknown, c.UndefinedOp: unknown,
-        c.NameOp: name, c.ReadOp: read, c.AddrOp: addr, c.DerefOp: deref, c.MemberOp: member,
-        c.SubscriptOp: subscript, c.AssignOp: assign, c.StepOp: step, c.BinaryOp: binary,
-        c.UnaryOp: unary, c.CastOp: cast, c.SelectOp: select, c.CallOp: call,
-        c.IntrinsicOp: intrinsic, c.CompoundOp: compound, cs.ApplyOp: apply, cs.SwapOp: swap,
+        clike.ConstOp: const, clike.StringOp: unknown, clike.ListOp: unknown,
+        clike.UndefinedOp: unknown, clike.NameOp: name, clike.ReadOp: read, clike.AddrOp: addr,
+        clike.DerefOp: deref, clike.MemberOp: member, clike.SubscriptOp: subscript,
+        clike.AssignOp: assign, clike.StepOp: step, clike.BinaryOp: binary, clike.UnaryOp: unary,
+        clike.CastOp: cast, clike.SelectOp: select, clike.CallOp: call,
+        clike.IntrinsicOp: intrinsic, clike.CompoundOp: compound, cs.ApplyOp: apply,
+        cs.SwapOp: swap,
     }  # fmt: skip
 
 
@@ -975,9 +985,9 @@ def left_out(value: SSAValue, holds: bool) -> list[Operation]:
     """The operations C does not work out where a value holds, or where it does not."""
     for use in value.uses:
         reader = use.operation
-        if isinstance(reader, c.SelectOp) and reader.cond is value:
+        if isinstance(reader, clike.SelectOp) and reader.cond is value:
             return tree(reader.otherwise if holds else reader.then)
-        settles = isinstance(reader, c.BinaryOp) and reader.op.data == ("||" if holds else "&&")
+        settles = isinstance(reader, clike.BinaryOp) and reader.op.data == ("||" if holds else "&&")
         if settles:
             return tree(reader.rhs)
     return []
@@ -985,11 +995,11 @@ def left_out(value: SSAValue, holds: bool) -> list[Operation]:
 
 def label_in(block: Block, name: str) -> Operation | None:
     """The label of that name among the statements of a block."""
-    labels = (op for op in block.ops if isinstance(op, c.LabelOp))
+    labels = (op for op in block.ops if isinstance(op, clike.LabelOp))
     return next((op for op in labels if op.label.data == name), None)
 
 
 def text_of(value: SSAValue) -> str | None:
     """The text of a string literal an argument is."""
     owner = value.owner
-    return owner.text.data if isinstance(owner, c.StringOp) else None
+    return owner.text.data if isinstance(owner, clike.StringOp) else None

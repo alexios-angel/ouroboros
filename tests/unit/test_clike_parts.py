@@ -15,7 +15,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.registry import registry
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.passes.clike import parts as cs_parts
 from ouroboros.passes.pipeline import ABSTRACT_PASSES
 
@@ -65,19 +65,19 @@ class Deep(Built):
 
     def table(self, name: str) -> SSAValue:
         """A table of constants, which the function declares."""
-        kind = c.LValueType(c.ArrayType(U32, IntAttr(4)))
+        kind = clike.LValueType(clike.ArrayType(U32, IntAttr(4)))
         properties = {"sym_name": StringAttr(name), "constant": IntAttr(1)}
-        made = c.LocalOp(properties=properties, regions=[Region()], result_types=[kind])
+        made = clike.LocalOp(properties=properties, regions=[Region()], result_types=[kind])
         self.body.add_op(made)
         return made.result
 
     def item(self, table: SSAValue) -> SSAValue:
         """`table[1]`."""
-        kinds = [c.PointerType(U32)]
-        return element(self, self.add(c.ReadOp(operands=[table], result_types=kinds)))
+        kinds = [clike.PointerType(U32)]
+        return element(self, self.add(clike.ReadOp(operands=[table], result_types=kinds)))
 
     def address(self, place: SSAValue) -> SSAValue:
-        return self.add(c.AddrOp(operands=[place], result_types=[c.PointerType(U32)]))
+        return self.add(clike.AddrOp(operands=[place], result_types=[clike.PointerType(U32)]))
 
 
 def split(
@@ -94,7 +94,7 @@ def split(
     for name in ("cs_parts", *passes):
         registry.get("passes", name).apply(module, cast(Any, context))
     module.verify()
-    functions = [op for op in module.ops if isinstance(op, c.FuncOp)]
+    functions = [op for op in module.ops if isinstance(op, clike.FuncOp)]
     return [Writer(op, cplusplus=False).text({}) for op in functions]
 
 
@@ -179,11 +179,11 @@ def leap(label: str) -> Callable[[Deep], None]:
 
 
 def stop(f: Deep) -> None:
-    f.jump(c.BreakOp)
+    f.jump(clike.BreakOp)
 
 
 def proceed(f: Deep) -> None:
-    f.jump(c.ContinueOp)
+    f.jump(clike.ContinueOp)
 
 
 def giving_back(number: int) -> Callable[[Deep], None]:
@@ -245,7 +245,7 @@ def naming(text: str, address: int | None) -> Work:
         if address is not None:
             properties["address"] = IntAttr(address)
         with f.deep():
-            place = c.NameOp(properties=properties, result_types=[c.LValueType(U32)])
+            place = clike.NameOp(properties=properties, result_types=[clike.LValueType(U32)])
             f.statement(f.call("g", f.read(f.add(place))))
 
     return made
@@ -286,7 +286,7 @@ def branched(f: Deep, count: int, chained: bool, more: bool) -> None:
         return
     with f.branch(f.read(f.t)):
         f.tell()
-    with f.inside(cast(c.IfOp, f.block.last_op).otherwise.block if chained else f.block):
+    with f.inside(cast(clike.IfOp, f.block.last_op).otherwise.block if chained else f.block):
         branched(f, count - 1, chained, more)
         if more:
             f.tell()
@@ -322,13 +322,13 @@ def nested(f: Deep, kind: type[Operation], count: int) -> None:
         nested(f, kind, count - 1)
     held = Region(inside)
     regions: list[Region | list[Region]] = {
-        c.IfOp: [test, held, Region(Block())],
-        c.WhileOp: [test, held],
-        c.DoOp: [held, test],
-        c.ForOp: [Region(), test, Region(), held],
-        c.SwitchOp: [test, held, []],
+        clike.IfOp: [test, held, Region(Block())],
+        clike.WhileOp: [test, held],
+        clike.DoOp: [held, test],
+        clike.ForOp: [Region(), test, Region(), held],
+        clike.SwitchOp: [test, held, []],
     }[kind]
-    properties = {"values": ArrayAttr([])} if kind is c.SwitchOp else {}
+    properties = {"values": ArrayAttr([])} if kind is clike.SwitchOp else {}
     f.block.add_op(kind(regions=regions, properties=properties))
 
 
@@ -344,7 +344,7 @@ PAIRS: dict[str, tuple[Work, Work]] = {
     # A function of two in one another costs 1 + 2, one of one 1.
     **{
         f"too few of `{kind.name}`": (nesting(kind, 2), nesting(kind, 1))
-        for kind in (c.IfOp, c.WhileOp, c.DoOp, c.ForOp, c.SwitchOp)
+        for kind in (clike.IfOp, clike.WhileOp, clike.DoOp, clike.ForOp, clike.SwitchOp)
     },
     "too few choices": (choices(2), choices(1)),
     "branches that go on with one another": (choosing(False), choosing(True)),
@@ -471,7 +471,7 @@ def test_of_ways_to_leave_one_needs_no_test_where_work_never_goes_on() -> None:
 def test_what_work_may_return_is_set_where_the_caller_says() -> None:
     """A part of the part sets the same, and one of another type is converted."""
     f = Deep()
-    wide = f.local("wide", c.IntType.of(64))
+    wide = f.local("wide", clike.IntType.of(64))
     leaving(giving_back(1), lambda f: f.returning(f.read(wide)), loops=5, branches=2)(f)
     whole, *parts = split(f)
     assert "    uint32_t local_result;\n" in whole
@@ -494,9 +494,9 @@ def test_a_part_of_a_part_that_returns_sets_the_same_variable() -> None:
     ("returns", "held", "set_to"),
     [
         (U32, U32, "local_result = 1;"),
-        (U32, c.IntType.of(64), "local_result_1 = 1;"),
-        (c.IntType.of(64), U32, "local_result_1 = 1;"),
-        (c.PointerType(U32), U32, "local_result_1 = (uint32_t *)1;"),
+        (U32, clike.IntType.of(64), "local_result_1 = 1;"),
+        (clike.IntType.of(64), U32, "local_result_1 = 1;"),
+        (clike.PointerType(U32), U32, "local_result_1 = (uint32_t *)1;"),
     ],
     ids=["the same", "wider", "narrower", "a pointer"],
 )
@@ -701,7 +701,7 @@ def test_a_test_that_stands_alone_once_a_part_is_out_joins_the_one_around_it() -
         with f.branches(3):
             f.statement(f.assign(y, f.const(2)))
         with f.branch(f.read(y)):
-            f.jump(c.ContinueOp)
+            f.jump(clike.ContinueOp)
     first = ABSTRACT_PASSES.index("cs_parts") + 1
     after = ABSTRACT_PASSES[first : ABSTRACT_PASSES.index("c_guards", first)]
     whole, _ = split(f, passes=after)
@@ -712,10 +712,10 @@ def clearing(size: int, first: bool = True, after: bool = False, kept: bool = Fa
     """What becomes of an array of 16 bytes that is cleared in part or whole and then read,
     or the other way round, with an item read after it or its address handed on."""
     f = Deep()
-    table = f.local("table", c.ArrayType(U32, IntAttr(4)))
+    table = f.local("table", clike.ArrayType(U32, IntAttr(4)))
 
     def start() -> SSAValue:
-        return f.add(c.ReadOp(operands=[table], result_types=[c.PointerType(U32)]))
+        return f.add(clike.ReadOp(operands=[table], result_types=[clike.PointerType(U32)]))
 
     def clear() -> None:
         f.statement(f.call("memset", start(), f.const(0), f.const(size)))
@@ -757,8 +757,8 @@ def body(text: str) -> str:
 
 def test_an_array_a_structure_and_what_an_address_is_taken_of_are_handed_by_address() -> None:
     f = Deep()
-    table = f.local("table", c.ArrayType(U32, IntAttr(4)))
-    pair = f.local("pair", c.StructType(StringAttr("pair")))
+    table = f.local("table", clike.ArrayType(U32, IntAttr(4)))
+    pair = f.local("pair", clike.StructType(StringAttr("pair")))
     (x,) = f.locals("x")
     with f.deep(loops=4):
         f.statement(f.assign(f.item(table), f.const(1)))
@@ -774,7 +774,7 @@ def test_an_array_a_structure_and_what_an_address_is_taken_of_are_handed_by_addr
 def test_a_structure_that_is_read_after_it_is_set_where_it_lies() -> None:
     """Handed by address, it does not count as what the function gives back."""
     f = Deep()
-    pair, other = f.locals("pair other", c.StructType(StringAttr("pair")))
+    pair, other = f.locals("pair other", clike.StructType(StringAttr("pair")))
     (x,) = f.locals("x")
     with f.loop(f.read(f.n)), f.loop(f.read(f.n)), f.loop(f.read(f.n)):
         with f.branches(2):

@@ -10,7 +10,7 @@ from tests.unit.test_c_source import needs_clang
 from tests.unit.test_clike_passes import U32, Built, either, first_case, named_place
 from tests.unit.test_to_clike import high
 
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 
 # The statements of a function that takes two numbers, and those of its high-level C.
 LEFT = {
@@ -125,7 +125,7 @@ def test_an_arm_leaves_where_the_other_then_stands_less_deep(tmp_path: Path) -> 
 def test_a_function_that_gives_nothing_is_left_and_no_way_out_is_added_twice() -> None:
     f = Built()
     with f.loop(f.const(1)):
-        either(f, f.call("a"), lambda: f.jump(c.BreakOp), lambda: busy(f))
+        either(f, f.call("a"), lambda: f.jump(clike.BreakOp), lambda: busy(f))
     either(f, f.call("b"), lambda: called(f), lambda: busy(f))
     text = " ".join(f.printed("c_guards").split())
     assert "while (!a()) { while (t()) { s(); } }" in text
@@ -313,14 +313,14 @@ def test_an_else_that_begins_with_a_way_out_is_one_more_case() -> None:
 @pytest.mark.parametrize(
     ("values", "returns", "wanted"),
     [
-        ((1, 0), c.BOOL, "{ r(); return a(); }"),
-        ((0, 1), c.BOOL, "{ r(); if (a()) return 0; return 1; }"),
-        ((1, 1), c.BOOL, "{ r(); if (a()) return 1; return 1; }"),
+        ((1, 0), clike.BOOL, "{ r(); return a(); }"),
+        ((0, 1), clike.BOOL, "{ r(); if (a()) return 0; return 1; }"),
+        ((1, 1), clike.BOOL, "{ r(); if (a()) return 1; return 1; }"),
         ((1, 0), U32, "{ r(); if (a()) return 1; return 0; }"),
     ],
 )
 def test_a_function_that_says_whether_a_test_holds_returns_it(
-    values: tuple[int, int], returns: c.IntType, wanted: str
+    values: tuple[int, int], returns: clike.IntType, wanted: str
 ) -> None:
     f = Built(returns=returns)
     called(f)
@@ -331,7 +331,7 @@ def test_a_function_that_says_whether_a_test_holds_returns_it(
 
 
 def test_a_test_is_returned_from_within_an_arm_as_well() -> None:
-    f = Built(returns=c.BOOL)
+    f = Built(returns=clike.BOOL)
     with f.branch(f.call("a")):
         called(f)
         with f.branch(f.call("b")):
@@ -346,7 +346,7 @@ def test_a_test_is_returned_from_within_an_arm_as_well() -> None:
 
 
 def test_a_function_that_does_more_where_a_test_fails_does_not_return_it() -> None:
-    f = Built(returns=c.BOOL)
+    f = Built(returns=clike.BOOL)
     either(f, f.call("a"), partial(leaving(1), f), partial(called, f))
     leaving(0)(f)
     assert "if (a()) { return 1; } else { r(); } return 0;" in " ".join(

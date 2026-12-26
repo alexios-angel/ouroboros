@@ -12,7 +12,7 @@ from tests.unit.test_clike_passes import U32, Built, either
 from tests.unit.test_to_clike import high
 from xdsl.ir import Block, Region, SSAValue
 
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 
 # The statements of a function that takes two numbers, and those of its high-level C.
 ASKED = {
@@ -527,7 +527,9 @@ def asked_and_begun(asks: str, sets: str) -> bool:
     reads or calls, and `sets` what they set or call."""
     f = Built()
     kept, shared = f.local("v"), f.local("w")
-    f.statement(f.call("h", f.add(c.AddrOp(operands=[shared], result_types=[c.PointerType(U32)]))))
+    f.statement(
+        f.call("h", f.add(clike.AddrOp(operands=[shared], result_types=[clike.PointerType(U32)])))
+    )
     test = f.call("t") if asks == "calls" else f.read({"v": kept, "w": shared}[asks])
 
     def arm(callee: str) -> None:
@@ -555,7 +557,7 @@ def ways_out() -> Built:
     f = Built()
 
     def leave() -> None:
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
 
     def stay() -> None:
         f.statement(f.call("s"))
@@ -569,7 +571,7 @@ def ways_out() -> Built:
         with f.branch(f.call("a")):
             leave()
         stay()
-    f.block.add_op(c.ForOp(regions=[Region(), Region(), Region(), Region(body)]))
+    f.block.add_op(clike.ForOp(regions=[Region(), Region(), Region(), Region(body)]))
     with f.loop(f.call("t")):
         either(f, f.call("a"), leave, stay)
     return f
@@ -598,7 +600,7 @@ def searched(
         with f.branch(question(f)):
             f.returning(f.const(7))
         with f.branch(second(f)):
-            f.jump(c.BreakOp)
+            f.jump(clike.BreakOp)
         then(f)
     f.returning(f.const(0))
     return " ".join(f.printed("c_flat").split()).partition("y; ")[2]
@@ -615,7 +617,7 @@ def total(f: Search) -> SSAValue:
 def left_again(f: Search) -> None:
     f.statement(f.call("r"))
     with f.branch(f.call("s")):
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
 
 
 @pytest.mark.parametrize(
@@ -635,7 +637,7 @@ def test_two_ways_out_stay_where_asking_again_may_not_do(changes: dict[str, Any]
 
 def test_a_side_of_a_choice_keeps_the_type_of_the_choice() -> None:
     f = Built()
-    wide, x = f.local("wide", c.IntType.of(64)), f.local("x", c.IntType.of(32, signed=True))
+    wide, x = f.local("wide", clike.IntType.of(64)), f.local("x", clike.IntType.of(32, signed=True))
     either(
         f,
         f.call("a"),
@@ -657,14 +659,14 @@ def test_a_choice_between_values_of_which_one_changes_nothing_is_a_row_of_tests(
 def left_in_the_middle(f: Built, last: Callable[[Built], object]) -> None:
     f.statement(f.call("r"))
     with f.branch(f.call("a")):
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
     last(f)
 
 
 def left_deep(f: Built) -> None:
     f.statement(f.call("s"))
     with f.branch(f.call("b")):
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
     f.statement(f.call("r"))
 
 
@@ -694,7 +696,7 @@ def test_an_endless_loop_that_begins_with_another_is_one_loop() -> None:
 
 
 def test_what_leaves_the_outer_loop_leaves_the_one_loop() -> None:
-    text = two_loops(after=lambda f: f.jump(c.BreakOp))
+    text = two_loops(after=lambda f: f.jump(clike.BreakOp))
     assert text == "while (1) { r(); if (a()) { break; } s(); } }".replace("{ break; }", "break;")
 
 

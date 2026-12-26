@@ -22,14 +22,14 @@ from xdsl.ir import Attribute, Block, Region, SSAValue
 
 from ouroboros.codegen.c_printer import c_type
 from ouroboros.core.registry import registry
-from ouroboros.dialects import c, cs
+from ouroboros.dialects import clike, cs
 from ouroboros.passes.c.convert import literal, literal_type, written_type
 from ouroboros.passes.clike.evaluate import COMPARE, Kind, common, divided, fit, promoted
 
 CONTEXT = SimpleNamespace(
     analysis=SimpleNamespace(program=None, pointer_size=8), options={}, notes={}
 )
-NUMBERS = [c.IntType.of(bits, signed) for bits in (8, 16, 32, 64) for signed in (False, True)]
+NUMBERS = [clike.IntType.of(bits, signed) for bits in (8, 16, 32, 64) for signed in (False, True)]
 ARITHMETIC = {
     "+": operator.add, "-": operator.sub, "*": operator.mul,
     "&": operator.and_, "|": operator.or_, "^": operator.xor,
@@ -37,7 +37,7 @@ ARITHMETIC = {
 
 
 def shape(kind: Attribute) -> tuple[int, bool, int]:
-    assert isinstance(kind, c.IntType)
+    assert isinstance(kind, clike.IntType)
     return kind.bits.data, bool(kind.signed.data), 0
 
 
@@ -62,7 +62,7 @@ class Made(Built):
         self.params = []
         for index, kind in enumerate(self.kinds):
             properties = {"sym_name": StringAttr(f"p{index}")}
-            param = c.ParamOp(properties=properties, result_types=[c.LValueType(kind)])
+            param = clike.ParamOp(properties=properties, result_types=[clike.LValueType(kind)])
             self.body.add_op(param)
             self.params.append(param.result)
         self.root = self.made(4)
@@ -70,10 +70,10 @@ class Made(Built):
 
     def constant(self, value: int, kind: Attribute) -> SSAValue:
         value = fit(value, shape(kind))
-        return self.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
+        return self.add(clike.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
 
     def cast(self, value: SSAValue, kind: Attribute) -> SSAValue:
-        return self.add(c.CastOp(operands=[value], result_types=[kind]))
+        return self.add(clike.CastOp(operands=[value], result_types=[kind]))
 
     def made(self, depth: int, kind: Attribute | None = None) -> SSAValue:
         """An expression, of the type `kind` where one is asked for."""
@@ -94,29 +94,31 @@ class Made(Built):
         if not depth or pick < 0.1:
             return self.leaf(kind)
         if pick < 0.2:
-            return self.cast(self.made(depth - 1), self.random.choice([*NUMBERS, c.BOOL]))
+            return self.cast(self.made(depth - 1), self.random.choice([*NUMBERS, clike.BOOL]))
         if pick < 0.27:
             symbol = self.random.choice("-~!")
             value = self.made(depth - 1, None if symbol == "!" else kind)
-            return self.operated(c.UnaryOp, symbol, c.BOOL if symbol == "!" else kind, value)
+            return self.operated(
+                clike.UnaryOp, symbol, clike.BOOL if symbol == "!" else kind, value
+            )
         if pick < 0.35:
             # An arm may be of another type than the choice, which converts it.
             kinds = (None, *self.random.choices((None, kind), k=2))
             parts = [self.made(depth - 1, asked) for asked in kinds]
-            return self.add(c.SelectOp(operands=parts, result_types=[kind]))
+            return self.add(clike.SelectOp(operands=parts, result_types=[kind]))
         if pick < 0.47:
             sides = self.made(depth - 1), self.made(depth - 1)
             symbol = self.random.choice([*COMPARES, "&&", "||"])
-            return self.operated(c.BinaryOp, symbol, c.BOOL, *sides)
+            return self.operated(clike.BinaryOp, symbol, clike.BOOL, *sides)
         lhs = self.made(depth - 1, kind)
         if pick < 0.57:
-            by = self.constant(self.random.randrange(shape(kind)[0]), c.IntType.of(32, True))
-            return self.operated(c.BinaryOp, self.random.choice(("<<", ">>")), kind, lhs, by)
+            by = self.constant(self.random.randrange(shape(kind)[0]), clike.IntType.of(32, True))
+            return self.operated(clike.BinaryOp, self.random.choice(("<<", ">>")), kind, lhs, by)
         if pick < 0.67:
             by = self.constant(self.random.choice((1, 3, 10, 100)), kind)
-            return self.operated(c.BinaryOp, self.random.choice("/%"), kind, lhs, by)
+            return self.operated(clike.BinaryOp, self.random.choice("/%"), kind, lhs, by)
         rhs = self.made(depth - 1, kind)
-        return self.operated(c.BinaryOp, self.random.choice(list(ARITHMETIC)), kind, lhs, rhs)
+        return self.operated(clike.BinaryOp, self.random.choice(list(ARITHMETIC)), kind, lhs, rhs)
 
     def operated(self, op: Any, symbol: str, kind: Attribute, *sides: SSAValue) -> SSAValue:
         return self.add(
@@ -146,18 +148,18 @@ class Made(Built):
 def meaning(value: SSAValue, given: dict[SSAValue, int]) -> int:
     """What an expression means where the parameters are as `given`."""
     op, kind = value.owner, shape(value.type)
-    if isinstance(op, c.ConstOp):
+    if isinstance(op, clike.ConstOp):
         return op.value.data
-    if isinstance(op, c.ReadOp):
+    if isinstance(op, clike.ReadOp):
         return given[op.place]
     sides = [meaning(side, given) for side in op.operands]
-    if isinstance(op, c.CastOp):
+    if isinstance(op, clike.CastOp):
         return fit(sides[0], kind)
-    if isinstance(op, c.SelectOp):
+    if isinstance(op, clike.SelectOp):
         return fit(sides[1] if sides[0] else sides[2], kind)
-    assert isinstance(op, c.UnaryOp | c.BinaryOp)
+    assert isinstance(op, clike.UnaryOp | clike.BinaryOp)
     symbol = op.op.data
-    if isinstance(op, c.UnaryOp):
+    if isinstance(op, clike.UnaryOp):
         return fit({"-": -sides[0], "~": ~sides[0], "!": not sides[0]}[symbol], kind)
     if symbol in ("&&", "||"):
         return int(all(sides) if symbol == "&&" else any(sides))
@@ -198,7 +200,7 @@ def test_a_number_is_written_as_c_reads_it(tmp_path: Path) -> None:
     ends = [1 << at for at in (0, 7, 10, 31, 32, 40, 63, 64, 100, 127)]
     near = {sign * end + by for end in ends for by in (-1, 0, 1, 86399) for sign in (1, -1)}
     asked, wanted = [], []
-    for kind in (*NUMBERS, c.IntType.of(128), c.IntType.of(128, True)):
+    for kind in (*NUMBERS, clike.IntType.of(128), clike.IntType.of(128, True)):
         held = {fit(value, shape(kind)) for value in near}
         for value, mask in itertools.product(sorted(held), (False, True)):
             found = shape(literal_type(value, kind, mask))
@@ -233,7 +235,7 @@ class Program:
 
     @staticmethod
     def function_named(name: str) -> SimpleNamespace | None:
-        signature = json.dumps({"params": 2, "returns": True, "type": str(OWN)})
+        signature = json.dumps({"params": 2, "returns": True, "clike": str(OWN)})
         return SimpleNamespace(thunk=None, signature=signature) if name == "own" else None
 
     @staticmethod
@@ -241,14 +243,14 @@ class Program:
         return None
 
 
-U8, U32, U64 = (c.IntType.of(bits) for bits in (8, 32, 64))
-I8, I32, I64 = (c.IntType.of(bits, True) for bits in (8, 32, 64))
-REAL = c.FloatType.of(32)
-BYTES, NUMBERS_AT, LETTERS = (c.PointerType(kind) for kind in (U8, U32, I8))
-OWN = c.FunctionType(U32, ArrayAttr([NUMBERS_AT, U8]))
+U8, U32, U64 = (clike.IntType.of(bits) for bits in (8, 32, 64))
+I8, I32, I64 = (clike.IntType.of(bits, True) for bits in (8, 32, 64))
+REAL = clike.FloatType.of(32)
+BYTES, NUMBERS_AT, LETTERS = (clike.PointerType(kind) for kind in (U8, U32, I8))
+OWN = clike.FunctionType(U32, ArrayAttr([NUMBERS_AT, U8]))
 HELD = {
     "byte": U8, "low": I8, "n": U32, "s": I32, "x": U64, "y": I64, "real": REAL, "p": BYTES,
-    "q": NUMBERS_AT, "a": c.ArrayType(U32, IntAttr(4)), "to": c.PointerType(OWN),
+    "q": NUMBERS_AT, "a": clike.ArrayType(U32, IntAttr(4)), "to": clike.PointerType(OWN),
 }  # fmt: skip
 
 
@@ -263,45 +265,45 @@ class Term:
     def side(self, other: Term | int) -> SSAValue:
         if isinstance(other, Term):
             return other.value
-        kind = self.value.type if isinstance(self.value.type, c.IntType) else U64
-        return self.f.add(c.ConstOp(properties={"value": IntAttr(other)}, result_types=[kind]))
+        kind = self.value.type if isinstance(self.value.type, clike.IntType) else U64
+        return self.f.add(clike.ConstOp(properties={"value": IntAttr(other)}, result_types=[kind]))
 
     def made(self, symbol: str, other: Term | int) -> Term:
-        kind = c.BOOL if symbol in (*COMPARES, "&&", "||") else self.value.type
+        kind = clike.BOOL if symbol in (*COMPARES, "&&", "||") else self.value.type
         operands, properties = [self.value, self.side(other)], {"op": StringAttr(symbol)}
-        made = c.BinaryOp(operands=operands, properties=properties, result_types=[kind])
+        made = clike.BinaryOp(operands=operands, properties=properties, result_types=[kind])
         return Term(self.f, self.f.add(made))
 
     def unary(self, symbol: str) -> Term:
         operands, properties = [self.value], {"op": StringAttr(symbol)}
-        kinds = [c.BOOL if symbol == "!" else self.value.type]
-        made = c.UnaryOp(operands=operands, properties=properties, result_types=kinds)
+        kinds = [clike.BOOL if symbol == "!" else self.value.type]
+        made = clike.UnaryOp(operands=operands, properties=properties, result_types=kinds)
         return Term(self.f, self.f.add(made))
 
     def to(self, kind: Attribute) -> Term:
-        return Term(self.f, self.f.add(c.CastOp(operands=[self.value], result_types=[kind])))
+        return Term(self.f, self.f.add(clike.CastOp(operands=[self.value], result_types=[kind])))
 
     def left_out(self, kind: Attribute) -> Term:
         """A cast that is not written, as C makes it by itself."""
         operands, properties = [self.value], {"implicit": IntAttr(1)}
-        made = c.CastOp(operands=operands, properties=properties, result_types=[kind])
+        made = clike.CastOp(operands=operands, properties=properties, result_types=[kind])
         return Term(self.f, self.f.add(made))
 
     def at(self, kind: Attribute) -> Term:
         """What it points at, read as a `kind`."""
-        place = c.DerefOp(operands=[self.value], result_types=[c.LValueType(kind)])
+        place = clike.DerefOp(operands=[self.value], result_types=[clike.LValueType(kind)])
         return Term(self.f, self.f.read(self.f.add(place)))
 
     def item(self, index: Term, kind: Attribute) -> Term:
         """The number of the type `kind` that lies `index` past the one it points at."""
-        sides, kinds = [self.value, index.value], [c.LValueType(kind)]
-        place = c.SubscriptOp(operands=sides, result_types=kinds)
+        sides, kinds = [self.value, index.value], [clike.LValueType(kind)]
+        place = clike.SubscriptOp(operands=sides, result_types=kinds)
         return Term(self.f, self.f.read(self.f.add(place)))
 
     def select(self, then: Term, otherwise: Term, kind: Attribute | None = None) -> Term:
         """A choice, of the type of its first arm where no `kind` is given."""
         operands, kinds = [self.value, then.value, otherwise.value], [kind or then.kind]
-        return Term(self.f, self.f.add(c.SelectOp(operands=operands, result_types=kinds)))
+        return Term(self.f, self.f.add(clike.SelectOp(operands=operands, result_types=kinds)))
 
     @property
     def kind(self) -> Attribute:
@@ -329,19 +331,19 @@ class Terms:
 
     def read(self, name: str, kind: Attribute) -> Term:
         """A variable whose type is not the `kind` it is read as."""
-        made = c.ReadOp(operands=[self.places[name]], result_types=[kind])
+        made = clike.ReadOp(operands=[self.places[name]], result_types=[kind])
         return Term(self.f, self.f.add(made))
 
     def number(self, value: int, kind: Attribute) -> Term:
-        made = c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind])
+        made = clike.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind])
         return Term(self.f, self.f.add(made))
 
     def name(self, text: str, kind: Attribute) -> Term:
-        made = c.NameOp(properties={"text": StringAttr(text)}, result_types=[kind])
+        made = clike.NameOp(properties={"text": StringAttr(text)}, result_types=[kind])
         return Term(self.f, self.f.add(made))
 
     def text(self, text: str) -> Term:
-        made = c.StringOp(properties={"text": StringAttr(text)}, result_types=[LETTERS])
+        made = clike.StringOp(properties={"text": StringAttr(text)}, result_types=[LETTERS])
         return Term(self.f, self.f.add(made))
 
     def let(self, name: str, value: Term, op: str = "") -> Term:
@@ -351,7 +353,7 @@ class Terms:
         """A call of `callee`, or, without one, of the first of the arguments."""
         properties = {"callee": StringAttr(callee)} if callee else {}
         operands = [[term.value for term in arguments]]
-        made = c.CallOp(operands=operands, properties=properties, result_types=[gives])
+        made = clike.CallOp(operands=operands, properties=properties, result_types=[gives])
         return Term(self.f, self.f.add(made))
 
     def apply(self, name: str, *arguments: Term, gives: Attribute = U32) -> Term:
@@ -360,11 +362,11 @@ class Terms:
         if name in cs.ABSTRACTIONS:
             return Term(self.f, self.f.add(cs.applied(name, values, gives)))
         properties = {"callee": StringAttr(name)}
-        made = c.IntrinsicOp(operands=[values], properties=properties, result_types=[gives])
+        made = clike.IntrinsicOp(operands=[values], properties=properties, result_types=[gives])
         return Term(self.f, self.f.add(made))
 
 
-CODE = c.PointerType(c.NamedType(StringAttr("code"), c.VoidType()))
+CODE = clike.PointerType(clike.NamedType(StringAttr("code"), clike.VoidType()))
 
 # A statement, and how it is written for C and, where the casts are others, for C++, which is
 # spelled as C here as well.
@@ -495,7 +497,7 @@ WRITTEN: dict[str, tuple[Callable[[Terms], Term], str, str]] = {
         lambda v: v.let("n", (v.byte + 1).unary("!")), "n = !(uint8_t)(byte + 1);", "",
     ),
     "a sum of bytes made a truth": (
-        lambda v: v.let("n", (v.byte + 1).to(c.BOOL)), "n = (bool)(uint8_t)(byte + 1);", "",
+        lambda v: v.let("n", (v.byte + 1).to(clike.BOOL)), "n = (bool)(uint8_t)(byte + 1);", "",
     ),
     "a choice of bytes widened": (
         lambda v: v.let("x", (v.s < 1).select(v.byte, v.byte).to(U64)),
@@ -682,7 +684,7 @@ WRITTEN: dict[str, tuple[Callable[[Terms], Term], str, str]] = {
         "n = rotl32(n, (uint8_t)(byte + 1));", "",
     ),
     "an operation on an address": (
-        lambda v: v.let("n", v.apply("INT_CARRY", v.read("p", U64), v.x, gives=c.BOOL)),
+        lambda v: v.let("n", v.apply("INT_CARRY", v.read("p", U64), v.x, gives=clike.BOOL)),
         "n = carry64((uint64_t)p, x);", "",
     ),
     "a count moved past an int": (
@@ -714,13 +716,15 @@ def converted(f: Built, cplusplus: bool = False) -> str:
 def test_a_variable_starts_as_what_goes_into_it() -> None:
     f = Built()
     v = Terms(f)
-    pair = c.ArrayType(BYTES, IntAttr(2))
-    listed = c.ListOp(operands=[[v.x.value, v.number(0, U64).value]], result_types=[pair])
+    pair = clike.ArrayType(BYTES, IntAttr(2))
+    listed = clike.ListOp(operands=[[v.x.value, v.number(0, U64).value]], result_types=[pair])
     for name, kind, start in (("a", pair, f.add(listed)), ("b", NUMBERS_AT, None)):
         region = f.region(start or v.x.value)
         properties = {"sym_name": StringAttr(name)}
         f.body.add_op(
-            c.LocalOp(properties=properties, regions=[region], result_types=[c.LValueType(kind)])
+            clike.LocalOp(
+                properties=properties, regions=[region], result_types=[clike.LValueType(kind)]
+            )
         )
     text = converted(f)
     assert "uint8_t *a[2] = {(uint8_t *)x, 0};" in text and "uint32_t *b = (uint32_t *)x;" in text
@@ -732,8 +736,8 @@ def test_a_global_array_is_handed_on_as_bytes_with_a_cast() -> None:
     v = Terms(f)
 
     def table() -> Term:
-        place = v.name("table", c.LValueType(c.ArrayType(U8, IntAttr(36)))).value
-        return Term(f, f.add(c.ReadOp(operands=[place], result_types=[BYTES])))
+        place = v.name("table", clike.LValueType(clike.ArrayType(U8, IntAttr(36)))).value
+        return Term(f, f.add(clike.ReadOp(operands=[place], result_types=[BYTES])))
 
     f.statement(v.let("p", table()).value)
     f.statement(v.let("x", v.call("memset", table())).value)
@@ -751,9 +755,9 @@ def test_a_variable_that_is_only_read_is_no_larger_than_it_starts() -> None:
     for sets, written in ((False, "(few + 250)"), (True, "(uint8_t)(few + 250)")):
         f = Built()
         v = Terms(f)
-        properties, kinds = {"sym_name": StringAttr("few")}, [c.LValueType(U8)]
+        properties, kinds = {"sym_name": StringAttr("few")}, [clike.LValueType(U8)]
         regions = [f.region(v.number(3, U8).value)]
-        few = c.LocalOp(properties=properties, regions=regions, result_types=kinds)
+        few = clike.LocalOp(properties=properties, regions=regions, result_types=kinds)
         f.body.add_op(few)
         v.places["few"] = few.result
         if sets:
@@ -764,17 +768,17 @@ def test_a_variable_that_is_only_read_is_no_larger_than_it_starts() -> None:
 
 def test_a_statement_asks_for_no_more_of_its_value_than_there_is() -> None:
     f = Built(returns=U64)
-    named, kinds = {"sym_name": StringAttr("a")}, [c.LValueType(NUMBERS_AT)]
-    f.body.add_op(c.ParamOp(properties=named, result_types=kinds))
+    named, kinds = {"sym_name": StringAttr("a")}, [clike.LValueType(NUMBERS_AT)]
+    f.body.add_op(clike.ParamOp(properties=named, result_types=kinds))
     v = Terms(f)
     with f.branch((v.byte + 1).value):
         f.returning(v.p.value)
     with f.loop((v.byte + 1).made("&&", v.byte + 1).value):
-        f.jump(c.BreakOp)
-    regions = [f.region((v.byte + 1).value), Region(Block()), [Region(Block([c.BreakOp()]))]]
-    f.body.add_op(c.SwitchOp(properties={"values": ArrayAttr([IntAttr(1)])}, regions=regions))
+        f.jump(clike.BreakOp)
+    regions = [f.region((v.byte + 1).value), Region(Block()), [Region(Block([clike.BreakOp()]))]]
+    f.body.add_op(clike.SwitchOp(properties={"values": ArrayAttr([IntAttr(1)])}, regions=regions))
     f.statement(v.call("f", v.x).value)
-    f.body.add_op(c.GotoOp(properties={"label": StringAttr("")}, regions=[f.region(v.x.value)]))
+    f.body.add_op(clike.GotoOp(properties={"label": StringAttr("")}, regions=[f.region(v.x.value)]))
     assert [line.strip() for line in converted(f).splitlines() if "(" in line] == [
         "uint64_t f(uint32_t *a)",
         "uint32_t (*to)(uint32_t *, uint8_t);",
@@ -802,8 +806,8 @@ def test_functions_written_together_know_what_each_takes() -> None:
         "static void f_part_1(uint8_t *a)\n{\n    f((uint32_t *)a);\n}\n\n"
         "void f(uint32_t *a)\n{\n    f_part_1((uint8_t *)a);\n}\n"
     )
-    assert context.notes["signature"]["type"] == str(
-        c.FunctionType(c.VoidType(), ArrayAttr([NUMBERS_AT]))
+    assert context.notes["signature"]["clike"] == str(
+        clike.FunctionType(clike.VoidType(), ArrayAttr([NUMBERS_AT]))
     )
 
 
@@ -814,4 +818,4 @@ def test_the_types_a_function_was_written_with_are_kept_for_its_callers() -> Non
     f.printed("c_convert", context=context)
     kept = SimpleNamespace(thunk=None, signature=json.dumps(context.notes["signature"]))
     program = SimpleNamespace(function_named=lambda _: kept)
-    assert written_type(cast(Any, program), "f") == c.FunctionType(U64, ArrayAttr([]))
+    assert written_type(cast(Any, program), "f") == clike.FunctionType(U64, ArrayAttr([]))

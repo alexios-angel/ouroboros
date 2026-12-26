@@ -16,7 +16,7 @@ from xdsl.rewriter import Rewriter
 
 import ouroboros.abi.printf as printf
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.passes.clike.idioms import drop, number
 from ouroboros.passes.clike.pointers import INT
 from ouroboros.passes.context import FunctionContext
@@ -28,19 +28,19 @@ def narrowed(use: Use) -> bool:
     to a place that holds one. A truth is not such a number, since `(bool)x` asks whether
     the whole of `x` is 0."""
     user = use.operation
-    if isinstance(user, c.CastOp):
+    if isinstance(user, clike.CastOp):
         kind = user.result.type
-    elif isinstance(user, c.AssignOp) and not user.op.data:
-        kind = c.held(user.place)
+    elif isinstance(user, clike.AssignOp) and not user.op.data:
+        kind = clike.held(user.place)
     else:
         return False
-    kind = c.bare(kind)
-    if isinstance(user, c.CastOp) and isinstance(kind, c.IntType) and kind.bits.data > 32:
+    kind = clike.bare(kind)
+    if isinstance(user, clike.CastOp) and isinstance(kind, clike.IntType) and kind.bits.data > 32:
         return all(narrowed(further) for further in user.result.uses)
-    return isinstance(kind, c.IntType) and 8 <= kind.bits.data <= 32
+    return isinstance(kind, clike.IntType) and 8 <= kind.bits.data <= 32
 
 
-def atoi(call: c.CallOp) -> None:
+def atoi(call: clike.CallOp) -> None:
     """`strtol(s, 0, 10)` read as a number of 32 bits is `atoi(s)`, which glibc makes
     `(int)strtol(s, NULL, 10)`: the same value, and `errno` set the same way."""
     if len(call.arguments) != 3 or not all(narrowed(use) for use in call.result.uses):
@@ -55,31 +55,31 @@ def atoi(call: c.CallOp) -> None:
     drop(base)
 
 
-def checked_printf(call: c.CallOp) -> None:
+def checked_printf(call: clike.CallOp) -> None:
     """`__printf_chk(flag, format, ...)` is `printf(format, ...)` where it checks
     nothing in `format`, a string the program holds."""
     if len(call.arguments) < 2 or number(call.arguments[0]) is None:
         return
     template = call.arguments[1].owner
-    if isinstance(template, c.StringOp) and printf.unchecked(template.text.data):
+    if isinstance(template, clike.StringOp) and printf.unchecked(template.text.data):
         flag = call.arguments[0]
         call.properties["callee"] = StringAttr("printf")
         call.set_operands(call.operands[1:])
         drop(flag)
 
 
-def square_root(call: c.CallOp) -> None:
+def square_root(call: clike.CallOp) -> None:
     """`sqrt(x)`, which a compiler calls beside the processor's own square root for `errno`
     alone, where `x < 0`: both are written `sqrt(x)`, so both are the same operation here."""
     kinds = [value.type for value in (*call.arguments, call.result)]
     wide = {"sqrt": 64, "sqrtf": 32}[call.callee.data if call.callee else ""]
-    if kinds == [c.FloatType(IntAttr(wide))] * 2:
+    if kinds == [clike.FloatType(IntAttr(wide))] * 2:
         name = {"callee": StringAttr("FLOAT_SQRT")}
-        made = c.IntrinsicOp(operands=[call.arguments], properties=name, result_types=kinds[1:])
+        made = clike.IntrinsicOp(operands=[call.arguments], properties=name, result_types=kinds[1:])
         Rewriter.replace_op(call, made)
 
 
-WRITTEN_BACK: dict[str, Callable[[c.CallOp], None]] = {
+WRITTEN_BACK: dict[str, Callable[[clike.CallOp], None]] = {
     "strtol": atoi,
     "__printf_chk": checked_printf,
     "sqrt": square_root,
@@ -99,7 +99,7 @@ class Library:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         program = None if context is None else context.analysis.program
-        for call in [op for op in module.walk() if isinstance(op, c.CallOp)]:
+        for call in [op for op in module.walk() if isinstance(op, clike.CallOp)]:
             name = call.callee.data if call.callee else ""
             rewrite = WRITTEN_BACK.get(name)
             found = program.function_named(name) if program and rewrite else None

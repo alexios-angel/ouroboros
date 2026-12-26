@@ -1,4 +1,4 @@
-"""The front end for C source: a function's tree, as the loader keeps it, made into the `c`
+"""The front end for C source: a function's tree, as the loader keeps it, made into the `clike`
 dialect.
 
 The way of Trail of Bits' VAST, which makes MLIR of clang's tree at the level of C and
@@ -27,7 +27,7 @@ from ouroboros.core import floating
 from ouroboros.core.interfaces import MachineModel
 from ouroboros.core.registry import register_frontend
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.loaders.c_source import UNREAD
 from ouroboros.loaders.c_types import (
     VOID,
@@ -42,7 +42,7 @@ from ouroboros.loaders.c_types import (
 from ouroboros.loaders.clang import Node
 from ouroboros.passes.clike.build import TreeBuilder
 
-INT = c.IntType.of(32, True)
+INT = clike.IntType.of(32, True)
 COMPARISONS = frozenset({"<", ">", "<=", ">=", "==", "!="})
 # The most numbers one `case a ... b:` is written out as.
 WIDEST_CASE = 4096
@@ -76,35 +76,35 @@ def attribute(kind: Type) -> Attribute:
     """A type of the loader's as the dialect writes it."""
     if isinstance(kind, Number):
         if kind.real:
-            return c.FloatType.of(8 * kind.size)
+            return clike.FloatType.of(8 * kind.size)
         if kind.truth:
-            return c.BOOL
-        return c.IntType.of(8 * kind.size, kind.signed) if kind.size else c.VoidType()
+            return clike.BOOL
+        return clike.IntType.of(8 * kind.size, kind.signed) if kind.size else clike.VoidType()
     if isinstance(kind, Pointer):
-        return c.PointerType(attribute(kind.to))
+        return clike.PointerType(attribute(kind.to))
     if isinstance(kind, Array):
-        return c.ArrayType(attribute(kind.of), IntAttr(kind.count or 0))
+        return clike.ArrayType(attribute(kind.of), IntAttr(kind.count or 0))
     if isinstance(kind, Function):
         taken = [attribute(one) for one in kind.params]
-        return c.FunctionType(attribute(kind.returns), ArrayAttr(taken))
-    return c.StructType(StringAttr(kind.name))
+        return clike.FunctionType(attribute(kind.returns), ArrayAttr(taken))
+    return clike.StructType(StringAttr(kind.name))
 
 
 @lru_cache(maxsize=1024)
 def described(kind: Attribute) -> Type:
     """The type of the loader's that `attribute` writes as `kind`."""
-    if isinstance(kind, c.IntType):
-        truth = kind == c.BOOL
+    if isinstance(kind, clike.IntType):
+        truth = kind == clike.BOOL
         return Number(max(1, kind.bits.data // 8), bool(kind.signed.data), truth=truth)
-    if isinstance(kind, c.FloatType):
+    if isinstance(kind, clike.FloatType):
         return Number(kind.width.data // 8, real=True)
-    if isinstance(kind, c.PointerType):
+    if isinstance(kind, clike.PointerType):
         return Pointer(described(kind.pointee))
-    if isinstance(kind, c.ArrayType):
+    if isinstance(kind, clike.ArrayType):
         return Array(described(kind.element), kind.count.data)
-    if isinstance(kind, c.FunctionType):
+    if isinstance(kind, clike.FunctionType):
         return Function(described(kind.returns), tuple(described(one) for one in kind.params))
-    return Record(kind.tag.data) if isinstance(kind, c.StructType) else VOID
+    return Record(kind.tag.data) if isinstance(kind, clike.StructType) else VOID
 
 
 @dataclass(slots=True)
@@ -119,7 +119,7 @@ class Cases:
 
 
 class Reader(TreeBuilder):
-    """Makes the `c` form of one function."""
+    """Makes the `clike` form of one function."""
 
     def __init__(self, types: Types) -> None:
         super().__init__()
@@ -132,20 +132,20 @@ class Reader(TreeBuilder):
         # The value the middle of the last `a ?: b` stands for.
         self.tested: SSAValue | None = None
 
-    def function(self, tree: Node) -> c.FuncOp:
+    def function(self, tree: Node) -> clike.FuncOp:
         if tree["kind"] == UNREAD:
             raise Unsupported(tree["why"])
         for one in tree["params"]:
-            made = c.ParamOp(
+            made = clike.ParamOp(
                 properties={"sym_name": StringAttr(one["name"])},
-                result_types=[c.LValueType(self.kind(one))],
+                result_types=[clike.LValueType(self.kind(one))],
             )
             self.variables[one["local"]] = made.result
             self.emit(made)
         self.statement(tree["inner"][0])
         kind = self.types.read(tree["type"])
         assert isinstance(kind, Function)
-        return c.FuncOp(
+        return clike.FuncOp(
             properties={
                 "sym_name": StringAttr(tree["name"]),
                 "returns": attribute(kind.returns),
@@ -185,10 +185,10 @@ class Reader(TreeBuilder):
             self.compute(lambda: self.start(place, node["inner"][0]))
 
     def variable(self, node: Node) -> SSAValue:
-        made = c.LocalOp(
+        made = clike.LocalOp(
             properties={"sym_name": StringAttr(node.get("name", ""))},
             regions=[Region()],
-            result_types=[c.LValueType(self.kind(node))],
+            result_types=[clike.LValueType(self.kind(node))],
         )
         self.emit(made)
         self.variables[node["local"]] = made.result
@@ -197,7 +197,7 @@ class Reader(TreeBuilder):
     def returned(self, node: Node) -> None:
         held = node.get("inner", ())
         value = self.expressed(lambda: self.expression(held[0])) if held else Region()
-        self.emit(c.ReturnOp(regions=[value]))
+        self.emit(clike.ReturnOp(regions=[value]))
 
     def condition(self, node: Node) -> Region:
         """A test, as a truth. One left out is none."""
@@ -206,7 +206,7 @@ class Reader(TreeBuilder):
     def branch(self, node: Node) -> None:
         test, then, *rest = node["inner"]
         otherwise = self.body(rest[0] if rest else {})
-        self.emit(c.IfOp(regions=[self.condition(test), self.body(then), otherwise]))
+        self.emit(clike.IfOp(regions=[self.condition(test), self.body(then), otherwise]))
 
     def looped(self, node: Node) -> Region:
         """The body of a loop."""
@@ -217,18 +217,18 @@ class Reader(TreeBuilder):
 
     def while_(self, node: Node) -> None:
         test, body = node["inner"]
-        self.emit(c.WhileOp(regions=[self.condition(test), self.looped(body)]))
+        self.emit(clike.WhileOp(regions=[self.condition(test), self.looped(body)]))
 
     def do(self, node: Node) -> None:
         body, test = node["inner"]
-        self.emit(c.DoOp(regions=[self.looped(body), self.condition(test)]))
+        self.emit(clike.DoOp(regions=[self.looped(body), self.condition(test)]))
 
     def for_(self, node: Node) -> None:
         # Between the first and the test clang keeps a place for C++ to declare something.
         first, _, test, step, body = node["inner"]
         self.statement(first)
         after = self.expressed(lambda: self.expression(step)) if step else Region()
-        self.emit(c.ForOp(regions=[Region(), self.condition(test), after, self.looped(body)]))
+        self.emit(clike.ForOp(regions=[Region(), self.condition(test), after, self.looped(body)]))
 
     def switch(self, node: Node) -> None:
         test, body = node["inner"]
@@ -238,7 +238,7 @@ class Reader(TreeBuilder):
         inside = self.collected(lambda: self.statement(body))
         self.around.pop()
         self.emit(
-            c.SwitchOp(
+            clike.SwitchOp(
                 properties={"values": ArrayAttr([IntAttr(one) for one in cases.numbers])},
                 regions=[
                     value,
@@ -272,14 +272,14 @@ class Reader(TreeBuilder):
         return f"case_{self.labels}"
 
     def label(self, name: str) -> None:
-        self.emit(c.LabelOp(properties={"label": StringAttr(name)}))
+        self.emit(clike.LabelOp(properties={"label": StringAttr(name)}))
 
     def jump_to(self, label: str) -> Region:
         return Region(Block([self.jump(label)]))
 
     @staticmethod
-    def jump(label: str) -> c.GotoOp:
-        return c.GotoOp(properties={"label": StringAttr(label)}, regions=[Region()])
+    def jump(label: str) -> clike.GotoOp:
+        return clike.GotoOp(properties={"label": StringAttr(label)}, regions=[Region()])
 
     def labelled(self, node: Node) -> None:
         self.label(f"label_{node['label']}")
@@ -290,10 +290,10 @@ class Reader(TreeBuilder):
 
     def break_(self, _: Node) -> None:
         cases = self.around[-1]
-        self.emit(c.BreakOp() if cases is None else self.jump(cases.after))
+        self.emit(clike.BreakOp() if cases is None else self.jump(cases.after))
 
     def continue_(self, _: Node) -> None:
-        self.emit(c.ContinueOp())
+        self.emit(clike.ContinueOp())
 
     # Expressions
 
@@ -308,12 +308,12 @@ class Reader(TreeBuilder):
         return self.constant(node.get("value", 0), self.kind(node))
 
     def constant(self, value: float | str, kind: Attribute) -> SSAValue:
-        if isinstance(kind, c.FloatType):
+        if isinstance(kind, clike.FloatType):
             # One of ten bytes comes as its bits.
             size = kind.width.data // 8
             value = int(value, 16) if isinstance(value, str) else floating.encode(value, size) or 0
         given = {"value": IntAttr(int(value))}
-        return self.add(c.ConstOp(properties=given, result_types=[kind]))
+        return self.add(clike.ConstOp(properties=given, result_types=[kind]))
 
     def text(self, node: Node) -> SSAValue:
         return self.global_("a string", node["at"], self.kind(node))
@@ -321,7 +321,7 @@ class Reader(TreeBuilder):
     def global_(self, name: str, address: int, kind: Attribute) -> SSAValue:
         """A place of the whole program: an object, a function or a string."""
         given = {"text": StringAttr(name), "address": IntAttr(address)}
-        return self.add(c.NameOp(properties=given, result_types=[c.LValueType(kind)]))
+        return self.add(clike.NameOp(properties=given, result_types=[clike.LValueType(kind)]))
 
     def named(self, node: Node) -> SSAValue:
         if "local" in node:
@@ -336,23 +336,27 @@ class Reader(TreeBuilder):
 
     def field(self, base: SSAValue, name: str, kind: Attribute) -> SSAValue:
         given = {"field": StringAttr(name)}
-        kinds = [c.LValueType(kind)]
-        return self.add(c.MemberOp(operands=[base], properties=given, result_types=kinds))
+        kinds = [clike.LValueType(kind)]
+        return self.add(clike.MemberOp(operands=[base], properties=given, result_types=kinds))
 
     def element(self, node: Node) -> SSAValue:
         # C takes the pointer and the number in either order.
         base, index = (self.expression(one) for one in node["inner"])
-        if not isinstance(base.type, c.PointerType):
+        if not isinstance(base.type, clike.PointerType):
             base, index = index, base
         return self.item(base, index, self.kind(node))
 
     def item(self, base: SSAValue, index: SSAValue, kind: Attribute) -> SSAValue:
-        return self.add(c.SubscriptOp(operands=[base, index], result_types=[c.LValueType(kind)]))
+        return self.add(
+            clike.SubscriptOp(operands=[base, index], result_types=[clike.LValueType(kind)])
+        )
 
     def kept(self, node: Node) -> SSAValue:
         """A place for a value that has none, such as the structure a call gives back."""
         value = self.expression(node["inner"][0])
-        return self.add(c.CompoundOp(operands=[value], result_types=[c.LValueType(value.type)]))
+        return self.add(
+            clike.CompoundOp(operands=[value], result_types=[clike.LValueType(value.type)])
+        )
 
     def unnamed(self, node: Node) -> SSAValue:
         """`(struct p){1, 2}`."""
@@ -402,10 +406,10 @@ class Reader(TreeBuilder):
 
     def stepped(self, sign: str, place: SSAValue, post: bool) -> SSAValue:
         """`++place` and its like."""
-        old, kind = self.read(place), c.held(place)
+        old, kind = self.read(place), clike.held(place)
         # A truth is counted as the number it is, and is a truth again when kept.
-        done = INT if kind == c.BOOL else kind
-        one = self.constant(1, INT if isinstance(kind, c.PointerType) else done)
+        done = INT if kind == clike.BOOL else kind
+        one = self.constant(1, INT if isinstance(kind, clike.PointerType) else done)
         new = self.converted(self.binary(sign, self.converted(old, done), one, done), kind)
         kept = self.assignment(place, new)
         return old if post else kept
@@ -423,8 +427,8 @@ class Reader(TreeBuilder):
     def operated(self, sign: str, lhs: SSAValue, rhs: SSAValue, kind: Attribute) -> SSAValue:
         if sign not in COMPARISONS:
             return self.binary(sign, lhs, rhs, kind)
-        floating = isinstance(lhs.type, c.FloatType)
-        return self.converted(self.binary(sign, lhs, rhs, c.BOOL, floating), kind)
+        floating = isinstance(lhs.type, clike.FloatType)
+        return self.converted(self.binary(sign, lhs, rhs, clike.BOOL, floating), kind)
 
     def assigned(self, node: Node) -> SSAValue:
         """`place op= value`, worked out in the type clang says it is done in."""
@@ -435,17 +439,19 @@ class Reader(TreeBuilder):
         made = self.operated(
             node["opcode"][:-1], self.converted(self.read(place), done), value, done
         )
-        return self.assignment(place, self.converted(made, c.held(place)))
+        return self.assignment(place, self.converted(made, clike.held(place)))
 
     def either(self, sign: str, left: Node, right: Node) -> SSAValue:
         """`&&` or `||`, whose right side is worked out only where the left leaves it open."""
         first = self.truth(self.expression(left))
         rest = self.expressed(lambda: self.truth(self.expression(right)))
-        known = self.expressed(lambda: self.constant(int(sign == "||"), c.BOOL))
-        return self.chosen(first, *((rest, known) if sign == "&&" else (known, rest)), c.BOOL)
+        known = self.expressed(lambda: self.constant(int(sign == "||"), clike.BOOL))
+        return self.chosen(first, *((rest, known) if sign == "&&" else (known, rest)), clike.BOOL)
 
     def chosen(self, test: SSAValue, then: Region, otherwise: Region, kind: Attribute) -> SSAValue:
-        return self.add(c.ChooseOp(operands=[test], regions=[then, otherwise], result_types=[kind]))
+        return self.add(
+            clike.ChooseOp(operands=[test], regions=[then, otherwise], result_types=[kind])
+        )
 
     def conditional(self, node: Node) -> SSAValue:
         """`test ? then : otherwise`, or `then ?: otherwise`, which tests what it gives."""
@@ -471,21 +477,21 @@ class Reader(TreeBuilder):
         if value.type == kind:
             return value
         given = {"implicit": IntAttr(1)}
-        return self.add(c.CastOp(operands=[value], properties=given, result_types=[kind]))
+        return self.add(clike.CastOp(operands=[value], properties=given, result_types=[kind]))
 
     def truth(self, value: SSAValue) -> SSAValue:
         """Whether a value is not zero. A truth that was made a number is itself again."""
         owner = value.owner
-        if isinstance(owner, c.CastOp) and owner.operand.type == c.BOOL:
+        if isinstance(owner, clike.CastOp) and owner.operand.type == clike.BOOL:
             value = owner.operand
             # What `x ?: y` tests is still to be read as the number it is.
             if not owner.result.uses and owner.result is not self.tested:
                 owner.detach()
                 owner.erase()
-        if value.type == c.BOOL:
+        if value.type == clike.BOOL:
             return value
         zero = self.constant(0, value.type)
-        return self.binary("!=", value, zero, c.BOOL, isinstance(value.type, c.FloatType))
+        return self.binary("!=", value, zero, clike.BOOL, isinstance(value.type, clike.FloatType))
 
     def call(self, node: Node) -> SSAValue:
         callee, *given = node["inner"]
@@ -497,19 +503,21 @@ class Reader(TreeBuilder):
         arguments = [self.expression(one) for one in taken]
         properties = {} if name is None else {"callee": StringAttr(name)}
         kinds = [self.kind(node)]
-        return self.add(c.CallOp(operands=[arguments], properties=properties, result_types=kinds))
+        return self.add(
+            clike.CallOp(operands=[arguments], properties=properties, result_types=kinds)
+        )
 
     # What a variable starts as
 
     def start(self, place: SSAValue, node: Node) -> SSAValue:
         """Make a place hold what an initializer says. Gives what its last step gives."""
-        kind, items = c.held(place), node.get("inner", [])
+        kind, items = clike.held(place), node.get("inner", [])
         if node["kind"] == "StringLiteral":
             text = self.expression(node)
             return self.filled("memcpy", place, self.read(text), self.size(kind))
         if node["kind"] != "InitListExpr":
             return self.assignment(place, self.expression(node))
-        if not isinstance(kind, c.ArrayType | c.StructType):
+        if not isinstance(kind, clike.ArrayType | clike.StructType):
             zero = {"kind": "ImplicitValueInitExpr", "type": node["type"]}
             return self.start(place, items[0] if items else zero)
         made = None
@@ -522,7 +530,7 @@ class Reader(TreeBuilder):
 
     def parts(self, place: SSAValue, node: Node) -> Iterator[tuple[SSAValue, Node]]:
         """Each part of a place that an initializer in braces gives a value of its own."""
-        whole, items = described(c.held(place)), enumerate(node.get("inner", ()))
+        whole, items = described(clike.held(place)), enumerate(node.get("inner", ()))
         given = [(at, one) for at, one in items if one["kind"] != "ImplicitValueInitExpr"]
         if isinstance(whole, Array):
             kind = attribute(whole.of)
@@ -537,10 +545,10 @@ class Reader(TreeBuilder):
 
     def filled(self, how: str, place: SSAValue, given: SSAValue, size: int) -> SSAValue:
         """A call of `memcpy` or `memset` for the first `size` bytes of a place."""
-        arguments = [self.address(place), given, self.constant(size, c.IntType.of(64))]
-        kinds = [c.PointerType(c.VoidType())]
+        arguments = [self.address(place), given, self.constant(size, clike.IntType.of(64))]
+        kinds = [clike.PointerType(clike.VoidType())]
         named = {"callee": StringAttr(how)}
-        return self.add(c.CallOp(operands=[arguments], properties=named, result_types=kinds))
+        return self.add(clike.CallOp(operands=[arguments], properties=named, result_types=kinds))
 
     def size(self, kind: Attribute) -> int:
         return self.types.size(described(kind))
@@ -549,7 +557,7 @@ class Reader(TreeBuilder):
 def leaves_out(node: Node, kind: Attribute) -> bool:
     """Whether an initializer in braces leaves something to start as zero."""
     items = node.get("inner", [])
-    short = isinstance(kind, c.ArrayType) and len(items) < kind.count.data
+    short = isinstance(kind, clike.ArrayType) and len(items) < kind.count.data
     left = short or not items or "name" in node
     return left or any(one["kind"] == "ImplicitValueInitExpr" for one in items)
 

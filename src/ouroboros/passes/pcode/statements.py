@@ -7,7 +7,7 @@ cannot be moved past a store or a call, gets a variable of its own. Values a
 loop carries and values a branch hands back are variables too; the `merge`
 pass has already said which of them are the same.
 
-The printer asks this, and so does the raising to the `c` dialect, as
+The printer asks this, and so does the raising to the `clike` dialect, as
 rev.ng's `SwitchToStatements` decides it before its C dialect is made: one
 set of rules, so that both say the same.
 

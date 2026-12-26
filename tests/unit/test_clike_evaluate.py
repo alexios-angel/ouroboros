@@ -1,4 +1,4 @@
-"""Running a function of the `c` dialect on numbers, as C would run it."""
+"""Running a function of the `clike` dialect on numbers, as C would run it."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from xdsl.ir import Attribute, Block, Region, SSAValue
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.floating import encode
 from ouroboros.core.registry import registry
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.passes.clike.evaluate import (
     INT,
     OWN_START,
@@ -28,15 +28,15 @@ from ouroboros.passes.clike.evaluate import (
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline
 
-I8 = c.IntType.of(8, True)
-I32 = c.IntType.of(32, True)
-I64 = c.IntType.of(64, True)
-U8 = c.IntType.of(8)
-U64 = c.IntType.of(64)
-SINGLE = c.FloatType.of(32)
-DOUBLE = c.FloatType.of(64)
-POINTER = c.PointerType(U32)
-STRUCT = c.StructType(StringAttr("s"))
+I8 = clike.IntType.of(8, True)
+I32 = clike.IntType.of(32, True)
+I64 = clike.IntType.of(64, True)
+U8 = clike.IntType.of(8)
+U64 = clike.IntType.of(64)
+SINGLE = clike.FloatType.of(32)
+DOUBLE = clike.FloatType.of(64)
+POINTER = clike.PointerType(U32)
+STRUCT = clike.StructType(StringAttr("s"))
 
 
 @pytest.fixture(scope="module")
@@ -51,38 +51,40 @@ def ran(f: Built, analysis: Analysis, answer: Callable[..., Any] = lambda key, k
 
 
 def number(f: Built, value: int, kind: Attribute = I32) -> SSAValue:
-    return f.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
+    return f.add(clike.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
 
 
 def operation(f: Built, symbol: str, a: SSAValue, b: SSAValue, kind: Attribute = U32) -> SSAValue:
     properties = {"op": StringAttr(symbol)}
-    return f.add(c.BinaryOp(operands=[a, b], properties=properties, result_types=[kind]))
+    return f.add(clike.BinaryOp(operands=[a, b], properties=properties, result_types=[kind]))
 
 
 def changed(f: Built, symbol: str, a: SSAValue, kind: Attribute) -> SSAValue:
     properties = {"op": StringAttr(symbol)}
-    return f.add(c.UnaryOp(operands=[a], properties=properties, result_types=[kind]))
+    return f.add(clike.UnaryOp(operands=[a], properties=properties, result_types=[kind]))
 
 
 def negated(f: Built, a: SSAValue) -> SSAValue:
-    return changed(f, "!", a, c.BOOL)
+    return changed(f, "!", a, clike.BOOL)
 
 
 def unknown(f: Built) -> SSAValue:
-    return f.add(c.UndefinedOp(result_types=[I32]))
+    return f.add(clike.UndefinedOp(result_types=[I32]))
 
 
 def name(f: Built, text: str, kind: Attribute) -> SSAValue:
-    return f.add(c.NameOp(properties={"text": StringAttr(text)}, result_types=[kind]))
+    return f.add(clike.NameOp(properties={"text": StringAttr(text)}, result_types=[kind]))
 
 
 def field(f: Built, address: int, offset: int) -> SSAValue:
     """`&((struct s *)address)->field_<offset>`."""
-    pointer = number(f, address, c.PointerType(STRUCT))
-    place = f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(STRUCT)]))
+    pointer = number(f, address, clike.PointerType(STRUCT))
+    place = f.add(clike.DerefOp(operands=[pointer], result_types=[clike.LValueType(STRUCT)]))
     properties = {"field": StringAttr(f"field_{offset:x}")}
-    member = c.MemberOp(operands=[place], properties=properties, result_types=[c.LValueType(U32)])
-    return f.add(c.AddrOp(operands=[f.add(member)], result_types=[POINTER]))
+    member = clike.MemberOp(
+        operands=[place], properties=properties, result_types=[clike.LValueType(U32)]
+    )
+    return f.add(clike.AddrOp(operands=[f.add(member)], result_types=[POINTER]))
 
 
 def below_zero(f: Built, kind: Attribute) -> SSAValue:
@@ -92,7 +94,9 @@ def below_zero(f: Built, kind: Attribute) -> SSAValue:
 
 def carried(f: Built, a: SSAValue, b: SSAValue) -> SSAValue:
     properties = {"callee": StringAttr("INT_CARRY")}
-    return f.add(c.IntrinsicOp(operands=[[a, b]], properties=properties, result_types=[c.BOOL]))
+    return f.add(
+        clike.IntrinsicOp(operands=[[a, b]], properties=properties, result_types=[clike.BOOL])
+    )
 
 
 WORKED = [
@@ -150,11 +154,11 @@ WORKED = [
     # Names: a function or a datum by its address, and inputs as the test gives them.
     (lambda f: name(f, "FUN_00001234", POINTER), 0x1234),
     (lambda f: name(f, "in_RDI", I32), 9),
-    (lambda f: f.read(name(f, "stack_8", c.LValueType(I32))), 9),
+    (lambda f: f.read(name(f, "stack_8", clike.LValueType(I32))), 9),
     # An operation of p-code C has no operator for works on numbers of its width.
     (lambda f: carried(f, number(f, -1, U32), number(f, 1, U32)), 1),
     # A truth of a number is whether it is other than zero.
-    (lambda f: f.add(c.CastOp(operands=[number(f, 2)], result_types=[c.BOOL])), 1),
+    (lambda f: f.add(clike.CastOp(operands=[number(f, 2)], result_types=[clike.BOOL])), 1),
     (lambda f: negated(f, number(f, 2)), 0),
 ]
 
@@ -181,12 +185,12 @@ def switched(value: int | None) -> Built:
         f.statement(f.assign(x, number(f, 10, U32)))
     with f.inside(two):
         f.statement(f.assign(x, operation(f, "+", f.read(x), number(f, 5, U32))))
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
     with f.inside(default):
         f.statement(f.assign(x, number(f, 99, U32)))
     values = {"values": ArrayAttr([IntAttr(1), IntAttr(2)])}
     arms = [test, Region(default), [Region(one), Region(two)]]
-    f.block.add_op(c.SwitchOp(properties=values, regions=arms))
+    f.block.add_op(clike.SwitchOp(properties=values, regions=arms))
     f.returning(f.read(x))
     return f
 
@@ -226,11 +230,11 @@ def test_a_do_loop_runs_once_before_its_test_and_goes_on_from_a_continue(
     with f.inside(body):
         f.statement(f.assign(i, operation(f, "+", f.read(i), number(f, 1))))
         with f.branch(operation(f, "==", f.read(i), number(f, 2))):
-            f.jump(c.ContinueOp)
+            f.jump(clike.ContinueOp)
         f.statement(f.assign(s, operation(f, "+", f.read(s), f.read(i))))
     below = operation(f, "<", f.read(i), number(f, 5))
     test = f.region(operation(f, "&&", below, operation(f, ">", f.read(s), number(f, 0))))
-    f.block.add_op(c.DoOp(regions=[Region(body), test]))
+    f.block.add_op(clike.DoOp(regions=[Region(body), test]))
     f.returning(f.read(s))
     found = ran(f, basic)
     assert found.value == 1 + 3 + 4 + 5
@@ -251,7 +255,7 @@ def test_a_for_loop_starts_then_steps_after_each_time_round_and_after_a_continue
     start = f.region(number(f, 0) if declared else f.assign(i, number(f, 0)))
     if declared:
         local = i.owner
-        assert isinstance(local, c.LocalOp)
+        assert isinstance(local, clike.LocalOp)
         start.move_blocks(local.init)
         local.detach()
         start.add_block(Block([local]))
@@ -260,9 +264,9 @@ def test_a_for_loop_starts_then_steps_after_each_time_round_and_after_a_continue
     body = Block()
     with f.inside(body):
         with f.branch(operation(f, "==", f.read(i), number(f, 2))):
-            f.jump(c.ContinueOp)
+            f.jump(clike.ContinueOp)
         f.statement(f.assign(s, operation(f, "+", f.read(s), f.read(i))))
-    f.block.add_op(c.ForOp(regions=[start, test, step, Region(body)]))
+    f.block.add_op(clike.ForOp(regions=[start, test, step, Region(body)]))
     f.returning(f.read(s))
     assert ran(f, basic).value == 1 + 3 + 4
 
@@ -277,7 +281,7 @@ def test_a_loop_with_nothing_in_it_goes_round_until_its_budget_is_spent(
         with f.loop(number(f, 1)):
             pass
     else:
-        f.block.add_op(c.ForOp(regions=[Region(), Region(), Region(), Region(Block())]))
+        f.block.add_op(clike.ForOp(regions=[Region(), Region(), Region(), Region(Block())]))
     f.returning(number(f, 0))
     assert ran(f, basic).why == "its step budget is spent"
 
@@ -306,7 +310,9 @@ def test_an_assignment_leaves_a_value_of_the_variables_type(
     x = f.local("x", kind)
     f.statement(f.assign(x, number(f, start, kind)))
     properties = {"op": StringAttr(symbol)}
-    worked = c.AssignOp(operands=[x, number(f, *by)], properties=properties, result_types=[kind])
+    worked = clike.AssignOp(
+        operands=[x, number(f, *by)], properties=properties, result_types=[kind]
+    )
     f.statement(f.add(worked))
     f.returning(f.read(x))
     assert ran(f, basic).value == value
@@ -318,10 +324,12 @@ def test_a_variable_declared_with_a_value_has_it_in_its_type(basic: Analysis, ta
     f = Built(I32)
     x = f.local("x", U8)
     declared = x.owner
-    assert isinstance(declared, c.LocalOp)
+    assert isinstance(declared, clike.LocalOp)
     f.region(number(f, 508)).move_blocks(declared.init)
     if taken:
-        f.statement(f.call("g", f.add(c.AddrOp(operands=[x], result_types=[c.PointerType(U8)]))))
+        f.statement(
+            f.call("g", f.add(clike.AddrOp(operands=[x], result_types=[clike.PointerType(U8)])))
+        )
     f.returning(operation(f, "*", f.read(x), number(f, 1000)))
     assert ran(f, basic).value == (None if taken else 252 * 1000)
 
@@ -332,10 +340,10 @@ def test_assignments_and_steps_keep_to_their_variables_type(basic: Analysis) -> 
     x = f.local("x", U8)
     f.statement(f.assign(x, number(f, 508)))
     plus = {"op": StringAttr("+")}
-    added = c.AssignOp(operands=[x, number(f, 3)], properties=plus, result_types=[U8])
+    added = clike.AssignOp(operands=[x, number(f, 3)], properties=plus, result_types=[U8])
     f.statement(f.add(added))
     post = {"op": StringAttr("+"), "post": IntAttr(1)}
-    stepped = f.add(c.StepOp(operands=[x], properties=post, result_types=[U8]))
+    stepped = f.add(clike.StepOp(operands=[x], properties=post, result_types=[U8]))
     f.returning(operation(f, "+", operation(f, "*", stepped, number(f, 1000)), f.read(x)))
     assert ran(f, basic).value == 255 * 1000 + 0
 
@@ -349,9 +357,9 @@ def test_a_truth_is_handed_to_a_call_as_an_int(basic: Analysis) -> None:
 def test_parameters_are_given_in_order_and_converted(basic: Analysis) -> None:
     f = Built(I32)
     places = []
-    for text, kind in (("a", c.IntType.of(8, True)), ("b", I32)):
-        made = c.ParamOp(
-            properties={"sym_name": StringAttr(text)}, result_types=[c.LValueType(kind)]
+    for text, kind in (("a", clike.IntType.of(8, True)), ("b", I32)):
+        made = clike.ParamOp(
+            properties={"sym_name": StringAttr(text)}, result_types=[clike.LValueType(kind)]
         )
         f.body.add_op(made)
         places.append(made.result)
@@ -371,8 +379,8 @@ def test_a_function_named_is_where_it_starts(basic: Analysis) -> None:
 def test_a_global_is_where_the_program_keeps_it_whatever_its_name_says(basic: Analysis) -> None:
     f = Built(U64)
     properties = {"text": StringAttr("DAT_00001000"), "address": IntAttr(0x2000)}
-    place = f.add(c.NameOp(properties=properties, result_types=[c.LValueType(U32)]))
-    f.returning(f.add(c.AddrOp(operands=[place], result_types=[POINTER])))
+    place = f.add(clike.NameOp(properties=properties, result_types=[clike.LValueType(U32)]))
+    f.returning(f.add(clike.AddrOp(operands=[place], result_types=[POINTER])))
     assert ran(f, basic).value == 0x2000
 
 
@@ -463,13 +471,13 @@ def test_a_store_outside_the_run_is_an_event_and_a_call_makes_it_up_again(
     basic: Analysis,
 ) -> None:
     f = Built(U32)
-    f.statement(f.assign(name(f, "DAT_00002000", c.LValueType(U32)), number(f, 7, U32)))
+    f.statement(f.assign(name(f, "DAT_00002000", clike.LValueType(U32)), number(f, 7, U32)))
     f.statement(f.call("g"))
-    f.returning(f.read(name(f, "DAT_00002000", c.LValueType(U32))))
+    f.returning(f.read(name(f, "DAT_00002000", clike.LValueType(U32))))
     found = ran(f, basic)
     assert found.events[0] == ("store", 0x2000, 4, 7) and found.value not in (7, None)
     f = Built(U32)
-    place = f.add(c.DerefOp(operands=[unknown(f)], result_types=[c.LValueType(U32)]))
+    place = f.add(clike.DerefOp(operands=[unknown(f)], result_types=[clike.LValueType(U32)]))
     f.statement(f.assign(place, number(f, 1, U32)))
     assert ran(f, basic).why == "a store to an unknown address"
 
@@ -480,7 +488,7 @@ def test_a_watched_operation_is_seen_with_the_variables_and_memory_it_met(
     f = Built(U32)
     x = f.local("x")
     f.statement(f.assign(x, number(f, 5, U32)))
-    loaded = f.read(name(f, "DAT_00002000", c.LValueType(U32)))
+    loaded = f.read(name(f, "DAT_00002000", clike.LValueType(U32)))
     total = operation(f, "+", f.read(x), loaded)
     f.returning(total)
     machine = Machine(f.function, basic.program, basic.pointer_size, {})
@@ -495,8 +503,8 @@ def summed() -> tuple[Built, SSAValue, SSAValue]:
     """`x = DAT_00003000; return DAT_00002000 + x;`, with `x` and the sum."""
     f = Built(U32)
     x = f.local("x")
-    f.statement(f.assign(x, f.read(name(f, "DAT_00003000", c.LValueType(U32)))))
-    total = operation(f, "+", f.read(name(f, "DAT_00002000", c.LValueType(U32))), f.read(x))
+    f.statement(f.assign(x, f.read(name(f, "DAT_00003000", clike.LValueType(U32)))))
+    total = operation(f, "+", f.read(name(f, "DAT_00002000", clike.LValueType(U32))), f.read(x))
     f.returning(total)
     return f, x, total
 
@@ -513,14 +521,14 @@ def test_an_expression_is_worked_out_again_with_what_a_run_noted(basic: Analysis
     memory.store(0x2000, 4, 1000)
     assert machine.again(ops, {x: 5}, memory) == (1005, read)
     assert machine.again(ops, {x: None}, memory) == (None, read)
-    for kind in (c.IntrinsicOp, c.CallOp):
+    for kind in (clike.IntrinsicOp, clike.CallOp):
         made = kind(operands=[[total]], properties={"callee": StringAttr("g")}, result_types=[U32])
         assert machine.again([*ops, made], {x: 5}, memory) == (None, read), kind.name
 
 
 def loaded(f: Built, address: int) -> SSAValue:
     pointer = number(f, address, POINTER)
-    return f.read(f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(U32)])))
+    return f.read(f.add(clike.DerefOp(operands=[pointer], result_types=[clike.LValueType(U32)])))
 
 
 ONE, TWO = 0x2000, 0x3000
@@ -556,7 +564,7 @@ def test_what_c_leaves_out_is_not_worked_out(
         found = machine.run(lambda key, kind, value=value: value, memory, watched=frozenset(ops))
         assert [at for _, at, _ in found.reads] == addresses, value
         # Nothing that a side left out is made of is worked out either.
-        numbers = [op.value.data for op in found.seen if isinstance(op, c.ConstOp)]
+        numbers = [op.value.data for op in found.seen if isinstance(op, clike.ConstOp)]
         assert set(numbers) & {ONE, TWO} == set(addresses), value
         read = {at + byte for at in addresses for byte in range(4)}
         assert machine.again(ops, {x: value}, memory)[1] == read, value
@@ -573,7 +581,7 @@ def test_a_watched_statement_or_block_is_marked_where_it_is_first_come_to(
     with f.loop(operation(f, "<", f.read(x), number(f, 3, U32))):
         f.statement(f.assign(x, operation(f, "+", f.read(x), number(f, 1, U32))))
     f.returning(f.read(x))
-    body = next(op for op in f.body.ops if isinstance(op, c.WhileOp)).body.block
+    body = next(op for op in f.body.ops if isinstance(op, clike.WhileOp)).body.block
     step = body.first_op
     assert step is not None
     machine = Machine(f.function, basic.program, basic.pointer_size, {})
@@ -616,19 +624,21 @@ def test_a_run_notes_which_way_each_value_asked_for_its_truth_came_out(basic: An
 def element(f: Built, array: SSAValue, index: int) -> SSAValue:
     """`array[index]`, as a place."""
     operands = [f.read(array), number(f, index)]
-    return f.add(c.SubscriptOp(operands=operands, result_types=[c.LValueType(U32)]))
+    return f.add(clike.SubscriptOp(operands=operands, result_types=[clike.LValueType(U32)]))
 
 
 def stored_then_called(pure: bool) -> Built:
     """`frame[0] = 7; g(&frame[2]); return frame[0];` for an array kept in memory."""
     f = Built(U32)
-    frame = f.local("frame", c.ArrayType(U32, IntAttr(4)))
+    frame = f.local("frame", clike.ArrayType(U32, IntAttr(4)))
     f.statement(f.assign(element(f, frame, 0), number(f, 7, U32)))
     properties: dict[str, Attribute] = {"callee": StringAttr("g")}
     if pure:
         properties["pure"] = IntAttr(1)
-    arguments = [f.add(c.AddrOp(operands=[element(f, frame, 2)], result_types=[POINTER]))]
-    f.statement(f.add(c.CallOp(operands=[arguments], properties=properties, result_types=[U32])))
+    arguments = [f.add(clike.AddrOp(operands=[element(f, frame, 2)], result_types=[POINTER]))]
+    f.statement(
+        f.add(clike.CallOp(operands=[arguments], properties=properties, result_types=[U32]))
+    )
     f.returning(f.read(element(f, frame, 0)))
     return f
 
@@ -645,10 +655,10 @@ def handed(read: str) -> Built:
     """`frame[3] = 7; other[0] = 9; g(&frame[2]); return frame[3];`, or `other[0]`, for
     two arrays kept in memory."""
     f = Built(U32)
-    frame, other = (f.local(name, c.ArrayType(U32, IntAttr(4))) for name in ("frame", "other"))
+    frame, other = (f.local(name, clike.ArrayType(U32, IntAttr(4))) for name in ("frame", "other"))
     f.statement(f.assign(element(f, frame, 3), number(f, 7, U32)))
     f.statement(f.assign(element(f, other, 0), number(f, 9, U32)))
-    pointer = f.add(c.AddrOp(operands=[element(f, frame, 2)], result_types=[POINTER]))
+    pointer = f.add(clike.AddrOp(operands=[element(f, frame, 2)], result_types=[POINTER]))
     f.statement(f.call("g", pointer))
     f.returning(f.read(element(f, frame, 3) if read == "frame" else element(f, other, 0)))
     return f
@@ -688,7 +698,7 @@ def test_memory_is_the_runs_the_files_or_made_up(basic: Analysis) -> None:
 def called_through(f: Built, target: SSAValue) -> None:
     """`(*(code *)target)(1);`"""
     arguments = [target, number(f, 1)]
-    f.statement(f.add(c.CallOp(operands=[arguments], result_types=[U32])))
+    f.statement(f.add(clike.CallOp(operands=[arguments], result_types=[U32])))
 
 
 def test_a_call_through_a_pointer_is_of_the_function_there_or_of_the_address(
@@ -730,7 +740,7 @@ def test_a_call_says_whether_the_run_took_it_to_change_memory(basic: Analysis) -
         properties: dict[str, Attribute] = {"callee": StringAttr(callee)}
         if pure:
             properties["pure"] = IntAttr(1)
-        f.statement(f.add(c.CallOp(operands=[[]], properties=properties, result_types=[U32])))
+        f.statement(f.add(clike.CallOp(operands=[[]], properties=properties, result_types=[U32])))
         f.returning(number(f, 0))
         found.append(ran(f, basic).events[0][4])
     assert found == [True, False, False], "a pure call and one of the C library's searches"
@@ -758,7 +768,7 @@ def printed(n: int) -> list[int]:
             collatz((n + 1) % 2**64)]  # fmt: skip
 
 
-def raised(analysis: Analysis, name: str, last: str, emitter: str = "c-high") -> c.FuncOp:
+def raised(analysis: Analysis, name: str, last: str, emitter: str = "c-high") -> clike.FuncOp:
     """The function `name` of a program, raised to C as far as the pass `last` of the
     output `emitter`."""
     pipeline = PassPipeline(emitter=emitter)
@@ -769,7 +779,7 @@ def raised(analysis: Analysis, name: str, last: str, emitter: str = "c-high") ->
     module = pipeline.begin(context)
     for step in steps[: steps.index(last) + 1]:
         registry.get("passes", step).apply(module, context)
-    return next(op for op in module.ops if isinstance(op, c.FuncOp))
+    return next(op for op in module.ops if isinstance(op, clike.FuncOp))
 
 
 def main_given(argc: int, n: int) -> Callable[[tuple[Any, ...], Any], int]:

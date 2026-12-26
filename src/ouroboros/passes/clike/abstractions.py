@@ -29,7 +29,7 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c, cs
+from ouroboros.dialects import clike, cs
 from ouroboros.passes.clike.counted import binary, load, put, read_later, walks
 from ouroboros.passes.clike.evaluate import fit, takes, typed
 from ouroboros.passes.clike.fills import filled, numbers_read
@@ -84,12 +84,12 @@ def replaced(op: Operation, made: SSAValue, old: list[SSAValue]) -> None:
         drop(value)
 
 
-def peeled(then: SSAValue, otherwise: SSAValue) -> tuple[SSAValue, SSAValue, list[c.CastOp]]:
+def peeled(then: SSAValue, otherwise: SSAValue) -> tuple[SSAValue, SSAValue, list[clike.CastOp]]:
     """The arms of a choice with the casts they share taken off, the outermost first:
     `t ? (T)a : (T)b` is `(T)(t ? a : b)` where `a` and `b` are of one type."""
-    casts: list[c.CastOp] = []
+    casts: list[clike.CastOp] = []
     x, y = then.owner, otherwise.owner
-    while isinstance(x, c.CastOp) and isinstance(y, c.CastOp):
+    while isinstance(x, clike.CastOp) and isinstance(y, clike.CastOp):
         if x.result.type != y.result.type or x.operand.type != y.operand.type:
             break
         if x.properties != y.properties:
@@ -100,37 +100,39 @@ def peeled(then: SSAValue, otherwise: SSAValue) -> tuple[SSAValue, SSAValue, lis
     return then, otherwise, casts
 
 
-def recast(value: SSAValue, casts: list[c.CastOp], before: c.SelectOp) -> SSAValue:
+def recast(value: SSAValue, casts: list[clike.CastOp], before: clike.SelectOp) -> SSAValue:
     """`value` cast again as `casts` cast it, each cast made right before the choice
     `before`, and to its type by a cast C makes anyway where that is another."""
     for old in reversed(casts):
-        made = c.CastOp(
+        made = clike.CastOp(
             operands=[value], properties=dict(old.properties), result_types=[old.result.type]
         )
         placed(made, before)
         value = made.result
     if value.type != before.result.type:
         implicit = {"implicit": IntAttr(1)}
-        made = c.CastOp(operands=[value], properties=implicit, result_types=[before.result.type])
+        made = clike.CastOp(
+            operands=[value], properties=implicit, result_types=[before.result.type]
+        )
         placed(made, before)
         value = made.result
     return value
 
 
-def set_as(select: c.SelectOp) -> Attribute | None:
+def set_as(select: clike.SelectOp) -> Attribute | None:
     """The type of the place a choice is set to and to nothing else, which C converts it
     to."""
     use = select.result.get_unique_use()
     user = None if use is None else use.operation
-    return c.held(user.place) if isinstance(user, c.AssignOp) else None
+    return clike.held(user.place) if isinstance(user, clike.AssignOp) else None
 
 
-def extreme(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
+def extreme(test: clike.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
     """`a < b ? a : b` as `min(a, b)` and `a <= b ? b : a` as `max(a, b)`, and so on for
     each comparison: where the two are equal, either is the value."""
     a, b = test.lhs, test.rhs
     kind = a.type
-    if not isinstance(kind, c.IntType) or kind.bits.data == 1 or b.type != kind:
+    if not isinstance(kind, clike.IntType) or kind.bits.data == 1 or b.type != kind:
         return None
     smaller = SMALLER[test.op.data]
     if same(then, a) and same(otherwise, b):
@@ -140,7 +142,7 @@ def extreme(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
     return None
 
 
-def set_if(branch: c.IfOp) -> c.AssignOp | None:
+def set_if(branch: clike.IfOp) -> clike.AssignOp | None:
     """For `if (t) m = v;`, with no `else`, the assignment of the variable `m`."""
     if any(block.ops for block in branch.otherwise.blocks):
         return None
@@ -149,13 +151,13 @@ def set_if(branch: c.IfOp) -> c.AssignOp | None:
     return found if found is not None and variable(found.place) else None
 
 
-def kept_extreme(branch: c.IfOp) -> tuple[c.AssignOp, str] | None:
+def kept_extreme(branch: clike.IfOp) -> tuple[clike.AssignOp, str] | None:
     """For `if (v > m) m = v;` and the like, the assignment and `max` or `min`: the test
     compares a read of `m` with `v`, or with `v` cast to `m`'s type, as setting `m`
     converts it. That `v` is worked out alike in both says it has no effect."""
     assign = set_if(branch)
     test = expression(branch.cond)
-    if assign is None or not isinstance(test, c.BinaryOp) or test.op.data not in SMALLER:
+    if assign is None or not isinstance(test, clike.BinaryOp) or test.op.data not in SMALLER:
         return None
     others = [side for side in (test.lhs, test.rhs) if not reads(side, assign.place)]
     if len(others) != 1:
@@ -163,13 +165,13 @@ def kept_extreme(branch: c.IfOp) -> tuple[c.AssignOp, str] | None:
     other = others[0]
     cut = other.owner
     plain = same(other, assign.value)
-    if not plain and not (isinstance(cut, c.CastOp) and same(cut.operand, assign.value)):
+    if not plain and not (isinstance(cut, clike.CastOp) and same(cut.operand, assign.value)):
         return None
     found = extreme(test, other, test.rhs if other is test.lhs else test.lhs)
     return None if found is None else (assign, found[0])
 
 
-def extreme_kept(branch: c.IfOp) -> None:
+def extreme_kept(branch: clike.IfOp) -> None:
     """`if (v > m) m = v;` as `m = max(m, v);`, `v` cast to `m`'s type where it is
     another, and so on for each comparison and for `min`."""
     found = kept_extreme(branch)
@@ -177,14 +179,14 @@ def extreme_kept(branch: c.IfOp) -> None:
         return
     assign, name = found
     place = assign.place
-    read = c.ReadOp(operands=[place], result_types=[c.held(place)])
+    read = clike.ReadOp(operands=[place], result_types=[clike.held(place)])
     placed(read, assign)
     value = assign.value
-    if value.type != c.held(place):
-        cast = c.CastOp(operands=[value], result_types=[c.held(place)])
+    if value.type != clike.held(place):
+        cast = clike.CastOp(operands=[value], result_types=[clike.held(place)])
         placed(cast, assign)
         value = cast.result
-    made = cs.applied(name, [read.result, value], c.held(place))
+    made = cs.applied(name, [read.result, value], clike.held(place))
     placed(made, assign)
     assign.set_operands([place, made.result])
     statement = assign.parent_op()
@@ -194,16 +196,20 @@ def extreme_kept(branch: c.IfOp) -> None:
     Rewriter.erase_op(branch)
 
 
-def kept_before(value: SSAValue) -> c.AssignOp | None:
+def kept_before(value: SSAValue) -> clike.AssignOp | None:
     """The `t = e;` right before the statement that reads `value`, a variable `t`, and that
     changes nothing before it has."""
     read = value.owner
-    statement = read.parent_op() if isinstance(read, c.ReadOp) else None
-    if not isinstance(statement, c.ExprOp | c.ReturnOp | c.IfOp):
+    statement = read.parent_op() if isinstance(read, clike.ReadOp) else None
+    if not isinstance(statement, clike.ExprOp | clike.ReturnOp | clike.IfOp):
         return None
     top = expression(statement.regions[0])
     made = assignment(statement.prev_op)
-    if made is None or not variable(made.place) or made.place not in cast(c.ReadOp, read).operands:
+    if (
+        made is None
+        or not variable(made.place)
+        or made.place not in cast(clike.ReadOp, read).operands
+    ):
         return None
     return None if effects(op for op in statement.regions[0].walk() if op is not top) else made
 
@@ -212,15 +218,15 @@ def negated_of(value: SSAValue) -> SSAValue | None:
     """The `x` that `value` is `-x` of, by itself or as a variable set to that right before."""
     kept = kept_before(value)
     negation = (value if kept is None else kept.value).owner
-    minus = isinstance(negation, c.UnaryOp) and negation.op.data == "-"
+    minus = isinstance(negation, clike.UnaryOp) and negation.op.data == "-"
     return negation.operands[0] if minus and value.type == negation.operands[0].type else None
 
 
-def absolute(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
+def absolute(test: clike.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
     """`x < 0 ? -x : x` and `-x < 0 ? x : -x` as `abs(x)`, where `x` is a signed number of
     an `int` or wider, so that `-x` is of its type."""
     kind = test.lhs.type
-    if number(test.rhs) != 0 or not isinstance(kind, c.IntType):
+    if number(test.rhs) != 0 or not isinstance(kind, clike.IntType):
         return None
     if not kind.signed.data or kind.bits.data < 32:
         return None
@@ -236,32 +242,34 @@ def absolute(test: c.BinaryOp, then: SSAValue, otherwise: SSAValue) -> Found:
     return ("abs", [plain]) if negated and same(negated, x) and same(plain, x) else None
 
 
-def applied(found: tuple[str, list[SSAValue]], minus: bool, before: c.SelectOp) -> SSAValue:
+def applied(found: tuple[str, list[SSAValue]], minus: bool, before: clike.SelectOp) -> SSAValue:
     """The abstraction found, or the negation of it, worked out right before a choice."""
     name, arguments = found
     made: Operation = cs.applied(name, arguments, arguments[0].type)
     placed(made, before)
     if minus:
         properties, kind = {"op": StringAttr("-")}, arguments[0].type
-        made = c.UnaryOp(operands=made.results, properties=properties, result_types=[kind])
+        made = clike.UnaryOp(operands=made.results, properties=properties, result_types=[kind])
         placed(made, before)
     return made.results[0]
 
 
-def as_tested(arm: SSAValue, test: c.BinaryOp) -> SSAValue:
+def as_tested(arm: SSAValue, test: clike.BinaryOp) -> SSAValue:
     """The side of `test` that is `arm` cast, or else `arm`."""
     for side in (test.lhs, test.rhs):
         cut = side.owner
-        if isinstance(cut, c.CastOp) and same(cut.operand, arm):
+        if isinstance(cut, clike.CastOp) and same(cut.operand, arm):
             return side
     return arm
 
 
-def cut_alike(test: c.BinaryOp, arm: SSAValue, other: SSAValue) -> tuple[c.CastOp, SSAValue] | None:
+def cut_alike(
+    test: clike.BinaryOp, arm: SSAValue, other: SSAValue
+) -> tuple[clike.CastOp, SSAValue] | None:
     """For `x > 12 ? 12 : (uint8_t)x`, the cast and the 12 of the test, which gives the 12
     of the `other` arm when it is cast like that."""
     cast, constant = arm.owner, number(other)
-    if not isinstance(cast, c.CastOp) or constant is None:
+    if not isinstance(cast, clike.CastOp) or constant is None:
         return None
     if not bits(cast.operand) >= bits(arm) > 1:
         return None
@@ -272,12 +280,12 @@ def cut_alike(test: c.BinaryOp, arm: SSAValue, other: SSAValue) -> tuple[c.CastO
     return None
 
 
-def chosen(select: c.SelectOp) -> None:
+def chosen(select: clike.SelectOp) -> None:
     """A choice that is a `min`, a `max`, an `abs` or an `-abs`, as that, under the casts both
     its arms had. An arm may lack the cast its side of the test has where the choice is set to
     a place of that type, which casts it: `m = (int32_t)v <= m ? m : v;`."""
     test = select.cond.owner
-    if not isinstance(test, c.BinaryOp) or test.op.data not in SMALLER:
+    if not isinstance(test, clike.BinaryOp) or test.op.data not in SMALLER:
         return
     then, otherwise, casts = peeled(select.then, select.otherwise)
     if (cut := cut_alike(test, then, otherwise)) is not None:
@@ -330,7 +338,7 @@ def clamped(op: cs.ApplyOp) -> None:
     if kept is None:
         return
     low, high = (kept[1], outer[1]) if op.abstraction.data == "min" else (outer[1], kept[1])
-    kind = cast(c.IntType, op.result.type)
+    kind = cast(clike.IntType, op.result.type)
     held = (kind.bits.data, bool(kind.signed.data), 0)
     if fit(cast(int, number(low)), held) > fit(cast(int, number(high)), held):
         return
@@ -339,11 +347,11 @@ def clamped(op: cs.ApplyOp) -> None:
     replaced(op, made.result, list(op.operands))
 
 
-def keeps(cast: c.CastOp, bits: int) -> bool:
+def keeps(cast: clike.CastOp, bits: int) -> bool:
     """Whether a cast of a whole number keeps what it is modulo `bits`, a power of two:
     it is to a whole number of as many bits as `bits` needs, or more."""
     kind = cast.result.type
-    whole = isinstance(kind, c.IntType) and isinstance(cast.operand.type, c.IntType)
+    whole = isinstance(kind, clike.IntType) and isinstance(cast.operand.type, clike.IntType)
     return whole and (1 << kind.bits.data) % bits == 0
 
 
@@ -354,11 +362,11 @@ def residue(value: SSAValue, bits: int) -> tuple[SSAValue, int]:
     sign = 1
     while True:
         op = value.owner
-        if isinstance(op, c.UnaryOp) and op.op.data == "-":
+        if isinstance(op, clike.UnaryOp) and op.op.data == "-":
             value, sign = op.operand, -sign
-        elif isinstance(op, c.CastOp) and keeps(op, bits):
+        elif isinstance(op, clike.CastOp) and keeps(op, bits):
             value = op.operand
-        elif not isinstance(op, c.BinaryOp):
+        elif not isinstance(op, clike.BinaryOp):
             return value, sign
         elif op.op.data == "&" and (mask := number(op.rhs)) is not None and keeps_mask(mask, bits):
             value = op.lhs
@@ -374,13 +382,17 @@ def keeps_mask(mask: int, bits: int) -> bool:
     return (mask + 1) % bits == 0
 
 
-def rotation(op: c.BinaryOp) -> None:
+def rotation(op: clike.BinaryOp) -> None:
     """`(x << n) | (x >> (32 - n))` as `rotl32(x, n)`, and the other ways compilers and
     people write it, which `turn` names. Where a count is the width or more, or less
     than 0, C gives the shifts no meaning, so a rotation is a meaning they may take; a
     count masked into range makes them one."""
     left, right = op.lhs.owner, op.rhs.owner
-    if op.op.data != "|" or not isinstance(left, c.BinaryOp) or not isinstance(right, c.BinaryOp):
+    if (
+        op.op.data != "|"
+        or not isinstance(left, clike.BinaryOp)
+        or not isinstance(right, clike.BinaryOp)
+    ):
         return
     first = left.op.data
     if first == ">>":
@@ -388,7 +400,7 @@ def rotation(op: c.BinaryOp) -> None:
     if (left.op.data, right.op.data) != ("<<", ">>"):
         return
     x, kind = left.lhs, left.lhs.type
-    if not isinstance(kind, c.IntType) or kind.signed.data or kind.bits.data not in (32, 64):
+    if not isinstance(kind, clike.IntType) or kind.signed.data or kind.bits.data not in (32, 64):
         return
     if not same(x, right.lhs) or {left.result.type, right.result.type, op.result.type} != {kind}:
         return
@@ -401,7 +413,7 @@ def rotation(op: c.BinaryOp) -> None:
 
 
 def turn(
-    left: c.BinaryOp, right: c.BinaryOp, first: str, width: int
+    left: clike.BinaryOp, right: clike.BinaryOp, first: str, width: int
 ) -> tuple[str, SSAValue] | None:
     """The way and the count of the rotation that `left`, a `<<`, and `right`, a `>>`,
     of one number of `width` bits make, where `first` is the one written first: counts
@@ -432,28 +444,28 @@ def moved(value: SSAValue) -> tuple[SSAValue, Moved] | None:
     otherwise the value itself, a number of its own. None for an operator C works out in
     another type than the one it gives, whose value its bits do not say."""
     kind, op = value.type, value.owner
-    assert isinstance(kind, c.IntType)
+    assert isinstance(kind, clike.IntType)
     found = None
-    if isinstance(op, c.CastOp) and isinstance(inner := op.operand.type, c.IntType):
+    if isinstance(op, clike.CastOp) and isinstance(inner := op.operand.type, clike.IntType):
         inside = moved(op.operand)
         found = None if inside is None else (inside[0], widened(inside[1], inner, kind))
-    elif isinstance(op, c.BinaryOp) and exact(op):
+    elif isinstance(op, clike.BinaryOp) and exact(op):
         found = parts(op, kind)
-    elif isinstance(op, c.BinaryOp | c.UnaryOp | c.SelectOp):
+    elif isinstance(op, clike.BinaryOp | clike.UnaryOp | clike.SelectOp):
         return None
     return found or (value, list(range(kind.bits.data)))
 
 
-def exact(op: c.BinaryOp) -> bool:
+def exact(op: clike.BinaryOp) -> bool:
     """Whether C works a whole-number operator out in the type it gives, as it does where
     that type is an `int`'s width or more and its sides have it, but for a shift's count."""
     kind = op.result.type
-    if not isinstance(kind, c.IntType) or kind.bits.data < 32 or op.lhs.type != kind:
+    if not isinstance(kind, clike.IntType) or kind.bits.data < 32 or op.lhs.type != kind:
         return False
     return op.op.data in ("<<", ">>") or op.rhs.type == kind
 
 
-def parts(op: c.BinaryOp, kind: c.IntType) -> tuple[SSAValue, Moved] | None:
+def parts(op: clike.BinaryOp, kind: clike.IntType) -> tuple[SSAValue, Moved] | None:
     """The bits of `|`, `^` or `+` of two numbers moved from one, or of one number moved
     by a mask or a shift by a number."""
     symbol = op.op.data
@@ -479,7 +491,7 @@ def joined(
     return a[0], [q if p is None else p for p, q in pairs]
 
 
-def shifted(symbol: str, by: int, bits: Moved, kind: c.IntType) -> Moved | None:
+def shifted(symbol: str, by: int, bits: Moved, kind: clike.IntType) -> Moved | None:
     """`bits` after `& by`, `<< by` or `>> by` in `kind`; None for a shift by more than
     the width, which C gives no meaning."""
     width = kind.bits.data
@@ -492,7 +504,7 @@ def shifted(symbol: str, by: int, bits: Moved, kind: c.IntType) -> Moved | None:
     return bits[by:] + [bits[-1] if kind.signed.data else None] * by
 
 
-def widened(bits: Moved, inner: c.IntType, kind: c.IntType) -> Moved:
+def widened(bits: Moved, inner: clike.IntType, kind: clike.IntType) -> Moved:
     """`bits`, of a number of type `inner`, converted to `kind`: cut, or widened with
     copies of the sign where `inner` is signed and zeros where it is not."""
     width = kind.bits.data
@@ -501,7 +513,7 @@ def widened(bits: Moved, inner: c.IntType, kind: c.IntType) -> Moved:
     return bits + [bits[-1] if inner.signed.data else None] * (width - len(bits))
 
 
-def byte_swap(op: c.BinaryOp | c.CastOp) -> bool:
+def byte_swap(op: clike.BinaryOp | clike.CastOp) -> bool:
     """`(x >> 24) | ((x >> 8) & 0xff00) | ((x << 8) & 0xff0000) | (x << 24)` as
     `bswap32(x)`: each byte of an unsigned number of 16, 32 or 64 bits moved to the
     other end, by any shifts and masks, as people write it and as x86's `bswap` and
@@ -509,7 +521,7 @@ def byte_swap(op: c.BinaryOp | c.CastOp) -> bool:
     found at the cast back to 16 bits. A wider number with the bytes of its low part
     swapped is cast to the swap's type first."""
     kind = op.result.type
-    if not isinstance(kind, c.IntType) or kind.signed.data:
+    if not isinstance(kind, clike.IntType) or kind.signed.data:
         return False
     width = kind.bits.data
     found = moved(op.result)
@@ -519,7 +531,7 @@ def byte_swap(op: c.BinaryOp | c.CastOp) -> bool:
     if bits != [(width // 8 - 1 - at // 8) * 8 + at % 8 for at in range(width)]:
         return False
     if x.type != kind:
-        cast = c.CastOp(operands=[x], result_types=[kind])
+        cast = clike.CastOp(operands=[x], result_types=[kind])
         placed(cast, op)
         x = cast.result
     made = cs.applied("bswap", [x], kind)
@@ -528,7 +540,7 @@ def byte_swap(op: c.BinaryOp | c.CastOp) -> bool:
     return True
 
 
-def operated(op: c.BinaryOp) -> None:
+def operated(op: clike.BinaryOp) -> None:
     """The abstraction an operator may be the top of: a byte swap, a count of the ones of
     each byte of a number, or a rotation."""
     if byte_swap(op):
@@ -544,7 +556,7 @@ def counted(op: cs.ApplyOp) -> None:
     other way where that was a negation: `rotr32(x, -n & 31)` is `rotl32(x, n)`."""
     x, count = op.arguments
     kind = x.type
-    assert isinstance(kind, c.IntType)
+    assert isinstance(kind, clike.IntType)
     n, sign = residue(count, kind.bits.data)
     if n is count:
         return
@@ -558,19 +570,19 @@ def unsigned(value: SSAValue, before: Operation) -> SSAValue:
     """`value`, cast right before `before` to the unsigned number of its width where it is
     signed: the counts C23 and C++20 name take only unsigned numbers."""
     kind = value.type
-    assert isinstance(kind, c.IntType)
+    assert isinstance(kind, clike.IntType)
     if not kind.signed.data:
         return value
-    made = c.CastOp(operands=[value], result_types=[c.IntType.of(kind.bits.data)])
+    made = clike.CastOp(operands=[value], result_types=[clike.IntType.of(kind.bits.data)])
     placed(made, before)
     return made.result
 
 
-def count(op: c.IntrinsicOp) -> None:
+def count(op: clike.IntrinsicOp) -> None:
     """p-code's `POPCOUNT(x)` and `LZCOUNT(x)` as `popcount64(x)` and `clz64(x)`: the ones
     of `x`, and the zeros above its highest one, which are all of them where `x` is 0."""
     name = COUNTS.get(op.callee.data)
-    if name is None or not isinstance(op.arguments[0].type, c.IntType):
+    if name is None or not isinstance(op.arguments[0].type, clike.IntType):
         return
     made = cs.applied(name, [unsigned(op.arguments[0], op)], op.result.type)
     placed(made, op)
@@ -580,10 +592,10 @@ def count(op: c.IntrinsicOp) -> None:
 def byte_of(value: SSAValue) -> tuple[SSAValue, int] | None:
     """`(uint8_t)(x >> 8 * k)` as `x` and `k`, and `(uint8_t)x` as `x` and 0."""
     cut = value.owner
-    if not isinstance(cut, c.CastOp) or cut.result.type != c.IntType.of(8):
+    if not isinstance(cut, clike.CastOp) or cut.result.type != clike.IntType.of(8):
         return None
     shift = cut.operand.owner
-    if not isinstance(shift, c.BinaryOp) or shift.op.data != ">>":
+    if not isinstance(shift, clike.BinaryOp) or shift.op.data != ">>":
         return cut.operand, 0
     by = number(shift.rhs)
     return (shift.lhs, by // 8) if by is not None and by % 8 == 0 else None
@@ -592,7 +604,7 @@ def byte_of(value: SSAValue) -> tuple[SSAValue, int] | None:
 def summed(value: SSAValue) -> list[SSAValue]:
     """The terms of a sum: `a + b + c` is `a`, `b` and `c`."""
     op = value.owner
-    if not isinstance(op, c.BinaryOp) or op.op.data != "+":
+    if not isinstance(op, clike.BinaryOp) or op.op.data != "+":
         return [value]
     return [*summed(op.lhs), *summed(op.rhs)]
 
@@ -605,7 +617,7 @@ def counted_byte(term: SSAValue) -> tuple[SSAValue, int] | None:
     return byte_of(op.arguments[0])
 
 
-def bytes_counted(op: c.BinaryOp) -> None:
+def bytes_counted(op: clike.BinaryOp) -> None:
     """A sum of the ones of each byte of a number, which is how AArch64 counts the ones of
     a number (`cnt`, then `addv`), as the count of its ones: `popcount64(x)`. The sum is
     64 at most, so a type of 8 bits holds it as well as a wider one."""
@@ -615,7 +627,7 @@ def bytes_counted(op: c.BinaryOp) -> None:
         return
     x = found[0][0]
     kind = x.type
-    if not isinstance(kind, c.IntType) or not all(same(y, x) for y, _ in found):
+    if not isinstance(kind, clike.IntType) or not all(same(y, x) for y, _ in found):
         return
     if sorted(k for _, k in found) != list(range(kind.bits.data // 8)):
         return
@@ -626,26 +638,30 @@ def bytes_counted(op: c.BinaryOp) -> None:
 
 def cleared(statement: Operation) -> SSAValue | None:
     """For `x &= x - 1;`, which takes the lowest one off `x`, the variable `x`."""
-    assign = expression(statement.value) if isinstance(statement, c.ExprOp) else None
-    if not isinstance(assign, c.AssignOp) or assign.op.data != "&" or not variable(assign.place):
+    assign = expression(statement.value) if isinstance(statement, clike.ExprOp) else None
+    if (
+        not isinstance(assign, clike.AssignOp)
+        or assign.op.data != "&"
+        or not variable(assign.place)
+    ):
         return None
     minus = assign.value.owner
-    if not isinstance(minus, c.BinaryOp) or minus.op.data != "-" or number(minus.rhs) != 1:
+    if not isinstance(minus, clike.BinaryOp) or minus.op.data != "-" or number(minus.rhs) != 1:
         return None
     return assign.place if reads(minus.lhs, assign.place) else None
 
 
 def stepped_up(statement: Operation) -> SSAValue | None:
     """For `n++;`, `++n;` or `n += 1;`, the variable `n`."""
-    found = expression(statement.value) if isinstance(statement, c.ExprOp) else None
-    if not isinstance(found, c.StepOp | c.AssignOp) or found.op.data != "+":
+    found = expression(statement.value) if isinstance(statement, clike.ExprOp) else None
+    if not isinstance(found, clike.StepOp | clike.AssignOp) or found.op.data != "+":
         return None
-    if isinstance(found, c.AssignOp) and number(found.value) != 1:
+    if isinstance(found, clike.AssignOp) and number(found.value) != 1:
         return None
     return found.place if variable(found.place) else None
 
 
-def ones_of(loop: c.WhileOp) -> tuple[SSAValue, SSAValue] | None:
+def ones_of(loop: clike.WhileOp) -> tuple[SSAValue, SSAValue] | None:
     """For `while (x != 0) { x &= x - 1; n++; }`, its two statements either way round,
     `x` and `n`: a whole number read nowhere after the loop, and a count of a type of a
     byte or wider, which holds the 64 ones a number has at most."""
@@ -655,18 +671,18 @@ def ones_of(loop: c.WhileOp) -> tuple[SSAValue, SSAValue] | None:
     pairs = [(cleared(a), stepped_up(b)) for a, b in (statements, statements[::-1])]
     x, n = next(((x, n) for x, n in pairs if x is not None and n is not None), (None, None))
     test = expression(loop.cond)
-    if x is None or n is None or x is n or not isinstance(test, c.BinaryOp):
+    if x is None or n is None or x is n or not isinstance(test, clike.BinaryOp):
         return None
     if test.op.data != "!=" or number(test.rhs) != 0 or not reads(test.lhs, x):
         return None
-    kinds = (c.held(x), c.held(n))
-    if not all(isinstance(kind, c.IntType) and kind.bits.data >= 8 for kind in kinds):
+    kinds = (clike.held(x), clike.held(n))
+    if not all(isinstance(kind, clike.IntType) and kind.bits.data >= 8 for kind in kinds):
         return None
-    after = (use.operation for use in x.uses if isinstance(use.operation, c.ReadOp))
+    after = (use.operation for use in x.uses if isinstance(use.operation, clike.ReadOp))
     return (x, n) if all(loop.is_ancestor(read) for read in after) else None
 
 
-def ones_counted(loop: c.WhileOp) -> None:
+def ones_counted(loop: clike.WhileOp) -> None:
     """`while (x != 0) { x &= x - 1; n++; }` as `n += popcount64(x);`, and right after
     `n = 0;` as `n = popcount64(x);`."""
     found = ones_of(loop)
@@ -676,9 +692,9 @@ def ones_counted(loop: c.WhileOp) -> None:
     start = assignment(loop.prev_op)
     if start is None or start.place is not n or number(start.value) != 0:
         start = added_to(n, loop)
-    read = c.ReadOp(operands=[x], result_types=[c.held(x)])
+    read = clike.ReadOp(operands=[x], result_types=[clike.held(x)])
     placed(read, start)
-    made = cs.applied("popcount", [unsigned(read.result, start)], c.held(n))
+    made = cs.applied("popcount", [unsigned(read.result, start)], clike.held(n))
     placed(made, start)
     old = start.value
     start.set_operands([n, made.result])
@@ -686,13 +702,15 @@ def ones_counted(loop: c.WhileOp) -> None:
     Rewriter.erase_op(loop)
 
 
-def added_to(n: SSAValue, before: Operation) -> c.AssignOp:
+def added_to(n: SSAValue, before: Operation) -> clike.AssignOp:
     """`n += 0;`, put right before `before`, for a count to be added to `n`."""
-    zero = c.ConstOp(properties={"value": IntAttr(0)}, result_types=[c.held(n)])
+    zero = clike.ConstOp(properties={"value": IntAttr(0)}, result_types=[clike.held(n)])
     properties = {"op": StringAttr("+")}
-    added = c.AssignOp(operands=[n, zero.result], properties=properties, result_types=[c.held(n)])
-    work = Block([zero, added, c.YieldOp(operands=[added.result])])
-    placed(c.ExprOp(regions=[Region(work)]), before)
+    added = clike.AssignOp(
+        operands=[n, zero.result], properties=properties, result_types=[clike.held(n)]
+    )
+    work = Block([zero, added, clike.YieldOp(operands=[added.result])])
+    placed(clike.ExprOp(regions=[Region(work)]), before)
     return added
 
 
@@ -709,13 +727,13 @@ SCANS = {"-": "clz", "+": "ctz"}
 def read_variable(value: SSAValue) -> SSAValue | None:
     """The variable `value` reads, if it is a read of one."""
     read = value.owner
-    return read.place if isinstance(read, c.ReadOp) and variable(read.place) else None
+    return read.place if isinstance(read, clike.ReadOp) and variable(read.place) else None
 
 
 def bit_of(value: SSAValue) -> tuple[SSAValue, bool]:
     """`v & 1` as `v` and True, and anything else as itself and False."""
     mask = value.owner
-    if isinstance(mask, c.BinaryOp) and mask.op.data == "&" and number(mask.rhs) == 1:
+    if isinstance(mask, clike.BinaryOp) and mask.op.data == "&" and number(mask.rhs) == 1:
         return mask.lhs, True
     return value, False
 
@@ -725,16 +743,16 @@ def bit_compared(
 ) -> tuple[SSAValue, SSAValue, bool] | None:
     """For `x >> i != 0`, where `symbol` is `!=`, the variables `x` and `i`, `x` a whole
     number, and False; for `(x >> i & 1) != 0` the same and True."""
-    if not isinstance(test, c.BinaryOp) or test.op.data != symbol or number(test.rhs) != 0:
+    if not isinstance(test, clike.BinaryOp) or test.op.data != symbol or number(test.rhs) != 0:
         return None
     shifted, masked = bit_of(test.lhs)
     shift = shifted.owner
-    if not isinstance(shift, c.BinaryOp) or shift.op.data != ">>":
+    if not isinstance(shift, clike.BinaryOp) or shift.op.data != ">>":
         return None
     x, i = read_variable(shift.lhs), read_variable(shift.rhs)
     if x is None or i is None or x is i:
         return None
-    return (x, i, masked) if isinstance(c.held(x), c.IntType) else None
+    return (x, i, masked) if isinstance(clike.held(x), clike.IntType) else None
 
 
 def bit_tested(statement: Operation) -> tuple[SSAValue, SSAValue, SSAValue, bool] | None:
@@ -748,31 +766,31 @@ def bit_tested(statement: Operation) -> tuple[SSAValue, SSAValue, SSAValue, bool
 
 def negates(op: Operation | None, t: SSAValue) -> bool:
     """Whether `op` is `!t`."""
-    return isinstance(op, c.UnaryOp) and op.op.data == "!" and reads(op.operand, t)
+    return isinstance(op, clike.UnaryOp) and op.op.data == "!" and reads(op.operand, t)
 
 
 def stepped_by_one(statement: Operation, t: SSAValue, i: SSAValue) -> tuple[SSAValue, str] | None:
     """For `if (!t) n = i - 1;`, with no `else`, the variable `n` and "-"; for `n = i + 1`
     in its place, `n` and "+"."""
-    if not isinstance(statement, c.IfOp) or statement.otherwise.block.first_op is not None:
+    if not isinstance(statement, clike.IfOp) or statement.otherwise.block.first_op is not None:
         return None
     body = list(statement.then.block.ops)
     step = assignment(body[0]) if len(body) == 1 else None
     by = None if step is None else step.value.owner
-    if step is None or not isinstance(by, c.BinaryOp) or by.op.data not in SCANS:
+    if step is None or not isinstance(by, clike.BinaryOp) or by.op.data not in SCANS:
         return None
     if not negates(expression(statement.cond), t) or number(by.rhs) != 1:
         return None
     return (step.place, by.op.data) if reads(by.lhs, i) and variable(step.place) else None
 
 
-def index_read(keep: c.AssignOp, i: SSAValue) -> c.ReadOp | None:
+def index_read(keep: clike.AssignOp, i: SSAValue) -> clike.ReadOp | None:
     """For `r = i;`, where C may cast `i` to the type of `r`, the read of `i`."""
     value = keep.value
-    if isinstance(value.owner, c.CastOp):
+    if isinstance(value.owner, clike.CastOp):
         value = value.owner.operand
     read = value.owner
-    return read if isinstance(read, c.ReadOp) and same(read.place, i) else None
+    return read if isinstance(read, clike.ReadOp) and same(read.place, i) else None
 
 
 def moved_on(statement: Operation, i: SSAValue, n: SSAValue) -> bool:
@@ -791,7 +809,7 @@ class Scan(NamedTuple):
     keep: Operation
 
 
-def scan_of(loop: c.DoOp) -> Scan | None:
+def scan_of(loop: clike.DoOp) -> Scan | None:
     """For `do { t = x >> i != 0; if (!t) n = i - 1; r = i; i = n; } while (!t);`, or the
     same with `(x >> i & 1) != 0` and `n = i + 1`, what the loop is made of: five
     variables `t`, `x`, `i`, `n` and `r`."""
@@ -818,13 +836,13 @@ def nonzero_at(statement: Operation, x: SSAValue) -> bool:
     after an `if (x == 0) return;`, which has no `else`."""
     before = statement.prev_op
     guard = statement.parent_op() if before is None else before
-    if not isinstance(guard, c.IfOp):
+    if not isinstance(guard, clike.IfOp):
         return False
     leaves = away(guard.then.block.last_op, set()) and guard.otherwise.block.first_op is None
     if before is not None and not leaves:
         return False
     test = expression(guard.cond)
-    if not isinstance(test, c.BinaryOp) or number(test.rhs) != 0 or not reads(test.lhs, x):
+    if not isinstance(test, clike.BinaryOp) or number(test.rhs) != 0 or not reads(test.lhs, x):
         return False
     held = statement.parent_region() is guard.then
     return (test.op.data, held) in (("==", False), ("!=", True))
@@ -833,8 +851,8 @@ def nonzero_at(statement: Operation, x: SSAValue) -> bool:
 def first_bit(x: SSAValue, way: str) -> int:
     """The number of the bit of `x` a walk starts at: its highest where the walk goes down,
     and 0 where it goes up."""
-    kind = c.held(x)
-    assert isinstance(kind, c.IntType)
+    kind = clike.held(x)
+    assert isinstance(kind, clike.IntType)
     return kind.bits.data - 1 if way == "-" else 0
 
 
@@ -849,21 +867,23 @@ def bit_number(x: SSAValue, way: str, kind: Attribute, before: Operation) -> SSA
     ops = [count]
     found = count.result
     if way == "-":
-        highest = c.ConstOp(properties={"value": IntAttr(first_bit(x, way))}, result_types=[kind])
+        highest = clike.ConstOp(
+            properties={"value": IntAttr(first_bit(x, way))}, result_types=[kind]
+        )
         ops.append(highest)
         found = binary("-", highest.result, found, ops)
     put(ops, before)
     return found
 
 
-def bit_walked_to(loop: c.ForOp) -> None:
+def bit_walked_to(loop: clike.ForOp) -> None:
     """`for (i = 63; x >> i == 0; i--) {}`, for an `x` of 64 bits, as `i = 63 - clz64(x);`,
     and `for (i = 0; (x >> i & 1) == 0; i++) {}` as `i = ctz64(x);`: the walks of
     `bit_found` where their one test stands before each step. Where `x` is 0 they would not
     end either."""
     begin, step = expression(loop.init), expression(loop.step)
     found = bit_compared(expression(loop.cond), "==")
-    if found is None or not isinstance(begin, c.AssignOp) or not isinstance(step, c.StepOp):
+    if found is None or not isinstance(begin, clike.AssignOp) or not isinstance(step, clike.StepOp):
         return
     x, i, masked = found
     way = step.op.data
@@ -875,10 +895,10 @@ def bit_walked_to(loop: c.ForOp) -> None:
         start = begin.value
         begin.set_operands([i, bit_number(x, way, start.type, begin)])
         drop(start)
-        Rewriter.replace_op(loop, c.ExprOp(regions=[loop.detach_region(loop.init)]))
+        Rewriter.replace_op(loop, clike.ExprOp(regions=[loop.detach_region(loop.init)]))
 
 
-def bit_found(loop: c.DoOp) -> None:
+def bit_found(loop: clike.DoOp) -> None:
     """The loop of `scan_of` as `r = 63 - clz64(x);`, the number of the highest one of an
     `x` of 64 bits, where its index steps down, and as `r = ctz64(x);`, the number of the
     lowest, where it steps up: how x86's `bsr` and `bsf` find them. The loop must not be
@@ -897,7 +917,7 @@ def bit_found(loop: c.DoOp) -> None:
         scanned(scan, begin, loop)
 
 
-def scanned(scan: Scan, begin: Operation, loop: c.DoOp) -> None:
+def scanned(scan: Scan, begin: Operation, loop: clike.DoOp) -> None:
     """`r = i;` of a loop that finds a bit, with the bit `i` ends at worked out with no
     loop, put where the loop and the statement that starts `i` were."""
     keep = assignment(scan.keep)
@@ -920,22 +940,22 @@ def passed(statement: Operation | None, kept: SSAValue, place: list[Operation]) 
         return False
     if effects(work_of(assign)):
         return False
-    return not any(isinstance(op, c.ReadOp) and op.place is assign.place for op in place)
+    return not any(isinstance(op, clike.ReadOp) and op.place is assign.place for op in place)
 
 
 def fixed(place: SSAValue) -> bool:
     """Whether a place's address reads no memory, so no store can move it."""
-    return not any(isinstance(op, c.ReadOp) and not variable(op.place) for op in tree(place))
+    return not any(isinstance(op, clike.ReadOp) and not variable(op.place) for op in tree(place))
 
 
-def kept_of(first: Operation) -> tuple[SSAValue, c.ReadOp] | None:
+def kept_of(first: Operation) -> tuple[SSAValue, clike.ReadOp] | None:
     """For `t = a;`, `t` and the read of `a`: `t` a variable of the function read once
     more, and `a` a place whose address reads no memory."""
     keep = assignment(first)
-    if keep is None or not variable(keep.place) or not isinstance(keep.place.owner, c.LocalOp):
+    if keep is None or not variable(keep.place) or not isinstance(keep.place.owner, clike.LocalOp):
         return None
     read = keep.value.owner
-    if not isinstance(read, c.ReadOp) or keep.place.uses.get_length() != 2:
+    if not isinstance(read, clike.ReadOp) or keep.place.uses.get_length() != 2:
         return None
     return (keep.place, read) if fixed(read.place) else None
 
@@ -949,7 +969,7 @@ def past(first: Operation, kept: SSAValue, place: list[Operation]) -> Operation 
     return statement
 
 
-def swap_of(first: Operation) -> tuple[c.AssignOp, c.ExprOp] | None:
+def swap_of(first: Operation) -> tuple[clike.AssignOp, clike.ExprOp] | None:
     """For `t = a; a = b; b = t;`, the second's assignment and the third, past statements
     between the first two that may come before the swap; `t` read nowhere else, and `a`
     and `b` places whose addresses read no memory."""
@@ -961,16 +981,16 @@ def swap_of(first: Operation) -> tuple[c.AssignOp, c.ExprOp] | None:
     second = assignment(statement)
     third = None if statement is None else statement.next_op
     back = assignment(third)
-    if second is None or back is None or not isinstance(third, c.ExprOp):
+    if second is None or back is None or not isinstance(third, clike.ExprOp):
         return None
     taken, given = second.value.owner, back.value.owner
-    if not isinstance(taken, c.ReadOp) or not isinstance(given, c.ReadOp):
+    if not isinstance(taken, clike.ReadOp) or not isinstance(given, clike.ReadOp):
         return None
     if given.place is not kept or not fixed(taken.place):
         return None
     if not same(second.place, read.place) or not same(back.place, taken.place):
         return None
-    if c.held(read.place) == c.held(kept) == c.held(taken.place):
+    if clike.held(read.place) == clike.held(kept) == clike.held(taken.place):
         return second, third
     return None
 
@@ -982,14 +1002,14 @@ def swapped(first: Operation) -> None:
         return
     second, third = found
     taken = second.value.owner
-    assert isinstance(taken, c.ReadOp)
-    made = cs.SwapOp(operands=[second.place, taken.place], result_types=[c.VoidType()])
+    assert isinstance(taken, clike.ReadOp)
+    made = cs.SwapOp(operands=[second.place, taken.place], result_types=[clike.VoidType()])
     placed(made, second)
     replaced(second, made.result, [second.value])
     keep = assignment(first)
     assert keep is not None
     local = keep.place.owner
-    assert isinstance(local, c.LocalOp)
+    assert isinstance(local, clike.LocalOp)
     Rewriter.erase_op(first)
     Rewriter.erase_op(third)
     Rewriter.erase_op(local)
@@ -1013,7 +1033,7 @@ def written_in(op: Operation) -> Block | None:
 
 # Bytes text may hold, where a local array is found to start as a string.
 TEXT = frozenset(range(32, 127)) | {9, 10}
-BYTE = c.IntType.of(8)
+BYTE = clike.IntType.of(8)
 # A store into a local array: the statement, the byte it starts at, how many bytes it
 # has, and the value it stores.
 Store = tuple[Operation, int, int, SSAValue]
@@ -1022,9 +1042,9 @@ Store = tuple[Operation, int, int, SSAValue]
 def array_of(value: SSAValue) -> SSAValue | None:
     """The local array whose address a read gives."""
     owner = value.owner
-    if not isinstance(owner, c.ReadOp) or not isinstance(owner.place.owner, c.LocalOp):
+    if not isinstance(owner, clike.ReadOp) or not isinstance(owner.place.owner, clike.LocalOp):
         return None
-    return owner.place if isinstance(c.held(owner.place), c.ArrayType) else None
+    return owner.place if isinstance(clike.held(owner.place), clike.ArrayType) else None
 
 
 def within(
@@ -1033,10 +1053,10 @@ def within(
     """The array `base` reads, and the byte `place` at `base[index]` starts at and its size."""
     array = array_of(base)
     step = 0 if index is None else number(index)
-    size = size_of(c.held(place))
+    size = size_of(clike.held(place))
     if array is None or step is None or size is None:
         return None
-    element = size_of(cast(c.ArrayType, c.held(array)).element)
+    element = size_of(cast(clike.ArrayType, clike.held(array)).element)
     return None if element is None else (array, step * element, size)
 
 
@@ -1044,15 +1064,15 @@ def spot(place: SSAValue) -> tuple[SSAValue, int, int] | None:
     """The local array a place lies in, the byte it starts at and its size: `a[k]`, `*a`,
     `*(T *)a` or `*(T *)(a + k)`."""
     owner = place.owner
-    if isinstance(owner, c.SubscriptOp):
+    if isinstance(owner, clike.SubscriptOp):
         return within(owner.base, owner.index, place)
-    if not isinstance(owner, c.DerefOp):
+    if not isinstance(owner, clike.DerefOp):
         return None
     pointer = owner.pointer
-    if isinstance(pointer.owner, c.CastOp):
+    if isinstance(pointer.owner, clike.CastOp):
         pointer = pointer.owner.operand
     sum_ = pointer.owner
-    if isinstance(sum_, c.BinaryOp) and sum_.op.data == "+":
+    if isinstance(sum_, clike.BinaryOp) and sum_.op.data == "+":
         return within(sum_.lhs, sum_.rhs, place)
     return within(pointer, None, place)
 
@@ -1061,9 +1081,9 @@ def steady(value: SSAValue) -> bool:
     """Whether a value is the same wherever in the function it is worked out: a number, a
     name (a value is never a place: a global is read), or a parameter nothing sets."""
     owner = value.owner
-    if isinstance(owner, c.ReadOp) and isinstance(owner.place.owner, c.ParamOp):
-        return all(isinstance(use.operation, c.ReadOp) for use in owner.place.uses)
-    return isinstance(owner, c.ConstOp | c.NameOp)
+    if isinstance(owner, clike.ReadOp) and isinstance(owner.place.owner, clike.ParamOp):
+        return all(isinstance(use.operation, clike.ReadOp) for use in owner.place.uses)
+    return isinstance(owner, clike.ConstOp | clike.NameOp)
 
 
 def stored(statement: Operation) -> tuple[SSAValue, Store] | None:
@@ -1090,14 +1110,14 @@ def stores_into(array: SSAValue, block: Block) -> list[Store]:
     return stores
 
 
-def first_stores(function: c.FuncOp) -> dict[SSAValue, list[Store]]:
+def first_stores(function: clike.FuncOp) -> dict[SSAValue, list[Store]]:
     """The stores of numbers into each local array that are statements of the function's
     own block and come before anything else is done with the array."""
     block = function.body.block
     return {
         op.result: stores_into(op.result, block)
         for op in block.ops
-        if isinstance(op, c.LocalOp) and isinstance(c.held(op.result), c.ArrayType)
+        if isinstance(op, clike.LocalOp) and isinstance(clike.held(op.result), clike.ArrayType)
     }
 
 
@@ -1159,12 +1179,12 @@ def made_of(value: SSAValue | int, kind: Attribute) -> SSAValue:
     if not isinstance(value, int):
         return value
     bits = 8 * (size_of(kind) or 0)
-    if isinstance(kind, c.IntType) and kind.signed.data and value >> (bits - 1):
+    if isinstance(kind, clike.IntType) and kind.signed.data and value >> (bits - 1):
         value -= 1 << bits
-    return c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]).result
+    return clike.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]).result
 
 
-def listed(stores: list[Store], held: c.ArrayType, bigendian: bool) -> list[SSAValue] | None:
+def listed(stores: list[Store], held: clike.ArrayType, bigendian: bool) -> list[SSAValue] | None:
     """The values an array's first elements are given, where its stores give each from the
     first once, a store of a number of several elements giving each its part; zeros at the
     end left off."""
@@ -1193,22 +1213,24 @@ def besides(array: SSAValue, stores: list[Store]) -> list[Operation]:
 
 def handed(array: SSAValue, stores: list[Store]) -> bool:
     """Whether an array holds bytes, or all else done with it hands its address on."""
-    if size_of(cast(c.ArrayType, c.held(array)).element) == 1:
+    if size_of(cast(clike.ArrayType, clike.held(array)).element) == 1:
         return True
-    return all(isinstance(op, c.ReadOp) and handed_on(op.result) for op in besides(array, stores))
+    return all(
+        isinstance(op, clike.ReadOp) and handed_on(op.result) for op in besides(array, stores)
+    )
 
 
 def pointed_at(array: SSAValue, stores: list[Store]) -> set[Attribute] | None:
     """What all else done with an array but its stores casts its address to point at, where
     all else hands its address on."""
     others = besides(array, stores)
-    if not all(isinstance(op, c.ReadOp) and handed_on(op.result) for op in others):
+    if not all(isinstance(op, clike.ReadOp) and handed_on(op.result) for op in others):
         return None
     casts = [use.operation for op in others for use in op.results[0].uses]
     return {
         kind.pointee
         for op in casts
-        if isinstance(op, c.CastOp) and isinstance(kind := op.result.type, c.PointerType)
+        if isinstance(op, clike.CastOp) and isinstance(kind := op.result.type, clike.PointerType)
     }
 
 
@@ -1230,7 +1252,7 @@ def element_width(
     elements of that width each store gives: the one whole number its address is cast to
     point at, or, where it is not cast to point at one, the widest of 8, 4 and 2 bytes at
     which half the bits of each element hold it."""
-    held = cast(c.ArrayType, c.held(array))
+    held = cast(clike.ArrayType, clike.held(array))
     pointed = pointed_at(array, stores)
     if pointed is None or len(pointed) > 1:
         return None
@@ -1244,23 +1266,23 @@ def element_width(
     return None
 
 
-def regrouped(array: SSAValue, stores: list[Store], bigendian: bool) -> c.ArrayType | None:
+def regrouped(array: SSAValue, stores: list[Store], bigendian: bool) -> clike.ArrayType | None:
     """The array of whole numbers an array holds, of the width `element_width` finds, where
     a store gives it several of them at once, as a compiler gives an array its list."""
     found = element_width(array, stores, bigendian)
     if found is None or all(len(parts) == 1 for parts in found[1]):
         return None
-    width, held = found[0], cast(c.ArrayType, c.held(array))
+    width, held = found[0], cast(clike.ArrayType, clike.held(array))
     total = held.count.data * (size_of(held.element) or 0)
-    return c.ArrayType(c.IntType.of(8 * width), IntAttr(total // width))
+    return clike.ArrayType(clike.IntType.of(8 * width), IntAttr(total // width))
 
 
 def list_of(
     array: SSAValue, stores: list[Store], bigendian: bool
-) -> tuple[c.ArrayType, list[SSAValue]] | None:
+) -> tuple[clike.ArrayType, list[SSAValue]] | None:
     """The array an array is declared as with a list, and the list: of the elements
     `regrouped` finds in it, or else of the values its stores give its own."""
-    for held in (regrouped(array, stores, bigendian), cast(c.ArrayType, c.held(array))):
+    for held in (regrouped(array, stores, bigendian), cast(clike.ArrayType, clike.held(array))):
         values = None if held is None else listed(stores, held, bigendian)
         if held is not None and values is not None:
             return held, values
@@ -1276,36 +1298,36 @@ def declared_with(array: SSAValue, stores: list[Store], start: list[Operation]) 
     for statement, *_ in stores:
         Rewriter.erase_op(statement)
     local = array.owner
-    assert isinstance(local, c.LocalOp)
-    local.init.add_block(Block([*start, c.YieldOp(operands=[start[-1].results[0]])]))
+    assert isinstance(local, clike.LocalOp)
+    local.init.add_block(Block([*start, clike.YieldOp(operands=[start[-1].results[0]])]))
 
 
 def as_bytes(array: SSAValue) -> None:
     """An array of wider numbers made one of bytes, and what reads it a pointer to bytes."""
-    held = cast(c.ArrayType, c.held(array))
+    held = cast(clike.ArrayType, clike.held(array))
     element = size_of(held.element) or 1
     if element != 1:
-        made = c.ArrayType(BYTE, IntAttr(held.count.data * element))
-        array = Rewriter.replace_value_with_new_type(array, c.LValueType(made))
+        made = clike.ArrayType(BYTE, IntAttr(held.count.data * element))
+        array = Rewriter.replace_value_with_new_type(array, clike.LValueType(made))
         for use in list(array.uses):
-            Rewriter.replace_value_with_new_type(use.operation.results[0], c.PointerType(BYTE))
+            Rewriter.replace_value_with_new_type(use.operation.results[0], clike.PointerType(BYTE))
 
 
 def uncast(value: SSAValue) -> None:
     """Each cast of a value to the type it has taken away."""
     for op in [use.operation for use in list(value.uses)]:
-        if isinstance(op, c.CastOp) and op.result.type == value.type:
+        if isinstance(op, clike.CastOp) and op.result.type == value.type:
             op.result.replace_all_uses_with(value)
             Rewriter.erase_op(op)
 
 
-def as_elements(array: SSAValue, whole: c.ArrayType) -> None:
+def as_elements(array: SSAValue, whole: clike.ArrayType) -> None:
     """An array made one of `whole`'s elements where it is one of others, what reads it a
     pointer to them, and a cast of that to such a pointer taken away."""
-    if c.held(array) == whole:
+    if clike.held(array) == whole:
         return
-    array = Rewriter.replace_value_with_new_type(array, c.LValueType(whole))
-    pointer = c.PointerType(whole.element)
+    array = Rewriter.replace_value_with_new_type(array, clike.LValueType(whole))
+    pointer = clike.PointerType(whole.element)
     for use in list(array.uses):
         uncast(Rewriter.replace_value_with_new_type(use.operation.results[0], pointer))
 
@@ -1313,30 +1335,30 @@ def as_elements(array: SSAValue, whole: c.ArrayType) -> None:
 def started(array: SSAValue, stores: list[Store], bigendian: bool) -> None:
     """The array declared with text, with zeros or with a list of the values its stores
     give it, where they give it one."""
-    held = cast(c.ArrayType, c.held(array))
+    held = cast(clike.ArrayType, clike.held(array))
     data = image(stores, held.count.data * (size_of(held.element) or 0), bigendian)
     text = None if data is None else text_of(data)
     if text is not None and handed(array, stores):
-        literal = c.StringOp(
-            properties={"text": StringAttr(text)}, result_types=[c.PointerType(BYTE)]
+        literal = clike.StringOp(
+            properties={"text": StringAttr(text)}, result_types=[clike.PointerType(BYTE)]
         )
         declared_with(array, stores, [literal])
         as_bytes(array)
     elif data is not None and not any(data):
-        zero = c.ConstOp(properties={"value": IntAttr(0)}, result_types=[held.element])
+        zero = clike.ConstOp(properties={"value": IntAttr(0)}, result_types=[held.element])
         declared_with(
-            array, stores, [zero, c.ListOp(operands=[[zero.result]], result_types=[held])]
+            array, stores, [zero, clike.ListOp(operands=[[zero.result]], result_types=[held])]
         )
     elif (found := list_of(array, stores, bigendian)) is not None:
         whole, values = found
-        made = c.ListOp(operands=[values], result_types=[whole])
+        made = clike.ListOp(operands=[values], result_types=[whole])
         # A steady value is worked out by an operation, never given as a block's argument.
         moved = [cast(Operation, value.owner) for value in values]
         declared_with(array, stores, [*moved, made])
         as_elements(array, whole)
 
 
-def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
+def arrays_started(function: clike.FuncOp, bigendian: bool) -> None:
     """A local array whose first elements are given steady values, by stores before anything
     else is done with it, is declared with them: with text where its bytes are text and
     then zeros (`char s[32] = "abc";`), with zeros (`= {0}`) where they are all zero, and
@@ -1345,7 +1367,7 @@ def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
     part. An array given several at once is first made an array of the elements `regrouped`
     finds. The elements after those stored start as zeros, where nothing gave them a
     value."""
-    if any(isinstance(op, c.LabelOp | c.GotoOp) for op in function.walk()):
+    if any(isinstance(op, clike.LabelOp | clike.GotoOp) for op in function.walk()):
         return
     for array, stores in first_stores(function).items():
         if stores:
@@ -1358,9 +1380,9 @@ def arrays_started(function: c.FuncOp, bigendian: bool) -> None:
 def set_once(place: SSAValue) -> SSAValue | None:
     """What a local variable is set to by the one statement that sets it, where all else
     reads it: a read before it reads what was never given a value."""
-    sets = [use.operation for use in place.uses if not isinstance(use.operation, c.ReadOp)]
+    sets = [use.operation for use in place.uses if not isinstance(use.operation, clike.ReadOp)]
     assign = sets[0] if len(sets) == 1 else None
-    if not isinstance(assign, c.AssignOp) or assign.op.data:
+    if not isinstance(assign, clike.AssignOp) or assign.op.data:
         return None
     return assign.value
 
@@ -1368,70 +1390,70 @@ def set_once(place: SSAValue) -> SSAValue | None:
 def only_read(array: SSAValue) -> bool:
     """Whether a local array's address goes only to subscripts whose elements are read."""
     decayed = [use.operation for use in array.uses]
-    if not all(isinstance(op, c.ReadOp) for op in decayed):
+    if not all(isinstance(op, clike.ReadOp) for op in decayed):
         return False
     uses = [use for op in decayed for use in op.results[0].uses]
-    if not all(isinstance(use.operation, c.SubscriptOp) for use in uses):
+    if not all(isinstance(use.operation, clike.SubscriptOp) for use in uses):
         return False
     elements = [use.operation.results[0] for use in uses]
-    return all(isinstance(use.operation, c.ReadOp) for value in elements for use in value.uses)
+    return all(isinstance(use.operation, clike.ReadOp) for value in elements for use in value.uses)
 
 
-def table_of(value: SSAValue) -> c.ListOp | None:
+def table_of(value: SSAValue) -> clike.ListOp | None:
     """The list a local array that is only read is declared with, where `value` is one
     of its elements, read through casts and a local variable set once."""
-    while isinstance(value.owner, c.CastOp):
+    while isinstance(value.owner, clike.CastOp):
         value = value.owner.operand
     owner = value.owner
-    if isinstance(owner, c.ReadOp) and isinstance(owner.place.owner, c.LocalOp):
+    if isinstance(owner, clike.ReadOp) and isinstance(owner.place.owner, clike.LocalOp):
         given = set_once(owner.place)
         owner = None if given is None else given.owner
-    if not isinstance(owner, c.ReadOp) or not isinstance(owner.place.owner, c.SubscriptOp):
+    if not isinstance(owner, clike.ReadOp) or not isinstance(owner.place.owner, clike.SubscriptOp):
         return None
     array = array_of(owner.place.owner.base)
     return None if array is None or not only_read(array) else list_declared(array.owner)
 
 
-def list_declared(local: Operation | Block) -> c.ListOp | None:
+def list_declared(local: Operation | Block) -> clike.ListOp | None:
     """The list a local array is declared with."""
-    start = local.init if isinstance(local, c.LocalOp) and local.init.blocks else None
+    start = local.init if isinstance(local, clike.LocalOp) and local.init.blocks else None
     last = None if start is None else start.block.last_op
-    listed = last.operands[0].owner if isinstance(last, c.YieldOp) else None
-    return listed if isinstance(listed, c.ListOp) else None
+    listed = last.operands[0].owner if isinstance(last, clike.YieldOp) else None
+    return listed if isinstance(listed, clike.ListOp) else None
 
 
 def function_of(value: SSAValue, program: ProgramDB) -> str | None:
     """The name of the function of the program a value is: by its name, or by a number
     where the function starts."""
     owner, known = value.owner, number(value)
-    if isinstance(owner, c.NameOp):
+    if isinstance(owner, clike.NameOp):
         found = program.function_named(owner.text.data)
     else:
         found = None if known is None else program.function_at(known)
     return None if found is None else found.name
 
 
-def entries_named(listed: c.ListOp, program: ProgramDB, address: int) -> None:
+def entries_named(listed: clike.ListOp, program: ProgramDB, address: int) -> None:
     """A list of whole numbers as wide as an address, two or more of which are functions of
     the program and the rest zeros, with each number where a function starts written as
     its name, as a store of several at once loses them."""
     values = list(listed.elements)
     names = [function_of(value, program) for value in values]
     kept = [name for name, value in zip(names, values, strict=True) if number(value) != 0]
-    width = size_of(cast(c.ArrayType, listed.result.type).element)
+    width = size_of(cast(clike.ArrayType, listed.result.type).element)
     if width != address or len(kept) < 2 or None in kept:
         return
     for index, (value, name) in enumerate(zip(values, names, strict=True)):
         entry = number(value)
         if name is not None and entry is not None:
             properties = {"text": StringAttr(name), "address": IntAttr(entry)}
-            made = c.NameOp(properties=properties, result_types=[CODE])
+            made = clike.NameOp(properties=properties, result_types=[CODE])
             placed(made, listed)
             listed.operands[index] = made.result
             drop(value)
 
 
-def lists_named(function: c.FuncOp, context: FunctionContext | None) -> None:
+def lists_named(function: clike.FuncOp, context: FunctionContext | None) -> None:
     """Each list a local array of `function` is declared with, with the functions it holds
     named by `entries_named`."""
     program = None if context is None else context.analysis.program
@@ -1443,17 +1465,17 @@ def lists_named(function: c.FuncOp, context: FunctionContext | None) -> None:
             entries_named(listed, program, context.analysis.pointer_size)
 
 
-def taken_by_all(program: ProgramDB, listed: c.ListOp) -> int | None:
+def taken_by_all(program: ProgramDB, listed: clike.ListOp) -> int | None:
     """How many values each function a table lists takes, where it lists only functions
     of the program and they all take as many."""
     named = [value.owner for value in listed.elements]
-    counts = {takes(program, op.text.data) for op in named if isinstance(op, c.NameOp)}
-    if len(counts) != 1 or not all(isinstance(op, c.NameOp) for op in named):
+    counts = {takes(program, op.text.data) for op in named if isinstance(op, clike.NameOp)}
+    if len(counts) != 1 or not all(isinstance(op, clike.NameOp) for op in named):
         return None
     return counts.pop()
 
 
-def table_call_cut(call: c.CallOp, program: ProgramDB) -> Block | None:
+def table_call_cut(call: clike.CallOp, program: ProgramDB) -> Block | None:
     """A call through a table of the program's functions given only as many values as
     they take, which is all they read, with a variable only what was cut read taken away
     by `unread`; the block of statements it is written in, where it was cut."""
@@ -1464,7 +1486,7 @@ def table_call_cut(call: c.CallOp, program: ProgramDB) -> Block | None:
     extra = call.arguments[1 + count :]
     if any(effects(tree(value)) for value in extra):
         return None
-    read = [op.place for value in extra for op in tree(value) if isinstance(op, c.ReadOp)]
+    read = [op.place for value in extra for op in tree(value) if isinstance(op, clike.ReadOp)]
     call.set_operands(call.operands[: 1 + count])
     for value in dict.fromkeys(extra):
         drop(value)
@@ -1484,19 +1506,19 @@ def unread(place: SSAValue) -> None:
         statement = op.parent_op()
         assert statement is not None
         Rewriter.erase_op(statement)
-    if isinstance(place.owner, c.LocalOp):
+    if isinstance(place.owner, clike.LocalOp):
         Rewriter.erase_op(place.owner)
 
 
-def kind_listed(program: ProgramDB, listed: c.ListOp) -> c.FunctionType | None:
+def kind_listed(program: ProgramDB, listed: clike.ListOp) -> clike.FunctionType | None:
     """The type each function a table lists has by its stored signature, where it lists
     only functions of the program and they all have one type."""
     named = [value.owner for value in listed.elements]
-    kinds = {typed(program, op.text.data) if isinstance(op, c.NameOp) else None for op in named}
+    kinds = {typed(program, op.text.data) if isinstance(op, clike.NameOp) else None for op in named}
     return kinds.pop() if len(kinds) == 1 else None
 
 
-def elements_of(listed: c.ListOp) -> list[list[Operation]]:
+def elements_of(listed: clike.ListOp) -> list[list[Operation]]:
     """The local array a table is declared with, its reads, the subscripts of what they
     give, and the reads of those, which are the elements read."""
     levels = [[cast(Operation, listed.parent_op())]]
@@ -1505,30 +1527,36 @@ def elements_of(listed: c.ListOp) -> list[list[Operation]]:
     return levels
 
 
-def called_with(read: Operation, targets: dict[SSAValue, c.CallOp], count: int) -> c.CallOp | None:
+def called_with(
+    read: Operation, targets: dict[SSAValue, clike.CallOp], count: int
+) -> clike.CallOp | None:
     """The call an element of a table is read for, cast to the code it calls, of the
     calls `targets` gives by what each calls through, where nothing else is done with
     the element and the call is given `count` whole numbers, which C converts to what a
     function of the table takes."""
     use = read.results[0].get_unique_use()
     code = None if use is None else use.operation
-    call = targets.get(code.result) if isinstance(code, c.CastOp) else None
+    call = targets.get(code.result) if isinstance(code, clike.CastOp) else None
     if call is None or len(call.arguments) != 1 + count:
         return None
-    return call if all(isinstance(value.type, c.IntType) for value in call.arguments[1:]) else None
+    return (
+        call if all(isinstance(value.type, clike.IntType) for value in call.arguments[1:]) else None
+    )
 
 
-def widens(widened: Operation | Block, param: Attribute) -> TypeGuard[c.CastOp]:
+def widens(widened: Operation | Block, param: Attribute) -> TypeGuard[clike.CastOp]:
     """Whether `widened` casts a whole number to one of at least the bits of `param`, so
     that C converting the number or what the cast makes of it to `param` gives the same."""
-    if not isinstance(widened, c.CastOp) or not isinstance(param, c.IntType):
+    if not isinstance(widened, clike.CastOp) or not isinstance(param, clike.IntType):
         return False
     kind = widened.result.type
-    whole = isinstance(c.bare(widened.operand.type), c.IntType) and isinstance(kind, c.IntType)
+    whole = isinstance(clike.bare(widened.operand.type), clike.IntType) and isinstance(
+        kind, clike.IntType
+    )
     return whole and kind.bits.data >= param.bits.data
 
 
-def returned_as(call: c.CallOp, kind: Attribute, returns: Attribute) -> None:
+def returned_as(call: clike.CallOp, kind: Attribute, returns: Attribute) -> None:
     """A call made to give back a value of `kind`, converted to the type it gave before
     by a cast written only where C would not make it."""
     before = call.result.type
@@ -1536,18 +1564,18 @@ def returned_as(call: c.CallOp, kind: Attribute, returns: Attribute) -> None:
         return
     uses = [(use.operation, use.index) for use in call.result.uses]
     given = Rewriter.replace_value_with_new_type(call.result, kind)
-    back = c.CastOp(operands=[given], result_types=[before])
+    back = clike.CastOp(operands=[given], result_types=[before])
     cast(Block, call.parent_block()).insert_op_after(back, call)
     for op, index in uses:
         op.operands[index] = back.result
     implied(back, returns)
 
 
-def fitted(call: c.CallOp, kind: c.FunctionType, returns: Attribute) -> None:
+def fitted(call: clike.CallOp, kind: clike.FunctionType, returns: Attribute) -> None:
     """A call through a pointer to a function of `kind`: called as it is, not as code;
     handed each value as C converts it, without a cast that keeps every bit the function
     takes; and giving back what the function gives."""
-    code = cast(c.CastOp, call.arguments[0].owner)
+    code = cast(clike.CastOp, call.arguments[0].owner)
     code.result.replace_all_uses_with(code.operand)
     Rewriter.erase_op(code)
     for index, param in enumerate(kind.params, start=1):
@@ -1558,13 +1586,18 @@ def fitted(call: c.CallOp, kind: c.FunctionType, returns: Attribute) -> None:
     returned_as(call, kind.returns, returns)
 
 
-def retyped(listed: c.ListOp, kind: c.FunctionType) -> None:
+def retyped(listed: clike.ListOp, kind: clike.FunctionType) -> None:
     """A table of functions, its declaration, and each read of it and of its elements,
     typed as an array of pointers to functions of `kind`."""
-    pointer = c.PointerType(kind)
-    whole = c.ArrayType(pointer, cast(c.ArrayType, listed.result.type).count)
+    pointer = clike.PointerType(kind)
+    whole = clike.ArrayType(pointer, cast(clike.ArrayType, listed.result.type).count)
     names = [cast(Operation, value.owner) for value in listed.elements]
-    kinds = [c.LValueType(whole), c.PointerType(pointer), c.LValueType(pointer), pointer]
+    kinds = [
+        clike.LValueType(whole),
+        clike.PointerType(pointer),
+        clike.LValueType(pointer),
+        pointer,
+    ]
     levels = [names, [listed], *elements_of(listed)]
     for ops, made in zip(levels, [pointer, whole, *kinds], strict=True):
         for op in ops:
@@ -1572,7 +1605,10 @@ def retyped(listed: c.ListOp, kind: c.FunctionType) -> None:
 
 
 def table_typed(
-    listed: c.ListOp, program: ProgramDB, targets: dict[SSAValue, c.CallOp], returns: Attribute
+    listed: clike.ListOp,
+    program: ProgramDB,
+    targets: dict[SSAValue, clike.CallOp],
+    returns: Attribute,
 ) -> None:
     """A table of the program's functions that is only called through, typed as an array
     of pointers to the type they all have, so that a call through it reads `t[i](a, b)`;
@@ -1585,13 +1621,13 @@ def table_typed(
         return
     retyped(listed, kind)
     for call in calls:
-        fitted(cast(c.CallOp, call), kind, returns)
+        fitted(cast(clike.CallOp, call), kind, returns)
 
 
-def tables_typed(function: c.FuncOp, program: ProgramDB) -> None:
+def tables_typed(function: clike.FuncOp, program: ProgramDB) -> None:
     """Each table of the program's functions that a call of `function` goes through,
     typed by `table_typed`."""
-    calls = [op for op in function.walk() if isinstance(op, c.CallOp) and op.callee is None]
+    calls = [op for op in function.walk() if isinstance(op, clike.CallOp) and op.callee is None]
     targets = {op.arguments[0]: op for op in calls}
     for listed in dict.fromkeys(table_of(op.arguments[0]) for op in calls):
         if listed is not None:
@@ -1612,32 +1648,38 @@ def address_of(value: SSAValue) -> int | None:
     """The address in the program an expression is, whatever is in memory: a number, or how
     far past the start of a global."""
     op = value.owner
-    if isinstance(op, c.CastOp):
+    if isinstance(op, clike.CastOp):
         return address_of(op.operand)
-    if isinstance(op, c.ReadOp | c.AddrOp) and isinstance(op.operands[0].owner, c.NameOp):
+    if isinstance(op, clike.ReadOp | clike.AddrOp) and isinstance(
+        op.operands[0].owner, clike.NameOp
+    ):
         known = op.operands[0].owner.address
-        starts = isinstance(op, c.AddrOp) or isinstance(c.held(op.place), c.ArrayType)
+        starts = isinstance(op, clike.AddrOp) or isinstance(clike.held(op.place), clike.ArrayType)
         return known.data if known is not None and starts else None
-    if isinstance(op, c.BinaryOp) and op.op.data == "+" and isinstance(value.type, c.IntType):
+    if (
+        isinstance(op, clike.BinaryOp)
+        and op.op.data == "+"
+        and isinstance(value.type, clike.IntType)
+    ):
         start, far = address_of(op.lhs), number(op.rhs)
         return None if start is None or far is None else start + far
     return number(value)
 
 
-def table_address(subscript: c.SubscriptOp, program: ProgramDB) -> int | None:
+def table_address(subscript: clike.SubscriptOp, program: ProgramDB) -> int | None:
     """Where a subscript of an address cast to a pointer to whole numbers reads, where that
     is in a segment of the program nothing writes."""
     base = subscript.base.owner
-    if not isinstance(base, c.CastOp) or not isinstance(base.result.type, c.PointerType):
+    if not isinstance(base, clike.CastOp) or not isinstance(base.result.type, clike.PointerType):
         return None
     address = address_of(base.operand)
     segment = None if address is None else program.segment_at(address)
     if segment is None or segment.writable:
         return None
-    return address if isinstance(base.result.type.pointee, c.IntType) else None
+    return address if isinstance(base.result.type.pointee, clike.IntType) else None
 
 
-def arms_around(op: Operation) -> list[tuple[c.SelectOp, bool]]:
+def arms_around(op: Operation) -> list[tuple[clike.SelectOp, bool]]:
     """The choices an operation of an expression is in, the nearest first, each with
     whether it is in the arm taken where the test holds. One in a test is taken to be in
     the other arm, which bounds nothing: a test that bounds an index compares the index,
@@ -1646,7 +1688,7 @@ def arms_around(op: Operation) -> list[tuple[c.SelectOp, bool]]:
     uses = list(op.results[0].uses)
     while len(uses) == 1 and uses[0].operation.results:
         user = uses[0].operation
-        if isinstance(user, c.SelectOp):
+        if isinstance(user, clike.SelectOp):
             found.append((user, uses[0].index == 1))
         uses = list(user.results[0].uses)
     return found
@@ -1657,8 +1699,8 @@ def not_left_by(statement: Operation) -> Iterator[Operation | Block | None]:
     holds, as `if (i > 7) return -1;` does, back to a label, which a jump past them may go
     to."""
     before = statement.prev_op
-    while before is not None and not isinstance(before, c.LabelOp):
-        if isinstance(before, c.IfOp) and away(before.then.block.last_op, set()):
+    while before is not None and not isinstance(before, clike.LabelOp):
+        if isinstance(before, clike.IfOp) and away(before.then.block.last_op, set()):
             yield expression(before.cond)
         before = before.prev_op
 
@@ -1670,35 +1712,35 @@ def branches_past(op: Operation) -> Iterator[tuple[Operation | Block | None, boo
     while holder is not None:
         yield from ((test, False) for test in not_left_by(holder))
         arm, holder = holder.parent_region(), holder.parent_op()
-        if isinstance(holder, c.IfOp):
+        if isinstance(holder, clike.IfOp):
             yield expression(holder.cond), arm is holder.then
 
 
-def tests_past(subscript: c.SubscriptOp) -> Iterable[tuple[Operation | Block | None, bool]]:
+def tests_past(subscript: clike.SubscriptOp) -> Iterable[tuple[Operation | Block | None, bool]]:
     """Each test that has come out one way where a subscript is read, and whether it held:
     of the choices it is in, and, where nothing in the function sets what its index
     reads, of the `if`s."""
     choices = ((select.cond.owner, then) for select, then in arms_around(subscript))
-    read = [op.result for op in tree(subscript.index) if isinstance(op, c.ReadOp)]
+    read = [op.result for op in tree(subscript.index) if isinstance(op, clike.ReadOp)]
     return chain(choices, branches_past(subscript) if all(map(steady, read)) else ())
 
 
-def bound(subscript: c.SubscriptOp) -> int | None:
+def bound(subscript: clike.SubscriptOp) -> int | None:
     """How many elements from the first a subscript's index is sure to be below: where a
     test before it leaves only an unsigned index below a number, as in `i > 7 ? d : t[i]`,
     or where the index is a mask by a number, `t[x & 0xff]`."""
     index = subscript.index
     kind = index.type
-    unsigned = isinstance(kind, c.IntType) and not kind.signed.data
+    unsigned = isinstance(kind, clike.IntType) and not kind.signed.data
     for test, then in tests_past(subscript):
-        if not unsigned or not isinstance(test, c.BinaryOp) or not same(test.lhs, index):
+        if not unsigned or not isinstance(test, clike.BinaryOp) or not same(test.lhs, index):
             continue
         added = GUARDS.get((test.op.data, then))
         limit = number(test.rhs)
         if added is not None and limit is not None and limit + added > 0:
             return limit + added
     op = index.owner
-    mask = number(op.rhs) if isinstance(op, c.BinaryOp) and op.op.data == "&" else None
+    mask = number(op.rhs) if isinstance(op, clike.BinaryOp) and op.op.data == "&" else None
     return None if mask is None or mask < 0 else mask + 1
 
 
@@ -1710,33 +1752,33 @@ def table_name(program: ProgramDB, address: int) -> str:
     return made if made.isidentifier() and name[0] != "$" else f"DAT_{address:08x}"
 
 
-def constant_array(name: str, element: c.IntType, values: list[int]) -> c.LocalOp:
+def constant_array(name: str, element: clike.IntType, values: list[int]) -> clike.LocalOp:
     """A constant array of the numbers `values`, declared with them; zeros at the end are
     left off its list, as the elements after a list start as zeros."""
-    held = c.ArrayType(element, IntAttr(len(values)))
+    held = clike.ArrayType(element, IntAttr(len(values)))
     while len(values) > 1 and values[-1] == 0:
         values = values[:-1]
     elements = [made_of(value, element) for value in values]
-    listed = c.ListOp(operands=[elements], result_types=[held])
+    listed = clike.ListOp(operands=[elements], result_types=[held])
     start = [cast(Operation, value.owner) for value in elements]
-    return c.LocalOp(
+    return clike.LocalOp(
         properties={"sym_name": StringAttr(name), "constant": IntAttr(1)},
-        regions=[Region(Block([*start, listed, c.YieldOp(operands=[listed.result])]))],
-        result_types=[c.LValueType(held)],
+        regions=[Region(Block([*start, listed, clike.YieldOp(operands=[listed.result])]))],
+        result_types=[clike.LValueType(held)],
     )
 
 
 def read_only_table(
-    program: ProgramDB, address: int, subscripts: list[c.SubscriptOp], bigendian: bool
-) -> c.LocalOp | None:
+    program: ProgramDB, address: int, subscripts: list[clike.SubscriptOp], bigendian: bool
+) -> clike.LocalOp | None:
     """The constant array the table at `address` is, where `subscripts` read it as one
     type of whole number and only at indices they bound, and the program holds all of it."""
-    kinds = {cast(c.PointerType, op.base.type).pointee for op in subscripts}
+    kinds = {cast(clike.PointerType, op.base.type).pointee for op in subscripts}
     bounds = [bound(op) for op in subscripts]
     uses = [use.operation for op in subscripts for use in op.result.uses]
-    if len(kinds) != 1 or None in bounds or not all(isinstance(op, c.ReadOp) for op in uses):
+    if len(kinds) != 1 or None in bounds or not all(isinstance(op, clike.ReadOp) for op in uses):
         return None
-    element = cast(c.IntType, kinds.pop())
+    element = cast(clike.IntType, kinds.pop())
     count = max(cast(list[int], bounds))
     size = element.bits.data // 8
     data = program.read(address, count * size) if count <= LONGEST_TABLE else b""
@@ -1747,28 +1789,33 @@ def read_only_table(
     return constant_array(table_name(program, address), element, values)
 
 
-def declared_table(function: c.FuncOp, local: c.LocalOp, subscripts: list[c.SubscriptOp]) -> None:
+def declared_table(
+    function: clike.FuncOp, local: clike.LocalOp, subscripts: list[clike.SubscriptOp]
+) -> None:
     """`local` declared first in the function, and each of `subscripts` a subscript of it
     in place of the number its base was."""
     body = function.body.block
     body.insert_op_before(local, cast(Operation, body.first_op))
     for op in subscripts:
-        read = c.ReadOp(operands=[local.result], result_types=[op.base.type])
+        read = clike.ReadOp(operands=[local.result], result_types=[op.base.type])
         placed(read, op)
         old = op.base
         op.operands[0] = read.result
         drop(old)
 
 
-def tables(function: c.FuncOp, program: ProgramDB | None, bigendian: bool) -> None:
+def tables(function: clike.FuncOp, program: ProgramDB | None, bigendian: bool) -> None:
     """Each table of whole numbers in data of the program nothing writes, that the function
     reads only at indices it bounds, declared as a constant array of what the program
     holds there and read as one: `static const uint32_t DAT_00102040[8] = {10, 21, 32};`."""
     if program is None:
         return
-    found: dict[int, list[c.SubscriptOp]] = {}
+    found: dict[int, list[clike.SubscriptOp]] = {}
     for op in function.walk():
-        if isinstance(op, c.SubscriptOp) and (address := table_address(op, program)) is not None:
+        if (
+            isinstance(op, clike.SubscriptOp)
+            and (address := table_address(op, program)) is not None
+        ):
             found.setdefault(address, []).append(op)
     for address, subscripts in found.items():
         local = read_only_table(program, address, subscripts, bigendian)
@@ -1780,20 +1827,20 @@ def tidied(block: Block) -> None:
     """A block an abstraction was written in, with a value read once written where it is
     read, and a read through a pointer with a number added to it written as an index."""
     fold(block)
-    for op in [op for op in block.walk() if isinstance(op, c.DerefOp)]:
+    for op in [op for op in block.walk() if isinstance(op, clike.DerefOp)]:
         dereferenced(op)
 
 
 # What may write each kind of loop as an abstraction, and then each kind of expression and
 # choice.
 Rules = dict[type[Operation], Callable[[Any], object]]
-LOOPS: Rules = {c.WhileOp: ones_counted, c.DoOp: bit_found, c.ForOp: bit_walked_to}
+LOOPS: Rules = {clike.WhileOp: ones_counted, clike.DoOp: bit_found, clike.ForOp: bit_walked_to}
 RULES: Rules = {
-    c.SelectOp: chosen,
-    c.IfOp: extreme_kept,
-    c.IntrinsicOp: count,
-    c.BinaryOp: operated,
-    c.CastOp: byte_swap,
+    clike.SelectOp: chosen,
+    clike.IfOp: extreme_kept,
+    clike.IntrinsicOp: count,
+    clike.BinaryOp: operated,
+    clike.CastOp: byte_swap,
 }
 
 
@@ -1830,30 +1877,30 @@ class Abstractions:
         bigendian = context is not None and context.analysis.language.bigendian
         program = None if context is None else context.analysis.program
         for op in module.ops:
-            if isinstance(op, c.FuncOp):
+            if isinstance(op, clike.FuncOp):
                 arrays_started(op, bigendian)
                 lists_named(op, context)
                 tables(op, program, bigendian)
-        calls = [op for op in module.walk() if isinstance(op, c.CallOp)]
+        calls = [op for op in module.walk() if isinstance(op, clike.CallOp)]
         cut = set() if program is None else {table_call_cut(op, program) for op in calls}
         rewritten(module, LOOPS)
         rewritten(module, RULES)
         for block in statement_blocks(module):
             swaps(block)
-        fors = [loop for op in module.ops if isinstance(op, c.FuncOp) for loop in walks(op)]
+        fors = [loop for op in module.ops if isinstance(op, clike.FuncOp) for loop in walks(op)]
         made = cut | {
             written_in(op) for op in module.walk() if isinstance(op, cs.ApplyOp | cs.SwapOp)
         }
         made |= {loop.body.block for loop in fors}
         for op in module.ops:
-            if isinstance(op, c.FuncOp) and fors:
+            if isinstance(op, clike.FuncOp) and fors:
                 numbers_read(op)
-        made |= {filled(op) for op in list(module.walk()) if isinstance(op, c.ForOp)}
+        made |= {filled(op) for op in list(module.walk()) if isinstance(op, clike.ForOp)}
         for block in statement_blocks(module):
             if block in made:
                 tidied(block)
         for op in module.ops:
-            if isinstance(op, c.FuncOp) and program is not None:
+            if isinstance(op, clike.FuncOp) and program is not None:
                 tables_typed(op, program)
         for op in list(module.walk()):
             if isinstance(op, cs.ApplyOp) and op.abstraction.data in TURNED:

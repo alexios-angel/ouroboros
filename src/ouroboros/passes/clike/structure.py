@@ -29,7 +29,7 @@ from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core.registry import register_pass, registry
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.dialects.pcode import BranchIndOp
 from ouroboros.passes.clike.idioms import jumps
 from ouroboros.passes.clike.variables import away
@@ -285,7 +285,7 @@ class Where:
 
 
 class Shaper(Raiser):
-    """Builds the `c` form of a function of blocks and branches."""
+    """Builds the `clike` form of a function of blocks and branches."""
 
     graph: Graph
 
@@ -379,7 +379,7 @@ class Shaper(Raiser):
         turns = to in self.begun
         if to is where.next or to is where.stop or to is where.again:
             if to is not where.next:
-                self.emit(c.BreakOp() if to is where.stop else c.ContinueOp())
+                self.emit(clike.BreakOp() if to is where.stop else clike.ContinueOp())
         elif turns or self.graph.entering[to] > 1:
             self.leap(to if turns else to.block)
         else:
@@ -390,12 +390,14 @@ class Shaper(Raiser):
     def leap(self, to: Node | Block) -> None:
         """A `goto` to where a block is written after this, or, given the first node of a
         loop, to the end of that loop's statements, from where its next turn begins."""
-        self.emit(c.GotoOp(properties={"label": StringAttr(self.label(to))}, regions=[Region()]))
+        self.emit(
+            clike.GotoOp(properties={"label": StringAttr(self.label(to))}, regions=[Region()])
+        )
 
     def labelled(self, to: Node | Block) -> None:
         """The label of where the statements before this jump to, if any do."""
         if to in self.labels:
-            self.emit(c.LabelOp(properties={"label": StringAttr(self.label(to))}))
+            self.emit(clike.LabelOp(properties={"label": StringAttr(self.label(to))}))
 
     def hand_on(self, edge: Edge) -> None:
         self.copies(list(zip(edge.to.block.args, edge.values, strict=True)))
@@ -421,7 +423,7 @@ class Shaper(Raiser):
         symbol = _FLIPPED[test.symbol] if negate else test.symbol
         made = self.tested(test.parts[0], negate)
         for part in test.parts[1:]:
-            made = self.binary(symbol, made, self.tested(part, negate), c.BOOL)
+            made = self.binary(symbol, made, self.tested(part, negate), clike.BOOL)
         return made
 
     # Loops
@@ -443,9 +445,9 @@ class Shaper(Raiser):
                 test = partial(self.tested, head.test, side == 1)
                 self.reached.add(out[0].to)
         body = self.collected(partial(self.turn, head, Where(head, stop, head, settled), side))
-        loop = c.WhileOp(regions=[self.expressed(test), Region(body)])
+        loop = clike.WhileOp(regions=[self.expressed(test), Region(body)])
         self.emit(loop)
-        if settled and (side is not None or jumps(loop, c.BreakOp)):
+        if settled and (side is not None or jumps(loop, clike.BreakOp)):
             self.hand_on(settled[0])
         self.chain(after, where)
 
@@ -497,10 +499,10 @@ class Shaper(Raiser):
         for edge in cases:
             body = self.case(edge, falls, inner)
             if edge.to not in falls and not away(body.last_op, set()):
-                body.add_op(c.BreakOp())
+                body.add_op(clike.BreakOp())
             regions += [*(Region(Block()) for _ in edge.numbers[1:]), Region(body)]
         self.emit(
-            c.SwitchOp(
+            clike.SwitchOp(
                 properties={
                     "values": ArrayAttr(IntAttr(at) for edge in cases for at in edge.numbers)
                 },
@@ -555,7 +557,7 @@ class Shaper(Raiser):
         return found if len(set(found.values())) == len(found) else None
 
 
-_NESTS = (c.IfOp, c.WhileOp, c.DoOp, c.ForOp, c.SwitchOp)
+_NESTS = (clike.IfOp, clike.WhileOp, clike.DoOp, clike.ForOp, clike.SwitchOp)
 
 
 def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
@@ -566,7 +568,7 @@ def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
     for op in chain.from_iterable(block.ops for block in region.blocks):
         size += 1
         deeper = isinstance(op, _NESTS)
-        points += 1 + depth if deeper else isinstance(op, c.GotoOp)
+        points += 1 + depth if deeper else isinstance(op, clike.GotoOp)
         for inner in op.regions:
             more = tangle(inner, depth + deeper)
             points, size = points + more[0], size + more[1]
@@ -579,7 +581,7 @@ TRIED = 3
 SETTLE = ("c_copies", "c_returns", "c_coalesce", "c_loops", "c_flat", "c_guards")
 
 
-def settled(made: c.FuncOp, context: FunctionContext) -> tuple[int, int]:
+def settled(made: clike.FuncOp, context: FunctionContext) -> tuple[int, int]:
     """The `tangle` of a function once the passes after this one had their go at it."""
     module = ModuleOp([made.clone()])
     apart = replace(context, notes=dict(context.notes))
@@ -588,7 +590,7 @@ def settled(made: c.FuncOp, context: FunctionContext) -> tuple[int, int]:
     return tangle(module.body)
 
 
-def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
+def shaped(function: func.FuncOp, context: FunctionContext) -> clike.FuncOp | None:
     """The function with its blocks written as statements, or None where that is not done
     here. A loop entered in two places is given the one that leaves least to follow."""
     body = function.body
@@ -620,7 +622,7 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
 
 def written(
     function: func.FuncOp, plan: Sequence[int], context: FunctionContext
-) -> c.FuncOp | None:
+) -> clike.FuncOp | None:
     """The function as statements, each loop entered in two places given one by `plan`."""
     body = function.body
     if single_entries(body, plan) is None:
@@ -636,7 +638,7 @@ def written(
 
 @register_pass
 class RaiseToC:
-    """Raises a function to the `c` dialect."""
+    """Raises a function to the `clike` dialect."""
 
     name = "c"
 

@@ -16,7 +16,7 @@ from xdsl.ir import Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.passes.clike.branches import holding, usual, whole
 from ouroboros.passes.clike.idioms import LOOPS, number, taken, tree, variable
 from ouroboros.passes.clike.leaps import onward
@@ -39,10 +39,10 @@ SHORT = 4
 STEP = 8
 
 
-def links(branch: c.IfOp) -> list[c.IfOp]:
+def links(branch: clike.IfOp) -> list[clike.IfOp]:
     """An `if` and each `else if` after it."""
     found = [branch]
-    while isinstance(after := c.lone(found[-1].otherwise.block), c.IfOp):
+    while isinstance(after := clike.lone(found[-1].otherwise.block), clike.IfOp):
         found.append(after)
     return found
 
@@ -53,18 +53,18 @@ def goes_on(statement: Operation) -> Operation | None:
     nothing `continue` or `return`."""
     after = statement.next_op
     if after is not None:
-        value = c.expression_of(after.value) if isinstance(after, c.ReturnOp) else None
-        jump = isinstance(after, c.BreakOp | c.ContinueOp | c.ReturnOp)
+        value = clike.expression_of(after.value) if isinstance(after, clike.ReturnOp) else None
+        jump = isinstance(after, clike.BreakOp | clike.ContinueOp | clike.ReturnOp)
         return after if jump and (value is None or len(list(tree(value))) <= SHORT) else None
     holder = statement.parent_op()
     if isinstance(holder, LOOPS):
-        return c.ContinueOp()
-    if isinstance(holder, c.FuncOp) and isinstance(holder.returns, c.VoidType):
-        return c.ReturnOp(regions=[Region()])
-    return goes_on(holder) if isinstance(holder, c.IfOp) else None
+        return clike.ContinueOp()
+    if isinstance(holder, clike.FuncOp) and isinstance(holder.returns, clike.VoidType):
+        return clike.ReturnOp(regions=[Region()])
+    return goes_on(holder) if isinstance(holder, clike.IfOp) else None
 
 
-def guarded(branch: c.IfOp, ends: Set[Operation]) -> None:
+def guarded(branch: clike.IfOp, ends: Set[Operation]) -> None:
     """`if (t) { a; } else { b; }` as `if (t) { a; continue; } b;`, or as `if (!t) { b;
     continue; } a;`, where what comes out of its arm holds something that then stands less
     deep. A row of `else if`s is taken apart whole."""
@@ -91,41 +91,41 @@ def guarded(branch: c.IfOp, ends: Set[Operation]) -> None:
         after = rest[-1] if rest else after
 
 
-def number_set(branch: c.IfOp) -> tuple[c.AssignOp, int] | None:
+def number_set(branch: clike.IfOp) -> tuple[clike.AssignOp, int] | None:
     """The `v = 7` that is all one arm of an `if` does, where the other holds more, and what
     `v` then is."""
     then, otherwise = branch.then.block, branch.otherwise.block
     for arm, other in ((then, otherwise), (otherwise, then)):
-        made = assignment(c.lone(arm))
+        made = assignment(clike.lone(arm))
         value = None if made is None else number(made.value)
         if made is None or value is None or not holding(other) or not variable(made.place):
             continue
-        kept = whole(value, c.held(made.place))
+        kept = whole(value, clike.held(made.place))
         return None if kept is None else (made, kept)
     return None
 
 
-def last_step(branch: c.IfOp, place: SSAValue) -> tuple[c.ExprOp, c.ReturnOp] | None:
+def last_step(branch: clike.IfOp, place: SSAValue) -> tuple[clike.ExprOp, clike.ReturnOp] | None:
     """The short `f(v);` after an `if`, and the `return` that comes next and does not read
     `v`, whose `place` is given."""
     step = branch.next_op
-    after = goes_on(step) if isinstance(step, c.ExprOp) else None
-    if not isinstance(step, c.ExprOp) or not isinstance(after, c.ReturnOp):
+    after = goes_on(step) if isinstance(step, clike.ExprOp) else None
+    if not isinstance(step, clike.ExprOp) or not isinstance(after, clike.ReturnOp):
         return None
     work = list(step.walk())
     if len(work) > STEP or any(place in op.operands for op in after.walk()):
         return None
     used = [op for op in work if place in op.operands]
-    return (step, after) if used and all(isinstance(op, c.ReadOp) for op in used) else None
+    return (step, after) if used and all(isinstance(op, clike.ReadOp) for op in used) else None
 
 
-def ends_early(branch: c.IfOp) -> bool:
+def ends_early(branch: clike.IfOp) -> bool:
     """Whether `ended_early` has something to do."""
     given = number_set(branch)
     return given is not None and last_step(branch, given[0].place) is not None
 
 
-def ended_early(branch: c.IfOp) -> None:
+def ended_early(branch: clike.IfOp) -> None:
     """`if (t) { v = 7; } else { b; } f(v); return 0;` as `if (t) { f(7); return 0; } b; f(v);
     return 0;`, where `b` holds something that then stands less deep."""
     given, block = number_set(branch), branch.parent_block()
@@ -133,12 +133,12 @@ def ended_early(branch: c.IfOp) -> None:
     if given is None or found is None or block is None:
         return
     place, value = given[0].place, IntAttr(given[1])
-    if c.lone(branch.otherwise.block) is given[0].parent_op():
+    if clike.lone(branch.otherwise.block) is given[0].parent_op():
         swapped(branch)
     step, after = (op.clone() for op in found)
     for read in [op for op in step.walk() if place in op.operands]:
         kind = read.results[0].type
-        Rewriter.replace_op(read, c.ConstOp(properties={"value": value}, result_types=[kind]))
+        Rewriter.replace_op(read, clike.ConstOp(properties={"value": value}, result_types=[kind]))
     for op in taken(branch.then.block):
         op.erase()
     branch.then.block.add_ops([step, after])
@@ -148,10 +148,10 @@ def ended_early(branch: c.IfOp) -> None:
 def led_to(statements: Iterable[Operation]) -> bool:
     """Whether a `goto` may lead to one of some statements, which it had better not do once
     they stand in an arm."""
-    return any(isinstance(op, c.LabelOp) for each in statements for op in each.walk())
+    return any(isinstance(op, clike.LabelOp) for each in statements for op in each.walk())
 
 
-def turned(branch: c.IfOp, ends: Set[Operation]) -> None:
+def turned(branch: clike.IfOp, ends: Set[Operation]) -> None:
     """`if (t) { a; return; } b; return;` as `if (!t) { b; return; } a; return;`, where more
     in `a` then stands less deep than in `b` stands deeper."""
     block, then = branch.parent_block(), branch.then.block
@@ -173,11 +173,11 @@ def turned(branch: c.IfOp, ends: Set[Operation]) -> None:
     block.insert_ops_after(taken(branch.otherwise.block), branch)
 
 
-def one_more_case(branch: c.IfOp, ends: Set[Operation]) -> None:
+def one_more_case(branch: clike.IfOp, ends: Set[Operation]) -> None:
     """`else { if (t) { a; return; } b; }` as `else if (t) { a; return; } else { b; }`."""
     block = branch.parent_block()
     holder = None if block is None else block.parent_op()
-    if not isinstance(holder, c.IfOp) or block is not holder.otherwise.block:
+    if not isinstance(holder, clike.IfOp) or block is not holder.otherwise.block:
         return
     if (
         branch.prev_op
@@ -193,7 +193,7 @@ def one_more_case(branch: c.IfOp, ends: Set[Operation]) -> None:
     branch.otherwise.block.add_ops(rest)
 
 
-def usual_first(branch: c.IfOp, lives: Lives) -> None:
+def usual_first(branch: clike.IfOp, lives: Lives) -> None:
     """`if (t) { a; v = x; } else { v = 7; }` as `v = 7; if (t) { a; v = x; }`, where `a` does
     not ask for `v`: an arm that only sets variables may as well do so before the test."""
     block, arms = branch.parent_block(), (branch.otherwise.block, branch.then.block)
@@ -202,7 +202,9 @@ def usual_first(branch: c.IfOp, lives: Lives) -> None:
     # arm that ends early leaves behind stands less deep.
     if block is None or not nests(branch) or ends_early(branch):
         return
-    if isinstance(again, c.IfOp) and (c.lone(arms[0]) or away(again.then.block.last_op, set())):
+    if isinstance(again, clike.IfOp) and (
+        clike.lone(arms[0]) or away(again.then.block.last_op, set())
+    ):
         return
     for short, long in (arms, arms[::-1]):
         places = usual(list(short.ops), branch.cond)
@@ -213,69 +215,71 @@ def usual_first(branch: c.IfOp, lives: Lives) -> None:
         return
 
 
-def set_first(function: c.FuncOp) -> None:
+def set_first(function: clike.FuncOp) -> None:
     """`usual_first` for each `if` of a function."""
     lives = lives_of(function, steps=True)
     if lives is None:
         return
     for op in list(function.walk()):
-        if isinstance(op, c.IfOp):
+        if isinstance(op, clike.IfOp):
             usual_first(op, lives)
 
 
-def comes_next(leap: c.GotoOp, statement: Operation) -> bool:
+def comes_next(leap: clike.GotoOp, statement: Operation) -> bool:
     """Whether a jump goes to what comes right after a statement that holds it."""
-    after = takewhile(lambda op: isinstance(op, c.LabelOp), onward(statement))
-    return any(isinstance(op, c.LabelOp) and op.label == leap.label for op in after)
+    after = takewhile(lambda op: isinstance(op, clike.LabelOp), onward(statement))
+    return any(isinstance(op, clike.LabelOp) and op.label == leap.label for op in after)
 
 
-def straight_on(leap: c.GotoOp, function: c.FuncOp) -> None:
+def straight_on(leap: clike.GotoOp, function: clike.FuncOp) -> None:
     """`if (t) { a; goto L; } L:` as `if (t) { a; } L:`, and `while (t) { a; goto L; } L:` as
     `while (t) { a; break; } L:`. The label goes with the last jump to it."""
     held, holder = leap.parent_block(), leap.parent_op()
     # What a `break` in its place would leave.
-    while isinstance(holder, c.IfOp):
+    while isinstance(holder, clike.IfOp):
         holder = holder.parent_op()
     if comes_next(leap, leap):
         Rewriter.erase_op(leap)
         emptied(held)
-    elif isinstance(holder, (*LOOPS, c.SwitchOp)) and comes_next(leap, holder):
-        Rewriter.replace_op(leap, c.BreakOp())
+    elif isinstance(holder, (*LOOPS, clike.SwitchOp)) and comes_next(leap, holder):
+        Rewriter.replace_op(leap, clike.BreakOp())
     else:
         return
-    ops = [op for op in function.walk() if isinstance(op, c.GotoOp | c.LabelOp)]
+    ops = [op for op in function.walk() if isinstance(op, clike.GotoOp | clike.LabelOp)]
     named = [op for op in ops if op.label == leap.label]
     if len(named) == 1:
         Rewriter.erase_op(named[0])
 
 
-def answered(function: c.FuncOp) -> None:
+def answered(function: clike.FuncOp) -> None:
     """Each `goto L;` as `return x;` where that is what stands at `L`, and short, or without
     the jump where `L` comes next anyway."""
     for step in (answer, straight_on):
-        named = (op for op in function.walk() if isinstance(op, c.GotoOp) and not op.value.blocks)
+        named = (
+            op for op in function.walk() if isinstance(op, clike.GotoOp) and not op.value.blocks
+        )
         for op in list(named):
             step(op, function)
 
 
-def way_out(label: c.LabelOp) -> list[Operation]:
+def way_out(label: clike.LabelOp) -> list[Operation]:
     """What is done from a label on until the function returns, where that is short: a few
     statements that do not branch and the `return`, with not much of a value."""
-    way = list(takewhile(lambda op: isinstance(op, c.ExprOp), onward(label)))
+    way = list(takewhile(lambda op: isinstance(op, clike.ExprOp), onward(label)))
     last = way[-1].next_op if way else label.next_op
-    if not isinstance(last, c.ReturnOp) or len(way) >= SHORT:
+    if not isinstance(last, clike.ReturnOp) or len(way) >= SHORT:
         return []
     return [*way, last] if len(list(last.value.walk())) <= SHORT + 1 else []
 
 
-def answer(leap: c.GotoOp, function: c.FuncOp) -> None:
+def answer(leap: clike.GotoOp, function: clike.FuncOp) -> None:
     ops = list(function.walk())
-    label = next(op for op in ops if isinstance(op, c.LabelOp) and op.label == leap.label)
+    label = next(op for op in ops if isinstance(op, clike.LabelOp) and op.label == leap.label)
     way = way_out(label)
     if not way:
         return
     Rewriter.replace_op(leap, [op.clone() for op in way], [])
-    if any(isinstance(op, c.GotoOp) and op.label == label.label for op in function.walk()):
+    if any(isinstance(op, clike.GotoOp) and op.label == label.label for op in function.walk()):
         return
     before = label.prev_op
     Rewriter.erase_op(label)
@@ -284,16 +288,16 @@ def answer(leap: c.GotoOp, function: c.FuncOp) -> None:
             Rewriter.erase_op(op)
 
 
-def tested(last: c.ReturnOp) -> None:
+def tested(last: clike.ReturnOp) -> None:
     """`if (t) return true; return false;` as `return t;`, in a function that says whether
     something holds."""
     test = last.prev_op
-    if not isinstance(test, c.IfOp) or test.otherwise.block.first_op is not None:
+    if not isinstance(test, clike.IfOp) or test.otherwise.block.first_op is not None:
         return
-    held = c.lone(test.then.block)
-    ways = [c.expression_of(op.value) for op in (held, last) if isinstance(op, c.ReturnOp)]
+    held = clike.lone(test.then.block)
+    ways = [clike.expression_of(op.value) for op in (held, last) if isinstance(op, clike.ReturnOp)]
     if [None if value is None else number(value) for value in ways] == [1, 0]:
-        ret = c.ReturnOp(regions=[Region()])
+        ret = clike.ReturnOp(regions=[Region()])
         test.cond.move_blocks(ret.value)
         Rewriter.erase_op(test)
         Rewriter.replace_op(last, ret)
@@ -307,7 +311,7 @@ class Usual:
     name = "c_usual"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
+        for function in [op for op in module.ops if isinstance(op, clike.FuncOp)]:
             set_first(function)
 
 
@@ -320,20 +324,20 @@ class Guards:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         ends = set() if context is None else last_calls(module, context.analysis.program)
         # Parts taken out of the function stand beside it.
-        for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
+        for function in [op for op in module.ops if isinstance(op, clike.FuncOp)]:
             answered(function)
         for op in list(module.walk()):
-            if isinstance(op, c.IfOp) and nests(op):
+            if isinstance(op, clike.IfOp) and nests(op):
                 turned(op, ends)
                 guarded(op, ends)
                 ended_early(op)
                 one_more_case(op, ends)
         # Two tests joined since the loops were written may be all a loop begins with.
         for op in list(module.walk()):
-            if isinstance(op, c.WhileOp):
+            if isinstance(op, clike.WhileOp):
                 promoted(op)
-        for function in [op for op in module.ops if isinstance(op, c.FuncOp)]:
+        for function in [op for op in module.ops if isinstance(op, clike.FuncOp)]:
             set_first(function)
-            tests = function.walk() if function.returns == c.BOOL else ()
-            for op in [op for op in tests if isinstance(op, c.ReturnOp)]:
+            tests = function.walk() if function.returns == clike.BOOL else ()
+            for op in [op for op in tests if isinstance(op, clike.ReturnOp)]:
                 tested(op)

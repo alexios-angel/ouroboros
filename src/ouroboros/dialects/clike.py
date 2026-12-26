@@ -1,21 +1,26 @@
-"""C at the level of its syntax tree: the last level the decompiler raises to.
+"""A function as the syntax tree of a language of C's family: the last level raised to.
 
+What reads a program ends in this dialect, and what writes C, C++ or another such language
+starts from it, so the passes between are shared (`passes/clike/`). It has what those
+languages have in common, and what only some of them have (`goto`, pointers); a language
+without one of these is given a pass that takes it away.
 After Trail of Bits' VAST (its `hl` dialect) and rev.ng's Clift, read for their
-ideas; none of their code is here. A function is a `c.func` whose body holds
+ideas; none of their code is here. A function is a `clike.func` whose body holds
 its parameters, its locals and its statements, in order. A statement that
 reads an expression holds it in a region of its own, a tree of operations
-ending in `c.yield`, each value read once and in the order C evaluates it;
+ending in `clike.yield`, each value read once and in the order C evaluates it;
 so a statement moved or removed takes its expressions with it, and a loop's
 test is worked out again on every turn.
 
-A place (a variable, `*p`, `p->f`, `a[i]`) has a type `c.lvalue` of what it
-holds, and is told apart from the value read from it (`c.read`) and from its
-address (`c.addr`), as VAST's value categories are. A variable is the value
-its `c.local` or `c.param` gives, so renaming it is changing one name.
+A place (a variable, `*p`, `p->f`, `a[i]`) has a type `clike.lvalue` of what it
+holds, and is told apart from the value read from it (`clike.read`) and from its
+address (`clike.addr`), as VAST's value categories are. A variable is the value
+its `clike.local` or `clike.param` gives, so renaming it is changing one name.
 
-C's types are attributes: `c.int`, `c.float`, `c.ptr`, `c.array`, `c.struct`, `c.void`,
-and `c.named` for a type written by a name of its own (`size_t`, `code`),
-which keeps that name above the type it stands for, as VAST keeps typedefs.
+Types are attributes: `clike.int`, `clike.float`, `clike.ptr`, `clike.array`,
+`clike.struct`, `clike.void`, and `clike.named` for a type written by a name of its own
+(`size_t`, `code`), which keeps that name above the type it stands for, as VAST keeps
+typedefs.
 """
 
 from __future__ import annotations
@@ -54,7 +59,7 @@ from xdsl.utils.exceptions import VerifyException
 class IntType(ParametrizedAttribute, TypeAttribute):
     """A whole number of `bits` bits, signed or not; one bit is `bool`."""
 
-    name = "c.int"
+    name = "clike.int"
 
     bits: IntAttr
     signed: IntAttr
@@ -73,7 +78,7 @@ class FloatType(ParametrizedAttribute, TypeAttribute):
     """A floating-point number `width` bits wide: a `float`, a `double` or the x87's `long
     double`. A constant of the type is written down as the whole number its bits are."""
 
-    name = "c.float"
+    name = "clike.float"
 
     width: IntAttr
 
@@ -84,19 +89,19 @@ class FloatType(ParametrizedAttribute, TypeAttribute):
 
 @irdl_attr_definition
 class VoidType(ParametrizedAttribute, TypeAttribute):
-    name = "c.void"
+    name = "clike.void"
 
 
 @irdl_attr_definition
 class PointerType(ParametrizedAttribute, TypeAttribute):
-    name = "c.ptr"
+    name = "clike.ptr"
 
     pointee: Attribute
 
 
 @irdl_attr_definition
 class ArrayType(ParametrizedAttribute, TypeAttribute):
-    name = "c.array"
+    name = "clike.array"
 
     element: Attribute
     count: IntAttr
@@ -106,7 +111,7 @@ class ArrayType(ParametrizedAttribute, TypeAttribute):
 class FunctionType(ParametrizedAttribute, TypeAttribute):
     """A function's type: what it gives back and the types of what it takes, in order."""
 
-    name = "c.function"
+    name = "clike.function"
 
     returns: Attribute
     params: ArrayAttr[Attribute]
@@ -116,7 +121,7 @@ class FunctionType(ParametrizedAttribute, TypeAttribute):
 class StructType(ParametrizedAttribute, TypeAttribute):
     """A structure, by its name; its fields are the model's."""
 
-    name = "c.struct"
+    name = "clike.struct"
 
     tag: StringAttr
 
@@ -125,7 +130,7 @@ class StructType(ParametrizedAttribute, TypeAttribute):
 class NamedType(ParametrizedAttribute, TypeAttribute):
     """A type written by a name of its own, kept above the type it stands for."""
 
-    name = "c.named"
+    name = "clike.named"
 
     spelled: StringAttr
     canonical: Attribute
@@ -135,7 +140,7 @@ class NamedType(ParametrizedAttribute, TypeAttribute):
 class LValueType(ParametrizedAttribute, TypeAttribute):
     """The type of a place that holds a value of type `of`."""
 
-    name = "c.lvalue"
+    name = "clike.lvalue"
 
     of: Attribute
 
@@ -156,9 +161,9 @@ def bare(kind: Attribute) -> Attribute:
 
 @irdl_op_definition
 class FuncOp(IRDLOperation):
-    """A function: what it gives back (`c.void` for nothing) and its body."""
+    """A function: what it gives back (`clike.void` for nothing) and its body."""
 
-    name = "c.func"
+    name = "clike.func"
 
     sym_name = prop_def(StringAttr)
     returns = prop_def(Attribute)
@@ -197,7 +202,7 @@ def made_before(value: SSAValue, user: Operation) -> bool:
 class ParamOp(IRDLOperation):
     """A parameter, in the order the function takes them."""
 
-    name = "c.param"
+    name = "clike.param"
 
     sym_name = prop_def(StringAttr)
     result = result_def(LValueType)
@@ -209,7 +214,7 @@ class LocalOp(IRDLOperation):
     `constant` marks a table the program holds in data nothing writes, written `static
     const`: the same on every call, and only read."""
 
-    name = "c.local"
+    name = "clike.local"
 
     sym_name = prop_def(StringAttr)
     init = region_def()
@@ -224,7 +229,7 @@ class LocalOp(IRDLOperation):
 class ExprOp(IRDLOperation):
     """An expression worked out for what it does: `x = y;`, `f(x);`."""
 
-    name = "c.expr"
+    name = "clike.expr"
 
     value = region_def()
 
@@ -233,7 +238,7 @@ class ExprOp(IRDLOperation):
 class ReturnOp(IRDLOperation):
     """`return`, with the value in `value` unless it is empty."""
 
-    name = "c.return"
+    name = "clike.return"
 
     value = region_def()
 
@@ -242,7 +247,7 @@ class ReturnOp(IRDLOperation):
 class IfOp(IRDLOperation):
     """`if (cond) then else otherwise`; an empty `otherwise` has no `else`."""
 
-    name = "c.if"
+    name = "clike.if"
 
     cond = region_def()
     then = region_def()
@@ -253,7 +258,7 @@ class IfOp(IRDLOperation):
 
 @irdl_op_definition
 class WhileOp(IRDLOperation):
-    name = "c.while"
+    name = "clike.while"
 
     cond = region_def()
     body = region_def()
@@ -263,7 +268,7 @@ class WhileOp(IRDLOperation):
 
 @irdl_op_definition
 class DoOp(IRDLOperation):
-    name = "c.do"
+    name = "clike.do"
 
     body = region_def()
     cond = region_def()
@@ -275,7 +280,7 @@ class DoOp(IRDLOperation):
 class ForOp(IRDLOperation):
     """`for (init; cond; step) body`; any of the first three may be empty."""
 
-    name = "c.for"
+    name = "clike.for"
 
     init = region_def()
     cond = region_def()
@@ -288,9 +293,9 @@ class ForOp(IRDLOperation):
 @irdl_op_definition
 class SwitchOp(IRDLOperation):
     """`switch (value)`: case `values[i]` runs `cases[i]`, and `default` runs when none
-    matches; as in C, a case that does not end in `c.break` goes on into the next."""
+    matches; as in C, a case that does not end in `clike.break` goes on into the next."""
 
-    name = "c.switch"
+    name = "clike.switch"
 
     values = prop_def(ArrayAttr[IntAttr])
     value = region_def()
@@ -302,19 +307,19 @@ class SwitchOp(IRDLOperation):
 
 @irdl_op_definition
 class BreakOp(IRDLOperation):
-    name = "c.break"
+    name = "clike.break"
 
 
 @irdl_op_definition
 class ContinueOp(IRDLOperation):
-    name = "c.continue"
+    name = "clike.continue"
 
 
 @irdl_op_definition
 class GotoOp(IRDLOperation):
     """`goto label;`, or with `value`, a jump to the address it works out."""
 
-    name = "c.goto"
+    name = "clike.goto"
 
     label = prop_def(StringAttr)
     value = region_def()
@@ -322,14 +327,14 @@ class GotoOp(IRDLOperation):
 
 @irdl_op_definition
 class LabelOp(IRDLOperation):
-    name = "c.label"
+    name = "clike.label"
 
     label = prop_def(StringAttr)
 
 
 @irdl_op_definition
 class CommentOp(IRDLOperation):
-    name = "c.comment"
+    name = "clike.comment"
 
     text = prop_def(StringAttr)
 
@@ -341,7 +346,7 @@ class CommentOp(IRDLOperation):
 class YieldOp(IRDLOperation):
     """What an expression region works out."""
 
-    name = "c.yield"
+    name = "clike.yield"
 
     value = operand_def()
 
@@ -350,7 +355,7 @@ class YieldOp(IRDLOperation):
 
 @irdl_op_definition
 class ConstOp(IRDLOperation):
-    name = "c.const"
+    name = "clike.const"
 
     value = prop_def(IntAttr)
     result = result_def()
@@ -360,7 +365,7 @@ class ConstOp(IRDLOperation):
 
 @irdl_op_definition
 class StringOp(IRDLOperation):
-    name = "c.string"
+    name = "clike.string"
 
     text = prop_def(StringAttr)
     result = result_def()
@@ -373,7 +378,7 @@ class ListOp(IRDLOperation):
     """The values an array starts as, first to last: `{3, 9, 2}`. The elements after them
     start as zeros."""
 
-    name = "c.list"
+    name = "clike.list"
 
     elements = var_operand_def()
     result = result_def()
@@ -387,7 +392,7 @@ class NameOp(IRDLOperation):
     from outside the function (`in_RAX`). A global is a place. `address` is where the
     program keeps what the program itself names."""
 
-    name = "c.name"
+    name = "clike.name"
 
     text = prop_def(StringAttr)
     address = opt_prop_def(IntAttr)
@@ -400,7 +405,7 @@ class NameOp(IRDLOperation):
 class UndefinedOp(IRDLOperation):
     """A value nothing gave."""
 
-    name = "c.undefined"
+    name = "clike.undefined"
 
     result = result_def()
 
@@ -411,7 +416,7 @@ class UndefinedOp(IRDLOperation):
 class ReadOp(IRDLOperation):
     """The value a place holds."""
 
-    name = "c.read"
+    name = "clike.read"
 
     place = operand_def(LValueType)
     result = result_def()
@@ -421,7 +426,7 @@ class ReadOp(IRDLOperation):
 class AddrOp(IRDLOperation):
     """`&place`."""
 
-    name = "c.addr"
+    name = "clike.addr"
 
     place = operand_def(LValueType)
     result = result_def()
@@ -433,7 +438,7 @@ class AddrOp(IRDLOperation):
 class DerefOp(IRDLOperation):
     """`*pointer`, a place."""
 
-    name = "c.deref"
+    name = "clike.deref"
 
     pointer = operand_def()
     result = result_def(LValueType)
@@ -445,7 +450,7 @@ class DerefOp(IRDLOperation):
 class MemberOp(IRDLOperation):
     """A field of the structure a place holds: `s.f`, written `p->f` for `(*p).f`."""
 
-    name = "c.member"
+    name = "clike.member"
 
     base = operand_def(LValueType)
     field = prop_def(StringAttr)
@@ -458,7 +463,7 @@ class MemberOp(IRDLOperation):
 class SubscriptOp(IRDLOperation):
     """`base[index]`, a place."""
 
-    name = "c.subscript"
+    name = "clike.subscript"
 
     base = operand_def()
     index = operand_def()
@@ -471,7 +476,7 @@ class SubscriptOp(IRDLOperation):
 class CompoundOp(IRDLOperation):
     """`(type){value}`: a place made to hold a value, of the type the result holds."""
 
-    name = "c.compound"
+    name = "clike.compound"
 
     value = operand_def()
     result = result_def(LValueType)
@@ -481,7 +486,7 @@ class CompoundOp(IRDLOperation):
 class AssignOp(IRDLOperation):
     """`place = value`, or `place op= value` with `op` one of C's binary operators."""
 
-    name = "c.assign"
+    name = "clike.assign"
 
     place = operand_def(LValueType)
     value = operand_def()
@@ -493,7 +498,7 @@ class AssignOp(IRDLOperation):
 class StepOp(IRDLOperation):
     """`++place` or `--place` (`op` is `+` or `-`), or `place++` with `post`."""
 
-    name = "c.step"
+    name = "clike.step"
 
     place = operand_def(LValueType)
     op = prop_def(StringAttr)
@@ -507,7 +512,7 @@ class BinaryOp(IRDLOperation):
     `floating` marks a comparison of floating-point numbers, which `!` does not turn into
     the opposite comparison: a NaN is neither less than a number nor not less."""
 
-    name = "c.binary"
+    name = "clike.binary"
 
     lhs = operand_def()
     rhs = operand_def()
@@ -522,7 +527,7 @@ class BinaryOp(IRDLOperation):
 class UnaryOp(IRDLOperation):
     """`-x`, `~x` or `!x`."""
 
-    name = "c.unary"
+    name = "clike.unary"
 
     operand = operand_def()
     op = prop_def(StringAttr)
@@ -536,7 +541,7 @@ class CastOp(IRDLOperation):
     """`(type)value`, the type being the result's; one C makes anyway is `implicit`, and
     not written."""
 
-    name = "c.cast"
+    name = "clike.cast"
 
     operand = operand_def()
     implicit = opt_prop_def(IntAttr)
@@ -549,7 +554,7 @@ class CastOp(IRDLOperation):
 class SelectOp(IRDLOperation):
     """`cond ? then : otherwise`, over values with no effect but that of a call one of them is."""
 
-    name = "c.select"
+    name = "clike.select"
 
     cond = operand_def()
     then = operand_def()
@@ -564,7 +569,7 @@ class ChooseOp(IRDLOperation):
     """`cond ? then : otherwise` where only the side chosen is worked out, each in a region of
     its own, so that it may have effects. `&&` and `||` over such a side are this as well."""
 
-    name = "c.choose"
+    name = "clike.choose"
 
     cond = operand_def()
     then = region_def()
@@ -578,7 +583,7 @@ class CallOp(IRDLOperation):
     first argument works out. A `pure` call changes nothing its caller could see but
     what it gives back; it may read memory."""
 
-    name = "c.call"
+    name = "clike.call"
 
     callee = opt_prop_def(StringAttr)
     arguments = var_operand_def()
@@ -592,7 +597,7 @@ class IntrinsicOp(IRDLOperation):
     has for it, or `FROM_BITS` and `TO_BITS`, which read the bits of a whole number as a
     floating-point one and the other way round."""
 
-    name = "c.intrinsic"
+    name = "clike.intrinsic"
 
     callee = prop_def(StringAttr)
     arguments = var_operand_def()
@@ -615,8 +620,8 @@ def expression_of(region: Region) -> SSAValue | None:
     return block.last_op.value
 
 
-C = Dialect(
-    "c",
+CLike = Dialect(
+    "clike",
     [
         FuncOp, ParamOp, LocalOp, ExprOp, ReturnOp, IfOp, WhileOp, DoOp, ForOp, SwitchOp,
         BreakOp, ContinueOp, GotoOp, LabelOp, CommentOp, YieldOp, ConstOp, StringOp, ListOp, NameOp,

@@ -6,15 +6,15 @@ import pytest
 from test_clike_passes import U32, Built, global_place
 from xdsl.ir import Attribute, SSAValue
 
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 
-U8, S8 = c.IntType.of(8), c.IntType.of(8, True)
+U8, S8 = clike.IntType.of(8), clike.IntType.of(8, True)
 
 
 def converted(f: Built, value: SSAValue, kind: Attribute) -> SSAValue:
     if value.type == kind:
         return value
-    return f.add(c.CastOp(operands=[value], result_types=[kind]))
+    return f.add(clike.CastOp(operands=[value], result_types=[kind]))
 
 
 def stepped(kinds: tuple[Attribute, Attribute], after: bool, symbol: str = "+", by: int = 1) -> str:

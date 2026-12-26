@@ -1,5 +1,5 @@
 """The `cs` dialect's abstractions: found by the pass `cs` where C did their work, run by
-the interpreter of `c` with the same answers as that C, and named as each language and
+the interpreter of `clike` with the same answers as that C, and named as each language and
 version names them."""
 
 from __future__ import annotations
@@ -26,19 +26,19 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.codegen.c_high import Writer
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import registry
-from ouroboros.dialects import c, cs
+from ouroboros.dialects import clike, cs
 from ouroboros.passes.clike.abstractions import address_of, entries_named, table_name
 from ouroboros.passes.clike.evaluate import Machine, Memory
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 
-I64 = c.IntType.of(64, signed=True)
-I32 = c.IntType.of(32, signed=True)
-I16 = c.IntType.of(16, signed=True)
-U16 = c.IntType.of(16)
-U64 = c.IntType.of(64)
-U8 = c.IntType.of(8)
-POINTER = c.PointerType(U32)
+I64 = clike.IntType.of(64, signed=True)
+I32 = clike.IntType.of(32, signed=True)
+I16 = clike.IntType.of(16, signed=True)
+U16 = clike.IntType.of(16)
+U64 = clike.IntType.of(64)
+U8 = clike.IntType.of(8)
+POINTER = clike.PointerType(U32)
 Answer = Callable[[tuple[Any, ...], Any], int | None]
 
 
@@ -50,33 +50,33 @@ def basic(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
 
 def param(f: Built, name: str, kind: Attribute) -> SSAValue:
     properties = {"sym_name": StringAttr(name)}
-    made = c.ParamOp(properties=properties, result_types=[c.LValueType(kind)])
+    made = clike.ParamOp(properties=properties, result_types=[clike.LValueType(kind)])
     f.body.add_op(made)
     return made.result
 
 
 def number(f: Built, value: int, kind: Attribute) -> SSAValue:
-    return f.add(c.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
+    return f.add(clike.ConstOp(properties={"value": IntAttr(value)}, result_types=[kind]))
 
 
 def operation(f: Built, symbol: str, a: SSAValue, b: SSAValue) -> SSAValue:
-    kind = c.BOOL if symbol in ("<", "<=", ">", ">=", "==") else a.type
+    kind = clike.BOOL if symbol in ("<", "<=", ">", ">=", "==") else a.type
     properties = {"op": StringAttr(symbol)}
-    return f.add(c.BinaryOp(operands=[a, b], properties=properties, result_types=[kind]))
+    return f.add(clike.BinaryOp(operands=[a, b], properties=properties, result_types=[kind]))
 
 
 def negative(f: Built, a: SSAValue) -> SSAValue:
     properties = {"op": StringAttr("-")}
-    return f.add(c.UnaryOp(operands=[a], properties=properties, result_types=[a.type]))
+    return f.add(clike.UnaryOp(operands=[a], properties=properties, result_types=[a.type]))
 
 
 def cast(f: Built, value: SSAValue, kind: Attribute, implicit: bool = False) -> SSAValue:
     properties = {"implicit": IntAttr(1)} if implicit else {}
-    return f.add(c.CastOp(operands=[value], properties=properties, result_types=[kind]))
+    return f.add(clike.CastOp(operands=[value], properties=properties, result_types=[kind]))
 
 
 def choice(f: Built, test: SSAValue, arms: tuple[SSAValue, SSAValue], kind: Attribute) -> SSAValue:
-    return f.add(c.SelectOp(operands=[test, *arms], result_types=[kind]))
+    return f.add(clike.SelectOp(operands=[test, *arms], result_types=[kind]))
 
 
 def given(values: tuple[int, ...]) -> Answer:
@@ -90,7 +90,9 @@ def unknown(event: tuple[Any, ...]) -> bool:
     return None in values
 
 
-def agrees(before: c.FuncOp, after: c.FuncOp, analysis: Analysis, answers: Iterable[Answer]) -> int:
+def agrees(
+    before: clike.FuncOp, after: clike.FuncOp, analysis: Analysis, answers: Iterable[Answer]
+) -> int:
     """How many of the runs `answers` give inputs for end with an answer before the
     change, the same answer and the same stores after it. Where C gives the function
     before no meaning, it may have any after."""
@@ -105,7 +107,7 @@ def agrees(before: c.FuncOp, after: c.FuncOp, analysis: Analysis, answers: Itera
     return told
 
 
-def changed(f: Built) -> tuple[c.FuncOp, str]:
+def changed(f: Built) -> tuple[clike.FuncOp, str]:
     """The function as it was, and the C of it after the pass `cs`."""
     before = f.function.clone()
     return before, f.printed("cs")
@@ -298,15 +300,15 @@ def test_arms_cast_already_are_not_cast_as_their_test_was_first() -> None:
     f = Built(I32)
     v, w, m = param(f, "v", U64), param(f, "w", U64), f.local("m", I32)
     test = operation(f, "<", *(cast(f, f.read(side), I32) for side in (v, w)))
-    arms = (cast(f, f.read(v), c.BOOL), cast(f, f.read(w), c.BOOL))
-    f.statement(f.assign(m, choice(f, test, arms, c.BOOL)))
+    arms = (cast(f, f.read(v), clike.BOOL), cast(f, f.read(w), clike.BOOL))
+    f.statement(f.assign(m, choice(f, test, arms, clike.BOOL)))
     f.returning(f.read(m))
     assert "min(" not in changed(f)[1]
 
 
 @pytest.mark.parametrize("case", ["one twice", "another", "truths", "mixed", "equal"])
 def test_a_choice_of_other_values_than_its_test_compares_is_left(case: str) -> None:
-    kinds = {"truths": (c.BOOL, c.BOOL), "mixed": (I32, U32)}.get(case, (I32, I32))
+    kinds = {"truths": (clike.BOOL, clike.BOOL), "mixed": (I32, U32)}.get(case, (I32, I32))
     f = Built(kinds[0])
     a, b, other = param(f, "a", kinds[0]), param(f, "b", kinds[1]), param(f, "c", kinds[0])
     test = operation(f, "==" if case == "equal" else "<", f.read(a), f.read(b))
@@ -348,7 +350,7 @@ def test_a_choice_that_is_not_an_abs_is_left(case: str) -> None:
     test = operation(f, "<", f.read(a), number(f, int(case == "against one"), kind))
     negated = f.read(b if case == "other negated" else a)
     properties = {"op": StringAttr("~" if case == "not" else "-")}
-    minus = f.add(c.UnaryOp(operands=[negated], properties=properties, result_types=[wide]))
+    minus = f.add(clike.UnaryOp(operands=[negated], properties=properties, result_types=[wide]))
     arms = (minus, f.read(b if case == "other" else a))
     f.returning(choice(f, test, arms, wide))
     assert "abs(" not in changed(f)[1]
@@ -417,13 +419,13 @@ def kept(f: Built, symbol: str = ">", left: bool = True, case: str = "") -> None
     `w` alone."""
     v = param(f, "v", U32 if case in ("cast", "cast another") else I32)
     m, w = param(f, "m", I32), param(f, "w", I32)
-    p = param(f, "p", c.PointerType(I32))
+    p = param(f, "p", clike.PointerType(I32))
 
     def kept_in() -> SSAValue:
         """`m`, or `*p` for the case `in memory`."""
         if case != "in memory":
             return m
-        return f.add(c.DerefOp(operands=[f.read(p)], result_types=[c.LValueType(I32)]))
+        return f.add(clike.DerefOp(operands=[f.read(p)], result_types=[clike.LValueType(I32)]))
 
     if case == "truth":
         test = f.read(w)
@@ -437,7 +439,7 @@ def kept(f: Built, symbol: str = ">", left: bool = True, case: str = "") -> None
         if case == "two statements":
             f.statement(f.add(compound(w, "", number(f, 0, I32))))
     branch = f.block.last_op
-    if case == "else" and isinstance(branch, c.IfOp):
+    if case == "else" and isinstance(branch, clike.IfOp):
         with f.inside(branch.otherwise.block):
             f.statement(f.add(compound(m, "", number(f, 0, I32))))
     f.returning(f.read(m))
@@ -547,7 +549,7 @@ def test_two_shifts_of_one_number_each_way_by_numbers_adding_to_its_width_are_a_
 ) -> None:
     """`(x << 13) | (x >> 19)`, as x86's `rol` and AArch64's `ror` by a number are lifted:
     a rotation the way the first shift goes, by its count."""
-    kind = c.IntType.of(bits)
+    kind = clike.IntType.of(bits)
     f = Built(kind)
     x = param(f, "x", kind)
     rotated(f, x, (number(f, 13, U32), number(f, bits - 13, U32)), right)
@@ -584,7 +586,7 @@ def test_shifts_that_are_not_a_rotation_are_left(case: str) -> None:
 def shift(f: Built, symbol: str, x: SSAValue, count: SSAValue, kind: Attribute) -> SSAValue:
     properties = {"op": StringAttr(symbol)}
     return f.add(
-        c.BinaryOp(operands=[f.read(x), count], properties=properties, result_types=[kind])
+        clike.BinaryOp(operands=[f.read(x), count], properties=properties, result_types=[kind])
     )
 
 
@@ -597,7 +599,7 @@ def test_shifts_joined_otherwise_or_by_other_counts_are_no_rotation(case: str) -
     kind = U64 if case == "wide" else U32
     f = Built(kind)
     x, n, m = param(f, "x", U32), param(f, "n", U32), param(f, "m", U32)
-    count = cast(f, f.read(n), c.BOOL) if case == "truth count" else f.read(n)
+    count = cast(f, f.read(n), clike.BOOL) if case == "truth count" else f.read(n)
     left = shift(f, "<<", x, count, kind)
     if case == "same counts":
         back = f.read(n)
@@ -707,13 +709,13 @@ def test_a_rotation_by_a_masked_or_negated_count_is_by_the_count_itself() -> Non
 # Byte swaps
 
 
-def wide(f: Built, x: SSAValue, kind: c.IntType) -> SSAValue:
+def wide(f: Built, x: SSAValue, kind: clike.IntType) -> SSAValue:
     """`x`, of type `kind`, read and widened to 32 bits where it is narrower, as C and a
     machine of 32-bit registers work on it."""
     return f.read(x) if kind.bits.data >= 32 else cast(f, f.read(x), U32)
 
 
-def moved_byte(f: Built, value: SSAValue, at: int, form: str, kind: c.IntType) -> SSAValue:
+def moved_byte(f: Built, value: SSAValue, at: int, form: str, kind: clike.IntType) -> SSAValue:
     """The byte of `value`, a number of type `kind`, at bit `at` moved to the other end of
     it: masked and then shifted, as x86's `bswap` is lifted, or shifted and then masked,
     as people write it."""
@@ -724,7 +726,7 @@ def moved_byte(f: Built, value: SSAValue, at: int, form: str, kind: c.IntType) -
     return masked(f, operation(f, symbol, value, number(f, by, U32)), 0xFF << to)
 
 
-def halves_swapped(f: Built, x: SSAValue, step: int, kind: c.IntType) -> SSAValue:
+def halves_swapped(f: Built, x: SSAValue, step: int, kind: clike.IntType) -> SSAValue:
     """`x` with its bytes in the other order as AArch64's `rev` is lifted: each two bytes
     swapped, then each two of those, up to the two halves, of `step` bits each."""
     bits = kind.bits.data
@@ -742,7 +744,7 @@ def halves_swapped(f: Built, x: SSAValue, step: int, kind: c.IntType) -> SSAValu
 def test_each_byte_of_a_number_moved_to_the_other_end_is_a_byte_swap(
     form: str, bits: int, basic: Analysis
 ) -> None:
-    kind = c.IntType.of(bits)
+    kind = clike.IntType.of(bits)
     f = Built(kind)
     x = param(f, "x", kind)
     if form == "pairs":
@@ -846,7 +848,7 @@ def test_bytes_moved_where_c_works_in_another_type_are_no_byte_swap(case: str) -
         signed = cast(f, masked(f, f.read(x), 0xFF00_0000), I32)
         kind = U32 if case == "signed side" else I32
         shift = {"op": StringAttr(">>")}
-        made = c.BinaryOp(
+        made = clike.BinaryOp(
             operands=[signed, number(f, 24, U32)], properties=shift, result_types=[kind]
         )
         moves.append(f.add(made) if kind == U32 else cast(f, f.add(made), U32))
@@ -857,7 +859,7 @@ def test_bytes_moved_where_c_works_in_another_type_are_no_byte_swap(case: str) -
 def intrinsic(f: Built, name: str, value: SSAValue, kind: Attribute) -> SSAValue:
     """p-code's operation `name` of `value`, which C has no operator for."""
     properties = {"callee": StringAttr(name)}
-    return f.add(c.IntrinsicOp(operands=[[value]], properties=properties, result_types=[kind]))
+    return f.add(clike.IntrinsicOp(operands=[[value]], properties=properties, result_types=[kind]))
 
 
 COUNTED = [
@@ -875,7 +877,7 @@ COUNTED = [
 
 @pytest.mark.parametrize(("name", "kind", "c11", "c23", "cxx20"), COUNTED)
 def test_the_counts_of_bits_pcode_has_are_named_as_each_language_and_version_names_them(
-    name: str, kind: c.IntType, c11: str, c23: str, cxx20: str, basic: Analysis
+    name: str, kind: clike.IntType, c11: str, c23: str, cxx20: str, basic: Analysis
 ) -> None:
     f = Built(U32)
     x = param(f, "x", kind)
@@ -901,7 +903,7 @@ def counted_bytes(f: Built, x: SSAValue, shifts: Iterable[int], piece: Attribute
 
 @pytest.mark.parametrize("kind", [U64, U32])
 def test_the_counts_of_the_ones_of_each_byte_of_a_number_summed_are_its_count(
-    kind: c.IntType, basic: Analysis
+    kind: clike.IntType, basic: Analysis
 ) -> None:
     bits = kind.bits.data
     f = Built(U8)
@@ -965,9 +967,11 @@ def counting_ones(f: Built, case: str = "") -> None:
     kind = I32 if case == "signed" else U64
     x = param(f, "x", kind)
     y = param(f, "y", POINTER if case == "counts in memory" else kind)
-    n = f.local("n", c.BOOL if case == "boolean count" else U32)
+    n = f.local("n", clike.BOOL if case == "boolean count" else U32)
     if case == "address taken":
-        f.statement(f.call("g", f.add(c.AddrOp(operands=[x], result_types=[c.PointerType(kind)]))))
+        f.statement(
+            f.call("g", f.add(clike.AddrOp(operands=[x], result_types=[clike.PointerType(kind)])))
+        )
     f.statement(f.assign(n, f.const(1 if case == "from one" else 0)))
     if case == "starts another":
         f.statement(f.assign(y, number(f, 0, kind)))
@@ -998,7 +1002,7 @@ def ones_body(f: Built, places: tuple[SSAValue, ...], kind: Attribute, case: str
         f.statement(f.assign(y, f.read(x)))
 
 
-def counted_by(f: Built, places: tuple[SSAValue, ...], case: str) -> c.AssignOp | c.StepOp:
+def counted_by(f: Built, places: tuple[SSAValue, ...], case: str) -> clike.AssignOp | clike.StepOp:
     """`n++`, the count in the loop of `counting_ones`: `n += 2` for `by two`, `n--` for
     `steps down`, `x++` for `counts itself`, and `(*y)++` for `counts in memory`."""
     x, y, n = places
@@ -1006,13 +1010,15 @@ def counted_by(f: Built, places: tuple[SSAValue, ...], case: str) -> c.AssignOp 
         return compound(n, "+", f.const(2))
     place = f.deref(y) if case == "counts in memory" else (x if case == "counts itself" else n)
     properties = {"op": StringAttr("-" if case == "steps down" else "+"), "post": IntAttr(1)}
-    return c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)])
+    return clike.StepOp(operands=[place], properties=properties, result_types=[clike.held(place)])
 
 
-def compound(place: SSAValue, symbol: str, value: SSAValue) -> c.AssignOp:
+def compound(place: SSAValue, symbol: str, value: SSAValue) -> clike.AssignOp:
     """`place symbol= value`."""
     properties = {"op": StringAttr(symbol)}
-    return c.AssignOp(operands=[place, value], properties=properties, result_types=[c.held(place)])
+    return clike.AssignOp(
+        operands=[place, value], properties=properties, result_types=[clike.held(place)]
+    )
 
 
 @pytest.mark.parametrize(
@@ -1139,7 +1145,7 @@ def scanning(f: Built, case: str = "") -> None:
     kind = {"32 bits": U32, "signed": I64, "of pointers": POINTER}.get(case, U64)
     x, y, p = param(f, "x", kind), param(f, "y", U64), param(f, "p", POINTER)
     r = f.local("r", U64 if case == "no cast" else U32)
-    i, t, n = f.local("i", U64), f.local("t", c.BOOL), f.local("n", U64)
+    i, t, n = f.local("i", U64), f.local("t", clike.BOOL), f.local("n", U64)
     places = (x, y, p, r, i, t, n)
     walk_guarded(f, places, case)
     later = {"index read after": i, "test read after": t, "step read after": n}
@@ -1155,7 +1161,7 @@ def two_way(
     for arm, made in zip(arms, (then, otherwise), strict=True):
         with f.inside(arm):
             made()
-    f.block.add_op(c.IfOp(regions=[cond, *(Region(arm) for arm in arms)]))
+    f.block.add_op(clike.IfOp(regions=[cond, *(Region(arm) for arm in arms)]))
 
 
 def held_in(f: Built, places: tuple[SSAValue, ...], case: str, name: str) -> SSAValue:
@@ -1174,7 +1180,7 @@ def walk_guarded(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     where_not_zero(
         f,
         tested,
-        lambda: f.statement(f.assign(r, number(f, found, c.held(r)))),
+        lambda: f.statement(f.assign(r, number(f, found, clike.held(r)))),
         lambda: bits_walked(f, places, case),
         case,
     )
@@ -1216,8 +1222,8 @@ def bits_walked(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     statement `i = y;` and `moves another on` `y = n;`, `loop tests another` makes the
     loop's test `!n`, and `more work` adds `y = 0;` to its body."""
     x, y, i, n = places[0], places[1], places[4], places[6]
-    kind = U32 if case == "x in memory" else c.held(x)
-    width = kind.bits.data if isinstance(kind, c.IntType) else 64
+    kind = U32 if case == "x in memory" else clike.held(x)
+    width = kind.bits.data if isinstance(kind, clike.IntType) else 64
     if case == "sets x first":
         f.statement(f.assign(x, f.read(y)))
     if case != "no start":
@@ -1239,7 +1245,7 @@ def bit_test(f: Built, places: tuple[SSAValue, ...], case: str) -> SSAValue:
     `BIT_MASKS`, by their operator and number: `shifts left` makes it `x << i`, `tests one
     bit` `!= 1` and `tests equal` `== 0`."""
     x = held_in(f, places, case, "x")
-    kind = c.held(x) if isinstance(c.held(x), c.IntType) else U64
+    kind = clike.held(x) if isinstance(clike.held(x), clike.IntType) else U64
     shift = "<<" if case == "shifts left" else ">>"
     shifted = operation(f, shift, f.read(x), f.read(places[4]))
     if case in BIT_MASKS:
@@ -1280,8 +1286,8 @@ def index_kept(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     y, i, n = places[1], places[4], places[6]
     place = n if case == "keeps in the step" else held_in(f, places, case, "r")
     value = f.read(y if case == "keeps another" else i)
-    if c.held(place) != c.held(i):
-        value = cast(f, value, c.held(place), implicit=True)
+    if clike.held(place) != clike.held(i):
+        value = cast(f, value, clike.held(place), implicit=True)
     f.statement(f.assign(place, value))
 
 
@@ -1403,12 +1409,12 @@ def seeking(f: Built, case: str = "") -> None:
         if case == "sets x first":
             f.statement(f.assign(x, f.read(y)))
         test = bit_missed(f, tested, (y, i), case)
-        parts = [bit_start(f, c.held(x), (y, i), case), test, bit_step(f, (y, i), case)]
+        parts = [bit_start(f, clike.held(x), (y, i), case), test, bit_step(f, (y, i), case)]
         body = Block()
         if case == "has a body":
             with f.inside(body):
                 f.statement(f.assign(y, number(f, 0, U64)))
-        f.block.add_op(c.ForOp(regions=[*parts, Region(body)]))
+        f.block.add_op(clike.ForOp(regions=[*parts, Region(body)]))
 
     guard = y if case == "guard tests another" else tested()
     where_not_zero(f, guard, lambda: f.statement(f.assign(i, number(f, 63, U32))), walk, case)
@@ -1423,7 +1429,7 @@ def bit_start(f: Built, kind: Attribute, places: tuple[SSAValue, SSAValue], case
     y, i = places
     if case == "no start":
         return Region()
-    first = 0 if case in UPWARD else (kind.bits.data if isinstance(kind, c.IntType) else 64) - 1
+    first = 0 if case in UPWARD else (kind.bits.data if isinstance(kind, clike.IntType) else 64) - 1
     first = {"starts lower": first - 1, "starts at one": 1}.get(case, first)
     place = y if case == "starts another" else i
     symbol = "+" if case == "adds its start" else ""
@@ -1442,7 +1448,7 @@ def bit_missed(
     if case == "no test":
         return Region()
     value = f.read(x())
-    kind = value.type if isinstance(value.type, c.IntType) else U64
+    kind = value.type if isinstance(value.type, clike.IntType) else U64
     by = number(f, 3, U32) if case == "shifts by a number" else None
     by = by or f.read(y if case == "shifts by another" else i)
     shifted = operation(f, "<<" if case == "shifts left" else ">>", value, by)
@@ -1467,7 +1473,7 @@ def bit_step(f: Built, places: tuple[SSAValue, SSAValue], case: str) -> Region:
     place = y if case == "steps another" else i
     symbol = "+" if case in (*UPWARD, "steps away") else "-"
     properties = {"op": StringAttr(symbol), "post": IntAttr(1)}
-    made = c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)])
+    made = clike.StepOp(operands=[place], properties=properties, result_types=[clike.held(place)])
     return f.region(f.add(made))
 
 
@@ -1480,7 +1486,7 @@ def test_a_for_that_does_nothing_but_walk_to_a_bit_of_a_number_is_the_bits_numbe
     before, text = changed(f)
     assert f" {found}\n" in text
     assert "for (" not in text
-    assert all(op.result.uses for op in f.function.walk() if isinstance(op, c.ConstOp))
+    assert all(op.result.uses for op in f.function.walk() if isinstance(op, clike.ConstOp))
     values = [0, 1, 2, 3, 0x80, 1 << 31, 1 << 63, (1 << 64) - 1, 0x0123_4567_89AB_CDEF, -1]
     values += [1 << 64, 3 << 100, 1 << 127]
     runs = map(given, [(v, 0, 0) for v in values])
@@ -1639,7 +1645,7 @@ def test_a_run_notes_the_bytes_strlen_reads_and_knows_no_length_past_an_unknown_
     basic: Analysis,
 ) -> None:
     f = Built(U64)
-    s = param(f, "s", c.PointerType(U8))
+    s = param(f, "s", clike.PointerType(U8))
     f.returning(f.add(cs.applied("strlen", [f.read(s)], U64)))
     machine = Machine(f.function, basic.program, basic.pointer_size, {})
     start = 0x10_0000_0000
@@ -1733,7 +1739,7 @@ def test_a_copy_of_a_strings_length_stays_before_a_call_and_of_a_gcd_does_not() 
     """A call may change the string `strlen` reads, and nothing `gcd` reads."""
     f = Built()
     a, b, t, u = f.local("a"), f.local("b"), f.local("t"), f.local("u")
-    s = f.local("s", c.PointerType(U8))
+    s = f.local("s", clike.PointerType(U8))
     f.statement(f.assign(t, f.add(cs.applied("strlen", [f.read(s)], U32))))
     f.statement(f.call("g", f.call("h"), f.read(t)))
     f.statement(f.assign(u, f.add(cs.applied("gcd", [f.read(a), f.read(b)], U32))))
@@ -1763,45 +1769,46 @@ OUROBOROS = 0x6F726F626F72756F  # "ouroboro", little-endian
 
 def decayed(f: Built, array: SSAValue) -> SSAValue:
     """A read of an array, which gives the address of its first element."""
-    held = c.held(array)
-    assert isinstance(held, c.ArrayType)
-    return f.add(c.ReadOp(operands=[array], result_types=[c.PointerType(held.element)]))
+    held = clike.held(array)
+    assert isinstance(held, clike.ArrayType)
+    return f.add(clike.ReadOp(operands=[array], result_types=[clike.PointerType(held.element)]))
 
 
 def element(f: Built, array: SSAValue, index: int) -> SSAValue:
     """`array[index]`."""
     pointer = decayed(f, array)
-    assert isinstance(pointer.type, c.PointerType)
-    made = c.SubscriptOp(
-        operands=[pointer, number(f, index, U32)], result_types=[c.LValueType(pointer.type.pointee)]
+    assert isinstance(pointer.type, clike.PointerType)
+    made = clike.SubscriptOp(
+        operands=[pointer, number(f, index, U32)],
+        result_types=[clike.LValueType(pointer.type.pointee)],
     )
     return f.add(made)
 
 
-def through(f: Built, array: SSAValue, offset: int, kind: c.IntType) -> SSAValue:
+def through(f: Built, array: SSAValue, offset: int, kind: clike.IntType) -> SSAValue:
     """`*(kind *)(array + offset)`, `*(kind *)(array - -offset)` below 0, or `*(kind *)array`
     at 0."""
     address = decayed(f, array)
     if offset:
         address = operation(f, "+" if offset > 0 else "-", address, number(f, abs(offset), U64))
-    pointer = cast(f, address, c.PointerType(kind))
-    return f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(kind)]))
+    pointer = cast(f, address, clike.PointerType(kind))
+    return f.add(clike.DerefOp(operands=[pointer], result_types=[clike.LValueType(kind)]))
 
 
 def test_an_array_given_text_before_anything_else_is_done_with_it_starts_as_that_text() -> None:
     f = Built()
-    s = f.local("s", c.ArrayType(U64, IntAttr(5)))
+    s = f.local("s", clike.ArrayType(U64, IntAttr(5)))
     f.statement(f.assign(through(f, s, 0, U64), number(f, OUROBOROS, U64)))
     f.statement(f.assign(element(f, s, 1), number(f, ord("s"), U64)))
     f.statement(f.call("g", decayed(f, s)))
     assert changed(f)[1].split("{\n")[1] == '    uint8_t s[40] = "ouroboros";\n\n    g(s);\n}\n'
-    local = next(op for op in f.function.walk() if isinstance(op, c.LocalOp))
-    assert {use.operation.results[0].type for use in local.result.uses} == {c.PointerType(U8)}
+    local = next(op for op in f.function.walk() if isinstance(op, clike.LocalOp))
+    assert {use.operation.results[0].type for use in local.result.uses} == {clike.PointerType(U8)}
 
 
 def test_the_text_an_array_starts_as_is_what_its_stores_gave_it(basic: Analysis) -> None:
     f = Built(U8)
-    t = f.local("t", c.ArrayType(U8, IntAttr(8)))
+    t = f.local("t", clike.ArrayType(U8, IntAttr(8)))
     text = int.from_bytes(b"a ~\t\n", "little")
     f.statement(f.assign(through(f, t, 0, U64), number(f, text, U64)))
     f.statement(f.call("g", f.read(element(f, t, 5))))
@@ -1813,7 +1820,7 @@ def test_the_text_an_array_starts_as_is_what_its_stores_gave_it(basic: Analysis)
 
 def test_a_stores_bytes_are_taken_in_the_order_the_target_keeps_them() -> None:
     f = Built()
-    t = f.local("t", c.ArrayType(U8, IntAttr(4)))
+    t = f.local("t", clike.ArrayType(U8, IntAttr(4)))
     f.statement(f.assign(through(f, t, 0, U32), number(f, 0x61626300, U32)))
     f.statement(f.call("g", decayed(f, t)))
     language = SimpleNamespace(bigendian=True)
@@ -1839,7 +1846,7 @@ NOT_TEXT = {
 @pytest.mark.parametrize("case", NOT_TEXT)
 def test_an_array_whose_stores_do_not_give_text_then_zeros_is_left_as_it_is(case: str) -> None:
     f = Built()
-    t = f.local("t", c.ArrayType(U8, IntAttr(8)))
+    t = f.local("t", clike.ArrayType(U8, IntAttr(8)))
     for offset, kind, value in NOT_TEXT[case]:
         f.statement(f.assign(through(f, t, offset, kind), number(f, value, kind)))
     f.statement(f.call("g", decayed(f, t)))
@@ -1849,7 +1856,7 @@ def test_an_array_whose_stores_do_not_give_text_then_zeros_is_left_as_it_is(case
 
 def test_an_array_whose_stores_give_it_only_zeros_starts_as_zeros() -> None:
     f = Built()
-    t = f.local("t", c.ArrayType(U8, IntAttr(8)))
+    t = f.local("t", clike.ArrayType(U8, IntAttr(8)))
     f.statement(f.assign(through(f, t, 0, U32), number(f, 0, U32)))
     f.statement(f.call("g", decayed(f, t)))
     assert changed(f)[1].split("{\n")[1] == "    uint8_t t[8] = {0};\n\n    g(t);\n}\n"
@@ -1858,7 +1865,7 @@ def test_an_array_whose_stores_give_it_only_zeros_starts_as_zeros() -> None:
 def test_an_array_given_a_value_an_element_starts_as_their_list(basic: Analysis) -> None:
     f = Built(U32)
     x = param(f, "x", U32)
-    a = f.local("a", c.ArrayType(U32, IntAttr(8)))
+    a = f.local("a", clike.ArrayType(U32, IntAttr(8)))
     for index, value in enumerate((number(f, 3, U32), f.read(x), number(f, 2, U32))):
         f.statement(f.assign(element(f, a, index), value))
     f.statement(f.assign(element(f, a, 3), number(f, 0, U32)))
@@ -1873,15 +1880,20 @@ def test_an_array_given_a_value_an_element_starts_as_their_list(basic: Analysis)
 def test_a_value_that_may_change_ends_the_values_an_array_starts_as() -> None:
     f = Built()
     x, y = param(f, "x", U64), param(f, "y", U64)
-    t, u = f.local("t", c.ArrayType(U64, IntAttr(4))), f.local("u", c.ArrayType(U64, IntAttr(2)))
-    z, v = f.local("z", U64), f.local("v", c.ArrayType(U64, IntAttr(2)))
-    add = f.add(c.NameOp(properties={"text": StringAttr("add")}, result_types=[U64]))
+    t, u = (
+        f.local("t", clike.ArrayType(U64, IntAttr(4))),
+        f.local("u", clike.ArrayType(U64, IntAttr(2))),
+    )
+    z, v = f.local("z", U64), f.local("v", clike.ArrayType(U64, IntAttr(2)))
+    add = f.add(clike.NameOp(properties={"text": StringAttr("add")}, result_types=[U64]))
     f.statement(f.assign(element(f, t, 0), add))
     f.statement(f.assign(element(f, t, 1), f.read(x)))
     # `y` is set, `counter` is a place that may change, and `z` is declared among the
     # arrays, so none may be read where an array is declared.
     f.statement(f.assign(element(f, t, 2), f.read(y)))
-    counter = c.NameOp(properties={"text": StringAttr("counter")}, result_types=[c.LValueType(U64)])
+    counter = clike.NameOp(
+        properties={"text": StringAttr("counter")}, result_types=[clike.LValueType(U64)]
+    )
     f.statement(f.assign(element(f, u, 0), f.read(f.add(counter))))
     f.statement(f.assign(element(f, v, 0), f.read(z)))
     f.statement(f.assign(y, number(f, 5, U64)))
@@ -1905,7 +1917,7 @@ NOT_LISTED = {
 @pytest.mark.parametrize("case", NOT_LISTED)
 def test_an_array_whose_stores_do_not_give_each_element_once_is_left_as_it_is(case: str) -> None:
     f = Built()
-    a = f.local("a", c.ArrayType(U32, IntAttr(4)))
+    a = f.local("a", clike.ArrayType(U32, IntAttr(4)))
     for index, kind, value in NOT_LISTED[case]:
         f.statement(f.assign(through(f, a, index, kind), number(f, value, kind)))
     f.statement(f.call("g", decayed(f, a)))
@@ -1915,7 +1927,7 @@ def test_an_array_whose_stores_do_not_give_each_element_once_is_left_as_it_is(ca
 
 # Several elements given at once
 
-U128 = c.IntType.of(128)
+U128 = clike.IntType.of(128)
 
 
 def several(values: list[int], width: int) -> int:
@@ -1926,7 +1938,7 @@ def several(values: list[int], width: int) -> int:
 
 def test_a_store_of_a_number_of_several_elements_gives_each_its_part(basic: Analysis) -> None:
     f = Built(I32)
-    a = f.local("a", c.ArrayType(I32, IntAttr(4)))
+    a = f.local("a", clike.ArrayType(I32, IntAttr(4)))
     f.statement(f.assign(through(f, a, 0, U64), number(f, several([5, -1], 4), U64)))
     f.statement(f.call("g", f.read(element(f, a, 0))))
     f.returning(f.read(element(f, a, 1)))
@@ -1934,7 +1946,7 @@ def test_a_store_of_a_number_of_several_elements_gives_each_its_part(basic: Anal
     assert "int32_t a[4] = {5, -1};" in after
     assert agrees(before, f.function, basic, [given(())]) == 1
     g = Built()
-    b = g.local("b", c.ArrayType(U32, IntAttr(4)))
+    b = g.local("b", clike.ArrayType(U32, IntAttr(4)))
     g.statement(g.assign(through(g, b, 0, U64), number(g, several([9, 3], 4), U64)))
     g.statement(g.call("g", decayed(g, b)))
     language = SimpleNamespace(bigendian=True)
@@ -1944,7 +1956,7 @@ def test_a_store_of_a_number_of_several_elements_gives_each_its_part(basic: Anal
 
 def test_an_array_of_floating_point_numbers_given_two_at_once_holds_them() -> None:
     f = Built()
-    t = f.local("t", c.ArrayType(c.FloatType.of(32), IntAttr(4)))
+    t = f.local("t", clike.ArrayType(clike.FloatType.of(32), IntAttr(4)))
     # The bits of 1.5 and of -2.5.
     given_at_once = number(f, several([0x3FC00000, 0xC0200000], 4), U64)
     f.statement(f.assign(through(f, t, 0, U64), given_at_once))
@@ -1967,12 +1979,12 @@ def test_an_array_of_floating_point_numbers_given_two_at_once_holds_them() -> No
 )
 @pytest.mark.parametrize("held", [U8, U64])
 def test_an_array_given_numbers_several_at_once_holds_the_widest_they_fit_half_of(
-    held: c.IntType, width: int, values: list[int | str], declared: str
+    held: clike.IntType, width: int, values: list[int | str], declared: str
 ) -> None:
     """A function's name is a value of its own, which fits. That a store gave 8 bytes says
     no more of the elements than that it gave 16."""
     f = Built()
-    t = f.local("t", c.ArrayType(held, IntAttr(256 // held.bits.data)))
+    t = f.local("t", clike.ArrayType(held, IntAttr(256 // held.bits.data)))
     split = 16 // width
     last = values[split:]
     numbers = [value for value in last if isinstance(value, int)]
@@ -1983,27 +1995,29 @@ def test_an_array_given_numbers_several_at_once_holds_the_widest_they_fit_half_o
     f.statement(f.call("g", decayed(f, t)))
     after = changed(f)[1]
     assert after.split("{\n")[1] == f"    {declared}\n\n    g(t);\n}}\n"
-    local = next(op for op in f.function.walk() if isinstance(op, c.LocalOp))
+    local = next(op for op in f.function.walk() if isinstance(op, clike.LocalOp))
     read = {use.operation.results[0].type for use in local.result.uses}
-    assert read == {c.PointerType(c.IntType.of(8 * width))}
+    assert read == {clike.PointerType(clike.IntType.of(8 * width))}
 
 
 def test_an_array_of_bytes_holds_elements_of_a_width_that_divides_it() -> None:
     """Half the bits of 3 and 9 hold each as numbers of 8 bytes, but 8 does not divide 20:
     they are elements of 4. Its address cast to a number is handed on as it was."""
     f = Built()
-    t = f.local("t", c.ArrayType(U8, IntAttr(20)))
+    t = f.local("t", clike.ArrayType(U8, IntAttr(20)))
     f.statement(f.assign(through(f, t, 0, U128), number(f, several([3, 9], 8), U128)))
     f.statement(f.call("g", cast(f, decayed(f, t), U64)))
     after = changed(f)[1]
     assert after.split("{\n")[1] == "    uint32_t t[5] = {3, 0, 9};\n\n    g((uint64_t)t);\n}\n"
 
 
-def picked(f: Built, t: SSAValue, i: SSAValue, kind: c.IntType) -> SSAValue:
+def picked(f: Built, t: SSAValue, i: SSAValue, kind: clike.IntType) -> SSAValue:
     """`((kind *)t)[i % 3]`."""
-    pointer = cast(f, decayed(f, t), c.PointerType(kind))
+    pointer = cast(f, decayed(f, t), clike.PointerType(kind))
     index = f.binary("%", f.read(i), f.const(3))
-    return f.add(c.SubscriptOp(operands=[pointer, index], result_types=[c.LValueType(kind)]))
+    return f.add(
+        clike.SubscriptOp(operands=[pointer, index], result_types=[clike.LValueType(kind)])
+    )
 
 
 def test_an_array_of_bytes_read_through_a_cast_holds_what_it_is_cast_to_point_at(
@@ -2011,7 +2025,7 @@ def test_an_array_of_bytes_read_through_a_cast_holds_what_it_is_cast_to_point_at
 ) -> None:
     f = Built(U64)
     i = param(f, "i", U32)
-    t = f.local("t", c.ArrayType(U8, IntAttr(24)))
+    t = f.local("t", clike.ArrayType(U8, IntAttr(24)))
     f.statement(f.assign(through(f, t, 16, U64), number(f, 5, U64)))
     given_at_once = several([0x8000000700000002, 0x900000003], 8)
     f.statement(f.assign(through(f, t, 0, U128), number(f, given_at_once, U128)))
@@ -2030,7 +2044,7 @@ NOT_REGROUPED = ["one element each", "read two ways", "moved", "a value", "no fi
 def test_an_array_of_bytes_whose_elements_are_not_found_is_left_as_it_is(case: str) -> None:
     f = Built()
     i = param(f, "i", U32)
-    t = f.local("t", c.ArrayType(U8, IntAttr(32)))
+    t = f.local("t", clike.ArrayType(U8, IntAttr(32)))
     if case == "one element each":
         for at, value in enumerate([3, 9]):
             f.statement(f.assign(through(f, t, 4 * at, U32), number(f, value, U32)))
@@ -2054,7 +2068,7 @@ def text_given(f: Built, case: str) -> None:
     """`*(uint32_t *)t = 0x636261;` (the text "abc") with `t` an array of eight bytes, or of
     one `uint64_t` for "read as a number", where `case` says the array starts as no text."""
     kind = U64 if case == "read as a number" else U8
-    t = f.local("t", c.ArrayType(kind, IntAttr(8 // (kind.bits.data // 8))))
+    t = f.local("t", clike.ArrayType(kind, IntAttr(8 // (kind.bits.data // 8))))
     x = param(f, "x", U32)
     if case == "used first":
         f.statement(f.call("g", decayed(f, t)))
@@ -2084,7 +2098,7 @@ def test_an_array_given_text_after_or_beside_other_work_is_left_as_it_is(case: s
 
 # Calls through a table of functions
 
-CODE = c.PointerType(c.NamedType(StringAttr("code"), c.VoidType()))
+CODE = clike.PointerType(clike.NamedType(StringAttr("code"), clike.VoidType()))
 
 
 @pytest.fixture(scope="module")
@@ -2109,7 +2123,7 @@ def tabled(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Analysis]:
 
 def named(f: Built, text: str) -> SSAValue:
     """A function's name, which C reads as where the function is."""
-    return f.add(c.NameOp(properties={"text": StringAttr(text)}, result_types=[CODE]))
+    return f.add(clike.NameOp(properties={"text": StringAttr(text)}, result_types=[CODE]))
 
 
 def table_filled(f: Built, t: SSAValue, case: str, entries: dict[str, int]) -> None:
@@ -2131,7 +2145,7 @@ def table_touched(f: Built, t: SSAValue, v: SSAValue, case: str) -> None:
     if case == "set twice":
         f.statement(f.assign(v, f.read(element(f, t, 0))))
     if case in ("address taken", "its address taken"):
-        taken = c.AddrOp(operands=[v if case == "address taken" else t], result_types=[POINTER])
+        taken = clike.AddrOp(operands=[v if case == "address taken" else t], result_types=[POINTER])
         f.statement(f.call("g", f.add(taken)))
     if case == "handed on":
         f.statement(f.call("g", decayed(f, t)))
@@ -2141,17 +2155,17 @@ def table_touched(f: Built, t: SSAValue, v: SSAValue, case: str) -> None:
         code = cast(f, f.read(element(f, t, 0)), CODE)
         f.statement(f.call("g", code, number(f, 1, U64), number(f, 2, U64)))
     if case == "handed on through its address":
-        whole = c.ArrayType(U64, IntAttr(3))
-        taken = f.add(c.AddrOp(operands=[t], result_types=[c.PointerType(whole)]))
-        first = c.SubscriptOp(
-            operands=[taken, number(f, 0, U32)], result_types=[c.LValueType(whole)]
+        whole = clike.ArrayType(U64, IntAttr(3))
+        taken = f.add(clike.AddrOp(operands=[t], result_types=[clike.PointerType(whole)]))
+        first = clike.SubscriptOp(
+            operands=[taken, number(f, 0, U32)], result_types=[clike.LValueType(whole)]
         )
         f.statement(f.call("g", decayed(f, f.add(first))))
     if case == "kept":
-        kept = c.LocalOp(
+        kept = clike.LocalOp(
             properties={"sym_name": StringAttr("p")},
             regions=[f.region(decayed(f, t))],
-            result_types=[c.LValueType(c.PointerType(U64))],
+            result_types=[clike.LValueType(clike.PointerType(U64))],
         )
         f.block.add_op(kept)
         f.statement(f.call("g", f.read(kept.result)))
@@ -2172,7 +2186,7 @@ def table_called(case: str = "", entries: dict[str, int] | None = None) -> Built
     ("of two kinds", "signed"). `a` is a pointer ("a pointer given"), and the call
     reads `t[i % 3]` itself where it is given only `a` ("given one")."""
     f = Built(U64)
-    t = f.local("t", c.ArrayType(U64, IntAttr(3)))
+    t = f.local("t", clike.ArrayType(U64, IntAttr(3)))
     v = f.local("v", U64)
     i = param(f, "i", U32)
     a = param(f, "a", POINTER if case == "a pointer given" else U32)
@@ -2182,7 +2196,7 @@ def table_called(case: str = "", entries: dict[str, int] | None = None) -> Built
     table_touched(f, t, v, case)
     w = set_before(f, b, case)
     index = [decayed(f, t), f.binary("%", f.read(i), f.const(3))]
-    chosen = f.add(c.SubscriptOp(operands=index, result_types=[c.LValueType(U64)]))
+    chosen = f.add(clike.SubscriptOp(operands=index, result_types=[clike.LValueType(U64)]))
     if not direct:
         f.statement(f.assign(v, f.read(chosen), "+" if case == "added to" else ""))
     if case == "written after":
@@ -2247,7 +2261,7 @@ def table_call(
         given.append(cast(f, f.read(b), POINTER if case == "a pointer made" else U64))
     if case not in ("given what they take", "given one"):
         given += [handed_third(f, b, w, case), f.read(source)]
-    made = f.add(c.CallOp(operands=[[target, *given]], result_types=[U64]))
+    made = f.add(clike.CallOp(operands=[[target, *given]], result_types=[U64]))
     if case == "signed":
         made = f.call("g", made)
     f.returning(operation(f, "*", made, number(f, 3, U64)) if case == "worked on" else made)
@@ -2265,37 +2279,39 @@ def given_type(op: Operation) -> Attribute | None:
     """The type C gives what a read or an element gives: a read what its place holds, an
     array read as a pointer to its first element; an element a place of what its
     pointer points at. None for any other operation."""
-    if isinstance(op, c.ReadOp):
-        held = c.held(op.place)
-        return c.PointerType(held.element) if isinstance(held, c.ArrayType) else held
-    if isinstance(op, c.SubscriptOp):
+    if isinstance(op, clike.ReadOp):
+        held = clike.held(op.place)
+        return clike.PointerType(held.element) if isinstance(held, clike.ArrayType) else held
+    if isinstance(op, clike.SubscriptOp):
         pointer = op.base.type
-        assert isinstance(pointer, c.PointerType)
-        return c.LValueType(pointer.pointee)
+        assert isinstance(pointer, clike.PointerType)
+        return clike.LValueType(pointer.pointee)
     return None
 
 
-def listed_alike(op: c.ListOp) -> bool:
+def listed_alike(op: clike.ListOp) -> bool:
     """Whether each value a list gives is of the type of the elements of its array."""
     array = op.result.type
-    assert isinstance(array, c.ArrayType)
+    assert isinstance(array, clike.ArrayType)
     return all(value.type == array.element for value in op.elements)
 
 
-def read_as_held(function: c.FuncOp) -> bool:
+def read_as_held(function: clike.FuncOp) -> bool:
     """Whether what `function` reads, lists and indexes has the type C gives it, by
     `given_type` and `listed_alike`."""
     ops = list(function.walk())
     kinds = [(given_type(op), op) for op in ops]
     alike = all(op.results[0].type == wanted for wanted, op in kinds if wanted is not None)
-    return alike and all(listed_alike(op) for op in ops if isinstance(op, c.ListOp))
+    return alike and all(listed_alike(op) for op in ops if isinstance(op, clike.ListOp))
 
 
-def read_once(function: c.FuncOp) -> bool:
+def read_once(function: clike.FuncOp) -> bool:
     """Whether every value of `function` that is not a place is read once, as C writes
     an expression: a tree, with nothing left over."""
     values = [value for op in function.walk() for value in op.results]
-    return all(value.has_one_use() for value in values if not isinstance(value.type, c.LValueType))
+    return all(
+        value.has_one_use() for value in values if not isinstance(value.type, clike.LValueType)
+    )
 
 
 def test_a_call_through_a_table_of_functions_is_given_as_many_values_as_they_take(
@@ -2396,11 +2412,13 @@ def test_a_table_of_numbers_where_functions_start_is_one_of_the_functions(
     assert agrees(before, f.function, tabled, map(answers, range(8))) > 0
 
 
-def functions_listed(values: list[str | int], entries: dict[str, int], kind: c.IntType) -> Built:
+def functions_listed(
+    values: list[str | int], entries: dict[str, int], kind: clike.IntType
+) -> Built:
     """`t[k] = v;` for each value, a function `entries` has as the number where it starts
     and another name as it is, then `g(t);`."""
     f = Built()
-    t = f.local("t", c.ArrayType(kind, IntAttr(3)))
+    t = f.local("t", clike.ArrayType(kind, IntAttr(3)))
     for index, value in enumerate(values):
         if isinstance(value, int) or value in entries:
             given = number(f, value if isinstance(value, int) else entries[value], kind)
@@ -2422,7 +2440,7 @@ def functions_listed(values: list[str | int], entries: dict[str, int], kind: c.I
     ],
 )
 def test_numbers_are_named_in_a_list_of_addresses_that_are_all_functions_or_zeros(
-    values: list[str | int], kind: c.IntType, listed: str, tabled: Analysis
+    values: list[str | int], kind: clike.IntType, listed: str, tabled: Analysis
 ) -> None:
     """Where two or more elements, as wide as an address, are functions and the rest are
     zeros: not where one is another number or a global, nor where one is a function."""
@@ -2442,7 +2460,7 @@ def test_a_function_in_a_list_is_named_as_c_can_write_it() -> None:
     program: Any = SimpleNamespace(function_at=entries.get)
     f = Built()
     numbers = [number(f, entry, U64) for entry in entries]
-    listed = c.ListOp(operands=[numbers], result_types=[c.ArrayType(U64, IntAttr(2))])
+    listed = clike.ListOp(operands=[numbers], result_types=[clike.ArrayType(U64, IntAttr(2))])
     f.add(listed)
     entries_named(listed, program, 8)
     assert Writer(f.function, False).expression(listed.results[0])[0] == "{add_part_0, sub}"
@@ -2450,23 +2468,23 @@ def test_a_function_in_a_list_is_named_as_c_can_write_it() -> None:
 
 # Loops that walk an array
 
-WORDS = c.PointerType(U64)
-BYTES = c.PointerType(U8)
+WORDS = clike.PointerType(U64)
+BYTES = clike.PointerType(U8)
 
 
 def step(f: Built, place: SSAValue, symbol: str = "+") -> None:
     """`place++;`, or `place--;` for `symbol` "-"."""
     properties = {"op": StringAttr(symbol), "post": IntAttr(1)}
-    made = c.StepOp(operands=[place], properties=properties, result_types=[c.held(place)])
+    made = clike.StepOp(operands=[place], properties=properties, result_types=[clike.held(place)])
     f.statement(f.add(made))
 
 
 def loaded(f: Built, pointer: SSAValue, kind: Attribute) -> SSAValue:
     """`*pointer`, read."""
-    return f.read(f.add(c.DerefOp(operands=[pointer], result_types=[c.LValueType(kind)])))
+    return f.read(f.add(clike.DerefOp(operands=[pointer], result_types=[clike.LValueType(kind)])))
 
 
-STARTS = {"walks from memory": c.PointerType(WORDS), "walks another type": BYTES}
+STARTS = {"walks from memory": clike.PointerType(WORDS), "walks another type": BYTES}
 # Which of `walking`'s `p`, `n`, `q` and `t` it hands the address of, for each case that
 # hands one.
 ESCAPES = {"base escapes": 0, "walker escapes": 2, "temp escapes": 3}
@@ -2536,7 +2554,9 @@ def walk(f: Built, places: tuple[SSAValue, ...], m: SSAValue, case: str) -> None
 
 def escaped(f: Built, place: SSAValue) -> None:
     """`h(&place);`, after which `h` may change what `place` holds at any time."""
-    address = f.add(c.AddrOp(operands=[place], result_types=[c.PointerType(c.held(place))]))
+    address = f.add(
+        clike.AddrOp(operands=[place], result_types=[clike.PointerType(clike.held(place))])
+    )
     f.statement(f.call("h", address))
 
 
@@ -2550,7 +2570,9 @@ def walked_to(f: Built, start: SSAValue, by: SSAValue, case: str) -> SSAValue:
     below` `start - by`, and `end from another` `start + 2 + by`."""
     if case == "end reversed":
         properties = {"op": StringAttr("+")}
-        return f.add(c.BinaryOp(operands=[by, start], properties=properties, result_types=[WORDS]))
+        return f.add(
+            clike.BinaryOp(operands=[by, start], properties=properties, result_types=[WORDS])
+        )
     if case == "end from another":
         start = operation(f, "+", start, number(f, 2, I64))
     return operation(f, "-" if case == "end below" else "+", start, by)
@@ -2566,14 +2588,14 @@ def guarded(f: Built, n: SSAValue, case: str) -> None:
         return
     tests = {"guard equal": ("==", 0), "guard below one": ("<", 1), "guard negative": ("<", 0)}
     symbol, k = tests.get(case, ("<=", 0))
-    limit = number(f, k, U32 if case == "guard unsigned" else c.held(n))
+    limit = number(f, k, U32 if case == "guard unsigned" else clike.held(n))
     with f.branch(f.binary(symbol, f.read(n), limit)):
         if case == "guard without return":
             f.statement(f.call("g", number(f, 0, U64)))
         else:
             f.returning(number(f, 0, U64))
     guard = f.block.last_op
-    assert isinstance(guard, c.IfOp)
+    assert isinstance(guard, clike.IfOp)
     if case == "guard sets in else":
         with f.inside(guard.otherwise.block):
             f.statement(f.assign(n, number(f, 1, I32), "-"))
@@ -2598,8 +2620,8 @@ def walk_body(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     if case == "reads ahead":
         f.statement(f.call("g", loaded(f, operation(f, "-", f.read(t), number(f, 1, I64)), U64)))
     jumps = {
-        "continues": lambda: f.jump(c.ContinueOp),
-        "breaks twice": lambda: f.jump(c.BreakOp),
+        "continues": lambda: f.jump(clike.ContinueOp),
+        "breaks twice": lambda: f.jump(clike.BreakOp),
         "goes to": lambda: f.leap("L1"),
     }
     if case in jumps:
@@ -2630,7 +2652,7 @@ def ahead(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     if case != "temp in a store":
         f.statement(f.assign(t, value))
         return
-    stored = c.DerefOp(operands=[f.assign(t, f.read(p))], result_types=[c.LValueType(U64)])
+    stored = clike.DerefOp(operands=[f.assign(t, f.read(p))], result_types=[clike.LValueType(U64)])
     f.statement(f.assign(f.add(stored), value))
 
 
@@ -2643,7 +2665,7 @@ def ended(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     with outer:
         breaking(f, places, case)
     guard = f.block.last_op
-    assert isinstance(guard, c.IfOp)
+    assert isinstance(guard, clike.IfOp)
     if case == "breaks or works":
         with f.inside(guard.otherwise.block):
             f.statement(f.call("g", number(f, 0, U64)))
@@ -2676,7 +2698,7 @@ def breaking(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     with f.branch(f.binary("!=" if case == "breaks unequal" else "==", *sides)):
         if case == "breaks after work":
             f.statement(f.call("g", number(f, 0, U64)))
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
 
 
 def walked_runs() -> list[Answer]:
@@ -2903,7 +2925,7 @@ def test_a_loop_whose_count_or_walk_cannot_be_said_keeps_its_shape(case: str) ->
     ],
 )
 def test_a_number_narrower_than_a_pointer_is_walked_by_an_index_only_in_steps_of_one(
-    kind: c.IntType, by: int, counts: tuple[int, ...], loop: str, basic: Analysis
+    kind: clike.IntType, by: int, counts: tuple[int, ...], loop: str, basic: Analysis
 ) -> None:
     """`if (n == 0) return 0; x = b; do { g(x); x += by; } while (x != b + n * by);`."""
     f = Built(kind)
@@ -2932,8 +2954,8 @@ def counting_down(f: Built, case: str = "") -> None:
     `down` say the others."""
     p, n = param(f, "p", BYTES), param(f, "n", U64)
     kind = I64 if case == "signed" else U32 if case.startswith("narrow") else U64
-    ends = c.PointerType(U16) if case == "end another type" else BYTES
-    h, e, x = f.local("h", kind), f.local("e", ends), f.local("x", c.BOOL)
+    ends = clike.PointerType(U16) if case == "end another type" else BYTES
+    h, e, x = f.local("h", kind), f.local("e", ends), f.local("x", clike.BOOL)
     more = [f.local("w", U32)] if case == "other kind" else []
     half = operation(f, ">>", f.read(n), number(f, 1, U64))
     f.statement(f.assign(h, half if kind == U64 else cast(f, half, kind)))
@@ -2949,7 +2971,7 @@ def into_down(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     and `h >= 1`, `in else` puts the loop in the `else`, and `read in else` hands `*p` to
     `g` there."""
     n, h = places[1], places[2]
-    kind = c.held(h)
+    kind = clike.held(h)
     if case == "returns":
         with f.branch(f.binary("==", f.read(h), number(f, 0, kind))):
             f.returning(f.read(n))
@@ -2960,7 +2982,7 @@ def into_down(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
         if case != "in else":
             down(f, places, case)
     branch = f.block.last_op
-    assert isinstance(branch, c.IfOp)
+    assert isinstance(branch, clike.IfOp)
     if case == "in else":
         with f.inside(branch.otherwise.block):
             down(f, places, case)
@@ -3015,10 +3037,10 @@ def flagged(f: Built, places: tuple[SSAValue, SSAValue], case: str) -> None:
     break;` before it, and `kept across the test` sets `y = k();` before it and hands `y`
     to `g` after it."""
     h, x = places
-    kind = c.held(h)
+    kind = clike.held(h)
     if case == "breaks":
         with f.branch(f.binary("==", f.read(h), number(f, 5, kind))):
-            f.jump(c.BreakOp)
+            f.jump(clike.BreakOp)
     kept = f.local("y", U32) if case == "kept across the test" else None
     if kept is not None:
         f.statement(f.assign(kept, f.call("k")))
@@ -3039,7 +3061,7 @@ def stepped_down(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     p, _, h, e, _, *more = places
     if case in COUNTS_DOWN:
         symbol, k = COUNTS_DOWN[case]
-        f.statement(f.assign(h, number(f, k, c.held(h)), symbol))
+        f.statement(f.assign(h, number(f, k, clike.held(h)), symbol))
     else:
         step(f, h, "+" if case == "counts up" else "-")
     if case == "steps by assign":
@@ -3293,7 +3315,7 @@ def first_tested(f: Built, form: str, case: str = "") -> None:
     q = f.local("q", U64 if case == "counts down" else WORDS)
     t = f.local("t", WORDS) if case == "tests another" else q
     if case == "tests a flag":
-        t = param(f, "t", c.BOOL)
+        t = param(f, "t", clike.BOOL)
     if case in ("shown", "tests a flag"):
         with f.branch(f.binary("<=", f.read(n), number(f, 0, I64))):
             f.returning(number(f, 0, U64))
@@ -3324,7 +3346,7 @@ def parts_of(
         return {
             "start": lambda: f.assign(q, f.read(n)),
             "test": lambda: f.binary("!=", f.read(q), number(f, 0, U64)),
-            "step": lambda: f.add(c.StepOp(operands=[q], properties=down, result_types=[U64])),
+            "step": lambda: f.add(clike.StepOp(operands=[q], properties=down, result_types=[U64])),
         }
     by = 2 if case == "by two" else 1
 
@@ -3348,7 +3370,7 @@ def handing_on(f: Built, places: tuple[SSAValue, ...], case: str) -> None:
     p, n, q, t = places
     if case in ("breaks", "continues"):
         with f.branch(f.binary("==", f.read(n), number(f, 3, U64))):
-            f.jump(c.BreakOp if case == "breaks" else c.ContinueOp)
+            f.jump(clike.BreakOp if case == "breaks" else clike.ContinueOp)
     f.statement(f.call("g", loaded(f, f.read(p if case == "counts down" else q), U64)))
     if case in ("counts down", "tests a flag"):
         step(f, p if case == "counts down" else q)
@@ -3376,7 +3398,7 @@ def looped(
         body()
         if form.endswith("step"):
             f.statement(parts["step"]())
-    f.block.add_op(c.ForOp(regions=[*made, Region(inner)]))
+    f.block.add_op(clike.ForOp(regions=[*made, Region(inner)]))
 
 
 @pytest.mark.parametrize("form", ["while", "for"])
@@ -3436,7 +3458,7 @@ def test_a_do_that_may_have_no_turns_and_a_for_with_a_part_left_out_are_left_as_
 # named `CSWTCH.6`: what each case gives, and -1 for the one the default covers.
 CSWTCH = "{10, 21, 32, 43, 54, 65, 0xffffffff, 87}"
 TABLE = 0x102040
-TABLE_BYTES = c.ArrayType(U8, IntAttr(32))
+TABLE_BYTES = clike.ArrayType(U8, IntAttr(32))
 # Where each case reads a table instead: in data a program may write (`.dynamic`, whose
 # bytes the file holds), after the table's first element, which has no name, in code,
 # which nothing writes and whose bytes are more than the longest table, and where the C
@@ -3446,7 +3468,7 @@ ELSEWHERE = {
     "zeros at the end": 0x102000, "all zeros": 0x102004,
 }  # fmt: skip
 # The type of the numbers each case reads instead of `uint32_t`.
-KINDS = {"too long": U8, "of pointers": c.PointerType(U32)}
+KINDS = {"too long": U8, "of pointers": clike.PointerType(U32)}
 # Each case's test of the index before a read of the table, `x > 7 ? -1 : t[x]`, and
 # whether the table is read where it holds.
 GUARDS = {
@@ -3485,14 +3507,16 @@ def entry(f: Built, index: SSAValue, case: str, kind: Attribute = U32) -> SSAVal
     if case in MASKS:
         symbol, by = MASKS[case]
         index = operation(f, symbol, index, number(f, by, index.type))
-    elements = cast(f, number(f, ELSEWHERE.get(case, TABLE), U64), c.PointerType(kind))
-    return f.add(c.SubscriptOp(operands=[elements, index], result_types=[c.LValueType(kind)]))
+    elements = cast(f, number(f, ELSEWHERE.get(case, TABLE), U64), clike.PointerType(kind))
+    return f.add(
+        clike.SubscriptOp(operands=[elements, index], result_types=[clike.LValueType(kind)])
+    )
 
 
 def guarded_by(f: Built, x: SSAValue, value: SSAValue, case: str) -> SSAValue:
     """`value` where `x` is in the table, by the case's test, and -1 where it is not."""
     symbol, limit, holds = GUARDS.get(case, (">", 7, False))
-    test = operation(f, symbol, f.read(x), number(f, limit, c.held(x)))
+    test = operation(f, symbol, f.read(x), number(f, limit, clike.held(x)))
     other = number(f, 0xFFFFFFFF, U32)
     return choice(f, test, (value, other) if holds else (other, value), U32)
 
@@ -3504,7 +3528,7 @@ def looked_up(f: Built, case: str) -> None:
     index = f.read(y if case == "another index" else x)
     place = entry(f, index, case, KINDS.get(case, U32))
     if case == "address taken":
-        made = c.AddrOp(operands=[place], result_types=[c.PointerType(U32)])
+        made = clike.AddrOp(operands=[place], result_types=[clike.PointerType(U32)])
         found = cast(f, f.add(made), U32)
     else:
         found = f.read(place) if case not in KINDS else cast(f, f.read(place), U32)
@@ -3534,7 +3558,7 @@ def test_a_table_in_read_only_data_read_at_bounded_indices_is_declared_with_its_
         name = DECLARED[case].partition("[")[0]
         assert f"{name}[x" in text and "*)0x" not in text
         table = ELSEWHERE.get(case, TABLE)
-        numbers = [op.value.data for op in f.function.walk() if isinstance(op, c.ConstOp)]
+        numbers = [op.value.data for op in f.function.walk() if isinstance(op, clike.ConstOp)]
         assert table not in numbers, "the number the table was read through is taken away"
         runs = [given((x, 0)) for x in range(12)]
         assert agrees(before, f.function, basic, runs) == len(runs)
@@ -3565,7 +3589,7 @@ def arms_of(f: Built, x: SSAValue, y: SSAValue, case: str) -> tuple[Callable[[],
     return {
         "an arm": (look, stay), "the other arm": (stay, look), "stays": (stay, stay),
         "an outer arm": (partial(look, True), stay),
-        "left a loop": (partial(f.jump, c.BreakOp), stay),
+        "left a loop": (partial(f.jump, clike.BreakOp), stay),
     }.get(case, (leave, stay))  # fmt: skip
 
 
@@ -3609,7 +3633,7 @@ def global_at(f: Built, address: int | None = TABLE, kind: Attribute = TABLE_BYT
     properties: dict[str, Attribute] = {"text": StringAttr("CSWTCH.6")}
     if address is not None:
         properties["address"] = IntAttr(address)
-    return f.add(c.NameOp(properties=properties, result_types=[c.LValueType(kind)]))
+    return f.add(clike.NameOp(properties=properties, result_types=[clike.LValueType(kind)]))
 
 
 def start_of(f: Built, place: SSAValue) -> SSAValue:
@@ -3623,7 +3647,7 @@ WRITTEN: dict[str, tuple[Callable[[Built], SSAValue], int | None]] = {
     "an array's name": (lambda f: start_of(f, global_at(f)), TABLE),
     "the address of a number": (
         lambda f: f.add(
-            c.AddrOp(operands=[global_at(f, kind=U32)], result_types=[c.PointerType(U32)])
+            clike.AddrOp(operands=[global_at(f, kind=U32)], result_types=[clike.PointerType(U32)])
         ),
         TABLE,
     ),
@@ -3641,7 +3665,7 @@ WRITTEN: dict[str, tuple[Callable[[Built], SSAValue], int | None]] = {
     ),
     "elements past it": (
         lambda f: operation(
-            f, "+", cast(f, number(f, TABLE, U64), c.PointerType(U32)), number(f, 1, U64)
+            f, "+", cast(f, number(f, TABLE, U64), clike.PointerType(U32)), number(f, 1, U64)
         ),
         None,
     ),
@@ -3708,7 +3732,7 @@ def answers(seed: int) -> Answer:
     return answer
 
 
-def raised(analysis: Analysis, entry: int) -> tuple[c.FuncOp, c.FuncOp]:
+def raised(analysis: Analysis, entry: int) -> tuple[clike.FuncOp, clike.FuncOp]:
     """A function raised to C as far as the pass `cs`, and a copy of it after `cs`. The
     signature it was found to have is stored for its callers, as `ouro decompile`
     stores it."""
@@ -3723,11 +3747,11 @@ def raised(analysis: Analysis, entry: int) -> tuple[c.FuncOp, c.FuncOp]:
     after = module.clone()
     registry.get("passes", "cs").apply(after, context)
     after.verify()
-    functions = (next(op for op in m.ops if isinstance(op, c.FuncOp)) for m in (module, after))
+    functions = (next(op for op in m.ops if isinstance(op, clike.FuncOp)) for m in (module, after))
     return next(functions), next(functions)
 
 
-def found_in(function: c.FuncOp) -> Counter[str]:
+def found_in(function: clike.FuncOp) -> Counter[str]:
     return Counter(
         op.abstraction.data if isinstance(op, cs.ApplyOp) else "swap"
         for op in function.walk()
@@ -3735,12 +3759,12 @@ def found_in(function: c.FuncOp) -> Counter[str]:
     )
 
 
-def fors(function: c.FuncOp) -> int:
-    return sum(isinstance(op, c.ForOp) for op in function.walk())
+def fors(function: clike.FuncOp) -> int:
+    return sum(isinstance(op, clike.ForOp) for op in function.walk())
 
 
-def tables_in(function: c.FuncOp) -> int:
-    return sum(isinstance(op, c.LocalOp) and op.constant is not None for op in function.walk())
+def tables_in(function: clike.FuncOp) -> int:
+    return sum(isinstance(op, clike.LocalOp) and op.constant is not None for op in function.walk())
 
 
 def checked(analysis: Analysis) -> tuple[Counter[str], int]:

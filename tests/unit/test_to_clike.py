@@ -16,7 +16,7 @@ from xdsl.dialects.func import FuncOp
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.passes.clike.evaluate import Machine, Memory
 from ouroboros.passes.clike.structure import Shaper
 from ouroboros.passes.context import FunctionContext
@@ -24,7 +24,7 @@ from ouroboros.passes.pcode.to_clike import Raiser
 from ouroboros.passes.pipeline import PassPipeline
 
 
-def finished(program: ProgramDB, name: str) -> tuple[c.FuncOp, str]:
+def finished(program: ProgramDB, name: str) -> tuple[clike.FuncOp, str]:
     """What the passes make of a function, and its high-level C."""
     analysis = Analysis(program)
     passes = registry.get("frontends", analysis.frontend).passes
@@ -35,7 +35,7 @@ def finished(program: ProgramDB, name: str) -> tuple[c.FuncOp, str]:
     module = pipeline.begin(context)
     pipeline.run_passes(module, context)
     text = registry.get("emitters", "c-high").emit(module, context)
-    return next(op for op in module.ops if isinstance(op, c.FuncOp)), text
+    return next(op for op in module.ops if isinstance(op, clike.FuncOp)), text
 
 
 def statements_of(program: ProgramDB, name: str) -> str:
@@ -116,7 +116,7 @@ def test_a_way_out_with_a_value_nobody_set_is_a_way_out(
     assert isinstance(whole, FuncOp)
     with written(tmp_path, "int f(int a) { return a; }\n") as program:
         made = raiser(FunctionContext(Analysis(program), 0, {}), whole).raised()
-    exits = [op for op in made.walk() if isinstance(op, c.ReturnOp)]
+    exits = [op for op in made.walk() if isinstance(op, clike.ReturnOp)]
     assert len(exits) == 2 and all(op.regions[0].blocks for op in exits)
 
 

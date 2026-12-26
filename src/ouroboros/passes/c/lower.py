@@ -1,4 +1,4 @@
-"""Lowers a function of the `c` dialect to p-code over blocks, which the other passes read.
+"""Lowers a function of the `clike` dialect to p-code over blocks, which the other passes read.
 
 What C leaves to its compiler is settled here: where each variable is kept, how far apart
 the elements of an array lie, which numbers a conversion goes through, and which way each
@@ -31,7 +31,7 @@ from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c, high
+from ouroboros.dialects import clike, high
 from ouroboros.dialects.pcode import (
     BoolOp,
     CallIndOp,
@@ -143,14 +143,16 @@ def thing(value: SSAValue) -> tuple[int, str] | None:
     """Where the global or function is laid out that a pointer is the address of, and its
     name. None for any other pointer."""
     owner = value.owner
-    while isinstance(owner, c.CastOp):
+    while isinstance(owner, clike.CastOp):
         owner = owner.operand.owner
-    if not isinstance(owner, c.AddrOp | c.ReadOp):
+    if not isinstance(owner, clike.AddrOp | clike.ReadOp):
         return None
     # An array that is read is the address of its first item.
-    read = isinstance(owner, c.ReadOp) and not isinstance(described(c.held(owner.place)), Array)
+    read = isinstance(owner, clike.ReadOp) and not isinstance(
+        described(clike.held(owner.place)), Array
+    )
     place = owner.place.owner
-    if read or not isinstance(place, c.NameOp) or place.address is None:
+    if read or not isinstance(place, clike.NameOp) or place.address is None:
         return None
     return place.address.data, place.text.data
 
@@ -346,7 +348,7 @@ class Values(Blocks):
 class Lowering(Values):
     """Lowers one function."""
 
-    def __init__(self, program: ProgramDB, types: Types, source: c.FuncOp) -> None:
+    def __init__(self, program: ProgramDB, types: Types, source: clike.FuncOp) -> None:
         super().__init__(types)
         self.program = program
         self.source = source
@@ -387,8 +389,8 @@ class Lowering(Values):
         self.entry.add_op(made)
         return made.result
 
-    def parameter(self, op: c.ParamOp) -> None:
-        kind = described(c.held(op.result))
+    def parameter(self, op: clike.ParamOp) -> None:
+        kind = described(clike.held(op.result))
         value = self.given(self.types.width(kind))
         if isinstance(kind, Record):
             self.places[op.result] = Place(address=value)
@@ -399,10 +401,12 @@ class Lowering(Values):
         self.declared(op)
         self.store(self.places[op.result], value, kind)
 
-    def declared(self, op: c.LocalOp | c.ParamOp) -> None:
+    def declared(self, op: clike.LocalOp | clike.ParamOp) -> None:
         """Where a variable is kept: in memory if something takes its address."""
-        kind = described(c.held(op.result))
-        alone = all(isinstance(use.operation, c.ReadOp | c.AssignOp) for use in op.result.uses)
+        kind = described(clike.held(op.result))
+        alone = all(
+            isinstance(use.operation, clike.ReadOp | clike.AssignOp) for use in op.result.uses
+        )
         value = alone and isinstance(kind, Number | Pointer)
         self.places[op.result] = (
             self.slot(self.types.width(kind)) if value else Place(address=self.room(kind))
@@ -420,10 +424,10 @@ class Lowering(Values):
         self.statements(region)
         self.go(after)
 
-    def expression(self, op: c.ExprOp) -> None:
+    def expression(self, op: clike.ExprOp) -> None:
         self.worked_out(op.value)
 
-    def returned(self, op: c.ReturnOp) -> None:
+    def returned(self, op: clike.ReturnOp) -> None:
         self.leave(self.worked_out(op.value) if op.value.blocks else None)
 
     def leave(self, value: SSAValue | None) -> None:
@@ -436,7 +440,7 @@ class Lowering(Values):
         told = {"returns_real": UnitAttr()} if is_real(kind) else {}
         self.end(ReturnOp.build(operands=[handed], properties=told))
 
-    def branch(self, op: c.IfOp) -> None:
+    def branch(self, op: clike.IfOp) -> None:
         then, after = Block(), Block()
         otherwise = after if op.otherwise.block.first_op is None else Block()
         self.decide(*parts(op.cond), then, otherwise)
@@ -451,7 +455,7 @@ class Lowering(Values):
         self.inside(body, region, again)
         self.around.pop()
 
-    def while_(self, op: c.WhileOp) -> None:
+    def while_(self, op: clike.WhileOp) -> None:
         test, body, after = Block(), Block(), Block()
         self.go(test)
         self.at(test)
@@ -459,7 +463,7 @@ class Lowering(Values):
         self.turns(body, op.body, test, after)
         self.at(after)
 
-    def do(self, op: c.DoOp) -> None:
+    def do(self, op: clike.DoOp) -> None:
         body, test, after = Block(), Block(), Block()
         self.go(body)
         self.turns(body, op.body, test, after)
@@ -467,7 +471,7 @@ class Lowering(Values):
         self.decide(*parts(op.cond), body, after)
         self.at(after)
 
-    def for_(self, op: c.ForOp) -> None:
+    def for_(self, op: clike.ForOp) -> None:
         test, body, step, after = Block(), Block(), Block(), Block()
         self.go(test)
         self.at(test)
@@ -482,7 +486,7 @@ class Lowering(Values):
         self.go(test)
         self.at(after)
 
-    def switch(self, op: c.SwitchOp) -> None:
+    def switch(self, op: clike.SwitchOp) -> None:
         """A `switch`, each of whose cases is a jump to its label."""
         value = self.worked_out(op.value)
         assert value is not None
@@ -498,21 +502,21 @@ class Lowering(Values):
 
     def labelled(self, op: Operation | None) -> Block:
         """The block of the label an operation names."""
-        assert isinstance(op, c.LabelOp | c.GotoOp)
+        assert isinstance(op, clike.LabelOp | clike.GotoOp)
         return self.labels.setdefault(op.label.data, Block())
 
-    def label(self, op: c.LabelOp) -> None:
+    def label(self, op: clike.LabelOp) -> None:
         block = self.labelled(op)
         self.go(block)
         self.at(block)
 
-    def goto(self, op: c.GotoOp) -> None:
+    def goto(self, op: clike.GotoOp) -> None:
         self.go(self.labelled(op))
 
-    def break_(self, _: c.BreakOp) -> None:
+    def break_(self, _: clike.BreakOp) -> None:
         self.go(self.around[-1][1])
 
-    def continue_(self, _: c.ContinueOp) -> None:
+    def continue_(self, _: clike.ContinueOp) -> None:
         self.go(self.around[-1][0])
 
     # Expressions
@@ -525,7 +529,7 @@ class Lowering(Values):
 
     def found(self, value: SSAValue) -> SSAValue | None:
         """What an expression gave, or nothing where that is what its type says."""
-        return None if isinstance(value.type, c.VoidType) else self.values[value]
+        return None if isinstance(value.type, clike.VoidType) else self.values[value]
 
     def evaluate(self, ops: Sequence[Operation]) -> None:
         """Work out operations in their order."""
@@ -533,14 +537,14 @@ class Lowering(Values):
         for op, after in zip_longest(ops, ops[1:]):
             waiting.append(op)
             # Before a choice, or a `!` that turns one round, a truth may be jumps and no value.
-            if not isinstance(after, c.ChooseOp | c.UnaryOp):
+            if not isinstance(after, clike.ChooseOp | clike.UnaryOp):
                 self.evaluated(*waiting)
                 waiting = []
 
     def evaluated(self, *ops: Operation) -> None:
         """Work out an operation, after those before it whose truth it tests."""
         *before, op = ops
-        if isinstance(op, c.ChooseOp):
+        if isinstance(op, clike.ChooseOp):
             self.choose(op, before)
             return
         for one in before:
@@ -555,9 +559,9 @@ class Lowering(Values):
         """Work out a truth, and go to `yes` where it holds and else to `no`. What only turns
         a truth round, or chooses between two, is a jump and no value."""
         last = ops[-1] if ops and ops[-1] is value.owner else None
-        if isinstance(last, c.UnaryOp) and last.op.data == "!":
+        if isinstance(last, clike.UnaryOp) and last.op.data == "!":
             self.decide(ops[:-1], last.operand, no, yes)
-        elif isinstance(last, c.ChooseOp):
+        elif isinstance(last, clike.ChooseOp):
             then, otherwise = Block(), Block()
             self.decide(ops[:-1], last.cond, then, otherwise)
             for block, side in ((then, last.then), (otherwise, last.otherwise)):
@@ -565,12 +569,12 @@ class Lowering(Values):
                 self.decide(*parts(side), yes, no)
         else:
             self.evaluate(ops)
-            if isinstance(last, c.ConstOp):
+            if isinstance(last, clike.ConstOp):
                 self.go(yes if last.value.data else no)
             else:
                 self.split(self.values[value], yes, no)
 
-    def choose(self, op: c.ChooseOp, before: Sequence[Operation]) -> None:
+    def choose(self, op: clike.ChooseOp, before: Sequence[Operation]) -> None:
         """`cond ? then : otherwise`, with the operations its test is still to be worked out
         by."""
         kind = described(op.result.type)
@@ -588,46 +592,46 @@ class Lowering(Values):
         if kept is not None:
             self.values[op.result] = self.load(kept, VOID)
 
-    def constant(self, op: c.ConstOp) -> SSAValue:
+    def constant(self, op: clike.ConstOp) -> SSAValue:
         return self.const(op.value.data, self.types.width(described(op.result.type)))
 
-    def name(self, op: c.NameOp) -> Place:
+    def name(self, op: clike.NameOp) -> Place:
         assert op.address is not None
         return Place(address=self.const(op.address.data, ADDRESS))
 
-    def read(self, op: c.ReadOp) -> SSAValue:
-        return self.load(self.places[op.place], described(c.held(op.place)))
+    def read(self, op: clike.ReadOp) -> SSAValue:
+        return self.load(self.places[op.place], described(clike.held(op.place)))
 
-    def assign(self, op: c.AssignOp) -> SSAValue:
-        kind = described(c.held(op.place))
+    def assign(self, op: clike.AssignOp) -> SSAValue:
+        kind = described(clike.held(op.place))
         return self.store(self.places[op.place], self.values[op.value], kind)
 
-    def address(self, op: c.AddrOp) -> SSAValue:
+    def address(self, op: clike.AddrOp) -> SSAValue:
         return self.places[op.place].at
 
-    def pointed(self, op: c.DerefOp) -> Place:
+    def pointed(self, op: clike.DerefOp) -> Place:
         return Place(address=self.values[op.pointer])
 
-    def held(self, op: c.CompoundOp) -> Place:
+    def held(self, op: clike.CompoundOp) -> Place:
         return Place(address=self.values[op.value])
 
-    def member(self, op: c.MemberOp) -> Place:
-        whole = described(c.held(op.base))
+    def member(self, op: clike.MemberOp) -> Place:
+        whole = described(clike.held(op.base))
         assert isinstance(whole, Record)
         found = self.types.layout(whole).fields[op.field.data]
         address = self.past(self.places[op.base].at, found.offset)
         return Place(address=address, bits=found if found.width else None)
 
-    def element(self, op: c.SubscriptOp) -> Place:
+    def element(self, op: clike.SubscriptOp) -> Place:
         index = self.index(op.index)
-        step = self.types.step(described(c.held(op.result)))
+        step = self.types.step(described(clike.held(op.result)))
         return Place(address=self.moved(self.values[op.base], "+", index, step))
 
     def index(self, value: SSAValue) -> SSAValue:
         """A number of steps, as wide as the address it is added to."""
         return self.resized(self.values[value], is_signed(described(value.type)), ADDRESS)
 
-    def binary(self, op: c.BinaryOp) -> SSAValue:
+    def binary(self, op: clike.BinaryOp) -> SSAValue:
         sign, lhs, rhs = op.op.data, op.lhs, op.rhs
         left, right = described(lhs.type), described(rhs.type)
         if sign in ("+", "-") and Pointer in (type(left), type(right)):
@@ -664,19 +668,19 @@ class Lowering(Values):
         given = {"address": IntAttr(address), "symbol": StringAttr(name)}
         return high.SymbolOp.build(properties=given, result_types=[int_type(ADDRESS)])
 
-    def unary(self, op: c.UnaryOp) -> SSAValue:
+    def unary(self, op: clike.UnaryOp) -> SSAValue:
         names = {"!": "BOOL_NEGATE", "~": "INT_NEGATE", "-": "INT_2COMP"}
         name = "FLOAT_NEG" if is_real(described(op.operand.type)) else names[op.op.data]
         value = self.values[op.operand]
         return self.compute(name, [value], size_of(value))
 
-    def cast(self, op: c.CastOp) -> SSAValue | None:
+    def cast(self, op: clike.CastOp) -> SSAValue | None:
         kind = described(op.result.type)
         if kind == VOID:
             return self.found(op.operand)
         return self.converted(self.values[op.operand], described(op.operand.type), kind)
 
-    def call(self, op: c.CallOp) -> SSAValue | None:
+    def call(self, op: clike.CallOp) -> SSAValue | None:
         arguments, returns = list(op.arguments), described(op.result.type)
         callee = self.values[arguments.pop(0)] if op.callee is None else op.callee.data
         given = [(self.values[one], described(one.type)) for one in arguments]
@@ -744,34 +748,34 @@ class Lowering(Values):
 
 
 _STATEMENTS: dict[type[Operation], Callable[[Lowering, Any], None]] = {
-    c.ParamOp: Lowering.parameter,
-    c.LocalOp: Lowering.declared,
-    c.ExprOp: Lowering.expression,
-    c.ReturnOp: Lowering.returned,
-    c.IfOp: Lowering.branch,
-    c.WhileOp: Lowering.while_,
-    c.DoOp: Lowering.do,
-    c.ForOp: Lowering.for_,
-    c.SwitchOp: Lowering.switch,
-    c.LabelOp: Lowering.label,
-    c.GotoOp: Lowering.goto,
-    c.BreakOp: Lowering.break_,
-    c.ContinueOp: Lowering.continue_,
+    clike.ParamOp: Lowering.parameter,
+    clike.LocalOp: Lowering.declared,
+    clike.ExprOp: Lowering.expression,
+    clike.ReturnOp: Lowering.returned,
+    clike.IfOp: Lowering.branch,
+    clike.WhileOp: Lowering.while_,
+    clike.DoOp: Lowering.do,
+    clike.ForOp: Lowering.for_,
+    clike.SwitchOp: Lowering.switch,
+    clike.LabelOp: Lowering.label,
+    clike.GotoOp: Lowering.goto,
+    clike.BreakOp: Lowering.break_,
+    clike.ContinueOp: Lowering.continue_,
 }
 _EXPRESSIONS: dict[type[Operation], Callable[[Lowering, Any], SSAValue | Place | None]] = {
-    c.ConstOp: Lowering.constant,
-    c.NameOp: Lowering.name,
-    c.ReadOp: Lowering.read,
-    c.AssignOp: Lowering.assign,
-    c.AddrOp: Lowering.address,
-    c.DerefOp: Lowering.pointed,
-    c.CompoundOp: Lowering.held,
-    c.MemberOp: Lowering.member,
-    c.SubscriptOp: Lowering.element,
-    c.BinaryOp: Lowering.binary,
-    c.UnaryOp: Lowering.unary,
-    c.CastOp: Lowering.cast,
-    c.CallOp: Lowering.call,
+    clike.ConstOp: Lowering.constant,
+    clike.NameOp: Lowering.name,
+    clike.ReadOp: Lowering.read,
+    clike.AssignOp: Lowering.assign,
+    clike.AddrOp: Lowering.address,
+    clike.DerefOp: Lowering.pointed,
+    clike.CompoundOp: Lowering.held,
+    clike.MemberOp: Lowering.member,
+    clike.SubscriptOp: Lowering.element,
+    clike.BinaryOp: Lowering.binary,
+    clike.UnaryOp: Lowering.unary,
+    clike.CastOp: Lowering.cast,
+    clike.CallOp: Lowering.call,
 }
 
 
@@ -783,7 +787,7 @@ class LowerC:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         source = module.body.block.first_op
-        assert isinstance(source, c.FuncOp)
+        assert isinstance(source, clike.FuncOp)
         program = context.analysis.program
         lowering = Lowering(program, types_of(program), source)
         region = lowering.lowered()

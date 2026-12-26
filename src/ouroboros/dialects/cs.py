@@ -1,13 +1,13 @@
-"""Computer-science abstractions over C: what `ouro decompile --abstract` prints.
+"""Computer-science abstractions over `clike`: what `ouro decompile --abstract` prints.
 
-The `c` dialect says how a function does its work, as C writes it. This one names what a
+The `clike` dialect says how a function does its work, step by step. This one names what a
 piece of that work is, in the words programmers use for it: the larger of two numbers, two
 places exchanged, a rotation, a count of the bits that are set, the length of a string. A
 pass that finds one puts it where the C that did the work was, and the printer writes it
 as the language asked for writes it: `max(a, b)` in C, `std::max(a, b)` in C++.
 
 What each abstraction takes, gives and is called is a row of `ABSTRACTIONS`: what it works
-out for numbers, and of memory where it reads some, which the interpreter of `c` runs, and
+out for numbers, and of memory where it reads some, which `evaluate.py` runs, and
 its names, by language and version. An abstraction is added as a row, with a pass that
 finds it. Where C has no name of its own, the name is the one C programmers use most: the
 Linux kernel's `min`, `max`, `clamp`, `abs`, `swap` and `gcd`, and `rotl32`, `popcount64`
@@ -36,7 +36,7 @@ from xdsl.traits import Pure
 from xdsl.utils.exceptions import VerifyException
 
 from ouroboros.core.languages import Target
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 
 # A byte of memory, by its address; None where nobody knows it.
 Load = Callable[[int], int | None]
@@ -101,7 +101,7 @@ def _fnv1a32(text: bytes) -> int:
 def kind_of(given: Attribute) -> str:
     """What follows the name of a function that is defined for each type of number and gives
     one of this type: nothing where an `int` holds every such number, and else as `_u32`."""
-    if not isinstance(given, c.IntType) or given.bits.data + (not given.signed.data) <= 32:
+    if not isinstance(given, clike.IntType) or given.bits.data + (not given.signed.data) <= 32:
         return ""
     return f"_{'i' if given.signed.data else 'u'}{given.bits.data}"
 
@@ -245,12 +245,12 @@ class SwapOp(IRDLOperation):
 
     name = "cs.swap"
 
-    first = operand_def(c.LValueType)
-    second = operand_def(c.LValueType)
-    result = result_def(c.VoidType)
+    first = operand_def(clike.LValueType)
+    second = operand_def(clike.LValueType)
+    result = result_def(clike.VoidType)
 
     def verify_(self) -> None:
-        if c.held(self.first) != c.held(self.second):
+        if clike.held(self.first) != clike.held(self.second):
             raise VerifyException("a swap exchanges two places of one type")
 
 

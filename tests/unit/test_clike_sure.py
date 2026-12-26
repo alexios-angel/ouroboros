@@ -11,9 +11,9 @@ import pytest
 from tests.unit.test_clike_passes import U32, Built, either
 from xdsl.ir import Attribute, SSAValue
 
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 
-U8, S8 = c.IntType.of(8), c.IntType.of(8, True)
+U8, S8 = clike.IntType.of(8), clike.IntType.of(8, True)
 Work = Callable[["Written"], None]
 
 
@@ -24,10 +24,10 @@ class Written(Built):
     def __init__(self, held: Attribute = U32) -> None:
         super().__init__(returns=U32)
         self.x, self.y, self.v = self.local("x"), self.local("y"), self.local("v", held)
-        self.p = self.local("p", c.PointerType(U32))
+        self.p = self.local("p", clike.PointerType(U32))
 
     def cast(self, value: SSAValue, kind: Attribute) -> SSAValue:
-        return self.add(c.CastOp(operands=[value], result_types=[kind]))
+        return self.add(clike.CastOp(operands=[value], result_types=[kind]))
 
     def zero(self, symbol: str, place: SSAValue, kind: Attribute | None) -> SSAValue:
         value = self.read(place) if kind is None else self.cast(self.read(place), kind)
@@ -35,7 +35,7 @@ class Written(Built):
 
     def guard(self) -> None:
         with self.branch(self.zero("==", self.v, None)):
-            self.jump(c.ContinueOp)
+            self.jump(clike.ContinueOp)
 
     def value(self) -> SSAValue:
         value = self.read(self.v)
@@ -88,12 +88,12 @@ def read_next(f: Written) -> None:
 
 def left(f: Written) -> None:
     with f.branch(f.zero("==", f.v, None)):
-        f.jump(c.BreakOp)
+        f.jump(clike.BreakOp)
 
 
 def another(f: Written) -> None:
     with f.branch(f.zero("==", f.y, None)):
-        f.jump(c.ContinueOp)
+        f.jump(clike.ContinueOp)
 
 
 def busy(f: Written) -> None:
@@ -107,7 +107,7 @@ def test_what_is_set_past_the_question_may_be_set_without_it() -> None:
 
 @pytest.mark.parametrize(
     ("held", "kind", "whiles"),
-    [(S8, U8, True), (S8, None, True), (U32, U8, False), (c.IntType.of(16), U8, False)],
+    [(S8, U8, True), (S8, None, True), (U32, U8, False), (clike.IntType.of(16), U8, False)],
     ids=["as many bits", "all of a small number", "fewer bits", "fewer of a small number"],
 )
 def test_both_have_to_ask_for_as_many_bits(

@@ -12,7 +12,7 @@ from xdsl.ir import Attribute, Operation, Region
 
 from ouroboros.codegen.c_high import Writer
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.loaders.c_types import Record, Types
 from ouroboros.passes.c.source import (
     COMPARISONS,
@@ -33,7 +33,7 @@ int ask(int, struct p *); struct p make(int); int one(void), two(void), *many(vo
 int f(int n, struct p *p) {{ {} }}"""
 
 
-def read(program: ProgramDB, name: str) -> c.FuncOp:
+def read(program: ProgramDB, name: str) -> clike.FuncOp:
     """What the front end makes of a function of a program."""
     function = program.function_named(name)
     assert function is not None
@@ -61,7 +61,7 @@ def steps(folder: Path, body: str) -> list[str]:
         return [
             writer.expression(op.results[0])[0]
             for op in made.walk()
-            if isinstance(op, c.CallOp | c.AssignOp)
+            if isinstance(op, clike.CallOp | clike.AssignOp)
         ]
 
 
@@ -204,22 +204,22 @@ class Runner(Machine):
     """Runs the form the front end makes: a side of `?:` is a region of its own there, and a
     member has the name the source gives it."""
 
-    def __init__(self, function: c.FuncOp, program: ProgramDB) -> None:
+    def __init__(self, function: clike.FuncOp, program: ProgramDB) -> None:
         self.types = types_of(program)
         sizes = {name: [(0, self.types.size(Record(name)))] for name in self.types.records}
         super().__init__(function, program, 8, sizes)
 
-    def chosen(self, op: c.ChooseOp) -> int | None:
+    def chosen(self, op: clike.ChooseOp) -> int | None:
         return self.worked(op.then if self.at[op.cond] else op.otherwise)
 
-    def named_member(self, op: c.MemberOp) -> tuple[int, Any]:
+    def named_member(self, op: clike.MemberOp) -> tuple[int, Any]:
         start, held = self.at[op.base]
         record = described(held)
         assert isinstance(record, Record)
         place = self.types.layout(record).fields[op.field.data]
-        return start + place.offset, c.held(op.result)
+        return start + place.offset, clike.held(op.result)
 
-    def filled(self, op: c.CallOp) -> int:
+    def filled(self, op: clike.CallOp) -> int:
         """`memcpy` or `memset`, which start an object as a text or as zeros."""
         assert op.callee is not None
         to, given, size = (self.at[one] for one in op.arguments)
@@ -228,7 +228,7 @@ class Runner(Machine):
             self.memory.store(to + index, 1, self.memory.byte(given + index) if copied else given)
         return to
 
-    OPS = Machine.OPS | {c.ChooseOp: chosen, c.MemberOp: named_member, c.CallOp: filled}
+    OPS = Machine.OPS | {clike.ChooseOp: chosen, clike.MemberOp: named_member, clike.CallOp: filled}
 
 
 WORKED_OUT = [
@@ -309,36 +309,36 @@ def worth(region: Region) -> Attribute | None:
     return region.block.ops.last.operands[0].type if region.blocks else None
 
 
-def is_alike(op: c.BinaryOp) -> bool:
+def is_alike(op: clike.BinaryOp) -> bool:
     """Whether both sides are of one type, and it is one that C works the operator out in."""
     left, right, given = op.lhs.type, op.rhs.type, op.result.type
     if op.op.data in COMPARISONS:
         marked = op.floating is not None
-        return left == right and given == c.BOOL and marked == isinstance(left, c.FloatType)
-    if isinstance(left, c.PointerType) or isinstance(right, c.PointerType):
+        return left == right and given == clike.BOOL and marked == isinstance(left, clike.FloatType)
+    if isinstance(left, clike.PointerType) or isinstance(right, clike.PointerType):
         return True
-    return given == left != c.BOOL and (left == right or op.op.data in ("<<", ">>"))
+    return given == left != clike.BOOL and (left == right or op.op.data in ("<<", ">>"))
 
 
 def is_typed(op: Operation, returns: Attribute) -> bool:
     """Whether an operation takes what it takes in the type C works it out in."""
     match op:
-        case c.AssignOp():
-            return op.value.type == c.held(op.place)
-        case c.UnaryOp():
-            return (op.operand.type == c.BOOL) == (op.op.data == "!")
-        case c.CastOp():
+        case clike.AssignOp():
+            return op.value.type == clike.held(op.place)
+        case clike.UnaryOp():
+            return (op.operand.type == clike.BOOL) == (op.op.data == "!")
+        case clike.CastOp():
             # One C makes by itself makes another type, for something that asks for it.
             made = op.operand.type != op.result.type and bool(op.result.uses)
             return op.implicit is None or made
-        case c.ChooseOp():
+        case clike.ChooseOp():
             given = op.result.type
-            return (op.cond.type, worth(op.then), worth(op.otherwise)) == (c.BOOL, given, given)
-        case c.IfOp() | c.WhileOp() | c.DoOp() | c.ForOp():
-            return worth(op.cond) in (c.BOOL, None)
-        case c.ReturnOp():
+            return (op.cond.type, worth(op.then), worth(op.otherwise)) == (clike.BOOL, given, given)
+        case clike.IfOp() | clike.WhileOp() | clike.DoOp() | clike.ForOp():
+            return worth(op.cond) in (clike.BOOL, None)
+        case clike.ReturnOp():
             return worth(op.value) == returns
-    return not isinstance(op, c.BinaryOp) or is_alike(op)
+    return not isinstance(op, clike.BinaryOp) or is_alike(op)
 
 
 @needs_clang

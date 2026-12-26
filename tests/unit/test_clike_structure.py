@@ -15,7 +15,7 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.dialects.pcode import BranchIndOp, ConstOp, InputOp, LoadOp, ReturnOp, constant
 from ouroboros.passes.c.lower import LowerC
 from ouroboros.passes.clike.evaluate import Machine, Memory
@@ -29,52 +29,52 @@ from ouroboros.passes.pcode.straighten import lift_numbers, straighten
 def asked(value: SSAValue) -> str:
     """The `&&` and `||` of a test, with a `t` for whatever they join."""
     op = value.owner
-    if isinstance(op, c.BinaryOp) and op.op.data in ("&&", "||"):
-        assert value.type == c.BOOL
+    if isinstance(op, clike.BinaryOp) and op.op.data in ("&&", "||"):
+        assert value.type == clike.BOOL
         return f"({asked(op.lhs)} {op.op.data} {asked(op.rhs)})"
     return "t"
 
 
-def choice(op: c.IfOp) -> str:
-    test = c.expression_of(op.cond)
+def choice(op: clike.IfOp) -> str:
+    test = clike.expression_of(op.cond)
     assert test is not None
     otherwise = form(op.otherwise.block)
     said = f"if {asked(test)} {{{form(op.then.block)}}}"
     return f"{said} else {{{otherwise}}}" if otherwise else said
 
 
-def loop(op: c.WhileOp) -> str:
-    test = c.expression_of(op.cond)
+def loop(op: clike.WhileOp) -> str:
+    test = clike.expression_of(op.cond)
     assert test is not None
-    endless = isinstance(test.owner, c.ConstOp)
+    endless = isinstance(test.owner, clike.ConstOp)
     return f"while {'' if endless else f'{asked(test)} '}{{{form(op.body.block)}}}"
 
 
-def several(op: c.SwitchOp) -> str:
+def several(op: clike.SwitchOp) -> str:
     numbers = [str(number.data) for number in op.values]
     cases = [*zip(numbers, op.cases, strict=True), ("else", op.default)]
     return f"switch {{{'; '.join(f'{number}: {form(case.block)}' for number, case in cases)}}}"
 
 
-JUMPS = {c.ReturnOp: "return", c.BreakOp: "break", c.ContinueOp: "continue"}
+JUMPS = {clike.ReturnOp: "return", clike.BreakOp: "break", clike.ContinueOp: "continue"}
 
 
 def form(block: Block) -> str:
     """The choices, loops and jumps of a block of statements, with a `.` for any others."""
     parts: list[str] = []
     for op in block.ops:
-        if isinstance(op, c.IfOp):
+        if isinstance(op, clike.IfOp):
             parts.append(choice(op))
-        elif isinstance(op, c.WhileOp):
+        elif isinstance(op, clike.WhileOp):
             parts.append(loop(op))
-        elif isinstance(op, c.SwitchOp):
+        elif isinstance(op, clike.SwitchOp):
             parts.append(several(op))
         elif type(op) in JUMPS:
             parts.append(JUMPS[type(op)])
-        elif isinstance(op, c.GotoOp | c.LabelOp):
+        elif isinstance(op, clike.GotoOp | clike.LabelOp):
             name = op.label.data
-            parts.append(f"goto {name}" if isinstance(op, c.GotoOp) else f"{name}:")
-        elif isinstance(op, c.ExprOp) and parts[-1:] != ["."]:
+            parts.append(f"goto {name}" if isinstance(op, clike.GotoOp) else f"{name}:")
+        elif isinstance(op, clike.ExprOp) and parts[-1:] != ["."]:
             parts.append(".")
     return " ".join(parts)
 
@@ -88,17 +88,17 @@ def in_blocks(program: ProgramDB, name: str) -> tuple[func.FuncOp, FunctionConte
     return next(op for op in module.ops if isinstance(op, func.FuncOp)), context
 
 
-def goes_on(jump: c.GotoOp) -> bool:
+def goes_on(jump: clike.GotoOp) -> bool:
     """Whether the label of `jump` stands further down in a block around it."""
     at: Operation | None = jump
-    while at is not None and not (isinstance(at, c.LabelOp) and at.label == jump.label):
+    while at is not None and not (isinstance(at, clike.LabelOp) and at.label == jump.label):
         at = at.next_op or at.parent_op()
     return at is not None
 
 
 def made_of(
     program: ProgramDB, name: str, change: Callable[[Region], object] = lambda _: None
-) -> c.FuncOp | None:
+) -> clike.FuncOp | None:
     """The statements of a function, which must give what its blocks gave after `change`."""
     lowered, context = in_blocks(program, name)
     change(lowered.body)
@@ -107,9 +107,9 @@ def made_of(
     if made is None:
         return None
     made.verify()
-    labels = [op.label for op in made.walk() if isinstance(op, c.LabelOp)]
+    labels = [op.label for op in made.walk() if isinstance(op, clike.LabelOp)]
     assert len(labels) == len(set(labels))
-    assert all(goes_on(op) for op in made.walk() if isinstance(op, c.GotoOp))
+    assert all(goes_on(op) for op in made.walk() if isinstance(op, clike.GotoOp))
     machine = Machine(made, program, 8, {})
     for pair, (wanted, _) in zip(GIVEN, before, strict=True):
         ran = machine.run(lambda key, _, pair=pair: pair[key[1]], Memory(program, False, 0))
@@ -118,7 +118,7 @@ def made_of(
     return made
 
 
-def said(made: c.FuncOp | None) -> str:
+def said(made: clike.FuncOp | None) -> str:
     return "-" if made is None else form(made.body.block)
 
 
@@ -704,9 +704,9 @@ def test_a_way_out_written_again_has_variables_of_its_own(tmp_path: Path) -> Non
     with written(tmp_path, f"long f(int a, int b) {{ {body} }}") as program:
         made = made_of(program, "f")
     assert made is not None
-    values = [c.expression_of(op.value) for op in made.walk() if isinstance(op, c.ReturnOp)]
+    values = [clike.expression_of(op.value) for op in made.walk() if isinstance(op, clike.ReturnOp)]
     reads = [value.owner for value in values if value is not None]
-    assert len({read.place for read in reads if isinstance(read, c.ReadOp)}) == 2
+    assert len({read.place for read in reads if isinstance(read, clike.ReadOp)}) == 2
 
 
 SIGNS = {
@@ -726,12 +726,12 @@ def test_variables_have_the_sign_of_what_they_are_handed_on_to(tmp_path: Path, b
     with written(tmp_path, f"long f(int a, int b) {{ {body} }}") as program:
         made = made_of(program, "f")
     assert made is not None
-    kinds = [c.held(op.result) for op in made.body.block.ops if isinstance(op, c.LocalOp)]
+    kinds = [clike.held(op.result) for op in made.body.block.ops if isinstance(op, clike.LocalOp)]
     assert (
         " ".join(
             f"{'' if kind.signed.data else 'u'}int{kind.bits.data}"
             for kind in kinds
-            if isinstance(kind, c.IntType)
+            if isinstance(kind, clike.IntType)
         )
         == SIGNS[body]
     )

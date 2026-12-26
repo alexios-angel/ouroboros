@@ -1,4 +1,4 @@
-"""Raises a structured function to the `c` dialect, the syntax tree of C, where the
+"""Raises a structured function to the `clike` dialect, the syntax tree of C, where the
 passes after this one make it read better before it is printed. After Trail of Bits'
 VAST and rev.ng's Clift, read for their ideas; none of their code is here.
 
@@ -21,7 +21,7 @@ from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
 from ouroboros.abi.libraries import Constants, interfaces
-from ouroboros.dialects import c, high
+from ouroboros.dialects import clike, high
 from ouroboros.dialects.pcode import (
     NUMBER_OF,
     BoolOp,
@@ -61,7 +61,7 @@ from ouroboros.passes.pcode.types import called_as
 from ouroboros.sleigh.types import OPCODES
 
 # What an address is called through: C has no type for code of unknown shape.
-CODE = c.PointerType(c.NamedType(StringAttr("code"), c.VoidType()))
+CODE = clike.PointerType(clike.NamedType(StringAttr("code"), clike.VoidType()))
 # Signed operators whose result is read back as an unsigned number.
 SIGNED_RESULTS = frozenset({"/", "%", ">>"})
 _ENDS_A_BODY = (scf.YieldOp, scf.ConditionOp, func.ReturnOp)
@@ -133,24 +133,24 @@ def spelled(names: Constants | None, argument: SSAValue) -> str | None:
 
 def spare_kind(value: SSAValue) -> Attribute:
     """The type of a variable that keeps `value` for a while: numbers lose their sign."""
-    kind = c.held(value)
-    return c.IntType.of(kind.bits.data) if isinstance(kind, c.IntType) else kind
+    kind = clike.held(value)
+    return clike.IntType.of(kind.bits.data) if isinstance(kind, clike.IntType) else kind
 
 
 class Raiser(TreeBuilder, Statements):
-    """Builds the `c` form of one structured function."""
+    """Builds the `clike` form of one structured function."""
 
     def __init__(self, context: FunctionContext, function: func.FuncOp) -> None:
         super().__init__()
         self.context = context
         self.function = function
         self.language = context.analysis.language
-        # The variable each value of the function lives in: a `c.local` or a `c.param`.
+        # The variable each value of the function lives in: a `clike.local` or a `clike.param`.
         self.places: dict[SSAValue, SSAValue] = {}
         self.shared: dict[str, SSAValue] = {}
         self.frame: dict[str, SSAValue] = {}
-        self.declared: list[c.LocalOp] = []
-        self.params: list[c.ParamOp] = []
+        self.declared: list[clike.LocalOp] = []
+        self.params: list[clike.ParamOp] = []
         # The widest each parameter is read as, in bits.
         self.widest: dict[int, int] = {}
         self.labels: dict[Hashable, str] = {}
@@ -162,10 +162,10 @@ class Raiser(TreeBuilder, Statements):
     # Variables
 
     def declare(self, name: str, kind: Attribute) -> SSAValue:
-        local = c.LocalOp(
+        local = clike.LocalOp(
             properties={"sym_name": StringAttr(name)},
             regions=[Region()],
-            result_types=[c.LValueType(kind)],
+            result_types=[clike.LValueType(kind)],
         )
         self.declared.append(local)
         return local.result
@@ -177,8 +177,8 @@ class Raiser(TreeBuilder, Statements):
     def kind_of(self, value: SSAValue, key: object) -> Attribute:
         """The type of the variable `key` stands for, which `value` lives in."""
         if key in self.real_keys:
-            return c.FloatType.of(bits_of(value))
-        return c.IntType.of(bits_of(value), key in self.signed_keys)
+            return clike.FloatType.of(bits_of(value))
+        return clike.IntType.of(bits_of(value), key in self.signed_keys)
 
     def variable(self, value: SSAValue) -> SSAValue:
         """The variable a value lives in, made on first asking."""
@@ -200,13 +200,13 @@ class Raiser(TreeBuilder, Statements):
         is the caller's, so it is named where it is used and not declared."""
         offset, size = op.offset.data, op.size.data
         if self.is_array(op):
-            kind: Attribute = c.ArrayType(c.IntType.of(8), IntAttr(size))
+            kind: Attribute = clike.ArrayType(clike.IntType.of(8), IntAttr(size))
         elif ("frame", offset) in self.real_keys:
-            kind = c.FloatType.of(8 * size)
+            kind = clike.FloatType.of(8 * size)
         else:
-            kind = c.IntType.of(8 * size)
+            kind = clike.IntType.of(8 * size)
         if offset >= 0:
-            return self.name(f"stack_{offset:x}", c.LValueType(kind))
+            return self.name(f"stack_{offset:x}", clike.LValueType(kind))
         name = f"frame_{-offset:x}"
         if name not in self.frame:
             self.frame[name] = self.declare(name, kind)
@@ -229,7 +229,7 @@ class Raiser(TreeBuilder, Statements):
         return None
 
     def make_parameters(self, ops: Sequence[Operation]) -> None:
-        """A `c.param` for each parameter, as wide as it is read at its widest."""
+        """A `clike.param` for each parameter, as wide as it is read at its widest."""
         for op in ops:
             if isinstance(op, InputOp) and (index := self.parameter_of(op)) is not None:
                 self.widest[index] = max(self.widest.get(index, 0), 8 * op.varnode.key[2])
@@ -239,21 +239,21 @@ class Raiser(TreeBuilder, Statements):
         signature = notes.get("signature", {"params": 0})
         for index in range(int(signature["params"])):
             if index in signature.get("reals", ()):
-                kind: Attribute = c.FloatType.of(self.widest.get(index, 64))
+                kind: Attribute = clike.FloatType.of(self.widest.get(index, 64))
             elif index in pointers:
-                kind = c.PointerType(c.StructType(StringAttr(pointers[index])))
+                kind = clike.PointerType(clike.StructType(StringAttr(pointers[index])))
             else:
                 signed = index in self.widest and ("input", *keys[index][:2]) in self.signed_keys
-                kind = c.IntType.of(self.widest.get(index, 64), signed)
+                kind = clike.IntType.of(self.widest.get(index, 64), signed)
             name = StringAttr(f"param_{index + 1}")
             self.params.append(
-                c.ParamOp(properties={"sym_name": name}, result_types=[c.LValueType(kind)])
+                clike.ParamOp(properties={"sym_name": name}, result_types=[clike.LValueType(kind)])
             )
 
     # Making expressions
 
     def undefined(self, bits: int) -> SSAValue:
-        return self.add(c.UndefinedOp(result_types=[c.IntType.of(bits)]))
+        return self.add(clike.UndefinedOp(result_types=[clike.IntType.of(bits)]))
 
     # Expressions
 
@@ -263,25 +263,25 @@ class Raiser(TreeBuilder, Statements):
 
     def real(self, value: SSAValue) -> SSAValue:
         """The expression of a value read as a floating-point number."""
-        kind = c.FloatType.of(bits_of(value))
+        kind = clike.FloatType.of(bits_of(value))
         known = constant(value)
         if known is not None:
             number = {"value": IntAttr(known)}
-            return self.add(c.ConstOp(properties=number, result_types=[kind]))
+            return self.add(clike.ConstOp(properties=number, result_types=[kind]))
         return self.fitted(self.plain(value), kind)
 
     def whole(self, made: SSAValue) -> SSAValue:
         """An expression as a whole number: the bits of a floating-point one."""
         kind = made.type
-        if not isinstance(kind, c.FloatType):
+        if not isinstance(kind, clike.FloatType):
             return made
-        return self.intrinsic("TO_BITS", [made], c.IntType.of(kind.width.data))
+        return self.intrinsic("TO_BITS", [made], clike.IntType.of(kind.width.data))
 
     def fitted(self, made: SSAValue, wanted: Attribute) -> SSAValue:
         """An expression as the kind of number `wanted` is, its bits kept."""
-        if not isinstance(wanted, c.FloatType):
+        if not isinstance(wanted, clike.FloatType):
             return self.whole(made)
-        if isinstance(made.type, c.FloatType):
+        if isinstance(made.type, clike.FloatType):
             return made
         return self.intrinsic("FROM_BITS", [made], wanted)
 
@@ -311,12 +311,12 @@ class Raiser(TreeBuilder, Statements):
         if isinstance(op, CALLS):
             return self.call(op)
         if isinstance(op, high.MemberOp):
-            return self.address(self.member(op, c.IntType.of(8 * op.size.data)))
+            return self.address(self.member(op, clike.IntType.of(8 * op.size.data)))
         if isinstance(op, high.FieldAccessOp):
-            kind = c.IntType.of(bits)
+            kind = clike.IntType.of(bits)
             return self.binary("+", self.value(op.base), self.const(op.offset.data, bits), kind)
         if isinstance(op, high.ArrayIndexOp):
-            kind = c.IntType.of(bits)
+            kind = clike.IntType.of(bits)
             base = self.value(op.base)
             scaled = self.binary("*", self.value(op.index), self.const(op.scale.data, bits), kind)
             return self.binary("+", base, scaled, kind)
@@ -342,7 +342,7 @@ class Raiser(TreeBuilder, Statements):
         if isinstance(op, high.SymbolOp):
             return self.symbol(op)
         if isinstance(op, high.NamedOp):
-            return self.name(op.text.data, c.IntType.of(bits))
+            return self.name(op.text.data, clike.IntType.of(bits))
         return None
 
     def input(self, op: InputOp) -> SSAValue:
@@ -357,34 +357,34 @@ class Raiser(TreeBuilder, Statements):
             else:
                 number = next(s.index for s in self.language.spaces if s.name == space)
                 text = f"in_{self.language.register_name(number, offset, size) or hex(offset)}"
-            return self.name(text, c.IntType.of(bits))
+            return self.name(text, clike.IntType.of(bits))
         if index < len(self.params):
             read = self.read(self.params[index].result)
         else:
-            read = self.name(f"param_{index + 1}", c.IntType.of(bits))
+            read = self.name(f"param_{index + 1}", clike.IntType.of(bits))
         if 8 * size >= self.widest[index]:
             return read
-        cut = self.cast(c.IntType.of(bits), self.whole(read))
-        return self.fitted(cut, c.FloatType.of(bits)) if self.gives_real(op) else cut
+        cut = self.cast(clike.IntType.of(bits), self.whole(read))
+        return self.fitted(cut, clike.FloatType.of(bits)) if self.gives_real(op) else cut
 
     def symbol(self, op: high.SymbolOp) -> SSAValue:
         """A string, a function or an address in a global."""
         if op.text is not None:
-            kind = c.PointerType(c.IntType.of(8))
-            return self.add(c.StringOp(properties={"text": op.text}, result_types=[kind]))
+            kind = clike.PointerType(clike.IntType.of(8))
+            return self.add(clike.StringOp(properties={"text": op.text}, result_types=[kind]))
         if self.context.analysis.program.function_at(op.address.data) is not None:
             return self.known(op, 0, CODE)
         start = self.start_of(op)
         if op.offset is None or not op.offset.data:
             return start
-        number = c.IntType.of(bits_of(op.result))
+        number = clike.IntType.of(bits_of(op.result))
         far = self.const(op.offset.data, number.bits.data)
         return self.binary("+", self.cast(number, start), far, number)
 
     def known(self, op: high.SymbolOp, offset: int, kind: Attribute) -> SSAValue:
         """The name of what the program has `offset` bytes before the address `op` gives."""
         properties = {"text": op.symbol, "address": IntAttr(op.address.data - offset)}
-        return self.add(c.NameOp(properties=properties, result_types=[kind]))
+        return self.add(clike.NameOp(properties=properties, result_types=[kind]))
 
     def start_of(self, op: high.SymbolOp) -> SSAValue:
         """The address of the global an address is in, which is the name of an array and `&`
@@ -392,23 +392,25 @@ class Raiser(TreeBuilder, Statements):
         offset = 0 if op.offset is None else op.offset.data
         size = 1 if op.size is None else op.size.data
         if size in SCALARS:
-            return self.address(self.known(op, offset, c.LValueType(c.IntType.of(8 * size))))
-        held = c.ArrayType(c.IntType.of(8), IntAttr(size))
-        return self.read(self.known(op, offset, c.LValueType(held)))
+            return self.address(
+                self.known(op, offset, clike.LValueType(clike.IntType.of(8 * size)))
+            )
+        held = clike.ArrayType(clike.IntType.of(8), IntAttr(size))
+        return self.read(self.known(op, offset, clike.LValueType(held)))
 
     def part(self, op: high.SymbolOp, kind: Attribute, bits: int) -> SSAValue:
         """The `kind`, `bits` wide, at an address in a global, as a place."""
         offset = 0 if op.offset is None else op.offset.data
         size = bits // 8 if op.size is None else op.size.data
-        if 8 * size == bits and size in SCALARS and isinstance(kind, c.IntType):
-            return self.known(op, offset, c.LValueType(kind))
-        pointer = c.PointerType(kind)
+        if 8 * size == bits and size in SCALARS and isinstance(kind, clike.IntType):
+            return self.known(op, offset, clike.LValueType(kind))
+        pointer = clike.PointerType(kind)
         index, over = divmod(offset, bits // 8)
         if not index or over:
             return self.deref(self.cast(pointer, self.symbol(op)))
         base = self.cast(pointer, self.start_of(op))
         operands = [base, self.const(index, 32)]
-        return self.add(c.SubscriptOp(operands=operands, result_types=[c.LValueType(kind)]))
+        return self.add(clike.SubscriptOp(operands=operands, result_types=[clike.LValueType(kind)]))
 
     def computed(self, op: Compute, bits: int) -> SSAValue:
         name = OPCODES[opcode_of(op) or 0]
@@ -423,15 +425,15 @@ class Raiser(TreeBuilder, Statements):
         if name == "INT_ZEXT":
             inner = self.unsigned(first)
             # A value widened with zeros fits in the next width C has.
-            kind = c.IntType.of(whole(bits))
+            kind = clike.IntType.of(whole(bits))
             return inner if inner.type == kind else self.cast(kind, inner)
         if name == "INT_SEXT":
-            return self.cast(c.IntType.of(bits, True), self.signed(first))
+            return self.cast(clike.IntType.of(bits, True), self.signed(first))
         if name == "SUBPIECE":
-            return self.cast(c.IntType.of(bits), self.cut(first, constant(inputs[1]) or 0))
+            return self.cast(clike.IntType.of(bits), self.cut(first, constant(inputs[1]) or 0))
         if name == "PIECE":
             # The two pieces fit in the next width C has.
-            kind = c.IntType.of(whole(bits))
+            kind = clike.IntType.of(whole(bits))
             high = self.binary(
                 "<<",
                 self.cast(kind, self.unsigned(first)),
@@ -444,17 +446,17 @@ class Raiser(TreeBuilder, Statements):
         if name == "BOOL_NEGATE":
             return self.condition(first, True)
         # Everything else is written as a call of the operation's name.
-        return self.intrinsic(name, [self.value(value) for value in inputs], c.IntType.of(bits))
+        return self.intrinsic(name, [self.value(value) for value in inputs], clike.IntType.of(bits))
 
     def on_reals(self, name: str, inputs: Sequence[SSAValue], bits: int) -> SSAValue:
         """An operation on floating-point numbers, or one that makes a number one."""
-        kind: Attribute = c.FloatType.of(bits)
+        kind: Attribute = clike.FloatType.of(bits)
         first = inputs[0]
         if name in OPERATORS:
             symbol = OPERATORS[name][0]
             compares = symbol in OPPOSITE
             left, right = self.real(first), self.real(inputs[1])
-            return self.binary(symbol, left, right, c.BOOL if compares else kind, compares)
+            return self.binary(symbol, left, right, clike.BOOL if compares else kind, compares)
         if name == "INT2FLOAT":
             # A number widened from an unsigned one has no sign to read.
             unsigned = first in self.inline and match(first, "INT_ZEXT") is not None
@@ -462,16 +464,16 @@ class Raiser(TreeBuilder, Statements):
         if name == "FLOAT2FLOAT":
             return self.cast(kind, self.real(first))
         if name == "TRUNC":
-            return self.cast(c.IntType.of(bits, True), self.real(first))
+            return self.cast(clike.IntType.of(bits, True), self.real(first))
         if name == "FLOAT_NEG":
             return self.unary("-", self.real(first))
-        return self.intrinsic(name, [self.real(first)], c.BOOL if name == "FLOAT_NAN" else kind)
+        return self.intrinsic(name, [self.real(first)], clike.BOOL if name == "FLOAT_NAN" else kind)
 
     def operator(self, name: str, inputs: Sequence[SSAValue], bits: int) -> SSAValue:
         """A two-input operation C has an operator for."""
         symbol, signed = OPERATORS[name]
         logical = symbol in OPPOSITE or symbol in ("&&", "||")
-        kind = c.BOOL if logical else c.IntType.of(bits, signed)
+        kind = clike.BOOL if logical else clike.IntType.of(bits, signed)
         known = constant(inputs[1])
         if name == "INT_ADD" and known is not None and known >> (bits - 1):
             # Adding a negative constant reads better as a subtraction.
@@ -482,7 +484,7 @@ class Raiser(TreeBuilder, Statements):
         result = self.sides(symbol, signed, inputs, kind)
         if signed and symbol in SIGNED_RESULTS:
             # The result goes back to being an unsigned value.
-            return self.cast(c.IntType.of(bits), result)
+            return self.cast(clike.IntType.of(bits), result)
         return result
 
     def sides(
@@ -509,9 +511,9 @@ class Raiser(TreeBuilder, Statements):
     def unsigned(self, value: SSAValue) -> SSAValue:
         """A value about to be widened with zeros: C copies the sign bit of a signed one."""
         inner = self.value(value)
-        held = c.held(inner)
-        if isinstance(held, c.IntType) and held.signed.data:
-            return self.cast(c.IntType.of(bits_of(value)), inner)
+        held = clike.held(inner)
+        if isinstance(held, clike.IntType) and held.signed.data:
+            return self.cast(clike.IntType.of(bits_of(value)), inner)
         return inner
 
     def signed(self, value: SSAValue) -> SSAValue:
@@ -530,8 +532,8 @@ class Raiser(TreeBuilder, Statements):
             and constant(owner.inputs[1]) == 0
         ):
             # A cut followed by a signed reading is one cast.
-            return self.cast(c.IntType.of(bits, True), self.value(owner.inputs[0]))
-        return self.cast(c.IntType.of(bits, True), self.value(value))
+            return self.cast(clike.IntType.of(bits, True), self.value(owner.inputs[0]))
+        return self.cast(clike.IntType.of(bits, True), self.value(value))
 
     def condition(self, value: SSAValue, negate: bool = False) -> SSAValue:
         """A value as a truth, the other way round when `negate` is set."""
@@ -557,12 +559,12 @@ class Raiser(TreeBuilder, Statements):
             return None
         symbol, signed = OPERATORS[name]
         if symbol in OPPOSITE:
-            return self.sides(OPPOSITE[symbol], signed, owner.inputs, c.BOOL)
+            return self.sides(OPPOSITE[symbol], signed, owner.inputs, clike.BOOL)
         if symbol in ("&&", "||"):
             # De Morgan: the negation moves inwards and the operator flips.
             left = self.condition(owner.inputs[0], True)
             right = self.condition(owner.inputs[1], True)
-            return self.binary("||" if symbol == "&&" else "&&", left, right, c.BOOL)
+            return self.binary("||" if symbol == "&&" else "&&", left, right, clike.BOOL)
         return None
 
     # Memory
@@ -570,24 +572,24 @@ class Raiser(TreeBuilder, Statements):
     def place(self, address: SSAValue, bits: int, real: bool = False) -> SSAValue:
         """The place of the `bits` wide thing at an address."""
         owner = address.owner
-        kind: Attribute = c.FloatType.of(bits) if real else c.IntType.of(bits)
+        kind: Attribute = clike.FloatType.of(bits) if real else clike.IntType.of(bits)
         if isinstance(owner, high.VarOp) and not self.is_array(owner):
             place = self.local(owner)
             if 8 * owner.size.data == bits:
                 return place
         if isinstance(owner, high.MemberOp) and 8 * owner.size.data == bits:
             if owner.alias.data:
-                return self.name(owner.alias.data, c.LValueType(kind))
+                return self.name(owner.alias.data, clike.LValueType(kind))
             return self.member(owner, kind)
         if isinstance(owner, high.SymbolOp) and owner.text is None:
             return self.part(owner, kind, bits)
         if isinstance(owner, high.ArrayIndexOp) and 8 * owner.scale.data == bits:
-            base = self.cast(c.PointerType(kind), self.value(owner.base))
+            base = self.cast(clike.PointerType(kind), self.value(owner.base))
             index = self.index(owner.index)
             return self.add(
-                c.SubscriptOp(operands=[base, index], result_types=[c.LValueType(kind)])
+                clike.SubscriptOp(operands=[base, index], result_types=[clike.LValueType(kind)])
             )
-        return self.deref(self.cast(c.PointerType(kind), self.value(address)))
+        return self.deref(self.cast(clike.PointerType(kind), self.value(address)))
 
     def member(self, op: high.MemberOp, kind: Attribute) -> SSAValue:
         """The field of the structure `op`'s base points at, as a place: `p->f`, or
@@ -595,16 +597,20 @@ class Raiser(TreeBuilder, Statements):
         element = op.base.owner
         if isinstance(element, high.ArrayIndexOp):
             base = self.value(element.base)
-            held = base.type.pointee if isinstance(base.type, c.PointerType) else c.VoidType()
+            held = (
+                base.type.pointee if isinstance(base.type, clike.PointerType) else clike.VoidType()
+            )
             at = [base, self.index(element.index)]
-            structure = self.add(c.SubscriptOp(operands=at, result_types=[c.LValueType(held)]))
+            structure = self.add(
+                clike.SubscriptOp(operands=at, result_types=[clike.LValueType(held)])
+            )
         else:
             structure = self.deref(self.value(op.base))
         return self.add(
-            c.MemberOp(
+            clike.MemberOp(
                 operands=[structure],
                 properties={"field": op.field},
-                result_types=[c.LValueType(kind)],
+                result_types=[clike.LValueType(kind)],
             )
         )
 
@@ -634,16 +640,18 @@ class Raiser(TreeBuilder, Statements):
             assert isinstance(op, CallOtherOp)
             callee, arguments = op.userop.data, list(op.inputs)
         written = [*target, *self.arguments(op, callee, arguments)]
-        kind: Attribute = c.VoidType()
+        kind: Attribute = clike.VoidType()
         if self.gives_real(op):
-            kind = c.FloatType.of(bits_of(op.results[0]))
+            kind = clike.FloatType.of(bits_of(op.results[0]))
         elif op.results:
             found = called_as(self.context.analysis.program, callee or "")
-            kind = c.IntType.of(bits_of(op.results[0]), bool(found.get("return_signed")))
+            kind = clike.IntType.of(bits_of(op.results[0]), bool(found.get("return_signed")))
         properties: dict[str, Attribute] = {} if callee is None else {"callee": StringAttr(callee)}
         if self.unchanging(op):
             properties["pure"] = IntAttr(1)
-        return self.add(c.CallOp(operands=[written], properties=properties, result_types=[kind]))
+        return self.add(
+            clike.CallOp(operands=[written], properties=properties, result_types=[kind])
+        )
 
     def unchanging(self, op: Operation) -> bool:
         """Whether a call is of another of the program's functions that, by its own C,
@@ -672,12 +680,12 @@ class Raiser(TreeBuilder, Statements):
                 written.append(self.real(argument))
                 continue
             text = spelled(named.get(index), argument)
-            kind = c.IntType.of(bits_of(argument))
+            kind = clike.IntType.of(bits_of(argument))
             written.append(self.value(argument) if text is None else self.name(text, kind))
         if callee == "atomic_compare_exchange_strong":
             # C wants the expected value in a place it can write what it found to.
-            kind = c.LValueType(c.IntType.of(bits_of(arguments[1])))
-            made = self.add(c.CompoundOp(operands=[written[1]], result_types=[kind]))
+            kind = clike.LValueType(clike.IntType.of(bits_of(arguments[1])))
+            made = self.add(clike.CompoundOp(operands=[written[1]], result_types=[kind]))
             written[1] = self.address(made)
         return written
 
@@ -689,14 +697,14 @@ class Raiser(TreeBuilder, Statements):
         self.expressions = block
         assignment = self.assignment(place, value)
         self.expressions = outer
-        self.emit(c.ExprOp(regions=[self.region(block, assignment)]))
+        self.emit(clike.ExprOp(regions=[self.region(block, assignment)]))
 
     def kept(self, op: Operation) -> None:
         """Assign what `op` works out to its variable, when it has one of its own."""
         result = op.results[0] if op.results else None
         if result is not None and result not in self.inline and result.uses:
             place = self.variable(result)
-            block, value = self.built(lambda: self.fitted(self.written(op), c.held(place)))
+            block, value = self.built(lambda: self.fitted(self.written(op), clike.held(place)))
             self.assigned(place, block, value)
 
     def statement(self, op: Operation) -> None:
@@ -723,7 +731,7 @@ class Raiser(TreeBuilder, Statements):
         elif isinstance(op, BranchIndOp):
             label = {"label": StringAttr("")}
             target = self.expressed(partial(self.value, op.target))
-            self.emit(c.GotoOp(properties=label, regions=[target]))
+            self.emit(clike.GotoOp(properties=label, regions=[target]))
         elif isinstance(op, cf.BranchOp | cf.ConditionalBranchOp | cf.SwitchOp):
             self.jump(op)
         else:
@@ -735,21 +743,21 @@ class Raiser(TreeBuilder, Statements):
             self.compute(partial(self.call, op))
             return
         place = self.variable(used[0])
-        self.compute(lambda: self.assignment(place, self.fitted(self.call(op), c.held(place))))
+        self.compute(lambda: self.assignment(place, self.fitted(self.call(op), clike.held(place))))
         for extra in used[1:]:
             block, value = self.built(partial(self.undefined, bits_of(extra)))
             self.assigned(self.variable(extra), block, value)
 
     def returned(self, op: ReturnOp) -> None:
         if not op.values:
-            self.emit(c.ReturnOp(regions=[Region()]))
+            self.emit(clike.ReturnOp(regions=[Region()]))
         elif not is_poison(op.values[0]) or op.parent_block() is not self.only:
             # Nothing is said of a value nobody set, but where more follows the way out counts.
             read = self.value if op.returns_real is None else self.real
-            self.emit(c.ReturnOp(regions=[self.expressed(partial(read, op.values[0]))]))
+            self.emit(clike.ReturnOp(regions=[self.expressed(partial(read, op.values[0]))]))
 
     def copied(self, target: SSAValue, source: SSAValue) -> SSAValue:
-        if isinstance(c.held(self.variable(target)), c.FloatType):
+        if isinstance(clike.held(self.variable(target)), clike.FloatType):
             return self.real(source)
         known = constant(source)
         if known is not None and self.is_signed(target):
@@ -772,7 +780,7 @@ class Raiser(TreeBuilder, Statements):
             place = self.variable(target)
             block, value = self.built(partial(self.copied, target, source))
             owner = value.owner
-            if isinstance(owner, c.ReadOp) and owner.place is place:
+            if isinstance(owner, clike.ReadOp) and owner.place is place:
                 block.erase()  # Its read would still count as a use of the variable.
             else:
                 pending.append(Copy(place, block, value, self.onward(target)))
@@ -835,12 +843,12 @@ class Raiser(TreeBuilder, Statements):
             # After a fork the same code runs twice; the test tells which copy this is.
             for block, side in ((then, sides[0]), (otherwise, sides[1])):
                 text = StringAttr(f"in the {side} process")
-                prepend(block, c.CommentOp(properties={"text": text}))
+                prepend(block, clike.CommentOp(properties={"text": text}))
         negate = then.first_op is None
         if negate:
             then, otherwise = otherwise, Block()
         made = self.expressed(partial(test, negate))
-        self.emit(c.IfOp(regions=[made, Region(then), Region(otherwise)]))
+        self.emit(clike.IfOp(regions=[made, Region(then), Region(otherwise)]))
 
     def switch(self, op: scf.IndexSwitchOp) -> None:
         if tuple(op.cases.get_values()) == (0,):
@@ -850,10 +858,10 @@ class Raiser(TreeBuilder, Statements):
         cases = []
         for region in op.case_regions:
             case = self.nested(region, op.results)
-            case.add_op(c.BreakOp())
+            case.add_op(clike.BreakOp())
             cases.append(Region(case))
         default = Region(self.nested(op.default_region, op.results))
-        self.emit(c.SwitchOp(properties=numbers, regions=[test, default, cases]))
+        self.emit(clike.SwitchOp(properties=numbers, regions=[test, default, cases]))
 
     def choice(self, op: cf.SwitchOp | scf.IndexSwitchOp) -> tuple[Region, dict[str, Attribute]]:
         """What a `switch` goes by, and the number of each case."""
@@ -873,7 +881,7 @@ class Raiser(TreeBuilder, Statements):
             then, otherwise = otherwise, Block()
         flag = partial(self.value, op.arg)
         test = self.expressed(lambda: self.unary("!", flag()) if negate else flag())
-        self.emit(c.IfOp(regions=[test, Region(then), Region(otherwise)]))
+        self.emit(clike.IfOp(regions=[test, Region(then), Region(otherwise)]))
 
     def loop(self, op: scf.WhileOp) -> None:
         found = identity_loop(op)
@@ -892,7 +900,7 @@ class Raiser(TreeBuilder, Statements):
             tests.append(self.closing_test(closing, carried))
 
         body = self.collected(turn)
-        self.emit(c.DoOp(regions=[Region(body), tests[0]]))
+        self.emit(clike.DoOp(regions=[Region(body), tests[0]]))
 
     def closing_test(self, closing: scf.ConditionOp, carried: Sequence[SSAValue]) -> Region:
         """The test of a loop that tests after it works, made before the copies that end
@@ -902,7 +910,7 @@ class Raiser(TreeBuilder, Statements):
         moving = [self.variable(t) for t, v in handed if not is_poison(v) and v is not t]
         if any(mentions(block, place) for place in moving):
             # The copies below would change what the test reads.
-            kept = self.fresh(c.BOOL)
+            kept = self.fresh(clike.BOOL)
             self.assigned(kept, block, test)
             block, test = self.built(partial(self.read, kept))
         self.copies(handed)
@@ -925,12 +933,12 @@ class Raiser(TreeBuilder, Statements):
         else:
             # The work before the test, and on the way out the copies the loop leaves with.
             test = self.expressed(partial(self.const, 1, 32))
-            leaving.add_op(c.BreakOp())
+            leaving.add_op(clike.BreakOp())
             done = self.expressed(partial(self.condition, closing.operands[0], True))
-            head.add_op(c.IfOp(regions=[done, Region(leaving), Region(Block())]))
+            head.add_op(clike.IfOp(regions=[done, Region(leaving), Region(Block())]))
         moved(entering, head)
         moved(work, head)
-        self.emit(c.WhileOp(regions=[test, Region(head)]))
+        self.emit(clike.WhileOp(regions=[test, Region(head)]))
 
     def handed_on(self, targets: Sequence[SSAValue], values: Sequence[SSAValue]) -> Block:
         """The copies of `values` to those of `targets` that are read, as statements."""
@@ -946,13 +954,13 @@ class Raiser(TreeBuilder, Statements):
     def blocks(self, region: Region) -> None:
         for index, block in enumerate(region.blocks):
             if index:
-                self.emit(c.LabelOp(properties={"label": StringAttr(self.label(block))}))
+                self.emit(clike.LabelOp(properties={"label": StringAttr(self.label(block))}))
             self.body(block)
 
     def go(self, block: Block, values: Sequence[SSAValue]) -> None:
         self.copies(list(zip(block.args, values, strict=True)))
         label = {"label": StringAttr(self.label(block))}
-        self.emit(c.GotoOp(properties=label, regions=[Region()]))
+        self.emit(clike.GotoOp(properties=label, regions=[Region()]))
 
     def jump(self, op: Operation) -> None:
         if isinstance(op, cf.BranchOp):
@@ -961,7 +969,7 @@ class Raiser(TreeBuilder, Statements):
             test = self.expressed(partial(self.condition, op.cond))
             then = self.collected(partial(self.go, op.then_block, op.then_arguments))
             otherwise = self.collected(partial(self.go, op.else_block, op.else_arguments))
-            self.emit(c.IfOp(regions=[test, Region(then), Region(otherwise)]))
+            self.emit(clike.IfOp(regions=[test, Region(then), Region(otherwise)]))
         elif isinstance(op, cf.SwitchOp):
             self.switched(op)
 
@@ -975,7 +983,7 @@ class Raiser(TreeBuilder, Statements):
             cases.append(Region(self.collected(partial(self.go, block, handed))))
             taken += size
         default = Region(self.collected(partial(self.go, op.default_block, op.default_operands)))
-        self.emit(c.SwitchOp(properties=numbers, regions=[test, default, cases]))
+        self.emit(clike.SwitchOp(properties=numbers, regions=[test, default, cases]))
 
     # The whole function
 
@@ -984,13 +992,13 @@ class Raiser(TreeBuilder, Statements):
             (op.values[0] for op in ops if isinstance(op, ReturnOp) and op.values), None
         )
         if returned is None:
-            return c.VoidType()
+            return clike.VoidType()
         signature = self.context.notes.get("signature", {})
         if signature.get("returns_real"):
-            return c.FloatType.of(bits_of(returned))
-        return c.IntType.of(bits_of(returned), bool(signature.get("return_signed")))
+            return clike.FloatType.of(bits_of(returned))
+        return clike.IntType.of(bits_of(returned), bool(signature.get("return_signed")))
 
-    def raised(self) -> c.FuncOp:
+    def raised(self) -> clike.FuncOp:
         region = self.function.body
         ops = ops_of(region)
         self.classify(ops)
@@ -1001,4 +1009,4 @@ class Raiser(TreeBuilder, Statements):
         body = Block([*self.params, *self.declared])
         moved(statements, body)
         properties = {"sym_name": self.function.sym_name, "returns": self.returns(ops)}
-        return c.FuncOp(properties=properties, regions=[Region(body)])
+        return clike.FuncOp(properties=properties, regions=[Region(body)])

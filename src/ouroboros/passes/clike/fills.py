@@ -18,7 +18,7 @@ from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Block, Operation, SSAValue
 from xdsl.rewriter import Rewriter
 
-from ouroboros.dialects import c
+from ouroboros.dialects import clike
 from ouroboros.passes.clike.build import TreeBuilder
 from ouroboros.passes.clike.counted import copy_of, positive, times
 from ouroboros.passes.clike.evaluate import fit
@@ -41,38 +41,40 @@ class Fill(NamedTuple):
     size: int
 
 
-def counts_up(loop: c.ForOp) -> tuple[SSAValue, SSAValue] | None:
+def counts_up(loop: clike.ForOp) -> tuple[SSAValue, SSAValue] | None:
     """The `i` and the `n` of `for (i = 0; i < n; i++)`, where no loop uses that `i` later and
     `n` is not below 0."""
     if not all(part.blocks for part in (loop.init, loop.cond, loop.step)):
         return None
     begin, test, step = (expression(part) for part in (loop.init, loop.cond, loop.step))
-    if not isinstance(begin, c.AssignOp) or not isinstance(step, c.StepOp):
+    if not isinstance(begin, clike.AssignOp) or not isinstance(step, clike.StepOp):
         return None
     if begin.op.data or number(begin.value) != 0:
         return None
     index = step.place
-    if begin.place is not index or step.op.data != "+" or not isinstance(test, c.BinaryOp):
+    if begin.place is not index or step.op.data != "+" or not isinstance(test, clike.BinaryOp):
         return None
     if test.op.data != "<" or not reads(test.lhs, index):
         return None
     if any(not loop.is_ancestor(use.operation) for use in index.uses):
         return None
-    kind = c.bare(test.rhs.type)
-    whole = isinstance(kind, c.IntType) and (number(test.rhs) is not None or not kind.signed.data)
+    kind = clike.bare(test.rhs.type)
+    whole = isinstance(kind, clike.IntType) and (
+        number(test.rhs) is not None or not kind.signed.data
+    )
     return (index, test.rhs) if whole else None
 
 
 def element_of(place: SSAValue, index: SSAValue, size: int) -> SSAValue | None:
     """Where the array starts of which `place` is the element `index` counts to."""
     owner = place.owner
-    if isinstance(owner, c.SubscriptOp):
+    if isinstance(owner, clike.SubscriptOp):
         return owner.base if reads(owner.index, index) else None
-    if not isinstance(owner, c.DerefOp):
+    if not isinstance(owner, clike.DerefOp):
         return None
     address = uncast(owner.pointer)
     total = address.owner
-    if not isinstance(total, c.BinaryOp) or total.op.data != "+" or bits(address) != 64:
+    if not isinstance(total, clike.BinaryOp) or total.op.data != "+" or bits(address) != 64:
         return None
     for start, rest in ((total.lhs, total.rhs), (total.rhs, total.lhs)):
         counted = times(rest, size)
@@ -81,27 +83,27 @@ def element_of(place: SSAValue, index: SSAValue, size: int) -> SSAValue | None:
     return None
 
 
-def fixed(value: SSAValue, loop: c.ForOp) -> bool:
+def fixed(value: SSAValue, loop: clike.ForOp) -> bool:
     """Whether a value is the same on every turn of a loop, and can be worked out before it."""
     ops = tree(value)
     return always_works(ops) and all(
-        not isinstance(op, c.ReadOp)
-        or isinstance(c.held(op.place), c.ArrayType)
+        not isinstance(op, clike.ReadOp)
+        or isinstance(clike.held(op.place), clike.ArrayType)
         or (variable(op.place) and not sets(op.place, loop))
         for op in ops
     )
 
 
-def numbers_read(function: c.FuncOp) -> None:
+def numbers_read(function: clike.FuncOp) -> None:
     """Read the number a variable is given once and for all where the variable is read: how
     often a loop goes round, whose count nothing steps once the loop has an index."""
-    for local in [op for op in function.walk() if isinstance(op, c.LocalOp)]:
+    for local in [op for op in function.walk() if isinstance(op, clike.LocalOp)]:
         users = [use.operation for use in local.result.uses]
-        sets = [op for op in users if not isinstance(op, c.ReadOp)]
+        sets = [op for op in users if not isinstance(op, clike.ReadOp)]
         given = given_once(sets[0]) if len(sets) == 1 else None
-        if given is None or given.result.type != c.held(local.result):
+        if given is None or given.result.type != clike.held(local.result):
             continue
-        for read in [op for op in users if isinstance(op, c.ReadOp)]:
+        for read in [op for op in users if isinstance(op, clike.ReadOp)]:
             reader = next(iter(read.result.uses)).operation
             Rewriter.replace_op(read, given.clone())
             multiplied(reader)
@@ -111,24 +113,24 @@ def numbers_read(function: c.FuncOp) -> None:
         Rewriter.erase_op(local)
 
 
-def given_once(op: Operation) -> c.ConstOp | None:
+def given_once(op: Operation) -> clike.ConstOp | None:
     """The number a statement gives a variable, and does nothing else."""
     assign = assignment(op.parent_op())
-    if assign is not op or not isinstance(assign, c.AssignOp) or assign.op.data:
+    if assign is not op or not isinstance(assign, clike.AssignOp) or assign.op.data:
         return None
     given = assign.value.owner
-    return given if isinstance(given, c.ConstOp) else None
+    return given if isinstance(given, clike.ConstOp) else None
 
 
 def multiplied(op: Operation) -> None:
     """Work out a product of two numbers."""
-    if isinstance(op, c.BinaryOp) and op.op.data == "*":
+    if isinstance(op, clike.BinaryOp) and op.op.data == "*":
         sides = number(op.lhs), number(op.rhs)
-        kind = c.bare(op.result.type)
-        if sides[0] is not None and sides[1] is not None and isinstance(kind, c.IntType):
+        kind = clike.bare(op.result.type)
+        if sides[0] is not None and sides[1] is not None and isinstance(kind, clike.IntType):
             whole = fit(sides[0] * sides[1], (kind.bits.data, bool(kind.signed.data), 0))
             value = {"value": IntAttr(whole)}
-            Rewriter.replace_op(op, c.ConstOp(properties=value, result_types=[op.result.type]))
+            Rewriter.replace_op(op, clike.ConstOp(properties=value, result_types=[op.result.type]))
 
 
 def homes(address: SSAValue, seen: Set[SSAValue] = frozenset()) -> set[SSAValue | str | None]:
@@ -136,20 +138,20 @@ def homes(address: SSAValue, seen: Set[SSAValue] = frozenset()) -> set[SSAValue 
     for what is not known. A pointer stays in the array it was made in, unless the distance
     between two is added to it."""
     owner = uncast(address).owner
-    if isinstance(owner, c.BinaryOp) and owner.op.data in ("+", "-"):
+    if isinstance(owner, clike.BinaryOp) and owner.op.data in ("+", "-"):
         found, others = homes(owner.lhs, seen), homes(owner.rhs, seen)
         if others == {None}:
             return found
         return others if found == {None} and owner.op.data == "+" else found | others
-    if not isinstance(owner, c.ReadOp):
+    if not isinstance(owner, clike.ReadOp):
         return {None}
     place = owner.place
-    if isinstance(c.held(place), c.ArrayType):
+    if isinstance(clike.held(place), clike.ArrayType):
         named = place.owner
-        return {named.text.data if isinstance(named, c.NameOp) else place}
-    if not variable(place) or isinstance(place.owner, c.ParamOp) or place in seen:
+        return {named.text.data if isinstance(named, clike.NameOp) else place}
+    if not variable(place) or isinstance(place.owner, clike.ParamOp) or place in seen:
         return {None}
-    sets = [op for use in place.uses if isinstance(op := use.operation, c.AssignOp)]
+    sets = [op for use in place.uses if isinstance(op := use.operation, clike.AssignOp)]
     began = [
         op.value
         for op in sets
@@ -160,7 +162,7 @@ def homes(address: SSAValue, seen: Set[SSAValue] = frozenset()) -> set[SSAValue 
 
 def read_in(value: SSAValue) -> list[SSAValue]:
     """What an expression reads."""
-    return [op.result for op in tree(value) if isinstance(op, c.ReadOp)]
+    return [op.result for op in tree(value) if isinstance(op, clike.ReadOp)]
 
 
 def apart(a: SSAValue, b: SSAValue) -> bool:
@@ -169,16 +171,16 @@ def apart(a: SSAValue, b: SSAValue) -> bool:
     return None not in found | others and not found & others
 
 
-def fill_of(loop: c.ForOp) -> Fill | None:
+def fill_of(loop: clike.ForOp) -> Fill | None:
     """What a loop does, where that is to set each element of an array to one value, or to
     copy it from another array."""
     counted = counts_up(loop)
-    assign = assignment(c.lone(loop.body.block))
+    assign = assignment(clike.lone(loop.body.block))
     if counted is None or assign is None:
         return None
     index, count = counted
-    kind = c.bare(c.held(assign.place))
-    width = kind.bits.data if isinstance(kind, c.IntType) else 0
+    kind = clike.bare(clike.held(assign.place))
+    width = kind.bits.data if isinstance(kind, clike.IntType) else 0
     if not width or width % 8:
         return None
     start = element_of(assign.place, index, width // 8)
@@ -197,11 +199,13 @@ def copied_from(value: SSAValue, index: SSAValue, start: SSAValue) -> SSAValue |
     """Where the array starts of which `value` is the element `index` counts to, where that is
     another array than the one at `start`."""
     read = value.owner
-    found = element_of(read.place, index, bits(value) // 8) if isinstance(read, c.ReadOp) else None
+    found = (
+        element_of(read.place, index, bits(value) // 8) if isinstance(read, clike.ReadOp) else None
+    )
     return found if found is not None and apart(start, found) else None
 
 
-def filled(loop: c.ForOp) -> Block | None:
+def filled(loop: clike.ForOp) -> Block | None:
     """Write a loop that sets each element of an array as a `memset`, or as a `memcpy` where
     they are those of another; gives the block it is in."""
     found = fill_of(loop)
@@ -218,9 +222,9 @@ def filled(loop: c.ForOp) -> Block | None:
 
     def pointed(address: SSAValue) -> SSAValue:
         start = copied(uncast(address))
-        if isinstance(c.bare(start.type), c.PointerType):
+        if isinstance(clike.bare(start.type), clike.PointerType):
             return start
-        return made.cast(c.PointerType(c.VoidType()), start)
+        return made.cast(clike.PointerType(clike.VoidType()), start)
 
     def set_to() -> SSAValue:
         if found.callee == "memcpy":
@@ -233,17 +237,17 @@ def filled(loop: c.ForOp) -> Block | None:
         if much is not None:
             size = made.const(much * found.size, 64)
         else:
-            size = made.cast(c.IntType.of(64), copied(found.count))
+            size = made.cast(clike.IntType.of(64), copied(found.count))
             if found.size > 1:
                 size = made.binary("*", size, made.const(found.size, 64), size.type)
         properties = {"callee": StringAttr(found.callee)}
-        operands, kinds = [[start, value, size]], [c.PointerType(c.VoidType())]
-        return made.add(c.CallOp(operands=operands, properties=properties, result_types=kinds))
+        operands, kinds = [[start, value, size]], [clike.PointerType(clike.VoidType())]
+        return made.add(clike.CallOp(operands=operands, properties=properties, result_types=kinds))
 
     index = expression(loop.step)
-    assert block is not None and isinstance(index, c.StepOp)
+    assert block is not None and isinstance(index, clike.StepOp)
     place = index.place
-    Rewriter.replace_op(loop, c.ExprOp(regions=[made.expressed(called)]))
-    if not place.uses and isinstance(place.owner, c.LocalOp):
+    Rewriter.replace_op(loop, clike.ExprOp(regions=[made.expressed(called)]))
+    if not place.uses and isinstance(place.owner, clike.LocalOp):
         Rewriter.erase_op(place.owner)
     return block
