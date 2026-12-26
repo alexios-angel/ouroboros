@@ -354,6 +354,17 @@ def last_piece(op: Compute, known: Addresses, begun: Set[tuple[SSAValue, int]]) 
     return whole if whole is not None and whole.address == start else None
 
 
+def item_counted(offset: SSAValue) -> tuple[SSAValue, int | None]:
+    """The index in how far something is into an array, and how many bytes each item takes:
+    those of 2, 4, 8 or 16 are counted with a shift as well. None is for no known number."""
+    if times := match(offset, "INT_MULT"):
+        return times[0], constant(times[1])
+    if shifted := match(offset, "INT_LEFT"):
+        bits = constant(shifted[1])
+        return shifted[0], None if bits is None else 1 << min(bits, 31)
+    return offset, 1
+
+
 def name_bases(region: Region, known: Addresses, pointer: int) -> bool:
     """Name each address an index is added to that lies right before an object it is one of."""
     changed = False
@@ -372,13 +383,11 @@ def name_bases(region: Region, known: Addresses, pointer: int) -> bool:
         address = constant(op.operands[1])
         if address is None or size_of(op.result) != pointer or constant(op.operands[0]):
             continue
-        times = match(op.operands[0], "INT_MULT")
-        step = constant(times[1]) if times else 1
+        count, step = item_counted(op.operands[0])
         # What is counted down from an address is before it.
         if step is None or step >> 31 or match(op.operands[0], "INT_2COMP"):
             continue
-        letter = is_letter(times[0] if times else op.operands[0])
-        whole = known.counted_from(address, step, letter) or last_piece(op, known, begun)
+        whole = known.counted_from(address, step, is_letter(count)) or last_piece(op, known, begun)
         if whole is not None:
             named = high.SymbolOp.build(
                 properties={"address": IntAttr(address), **known.part(whole, address)},

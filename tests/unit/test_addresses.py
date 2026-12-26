@@ -190,27 +190,31 @@ def test_no_address_is_counted_from_what_the_start_up_code_brings(tmp_path: Path
         assert found is not None and found.address == 0x200D
 
 
-def indexed(address: int, times: int) -> Block:
-    """A block that adds `times` its argument to `address`, last of all."""
+def indexed(address: int, times: int, by_way_of: str = "INT_MULT") -> Block:
+    """A block that adds `times` its argument, or it shifted by as much, to `address`, last
+    of all."""
     block = Block(arg_types=[int_type(8)])
     base, by = ConstOp.of(address, 8), ConstOp.of(times % (1 << 64), 8)
     index: SSAValue = block.args[0]
     block.add_ops([base, by])
     if times != 1:
         inputs = [index] if times == -1 else [index, by.result]
-        name = "INT_2COMP" if times == -1 else "INT_MULT"
+        name = "INT_2COMP" if times == -1 else by_way_of
         block.add_op(scaled := compute(OPCODE_NUMBERS[name], inputs, 8))
         index = scaled.result
     block.add_op(compute(INT_ADD, [index, base.result], 8))
     return block
 
 
-@pytest.mark.parametrize(("times", "step"), [(1, 1), (4, 4), (-4, None), (-1, None)])
+@pytest.mark.parametrize(
+    ("times", "step", "shifted"),
+    [(1, 1, False), (4, 4, False), (-4, None, False), (-1, None, False), (4, 16, True)],
+)
 def test_only_what_an_index_is_added_to_is_counted_from_the_array_after_it(
-    tmp_path: Path, times: int, step: int | None
+    tmp_path: Path, times: int, step: int | None, shifted: bool
 ) -> None:
     whole, steps = Object(0x2010, 0x20, "nums"), []
-    block = indexed(0x200C, times)
+    block = indexed(0x200C, times, "INT_LEFT" if shifted else "INT_MULT")
     with ProgramDB(tmp_path / "data.ouro") as program:
         known = Addresses(
             program, counted_from=lambda _, step, by_letter: steps.append(step) or whole
