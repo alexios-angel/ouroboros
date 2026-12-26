@@ -36,6 +36,7 @@ from ouroboros.passes.c_idioms import jumps
 from ouroboros.passes.c_raise import Raiser
 from ouroboros.passes.c_variables import away
 from ouroboros.passes.cfg_to_scf import successor_edges
+from ouroboros.passes.characters import name_characters
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.dominance import Dominators, DominatorTree
 from ouroboros.passes.entries import WAYS, entered_twice, single_entries
@@ -595,7 +596,8 @@ def shaped(function: func.FuncOp, context: FunctionContext) -> c.FuncOp | None:
     if any(isinstance(op, BranchIndOp) for op in body.walk()):
         return None
     straighten(body)
-    if follow_stored(body, context.analysis.program) | answer_tests(body) | spell_out(body):
+    told = follow_stored(body, context.analysis.program) | name_characters(body)
+    if told | answer_tests(body) | spell_out(body):
         simplify(body)
         straighten(body)
     while unthread(body):
