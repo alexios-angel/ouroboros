@@ -39,7 +39,7 @@ uint32_t mba_three(uint32_t param_1, uint32_t param_2, uint32_t param_3)
     return param_1 + param_2 + param_3;
 }
 
-uint64_t opaque_even(uint64_t param_1)
+uint64_t opaque_even(void)
 {
     return 1;
 }
@@ -56,6 +56,6 @@ int main(int argc, char **argv)
         local_1 = atoi(argv[1]);
     }
     uint32_t local_2 = argc * 3;
-    printf("%u %u %u %u %lu %u %d %d\n", mba_add(local_1, local_2), mba_sub(local_1, local_2), mba_xor(local_1, local_2), mba_or(local_1, local_2), mba_long((uint64_t)local_1, (uint64_t)local_2), mba_three(local_1, local_2, 5), (uint32_t)opaque_even((uint64_t)local_1), (uint32_t)opaque_square());
+    printf("%u %u %u %u %lu %u %d %d\n", mba_add(local_1, local_2), mba_sub(local_1, local_2), mba_xor(local_1, local_2), mba_or(local_1, local_2), mba_long((uint64_t)local_1, (uint64_t)local_2), mba_three(local_1, local_2, 5), (uint32_t)opaque_even(), (uint32_t)opaque_square());
     return 0;
 }

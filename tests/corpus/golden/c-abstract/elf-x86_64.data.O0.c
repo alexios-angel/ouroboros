@@ -89,7 +89,7 @@ uint32_t max_of(uint32_t *param_1, int32_t param_2)
     return local_1;
 }
 
-int main(int argc, char **argv)
+int main(int argc)
 {
     uint8_t frame_58[40] = "ouroboros";
     uint32_t frame_78[8] = {3, 9, 2, 7, 11, 4};

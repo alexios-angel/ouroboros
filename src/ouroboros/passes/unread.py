@@ -4,6 +4,9 @@ An instruction that sets only the low byte of a register keeps the rest of it. S
 in a loop is made of its own upper part from the turn before, and the first turn's from
 what the caller left there, which makes a parameter of a register nobody passed anything
 in. Where nothing reads that upper part but to carry it on, the value is the byte alone.
+
+Nor is a register a parameter that is only pushed to move the stack pointer. That is known
+once the frame is recovered, which is after the parameters were first counted.
 """
 
 from __future__ import annotations
@@ -46,9 +49,10 @@ class Unread:
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         region = body_of(module)
-        if context.analysis.frontend == "c" or not forget_upper(region):
+        if context.analysis.frontend == "c":
             return
-        simplify(region)
+        if forget_upper(region):
+            simplify(region)
         signature = context.notes.get("signature", {})
         read = registers_read(region, context.notes.get("parameters", []))
         # A floating-point number nothing reads keeps its place among the parameters.

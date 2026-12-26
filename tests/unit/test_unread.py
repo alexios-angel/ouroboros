@@ -35,8 +35,12 @@ def needs_of(*ops: Operation) -> dict[SSAValue, int]:
     return demands(Region(Block([*ops, start, low, reader])))
 
 
-@pytest.mark.parametrize(("code", "count"), [(BYTE, 1), (WHOLE, 2)])
-def test_a_register_only_the_low_byte_of_which_is_read_is_no_parameter(
+# push rcx; mov rax, [rdi]; pop rdx; ret: `rcx` is pushed for the room it takes.
+PUSHED = "51488b075ac3"
+
+
+@pytest.mark.parametrize(("code", "count"), [(BYTE, 1), (WHOLE, 2), (PUSHED, 1)])
+def test_a_register_nothing_reads_all_of_is_no_parameter(
     tmp_path: Path, code: str, count: int
 ) -> None:
     with loaded(tmp_path, code, entry=BASE) as analysis:
