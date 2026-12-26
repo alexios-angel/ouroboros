@@ -128,7 +128,7 @@ def test_a_function_that_gives_nothing_is_left_and_no_way_out_is_added_twice() -
         either(f, f.call("a"), lambda: f.jump(c.BreakOp), lambda: busy(f))
     either(f, f.call("b"), lambda: called(f), lambda: busy(f))
     text = " ".join(f.printed("c_guards").split())
-    assert "if (a()) break; while (t()) { s(); } }" in text
+    assert "while (!a()) { while (t()) { s(); } }" in text
     assert text.endswith("if (b()) { r(); return; } while (t()) { s(); } }")
 
 

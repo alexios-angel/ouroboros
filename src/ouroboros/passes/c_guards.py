@@ -18,6 +18,7 @@ from ouroboros.core.registry import register_pass
 from ouroboros.dialects import c
 from ouroboros.passes.c_flat import holding, whole
 from ouroboros.passes.c_idioms import LOOPS, number, taken, tree, variable
+from ouroboros.passes.c_loops import promoted
 from ouroboros.passes.c_variables import assignment, away, last_calls, swapped
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.cs_parts import depth, nests
@@ -215,3 +216,7 @@ class Guards:
                 guarded(op, ends)
                 ended_early(op)
                 one_more_case(op, ends)
+        # Two tests joined since the loops were written may be all a loop begins with.
+        for op in list(module.walk()):
+            if isinstance(op, c.WhileOp):
+                promoted(op)
