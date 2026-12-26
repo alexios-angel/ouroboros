@@ -42,6 +42,26 @@ def test_an_object_an_index_is_added_to_holds_two_steps_of_it() -> None:
     assert joined(whole_objects({-64: -60, -60: -56}, {-60: {-1}}, 8)) == [(-64, 8)]
 
 
+def test_a_long_array_begins_at_a_boundary_of_the_calling_convention() -> None:
+    def objects(first: int, second: int, stop: int, *steps: int) -> list[tuple[int, int]]:
+        spans = {first: second, second: stop}
+        return joined(whole_objects(spans, {second: {*steps}}, 8, boundary=16))
+
+    # `row[2]` on, of a row that begins at a boundary, as the return address does.
+    assert objects(-88, -80, -40, 4) == [(-88, 48)]
+    assert objects(-104, -88, -40, 4) == [(-104, 16), (-88, 48)]
+    # A short array may begin beside one, and so may what no index is added to.
+    assert objects(-40, -32, -8, 4) == [(-40, 8), (-32, 24)]
+    assert objects(-88, -80, -40) == [(-88, 8), (-80, 40)]
+
+
+def test_only_a_convention_with_the_return_address_on_the_stack_has_the_boundary() -> None:
+    rows = at("row", -88) + at("later", -80) + add("item", "later", "rdi") + store("item", "rdi")
+    rows += called("puts", "row")
+    assert framed(rows) == [(-88, 8), (-80, 80)]
+    assert framed(rows, extra_pop=8) == [(-88, 88)]
+
+
 def add(name: str, *of: str) -> str:
     return f'%{name} = "pcode.int_add"(%{of[0]}, %{of[1]}) : (i64, i64) -> i64\n'
 
@@ -56,7 +76,7 @@ LANGUAGE = SimpleNamespace(
     spaces=[SimpleNamespace(name="register")],
     default_space=SimpleNamespace(bigendian=False),
 )
-POINTER = SimpleNamespace(stack_pointer="RSP")
+POINTER = SimpleNamespace(stack_pointer="RSP", default=SimpleNamespace(extra_pop=0))
 
 
 def gathered(body: str) -> tuple[bool, Region]:
@@ -98,15 +118,16 @@ def test_an_address_put_by_in_a_slot_is_worked_out_whole() -> None:
     assert context.notes["frame"] == [(-120, 120)]
 
 
-def framed(body: str) -> list[tuple[int, int]]:
+def framed(body: str, extra_pop: int = 0) -> list[tuple[int, int]]:
     """The objects of the frame of a function."""
-    return recovered(body)[1]
+    return recovered(body, extra_pop)[1]
 
 
-def recovered(body: str) -> tuple[Region, list[tuple[int, int]]]:
+def recovered(body: str, extra_pop: int = 0) -> tuple[Region, list[tuple[int, int]]]:
     """A function once its frame is recovered, and the objects of that."""
+    given = SimpleNamespace(stack_pointer="RSP", default=SimpleNamespace(extra_pop=extra_pop))
     context: Any = SimpleNamespace(
-        analysis=SimpleNamespace(language=LANGUAGE, conventions=POINTER), notes={}
+        analysis=SimpleNamespace(language=LANGUAGE, conventions=given), notes={}
     )
     region = function(body + back("rax"))
     recover_frame(region, context, lambda _: None)

@@ -41,6 +41,8 @@ from ouroboros.sleigh.types import INT_ADD
 FAR = 1 << 31
 # How long a local array is that compilers begin at an address a register's size divides.
 ARRAY = 16
+# On x86-64, where the return address and an array of that length begin at such addresses.
+CALLED, BOUNDARY = 8, 16
 # How a loop asks whether its pointer is where it ends.
 COMPARED = ("INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL")
 
@@ -253,7 +255,11 @@ def _run(walk: SSAValue, address: SSAValue) -> int:
 
 
 def whole_objects(
-    stops: dict[int, int], steps: dict[int, set[int]], word: int, goes_on: Set[int] = frozenset()
+    stops: dict[int, int],
+    steps: dict[int, set[int]],
+    word: int,
+    goes_on: Set[int] = frozenset(),
+    boundary: int = 1,
 ) -> list[tuple[int, int]]:
     """The objects whose addresses are used, by where each starts and may reach to, as
     (start, extent), those that are parts of one object reaching into each other.
@@ -263,7 +269,11 @@ def whole_objects(
     One that an index is added to is two steps of the index long at the least, and goes on to
     where another array can begin: what is before that is a later row of the same table. One
     that the inside of an object follows is of that object, and as long as it. What is known
-    to go on with the object before it is in `goes_on`."""
+    to go on with the object before it is in `goes_on`.
+
+    Nor does a long array begin beside a `boundary`, counted from before the return address.
+    What an index is added to there is an array, and one of two boundaries is a long one: a
+    shorter one may be followed by what fills it up."""
     ends = set(stops.values())
     found, within = [], {}
     for start in sorted(stops, reverse=True):
@@ -271,7 +281,8 @@ def whole_objects(
         while stop in stops and taken and (stop % word or stop - start < 2 * max(taken)):
             stop = stops[stop]
         inside = min(taken, default=0) < 0 or (stop - start >= ARRAY and start % word != 0)
-        inside |= start in goes_on
+        beside = bool(taken) and (start + CALLED) % boundary != 0
+        inside |= start in goes_on or (beside and stop - start >= 2 * boundary)
         first = start
         if inside and start in ends:
             first, within[start] = start - 1, stop
@@ -280,7 +291,11 @@ def whole_objects(
 
 
 def objects_of(
-    stops: dict[int, int], addresses: dict[SSAValue, int], held: dict[int, int], word: int
+    stops: dict[int, int],
+    addresses: dict[SSAValue, int],
+    held: dict[int, int],
+    word: int,
+    boundary: int = 1,
 ) -> list[tuple[int, int]]:
     """The objects of the frame: those whose addresses are used, by where each may reach to,
     and with them what is `held` in their memory. A loop that fills memory from right after
@@ -290,7 +305,7 @@ def objects_of(
         steps[offset] = steps.get(offset, set()) | steps_from(value)
     cleared = {at + held[at] for value, at in addresses.items() if at in held and _cleared(value)}
     goes_on = {at for value, at in addresses.items() if at in cleared and filled(value)}
-    return joined([*whole_objects(stops, steps, word, goes_on), *held.items()])
+    return joined([*whole_objects(stops, steps, word, goes_on, boundary), *held.items()])
 
 
 def _cleared(address: SSAValue) -> bool:
@@ -438,7 +453,7 @@ class Slots:
             start < offset + size and offset < self.reach(start) for start in sorted(self.escaped)
         )
 
-    def objects(self, word: int) -> list[tuple[int, int]]:
+    def objects(self, word: int, boundary: int = 1) -> list[tuple[int, int]]:
         """What is left in memory, once `into_variables` is done."""
         held = {at: size for at, size in self.direct.items() if self.in_memory(at, size)}
         stops = {at: self.reach(at) for at in self.escaped}
@@ -450,7 +465,7 @@ class Slots:
                 size = max(written(value), filled(value))
                 end = max(at + size, self.walked.get(at, at))
                 stops[at] = max(stops[at], min(end, self.next_of(kept, at)))
-        return objects_of(stops, self.addresses, held, word)
+        return objects_of(stops, self.addresses, held, word, boundary)
 
 
 def into_variables(region: Region, slots: Slots, bigendian: bool) -> None:
@@ -490,6 +505,7 @@ def recover_frame(
         simplify(region)
         slots = Slots(region, pointer, slots.kept)
         into_variables(region, slots, analysis.language.default_space.bigendian)
-    frame = slots.objects(pointer[2])
+    called = analysis.conventions.default.extra_pop == CALLED == pointer[2]
+    frame = slots.objects(pointer[2], BOUNDARY if called else 1)
     name_frame(region, slots.addresses, frame, slots.ends)
     context.notes["frame"] = frame

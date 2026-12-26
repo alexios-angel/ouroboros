@@ -31,6 +31,10 @@ const FAR: i64 = 1 << 31;
 /// How long a local array is that compilers begin at an address a register's
 /// size divides: `ARRAY`.
 const ARRAY: i64 = 16;
+/// On x86-64, where the return address and an array of that length begin at
+/// such addresses.
+const CALLED: i64 = 8;
+const BOUNDARY: i64 = 16;
 
 /// The values that are stack addresses, each with how far it is from the
 /// stack pointer on entry, in the order they were found: the dictionary
@@ -195,6 +199,8 @@ struct Slots {
     kept: BTreeSet<i64>,
     /// How many bytes an address is.
     word: i64,
+    /// What the address of a long array is divided by, or one.
+    boundary: i64,
 }
 
 impl Slots {
@@ -225,12 +231,14 @@ impl Slots {
             }
         }
         let ordered = escaped.union(&kept).copied().collect();
+        let called = conventions.extra_pop == CALLED && conventions.pointer.size == 8;
         Ok(Self {
             direct,
             escaped,
             ordered,
             kept,
             word: i64::from(conventions.pointer.size),
+            boundary: if called { BOUNDARY } else { 1 },
         })
     }
 
@@ -268,6 +276,7 @@ impl Slots {
         for (start, stop) in spans.iter_mut().rev() {
             *stop = within.get(stop).copied().unwrap_or(*stop);
             let mut least = 0;
+            let mut beside = false;
             if let Some((low, high)) = steps.get(start) {
                 least = *low;
                 // An index is added: the object is two steps of it long at
@@ -279,9 +288,13 @@ impl Slots {
                     }
                     *stop = *next;
                 }
+                // An array, where no long one begins.
+                beside = (*start + CALLED) % self.boundary != 0
+                    && stop.saturating_sub(*start) >= 2 * self.boundary;
             }
             let long = stop.saturating_sub(*start) >= ARRAY;
-            let inside = least < 0 || (long && *start % self.word != 0) || goes_on.contains(start);
+            let part = long && *start % self.word != 0;
+            let inside = least < 0 || part || beside || goes_on.contains(start);
             if inside && ends.contains(start) {
                 within.insert(*start, *stop);
                 *start -= 1;
@@ -754,6 +767,7 @@ mod tests {
             ordered: ordered.to_vec(),
             kept: BTreeSet::new(),
             word: 8,
+            boundary: 1,
         };
         let bounded = slots(&[-16, 8], &[-16, -8, 8]);
         assert_eq!(bounded.reach(-16), -8);
@@ -784,6 +798,7 @@ mod tests {
                 ordered: ordered.to_vec(),
                 kept: BTreeSet::new(),
                 word: 8,
+                boundary: 1,
             };
             let nothing = (FxHashMap::default(), BTreeSet::new());
             slots.objects(&steps, &nothing.0, &nothing.1).unwrap()
@@ -801,6 +816,36 @@ mod tests {
         assert_eq!(objects(&[-88, -80, -40], &[-88, -80, -40, 0]), [(-88, 88)]);
         assert_eq!(objects(&[-64, -60], &[-64, -60, -56]), [(-64, 8)]);
         assert_eq!(objects(&[-20, -15], &[-20, -15, -8]), [(-20, 12)]);
+    }
+
+    #[test]
+    fn a_long_array_begins_at_a_boundary_of_the_calling_convention() {
+        let steps = FxHashMap::from_iter([(-88, (4, 4)), (-80, (4, 4)), (-32, (4, 4))]);
+        let objects = |escaped: &[i64], ordered: &[i64], steps| {
+            let slots = Slots {
+                direct: FxHashMap::default(),
+                escaped: escaped.iter().copied().collect(),
+                ordered: ordered.to_vec(),
+                kept: BTreeSet::new(),
+                word: 8,
+                boundary: BOUNDARY,
+            };
+            let nothing = (FxHashMap::default(), BTreeSet::new());
+            slots.objects(steps, &nothing.0, &nothing.1).unwrap()
+        };
+        let long = [-88, -80, -40];
+        assert_eq!(objects(&long[..2], &long, &steps), [(-88, 48)]);
+        // One that begins at a boundary, one that may be a short array, and
+        // one no index is added to.
+        let apart = [-104, -88, -40];
+        assert_eq!(
+            objects(&apart[..2], &apart, &steps),
+            [(-104, 16), (-88, 48)]
+        );
+        let short = [-40, -32, -8];
+        assert_eq!(objects(&short[..2], &short, &steps), [(-40, 8), (-32, 24)]);
+        let unmoved = objects(&long[..2], &long, &FxHashMap::default());
+        assert_eq!(unmoved, [(-88, 8), (-80, 40)]);
     }
 
     #[test]
