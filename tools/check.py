@@ -96,6 +96,9 @@ def quality() -> Gate:
     if bun is not None:
         command_gate(gate, "tui types", bun, "run", "--cwd", "tui", "typecheck")
         command_gate(gate, "tui tests", bun, "test", "--cwd", "tui")
+    # So are the compiled twins, where cargo exists.
+    if shutil.which("cargo") is not None:
+        command_gate(gate, "native", sys.executable, "tools/build_native.py", "--check")
     return gate
 
 
