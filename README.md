@@ -523,6 +523,9 @@ pre-commit install      # checks each commit's style, and that it names the AI m
 ./check                 # every check a change has to pass
 ```
 
+How the code is laid out, and how to add a language, a file format or a pass to
+it, is in [src/ouroboros/README.md](src/ouroboros/README.md).
+
 A second viewer, built with Ink on bun, is in [tui/](tui/).
 
 ## 📄 License

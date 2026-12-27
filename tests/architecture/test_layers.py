@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -160,6 +161,27 @@ def test_only_stdlib_and_xdsl(path: Path) -> None:
         assert top in sys.stdlib_module_names or top in ALLOWED_THIRD_PARTY | {"ouroboros"}, (
             f"{module_name(path)} imports {target}"
         )
+
+
+def test_no_module_is_longer_than_a_thousand_lines() -> None:
+    lines = {name: path.read_text(encoding="utf-8").count("\n") for name, path in MODULES.items()}
+    assert not {name: count for name, count in lines.items() if count > 1000}
+
+
+def test_a_folder_of_many_modules_says_what_each_is_for() -> None:
+    unsaid = set()
+    for folder in {path.parent for path in FILES}:
+        names = {path.stem for path in folder.glob("*.py")} - {"__init__"}
+        if len(names) > 25:
+            said = (folder / "__init__.py").read_text(encoding="utf-8")
+            unsaid |= {f"{folder.name}/{name}" for name in names if f"`{name}`" not in said}
+    assert not unsaid
+
+
+def test_the_guide_names_files_that_are_there() -> None:
+    named = re.findall(r"`([\w/-]+\.py)`", (PACKAGE / "README.md").read_text(encoding="utf-8"))
+    gone = [n for n in named if not ((SRC.parent / n).exists() or any(PACKAGE.rglob(n)))]
+    assert named and not gone
 
 
 def test_every_package_has_a_layer() -> None:
