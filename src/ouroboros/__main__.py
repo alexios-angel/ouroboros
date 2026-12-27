@@ -10,11 +10,9 @@ from __future__ import annotations
 import argparse
 import code
 import dataclasses
-import difflib
 import json
 import sys
-from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from functools import cache
 from pathlib import Path
 
@@ -22,7 +20,17 @@ from ouroboros import __version__
 from ouroboros.analysis import similarity, superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
-from ouroboros.api import bsim, export, headless, pyghidra, pyghidra_command, sleigh, workspace
+from ouroboros.api import (
+    bsim,
+    emulate,
+    export,
+    headless,
+    pyghidra,
+    pyghidra_command,
+    sleigh,
+    workspace,
+)
+from ouroboros.api.command import opened, say
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.ghidra.objects import importable
@@ -31,11 +39,7 @@ from ouroboros.codegen import names
 from ouroboros.core.interfaces import CodeEmitter, Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
-from ouroboros.emulation import both, keep, report
-from ouroboros.emulation.debug import Debugger
-from ouroboros.emulation.engine import REPEATS, Engine
-from ouroboros.emulation.os import SYSTEMS
-from ouroboros.loaders.common import LoaderError, open_project, project_path
+from ouroboros.loaders.common import LoaderError, project_path
 from ouroboros.passes.pipeline import PassPipeline, processes
 from ouroboros.ui import tui
 
@@ -72,31 +76,6 @@ NOT_GHIDRA = {
     "buildGhidraJar": "ouro's one file is its zipapp (tools/build_zipapp.py)",
     "createPdbXmlFiles": "ouro reads PDB files itself",
 }
-
-
-@contextmanager
-def opened(args: argparse.Namespace) -> Generator[Analysis]:
-    """The analysis session of the command's target, its project made if need be."""
-    # Loader settings; they are read only when the project file is made.
-    options: dict[str, str | int] = {
-        name: value
-        for name in ("os_build", "language", "base", "entry")
-        if (value := getattr(args, name, None)) is not None
-    }
-    program = open_project(
-        args.target, getattr(args, "project", None), getattr(args, "loader", None), options
-    )
-    analysis = Analysis(program)
-    try:
-        yield analysis
-    finally:
-        analysis.close()
-        program.close()
-
-
-def say(text: str) -> None:
-    """Progress goes to the error stream, so that output can be piped."""
-    print(text, file=sys.stderr)
 
 
 def printable(frontend: Frontend, emitter: str) -> None:
@@ -316,113 +295,6 @@ def _report(args: argparse.Namespace) -> int:
         for address, kind, detail in program.findings():
             print(f"{address:#010x}  {kind}: {detail}")
     return 0
-
-
-def _emulate(args: argparse.Namespace) -> int:
-    """Interpret the program inside `ouro` and print what it did. Nothing runs on this machine."""
-    with opened(args) as analysis:
-        system = SYSTEMS.get(str(analysis.program.meta("os")))
-        # Windows programs reach the kernel through libraries, which are modelled by name,
-        # so one can be run with no profile of its raw services.
-        if system is None or (analysis.abi is None and system.system != "windows"):
-            # ponytail: processes of the three systems only; bare-metal boards are a later layer.
-            say("emulate: this program names no system there is a model of")
-            return 2
-        engine = Engine(analysis)
-        process = system(engine)
-        entry = process.load((args.target.name, *args.argument))
-        begin: int = entry
-        if args.begin is not None:
-            # An address, or the name of a function (an export of a library).
-            wanted = args.begin
-            named = analysis.program.symbol_named(
-                f"ordinal_{wanted[1:]}" if wanted.startswith("#") else wanted
-            )
-            begin = named.address if named else int(args.begin, 0)
-        if getattr(args, "resume", None):
-            begin = keep.read(engine, process, args.resume)
-            say(f"emulate: going on from step {engine.cpu.steps}, as {args.resume.name} kept it")
-        if getattr(args, "keep", None):
-            keep.watch(engine)
-        if args.run is _debug:
-            return _session(Debugger(engine, process, begin, args.steps), args.commands)
-        reason = engine.start(begin, steps=args.steps)
-        if args.run is _record:
-            lines = [f"{event.kind}: {event.detail}" for event in engine.events]
-            if args.diff:
-                # Two runs side by side: what one did that the other did not.
-                old = json.loads(args.diff.read_text())["events"]
-                print(
-                    "\n".join(difflib.unified_diff(old, lines, "recorded", "this run", lineterm=""))
-                )
-                return 0
-            trace = {"arguments": args.argument, "steps": engine.cpu.steps, "events": lines}
-            args.output.write_text(json.dumps(trace, indent=1))
-            say(
-                f"record: {len(lines)} events in {engine.cpu.steps} steps, stopped because {reason}"
-            )
-            return 0
-        if args.stix:
-            print(json.dumps(report.stix(engine.events), indent=1))
-            return 0
-        events = [event for event in engine.events if not args.only or event.kind in args.only]
-        if args.json:
-            print(json.dumps([dataclasses.asdict(event) for event in events], indent=1))
-            return 0
-        for event in events:
-            label = f"  [{event.technique}]" if event.technique else ""
-            print(f"{event.step:>8}  {event.address:#010x}  {event.kind}: {event.detail}{label}")
-        for (address, kind, detail), seen in engine.repeats.items():
-            if seen > REPEATS and (not args.only or kind in args.only):
-                said = f"{kind}: {detail}  (the first {REPEATS} are above)"
-                print(f"{seen:>8} times  {address:#010x}  {said}")
-        say(f"emulate: {engine.cpu.steps} steps, stopped because {reason}")
-        if args.keep:
-            at = keep.write(engine, process, args.keep)
-            say(
-                "emulate: no moment of this run could be kept"
-                if at is None
-                else f"emulate: kept the machine as it was at step {at} in {args.keep}"
-            )
-        if args.techniques:
-            for technique, count, example in report.techniques(engine.events):
-                print(f"{technique:<10} {count:>4}  {example}")
-        if args.artefacts:
-            for made in report.artefacts(engine, args.artefacts):
-                say(f"emulate: wrote {made['file']} ({made['size']} bytes from {made['region']})")
-        if args.both:
-            for difference in both.both(engine, process, args.steps):
-                print(f"asked: {difference.question}")
-                for answer, lines in (
-                    (difference.usual, difference.only_usual),
-                    (difference.other, difference.only_other),
-                ):
-                    print(f"  only when told {answer}:" + ("" if lines else " nothing"))
-                    for line in lines:
-                        print(f"    {line}")
-    return 0
-
-
-def _session(debugger: Debugger, commands: Path | None) -> int:
-    """Read debugger commands from a file, or from the terminal until `quit` or its end."""
-    print(debugger.where(1))
-    for line in sys.stdin if commands is None else commands.read_text().splitlines():
-        if line.strip() in ("quit", "q"):
-            break
-        if commands is not None:
-            print(f"(ouro) {line.strip()}")
-        print(debugger.command(line))
-    return 0
-
-
-def _record(args: argparse.Namespace) -> int:
-    """Run the program in the model once and keep what it did, to compare a later run with."""
-    return _emulate(args)
-
-
-def _debug(args: argparse.Namespace) -> int:
-    """Replay the program in the model under commands, forwards and backwards."""
-    return _emulate(args)
 
 
 def _describe(args: argparse.Namespace) -> int:
@@ -777,47 +649,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     made.add_argument("--top", type=int, default=10, help="how many functions to print")
     command("report", _report, "print the findings: raw system calls, system structures reached")
-    made = command(
-        "emulate",
-        _emulate,
-        "interpret the program inside ouro and print what it does; never runs it",
-    )
-    made.add_argument("--steps", type=int, default=1_000_000, help="the most steps to take")
-    made.add_argument("--begin", help="start at this address or named function, not at the entry")
-    made.add_argument("--argument", action="append", default=[], help="an argument for the program")
-    made.add_argument("--only", action="append", help="print only events of this kind")
-    made.add_argument("--keep", type=Path, help="keep the machine a little before the end, here")
-    made.add_argument("--resume", type=Path, help="go on from a machine --keep wrote")
-    made.add_argument("--json", action="store_true", help="print the events as JSON")
-    made.add_argument("--stix", action="store_true", help="print the indicators as a STIX bundle")
-    made.add_argument("--techniques", action="store_true", help="print ATT&CK techniques seen")
-    made.add_argument("--artefacts", type=Path, help="write the bytes the program made here")
-    made.add_argument(
-        "--both",
-        action="store_true",
-        help="run again with the other answer to each environment check and print what differs",
-    )
-    for name, handler, text in (
-        ("record", _record, "run the program in the model once and write down what it did"),
-        ("debug", _debug, "replay the program in the model under commands, forwards and backwards"),
-    ):
-        made = command(name, handler, text)
-        made.add_argument("--steps", type=int, default=1_000_000, help="the most steps to take")
-        made.add_argument(
-            "--begin", help="start at this address or named function, not at the entry"
-        )
-        made.add_argument(
-            "--argument", action="append", default=[], help="an argument for the program"
-        )
-        made.set_defaults(
-            stix=False, only=None, json=False, techniques=False, artefacts=None, both=False
-        )
-        if handler is _record:
-            made.add_argument("-o", "--output", type=Path, default=Path("trace.json"))
-            made.add_argument("--diff", type=Path, help="compare this run with a recorded one")
-        else:
-            made.add_argument("--commands", type=Path, help="read commands from this file")
-            made.add_argument("--resume", type=Path, help="start from a machine --keep wrote")
+    emulate.commands(command)
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
     command("shell", _shell, "Python's console on a program, with the names Ghidra's scripts use")
