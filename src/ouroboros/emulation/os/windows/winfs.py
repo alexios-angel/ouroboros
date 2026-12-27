@@ -1,4 +1,4 @@
-"""The files and the registry a Windows program is shown, and what it does to them.
+"""The files a Windows program is shown, and what it does to them.
 
 Nothing here touches the host: a file the program makes lives in the model
 (`Windows.store`) and is kept for the reader; the only file that is really
@@ -7,7 +7,7 @@ beyond that is a short list in `hide.py`. A name that belongs to a virtual
 machine or an analysis tool is a question with a second answer.
 
 Return values, error codes and what is written were checked against Wine's
-`dlls/kernelbase/file.c` and `registry.c`; none of its code is used.
+`dlls/kernelbase/file.c`; none of its code is used.
 """
 
 from __future__ import annotations
@@ -15,11 +15,9 @@ from __future__ import annotations
 import ntpath
 import struct
 import uuid
-from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-import ouroboros.abi.printf as printf
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.windows.declare import both, encoded, fail, number, windows
 from ouroboros.emulation.os.windows.model import Windows
@@ -44,7 +42,6 @@ def free_bytes(os: Windows) -> int:
     return max(0, FREE - os.store.used)
 
 
-ROOTS = {0x80000000: "HKCR", 0x80000001: "HKCU", 0x80000002: "HKLM", 0x80000003: "HKU"}
 # ponytail: a file the program makes is kept whole in memory, up to this much.
 LARGEST = 1 << 24
 
@@ -130,7 +127,7 @@ def _create_file(os: Windows, args: list[Value], wide: bool) -> Value:
 
 
 @windows("WriteFile", 5)
-def _write_file(os: Windows, args: list[Value]) -> Value:
+def write_file(os: Windows, args: list[Value]) -> Value:
     handle, buffer, count, written, _ = args
     entry = os.store.opened.get(handle or 0)
     if entry and count and count > free_bytes(os):
@@ -162,7 +159,7 @@ def _read_file(os: Windows, args: list[Value]) -> Value:
     return 1
 
 
-def _seek(os: Windows, handle: Value, distance: int, method: Value) -> int | None:
+def seek(os: Windows, handle: Value, distance: int, method: Value) -> int | None:
     entry = os.store.opened.get(handle or 0)
     if entry is None or method is None or method not in (0, 1, 2):
         return None
@@ -171,7 +168,7 @@ def _seek(os: Windows, handle: Value, distance: int, method: Value) -> int | Non
     return entry[1]
 
 
-def _signed(value: int, bits: int) -> int:
+def signed(value: int, bits: int) -> int:
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
@@ -179,9 +176,9 @@ def _signed(value: int, bits: int) -> int:
 def _set_pointer(os: Windows, args: list[Value]) -> Value:
     handle, low, high, method = args
     upper = number(os, high, 4) if high else None
-    distance = _signed((low or 0) & 0xFFFFFFFF, 32) if upper is None else (low or 0) & 0xFFFFFFFF
-    distance = distance if upper is None else _signed(upper << 32 | distance, 64)
-    position = _seek(os, handle, distance, method)
+    distance = signed((low or 0) & 0xFFFFFFFF, 32) if upper is None else (low or 0) & 0xFFFFFFFF
+    distance = distance if upper is None else signed(upper << 32 | distance, 64)
+    position = seek(os, handle, distance, method)
     if position is None:
         return fail(os, INVALID_HANDLE, 0xFFFFFFFF)
     os.put(high, position >> 32)
@@ -198,7 +195,7 @@ def _set_pointer_ex(os: Windows, args: list[Value]) -> Value:
         distance = None if low is None or high is None else high << 32 | low
     if distance is None:
         return None
-    position = _seek(os, handle, _signed(distance, 64), method)
+    position = seek(os, handle, signed(distance, 64), method)
     if position is None:
         return fail(os, INVALID_HANDLE)
     os.put(new, position, 8)
@@ -506,111 +503,6 @@ def _termination(os: Windows, args: list[Value]) -> Value:
     return 0
 
 
-# The registry. Its functions answer with the error itself, not through the last error.
-
-
-def key_of(os: Windows, root: Value, sub: Value, wide: bool) -> str | None:
-    base = ROOTS.get((root or 0) & 0xFFFFFFFF) or os.store.keys_open.get(root or 0)
-    text = os.text(sub, wide) if sub else ""
-    if base is None or text is None:
-        return None
-    return f"{base}\\{text}".rstrip("\\")
-
-
-def key_there(os: Windows, name: str) -> bool:
-    low = name.lower()
-    known = (key.lower() for key in (*hide.REGISTRY, *os.store.keys))
-    return any(key == low or key.startswith(low + "\\") for key in known) or marked(os, name)
-
-
-def _open(os: Windows, name: str, out: Value) -> int:
-    handle = os.handle()
-    os.store.keys_open[handle] = name
-    os.put(out, handle, os.word)
-    return 0
-
-
-def _open_key(os: Windows, args: list[Value], wide: bool) -> Value:
-    name = key_of(os, args[0], args[1], wide)
-    if name is None:
-        return INVALID_HANDLE
-    return _open(os, name, args[4]) if key_there(os, name) else FILE_NOT_FOUND
-
-
-both("RegOpenKeyEx", 5)(_open_key)
-both("RegOpenKey", 3)(lambda os, args, wide: _open_key(os, [*args[:2], 0, 0, args[2]], wide))
-
-
-def _create_key(os: Windows, args: list[Value], wide: bool) -> Value:
-    name = key_of(os, args[0], args[1], wide)
-    if name is None:
-        return INVALID_HANDLE
-    os.put(args[8], 2 if key_there(os, name) else 1)  # opened an existing key, or made a new one
-    os.store.keys.setdefault(name, {})
-    return _open(os, name, args[7])
-
-
-both("RegCreateKeyEx", 9)(_create_key)
-both("RegCreateKey", 3)(
-    lambda os, args, wide: _create_key(os, [*args[:2], 0, 0, 0, 0, 0, args[2], 0], wide)
-)
-
-
-def _value(os: Windows, key: str, name: str, wide: bool) -> tuple[int, bytes] | None:
-    """A value's type and bytes: what the program stored, else what the machine is said to hold."""
-    stored = {k.lower(): v for k, v in os.store.keys.get(key, {}).items()}.get(name.lower())
-    if stored is not None:
-        return stored
-    known = {k.lower(): v for k, v in hide.REGISTRY.items()}.get(key.lower(), {})
-    text = {k.lower(): v for k, v in known.items()}.get(name.lower())
-    return None if text is None else (1, encoded(text, wide))
-
-
-@both("RegQueryValueEx", 6)
-def _query_value(os: Windows, args: list[Value], wide: bool) -> Value:
-    handle, name, _, kind_out, data, size = args
-    key = os.store.keys_open.get(handle or 0) or ROOTS.get((handle or 0) & 0xFFFFFFFF)
-    text = os.text(name, wide) if name else ""
-    if key is None or text is None:
-        return INVALID_HANDLE
-    found = _value(os, key, text, wide)
-    if found is None:
-        return FILE_NOT_FOUND
-    room = number(os, size, 4) if data and size else 0
-    os.put(kind_out, found[0])
-    os.put(size, len(found[1]))
-    if not data:
-        return 0
-    if room < len(found[1]):
-        return MORE_DATA
-    os.engine.write(data, found[1])
-    return 0
-
-
-@both("RegSetValueEx", 6)
-def _set_value(os: Windows, args: list[Value], wide: bool) -> Value:
-    handle, name, _, kind_in, data, size = args
-    key = os.store.keys_open.get(handle or 0)
-    text = os.text(name, wide) if name else ""
-    if key is None or text is None or kind_in is None:
-        return INVALID_HANDLE
-    held = os.engine.read(data, min(size or 0, 0x10000)) if data else b""
-    # ponytail: kept as the bytes given; a value set narrow and read wide is not converted.
-    os.store.keys.setdefault(key, {})[text] = (kind_in, held)
-    if key.lower().endswith(hide.STARTS):
-        os.engine.emit("persistence", f"set {key}\\{text}: runs at each logon", "T1547.001")
-    return 0
-
-
-@both("RegDeleteValue", 2)
-def _delete_value(os: Windows, args: list[Value], wide: bool) -> Value:
-    key = os.store.keys_open.get(args[0] or 0)
-    text = os.text(args[1], wide) if args[1] else ""
-    if key is None or text is None:
-        return INVALID_HANDLE
-    return 0 if os.store.keys.get(key, {}).pop(text, None) is not None else FILE_NOT_FOUND
-
-
 # Drives. The made-up machine has one: a fixed disk, C:.
 # ponytail: no removable, network or second drives, and no mounted volume names; a
 # table of drives in the profile when a sample's behaviour is seen to turn on them.
@@ -701,205 +593,6 @@ def _special_folder(os: Windows, args: list[Value], wide: bool) -> Value:
     return int(_folder(os, args[2], args[1], wide))
 
 
-# The shell's path functions (shlwapi, kernelbase): text only, worked out as Wine's
-# dlls/kernelbase/path.c does and held to its tests in tests/unit/test_wine_parity.py.
-
-
-def _extension(path: str) -> int:
-    """Where the extension starts: the last dot with no backslash or space after it."""
-    last = len(path)
-    for index, character in enumerate(path):
-        if character in "\\ ":
-            last = len(path)
-        elif character == ".":
-            last = index
-    return last
-
-
-def _file_name(path: str) -> int:
-    """Where the file's name starts: after the last separator that something follows."""
-    last = 0
-    for index, character in enumerate(path[:-1]):
-        if character in "\\/:" and path[index + 1] not in "\\/":
-            last = index + 1
-    return last
-
-
-def _root_end(path: str) -> int | None:
-    """Where the path goes on after its drive or its server and share; nothing with neither."""
-    if path.startswith("\\\\"):
-        share = path.find("\\", 2)
-        rest = path.find("\\", share + 1) if share >= 0 else -1
-        return rest + 1 if rest >= 0 else None
-    return 3 if path[1:3] == ":\\" else None
-
-
-def _relative(path: str) -> bool:
-    return not path or not (path[0] == "\\" or path[1:2] == ":")
-
-
-def _is_root(path: str) -> bool:
-    if path.startswith("\\\\"):
-        return path.count("\\", 2) <= 1 and not path.endswith("\\")
-    return path == "\\" or (len(path) == 3 and path[1:] == ":\\")
-
-
-def _without_file(path: str) -> str:
-    start = len(path) - len(path.lstrip("\\")) if path[:1] == "\\" else 0
-    index = min(start, 2)
-    spec = index
-    while index < len(path):
-        if path[index] == "\\":
-            spec = index
-        elif path[index] == ":":
-            index += 1
-            spec = index + (path[index : index + 1] == "\\")
-        index += 1
-    return path[:spec]
-
-
-def _combined(folder: str | None, file: str | None) -> str | None:
-    """`file` under `folder`, tidied; nothing when neither is given."""
-    if not folder and file is None:
-        return None
-    if not file:
-        joined = folder or ""
-    elif not folder or not _relative(file):
-        whole = not folder or file[0] != "\\" or file.startswith("\\\\")
-        joined = file if whole else folder[: _root_end(folder) or 0].rstrip("\\") + file
-    else:
-        joined = folder.rstrip("\\") + "\\" + file
-    # ponytail: Python's tidying of dots and doubled separators, which also turns a
-    # forward slash into a backslash; Windows leaves a forward slash alone.
-    return ntpath.normpath(joined) if joined else "\\"
-
-
-def _pointing(
-    index_of: Callable[[str], int | None],
-) -> Callable[[Windows, list[Value], bool], Value]:
-    """A model of a function that answers with a place inside the path it was given."""
-
-    def model(os: Windows, args: list[Value], wide: bool) -> Value:
-        if not args[0]:
-            return args[0]
-        path = os.text(args[0], wide)
-        index = None if path is None else index_of(path)
-        return None if path is None else 0 if index is None else args[0] + index * (1 + wide)
-
-    return model
-
-
-def _rewriting(
-    change: Callable[[str], str], answer: Callable[[int, str, str, bool], int]
-) -> Callable[[Windows, list[Value], bool], Value]:
-    """A model of a function that changes the path it was given where it lies."""
-
-    def model(os: Windows, args: list[Value], wide: bool) -> Value:
-        if not args[0]:
-            return 0
-        path = os.text(args[0], wide)
-        if path is None:
-            return None
-        new = change(path)
-        if new != path:
-            os.engine.write(args[0], encoded(new, wide))
-        return answer(args[0], path, new, wide)
-
-    return model
-
-
-def _end(at: int, _old: str, new: str, wide: bool) -> int:
-    return at + len(new) * (1 + wide)
-
-
-both("PathFindExtension", 1)(_pointing(_extension))
-both("PathFindFileName", 1)(_pointing(_file_name))
-both("PathSkipRoot", 1)(_pointing(_root_end))
-both("PathRemoveFileSpec", 1)(
-    _rewriting(_without_file, lambda _at, old, new, _wide: int(old != new))
-)
-both("PathRemoveExtension", 1)(_rewriting(lambda path: path[: _extension(path)], lambda *_: 0))
-both("PathStripPath", 1)(_rewriting(lambda path: path[_file_name(path) :], lambda *_: 0))
-both("PathAddBackslash", 1)(
-    _rewriting(lambda path: path + "\\" if path and path[-1] != "\\" else path, _end)
-)
-both("PathRemoveBackslash", 1)(
-    _rewriting(
-        lambda path: path[:-1] if path.endswith("\\") and not _is_root(path) else path,
-        lambda at, _old, new, wide: at + max(len(new) - 1, 0) * (1 + wide),
-    )
-)
-
-
-def _asked(name: str, answer: Callable[[str], bool], missing: bool = False) -> None:
-    """A model of a yes-or-no question about a path; `missing` answers for no path at all."""
-
-    def model(os: Windows, args: list[Value], wide: bool) -> Value:
-        path = os.text(args[0], wide) if args[0] else None
-        return int(missing) if not args[0] else None if path is None else int(answer(path))
-
-    both(name, 1)(model)
-
-
-_asked("PathIsRelative", _relative, missing=True)
-_asked("PathIsRoot", _is_root)
-_asked("PathIsUNC", lambda path: path.startswith("\\\\"))
-
-
-@both("PathCombine", 3)
-def _path_combine(os: Windows, args: list[Value], wide: bool) -> Value:
-    to, *parts = args
-    if not to:
-        return 0
-    texts = [os.text(at, wide) if at else None for at in parts]
-    if any(at and text is None for at, text in zip(parts, texts, strict=True)):
-        return None
-    joined = _combined(*texts)
-    os.engine.write(to, encoded(joined or "", wide))
-    return to if joined is not None else 0
-
-
-@both("PathAppend", 2)
-def _path_append(os: Windows, args: list[Value], wide: bool) -> Value:
-    if not args[0] or not args[1]:
-        return 0
-    path, more = (os.text(at, wide) for at in args)
-    if path is None or more is None:
-        return None
-    joined = _combined(path, more if more.startswith("\\\\") else more.lstrip("\\"))
-    os.engine.write(args[0], encoded(joined or "", wide))
-    return 1
-
-
-@both("PathMatchSpec", 2)
-def _path_matches(os: Windows, args: list[Value], wide: bool) -> Value:
-    """Whether a name fits any of the patterns between semicolons, in any case."""
-    name, patterns = (os.text(at, wide) if at else None for at in args)
-    if name is None or patterns is None:
-        return 0 if 0 in args else None
-    # Spaces before a pattern are passed over; a bracket is a plain character here.
-    wanted = [pattern.lstrip(" ").upper().replace("[", "[[]") for pattern in patterns.split(";")]
-    return int(any(fnmatchcase(name.upper(), pattern) for pattern in wanted))
-
-
-def _found(os: Windows, at: Value, wide: bool) -> Value:
-    from ouroboros.emulation.os.process import LIBRARY
-
-    return LIBRARY["GetFileAttributesW" if wide else "GetFileAttributesA"][1](os, [at])
-
-
-@both("PathFileExists", 1)
-def _path_exists(os: Windows, args: list[Value], wide: bool) -> Value:
-    found = _found(os, args[0], wide) if args[0] else 0xFFFFFFFF
-    return None if found is None else int(found & 0xFFFFFFFF != 0xFFFFFFFF)
-
-
-@both("PathIsDirectory", 1)
-def _path_is_folder(os: Windows, args: list[Value], wide: bool) -> Value:
-    found = _found(os, args[0], wide) if args[0] else 0xFFFFFFFF
-    return None if found is None else int(found & 0xFFFFFFFF != 0xFFFFFFFF and bool(found & 0x10))
-
-
 @both("SetFileAttributes", 2)
 def _set_attributes(os: Windows, args: list[Value], wide: bool) -> Value:
     """Kept for a file that is there, error 2 for one that is not."""
@@ -969,141 +662,3 @@ def _temporary(os: Windows, args: list[Value], wide: bool) -> Value:
         os.store.files[f"{start}{unique:X}.tmp".lower()] = bytearray()
     os.engine.write(to, encoded(f"{start}{unique:X}.tmp", wide))
     return unique
-
-
-# The C runtime's streams (`FILE *`), on the same made-up disk as handles. A stream is a
-# block of the program's own memory, so its pointer is real, kept with [path, position,
-# end met]. Checked against Wine's dlls/msvcrt/file.c.
-# ponytail: every stream is binary; text mode's line-end translation and buffering
-# (`ungetc`, `setvbuf`) are not modelled. Add them when a sample reads text by line ends.
-def _stream_open(os: Windows, args: list[Value], wide: bool) -> Value:
-    path, mode = path_of(os, args[0], wide), os.text(args[1], wide)
-    if path is None or mode is None:
-        return None
-    how = mode.lstrip(" ")[:1].lower()
-    low, exists = path.lower(), kind(os, path) == ARCHIVE
-    if how not in ("r", "w", "a") or (how == "r" and not exists):
-        return 0
-    if how == "w" or not exists:
-        os.store.files[low] = bytearray()
-    stream = os.allocate(48)
-    os.store.opened[stream] = [low, size_of(os, low) if how == "a" else 0, False]
-    return stream
-
-
-windows("fopen", 2)(lambda os, args: _stream_open(os, args, False))
-windows("_wfopen", 2)(lambda os, args: _stream_open(os, args, True))
-
-
-@windows("fclose", 1)
-def _stream_close(os: Windows, args: list[Value]) -> Value:
-    return 0 if os.store.opened.pop(args[0] or 0, None) else 0xFFFFFFFF
-
-
-@windows("fread", 4)
-def _stream_read(os: Windows, args: list[Value]) -> Value:
-    buffer, size, count, stream = args
-    entry = os.store.opened.get(stream or 0)
-    if entry is None or buffer is None or size is None or count is None:
-        return None
-    if not size or not count:
-        return 0
-    data = read_at(os, entry[0], entry[1], min(size * count, LARGEST))
-    os.engine.write(buffer, data)
-    entry[1] += len(data)
-    entry[2] = len(data) < size * count
-    return len(data) // size  # whole items only
-
-
-@windows("fwrite", 4)
-def _stream_write(os: Windows, args: list[Value]) -> Value:
-    buffer, size, count, stream = args
-    entry = os.store.opened.get(stream or 0)
-    if entry is None or size is None or count is None:
-        return None
-    _write_file(os, [stream, buffer, size * count, 0, 0])
-    return count if size else 0
-
-
-@windows("fseek", 3)
-def _stream_seek(os: Windows, args: list[Value]) -> Value:
-    stream, distance, method = args
-    entry = os.store.opened.get(stream or 0)
-    if entry is None or distance is None:
-        return None
-    if _seek(os, stream, _signed(distance & 0xFFFFFFFF, 32), method) is None:
-        return 0xFFFFFFFF
-    entry[2] = False
-    return 0
-
-
-@windows("ftell", 1)
-def _stream_tell(os: Windows, args: list[Value]) -> Value:
-    entry = os.store.opened.get(args[0] or 0)
-    return None if entry is None else entry[1]
-
-
-@windows("rewind", 1)
-def _stream_rewind(os: Windows, args: list[Value]) -> Value:
-    return _stream_seek(os, [args[0], 0, 0])
-
-
-@windows("feof", 1)
-def _stream_ended(os: Windows, args: list[Value]) -> Value:
-    entry = os.store.opened.get(args[0] or 0)
-    return None if entry is None else int(entry[2])
-
-
-@windows("fgets", 3)
-def _stream_line(os: Windows, args: list[Value]) -> Value:
-    buffer, room, stream = args
-    entry = os.store.opened.get(stream or 0)
-    if entry is None or buffer is None or room is None:
-        return None
-    data = read_at(os, entry[0], entry[1], max(room - 1, 0))
-    line = data[: data.find(b"\n") + 1] or data
-    entry[1] += len(line)
-    entry[2] = not line
-    if not line:
-        return 0
-    os.engine.write(buffer, line + b"\0")
-    return buffer
-
-
-@windows("fprintf", 2)
-def _stream_prints(os: Windows, args: list[Value]) -> Value:
-    """Text formatted into a stream; one that is not a file here (the console) takes it too."""
-    template = os.text(args[1], False)
-    if args[0] is None or template is None:
-        return None
-    places = iter(range(2, 256))
-    text = printf.render(
-        template,
-        lambda: os.argument(next(places)),
-        lambda at, unit: (
-            None
-            if (found := os.text(at, unit == 2)) is None
-            else found.encode("utf-16-le" if unit == 2 else "cp1252", "replace")
-        ),
-        word=os.word,
-        windows=True,
-        wide=False,
-    )
-    if text is None:
-        return None
-    data = text.encode("cp1252", "replace")
-    if args[0] in os.store.opened:
-        at = os.allocate(len(data) + 1)
-        os.engine.write(at, data)
-        _write_file(os, [args[0], at, len(data), 0, 0])
-        os.release(at)
-    return len(data)
-
-
-@windows("fputs", 2)
-def _stream_text(os: Windows, args: list[Value]) -> Value:
-    text = os.text(args[0], False)
-    if text is None or (args[1] or 0) not in os.store.opened:
-        return None
-    _write_file(os, [args[1], args[0], len(text), 0, 0])
-    return 0
