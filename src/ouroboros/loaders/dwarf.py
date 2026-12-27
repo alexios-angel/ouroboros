@@ -103,7 +103,8 @@ class _Unsupported(ValueError):
     """A DWARF feature this reader does not handle."""
 
 
-def _uleb(data: bytes, pos: int) -> tuple[int, int]:
+def uleb(data: bytes, pos: int) -> tuple[int, int]:
+    """The unsigned LEB128 number at `pos`, and where it ends."""
     result = 0
     shift = 0
     while True:
@@ -142,16 +143,16 @@ def _abbreviations(data: bytes, offset: int) -> _Abbrev:
     table: _Abbrev = {}
     pos = offset
     while True:
-        code, pos = _uleb(data, pos)
+        code, pos = uleb(data, pos)
         if code == 0:
             return table
-        tag, pos = _uleb(data, pos)
+        tag, pos = uleb(data, pos)
         has_children = bool(data[pos])
         pos += 1
         attributes: list[tuple[int, int, int | None]] = []
         while True:
-            attribute, pos = _uleb(data, pos)
-            form, pos = _uleb(data, pos)
+            attribute, pos = uleb(data, pos)
+            form, pos = uleb(data, pos)
             constant: int | None = None
             if form == FORM_IMPLICIT_CONST:
                 constant, pos = _sleb(data, pos)
@@ -174,7 +175,7 @@ def _read_form(
     resolved later; a reference gives a unit-relative offset.
     """
     if form == FORM_INDIRECT:
-        form, pos = _uleb(data, pos)
+        form, pos = uleb(data, pos)
         return _read_form(form, data, pos, constant, address_size)
     size = address_size if form == FORM_ADDR else _FIXED.get(form)
     if size is not None:
@@ -182,7 +183,7 @@ def _read_form(
     if form == FORM_DATA16:
         return data[pos : pos + 16], pos + 16
     if form in (FORM_UDATA, FORM_REF_UDATA):
-        return _uleb(data, pos)
+        return uleb(data, pos)
     if form == FORM_SDATA:
         return _sleb(data, pos)
     if form == FORM_STRING:
@@ -197,7 +198,7 @@ def _read_form(
             width = _BLOCKS[form]
             length, pos = int.from_bytes(data[pos : pos + width], "little"), pos + width
         else:
-            length, pos = _uleb(data, pos)
+            length, pos = uleb(data, pos)
         return data[pos : pos + length], pos + length
     raise _Unsupported(f"DWARF form {form:#x} is not handled")
 
@@ -297,7 +298,7 @@ def read_dwarf(sections: Mapping[str, bytes]) -> list[Subprogram]:
         parents: list[int] = []
         while pos < unit_end:
             die_offset = pos - unit_start
-            code, pos = _uleb(info, pos)
+            code, pos = uleb(info, pos)
             if code == 0:
                 if parents:
                     parents.pop()

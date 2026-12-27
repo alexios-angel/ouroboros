@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NamedTuple
 
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import LoaderError
+from ouroboros.loaders.dwarf import uleb
 
 MAGIC_64 = 0xFEEDFACF
 MAGIC_FAT = 0xCAFEBABE
@@ -16,11 +18,21 @@ LANGUAGES = {CPU_X86_64: "x86:LE:64:default", CPU_ARM64: "AARCH64:LE:64:v8A"}
 
 LC_SYMTAB, LC_DYSYMTAB, LC_SEGMENT_64, LC_FUNCTION_STARTS = 0x2, 0xB, 0x19, 0x26
 LC_MAIN, LC_CHAINED_FIXUPS = 0x80000028, 0x80000034
+# The numbers of the commands that are read once all are known: where in the command they
+# are, and their layout.
+NUMBERS = {
+    LC_MAIN: (8, "<Q"),
+    LC_SYMTAB: (8, "<IIII"),
+    LC_DYSYMTAB: (56, "<II"),
+    LC_FUNCTION_STARTS: (8, "<II"),
+    LC_CHAINED_FIXUPS: (8, "<II"),
+}
 # The commands that name a library the program needs, as Ghidra reads them: to load,
 # weakly, to export again, lazily and upward; a sub-library; and one prebound.
 LC_LIBRARIES = frozenset({0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023, 0x15, 0x10})
-S_ZEROFILL, S_NON_LAZY_POINTERS, S_LAZY_POINTERS, S_STUBS = 1, 6, 7, 8
-S_GB_ZEROFILL, S_THREAD_ZEROFILL = 0xC, 0x12
+S_NON_LAZY_POINTERS, S_LAZY_POINTERS, S_STUBS = 6, 7, 8
+# Sections that start as zero, and so are not in the file: plain, over 4 GB, and of a thread.
+ZEROED = {1, 0xC, 0x12}
 VM_WRITE, VM_EXECUTE = 2, 4
 N_STAB, N_TYPE, N_SECT, N_EXT = 0xE0, 0x0E, 0x0E, 0x01
 INDIRECT_LOCAL_OR_ABS = 0xC0000000
@@ -55,9 +67,167 @@ def _name(raw: bytes) -> str:
     return raw.split(b"\0", 1)[0].decode("utf-8", "replace")
 
 
-def _strip(name: str) -> str:
-    """C names carry one leading underscore in Mach-O symbol tables."""
-    return name[1:] if name.startswith("_") else name
+class Section(NamedTuple):
+    kind: int
+    address: int
+    size: int
+    # Its first entry in the table of indirect symbols, and how long a stub is in it.
+    first: int
+    stub_size: int
+    executable: bool
+
+
+class _Image:
+    """One program of the file, at `start` in it, as it is read into a project."""
+
+    def __init__(self, buf: BinaryBuffer, program: ProgramDB, start: int) -> None:
+        self.buf = buf
+        self.program = program
+        self.start = start
+        self.base = 0
+        self.sections: list[Section] = []
+        # The names of the symbol table, in its order.
+        self.names: list[str] = []
+
+    def commands(self, count: int) -> dict[int, tuple[int, ...]]:
+        """Reads the segments and the libraries, and gives the numbers of the other commands."""
+        numbers: dict[int, tuple[int, ...]] = {}
+        at = self.start + 32
+        for _ in range(count):
+            command, size = self.buf.unpack_from("<II", at)
+            if command == LC_SEGMENT_64:
+                self._segment(at)
+            elif command in NUMBERS:
+                offset, layout = NUMBERS[command]
+                numbers[command] = self.buf.unpack_from(layout, at + offset)
+            elif command in LC_LIBRARIES:
+                self._library(at, size)
+            at += size
+        return numbers
+
+    def _segment(self, at: int) -> None:
+        raw, base, _, _, _, _, protection, count, _ = self.buf.unpack_from("<16sQQQQiiII", at + 8)
+        if _name(raw) == "__TEXT":
+            self.base = base
+        for index in range(count):
+            self._section(at + 72 + 80 * index, _name(raw), protection)
+
+    def _section(self, at: int, segment: str, protection: int) -> None:
+        name, _, address, size, offset = self.buf.unpack_from("<16s16sQQI", at)
+        flags, first, stub_size = self.buf.unpack_from("<III", at + 64)
+        executable = bool(protection & VM_EXECUTE)
+        self.sections.append(Section(flags & 0xFF, address, size, first, stub_size, executable))
+        if size:
+            self.program.add_segment(
+                f"{segment}.{_name(name)}",
+                address,
+                size,
+                self.start + offset,
+                0 if flags & 0xFF in ZEROED else size,
+                writable=bool(protection & VM_WRITE),
+                executable=executable,
+            )
+
+    def _library(self, at: int, size: int) -> None:
+        (offset,) = self.buf.unpack_from("<I", at + 8)
+        library = _name(self.buf.read(at + offset, max(size - offset, 0)))
+        # A library that names itself is not one it needs.
+        if library.rsplit("/", 1)[-1] != Path(self.program.meta("binary", "")).name:
+            self.program.add_library(library)
+
+    def main(self, offset: int) -> None:
+        self.program.set_meta("entry", self.base + offset)
+        self.program.add_entry(self.base + offset, "entry")
+
+    def _text(self, at: int, end: int) -> str:
+        """The name at `at`, which a zero ends before `end`; none when there is no zero."""
+        stop = self.buf.find(b"\0", at, end)
+        name = self.buf.read(at, stop - at).decode("utf-8", "replace") if stop >= 0 else ""
+        # C names carry one leading underscore in Mach-O symbol tables.
+        return name.removeprefix("_")
+
+    def symbols(self, at: int, count: int, strings: int, size: int) -> None:
+        strings += self.start
+        for index in range(count):
+            offset, kind, section, _, value = self.buf.unpack_from(
+                "<IBBHQ", self.start + at + 16 * index
+            )
+            name = self._text(strings + offset, strings + size)
+            self.names.append(name)
+            if name and not kind & N_STAB and kind & N_TYPE == N_SECT:
+                code = 0 < section <= len(self.sections) and self.sections[section - 1].executable
+                self._symbol(name, value, code=code, shared=bool(kind & N_EXT))
+
+    def _symbol(self, name: str, address: int, *, code: bool, shared: bool) -> None:
+        self.program.add_symbol(address, name, "function" if code else "object")
+        if code:
+            self.program.add_entry(address, name)
+        if shared:
+            self.program.add_export(address, name)
+
+    def indirect(self, table: int, count: int) -> None:
+        """Names the import pointers and the stubs that jump through them."""
+        for section in self.sections:
+            step = section.stub_size if section.kind == S_STUBS else 8
+            if section.kind in (S_NON_LAZY_POINTERS, S_LAZY_POINTERS, S_STUBS) and step:
+                self._slots(section, step, table, count)
+
+    def _slots(self, section: Section, step: int, table: int, count: int) -> None:
+        for index in range(min(section.size // step, count - section.first)):
+            (symbol,) = self.buf.unpack_from("<I", self.start + table + 4 * (section.first + index))
+            if symbol & INDIRECT_LOCAL_OR_ABS or symbol >= len(self.names):
+                continue
+            address, name = section.address + index * step, self.names[symbol]
+            if section.kind == S_STUBS:
+                self._symbol(name, address, code=True, shared=False)
+            else:
+                self.program.add_import(address, name)
+
+    def function_starts(self, at: int, size: int) -> None:
+        """Where functions start, stored as a list of unsigned LEB128 gaps."""
+        data = self.buf.read(self.start + at, size)
+        address, index = self.base, 0
+        while index < len(data):
+            gap, index = uleb(data, index)
+            if gap == 0:
+                break
+            address += gap
+            self.program.add_entry(address, "")
+
+    def fixups(self, at: int, _size: int) -> None:
+        """Resolves chained fixups: pointers the system's loader would rebase or bind."""
+        at += self.start
+        _, starts, imports_at, strings, count, kind, _ = self.buf.unpack_from("<IIIIIII", at)
+        entries = self.buf.unpack_from(f"<{count}I", at + imports_at) if kind == 1 else ()
+        places = [at + strings + (entry >> 9) for entry in entries]
+        imports = [self._text(place, place + 1024) for place in places]
+        (count,) = self.buf.unpack_from("<I", at + starts)
+        for offset in self.buf.unpack_from(f"<{count}I", at + starts + 4):
+            if offset:
+                self._chains(at + starts + offset, imports)
+
+    def _chains(self, at: int, imports: list[str]) -> None:
+        """The chains of one segment, one for each page of it that has any."""
+        _, page_size, kind, segment, _, pages = self.buf.unpack_from("<IHHQIH", at)
+        if kind not in (PTR_64, PTR_64_OFFSET):
+            # ponytail: arm64e's authenticated pointer formats are not read.
+            return
+        for page, first in enumerate(self.buf.unpack_from(f"<{pages}H", at + 22)):
+            if first != 0xFFFF:
+                address = self.base + segment + page * page_size + first
+                self._chain(address, self.base if kind == PTR_64_OFFSET else 0, imports)
+
+    def _chain(self, address: int, base: int, imports: list[str]) -> None:
+        """Each pointer of a chain also says how far away the next one is."""
+        step = 1
+        while step and (raw := self.program.read_int(address, 8)) is not None:
+            if not raw >> 63:
+                target = (raw & 0xFFFFFFFFF) | (((raw >> 36) & 0xFF) << 56)
+                self.program.add_patch(address, (base + target).to_bytes(8, "little"))
+            elif raw & 0xFFFFFF < len(imports):
+                self.program.add_import(address, imports[raw & 0xFFFFFF])
+            step = (raw >> 51) & 0xFFF
+            address += 4 * step
 
 
 @register_loader
@@ -85,193 +255,15 @@ class MachoLoader:
         program.set_meta("bigendian", False)
         program.set_meta("pointer_size", 8)
 
-        text_base = 0
-        segment_bases: list[int] = []
-        sections: list[tuple[int, int, int, int, int, bool]] = []
-        symtab = None
-        dysymtab = None
-        main = None
-        starts = None
-        fixups = None
-        at = start + 32
-        for _ in range(commands):
-            command, size = buf.unpack_from("<II", at)
-            if command == LC_SEGMENT_64:
-                raw, vmaddr, _, _, _, _, protection, count, _ = buf.unpack_from(
-                    "<16sQQQQiiII", at + 8
-                )
-                segment = _name(raw)
-                segment_bases.append(vmaddr)
-                if segment == "__TEXT":
-                    text_base = vmaddr
-                for index in range(count):
-                    entry = at + 72 + 80 * index
-                    section_raw, _, address, length, offset = buf.unpack_from("<16s16sQQI", entry)
-                    flags, reserved1, reserved2 = buf.unpack_from("<III", entry + 64)
-                    kind = flags & 0xFF
-                    zero = kind in (S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_ZEROFILL)
-                    executable = bool(protection & VM_EXECUTE)
-                    sections.append((kind, address, length, reserved1, reserved2, executable))
-                    if length:
-                        program.add_segment(
-                            f"{segment}.{_name(section_raw)}", address, length, start + offset,
-                            0 if zero else length,
-                            writable=bool(protection & VM_WRITE), executable=executable,
-                        )  # fmt: skip
-            elif command == LC_SYMTAB:
-                symtab = buf.unpack_from("<IIII", at + 8)
-            elif command == LC_DYSYMTAB:
-                dysymtab = buf.unpack_from("<II", at + 56)
-            elif command == LC_MAIN:
-                (main,) = buf.unpack_from("<Q", at + 8)
-            elif command == LC_FUNCTION_STARTS:
-                starts = buf.unpack_from("<II", at + 8)
-            elif command == LC_CHAINED_FIXUPS:
-                fixups = buf.unpack_from("<II", at + 8)
-            elif command in LC_LIBRARIES:
-                (offset,) = buf.unpack_from("<I", at + 8)
-                library = _name(buf.read(at + offset, max(size - offset, 0)))
-                # A library that names itself is not one it needs.
-                if library.rsplit("/", 1)[-1] != Path(program.meta("binary", "")).name:
-                    program.add_library(library)
-            at += size
-        program.set_meta("base", text_base)
-        if main is not None:
-            program.set_meta("entry", text_base + main)
-            program.add_entry(text_base + main, "entry")
-
-        names: list[str] = []
-        if symtab is not None:
-            symbols_at, count, strings_at, strings_size = symtab
-            for index in range(count):
-                strx, kind, section, _, value = buf.unpack_from(
-                    "<IBBHQ", start + symbols_at + 16 * index
-                )
-                stop = buf.find(b"\0", start + strings_at + strx, start + strings_at + strings_size)
-                name = (
-                    _strip(
-                        buf.read(
-                            start + strings_at + strx, stop - start - strings_at - strx
-                        ).decode("utf-8", "replace")
-                    )
-                    if stop >= 0
-                    else ""
-                )
-                names.append(name)
-                if kind & N_STAB or kind & N_TYPE != N_SECT or not name:
-                    continue
-                if 0 < section <= len(sections) and sections[section - 1][5]:
-                    program.add_symbol(value, name, "function")
-                    program.add_entry(value, name)
-                else:
-                    program.add_symbol(value, name, "object")
-                if kind & N_EXT:
-                    program.add_export(value, name)
-        if dysymtab is not None:
-            self._indirect(buf, program, start, sections, names, *dysymtab)
-        if starts is not None:
-            self._function_starts(buf, program, start + starts[0], starts[1], text_base)
-        if fixups is not None:
-            self._chained(buf, program, start + fixups[0], segment_bases, text_base)
-
-    def _indirect(
-        self,
-        buf: BinaryBuffer,
-        program: ProgramDB,
-        start: int,
-        sections: list[tuple[int, int, int, int, int, bool]],
-        names: list[str],
-        table: int,
-        count: int,
-    ) -> None:
-        """Name the import pointers and the stubs that jump through them."""
-        for kind, address, length, first, stub_size, _ in sections:
-            if kind in (S_NON_LAZY_POINTERS, S_LAZY_POINTERS):
-                step = 8
-            elif kind == S_STUBS and stub_size:
-                step = stub_size
-            else:
-                continue
-            for index in range(length // step):
-                if first + index >= count:
-                    break
-                (symbol,) = buf.unpack_from("<I", start + table + 4 * (first + index))
-                if symbol & INDIRECT_LOCAL_OR_ABS or symbol >= len(names):
-                    continue
-                if kind == S_STUBS:
-                    program.add_symbol(address + index * step, names[symbol], "function")
-                    program.add_entry(address + index * step, names[symbol])
-                else:
-                    program.add_import(address + index * step, names[symbol])
-
-    def _function_starts(
-        self, buf: BinaryBuffer, program: ProgramDB, at: int, size: int, address: int
-    ) -> None:
-        """Function addresses, stored as a list of unsigned LEB128 gaps."""
-        data = buf.read(at, size)
-        index = 0
-        while index < len(data):
-            gap = 0
-            shift = 0
-            while True:
-                byte = data[index]
-                index += 1
-                gap |= (byte & 0x7F) << shift
-                shift += 7
-                if not byte & 0x80:
-                    break
-            if gap == 0:
-                break
-            address += gap
-            program.add_entry(address, "")
-
-    def _chained(
-        self, buf: BinaryBuffer, program: ProgramDB, at: int, segments: list[int], base: int
-    ) -> None:
-        """Resolve chained fixups: pointers the loader would rebase or bind."""
-        _, starts_at, imports_at, symbols_at, import_count, import_format, _ = buf.unpack_from(
-            "<IIIIIII", at
-        )
-        imports = []
-        if import_format == 1:
-            for index in range(import_count):
-                (entry,) = buf.unpack_from("<I", at + imports_at + 4 * index)
-                name_at = at + symbols_at + (entry >> 9)
-                stop = buf.find(b"\0", name_at, name_at + 1024)
-                imports.append(
-                    _strip(buf.read(name_at, max(0, stop - name_at)).decode("utf-8", "replace"))
-                )
-        (count,) = buf.unpack_from("<I", at + starts_at)
-        for index in range(count):
-            (offset,) = buf.unpack_from("<I", at + starts_at + 4 + 4 * index)
-            if not offset:
-                continue
-            info = at + starts_at + offset
-            _, page_size, pointer_format, segment_offset, _, pages = buf.unpack_from(
-                "<IHHQIH", info
-            )
-            if pointer_format not in (PTR_64, PTR_64_OFFSET):
-                # ponytail: arm64e's authenticated pointer formats are not read.
-                continue
-            for page in range(pages):
-                (first,) = buf.unpack_from("<H", info + 22 + 2 * page)
-                if first == 0xFFFF:
-                    continue
-                address = base + segment_offset + page * page_size + first
-                while True:
-                    raw = program.read_int(address, 8)
-                    if raw is None:
-                        break
-                    if raw >> 63:
-                        ordinal = raw & 0xFFFFFF
-                        if ordinal < len(imports):
-                            program.add_import(address, imports[ordinal])
-                    else:
-                        target = (raw & 0xFFFFFFFFF) | (((raw >> 36) & 0xFF) << 56)
-                        if pointer_format == PTR_64_OFFSET:
-                            target += base
-                        program.add_patch(address, target.to_bytes(8, "little"))
-                    step = (raw >> 51) & 0xFFF
-                    if not step:
-                        break
-                    address += 4 * step
+        image = _Image(buf, program, start)
+        numbers = image.commands(commands)
+        program.set_meta("base", image.base)
+        for command, read in (
+            (LC_MAIN, image.main),
+            (LC_SYMTAB, image.symbols),
+            (LC_DYSYMTAB, image.indirect),
+            (LC_FUNCTION_STARTS, image.function_starts),
+            (LC_CHAINED_FIXUPS, image.fixups),
+        ):
+            if command in numbers:
+                read(*numbers[command])
