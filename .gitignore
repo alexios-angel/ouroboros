@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
+*.pyd
 *.egg
 *.egg-info/
 .eggs/
@@ -54,13 +55,19 @@ coverage.xml
 *.bak
 *.orig
 *.rej
+*:Zone.Identifier
 /scratch/
 /tmp/
 
-# Secrets
+# Secrets. This is a net and not a safe: look at what you commit.
 .env
 .env.*
 !.env.example
+.pypirc
+*.key
+*.pem
+*credentials*.json
+client_secret*.json
 
 # Editors and IDEs
 .vscode/
