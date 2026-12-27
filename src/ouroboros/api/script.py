@@ -4,7 +4,7 @@ A script is a Python file. It runs with the names of Ghidra's `GhidraScript` and
 `HeadlessScript` in its namespace, beside those of the flat interface
 (`api/flat.py`): `currentProgram`, `currentAddress`, `monitor`, `println`,
 `printf`, `printerr`, `getScriptArgs`, `runScript`, the `askXxx` methods and the
-headless methods. These take and give Ghidra's objects (`api/objects.py`), and the
+headless methods. These take and give Ghidra's objects (`api/ghidra/objects.py`), and the
 script may import Ghidra's classes from Ghidra's packages. A script that `ouro`
 ships asks for the flat interface itself through `running()`, so that ruff and ty
 can check it.
@@ -40,10 +40,10 @@ from typing import Any, NamedTuple, TextIO, TypeVar
 
 from lark import Token, Transformer, v_args
 
-from ouroboros.api.beans import bean
 from ouroboros.api.flat import FlatProgramAPI, Monitor, Program
+from ouroboros.api.ghidra.beans import bean
+from ouroboros.api.ghidra.objects import REFERENCE_METHODS, GhidraState, Objects, importable
 from ouroboros.api.java import IllegalArgumentException
-from ouroboros.api.objects import REFERENCE_METHODS, GhidraState, Objects, importable
 from ouroboros.api.project import DomainFile, DomainFolder, Project, ProjectData
 from ouroboros.core.grammar import Grammar
 from ouroboros.sleigh.specs import all_languages

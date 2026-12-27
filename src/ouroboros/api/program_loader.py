@@ -13,13 +13,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ouroboros.api import headless, java
-from ouroboros.api.beans import Bean
-from ouroboros.api.errors import InvalidInputException
 from ouroboros.api.flat import FlatProgramAPI as Flat
+from ouroboros.api.ghidra.beans import Bean
+from ouroboros.api.ghidra.errors import InvalidInputException
+from ouroboros.api.ghidra.program import Program
 from ouroboros.api.headless_options import LOADERS
 from ouroboros.api.headless_options import parser as parser_of_headless
 from ouroboros.api.java import FileNotFoundException, IOException, UnsupportedOperationException
-from ouroboros.api.program import Program
 from ouroboros.api.project import SUFFIX, DomainFile, DomainFileProxy, Opened, Project, parts_of
 from ouroboros.sleigh.specs import all_languages
 

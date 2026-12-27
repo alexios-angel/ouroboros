@@ -10,7 +10,7 @@ import struct
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, BinaryIO, Literal
 
-from ouroboros.api.errors import (
+from ouroboros.api.ghidra.errors import (
     AddressOverflowException,
     MemoryAccessException,
     MemoryConflictException,

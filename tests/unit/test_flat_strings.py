@@ -16,9 +16,9 @@ from tests.support import (
 
 from ouroboros.analysis import string_search
 from ouroboros.analysis.string_search import FoundString
-from ouroboros.api.errors import CodeUnitInsertionException
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.flat_data import Data
+from ouroboros.api.ghidra.errors import CodeUnitInsertionException
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
 

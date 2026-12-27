@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING
 from lark import Token, Tree
 from lark.exceptions import LarkError
 
-from ouroboros.api.addresses import Address, AddressFactory, AddressSpace
-from ouroboros.api.errors import AddressOutOfBoundsException
+from ouroboros.api.ghidra.addresses import Address, AddressFactory, AddressSpace
+from ouroboros.api.ghidra.errors import AddressOutOfBoundsException
+from ouroboros.api.ghidra.offsets import java_long
 from ouroboros.api.java import ArithmeticException
-from ouroboros.api.offsets import java_long
 from ouroboros.core.grammar import Grammar
 
 if TYPE_CHECKING:
-    from ouroboros.api.program import Program
+    from ouroboros.api.ghidra.program import Program
 
 
 class _NoValue(Exception):

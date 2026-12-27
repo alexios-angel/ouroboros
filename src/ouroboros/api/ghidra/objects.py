@@ -32,10 +32,16 @@ from types import ModuleType
 from typing import Any, ClassVar
 
 from ouroboros.api import flat, flat_data, flat_equates, java, jpype, symbol_table
-from ouroboros.api.addresses import Address, AddressFactory, AddressRange, AddressSet, AddressSpace
-from ouroboros.api.beans import Bean
-from ouroboros.api.data import BigFloat, Data, DataType
-from ouroboros.api.errors import (
+from ouroboros.api.ghidra.addresses import (
+    Address,
+    AddressFactory,
+    AddressRange,
+    AddressSet,
+    AddressSpace,
+)
+from ouroboros.api.ghidra.beans import Bean
+from ouroboros.api.ghidra.data import BigFloat, Data, DataType
+from ouroboros.api.ghidra.errors import (
     AddressFormatException,
     AddressOutOfBoundsException,
     AddressOverflowException,
@@ -44,9 +50,9 @@ from ouroboros.api.errors import (
     MemoryAccessException,
     MemoryConflictException,
 )
-from ouroboros.api.evaluator import evaluate
-from ouroboros.api.functions import Function, FunctionManager
-from ouroboros.api.instructions import (
+from ouroboros.api.ghidra.evaluator import evaluate
+from ouroboros.api.ghidra.functions import Function, FunctionManager
+from ouroboros.api.ghidra.instructions import (
     Instruction,
     Language,
     PcodeOp,
@@ -54,6 +60,17 @@ from ouroboros.api.instructions import (
     Scalar,
     SequenceNumber,
     Varnode,
+)
+from ouroboros.api.ghidra.listing import Bookmark, Equate, EquateReference, Listing, unwrapped
+from ouroboros.api.ghidra.memory import Memory, MemoryBlock
+from ouroboros.api.ghidra.program import Program
+from ouroboros.api.ghidra.symbols import (
+    Reference,
+    ReferenceManager,
+    SourceType,
+    Symbol,
+    SymbolTable,
+    SymbolType,
 )
 from ouroboros.api.java import (
     ArithmeticException,
@@ -77,18 +94,7 @@ from ouroboros.api.java_collections import (
     TreeMap,
     TreeSet,
 )
-from ouroboros.api.listing import Bookmark, Equate, EquateReference, Listing, unwrapped
-from ouroboros.api.memory import Memory, MemoryBlock
-from ouroboros.api.program import Program
 from ouroboros.api.references import OperandType, RefType
-from ouroboros.api.symbols import (
-    Reference,
-    ReferenceManager,
-    SourceType,
-    Symbol,
-    SymbolTable,
-    SymbolType,
-)
 from ouroboros.core.bits import as_signed
 from ouroboros.db.program import Bookmark as BookmarkRecord
 from ouroboros.db.program import Function as FunctionRecord

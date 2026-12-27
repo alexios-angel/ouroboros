@@ -9,10 +9,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ouroboros.analysis.session import WINDOW
-from ouroboros.api.errors import DuplicateNameException, InvalidInputException
 from ouroboros.api.flat_data import Data
 from ouroboros.api.flat_memory import FlatMemory
-from ouroboros.api.offsets import MASK64, java_long
+from ouroboros.api.ghidra.errors import DuplicateNameException, InvalidInputException
+from ouroboros.api.ghidra.offsets import MASK64, java_long
 from ouroboros.db.program import InstructionRow
 from ouroboros.sleigh.decoder import decode
 from ouroboros.sleigh.operands import Scalar, operand_objects

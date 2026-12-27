@@ -1,5 +1,5 @@
 """Symbols as a script for Ghidra makes and reads them (`SymbolTable` of `api/symbol_table.py`,
-`api/objects.py`): what Ghidra's own goldens do not show."""
+`api/ghidra/objects.py`): what Ghidra's own goldens do not show."""
 
 from __future__ import annotations
 
@@ -13,15 +13,15 @@ from typing import Any
 import pytest
 from tests.support import DATA_BASE
 
-from ouroboros.api.addresses import Address, AddressSet
-from ouroboros.api.errors import AddressFormatException, MemoryAccessException
-from ouroboros.api.evaluator import evaluate
 from ouroboros.api.export import write
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.ghidra.addresses import Address, AddressSet
+from ouroboros.api.ghidra.errors import AddressFormatException, MemoryAccessException
+from ouroboros.api.ghidra.evaluator import evaluate
+from ouroboros.api.ghidra.objects import Objects
+from ouroboros.api.ghidra.program import Program
+from ouroboros.api.ghidra.symbols import SourceType, SymbolTable, SymbolType
 from ouroboros.api.java import ConcurrentModificationException, UnsupportedOperationException
-from ouroboros.api.objects import Objects
-from ouroboros.api.program import Program
-from ouroboros.api.symbols import SourceType, SymbolTable, SymbolType
 from ouroboros.core.registry import registry
 from ouroboros.db import schema
 from ouroboros.db.program import LIBRARY

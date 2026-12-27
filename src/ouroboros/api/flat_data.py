@@ -12,8 +12,8 @@ from typing import Literal
 
 from ouroboros.analysis import string_search
 from ouroboros.analysis.string_search import FoundString, Where
-from ouroboros.api.errors import CodeUnitInsertionException
 from ouroboros.api.flat_memory import FlatMemory
+from ouroboros.api.ghidra.errors import CodeUnitInsertionException
 
 # The types data is defined as, by Ghidra's names, with the bytes each takes on the
 # languages `ouro` reads, whose compilers make a `float` four bytes and a `char` one.

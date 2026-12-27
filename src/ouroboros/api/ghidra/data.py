@@ -10,13 +10,13 @@ import struct
 from typing import TYPE_CHECKING
 
 from ouroboros.api import flat_data
-from ouroboros.api.addresses import Address
-from ouroboros.api.beans import Bean, Wrapper
-from ouroboros.api.instructions import Scalar
+from ouroboros.api.ghidra.addresses import Address
+from ouroboros.api.ghidra.beans import Bean, Wrapper
+from ouroboros.api.ghidra.instructions import Scalar
 from ouroboros.api.java import ByteArray
 
 if TYPE_CHECKING:
-    from ouroboros.api.program import Program
+    from ouroboros.api.ghidra.program import Program
 
 # The mnemonic Ghidra's listing writes for data of each type.
 MNEMONICS = {

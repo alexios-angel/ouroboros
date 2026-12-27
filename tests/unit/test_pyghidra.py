@@ -25,7 +25,9 @@ from tests.support import (
 
 from ouroboros.__main__ import main
 from ouroboros.analysis.scheduler import Scheduler
-from ouroboros.api import headless, java, objects, pyghidra, pyghidra_command, script
+from ouroboros.api import headless, java, pyghidra, pyghidra_command, script
+from ouroboros.api.ghidra import objects
+from ouroboros.api.ghidra.program import ReadOnlyException
 from ouroboros.api.java import (
     FileNotFoundException,
     IllegalArgumentException,
@@ -33,7 +35,6 @@ from ouroboros.api.java import (
     IOException,
     UnsupportedOperationException,
 )
-from ouroboros.api.program import ReadOnlyException
 from ouroboros.api.program_loader import ClosedException, LoadException
 from ouroboros.api.project import DomainFile, Project, parts_of, remove, safe
 from ouroboros.db.program import ProgramDB

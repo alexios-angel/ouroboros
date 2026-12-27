@@ -1,4 +1,4 @@
-"""Functions as a script for Ghidra makes and reads them (`api/flat.py`, `api/objects.py`):
+"""Functions as a script for Ghidra makes and reads them (`api/flat.py`, `api/ghidra/objects.py`):
 what Ghidra's own goldens cannot show, as no script of Ghidra's can make it happen."""
 
 from __future__ import annotations
@@ -8,9 +8,9 @@ from pathlib import Path
 from tests.support import CORPUS, DATA_BASE
 
 from ouroboros.api.flat import FlatProgramAPI
-from ouroboros.api.functions import Function
-from ouroboros.api.program import Program
-from ouroboros.api.symbols import SourceType
+from ouroboros.api.ghidra.functions import Function
+from ouroboros.api.ghidra.program import Program
+from ouroboros.api.ghidra.symbols import SourceType
 from ouroboros.loaders.common import load_binary
 
 

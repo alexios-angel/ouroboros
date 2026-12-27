@@ -29,11 +29,11 @@ from ouroboros.abi.profiles import compiler_id
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.analysis.string_search import Where
-from ouroboros.api.errors import (
-    InvalidInputException,
-)
 from ouroboros.api.flat_data import UNITS, Data, FlatData
 from ouroboros.api.flat_equates import EquateTable, FlatEquates
+from ouroboros.api.ghidra.errors import (
+    InvalidInputException,
+)
 from ouroboros.api.java import (
     IllegalStateException,
 )

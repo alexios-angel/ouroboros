@@ -25,7 +25,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.api import bsim, export, headless, pyghidra, pyghidra_command, sleigh, workspace
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
-from ouroboros.api.objects import importable
+from ouroboros.api.ghidra.objects import importable
 from ouroboros.api.script import SHIPPED, Current, Headless, Script
 from ouroboros.codegen import names
 from ouroboros.core.interfaces import CodeEmitter, Frontend

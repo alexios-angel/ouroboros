@@ -2,7 +2,7 @@
 
 PyGhidra runs a script with JPype's bridge to the Java machine Ghidra runs in. `ouro` has
 no Java: what a script asks of the bridge is answered from `api/java.py`, and from the
-packages a running script may import (`api/objects.py`'s `importable`). The machine is
+packages a running script may import (`api/ghidra/objects.py`'s `importable`). The machine is
 always started, and the names a script makes Java's objects with are here: `JArray`, the
 primitive types, `JString`, `JObject`, `JClass`, `JPackage` and `JException`. A class
 that a script makes to implement a Java interface (`JImplements`) is used as it is, as

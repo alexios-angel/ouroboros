@@ -14,7 +14,7 @@ from typing import Any
 
 from ouroboros.api import headless
 from ouroboros.api.flat import FlatProgramAPI as Flat
-from ouroboros.api.objects import importable
+from ouroboros.api.ghidra.objects import importable
 from ouroboros.api.project import Project
 from ouroboros.api.pyghidra import (
     GUI,

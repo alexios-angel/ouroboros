@@ -6,15 +6,15 @@ import itertools
 from typing import TYPE_CHECKING, Any
 
 from ouroboros.api import flat, symbol_table
-from ouroboros.api.addresses import Address, AddressSet
-from ouroboros.api.beans import JavaSet, Wrapper
-from ouroboros.api.errors import DuplicateNameException
+from ouroboros.api.ghidra.addresses import Address, AddressSet
+from ouroboros.api.ghidra.beans import JavaSet, Wrapper
+from ouroboros.api.ghidra.errors import DuplicateNameException
+from ouroboros.api.ghidra.symbols import SourceType, Symbol
 from ouroboros.api.java_collections import JavaIterator
-from ouroboros.api.symbols import SourceType, Symbol
 from ouroboros.db.program import Function as FunctionRecord
 
 if TYPE_CHECKING:
-    from ouroboros.api.program import Program
+    from ouroboros.api.ghidra.program import Program
 
 
 class Function(

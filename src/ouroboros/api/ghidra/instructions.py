@@ -8,13 +8,13 @@ import functools
 from typing import TYPE_CHECKING, Any
 
 from ouroboros.api import java, references
-from ouroboros.api.addresses import Address
-from ouroboros.api.beans import Bean, Wrapper
-from ouroboros.api.errors import AddressOutOfBoundsException, AddressOverflowException
+from ouroboros.api.ghidra.addresses import Address
+from ouroboros.api.ghidra.beans import Bean, Wrapper
+from ouroboros.api.ghidra.errors import AddressOutOfBoundsException, AddressOverflowException
+from ouroboros.api.ghidra.symbols import Reference
 from ouroboros.api.java import ByteArray, IllegalArgumentException, UnsupportedOperationException
 from ouroboros.api.java_collections import HashSet
 from ouroboros.api.references import OperandType, RefType
-from ouroboros.api.symbols import Reference
 from ouroboros.db.program import InstructionRow
 from ouroboros.sleigh import operands
 from ouroboros.sleigh.types import (
@@ -30,7 +30,7 @@ from ouroboros.sleigh.types import (
 from ouroboros.sleigh.types import Varnode as Place
 
 if TYPE_CHECKING:
-    from ouroboros.api.program import Program
+    from ouroboros.api.ghidra.program import Program
 
 
 class Register(Bean, java="ghidra.program.model.lang.Register"):

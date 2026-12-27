@@ -9,15 +9,15 @@ from collections.abc import Iterator
 from typing import Any, overload
 
 from ouroboros.api import java
-from ouroboros.api.beans import LONG, Bean
-from ouroboros.api.errors import (
+from ouroboros.api.ghidra.beans import LONG, Bean
+from ouroboros.api.ghidra.errors import (
     AddressFormatException,
     AddressOutOfBoundsException,
     AddressOverflowException,
 )
+from ouroboros.api.ghidra.offsets import java_long, parse_offset, space_offset
 from ouroboros.api.java import IllegalArgumentException
 from ouroboros.api.java_collections import JavaIterator
-from ouroboros.api.offsets import java_long, parse_offset, space_offset
 from ouroboros.sleigh.language import Space
 
 

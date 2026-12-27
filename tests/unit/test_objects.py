@@ -1,5 +1,5 @@
-"""Ghidra's objects for scripts (`api/objects.py`): a Python script for Ghidra, run unchanged by
-`ouro headless`, prints what it prints when Ghidra's PyGhidra runs it."""
+"""Ghidra's objects for scripts (`api/ghidra/objects.py`): a Python script for Ghidra, run
+unchanged by `ouro headless`, prints what it prints when Ghidra's PyGhidra runs it."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from tests.support import (
 )
 
 from ouroboros.__main__ import main
-from ouroboros.api.addresses import Address, AddressFactory, AddressSpace
-from ouroboros.api.instructions import Register
+from ouroboros.api.ghidra.addresses import Address, AddressFactory, AddressSpace
+from ouroboros.api.ghidra.instructions import Register
 from ouroboros.api.java import Object
 from ouroboros.api.script import Headless
 from ouroboros.api.script import run as run_script

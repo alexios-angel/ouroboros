@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from ouroboros.api.errors import AddressFormatException, AddressOutOfBoundsException
+from ouroboros.api.ghidra.errors import AddressFormatException, AddressOutOfBoundsException
 from ouroboros.sleigh.language import Space
 
 MASK64 = (1 << 64) - 1

@@ -31,13 +31,13 @@ from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.api import headless, java
 from ouroboros.api.flat import FlatProgramAPI as Flat
 from ouroboros.api.flat import Monitor
+from ouroboros.api.ghidra.objects import FlatProgramAPI
+from ouroboros.api.ghidra.program import Options, Program
 from ouroboros.api.headless_options import LOADERS
 from ouroboros.api.headless_options import parser as parser_of_headless
 from ouroboros.api.java import (
     JavaException,
 )
-from ouroboros.api.objects import FlatProgramAPI
-from ouroboros.api.program import Options, Program
 from ouroboros.api.program_loader import language_of, program_loader
 from ouroboros.api.project import (
     MARK,

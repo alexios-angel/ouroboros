@@ -10,15 +10,15 @@ from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from ouroboros.api import java, references, symbol_table
-from ouroboros.api.addresses import Address, AddressSet
-from ouroboros.api.beans import Bean, Wrapper
+from ouroboros.api.ghidra.addresses import Address, AddressSet
+from ouroboros.api.ghidra.beans import Bean, Wrapper
+from ouroboros.api.ghidra.memory import Memory
 from ouroboros.api.java import ConcurrentModificationException
 from ouroboros.api.java_collections import JavaIterator
-from ouroboros.api.memory import Memory
 from ouroboros.api.references import RefType
 
 if TYPE_CHECKING:
-    from ouroboros.api.program import Program
+    from ouroboros.api.ghidra.program import Program
 
 
 class SourceType(enum.Enum):

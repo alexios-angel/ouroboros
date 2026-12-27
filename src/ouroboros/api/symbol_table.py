@@ -10,13 +10,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ouroboros.api.errors import (
+from ouroboros.api.ghidra.errors import (
     AddressFormatException,
     DuplicateNameException,
     InvalidInputException,
 )
+from ouroboros.api.ghidra.offsets import parse_offset
 from ouroboros.api.java import IllegalArgumentException, UnsupportedOperationException
-from ouroboros.api.offsets import parse_offset
 from ouroboros.db.program import LIBRARY, Function, ProgramDB, Xref
 from ouroboros.sleigh.language import Space
 

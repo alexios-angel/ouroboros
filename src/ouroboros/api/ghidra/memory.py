@@ -8,9 +8,9 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from ouroboros.api import flat
-from ouroboros.api.addresses import Address, AddressRange, AddressSet, AddressSpace
-from ouroboros.api.beans import Wrapper
-from ouroboros.api.errors import MemoryAccessException
+from ouroboros.api.ghidra.addresses import Address, AddressRange, AddressSet, AddressSpace
+from ouroboros.api.ghidra.beans import Wrapper
+from ouroboros.api.ghidra.errors import MemoryAccessException
 from ouroboros.api.java import ByteArray, IndexOutOfBoundsException, JInt
 from ouroboros.core.bits import as_signed
 from ouroboros.db.program import Segment

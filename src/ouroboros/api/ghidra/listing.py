@@ -8,17 +8,17 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from ouroboros.api import flat_data, flat_equates, java, symbol_table
-from ouroboros.api.addresses import Address, AddressSet
-from ouroboros.api.beans import Bean, Wrapper
-from ouroboros.api.data import Data
-from ouroboros.api.instructions import Instruction
+from ouroboros.api.ghidra.addresses import Address, AddressSet
+from ouroboros.api.ghidra.beans import Bean, Wrapper
+from ouroboros.api.ghidra.data import Data
+from ouroboros.api.ghidra.instructions import Instruction
+from ouroboros.api.ghidra.symbols import SourceType
 from ouroboros.api.java_collections import JavaIterator
-from ouroboros.api.symbols import SourceType
 from ouroboros.db.program import Bookmark as BookmarkRecord
 from ouroboros.db.program import InstructionRow
 
 if TYPE_CHECKING:
-    from ouroboros.api.program import Program
+    from ouroboros.api.ghidra.program import Program
 
 
 class Bookmark(

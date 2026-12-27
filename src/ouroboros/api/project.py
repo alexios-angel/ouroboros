@@ -23,10 +23,10 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from ouroboros.api.beans import Bean
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.api.ghidra.beans import Bean
+from ouroboros.api.ghidra.program import Program
 from ouroboros.api.java_collections import HashMap
-from ouroboros.api.program import Program
 from ouroboros.sleigh.specs import all_languages
 
 # The file that marks a folder as a project, the project's folder for work, and the end of

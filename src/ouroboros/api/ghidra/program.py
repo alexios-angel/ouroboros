@@ -9,14 +9,14 @@ from collections.abc import Callable
 from typing import Any, ClassVar
 
 from ouroboros.api import flat
-from ouroboros.api.addresses import Address, AddressFactory, AddressSpace
-from ouroboros.api.beans import Bean, Wrapper
-from ouroboros.api.functions import FunctionManager
-from ouroboros.api.instructions import Language, Register
+from ouroboros.api.ghidra.addresses import Address, AddressFactory, AddressSpace
+from ouroboros.api.ghidra.beans import Bean, Wrapper
+from ouroboros.api.ghidra.functions import FunctionManager
+from ouroboros.api.ghidra.instructions import Language, Register
+from ouroboros.api.ghidra.listing import Listing
+from ouroboros.api.ghidra.memory import Memory
+from ouroboros.api.ghidra.symbols import GLOBAL, Namespace, ReferenceManager, SymbolTable
 from ouroboros.api.java import IllegalArgumentException, IOException, UnsupportedOperationException
-from ouroboros.api.listing import Listing
-from ouroboros.api.memory import Memory
-from ouroboros.api.symbols import GLOBAL, Namespace, ReferenceManager, SymbolTable
 
 
 class CompilerSpec(
