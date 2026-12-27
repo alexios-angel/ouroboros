@@ -27,6 +27,8 @@ def test_a_changed_mach_o_program_is_signed_again():
 
 def test_no_program_names_a_home_folder():
     home = re.compile(rb"/(?:home|Users)/(?!linuxbrew/)\w+/")
-    programs = [path for path in CORPUS.glob("*-*/*") if path.is_file()]
+    # A project file, which `ouro` leaves beside a program it is run on, is none.
+    beside = [path for path in CORPUS.glob("*-*/*") if path.is_file()]
+    programs = [path for path in beside if path.suffix != ".ouro"]
     assert len(programs) > 50
     assert [path.name for path in programs if home.search(path.read_bytes())] == []
