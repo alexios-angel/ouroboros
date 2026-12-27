@@ -25,7 +25,7 @@ import os
 import threading
 import tomllib
 from collections.abc import Generator, Iterator
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -326,87 +326,14 @@ class PassPipeline:
         `jobs` above one, that many processes decompile and this one alone
         writes; the output is the same for any number.
         """
-        program = analysis.program
-        # How often each function was done over because a callee's signature moved.
-        again: dict[int, int] = {}
-        done = 0
-        longest = longest_block(analysis)
-        pool = None
         # What was written before is the caller's, and stays whatever a function does: one
         # that fails takes back its own work only. Workers read the file as it stands, too.
-        program.commit()
-        if jobs > 1:
-            pool = ProcessPoolExecutor(
-                jobs,
-                mp_context=multiprocessing.get_context("spawn"),
-                initializer=_start_worker,
-                initargs=(str(program.path),),
-            )
-        # Whether a failure was handed out whose function no collection has yet freed.
-        unsettled = False
-        try:
-            while limit is None or done < limit:
-                room = None if limit is None else limit - done
-                batch = self._batch(analysis, 1 if pool is None else 4 * jobs, room)
-                if not batch:
-                    break
-                made_from = {entry: self.fingerprint(analysis, entry) for entry in batch}
-                waiting = [pool.submit(_work_one, self, entry) for entry in batch] if pool else []
-                for index, entry in enumerate(batch):
-                    before = program.function_at(entry), program.inlined(caller=entry)
-                    result: str | Exception
-                    failure: str | None
-                    try:
-                        if pool is None:
-                            result, failure = self.decompile(analysis, entry), None
-                        elif isinstance(made := waiting[index].result(), str):
-                            result = RuntimeError(made)
-                            failure = made
-                        else:
-                            self.store(analysis, entry, made)
-                            result, failure = made.text, None
-                    except Exception as error:  # One bad function must not stop the rest.
-                        program.rollback()
-                        result = error
-                        failure = f"{type(error).__name__}: {error}"
-                    except BaseException:
-                        program.rollback()
-                        raise
-                    program.execute(
-                        "INSERT OR REPLACE INTO decompile_state VALUES (?, ?, ?)",
-                        (entry, made_from[entry], failure),
-                    )
-                    program.execute("DELETE FROM decompile_queue WHERE function = ?", (entry,))
-                    for reader in readers_of(analysis, entry, before, longest):
-                        # Whoever read what has changed reads it again, a bounded number of times.
-                        if again.get(reader, 0) < REDO_LIMIT:
-                            # One that still waits for its turn reads what is new then.
-                            again[reader] = again.get(reader, 0) + self.queued(program, reader)
-                    program.commit()
-                    done += 1
-                    yield entry, result
-                    if pool is not None:
-                        continue
-                    if failure is not None:
-                        # A failure holds, by its traceback, the function it stopped in, until
-                        # the caller lets go of it: a loop does as it takes the next result.
-                        unsettled = True
-                        continue
-                    if unsettled:
-                        gc.collect()
-                        unsettled = False
-                    # What is alive now stays for the run: what the run began with, and
-                    # what outlived this function's own collection (tables read once,
-                    # instructions decoded). Left where it is, every collection of
-                    # everything would walk it again, as a large function's is, and a run
-                    # would slow down as it went on. The first of these walks all there
-                    # is, once; no collection of everything is needed before it, since an
-                    # analysis leaves the collector nothing to free.
-                    gc.freeze()
-        finally:
-            gc.unfreeze()
-            if pool is not None:
-                pool.shutdown(wait=True, cancel_futures=True)
+        analysis.program.commit()
+        with _Run(self, analysis, jobs) as run:
+            for entry, made_from, waiting in run.queue(limit):
+                result = run.do(entry, made_from, waiting)
+                yield entry, result
+                run.settle(failed=isinstance(result, Exception))
 
     def _batch(self, analysis: Analysis, most: int, room: int | None) -> list[int]:
         """The functions at the front of the queue that can be done side by side.
@@ -436,6 +363,110 @@ class PassPipeline:
     def pending(self, analysis: Analysis) -> int:
         (count,) = analysis.program.execute("SELECT count(*) FROM decompile_queue").fetchone()
         return int(count)
+
+
+class _Run:
+    """One run through the queue, and what it keeps from one function to the next."""
+
+    def __init__(self, pipeline: PassPipeline, analysis: Analysis, jobs: int) -> None:
+        self.pipeline = pipeline
+        self.analysis = analysis
+        self.longest = longest_block(analysis)
+        # How often each function was done over because a callee's signature moved.
+        self.again: dict[int, int] = {}
+        # Whether a failure was handed out whose function no collection has yet freed.
+        self.unsettled = False
+        self.jobs = jobs
+        self.pool = (
+            ProcessPoolExecutor(
+                jobs,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_start_worker,
+                initargs=(str(analysis.program.path),),
+            )
+            if jobs > 1
+            else None
+        )
+
+    def __enter__(self) -> _Run:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        gc.unfreeze()
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+
+    def queue(self, limit: int | None) -> Iterator[tuple[int, str, Future[Made | str] | None]]:
+        """The functions of the queue, at most `limit`, each with the digest of what it is
+        made from and what a worker will give for it. The next batch is chosen once every
+        function of the one before has been done."""
+        most = 1 if self.pool is None else 4 * self.jobs
+        done = 0
+        while batch := self.pipeline._batch(self.analysis, most, limit and limit - done):
+            made_from = [self.pipeline.fingerprint(self.analysis, entry) for entry in batch]
+            waiting: list[Future[Made | str] | None] = [None] * len(batch)
+            if self.pool is not None:
+                waiting = [self.pool.submit(_work_one, self.pipeline, entry) for entry in batch]
+            yield from zip(batch, made_from, waiting, strict=True)
+            done += len(batch)
+
+    def do(self, entry: int, made_from: str, waiting: Future[Made | str] | None) -> str | Exception:
+        """Does one function as one transaction, and gives its text or what stopped it."""
+        program = self.analysis.program
+        before = program.function_at(entry), program.inlined(caller=entry)
+        result, failure = self._result(entry, waiting)
+        program.execute(
+            "INSERT OR REPLACE INTO decompile_state VALUES (?, ?, ?)", (entry, made_from, failure)
+        )
+        program.execute("DELETE FROM decompile_queue WHERE function = ?", (entry,))
+        for reader in readers_of(self.analysis, entry, before, self.longest):
+            # Whoever read what has changed reads it again, a bounded number of times.
+            times = self.again.get(reader, 0)
+            if times < REDO_LIMIT:
+                # One that still waits for its turn reads what is new then.
+                self.again[reader] = times + self.pipeline.queued(program, reader)
+        program.commit()
+        return result
+
+    def _result(
+        self, entry: int, waiting: Future[Made | str] | None
+    ) -> tuple[str | Exception, str | None]:
+        """What comes of a function: its text, or the failure with the words for it."""
+        try:
+            if waiting is None:
+                return self.pipeline.decompile(self.analysis, entry), None
+            made = waiting.result()
+            if isinstance(made, str):
+                return RuntimeError(made), made
+            self.pipeline.store(self.analysis, entry, made)
+            return made.text, None
+        except Exception as error:  # One bad function must not stop the rest.
+            self.analysis.program.rollback()
+            return error, f"{type(error).__name__}: {error}"
+        except BaseException:
+            self.analysis.program.rollback()
+            raise
+
+    def settle(self, *, failed: bool) -> None:
+        """Sees to what a function leaves in memory, once the caller has had its result."""
+        if self.pool is not None:
+            return
+        if failed:
+            # A failure holds, by its traceback, the function it stopped in, until
+            # the caller lets go of it: a loop does as it takes the next result.
+            self.unsettled = True
+            return
+        if self.unsettled:
+            gc.collect()
+            self.unsettled = False
+        # What is alive now stays for the run: what the run began with, and
+        # what outlived this function's own collection (tables read once,
+        # instructions decoded). Left where it is, every collection of
+        # everything would walk it again, as a large function's is, and a run
+        # would slow down as it went on. The first of these walks all there
+        # is, once; no collection of everything is needed before it, since an
+        # analysis leaves the collector nothing to free.
+        gc.freeze()
 
 
 # The session of a worker process, opened once when the process starts.
