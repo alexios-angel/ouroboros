@@ -44,6 +44,18 @@ BUILT = {
         int main(void) { atexit(bye); puts("here"); return 0; }""",
     "a format longer than most": f"""
         int main(void) {{ printf("{"%d " * 240}"{", 1, 2, 3" * 80}); return 0; }}""",
+    "a text from its second letter on": """
+        int main(void) {
+            printf("%six", "fun" + ("a"[0] - 0x60));
+            printf("%s", ("hi", "bun") + 1); return 0; }""",
+    "the halves of two addresses taken from each other": """
+        char set[300] = "zzABCDEFGHIJKLMNOPQRSTUVWXYZ"; int e[4];
+        int main(void) {
+            for (char *t = "HELLO"; *t; t++) {
+                e[1] = strchr(set + 2, *t) - (set + 2);
+                e[3] = ((int)(long)strchr(set + 2, *t) - e[1] - (int)(long)(set + 2) + 25) % 26;
+                printf("%d %d ", e[1], e[3]); }
+            return 0; }""",
 }
 # What newer releases of gcc refuse outright.
 STRICT = ("-Werror=incompatible-pointer-types", "-Werror=int-conversion")

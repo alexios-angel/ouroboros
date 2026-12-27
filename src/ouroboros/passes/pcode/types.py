@@ -69,6 +69,9 @@ def readable(text: str) -> bool:
 
 # Bytes that read as text of at least so many letters are no number in a table.
 SURELY_TEXT = 4
+# From here on a number that lies in an object the function makes an address in is one as well.
+# Below it, where only the programs of small machines lie, it may be a count of something.
+SURELY_PLACED = 1 << 16
 # How many bytes into an object nothing but reading or writing there makes a number an address.
 FAR_IN = 1 << 20
 
@@ -148,6 +151,15 @@ class Addresses:
         """The address the code makes that a number was worked out from: `p + 4 - a` is held
         as `p` less what lies before `a`."""
         near = [one for one in self.merged if abs(one - address) <= NEAR]
+        if not near and address >= SURELY_PLACED:
+            # The address is used by itself as well.
+            whole = self.object_at(address)
+            homes = {one: self.object_at(one) for one in self.made}
+            near = [
+                one
+                for one, home in homes.items()
+                if home is not None and (home == whole or abs(one - address) <= NEAR)
+            ]
         return min(near, key=lambda one: abs(one - address), default=None)
 
     def is_moved(self, address: int) -> bool:
@@ -236,7 +248,9 @@ class Addresses:
             return None
         name = self.program.name_at(address)
         text = self.text(address, name is not None, surely) if with_text else None
-        if name is None and text is None and with_text and not self.is_made(address):
+        unnamed = name is None and text is None and with_text and not self.is_made(address)
+        # `"text" + 1` may be worked out before it is handed over.
+        if unnamed and (address < SURELY_PLACED or not self.is_moved(address)):
             return None
         if text is not None:
             given = StringAttr(name or f"s_{address:08x}")
@@ -617,7 +631,7 @@ def _less_an_address(op: Compute, known: Addresses, pointer: int) -> bool:
     size = size_of(op.result)
     whole = (sides[0], None) if size == pointer else match(sides[0], "SUBPIECE")
     if whole is None or size_of(whole[0]) != pointer or (whole[1] and constant(whole[1])):
-        return False
+        return size == pointer // 2 and _less_a_low_half(op, known, pointer)
     address = -step % (1 << 8 * size)
     if size != pointer:
         address = known.of_low_half(address, size)
@@ -634,6 +648,23 @@ def _less_an_address(op: Compute, known: Addresses, pointer: int) -> bool:
         made += [step, compute(INT_ADD, [made[-1].results[0], step.result], pointer)]
     if size != pointer:
         made += _part(made[-1].results[0], 0, size)
+    Rewriter.replace_op(op, made)
+    return True
+
+
+def _less_a_low_half(op: Compute, known: Addresses, pointer: int) -> bool:
+    """The same of a longer sum of halves: `(int)p - n - (int)a`."""
+    rest, step = op.inputs
+    size = size_of(op.result)
+    address = -cast(int, constant(step)) % (1 << 8 * size)
+    taken = known.nearest_merged(address) if address >= SURELY_PLACED else None
+    named = None if taken is None else known.symbol(ConstOp.of(taken, pointer).result, False)
+    if named is None or known.surely or taken is None:
+        return False
+    made: list[Operation] = [named, *_part(named.result, 0, size)]
+    made.append(compute(INT_SUB, [rest, made[-1].results[0]], size))
+    by = ConstOp.of(taken - address, size)
+    made += [by, compute(INT_ADD, [made[-1].results[0], by.result], size)]
     Rewriter.replace_op(op, made)
     return True
 
