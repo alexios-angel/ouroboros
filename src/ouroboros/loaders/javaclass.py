@@ -63,8 +63,11 @@ assert len(NAMES) == 202 and OPCODE["goto"] == 167 and OPCODE["invokevirtual"] =
 # What follows an instruction's opcode, by the layout it is kept in: numbers that are shown as
 # they are, among them that of a local variable; a place in the constant pool, with what comes
 # after it; and how far it jumps.
-NUMBERS = {f"{kind}{way}": ">B" for kind in "ilfda" for way in ("load", "store")}
-NUMBERS |= {"ret": ">B", "newarray": ">B", "bipush": ">b", "sipush": ">h", "iinc": ">Bb"}
+LOCALS = {f"{kind}{way}" for kind in "ilfda" for way in ("load", "store")} | {"ret"}
+NUMBERS = dict.fromkeys(LOCALS | {"newarray"}, ">B")
+NUMBERS |= {"bipush": ">b", "sipush": ">h", "iinc": ">Bb"}
+# After `wide`, the number of a local variable takes two bytes.
+WIDE = dict.fromkeys(LOCALS, ">H") | {"iinc": ">Hh"}
 POOLED = {"ldc_w", "ldc2_w", "getstatic", "putstatic", "getfield", "putfield",
           "invokevirtual", "invokespecial", "invokestatic", "new", "anewarray", "checkcast",
           "instanceof"}  # fmt: skip
@@ -243,9 +246,10 @@ def _operands(name: str, code: bytes, start: int, pool: Pool) -> _Operands:
         return _switch(name, code, start)
     if name == "wide":
         name = _mnemonic(code, at)
-        layout = ">Hh" if name == "iinc" else ">H"
-        numbers = _read(layout, code, at + 1)
-        return _Operands(f"{name} {_spaced(numbers)}", at + 1 + struct.calcsize(layout))
+        if name not in WIDE:
+            raise LoaderError(f"wide comes before {name}, which has no wide form")
+        numbers = _read(WIDE[name], code, at + 1)
+        return _Operands(f"{name} {_spaced(numbers)}", at + 1 + struct.calcsize(WIDE[name]))
     layout = LAYOUTS.get(name, "")
     end = at + struct.calcsize(layout)
     numbers = _read(layout, code, at)
@@ -272,7 +276,8 @@ def decoded(code: bytes, pool: Pool, owner: str) -> Iterator[Instruction]:
         argument, at, targets, string = _operands(name, code, start, pool)
         if any(not 0 <= target < len(code) for target in targets):
             raise LoaderError(f"{owner}: a jump leaves its method")
-        flow, falls = FLOWS.get(name, ("", True))
+        # `wide ret 300` goes where `ret` goes.
+        flow, falls = FLOWS.get(argument.split()[0] if name == "wide" else name, ("", True))
         calls = argument if name in INVOKES else None
         told = MONITORS.get(name) or (calls and STARTS.get(calls.split(":")[0])) or None
         text = f"{name} {argument}".strip()

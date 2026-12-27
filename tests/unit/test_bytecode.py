@@ -83,6 +83,19 @@ def test_java_switches_and_calls() -> None:
     assert "zero" in [one.string for one in found["Shapes.classify"]]
 
 
+def test_wide_comes_before_what_has_a_wide_form_and_nothing_else() -> None:
+    def read(code: str) -> list[Instruction]:
+        return list(javaclass.decoded(bytes.fromhex(code), javaclass.Pool(), "Owner"))
+
+    load, step, leave = read("c4 15 012c  c4 84 012c ffff  c4 a9 012c")
+    assert (load.text, step.text) == ("wide iload 300", "wide iinc 300 -1")
+    assert (leave.text, leave.flow, leave.fallthrough) == ("wide ret 300", "r", False)
+    # Before a `return`, and before a number that is no instruction's.
+    for broken in ("c4 b1 0000", "c4 fe 0000"):
+        with pytest.raises(LoaderError):
+            read(broken)
+
+
 def test_a_string_of_a_class_stays_on_its_line_and_can_be_read_back() -> None:
     held = 'say "a\\"\nthen é'
     text = javaclass.Pool([(0, None), (1, held), (8, 1)]).text(2)
