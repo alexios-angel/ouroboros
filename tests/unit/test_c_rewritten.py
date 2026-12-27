@@ -29,6 +29,9 @@ PROGRAMS = {
 
 # Read from what gcc makes of them.
 BUILT = {
+    "a function that guards its stack and is handed on": """
+        static void on(int n) { char t[20]; sprintf(t, "%d", n); puts(t); }
+        int main(void) { signal(SIGUSR1, on); raise(SIGUSR1); return 0; }""",
     "functions of the program's own handed to the library": """
         static int seen; static void on(int n) { seen += n; }
         static int by(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
@@ -76,5 +79,5 @@ def test_a_built_program_written_anew_does_what_it_did(
     tmp_path: Path, what: str, level: str
 ) -> None:
     (tmp_path / "was.c").write_text(HEAD + BUILT[what])
-    was = printed(tmp_path, "was", level)
+    was = printed(tmp_path, "was", level, "-fstack-protector-all")
     assert rewritten(tmp_path, "was") == was != ""

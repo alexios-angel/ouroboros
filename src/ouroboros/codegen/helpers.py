@@ -96,6 +96,17 @@ WIDE = {
     "uint128_t": "typedef unsigned __int128 uint128_t __attribute__((aligned(1)));",
     "int128_t": "typedef __int128 int128_t __attribute__((aligned(1)));",
 }
+# What glibc keeps for each thread, which no header shows: a function that guards its stack
+# reads the guard from there.
+THREAD = {
+    "tcbhead_t": """\
+typedef struct {
+    void *tcb, *dtv;
+    uint64_t self;
+    int multiple_threads, gscope_flag;
+    uint64_t sysinfo, stack_guard, pointer_guard;
+} tcbhead_t;""",
+}
 # The operations on vectors, by what they make of a lane of each input: `x` and `y` as signed
 # numbers of so many `bits`, `u` and `v` as unsigned ones, and how far to shift, `by`.
 BY_LANE = {
@@ -183,7 +194,7 @@ def helpers(called: Collection[str], mentioned: Collection[str]) -> Iterator[str
     order C needs them."""
     vectors = [name for name in sorted(called) if name in BY_LANE or name in ACROSS_LANES]
     wide = {*mentioned, "uint128_t"} if vectors else mentioned
-    yield "\n".join(line for name, line in WIDE.items() if name in wide)
+    yield "\n".join(line for name, line in (WIDE | THREAD).items() if name in wide)
     lines = []
     for name in sorted(called):
         word = name.rstrip("0123456789")
