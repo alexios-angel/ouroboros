@@ -58,7 +58,7 @@ class Lives:
         self.after: dict[Operation, Live] = {}
         # What is read from the start of each block on.
         self.before: dict[Block, Live] = {}
-        # What is read from each label on.
+        # What is read from each label on, and after each block with a name.
         self.labels: dict[str, Live] = {}
         # What each loop needed at its start in the walk before, and whether this walk
         # found more.
@@ -86,7 +86,7 @@ class Lives:
         return self.before[block]
 
     def statement(self, op: Operation, live: Live, jumps: Jumps) -> Live:
-        if isinstance(op, clike.ReturnOp) or op in self.ends:
+        if isinstance(op, clike.ReturnOp | clike.ThrowOp) or op in self.ends:
             return self.expression(op.regions[0], NOTHING)
         if isinstance(op, clike.ExprOp | clike.LocalOp):
             return self.expression(op.regions[0], live)
@@ -97,18 +97,26 @@ class Lives:
             return self.loop(op, live)
         if isinstance(op, clike.SwitchOp):
             return self.switch(op, live, jumps[1])
-        if isinstance(op, clike.BreakOp | clike.ContinueOp):
-            found = jumps[isinstance(op, clike.ContinueOp)]
-            if found is not None:
-                return found
-        elif isinstance(op, clike.GotoOp) and op.label.data in self.labels:
-            return self.labels[op.label.data]
-        elif isinstance(op, clike.LabelOp):
+        if isinstance(op, clike.LabelOp | clike.LabelledOp):
             self.labels[op.label.data] = live
-            return live
-        elif isinstance(op, clike.CommentOp | clike.ParamOp):
+            named = isinstance(op, clike.LabelledOp)
+            return self.block(op.body.block, live, jumps) if named else live
+        if isinstance(op, clike.Leave):
+            return self.leave(op, jumps)
+        if isinstance(op, clike.CommentOp | clike.ParamOp):
             return live
         raise Unfollowed
+
+    def leave(self, op: clike.Leave, jumps: Jumps) -> Live:
+        """What is read from where a jump goes to on."""
+        label = op.label if isinstance(op, clike.BreakOp | clike.GotoOp) else None
+        if label is not None:
+            found = self.labels.get(label.data)
+        else:
+            found = jumps[isinstance(op, clike.ContinueOp)]
+        if found is None:
+            raise Unfollowed
+        return found
 
     def expression(self, region: Region, live: Live, other: Live | None = None) -> Live:
         """What an expression needs, with `live` read after it, or `other` where it is a test

@@ -1,4 +1,5 @@
-"""Which variables a statement needs that sets one in a part of its test it may not come to."""
+"""Which variables a statement needs: one that sets one in a part of its test it may not come to,
+and one that goes elsewhere."""
 
 from __future__ import annotations
 
@@ -6,9 +7,11 @@ from collections.abc import Callable
 
 import pytest
 from tests.unit.test_clike_passes import Built
-from xdsl.ir import SSAValue
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, StringAttr
+from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.dialects import clike
+from ouroboros.passes.clike.build import TreeBuilder
 from ouroboros.passes.clike.liveness import Lives
 
 Test = Callable[["Asking"], SSAValue]
@@ -94,3 +97,69 @@ def test_the_turns_of_a_loop_and_what_follows_it_are_two_ways() -> None:
     places = frozenset({f.x, f.y})
     assert f.x not in Lives(places).walked([loop])
     assert f.x in Lives(places).walked([loop, last])
+
+
+L = {"label": StringAttr("L")}
+
+
+def body(*ops: Operation) -> Region:
+    return Region(Block(ops))
+
+
+def asked(place: SSAValue | None = None) -> Region:
+    """The expression that reads a variable, or a number."""
+    f = Built()
+    return TreeBuilder.region(f.expression, f.const(1) if place is None else f.read(place))
+
+
+def returned(place: SSAValue) -> clike.ReturnOp:
+    return clike.ReturnOp(regions=[asked(place)])
+
+
+# One of each statement there is.
+EVERY: dict[type[Operation], Callable[[], Operation]] = {
+    clike.ExprOp: lambda: clike.ExprOp(regions=[asked()]),
+    clike.ReturnOp: lambda: clike.ReturnOp(regions=[asked()]),
+    clike.ThrowOp: lambda: clike.ThrowOp(regions=[asked()]),
+    clike.IfOp: lambda: clike.IfOp(regions=[asked(), body(), body()]),
+    clike.WhileOp: lambda: clike.WhileOp(regions=[asked(), body(clike.BreakOp())]),
+    clike.DoOp: lambda: clike.DoOp(regions=[body(clike.ContinueOp()), asked()]),
+    clike.ForOp: lambda: clike.ForOp(regions=[body(), Region(), Region(), body()]),
+    clike.SwitchOp: lambda: clike.SwitchOp(
+        properties={"values": ArrayAttr([IntAttr(1)])}, regions=[asked(), body(), [body()]]
+    ),
+    clike.BreakOp: lambda: clike.LabelledOp(
+        properties=L, regions=[body(clike.BreakOp(properties=L))]
+    ),
+    clike.ContinueOp: lambda: clike.WhileOp(regions=[asked(), body(clike.ContinueOp())]),
+    clike.LabelledOp: lambda: clike.LabelledOp(properties=L, regions=[body()]),
+    clike.LabelOp: lambda: clike.LabelOp(properties=L),
+    clike.GotoOp: lambda: clike.LabelledOp(
+        properties=L, regions=[body(clike.GotoOp(properties=L, regions=[Region()]))]
+    ),
+    clike.CommentOp: lambda: clike.CommentOp(properties={"text": StringAttr("a")}),
+}
+
+
+def test_every_statement_there_is_is_followed() -> None:
+    assert EVERY.keys() == {op for op in clike.CLike.operations if issubclass(op, clike.Statement)}
+    for made in EVERY.values():
+        Lives(frozenset()).walked([made()])
+
+
+def test_what_follows_a_throw_is_not_come_to() -> None:
+    """`if (y) { throw y; } return x;` needs both, and what it throws, `y` alone."""
+    f = Asking()
+    thrown = clike.ThrowOp(regions=[asked(f.y)])
+    lives = Lives(frozenset({f.x, f.y}))
+    branch = clike.IfOp(regions=[asked(f.y), body(thrown), body()])
+    assert lives.walked([branch, returned(f.x)]) == {f.x, f.y}
+    assert lives.before[branch.then.block] == {f.y}
+
+
+def test_a_break_with_a_name_goes_on_after_the_block_of_that_name() -> None:
+    """`L: { while (1) { break L; } return y; } return x;` does not come to the `y`."""
+    f = Asking()
+    loop = clike.WhileOp(regions=[asked(), body(clike.BreakOp(properties=L))])
+    named = clike.LabelledOp(properties=L, regions=[body(loop, returned(f.y))])
+    assert Lives(frozenset({f.x, f.y})).walked([named, returned(f.x)]) == {f.x}
