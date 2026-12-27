@@ -22,6 +22,7 @@ from typing import Any
 from lark import Lark
 
 from ouroboros.core.grammar import compiled
+from ouroboros.core.languages import LANGUAGES
 from ouroboros.db.program import ProgramDB
 
 # Raised whenever the request sent to a suggester, or what is asked of it, changes.
@@ -32,14 +33,6 @@ GLOBAL_PREFIXES = ("FUN_", "DAT_")
 LOCAL_PREFIXES = ("param_", "local_", "frame_")
 COMMENT_LIMIT = 200
 
-_RESERVED_WORDS = (
-    "auto break case char const continue default do double else enum extern float for goto"
-    " if inline int long register restrict return short signed sizeof static struct switch"
-    " typedef union unsigned void volatile while bool true false NULL code"
-    " int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t size_t ssize_t"
-    " intptr_t uintptr_t ptrdiff_t float32_t float64_t"
-)
-RESERVED = frozenset(_RESERVED_WORDS.split())
 
 _C_TOKENS = r"""
 start: (IDENT | NUMBER | STRING | COMMENT | SPACE | MARK)*
@@ -135,7 +128,7 @@ def valid_name(name: object) -> bool:
         isinstance(name, str)
         and name.isascii()
         and name.isidentifier()
-        and name not in RESERVED
+        and name not in LANGUAGES["c"].words
         and not is_slot(name)
         and not name.startswith("__")
         and len(name) <= 64

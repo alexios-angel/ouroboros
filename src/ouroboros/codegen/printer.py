@@ -399,7 +399,7 @@ class Printer(ExpressionPrinter):
         self.settle()
         out = [
             *self.structures(),
-            *self.heading(kind, self.function.sym_name.data, parameters),
+            *self.heading(kind, self.spelled(self.function.sym_name.data), parameters),
         ]
         for name, declared in self.declared.items():
             out.append(INDENT + self.declaration(name, declared))

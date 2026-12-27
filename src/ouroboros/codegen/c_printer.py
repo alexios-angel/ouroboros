@@ -14,7 +14,6 @@ from ouroboros.codegen.c_spelling import (
     bits_of_real,
     c_literal,
     c_type,
-    identifier,
     math_name,
     real_from_bits,
     real_number,
@@ -106,11 +105,8 @@ class CSyntax(Printer):
     def array_start(self, name: str) -> str:
         return Pointer(name)
 
-    def spelled(self, name: str) -> str:
-        return identifier(name)
-
     def function_name(self, name: str) -> str:
-        return Pointer(identifier(name))
+        return Pointer(self.spelled(name))
 
     def literal(self, value: int, bits: int, signed: bool = False) -> str:
         return c_literal(value, bits, signed)
@@ -229,7 +225,6 @@ class CSyntax(Printer):
 
     def heading(self, returned: str | None, name: str, parameters: list[str]) -> list[str]:
         """The lines that open the function."""
-        name = identifier(name)
         returned = "int" if self.is_main else returned or "void"
         return [f"{returned} {name}({', '.join(parameters) or 'void'})", "{"]
 

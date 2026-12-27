@@ -37,7 +37,7 @@ from ouroboros.codegen.spelling import (
     number,
 )
 from ouroboros.core.bits import as_signed
-from ouroboros.core.languages import Target
+from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.dialects import high
 from ouroboros.dialects.clike import OPPOSITE
 from ouroboros.dialects.pcode import (
@@ -152,11 +152,11 @@ class ExpressionPrinter(Statements, ABC):
 
     def spelled(self, name: str) -> str:
         """A name the program gives something, as the language can write it."""
-        return name
+        return LANGUAGES[self.speaks].fitting(name)
 
     def function_name(self, name: str) -> str:
         """The same for a function, whose name stands for its address."""
-        return name
+        return self.spelled(name)
 
     @abstractmethod
     def truth(self, value: SSAValue, text: str, level: int, negate: bool) -> tuple[str, int]:

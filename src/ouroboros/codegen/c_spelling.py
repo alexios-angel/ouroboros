@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Container
 from typing import Any
 
-from ouroboros.codegen.names import RESERVED
 from ouroboros.codegen.spelling import INDENT, number
 from ouroboros.core.languages import Target
 
@@ -45,13 +44,6 @@ def c_literal(value: int, bits: int, signed: bool = False) -> str:
         high, low = number(value >> 64, 64), number(value & (1 << 64) - 1, 64)
         return f"((uint128_t){high} << 64 | {low})"
     return number(value, bits)
-
-
-def identifier(name: str) -> str:
-    """A name as C can write it: the one the program gives, with what C has no letter for
-    left out."""
-    made = "".join(char if char.isalnum() or char == "_" else "_" for char in name)
-    return f"{made}_" if made in RESERVED else f"_{made}" if made[:1].isdigit() else made
 
 
 REAL_TYPES = {32: "float", 64: "double", 80: "long double"}

@@ -35,7 +35,7 @@ from ouroboros.codegen.spelling import (
     XOR,
     quote,
 )
-from ouroboros.core.languages import Target
+from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import PluginError
 from ouroboros.dialects import clike, cs
 
@@ -82,9 +82,9 @@ class TreeWriter(ABC):
     @abstractmethod
     def constant(self, op: clike.ConstOp) -> str: ...
 
-    @abstractmethod
     def identifier(self, name: str) -> str:
         """A name the program gives, as the language can write it."""
+        return LANGUAGES[self.speaks].fitting(name)
 
     def abstraction(self, name: str) -> str:
         """What an abstraction the language has by `name` is called here."""
@@ -207,7 +207,7 @@ class TreeWriter(ABC):
     # Places
 
     def p_local(self, op: clike.Variable) -> tuple[str, int]:
-        return op.sym_name.data, PRIMARY
+        return self.identifier(op.sym_name.data), PRIMARY
 
     p_param = p_local
 
@@ -236,7 +236,7 @@ class TreeWriter(ABC):
         self.depth -= 1
 
     def declaration(self, op: clike.LocalOp) -> str:
-        text = self.declared(clike.held(op.result), op.sym_name.data)
+        text = self.declared(clike.held(op.result), self.identifier(op.sym_name.data))
         if op.constant is not None:
             text = f"{self.fixed} {text}"
         start = clike.expression_of(op.init)

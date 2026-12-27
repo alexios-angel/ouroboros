@@ -75,7 +75,8 @@ input.
 
 Java is the one to copy. It was added in these steps:
 
-1. **Name it.** One row in `core/languages.py`: its versions and other spellings.
+1. **Name it.** One row in `core/languages.py`: its versions, other spellings, and the words
+   that no name may be.
 2. **Read it**, if programs come in it. A loader (`loaders/javaclass.py`), a front end
    (`Jvm` in `passes/frontends.py`), and a pass that raises its operations with a
    `Raiser` (`passes/bytecode/jvm_to_clike.py`).

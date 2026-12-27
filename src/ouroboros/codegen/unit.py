@@ -22,14 +22,13 @@ from ouroboros.codegen import elements
 from ouroboros.codegen.c_spelling import (
     REAL_TYPES,
     c_literal,
-    identifier,
     real_number,
     thread_local,
 )
 from ouroboros.codegen.helpers import REALS, helpers, is_defined
-from ouroboros.codegen.names import RESERVED, defined_name, functions, rename, tokens
+from ouroboros.codegen.names import defined_name, functions, rename, tokens
 from ouroboros.codegen.spelling import INDENT, decimal, quote
-from ouroboros.core.languages import Target
+from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.db.program import LIBRARY
 from ouroboros.passes.pcode.shared import ATOMIC, THREAD, Global, shared_globals
 from ouroboros.passes.pcode.statements import SCALARS
@@ -168,9 +167,13 @@ class Unit:
             names = map(defined_name, functions(rest))
             self.own |= {name: entry for name in names if name is not None}
 
+    def spelled(self, name: str) -> str:
+        """A name the program gives, as the unit's language can write it."""
+        return LANGUAGES[self.target.language].fitting(name)
+
     def mention(self, pieces: list[Piece]) -> None:
         for at, (kind, piece) in enumerate(pieces):
-            if kind != "IDENT" or piece in RESERVED:
+            if kind != "IDENT" or piece in LANGUAGES[self.target.language].words:
                 continue
             if at > 1 and pieces[at - 1][1] == pieces[at - 2][1] == ":":
                 self.standard.add(piece)
@@ -191,12 +194,12 @@ class Unit:
             if name[:4] == "DAT_" and name[4:] and not name[4:].strip("0123456789abcdef")
         ]
         for symbol in program.symbols():
-            if symbol.kind != "function" and identifier(symbol.name) in self.mentioned:
+            if symbol.kind != "function" and self.spelled(symbol.name) in self.mentioned:
                 places.append(symbol.address)
         copies = list(self.own_copies(shared))
         while copies or places:
             whole = copies.pop(0) if copies else object_at(self.analysis, places.pop())
-            if whole is None or (name := identifier(whole.name)) in self.objects:
+            if whole is None or (name := self.spelled(whole.name)) in self.objects:
                 continue
             if not self.is_borrowed(name, whole):
                 self.objects[name] = whole
@@ -221,8 +224,8 @@ class Unit:
         program = self.analysis.program
         start, held = program.meta("tls_start"), program.meta("tls_held", 0)
         for place in shared:
-            if place.guard == THREAD and identifier(place.name) in self.mentioned:
-                self.copies.add(identifier(place.name))
+            if place.guard == THREAD and self.spelled(place.name) in self.mentioned:
+                self.copies.add(self.spelled(place.name))
                 # One that starts as zero is kept nowhere.
                 kept = place.address + place.size <= held
                 yield Object(start + place.address if kept else -1, place.size, place.name)
@@ -258,7 +261,7 @@ class Unit:
         program = self.analysis.program
         function = program.function_at(program.call_target(target))
         if function is not None:
-            name = identifier(function.name)
+            name = self.spelled(function.name)
             self.called.setdefault(name, set())
             return name
         known = Addresses(program, lambda address: object_at(self.analysis, address))
@@ -266,7 +269,7 @@ class Unit:
         if text is not None:
             return quote(text)
         places.append(whole.address)
-        start = f"{'&' if whole.size in SCALARS else ''}{identifier(whole.name)}"
+        start = f"{'&' if whole.size in SCALARS else ''}{self.spelled(whole.name)}"
         return start if target == whole.address else f"{start} + {target - whole.address}"
 
     # The global objects
@@ -325,7 +328,7 @@ class Unit:
         for place in shared:
             whole = object_at(self.analysis, place.address) if place.guard != THREAD else None
             if whole is not None:
-                found.setdefault(identifier(whole.name), place)
+                found.setdefault(self.spelled(whole.name), place)
         return found
 
     def definitions(

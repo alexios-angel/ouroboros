@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +14,7 @@ from ouroboros.__main__ import emitter_of, main
 from ouroboros.codegen.c_spelling import thread_local
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import registry
+from ouroboros.db.program import ProgramDB
 
 BASIC = CORPUS / "elf-x86_64" / "basic.O2"
 
@@ -97,6 +99,40 @@ def test_thread_local_follows_the_version_in_a_whole_listing(tmp_path: Path) -> 
     ):  # fmt: skip
         text = decompiled(tmp_path, binary, "--to", version)
         assert f"\n{word} uint64_t mine = 3;\n" in text, version
+
+
+@pytest.mark.parametrize(
+    ("name", "c", "cxx", "rust"),
+    [
+        ("sum", "sum", "sum", "sum"),
+        # Each of these is a word of some of the languages and a name in the others.
+        ("new", "new", "new_", "new"),
+        ("match", "match", "match", "match_"),
+        ("int", "int_", "int_", "int"),
+        ("static", "static_", "static_", "static_"),
+        # What no language has a letter for, and a digit where a name starts.
+        ("a.part-0", "a_part_0", "a_part_0", "a_part_0"),
+        ("7zip", "_7zip", "_7zip", "_7zip"),
+        ("größe", "größe", "größe", "größe"),
+    ],
+)
+def test_a_name_is_written_as_each_language_can(name: str, c: str, cxx: str, rust: str) -> None:
+    assert [LANGUAGES[one].fitting(name) for one in ("c", "c++", "rust")] == [c, cxx, rust]
+
+
+def test_a_program_may_use_the_words_of_the_language_it_is_printed_in(tmp_path: Path) -> None:
+    plain = BASIC.with_name("basic.O0")
+    shutil.copy(plain, tmp_path)
+    assert main(["analyze", str(tmp_path / plain.name)]) == 0
+    with ProgramDB(tmp_path / f"{plain.name}.ouro") as program:
+        gcd = program.function_named("gcd")
+        assert gcd is not None
+        program.rename_function(gcd.entry, "match")
+        program.commit()
+    for language, word in (("c", "match"), ("c++", "match"), ("rust", "match_")):
+        text = decompiled(tmp_path, plain, "--to", language)
+        # Where it is defined and where `main` calls it.
+        assert len(re.findall(rf"\b{word}\(", text)) == 2, language
 
 
 def test_cxx_reaches_memory_through_named_casts(tmp_path: Path) -> None:

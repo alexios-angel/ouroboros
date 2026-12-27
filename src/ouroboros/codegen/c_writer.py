@@ -15,7 +15,6 @@ from ouroboros.codegen.c_spelling import (
     HELPERS,
     bits_of_real,
     c_type,
-    identifier,
     math_name,
     real_from_bits,
     real_number,
@@ -81,9 +80,6 @@ class CWriter(TreeWriter):
     speaks = "c"
     fixed = "static const"
 
-    def identifier(self, name: str) -> str:
-        return identifier(name)
-
     def declared(self, kind: Attribute, name: str) -> str:
         return declared(kind, name)
 
@@ -111,11 +107,11 @@ class CWriter(TreeWriter):
     def heading(self) -> list[str]:
         ops = self.function.body.block.ops
         parameters = [
-            declared(clike.held(op.result), op.sym_name.data)
+            declared(clike.held(op.result), self.identifier(op.sym_name.data))
             for op in ops
             if isinstance(op, clike.ParamOp)
         ]
-        name = identifier(self.function.sym_name.data)
+        name = self.identifier(self.function.sym_name.data)
         taken = ", ".join(parameters) or "void"
         return [f"{spelled(self.function.returns)} {name}({taken})", "{"]
 
@@ -204,8 +200,9 @@ class CxxWriter(CWriter):
         """A declaration, without its value where a `goto` passes it, which C++ forbids: that
         is set after it."""
         if op.init.blocks and passed(op):
-            self.line(f"{declared(clike.held(op.result), op.sym_name.data)};")
-            self.line(f"{op.sym_name.data} = {self.loose(op.init)};")
+            name = self.identifier(op.sym_name.data)
+            self.line(f"{declared(clike.held(op.result), name)};")
+            self.line(f"{name} = {self.loose(op.init)};")
         else:
             super().s_local(op)
 
