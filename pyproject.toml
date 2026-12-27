@@ -56,13 +56,36 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ty.src]
 include = ["src", "tools"]
-# The golden scripts run inside Ghidra's own Python environment, and the commit-message tool
-# in its own (its PEP 723 header names it); check that one with
-#   ty check --python <its environment> --extra-search-path tools/commits tools/commits
-exclude = ["tools/golden", "tools/commits"]
+# The golden scripts run inside Ghidra's own Python environment.
+exclude = ["tools/golden"]
 
 [tool.ty.terminal]
 error-on-warning = true
+
+# The git hooks of .pre-commit-config.yaml read this.
+[tool.kernel-style-hooks]
+# Ghidra's interface for scripts keeps the names Ghidra gives it (getCurrentProgram).
+exempt = { mixed-case = ["src/ouroboros/api/*"] }
+# Output kept as it was printed, and programs written to be hard to read.
+exclude = ["tests/corpus/golden/*", "tests/corpus/src/*"]
+
+[[tool.kernel-style-hooks.rules]]
+name = "lead-in"
+in = ["comment", "docstring"]
+reason = "is a lead-in in capitals; say it in a plain sentence"
+patterns = [
+    [{ ORTH = { IN = ["TODO", "FIXME", "XXX", "HACK"] } }],
+    [{ ORTH = { IN = ["NOTE", "NB", "WARNING", "IMPORTANT", "CAUTION", "BUG"] } }, { ORTH = ":" }],
+]
+
+[[tool.kernel-style-hooks.rules]]
+name = "notes-pointer"
+in = ["message", "comment", "docstring", "string"]
+reason = "points into notes git does not track; say what they say instead"
+patterns = [
+    [{ LOWER = "hard" }, { LOWER = { IN = ["rule", "rules"] } }],
+    [{ LEMMA = "milestone" }],
+]
 
 [tool.uv]
 # Its default wheel is compiled; the runtime is pure Python, so build it from source.

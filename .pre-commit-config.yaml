@@ -1,26 +1,17 @@
 # Git hooks, run by pre-commit (https://pre-commit.com). Install them once in a clone with
 #   pre-commit install
-# A commit is checked in the Linux kernel's style as it is made: the Python it adds at git's
-# pre-commit stage, and its message at the commit-msg stage, since at the pre-commit stage
-# the message is not written yet. The message also names the AI model that helped write the
-# commit; one made without a model is committed with SKIP=ai-coauthor.
+# They check each commit against the style of the Linux kernel: the code it adds, and its
+# message. The message also has to name the AI model that helped to write it; a commit made
+# without one is committed with SKIP=ai-coauthor. What this project adds to the style is in
+# pyproject.toml, under tool.kernel-style-hooks.
 default_install_hook_types: [pre-commit, commit-msg]
 repos:
+  - repo: https://github.com/alexios-angel/kernel-style-hooks
+    rev: v1.1.0
+    hooks:
+      - id: kernel-commit-msg
+      - id: kernel-code-style
   - repo: https://github.com/alexios-angel/ai-coauthor-hook
     rev: v1.0.0
     hooks:
       - id: ai-coauthor
-  - repo: local
-    hooks:
-      - id: kernel-code-style
-        name: code in the Linux kernel's style
-        entry: tools/commits/code_style.py check --staged
-        language: script
-        pass_filenames: false
-        types: [python]
-        stages: [pre-commit]
-      - id: kernel-style
-        name: commit message in the Linux kernel's style
-        entry: tools/commits/kernel_style.py lint --message
-        language: script
-        stages: [commit-msg]
