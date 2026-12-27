@@ -163,3 +163,16 @@ def test_a_break_with_a_name_goes_on_after_the_block_of_that_name() -> None:
     loop = clike.WhileOp(regions=[asked(), body(clike.BreakOp(properties=L))])
     named = clike.LabelledOp(properties=L, regions=[body(loop, returned(f.y))])
     assert Lives(frozenset({f.x, f.y})).walked([named, returned(f.x)]) == {f.x}
+
+
+@pytest.mark.parametrize("before", [False, True], ids=["read after", "read before"])
+def test_what_sets_a_variable_is_not_moved_past_what_reads_it(before: bool) -> None:
+    """`x = (y = 7); g(y, x);` is not `g(y, y = 7)`, which passes the `y` of before, nor is
+    `x = y; g(y = 7, x);` a `g(y = 7, y)`."""
+    f = Asking()
+    f.statement(f.assign(f.y, f.const(1)))
+    f.statement(f.assign(f.x, f.read(f.y) if before else f.assign(f.y, f.const(7))))
+    first = f.assign(f.y, f.const(7)) if before else f.read(f.y)
+    f.statement(f.call("g", first, f.read(f.x)))
+    called = "g(y = 7, x);" if before else "g(y, x);"
+    assert called in f.printed("copies")

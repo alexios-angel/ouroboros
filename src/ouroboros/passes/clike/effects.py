@@ -194,6 +194,16 @@ def told(op: Operation, work: list[Operation]) -> bool:
     )
 
 
+def used(ops: Iterable[Operation]) -> set[SSAValue]:
+    """The variables that `ops` read or set."""
+    return {place for op in ops for place in op.operands if variable(place)}
+
+
+def stepped(ops: Iterable[Operation]) -> set[SSAValue]:
+    """The variables that `ops` set, as `n++` does within an expression."""
+    return {op.place for op in ops if isinstance(op, clike.Store) and variable(op.place)}
+
+
 def movable(assign: clike.AssignOp, read: clike.ReadOp, region: Region) -> bool:
     """Whether the value `assign` sets can be worked out where `read` reads it: moved,
     nothing it does or reads may change places with what the statement does."""
@@ -209,6 +219,8 @@ def movable(assign: clike.AssignOp, read: clike.ReadOp, region: Region) -> bool:
     if not idle(work) and (sometimes or not idle(ops[: ops.index(read)])):
         return False
     if effects(work) and (effects(rest) or any(told(op, work) for op in rest)):
+        return False
+    if stepped(work) & used(rest) or used(work) & stepped(rest):
         return False
     return not (memory(work) and effects(rest))
 
