@@ -74,7 +74,7 @@ from ouroboros.passes.pcode.ssa import Key, register_key, second_register
 from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import INT_ADD
 
-LONGEST_FORMAT = 512
+LONGEST_FORMAT = 1 << 14
 # What the libraries' interfaces call a `long double` and a complex number of them.
 WIDE_REALS = ("f12", "f16", "f32")
 # The ways the number of arguments a call passes is found. The compiled twin knows them

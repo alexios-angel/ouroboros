@@ -42,6 +42,8 @@ BUILT = {
     "work left for when the program ends": """
         static void bye(void) { puts("bye"); }
         int main(void) { atexit(bye); puts("here"); return 0; }""",
+    "a format longer than most": f"""
+        int main(void) {{ printf("{"%d " * 240}"{", 1, 2, 3" * 80}); return 0; }}""",
 }
 # What newer releases of gcc refuse outright.
 STRICT = ("-Werror=incompatible-pointer-types", "-Werror=int-conversion")
