@@ -338,6 +338,12 @@ TIGHT = "struct s { char a; int b; } __attribute__((packed));"
 REFUSED = {
     "int f(int n) { int a[n][n]; return a[0][0]; }": "the type `int[n][n]` is not read",
     "int g(void); int f(int n) { int a[g()]; return a[0]; }": "the type `int[g()]` is not read",
+    "int h(int n, ...) { return n; } int (*f(void))(int, ...) { return h; }": (
+        "`h`, which takes varying arguments, is not only called"
+    ),
+    "int h(int n, ...) { return n; } long double q; int f(void) { return h(1, q); }": (
+        "a `long double` among varying arguments"
+    ),
 }
 
 

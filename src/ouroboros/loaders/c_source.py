@@ -22,7 +22,7 @@ from ouroboros.core.grammar import Grammar
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import LIBRARY, ProgramDB
-from ouroboros.loaders.c_types import VOID, CTypeError, Function, Number, Types
+from ouroboros.loaders.c_types import VOID, CTypeError, Function, Number, Record, Types
 from ouroboros.loaders.clang import (
     CODE,
     TREE,
@@ -98,6 +98,31 @@ def binary(kind: str, left: Node, sign: str, right: Node) -> Node:
     return {"kind": "BinaryOperator", "opcode": sign, "type": kind, "inner": [left, right]}
 
 
+# How the type of a function ends that takes arguments no declaration names, and of what it is
+# made into: one that takes the address where the caller put those, a word each.
+VARYING, GATHERED = ", ...)", ", void *)"
+# What the System V ABI has a `va_list` be. The first two say how far the registers that held
+# arguments are used up; past these ends every argument is read from memory.
+LIST = "struct __va_list_tag"
+USED_UP = {"gp_offset": 48, "fp_offset": 176}
+LIST_MEMBERS: list[tuple[str, str, int | None]] = [
+    *((name, "unsigned int", None) for name in USED_UP),
+    ("overflow_arg_area", "char *", None),
+    ("reg_save_area", "void *", None),
+]
+
+
+def gathered(kind: str) -> str:
+    return kind.removesuffix(VARYING) + GATHERED if kind.endswith(VARYING) else kind
+
+
+def named_by(node: Node) -> Node:
+    """What a call calls, where it names that; else nothing."""
+    while node["kind"] in ("ImplicitCastExpr", "ParenExpr"):
+        node = children(node)[0]
+    return dict(node.get("referencedDecl", {}))
+
+
 @dataclass(slots=True)
 class Trimmer:
     """Cuts down the tree of the function `name`."""
@@ -117,11 +142,15 @@ class Trimmer:
         """The whole function; what clang says of its parameters comes first."""
         taken = [one for one in children(node) if one["kind"] == "ParmVarDecl"]
         body = next(one for one in children(node) if one["kind"] == "CompoundStmt")
+        params, kind = [self.variable(one) for one in taken], gathered(text_of(node))
+        if kind != text_of(node):
+            number = self.variables.setdefault("varying", len(self.variables))
+            params.append({"kind": "ParmVarDecl", "local": number, "name": "", "type": "void *"})
         return {
             "kind": node["kind"],
             "name": self.name,
-            "type": text_of(node),
-            "params": [self.variable(one) for one in taken],
+            "type": kind,
+            "params": params,
             "inner": [self.trimmed(body)],
         }
 
@@ -235,7 +264,111 @@ class Trimmer:
             # Before C99 a call was enough to declare a function, and clang lists none for it.
             self.unit.function(meant)
         name = self.unit.called[meant["id"]]
+        if self.is_varying(name):
+            raise CTypeError(f"`{name}`, which takes varying arguments, is not only called")
         return made | {"at": self.unit.address_named(name), "name": name}
+
+    # Arguments that vary
+
+    def is_varying(self, name: str) -> bool:
+        """Whether a function of the program's own takes arguments nothing names."""
+        own = self.unit.functions.get(name)
+        return own is not None and text_of(own).endswith(VARYING)
+
+    def call(self, node: Node) -> Node:
+        callee, *given = children(node)
+        name = named_by(callee).get("name", "")
+        made = {"kind": node["kind"], "type": text_of(node)}
+        if name in ("__builtin_va_start", "__builtin_va_copy", "__builtin_va_end"):
+            return _LISTS[name](self, [self.trimmed(one) for one in given])
+        if not self.is_varying(name):
+            return made | {"inner": [self.trimmed(one) for one in (callee, *given)]}
+        kind = gathered(text_of(self.unit.functions[name]))
+        called = {"kind": "DeclRefExpr", "type": kind, "name": name}
+        called["at"] = self.unit.address_named(name)
+        fixed = len(self.function_type(kind).params) - 1
+        taken = [self.trimmed(one) for one in given[:fixed]]
+        return made | {"inner": [called, *taken, self.gather(node["id"], given[fixed:])]}
+
+    def function_type(self, kind: str) -> Function:
+        known = self.unit.types.read(kind)
+        assert isinstance(known, Function)
+        return known
+
+    def gather(self, key: str, given: list[Node]) -> Node:
+        """The address of the arguments nothing names: a structure of a word for each."""
+        if not given:
+            return cast("void *", {"kind": "IntegerLiteral", "type": "long"}, "NullToPointer")
+        held = [self.word(self.trimmed(one)) for one in given]
+        kinds = [one["type"] for one in held]
+        number = self.variables.setdefault(f"{key} varying", len(self.variables))
+        name = f"struct varying_{self.name}_{number}"
+        self.unit.types.records[name] = [
+            (f"word_{at}", kind, None) for at, kind in enumerate(kinds)
+        ]
+        braces = {"kind": "InitListExpr", "type": name, "inner": held}
+        place = {"kind": "CompoundLiteralExpr", "type": name, "local": number, "inner": [braces]}
+        address = {"kind": "UnaryOperator", "opcode": "&", "type": f"{name} *", "inner": [place]}
+        return cast("void *", address)
+
+    def word(self, node: Node) -> Node:
+        """An argument as the word it is passed in."""
+        kind = self.unit.types.read(node["type"])
+        if isinstance(kind, Record) or self.unit.types.size(kind) > 8:
+            raise CTypeError(f"a `{node['type']}` among varying arguments")
+        if isinstance(kind, Number) and kind.real:
+            return cast("double", node, "FloatingCast")
+        return cast(
+            "long", node, "IntegralCast" if isinstance(kind, Number) else "PointerToIntegral"
+        )
+
+    def list_member(self, held: Node, name: str) -> Node:
+        """A member of the `va_list` at an address."""
+        self.unit.types.records[LIST] = LIST_MEMBERS
+        kind = next(spelled for member, spelled, _ in LIST_MEMBERS if member == name)
+        return {
+            "kind": "MemberExpr", "type": kind, "isArrow": True, "name": name, "inner": [held],
+        }  # fmt: skip
+
+    def list_start(self, given: list[Node]) -> Node:
+        """`va_start`: the arguments are read from where the caller put them."""
+        place = {"kind": "DeclRefExpr", "type": "void *", "local": self.variables["varying"]}
+        rest = cast("char *", cast("void *", place, "LValueToRValue"))
+        made = binary("char *", self.list_member(given[0], "overflow_arg_area"), "=", rest)
+        for name, end in USED_UP.items():
+            number = {"kind": "IntegerLiteral", "type": "unsigned int", "value": end}
+            step = binary("unsigned int", self.list_member(given[0], name), "=", number)
+            made = binary("unsigned int", made, ",", step)
+        return made
+
+    def list_copy(self, given: list[Node]) -> Node:
+        self.unit.types.records[LIST] = LIST_MEMBERS
+        to, source = (
+            {"kind": "UnaryOperator", "opcode": "*", "type": LIST, "inner": [one]} for one in given
+        )
+        return binary(LIST, to, "=", cast(LIST, source, "LValueToRValue"))
+
+    def list_end(self, _: list[Node]) -> Node:
+        return {"kind": "IntegerLiteral", "type": "int", "value": 0}
+
+    def list_next(self, node: Node) -> Node:
+        """`va_arg`: the next word, as the type that is asked for."""
+        kind = text_of(node)
+        known = self.unit.types.read(kind)
+        if isinstance(known, Record) or self.unit.types.size(known) > 8:
+            raise CTypeError(f"a `{kind}` among varying arguments")
+        word = {"kind": "IntegerLiteral", "type": "long", "value": 8}
+        area = self.list_member(self.trimmed(children(node)[0]), "overflow_arg_area")
+        after = {
+            "kind": "CompoundAssignOperator", "type": "char *", "opcode": "+=", "done": "char *",
+            "inner": [area, word],
+        }  # fmt: skip
+        # The type of a pointer to a function is not one a `*` can be written after.
+        read = "long" if "(" in kind else kind
+        at = cast(f"{read} *", binary("char *", after, "-", word))
+        place = {"kind": "UnaryOperator", "opcode": "*", "type": read, "inner": [at]}
+        held = cast(read, place, "LValueToRValue")
+        return held if read == kind else cast(kind, held, "IntegralToPointer")
 
     def member(self, node: Node) -> Node:
         name = self.unit.called[node["referencedMemberDecl"]]
@@ -311,7 +444,14 @@ class Trimmer:
         return made | {"inner": [self.trimmed(one) for one in children(node)]}
 
 
+_LISTS = {
+    "__builtin_va_start": Trimmer.list_start,
+    "__builtin_va_copy": Trimmer.list_copy,
+    "__builtin_va_end": Trimmer.list_end,
+}
 _SPECIAL = {
+    "CallExpr": Trimmer.call,
+    "VAArgExpr": Trimmer.list_next,
     "IntegerLiteral": Trimmer.literal,
     "CharacterLiteral": Trimmer.literal,
     "FloatingLiteral": Trimmer.literal,

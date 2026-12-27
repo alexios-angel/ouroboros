@@ -40,6 +40,22 @@ PROGRAMS = {
         int main(int argc, char **argv) {
             int n = argc + 6; long a[n]; memset(a, 1, sizeof a); n = 2;
             printf("%zu %ld", sizeof a / sizeof *a, a[6]); return 0; }""",
+    "arguments that vary": """
+        static double all(const char *how, ...) {
+            va_list at, copy; double sum = 0; va_start(at, how); va_copy(copy, at);
+            for (; *how; how++)
+                if (*how == 'd') sum += va_arg(at, int);
+                else if (*how == 'f') sum += va_arg(at, double);
+                else sum += va_arg(at, char *)[1];
+            sum = sum * 1000 + va_arg(copy, int); va_end(copy); va_end(at); return sum; }
+        static int none(int n, ...) { return n; }
+        int main(void) {
+            printf("%.2f %d", all("dfsd", -5, 2.5f, "AB", 'x'), none(4)); return 0; }""",
+    "arguments that vary handed on to the library": """
+        static void inner(const char *how, va_list at) { vprintf(how, at); }
+        static void say(const char *how, ...) {
+            va_list at; va_start(at, how); inner(how, at); va_end(at); }
+        int main(void) { say("%s %d %.1f %c", "text", 7, 0.5, 'q'); return 0; }""",
 }
 
 
