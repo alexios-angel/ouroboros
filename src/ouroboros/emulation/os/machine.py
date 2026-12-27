@@ -38,7 +38,8 @@ CPUID: dict[int, tuple[int, int, int, int]] = {
         for part in range(3)
     },
 }
-# The address the machine has on its made-up network (a documentation range).
+# The machine's name and its address on its made-up network (a documentation range).
+NAME = "desktop-7f3k2q1"
 LOCAL = (192, 0, 2, 77)
 HYPERVISOR = 0x40000000
 # What the other answer says: a hypervisor whose name is in EBX, ECX, EDX.

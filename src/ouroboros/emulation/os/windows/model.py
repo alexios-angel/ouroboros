@@ -24,6 +24,7 @@ from ouroboros.emulation.memory import EXECUTE, READ, WRITE, Fault
 from ouroboros.emulation.os.process import (
     HEAP,
     KERNEL,
+    LIBRARY,
     RETURNED,
     STACK_TOP,
     Process,
@@ -167,6 +168,7 @@ class Store:
 class Windows(Process):
     system = "windows"
     services = SERVICES
+    functions = LIBRARY.new_child()
     techniques = hide.TECHNIQUES
 
     main_thread = 1004

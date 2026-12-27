@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import cast
 
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation.os.process import Process, Service, library
+from ouroboros.emulation.os.process import Process, Service
 from ouroboros.emulation.os.windows.model import NATIVE, Windows, service
 from ouroboros.emulation.vm import Value
 
@@ -36,10 +36,10 @@ MOD_NOT_FOUND, ENVVAR_NOT_FOUND, NO_MORE_ITEMS = 126, 203, 259
 
 
 def windows(name: str, count: int) -> Callable[[Model], Model]:
-    """Register a model that is only ever asked on Windows."""
+    """Register the model of a function that Windows has and no other system is given."""
 
     def register(model: Model) -> Model:
-        library(name, count)(cast("Service", model))
+        Windows.functions[name] = count, cast("Service", model)
         return model
 
     return register

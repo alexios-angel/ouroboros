@@ -13,6 +13,8 @@ record says what was told.
 
 from __future__ import annotations
 
+from ouroboros.emulation.os.machine import NAME
+
 # Status codes the native functions answer with.
 SUCCESS = 0
 INVALID_HANDLE = 0xC0000008
@@ -60,7 +62,7 @@ HIDE_THREAD = 0x11
 KERNEL_DEBUGGER = 0x23
 
 # What the program is told of the machine and the person at it: plain names, no tool's.
-COMPUTER, USER, SYSTEM = "DESKTOP-7F3K2Q1", "m.keller", "C:\\Windows\\System32"
+COMPUTER, USER, SYSTEM = NAME.upper(), "m.keller", "C:\\Windows\\System32"
 # The program's own process, and the others a snapshot lists on an ordinary desktop with
 # no analysis tool running: (id, parent, threads, name). The program comes last, started
 # from the desktop shell.

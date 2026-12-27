@@ -632,7 +632,6 @@ def test_a_connection_names_its_address_and_is_answered_both_ways(
 
 def test_c_string_searches_and_copies_answer_as_c_does(tmp_path: Path) -> None:
     from ouroboros.emulation.os.linux import SERVICES
-    from ouroboros.emulation.os.process import LIBRARY
 
     engine, system, _ = machine(tmp_path, "emu-elf-x86_64/netraw.O1")
     at = system.allocate(0x1000)
@@ -640,7 +639,7 @@ def test_c_string_searches_and_copies_answer_as_c_does(tmp_path: Path) -> None:
     engine.write(at + 0x40, b"b.\0")
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     assert ask("strrchr", at, ord("\\")) == at + 4
     assert ask("strchr", at, ord("\\")) == at + 2
@@ -707,12 +706,10 @@ def test_quoted_text_and_addresses_are_read_out_of_an_event_line() -> None:
 
 
 def test_winsock_answers_and_names_functions_imported_by_number(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     assert system.import_names[system.gate_for("WS2_32.dll_Ordinal_9")] == "htons"
     assert system.gate_for("WSOCK32.dll_Ordinal_4") == system.gate_for("connect")
@@ -732,14 +729,12 @@ def test_winsock_answers_and_names_functions_imported_by_number(tmp_path: Path) 
 
 @pytest.mark.parametrize("binary", ["elf-x86_64/basic.O0", "emu-pe-x86_64/netwin.O1.exe"])
 def test_every_system_answers_the_c_library_alike(tmp_path: Path, binary: str) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, binary)
     at = system.allocate(0x100)
     engine.write(at, b"192.0.2.1\0not.an.address\0")
 
     def ask(name: str, *args: int | None) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     assert ask("htons", 80) == 0x5000 and ask("ntohl", 0x01020304) == 0x04030201
     assert ask("inet_addr", at) == 0x010200C0
@@ -750,14 +745,29 @@ def test_every_system_answers_the_c_library_alike(tmp_path: Path, binary: str) -
     assert ask("fflush", 0) == ask("signal", 2, 0) == ask("setvbuf", 1, 0, 2, 0) == 0
 
 
-def test_c_comparisons_and_number_parsing_answer_as_c_does(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
+def test_a_linux_program_is_not_given_what_windows_answers(tmp_path: Path) -> None:
+    linux, windows = SYSTEMS["linux"].functions, SYSTEMS["windows"].functions
+    # Both have these names, and each means its own: Microsoft's `rand` gives other numbers.
+    both = {"fopen", "time", "rand", "system", "connect", "gethostname"}
+    assert both <= windows.keys() and not (both - {"gethostname"}) & linux.keys()
+    assert linux["gethostname"] != windows["gethostname"] and linux["strlen"] == windows["strlen"]
 
+    # What the program does next depends on whether a file is there, which has no model.
+    engine, system, entry = machine(tmp_path, "env-elf-x86_64/envlinux.O1")
+    assert engine.start(entry, steps=20_000) == "a branch depends on a value nobody knows"
+    assert "fopen(...) = nobody knows (no model)" in told(engine, "library call")
+    at = system.allocate(64)
+    for room, name in ((64, "desktop-7f3k2q1"), (8, "desktop")):
+        assert linux["gethostname"][1](system, [at, room]) == 0
+        assert engine.text_at(at) == name
+
+
+def test_c_comparisons_and_number_parsing_answer_as_c_does(tmp_path: Path) -> None:
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     for place, text in ((0, "Kernel32"), (0x40, "kernel32"), (0x80, "kernel"), (0xC0, "é")):
         engine.write(at + place, (text + "\0").encode("utf-16-le"))
@@ -790,7 +800,6 @@ def test_c_comparisons_and_number_parsing_answer_as_c_does(tmp_path: Path) -> No
 
 
 def test_a_command_line_is_split_as_windows_splits_it(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
     from ouroboros.emulation.os.windows.command_line import arguments_of
 
     # The cases are those Wine's shell32 tests state for CommandLineToArgvW.
@@ -808,7 +817,7 @@ def test_a_command_line_is_split_as_windows_splits_it(tmp_path: Path) -> None:
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
     engine.write(at, 'p.exe -x "two words"\0'.encode("utf-16-le"))
-    array = LIBRARY["CommandLineToArgvW"][1](system, [at, at + 0x100])
+    array = system.functions["CommandLineToArgvW"][1](system, [at, at + 0x100])
     assert array and int.from_bytes(engine.read(at + 0x100, 4), "little") == 3
     places = [int.from_bytes(engine.read(array + 8 * i, 8), "little") for i in range(4)]
     assert [engine.wide_at(place) for place in places[:3]] == ["p.exe", "-x", "two words"]
@@ -842,8 +851,6 @@ def test_threads_take_turns_wait_for_each_other_and_repeat(tmp_path: Path, folde
 
 @pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
 def test_a_com_object_is_a_table_of_gates_and_wmi_is_recorded(tmp_path: Path, folder: str) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, entry = machine(tmp_path, f"{folder}/comwin.O1.exe")
     assert engine.start(entry, steps=20_000) == "the program exited with 0"
     asked = told(engine, "object asked for")
@@ -859,13 +866,14 @@ def test_a_com_object_is_a_table_of_gates_and_wmi_is_recorded(tmp_path: Path, fo
     engine.write(at, "Win32_ShadowCopy.ID='x'\0".encode("utf-16-le"))
     system.import_names[0] = "IWbemServices::DeleteInstance"
     engine.at = 0
-    assert LIBRARY["IWbemServices::DeleteInstance"][1](system, [1, at, 0, 0, 0]) == 0x80041002
+    assert (
+        system.functions["IWbemServices::DeleteInstance"][1](system, [1, at, 0, 0, 0]) == 0x80041002
+    )
     assert engine.events[-1].technique == "T1490" and "nothing done" in engine.events[-1].detail
 
 
 @pytest.mark.parametrize("folder", ["emu-pe-x86_64", "emu-pe-i386"])
 def test_what_a_program_sets_up_through_com_is_recorded(tmp_path: Path, folder: str) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
     from ouroboros.emulation.os.windows import com
 
     engine, system, entry = machine(tmp_path, f"{folder}/comset.O1.exe")
@@ -884,14 +892,17 @@ def test_what_a_program_sets_up_through_com_is_recorded(tmp_path: Path, folder: 
     assert sum(told(engine, "object asked for")[n].endswith("told it has none") for n in (1, 3))
     # Switching the firewall off, and adding a rule, carry the technique; neither is done.
     policy = com.made(system, "INetFwPolicy2")
-    assert LIBRARY["INetFwPolicy2::put_FirewallEnabled"][1](system, [policy, 1, 0]) == 0
+    assert system.functions["INetFwPolicy2::put_FirewallEnabled"][1](system, [policy, 1, 0]) == 0
     assert (engine.events[-1].detail, engine.events[-1].technique) == (
         "switched off: nothing done, told it worked",
         "T1562.004",
     )
     rule = com.made(system, "INetFwRule")
-    LIBRARY["INetFwRule::put_LocalPorts"][1](system, [rule, 4444])
-    assert LIBRARY["INetFwRules::Add"][1](system, [com.made(system, "INetFwRules"), rule]) == 0
+    system.functions["INetFwRule::put_LocalPorts"][1](system, [rule, 4444])
+    assert (
+        system.functions["INetFwRules::Add"][1](system, [com.made(system, "INetFwRules"), rule])
+        == 0
+    )
     assert engine.events[-1].detail.startswith("rule added (LocalPorts=0x115c)")
     # Every table has its interface's whole line of methods, the first three first.
     assert [slot.name for slot in com._slots("IExecAction")][:7] == [
@@ -996,22 +1007,19 @@ def test_the_debugger_changes_the_model_and_runs_commands_at_a_stop(tmp_path: Pa
 
 
 def test_random_bytes_asked_of_windows_are_the_models_own_and_said_so(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, process, _entry = machine(tmp_path, "env-pe-x86_64/envwin.O1.exe")
     at = process.allocate(64)
-    _count, generate = LIBRARY["CryptGenRandom"]
+    _count, generate = process.functions["CryptGenRandom"]
     assert generate(process, [7, 16, at]) == 1 and generate(process, [7, 16, at + 16]) == 1
     first, second = engine.read(at, 16), engine.read(at + 16, 16)
     assert first != second and len(set(first)) > 8
     assert told(engine, "random")[0].startswith("16 bytes asked for")
-    assert LIBRARY["BCryptGenRandom"][1](process, [0, at, 8, 0]) == 0
+    assert process.functions["BCryptGenRandom"][1](process, [0, at, 8, 0]) == 0
 
 
 def test_the_windows_provider_computes_hashes_keys_and_ciphers(tmp_path: Path) -> None:
     import hashlib
 
-    from ouroboros.emulation.os.process import LIBRARY
     from ouroboros.emulation.os.windows import crypt
 
     # The published vectors for one block of AES-128 and AES-256, and for RC4.
@@ -1030,7 +1038,7 @@ def test_the_windows_provider_computes_hashes_keys_and_ciphers(tmp_path: Path) -
     out, size = at + 2048, at + 3072
 
     def call(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](process, list(args))
+        return process.functions[name][1](process, list(args))
 
     def handle() -> int:
         return int.from_bytes(engine.read(out, 8), "little")
@@ -1123,29 +1131,25 @@ def test_a_machine_kept_in_a_file_goes_on_to_the_same_end(
 
 
 def test_the_made_up_windows_machine_has_one_fixed_drive(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, process, _entry = machine(tmp_path, "env-pe-x86_64/envwin.O1.exe")
     at = process.allocate(64)
-    assert LIBRARY["GetLogicalDriveStringsW"][1](process, [2, at]) == 5
-    assert LIBRARY["GetLogicalDriveStringsW"][1](process, [32, at]) == 4
+    assert process.functions["GetLogicalDriveStringsW"][1](process, [2, at]) == 5
+    assert process.functions["GetLogicalDriveStringsW"][1](process, [32, at]) == 4
     assert engine.read(at, 10) == "C:\\\0\0".encode("utf-16-le")
-    assert LIBRARY["GetLogicalDrives"][1](process, []) == 4
-    assert LIBRARY["GetDriveTypeW"][1](process, [at]) == 3
+    assert process.functions["GetLogicalDrives"][1](process, []) == 4
+    assert process.functions["GetDriveTypeW"][1](process, [at]) == 3
     engine.write(at, "Z:\\\0".encode("utf-16-le"))
-    assert LIBRARY["GetDriveTypeW"][1](process, [at]) == 1
+    assert process.functions["GetDriveTypeW"][1](process, [at]) == 1
 
 
 def test_completion_ports_extension_functions_and_module_handles(tmp_path: Path) -> None:
     from uuid import UUID
 
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     def word(place: int) -> int:
         return int.from_bytes(engine.read(place, 8), "little")
@@ -1194,14 +1198,13 @@ def test_completion_ports_extension_functions_and_module_handles(tmp_path: Path)
 
 
 def test_a_snapshot_lists_an_ordinary_desktops_processes(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
     from ouroboros.emulation.os.windows import hide
 
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     snapshot, names, ids = ask("CreateToolhelp32Snapshot", 2, 0), [], []
     found = ask("Process32FirstW", snapshot, at)
@@ -1218,13 +1221,11 @@ def test_a_snapshot_lists_an_ordinary_desktops_processes(tmp_path: Path) -> None
 
 
 def test_files_are_copied_moved_and_changed_through_a_handle(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     for place, text in ((0, system.path), (0x200, "C:\\a.bin"), (0x400, "C:\\b.bin")):
         engine.write(at + place, (text + "\0").encode("utf-16-le"))
@@ -1278,16 +1279,17 @@ def test_a_library_is_attached_as_the_loader_does_and_an_export_is_called(
 
 
 def test_an_account_asked_for_is_recorded_and_none_is_made(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
     for place, text in ((0x100, "helper"), (0x200, "Pa55"), (0x300, "Administrators")):
         engine.write(at + place, (text + "\0").encode("utf-16-le"))
     system.words(at, at + 0x100, at + 0x200)
     system.words(at + 0x40, at + 0x100)
-    assert LIBRARY["NetUserAdd"][1](system, [0, 1, at, 0]) == 0
-    assert LIBRARY["NetLocalGroupAddMembers"][1](system, [0, at + 0x300, 3, at + 0x40, 1]) == 0
+    assert system.functions["NetUserAdd"][1](system, [0, 1, at, 0]) == 0
+    assert (
+        system.functions["NetLocalGroupAddMembers"][1](system, [0, at + 0x300, 3, at + 0x40, 1])
+        == 0
+    )
     assert told(engine, "account asked for") == [
         "user 'helper' with password 'Pa55'",
         "['helper'] into group 'Administrators'",
@@ -1322,13 +1324,11 @@ def test_decoded_text_leaves_out_chance_bytes_and_what_the_model_gave(tmp_path: 
 def test_the_newer_crypto_interface_ciphers_and_hashes(tmp_path: Path) -> None:
     import hashlib
 
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     def word(place: int, size: int = 8) -> int:
         return int.from_bytes(engine.read(place, size), "little")
@@ -1379,13 +1379,11 @@ def test_the_newer_crypto_interface_ciphers_and_hashes(tmp_path: Path) -> None:
 
 
 def test_security_identifiers_are_built_named_and_asked_about(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     engine.write(at, bytes([0, 0, 0, 0, 0, 5]))
     # As a compiler passes them: a byte and 32-bit values with other bits above them.
@@ -1412,13 +1410,11 @@ def test_security_identifiers_are_built_named_and_asked_about(tmp_path: Path) ->
 
 
 def test_a_list_linked_through_the_programs_memory(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x100)
 
     def ask(name: str, *args: int) -> int | None:
-        return LIBRARY[name][1](system, list(args))
+        return system.functions[name][1](system, list(args))
 
     ask("InitializeSListHead", at)
     assert ask("InterlockedPushEntrySList", at, at + 0x20) == 0
@@ -1431,15 +1427,13 @@ def test_a_list_linked_through_the_programs_memory(tmp_path: Path) -> None:
 
 
 def test_services_asked_for_are_recorded_and_none_is_made(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x1000)
     for place, text in ((0x100, "Helper"), (0x200, "C:\\h.exe"), (0x300, "vss")):
         engine.write(at + place, (text + "\0").encode("utf-16-le"))
 
     def ask(name: str, *arguments: int) -> object:
-        return LIBRARY[name][1](system, list(arguments))
+        return system.functions[name][1](system, list(arguments))
 
     manager = ask("OpenSCManagerW", 0, 0, 0xF003F)
     assert isinstance(manager, int) and manager
@@ -1473,18 +1467,16 @@ def test_services_asked_for_are_recorded_and_none_is_made(tmp_path: Path) -> Non
 
 
 def test_the_shells_folders_are_an_ordinary_desktops(tmp_path: Path) -> None:
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine, system, _ = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")
     at = system.allocate(0x400)
     # Roaming application data, asked for with the bit that says to make it.
-    assert LIBRARY["SHGetFolderPathW"][1](system, [0, 0x801A, 0, 0, at]) == 0
+    assert system.functions["SHGetFolderPathW"][1](system, [0, 0x801A, 0, 0, at]) == 0
     roaming = "C:\\Users\\m.keller\\AppData\\Roaming"
     assert engine.read(at, 2 * len(roaming) + 2).decode("utf-16-le") == roaming + "\0"
-    assert LIBRARY["SHGetSpecialFolderPathA"][1](system, [0, at, 0x24, 0]) == 1
+    assert system.functions["SHGetSpecialFolderPathA"][1](system, [0, at, 0x24, 0]) == 1
     assert engine.read(at, 11) == b"C:\\Windows\0"
     # A number no folder has.
-    assert LIBRARY["SHGetFolderPathA"][1](system, [0, 0xF0, 0, 0, at]) == 0x80070057
+    assert system.functions["SHGetFolderPathA"][1](system, [0, 0xF0, 0, 0, at]) == 0x80070057
 
 
 def test_a_rex_byte_before_another_prefix_is_passed_over() -> None:

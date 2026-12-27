@@ -12,6 +12,7 @@ unknown and recorded as such.
 
 from __future__ import annotations
 
+from collections import ChainMap
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -68,13 +69,9 @@ class Choice:
     saved: Any
 
 
-# A library function's model: how many arguments it takes, and its answer.
-LIBRARY: dict[str, tuple[int, Service]] = {}
-# Names Windows' socket library shares with POSIX: there the system's own call answers.
-SOCKETS = frozenset({
-    "socket", "connect", "bind", "listen", "accept", "send", "sendto", "recv", "recvfrom",
-    "shutdown", "setsockopt", "getsockname", "select", "ioctl",
-})  # fmt: skip
+# A library function's model: how many arguments it takes, and its answer. Here are the
+# functions that every system answers alike; what only one has is in `Process.functions`.
+LIBRARY: ChainMap[str, tuple[int, Service]] = ChainMap()
 # The C library's names for calls the kernel names otherwise.
 LIBC = {"pread": "pread64", "pwrite": "pwrite64", "eventfd": "eventfd2", "open64": "open",
         "lseek64": "lseek", "__fstat": "fstat", "_exit": "exit_group"}  # fmt: skip
@@ -116,7 +113,9 @@ class Process:
 
     system = ""
     services: dict[str, Service] = {}  # noqa: RUF012
-
+    # The models of its library functions. A system that has some of its own puts a table
+    # of them before the shared one, so that no other system is given them.
+    functions: ClassVar[ChainMap[str, tuple[int, Service]]] = LIBRARY
     # Whether the C library's functions are the system's calls under their own names.
     posix = False
     # The ATT&CK technique a call of a library function is evidence of, by its name.
@@ -234,7 +233,7 @@ class Process:
             return answer
         self.retrying = True
         try:
-            model = self.services.get(answer.name) or LIBRARY[answer.name][1]
+            model = self.services.get(answer.name) or self.functions[answer.name][1]
             return model(self, list(answer.arguments))
         finally:
             self.retrying = False
@@ -508,8 +507,7 @@ class Process:
             engine.emit(LIBRARY_CALL, f"{name}(...) runs the bytes the program wrote over it")
             return OWN
         prototype = self.analysis.conventions.default
-        mine = None if name in LIBRARY and name not in SOCKETS else self._libc(name)
-        model = mine or LIBRARY.get(name)
+        model = self.functions.get(name) or self._libc(name)
         if name in self.patched:
             count = 0 if model is None else model[0]
             taken = [self.argument(index) for index in range(count)]

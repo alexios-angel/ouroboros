@@ -194,9 +194,7 @@ def _path_matches(os: Windows, args: list[Value], wide: bool) -> Value:
 
 
 def _found(os: Windows, at: Value, wide: bool) -> Value:
-    from ouroboros.emulation.os.process import LIBRARY
-
-    return LIBRARY["GetFileAttributesW" if wide else "GetFileAttributesA"][1](os, [at])
+    return os.functions["GetFileAttributesW" if wide else "GetFileAttributesA"][1](os, [at])
 
 
 @both("PathFileExists", 1)

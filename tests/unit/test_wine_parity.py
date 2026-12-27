@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from test_engine import machine
 
-from ouroboros.emulation.os.process import LIBRARY, Process
+from ouroboros.emulation.os.process import Process
 
 # Wine's tests set the last error to this first, to see whether a call touched it.
 UNSET = 0xDEADBEEF
@@ -31,7 +31,7 @@ def system(tmp_path_factory: pytest.TempPathFactory) -> Process:
 def call(system: Process, name: str, *arguments: int) -> tuple[object, int]:
     """The model's answer and the last error it left, as a Wine test reads them."""
     system.last_error = UNSET  # ty: ignore[unresolved-attribute]
-    answer = LIBRARY[name][1](system, list(arguments))
+    answer = system.functions[name][1](system, list(arguments))
     return answer, system.last_error  # ty: ignore[unresolved-attribute]
 
 
@@ -203,7 +203,7 @@ def test_a_symmetric_key_is_made_and_chains_from_call_to_call(system: Process) -
     engine.write(secret, plain)
 
     def ask(name: str, *arguments: int) -> object:
-        return LIBRARY[name][1](system, list(arguments))
+        return system.functions[name][1](system, list(arguments))
 
     def word(place: int, count: int = 8) -> int:
         return int.from_bytes(engine.read(place, count), "little")
@@ -860,8 +860,6 @@ def test_the_one_network_card_is_listed(system: Process) -> None:
 
 def test_a_keyed_hash_is_an_hmac_and_a_plain_provider_ignores_the_secret(system: Process) -> None:
     """bcrypt/tests/bcrypt.c (test_sha1 with the HMAC flag), on RFC 2202's second vector."""
-    from ouroboros.emulation.os.process import LIBRARY
-
     engine = system.engine
     at = filled(system, 0x400)
     engine.write(at + 0x100, "SHA1".encode("utf-16-le") + b"\0\0")
@@ -869,7 +867,7 @@ def test_a_keyed_hash_is_an_hmac_and_a_plain_provider_ignores_the_secret(system:
     engine.write(at + 0x240, b"what do ya want for nothing?")
 
     def ask(name: str, *arguments: int) -> object:
-        return LIBRARY[name][1](system, list(arguments))
+        return system.functions[name][1](system, list(arguments))
 
     def digest(flags: int) -> bytes:
         assert ask("BCryptOpenAlgorithmProvider", at, at + 0x100, 0, flags) == 0

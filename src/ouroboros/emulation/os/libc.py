@@ -2,7 +2,7 @@
 and what a program's start and end call.
 
 Each is a row of `process.LIBRARY`. A system that answers one in a way of its own has it in
-its folder.
+its folder and in its own table, which is asked first.
 ponytail: these are the ones programs were seen to call. A function that is not here makes
 the call unknown, and the report names it; add it as a row.
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 import ouroboros.abi.printf as printf
 from ouroboros.emulation.memory import READ
 from ouroboros.emulation.os.descriptors import ENOTTY, Terminal, number_of
+from ouroboros.emulation.os.machine import NAME
 from ouroboros.emulation.os.process import LIBRARY, Process, Service, library
 from ouroboros.emulation.vm import Value
 
@@ -440,6 +441,17 @@ def _inet_ntoa(os: Process, args: list[Value]) -> Value:
     address = (args[0] & 0xFFFFFFFF).to_bytes(4, "little")
     os.engine.write(at, ".".join(map(str, address)).encode() + b"\0")
     return at
+
+
+@library("gethostname", 2)
+def _host_name(os: Process, args: list[Value]) -> Value:
+    """The machine's name, cut to the room there is for it, as musl does."""
+    at, room = args
+    if at is None or room is None:
+        return None
+    if room:
+        os.engine.write(at, NAME.encode()[: room - 1] + b"\0")
+    return 0
 
 
 @library("__errno_location", 0)

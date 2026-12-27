@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 import ouroboros.emulation.os.windows
-from ouroboros.emulation.os.process import LIBRARY
+from ouroboros.emulation.os.windows import Windows
 
 EXPORTS = Path(ouroboros.emulation.os.windows.__file__).with_name("win32_exports.json")
 
@@ -23,7 +23,7 @@ def main() -> None:
     exports: dict[str, list[str]] = json.loads(EXPORTS.read_text())
     rows = sorted(
         (
-            (sum(name in LIBRARY for name in names), len(names), dll)
+            (sum(name in Windows.functions for name in names), len(names), dll)
             for dll, names in exports.items()
         ),
         reverse=True,

@@ -8,7 +8,6 @@ from collections.abc import Callable
 
 from ouroboros.core.bits import as_signed
 from ouroboros.emulation.memory import READ
-from ouroboros.emulation.os.process import LIBRARY
 from ouroboros.emulation.os.windows.declare import (
     INSUFFICIENT_BUFFER,
     INVALID_FLAGS,
@@ -120,7 +119,7 @@ def _string_type(os: Windows, args: list[Value]) -> Value:
 
 
 def _wide_count(os: Windows, at: int) -> Value:
-    return LIBRARY["wcslen"][1](os, [at])
+    return os.functions["wcslen"][1](os, [at])
 
 
 def _upper(code: int) -> int:
