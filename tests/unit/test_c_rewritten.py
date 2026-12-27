@@ -39,6 +39,9 @@ BUILT = {
             int t[5] = {3, 1, 2, 9, 4};
             signal(SIGUSR1, on); raise(SIGUSR1); qsort(t, 5, sizeof *t, by);
             printf("%d %d %d", t[0], t[4], seen == SIGUSR1); return 0; }""",
+    "work left for when the program ends": """
+        static void bye(void) { puts("bye"); }
+        int main(void) { atexit(bye); puts("here"); return 0; }""",
 }
 # What newer releases of gcc refuse outright.
 STRICT = ("-Werror=incompatible-pointer-types", "-Werror=int-conversion")

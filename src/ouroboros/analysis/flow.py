@@ -82,9 +82,13 @@ def thunk_target(analysis: Analysis, entry: int) -> str | None:
     vm.on_store = lambda _, address, length: stored.append(address)
     if vm.run(entry) != INDIRECT or stored:
         return None
+    name = imported_name(analysis, vm.target)
+    if name == "__cxa_atexit" and [vm.get_register(one) for one in [*given][:2]] == [1, 0]:
+        # Each program has a copy of `atexit`, which adds which program it is.
+        return "atexit"
     if any(vm.get_register(name) != mark for name, mark in given.items()):
         return None
-    return imported_name(analysis, vm.target)
+    return name
 
 
 def function_containing(analysis: Analysis, address: int) -> int | None:
