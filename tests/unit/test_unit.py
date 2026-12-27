@@ -274,6 +274,15 @@ def test_a_library_function_has_the_name_its_header_gives_it(
     assert accepted(text, language, tmp_path)
 
 
+def test_a_function_that_is_only_pointed_at_is_declared(program: ProgramDB, tmp_path: Path) -> None:
+    program.add_function(0x5000, "of_another_file")
+    user = "uint64_t f(void)\n{\n    return (uint64_t)of_another_file + (uint64_t)param_1;\n}\n"
+    text = written(program, user.replace("(void)", "(uint64_t param_1)"))
+    assert "\nextern uint64_t of_another_file(void);\n" in text
+    assert "extern uint64_t param_1" not in text
+    assert accepted(text, "c", tmp_path)
+
+
 def test_a_header_shows_what_other_headers_say(program: ProgramDB, tmp_path: Path) -> None:
     for called, *names in SHOWN:
         own = [f"uint64_t {name}(void)\n{{\n    return 1;\n}}\n" for name in names]

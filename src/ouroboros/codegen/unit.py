@@ -448,12 +448,16 @@ class Unit:
             if described.needs == "checked":
                 yield f"{outside} {described.declaration};"
         yield from (f"{outside} {variable};" for variable in self.unknown_variables())
+        # Of a name that is not called, only the program tells whether it is a function's.
+        functions = {self.spelled(one.name) for one in self.analysis.program.functions()}
         for name in sorted(self.called.keys() - self.own.keys() - known.keys()):
             counts = self.called[name]
-            if not counts or is_defined(name) or name.startswith(BUILT_IN):
+            if not counts and name not in functions:
+                continue
+            if is_defined(name) or name.startswith(BUILT_IN):
                 continue
             # What is passed at some calls only is left open.
-            taken = ["uint64_t"] * min(counts) + ["..."] * (len(counts) > 1)
+            taken = ["uint64_t"] * min(counts, default=0) + ["..."] * (len(counts) > 1)
             yield f"{outside} uint64_t {name}({', '.join(taken) or 'void'});"
         for entry in sorted(self.early(pieces)):
             yield f"{_heading(self.texts[entry])};"
