@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from ouroboros.__main__ import main
+from ouroboros.__main__ import build_parser, main
 from ouroboros.core.events import EventBus
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import PluginError, PluginRegistry
@@ -35,6 +35,10 @@ def test_event_bus_calls_handlers_in_order() -> None:
     bus.publish("t", 2)
     bus.publish("nobody", 3)
     assert seen == [("a", 1), ("b", 1), ("a", 2)]
+
+
+def test_a_process_that_runs_several_commands_builds_the_parser_once() -> None:
+    assert build_parser() is build_parser()
 
 
 class GoodLoader:

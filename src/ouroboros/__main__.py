@@ -527,8 +527,6 @@ def _languages(args: argparse.Namespace) -> int:
     return 0
 
 
-# The same for every command line, so one serves a process that runs several.
-@cache
 def decompile_options(made: argparse.ArgumentParser) -> None:
     made.add_argument("--function", help="print only this function, by name or 0x address")
     made.add_argument("--passes", type=Path, help="a TOML file naming the passes and options")
@@ -564,6 +562,8 @@ def decompile_options(made: argparse.ArgumentParser) -> None:
     made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
 
 
+# The same for every command line, so one serves a process that runs several.
+@cache
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ouro", description=__doc__)
     parser.add_argument("--version", action="version", version=f"ouro {__version__}")
