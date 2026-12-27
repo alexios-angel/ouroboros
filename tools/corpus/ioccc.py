@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import json
 import os
 import random
@@ -130,7 +131,7 @@ def ended(where: Path, arguments: Sequence[str], seconds: int) -> int:
         (where / ".out").open("wb") as out,
         (where / ".err").open("wb") as errors,
     ):
-        process = subprocess.Popen(
+        process = started(
             ["./prog", *arguments],
             cwd=where,
             stdin=source,
@@ -147,6 +148,18 @@ def ended(where: Path, arguments: Sequence[str], seconds: int) -> int:
         finally:
             stop(process.pid)
             process.wait()
+
+
+def started(line: Sequence[str], tries: int = 100, **how: Any) -> subprocess.Popen[Any]:
+    """Start a program whose file was just written. A thread that starts another one right then
+    leaves that with the file open for writing, and so busy, until it runs its own."""
+    try:
+        return subprocess.Popen(line, **how)
+    except OSError as error:
+        if error.errno != errno.ETXTBSY or not tries:
+            raise
+    time.sleep(0.05)
+    return started(line, tries - 1, **how)
 
 
 def stop(group: int) -> None:

@@ -2,7 +2,9 @@
 behaviour, and that it says nothing of a winner that is held out."""
 
 import importlib.util
+import subprocess
 from pathlib import Path
+from threading import Timer
 from types import ModuleType
 
 import pytest
@@ -30,6 +32,19 @@ def test_a_run_says_what_a_program_writes_and_how_it_ends(
     assert ioccc.ran(tmp_path, program, "number", 5) == ["", "7\n", 3]
     program.write_text("#!/bin/sh\necho a\nsleep 9\n")
     assert ioccc.ran(tmp_path, program, "nothing", 1) is None
+
+
+def test_a_program_is_started_once_its_file_is_no_longer_written(
+    ioccc: ModuleType, tmp_path: Path
+) -> None:
+    program = tmp_path / "prog"
+    program.write_text("#!/bin/sh\nexit 3\n")
+    program.chmod(0o755)
+    held = program.open("ab")
+    with pytest.raises(OSError, match="busy"):
+        subprocess.run([program], check=False)
+    Timer(0.2, held.close).start()
+    assert ioccc.started([program]).wait(5) == 3
 
 
 def test_an_input_counts_where_every_build_does_the_same_each_time(
