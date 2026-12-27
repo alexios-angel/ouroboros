@@ -50,6 +50,15 @@ class Asking(Built):
         return self.x in Lives(frozenset({self.x, self.y})).walked([branch])
 
 
+@pytest.mark.parametrize("sets", [True, False])
+def test_a_sum_is_not_turned_round_where_its_left_side_sets_the_right(sets: bool) -> None:
+    """`x = (x = 1) + x` is not `x += x = 1`, which reads the `x` of before."""
+    f = Asking()
+    left = f.set() if sets else f.assign(f.y, f.const(1))
+    f.statement(f.assign(f.x, f.binary("+", left, f.read(f.x))))
+    assert ("x += " in f.printed("operators")) is not sets
+
+
 @pytest.mark.parametrize(
     ("test", "then", "otherwise"),
     [

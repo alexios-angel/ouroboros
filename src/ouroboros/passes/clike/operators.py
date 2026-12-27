@@ -15,11 +15,14 @@ from xdsl.rewriter import Rewriter
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
 from ouroboros.dialects.clike import OPPOSITE
+from ouroboros.passes.clike.effects import effects, told, used
+from ouroboros.passes.clike.effects import stepped as steps
 from ouroboros.passes.clike.expressions import (
     drop,
     negated,
     number,
     reads,
+    tree,
     truth,
 )
 from ouroboros.passes.clike.statements import stands_alone
@@ -32,6 +35,13 @@ COMMUTES = frozenset({"+", "*", "&", "|", "^"})
 MIRRORED = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 
 
+def trades(sum_: clike.BinaryOp) -> bool:
+    """Whether the right side, which reads a place, may as well be worked out first: in
+    `f() + x` not where `f` may change `x`."""
+    work, read = tree(sum_.lhs), tree(sum_.rhs)
+    return not (steps(work) & used(read) or (effects(work) and any(told(op, work) for op in read)))
+
+
 def compound(assign: clike.AssignOp) -> None:
     """`x = x op y` as `x op= y`, and `x = x + y - z` as `x += y - z`, which is the same
     in the arithmetic of whole numbers that wrap, and not in that of floating-point ones,
@@ -41,7 +51,7 @@ def compound(assign: clike.AssignOp) -> None:
         return
     place = assign.place
     symbol = top.op.data
-    if reads(top.lhs, place) or (symbol in COMMUTES and reads(top.rhs, place)):
+    if reads(top.lhs, place) or (symbol in COMMUTES and reads(top.rhs, place) and trades(top)):
         rest = top.rhs if reads(top.lhs, place) else top.lhs
         assign.set_operands([place, rest])
         drop(top.result)

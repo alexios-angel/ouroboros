@@ -110,6 +110,21 @@ public class Corners {
         return a[0] * 100 + a[1] * 10 + a[2] + i;
     }
 
+    int tenth() { id = 10; return 5; }
+    static int called() { calls = 10; return 5; }
+    static int first(int[] a) { a[0] = 10; return 5; }
+
+    /* What the left side calls changes what the right side reads. */
+    static int order(int[] a) {
+        Corners c = new Corners();
+        c.id = c.tenth() + c.id;
+        calls = called() * calls;
+        a[0] = first(a) | a[0];
+        int i = 0;
+        a[i] = i++ + a[i];
+        return c.id * 10000 + calls * 100 + a[0];
+    }
+
     static String joined(Object o, int a, char b) {
         String s = null;
         s += o;
@@ -143,7 +158,7 @@ public class Corners {
         System.out.println(walk(9) + " " + walk(4) + " " + twice(7));
         System.out.println(shifts(-100, 3L) + " " + steps(new int[] {5, 6, 7}));
         System.out.println(joined(null, 3, 'x') + joined("o", -3, 'y') + "\u00e9\t\"\\");
-        System.out.println(mixed(7, 1.5f));
+        System.out.println(mixed(7, 1.5f) + " " + order(new int[] {1, 2}));
         boolean b = note("1", false) && note("2", true) || note("3", true) ^ note("4", true);
         System.out.println(b + " " + (note("5", true) ? note("6", b) : note("7", b)) + log);
         System.out.println(known("abc") + known("") + known(9) + known(null) + known(2));
