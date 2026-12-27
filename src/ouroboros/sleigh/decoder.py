@@ -192,7 +192,7 @@ class Decoder:
     """Decodes instructions of one language.
 
     `decode(data, address, context, next2=None)` is this module's `decode` for
-    the language, or its compiled twin (`native/crates/ouro-sleigh`) where one
+    the language, or its compiled twin (`crates/ouro-sleigh`) where one
     is built and takes the language. The two answer alike, and the twin asks
     the Python for whatever it does not repeat.
     """

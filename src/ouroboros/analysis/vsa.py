@@ -7,7 +7,7 @@ function was entered with. A branch narrows what it tested on each way out,
 which is what bounds the index of a jump table.
 
 `jump_targets` is what the analyzers ask. It has a compiled twin (the crate
-`native/crates/ouro-analysis`) that solves a function step for step as
+`crates/ouro-analysis`) that solves a function step for step as
 `ValueSets` does. Where the twin would hold a number it has no room for, it
 leaves the function to `ValueSets`, which stays the reference.
 """

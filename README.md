@@ -211,7 +211,7 @@ flowchart LR
 All of it is Python, on top of four packages: [xDSL](https://xdsl.dev),
 [lark](https://github.com/lark-parser/lark), demangle and esprima. The slowest
 parts exist a second time in Rust. If you want the speed,
-`uv run tools/build_native.py` builds them; see [native/](native/).
+`uv run tools/build_native.py` builds them; see [crates/](crates/).
 
 ## 🧰 What do you want to do?
 

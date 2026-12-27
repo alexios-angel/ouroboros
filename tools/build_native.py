@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run
 """Build the optional compiled parts of `ouro`.
 
-They are the cargo workspace in `native/`, and there are two. The crate
+They are the cargo workspace in `crates/`, and there are two. The crate
 `ouro-solver` is the clause search, the bit-blaster and the cheap layers of
 `ouroboros.solver` written again in Rust, a library that `ctypes` loads. The
 extension module `_ouro` holds the twins of the instruction decoder and of the
@@ -32,7 +32,7 @@ from ouroboros.solver import native as solver
 
 # No build may take more memory than this: the machine has crashed under builds.
 MEMORY = 3_000_000_000
-WORKSPACE = native.ROOT / "native"
+WORKSPACE = native.ROOT
 SOLVER = {"win32": "ouro_solver.dll", "darwin": "libouro_solver.dylib"}.get(
     sys.platform, "libouro_solver.so"
 )

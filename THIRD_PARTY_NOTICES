@@ -15,7 +15,7 @@ MLIR and LLVM, of the LLVM Project       Apache-2.0 WITH LLVM-exception
   src/ouroboros/passes/graph/loop_guards.py
   src/ouroboros/passes/graph/simplify_regions.py
   src/ouroboros/dialects/upstream.py
-  native/crates/ouro-ir/src/
+  crates/ouro-ir/src/
   These are written anew in Python and in Rust after LLVM's C++, and changed
   on the way; each file says what it follows. The licence is the one this
   project has: see LICENSE. https://llvm.org

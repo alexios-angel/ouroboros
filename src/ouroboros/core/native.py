@@ -1,6 +1,6 @@
 """Compiled twins of this package's modules: found, and used only while true to them.
 
-`native/` holds Rust that repeats some modules of this package step for step.
+`crates/` holds Rust that repeats some modules of this package step for step.
 `tools/build_native.py` builds it into `build/native/` as the extension module
 `_ouro`, and writes beside it the digests of the Rust it was built from and of
 the Python it repeats. `twin` hands the module out only while those digests
@@ -108,11 +108,11 @@ def digest(path: Path) -> str:
 
 
 def rust_unchanged(digests: Mapping[str, str]) -> bool:
-    """Whether each Rust file a build was made from, by its path under `native/`, is still that.
+    """Whether each Rust file a build was made from, by its path under `ROOT`, is still that.
 
     One edited file makes a whole build stale: a rebuild is one command.
     """
-    return all(digest(ROOT / "native" / part) == was for part, was in digests.items())
+    return all(digest(ROOT / part) == was for part, was in digests.items())
 
 
 @cache

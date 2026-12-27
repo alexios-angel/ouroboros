@@ -78,7 +78,7 @@ Userop = str | tuple[str, list[Varnode], Varnode]
 class Facts:
     """What lifting asks of a program besides its instructions.
 
-    The compiled lifter (`lift.rs` of `native/crates/ouro-ir`) asks the same questions,
+    The compiled lifter (`lift.rs` of `crates/ouro-ir`) asks the same questions,
     so each is answered here, once for both.
     """
 

@@ -1,4 +1,4 @@
-# The compiled twins of ouro's hot Python. See README.md in this folder.
+# The compiled twins of ouro's hot Python. See crates/README.md.
 [workspace]
 resolver = "3"
 members = [

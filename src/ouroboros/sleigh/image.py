@@ -1,6 +1,6 @@
 """A processor language laid out flat, for the compiled decoder.
 
-The compiled decoder (`native/crates/ouro-sleigh`) reads a language from one
+The compiled decoder (`crates/ouro-sleigh`) reads a language from one
 run of 64-bit words, which this module writes from the `.psla` database. Each
 record is described where the Rust reads it, in `src/image.rs` and the files
 beside it; a function here that writes one names it. `FORMAT` is the same

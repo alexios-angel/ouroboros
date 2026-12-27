@@ -1,6 +1,6 @@
 """The solver's search, its blaster and its cheap layers, run as compiled code.
 
-The crate `native/crates/ouro-solver` repeats `sat.py` and `blast.py` step for
+The crate `crates/ouro-solver` repeats `sat.py` and `blast.py` step for
 step, and with them the guesses and `known_bits` of `solve.py` and `evaluate`
 of `expr.py`. `tools/build_native.py` builds it into `build/native/`. A
 `Question` here gives what the Python gives: the same answer, the same values

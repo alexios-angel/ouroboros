@@ -129,7 +129,7 @@ in `passes/pcode/`.
 
 ## Compiled twins
 
-Some modules have a twin in Rust that does the same, faster (`native/`). The Python is the
+Some modules have a twin in Rust that does the same, faster (`crates/`). The Python is the
 reference, and nothing needs the twins. `core/native.py` lists the files each one repeats:
 when one of them changes, its twin is left out until `uv run tools/build_native.py`
 builds it again. Change both sides together; the tests named `*_twin.py` ask both the same
