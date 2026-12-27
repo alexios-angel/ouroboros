@@ -18,7 +18,16 @@ from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.effects import always_works, apart, effects, emptied, meets, told
+from ouroboros.passes.clike.effects import (
+    always_works,
+    apart,
+    effects,
+    emptied,
+    idle,
+    meets,
+    throws,
+    told,
+)
 from ouroboros.passes.clike.expressions import (
     bits,
     expression,
@@ -174,7 +183,7 @@ def began_alike(branch: clike.IfOp) -> bool:
     places = {op.operands[0] for op in sets}
     # No one but the function itself sees what a variable holds.
     seen = [op for op in work if op not in sets or not variable(op.operands[0])]
-    if effects(asked) or any(told(op, seen) or places & set(op.operands) for op in asked):
+    if not idle(asked) or any(told(op, seen) or places & set(op.operands) for op in asked):
         return False
     Rewriter.erase_op(other)
     first.detach()
@@ -382,7 +391,9 @@ def beside(statement: Operation, place: SSAValue) -> bool:
         return False
     work = work_of(other)
     return other.place is not place and not (
-        effects(work) or any(meets(op, place, False) for op in work)
+        effects(work)
+        or (throws(work) and not variable(place))
+        or any(meets(op, place, False) for op in work)
     )
 
 
@@ -400,7 +411,8 @@ def passed_on(statement: clike.ExprOp) -> bool:
     if found is None or len(found) != len(list(local.result.uses)) - 1:
         return False
     given = [cast(clike.AssignOp, assignment(each)) for each in found]
-    if any(effects(work_of(each)) for each in given):
+    work = [op for each in given for op in work_of(each)]
+    if effects(work) or (throws(work) and throws(work_of(assign))):
         return False
     if not any(changes_nothing(assign, way) for each in given for way in ways(each.value)):
         return False

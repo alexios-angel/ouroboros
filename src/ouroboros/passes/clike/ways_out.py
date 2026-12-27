@@ -15,7 +15,7 @@ from xdsl.ir import Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.effects import effects, invariant, sets
+from ouroboros.passes.clike.effects import effects, idle, invariant, sets
 from ouroboros.passes.clike.expressions import expression, turned_test, variable
 from ouroboros.passes.clike.into_tests import asked_itself, set_inside, taken_in
 from ouroboros.passes.clike.liveness import Lives
@@ -161,7 +161,7 @@ def hoisted(guard: clike.IfOp) -> list[Operation]:
     found: list[Operation] = []
     for statement in reversed(statements_before(guard)):
         assign = assignment(statement)
-        if assign is None or not variable(assign.place) or effects(work_of(assign)):
+        if assign is None or not variable(assign.place) or not idle(work_of(assign)):
             break
         if assign.place in asked:
             break

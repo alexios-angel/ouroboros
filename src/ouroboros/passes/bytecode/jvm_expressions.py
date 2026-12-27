@@ -49,8 +49,8 @@ COMPARES: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 INVOKES = ("invokestatic", "invokespecial", "invokevirtual", "invokeinterface", "invokedynamic")
 CONSTANT = {"const", "ipush", "ldc", "aconst_null", CAUGHT}
-# What reads an object, or throws where there is none or a number is 0.
-READS = {"aload", "getfield", "getstatic", "arraylength", "checkcast", "div", "rem"}
+# What throws where there is no object, or one of another class, or where a number is 0.
+THROWS = {"aload", "getfield", "arraylength", "checkcast", "div", "rem"}
 # What does something besides what it gives.
 DOES = {
     *INVOKES, "new", "newarray", "anewarray", "multianewarray", "astore", "putfield",
@@ -158,8 +158,15 @@ class JvmExpressions(Raiser):
             return Touch(own) if name == "load" else Touch(writes=own)
         if name in DOES:
             return Touch(world, world)
-        sure = name in ("div", "rem") and (plain(op)[0][0] in "fd" or small(op.args[1]))
-        return Touch(world) if name in READS and not sure else Touch()
+        reads = name in ("getfield", "getstatic") or self.may_throw(op)
+        return Touch(world) if reads else Touch()
+
+    def may_throw(self, op: StackInstruction) -> bool:
+        """Whether an instruction that works something out may throw instead."""
+        name = family(op)
+        if name in ("div", "rem"):
+            return plain(op)[0][0] not in "fd" and not small(op.args[1])
+        return name in THROWS and not self.is_receiver(op.args[0])
 
     # Expressions
 
@@ -174,6 +181,14 @@ class JvmExpressions(Raiser):
         if isinstance(op, JvmAskOp):
             return self.value(op.args[0])  # what a `switch` goes by
         assert isinstance(op, StackInstruction)
+        made = self.spelled(op)
+        if self.may_throw(op):
+            assert isinstance(made.owner, clike.Plain)
+            made.owner.throws = IntAttr(1)
+        return made
+
+    def spelled(self, op: StackInstruction) -> SSAValue:
+        """What Java writes for an instruction."""
         if family(op) in SYMBOLS:
             return self.arithmetic(op)
         name = plain(op)[0]

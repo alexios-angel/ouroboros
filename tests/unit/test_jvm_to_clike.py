@@ -123,6 +123,76 @@ def test_what_may_throw_is_not_put_off_past_a_call(kinds: str, divided: str, wan
     assert straight(f"{divided}; invokestatic A.g:()V; {gives}return", kinds) == wanted
 
 
+@pytest.mark.parametrize(
+    ("kinds", "code", "wanted"),
+    [
+        # A division by 0 throws before the call it was written before.
+        ("(II)V", "iload_0; iload_1; idiv; istore_2; invokestatic A.g:()I; iload_2; "
+         "invokestatic A.h:(II)V; return",
+         "int local_1 = param_1 / param_2; A.h(A.g(), local_1);"),
+        # A call is made before what may throw after it.
+        ("(II)I", "invokestatic A.g:()I; istore_2; iload_0; iload_1; idiv; iload_2; iadd; "
+         "ireturn", "int local_1 = A.g(); return param_1 / param_2 + local_1;"),
+        # It throws although nothing asks for what it gives.
+        ("(II)I", "iload_0; iload_1; idiv; istore_2; iconst_1; ireturn",
+         "int local_1 = param_1 / param_2; return 1;"),
+        ("(Ljava/lang/Object;)I", "aload_0; checkcast A; astore_1; iconst_1; ireturn",
+         "A local_1 = (A) param_1; return 1;"),
+        # What cannot throw, or still does in the same order, is written where it is read.
+        ("(II)V", "iload_0; bipush 7; idiv; istore_2; invokestatic A.g:()I; iload_2; "
+         "invokestatic A.h:(II)V; return", "A.h(A.g(), param_1 / 7);"),
+        ("([I[I)I", "aload_0; iconst_0; iaload; istore_2; iload_2; aload_1; iconst_0; iaload; "
+         "iadd; ireturn", "return param_1[0] + param_2[0];"),
+    ],
+)  # fmt: skip
+def test_what_may_throw_does_so_where_it_did(kinds: str, code: str, wanted: str) -> None:
+    assert straight(code, kinds) == wanted
+
+
+def test_what_may_throw_is_not_left_to_a_choice() -> None:
+    """The length of no array is asked for even where only one of two ways reads it."""
+    lines = body(
+        """start: aload_0
+                  arraylength
+                  istore_2
+                  iload_1
+                  ifeq -> no, yes
+           yes:   iload_2
+                  goto -> end
+           no:    iconst_0
+                  goto -> end
+           end:   ireturn""",
+        "([II)I",
+    )
+    assert lines == ["int local_1 = param_1.length;", "return param_2 == 0 ? 0 : local_1;"]
+
+
+def test_a_call_is_not_taken_past_what_may_throw_in_a_test() -> None:
+    """`x = g();` stays before a test that divides before it reads `x`."""
+    lines = body(
+        """start: goto -> top
+           top:   invokestatic A.g:()I
+                  istore_2
+                  iload_0
+                  iload_1
+                  idiv
+                  iload_2
+                  if_icmple -> end, then
+           then:  iload_2
+                  invokestatic A.h:(I)V
+                  goto -> top
+           end:   return""",
+        "(II)V",
+    )
+    assert lines == [
+        "while (true) {",
+        "int local_1 = A.g();",
+        "if (param_1 / param_2 <= local_1) break;",
+        "A.h(local_1);",
+        "}",
+    ]
+
+
 def test_a_call_on_an_object_and_a_text() -> None:
     printed = straight(
         "getstatic java/lang/System.out:Ljava/io/PrintStream;; "

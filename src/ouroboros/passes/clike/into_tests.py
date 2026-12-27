@@ -14,7 +14,7 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.copies import written_at
-from ouroboros.passes.clike.effects import effects, meets, movable, readers, waiting
+from ouroboros.passes.clike.effects import effects, meets, movable, readers, throws, waiting
 from ouroboros.passes.clike.expressions import (
     bits,
     drop,
@@ -123,7 +123,7 @@ def settable(x: SSAValue, v: SSAValue, work: list[Operation], test: Region) -> c
         # open for a global that points at itself, which compilers set first all the same.
         known = variable(x) or isinstance(x.owner, clike.NameOp)
         waits = {use.operation for use in readers(read.results[0]) if known}
-        if effects(beside):
+        if effects(beside) or throws(ops[: ops.index(read)]):
             continue
         if not any(meets(op, x, effects(work)) for op in beside if op not in waits):
             return cast(clike.ReadOp, read)

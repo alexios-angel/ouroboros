@@ -1,6 +1,6 @@
 """What an expression does when it is worked out, and by that what may change places with it:
-whether it calls or sets something, whether it reads what a call could change, and which
-parts of it are worked out before which.
+whether it calls or sets something, whether it may throw, whether it reads what a call could
+change, and which parts of it are worked out before which.
 """
 
 from __future__ import annotations
@@ -21,6 +21,17 @@ from ouroboros.passes.context import FunctionContext
 
 def effects(ops: Iterable[Operation]) -> bool:
     return any(isinstance(op, clike.Effect) and not pure(op) for op in ops)
+
+
+def throws(ops: Iterable[Operation]) -> bool:
+    """Whether any of `ops` may throw where it is to give a value."""
+    return any(isinstance(op, clike.Plain) and op.throws is not None for op in ops)
+
+
+def idle(ops: Iterable[Operation]) -> bool:
+    """Whether `ops` only work something out, so that nobody can tell whether they are done."""
+    ops = list(ops)
+    return not (effects(ops) or throws(ops))
 
 
 def pure(op: Operation) -> bool:
@@ -74,6 +85,8 @@ def settled(function: clike.FuncOp, context: FunctionContext | None) -> None:
         (isinstance(op, clike.CallOp) and op not in selves and not pure(op))
         or (isinstance(op, clike.Store) and not own(op.place))
         or (isinstance(op, clike.GotoOp) and op.value.blocks)
+        or isinstance(op, clike.ThrowOp)
+        or throws([op])
         for op in function.walk()
     )
     signature = None if context is None else context.notes.get("signature")
@@ -186,12 +199,16 @@ def movable(assign: clike.AssignOp, read: clike.ReadOp, region: Region) -> bool:
     nothing it does or reads may change places with what the statement does."""
     work = work_of(assign)
     on_path, sometimes = path(read)
+    ops = list(region.block.ops)
     rest = [
         op
-        for op in region.block.ops
+        for op in ops
         if op is not read and op not in on_path and not isinstance(op, clike.YieldOp)
     ]
-    if effects(work) and (sometimes or effects(rest) or any(told(op, work) for op in rest)):
+    # What is worked out before `read` would come before the work, and might throw first.
+    if not idle(work) and (sometimes or not idle(ops[: ops.index(read)])):
+        return False
+    if effects(work) and (effects(rest) or any(told(op, work) for op in rest)):
         return False
     return not (memory(work) and effects(rest))
 
@@ -204,7 +221,7 @@ def emptied(block: Block | None) -> None:
         return
     if branch.otherwise.block.first_op is not None:
         swapped(branch)
-    elif not effects(branch.cond.block.ops):
+    elif idle(branch.cond.block.ops):
         outer = branch.parent_block()
         Rewriter.erase_op(branch)
         emptied(outer)
@@ -234,7 +251,7 @@ def unread(place: SSAValue) -> None:
     they set it to changes nothing, and the variable too where it is a local one."""
     users = [use.operation for use in place.uses]
     sets = [op for op in users if assignment(op.parent_op()) is op]
-    if len(sets) != len(users) or any(effects(work_of(op)) for op in sets):
+    if len(sets) != len(users) or not all(idle(work_of(op)) for op in sets):
         return
     for op in sets:
         statement = op.parent_op()
@@ -276,4 +293,4 @@ def always_works(ops: list[Operation]) -> bool:
     what the program names, so that they can be done where nobody asks for the value."""
     follows = clike.DerefOp, clike.SubscriptOp, clike.MemberOp, clike.CallOp, cs.ApplyOp
     divides = (isinstance(op, clike.BinaryOp) and op.op.data in ("/", "%") for op in ops)
-    return not (effects(ops) or any(isinstance(op, follows) for op in ops) or any(divides))
+    return idle(ops) and not (any(isinstance(op, follows) for op in ops) or any(divides))

@@ -207,7 +207,10 @@ class Loop(Nest):
 
 class Plain(IRDLOperation):
     """An expression that only works out a value, or a place, and that gives the same
-    again, from the same operands, where nothing was stored in between."""
+    again, from the same operands, where nothing was stored in between. One that `throws`
+    may throw instead, as Java does for a division by 0; C leaves open what happens then."""
+
+    throws = opt_prop_def(IntAttr)
 
 
 class Effect(IRDLOperation):
