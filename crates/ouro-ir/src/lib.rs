@@ -505,6 +505,7 @@ pub(crate) mod testing {
         Nobody,
         Overwrites(u64),
         Conversions(u64),
+        Depth,
     }
 
     /// A program as a test says it is: the functions at addresses, what is
@@ -517,6 +518,7 @@ pub(crate) mod testing {
         pub through: FxHashMap<u64, Called>,
         pub overwrites: FxHashMap<u64, Runs>,
         pub formats: FxHashMap<u64, u32>,
+        pub depth: i64,
         pub asked: Vec<Question>,
     }
 
@@ -544,6 +546,11 @@ pub(crate) mod testing {
         fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop> {
             self.asked.push(Question::Conversions(address));
             Ok(self.formats.get(&address).copied())
+        }
+
+        fn depth(&mut self) -> Result<i64, Stop> {
+            self.asked.push(Question::Depth);
+            Ok(self.depth)
         }
     }
 

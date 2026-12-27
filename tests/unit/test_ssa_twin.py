@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -59,7 +60,7 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode import flat, heritage, pairs, prototype, rebuild, rules
 from ouroboros.passes.pcode import simplify as simplify_module
-from ouroboros.passes.pcode.frame import FAR
+from ouroboros.passes.pcode.frame import FAR, depth
 from ouroboros.passes.pcode.prototype import Called, Calls, integer_registers
 from ouroboros.passes.pcode.ssa import STACK, register_key
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -125,7 +126,7 @@ class Heard(Calls):
 
 def asked_of(program: Any) -> Any:
     """What the twin asks where calls go, answered by `program`."""
-    return heritage._NumberedCalls(Calls(program))
+    return heritage._NumberedCalls(Calls(program), int)
 
 
 class Stepped(NamedTuple):
@@ -158,7 +159,7 @@ def step_by_step(analysis: Any, module: ModuleOp, entry: int = 0x1000) -> Steppe
 
     def by_twin(upto: int) -> tuple[Any, list[tuple[Any, ...]]]:
         asked = Heard(analysis.program)
-        numbered = heritage._NumberedCalls(asked)
+        numbered = heritage._NumberedCalls(asked, partial(depth, analysis, entry))
         return compiled.heritage(written[0], told, numbered, entry, upto, evaluate), asked.heard
 
     # Stopped before its first step, the twin gives back what it was given.

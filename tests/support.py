@@ -1011,7 +1011,7 @@ def heritage_steps(
         return simplify_module._rounds(region, (simplify_module.GROUP,))
 
     def framed() -> list[tuple[int, int]]:
-        context = FunctionContext(analysis, 0)
+        context = FunctionContext(analysis, entry)
         recover_frame(region, context, lambda _: rounds())
         return context.notes["frame"]
 

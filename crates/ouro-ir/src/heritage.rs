@@ -217,7 +217,7 @@ pub(crate) fn apply(
             Upto::StackChecks => drop_stack_checks(function, conventions)?,
             Upto::Frame => {
                 let mut simplify = |function: &mut Function| simplify_once(function, host);
-                frame = Some(recover_frame(function, conventions, &mut simplify)?);
+                frame = Some(recover_frame(function, conventions, calls, &mut simplify)?);
             }
         }
     }
@@ -461,7 +461,8 @@ mod tests {
         note(&function, false);
         let rests = simplify_once(&mut function, host).unwrap();
         note(&function, rests);
-        let frame = recover_frame(&mut function, &conventions, &mut |_| Ok(false)).unwrap();
+        let rests = &mut |_: &mut Function| Ok(false);
+        let frame = recover_frame(&mut function, &conventions, &mut calls, rests).unwrap();
         note(&function, false);
         let rests = simplify_once(&mut function, host).unwrap();
         note(&function, rests);
@@ -475,13 +476,7 @@ mod tests {
         assert_eq!(after.len(), Upto::ALL.len());
         assert!(after.windows(2).all(|pair| pair[0] != pair[1]));
         assert!(rested.contains(&true));
-        assert_eq!(
-            signature,
-            Signature {
-                params: 1,
-                returns: true
-            }
-        );
+        assert_eq!((signature.params, signature.returns), (1, true));
 
         for (stop, (expected, rests)) in Upto::ALL.into_iter().zip(after.iter().zip(rested)) {
             let found =

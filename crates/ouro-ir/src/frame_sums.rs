@@ -9,7 +9,7 @@ use smallvec::{SmallVec, smallvec};
 use crate::Stop;
 use crate::carried::More;
 use crate::dialect::{compute, constant_of};
-use crate::frame::{keeps, signed};
+use crate::frame::{Addresses, keeps, signed};
 use crate::function::{Def, Function, OpId, ValueId};
 use crate::kinds::INPUT;
 use crate::kinds::opcode::{INT_2COMP, INT_ADD, INT_MULT, INT_SEXT, INT_SUB, INT_ZEXT};
@@ -236,6 +236,46 @@ fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
         }
     }
     Ok(found)
+}
+
+/// `walked_from`: where in the frame a pointer began that a loop moves on by
+/// constants. None when it may have begun in more than one place, or outside
+/// the frame.
+pub(crate) fn walked_from(
+    function: &Function,
+    value: ValueId,
+    addresses: &Addresses,
+) -> Result<Option<i64>, Stop> {
+    let mut began = Vec::new();
+    let mut reached = vec![value];
+    let mut next = 0;
+    while let Some(one) = reached.get(next).copied() {
+        next += 1;
+        if let Some(offset) = addresses.offset(one) {
+            began.push(offset);
+            continue;
+        }
+        let Some(from) = came_from(function, one)? else {
+            return Ok(None);
+        };
+        for new in from {
+            add_once(&mut reached, new);
+        }
+    }
+    let first = began.first().copied();
+    Ok(first.filter(|first| began.iter().all(|other| other == first)))
+}
+
+/// What a pointer was before constants were added to it, or what is handed on
+/// as it, when it is an argument of a block. None for any other value.
+fn came_from(function: &Function, value: ValueId) -> Result<Option<Vec<ValueId>>, Stop> {
+    let Def::Argument { block, index } = function[value].def else {
+        let (terms, _) = terms_of(function, value)?;
+        return Ok(Some(terms).filter(|terms| terms.len() == 1 && *terms != [value]));
+    };
+    let edges = function.predecessors(block)?.into_iter();
+    let handed = edges.map(|edge| at(&function.edge_operands(edge)?, index as usize));
+    handed.collect::<Result<_, _>>().map(Some)
 }
 
 /// `is_walked_down`: whether a loop begins at an address and only ever moves

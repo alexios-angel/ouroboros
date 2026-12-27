@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,7 @@ from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.pcode import flat, heritage, simplify
+from ouroboros.passes.pcode.frame import depth
 from ouroboros.passes.pcode.lift import Facts, lift_function
 from ouroboros.passes.pcode.prototype import Calls
 from ouroboros.passes.pipeline import PassPipeline
@@ -106,7 +108,7 @@ def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -
     module = lift_function(analysis, entry)
     by_python = list(listened)
     written = flat.write(body_of(module), told.spaces).numbers
-    calls = heritage._NumberedCalls(Calls(analysis.program))
+    calls = heritage._NumberedCalls(Calls(analysis.program), partial(depth, analysis, entry))
     for upto in STOPS:
         after = twin().heritage(written, told, calls, entry, upto, evaluate)
         # Stopped before the first step, the function is as it was decoded.

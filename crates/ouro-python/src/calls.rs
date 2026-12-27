@@ -81,4 +81,10 @@ impl Calls for Callees<'_, '_> {
         )?;
         told.extract().map_err(|_| NOT_HELD)
     }
+
+    fn depth(&mut self) -> Result<i64, Stop> {
+        let question = intern!(self.calls.py(), "depth");
+        let told = ask(self.calls, question, (), &mut self.interrupt)?;
+        told.extract().map_err(|_| NOT_HELD)
+    }
 }

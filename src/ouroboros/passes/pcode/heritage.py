@@ -22,7 +22,8 @@ for the function as decoded at all.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Final, NamedTuple
 
@@ -43,7 +44,7 @@ from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.pcode import flat, rebuild
-from ouroboros.passes.pcode.frame import recover_frame
+from ouroboros.passes.pcode.frame import depth, recover_frame
 from ouroboros.passes.pcode.lift import Facts, module_of
 from ouroboros.passes.pcode.pairs import KEPT, PAIR, arithmetic_of
 from ouroboros.passes.pcode.prototype import (
@@ -227,12 +228,14 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
 
 
 class _NumberedCalls:
-    """`Calls` as the twin asks them: a callee's name is the number `flat.py` writes it as."""
+    """What the twin asks of the program: `Calls`, with a callee's name given as the number
+    `flat.py` writes it as, and how deep the stack frame of the function goes."""
 
-    __slots__ = ("_calls",)
+    __slots__ = ("_calls", "depth")
 
-    def __init__(self, calls: Calls) -> None:
+    def __init__(self, calls: Calls, deep: Callable[[], int]) -> None:
         self._calls = calls
+        self.depth = deep
 
     def at(self, target: int) -> tuple[int | None, int, int, int, int]:
         return _numbered(self._calls.at(target))
@@ -313,7 +316,7 @@ def _by_twin(region: Region, context: FunctionContext) -> bool:
         written = flat.write(region, told.spaces)
     except flat.NotWritten:
         return False
-    calls = _NumberedCalls(Calls(analysis.program))
+    calls = _NumberedCalls(Calls(analysis.program), partial(depth, analysis, context.entry))
     answer = twin.heritage(written.numbers, told, calls, context.entry, EVERY_STEP, evaluate)
     # A reason in words says the twin left the function to the Python.
     if isinstance(answer, str):
@@ -405,7 +408,7 @@ def lift_by_twin(
         flat.text_number(NO_PCODE),
     )
     asked = _Numbered(Facts(analysis))
-    calls = _NumberedCalls(Calls(program))
+    calls = _NumberedCalls(Calls(program), partial(depth, analysis, entry))
     answer = twin.lift(decoding, told, asked, calls, entry, blocks, upto, evaluate, hold)
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else answer

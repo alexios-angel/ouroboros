@@ -163,6 +163,14 @@ pub trait Calls {
     ///
     /// When the Python fails, or answers with what is no count.
     fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop>;
+
+    /// How far below where it was on entry the function's first block puts the
+    /// stack pointer: a number below zero.
+    ///
+    /// # Errors
+    ///
+    /// When the Python fails, or answers with what 64 bits do not hold.
+    fn depth(&mut self) -> Result<i64, Stop>;
 }
 
 /// What [`own_signature`] finds of the function.
