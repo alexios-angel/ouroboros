@@ -4,12 +4,7 @@ Both are stack machines, and at this level they have the same two shapes: an
 instruction that takes from and puts on the operand stack, and an instruction
 that ends a block by saying where control goes. So both dialects are made
 from one pair of base classes, and everything that walks them (the lifter,
-the listing printer, later the construction of SSA values from the stack)
-is written once against the base.
-
-The operand stack is not yet modelled as SSA values: an operation says which
-instruction it is, not what it consumes and produces. That is the next step
-up, and is where the two dialects will start to differ.
+the listing printer, what follows the stack) is written once against the base.
 """
 
 from __future__ import annotations

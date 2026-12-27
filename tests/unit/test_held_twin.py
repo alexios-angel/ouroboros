@@ -24,6 +24,7 @@ from xdsl.ir import Region
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.core import native
+from ouroboros.core.interfaces import HeldPass, StartingPass
 from ouroboros.core.registry import registry
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
@@ -75,6 +76,8 @@ def laid_out(analysis: Analysis, entry: int, held: Any) -> ModuleOp:
 
 class Looks:
     """A pass that changes nothing, and notes whether the twins hold the function it gets."""
+
+    name = "looks"
 
     def __init__(self, seen: list[bool]) -> None:
         self.seen = seen
@@ -145,10 +148,10 @@ def left_by(analysis: Analysis, entry: int, passes: tuple[str, ...], hold: bool)
 
 def test_the_passes_that_go_on_from_a_held_function_come_first() -> None:
     """They are the ones the tests below hold to a function laid out."""
-    takes = [
-        name for name in DEFAULT_PASSES if getattr(registry.get("passes", name), "takes_held", 0)
-    ]
+    passes = {name: registry.get("passes", name) for name in DEFAULT_PASSES}
+    takes = [name for name in passes if isinstance(passes[name], HeldPass)]
     assert tuple(takes) == HOLDING == DEFAULT_PASSES[: len(HOLDING)]
+    assert [name for name in passes if isinstance(passes[name], StartingPass)] == takes[:1]
 
 
 def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(

@@ -7,7 +7,7 @@ makes one instance and checks it against the Protocol of its kind.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -107,6 +107,23 @@ class DecompilerPass(Protocol):
     name: str
 
     def apply(self, module: object, context: object) -> None: ...
+
+
+@runtime_checkable
+class StartingPass(DecompilerPass, Protocol):
+    """A pass that can make the function itself, further along than lifting leaves it."""
+
+    def begin(self, context: object) -> Any:
+        """The module, or None for a function this pass does not make. It is asked only of
+        the pass that runs first, whose `apply` then goes on from there."""
+        ...
+
+
+@runtime_checkable
+class HeldPass(DecompilerPass, Protocol):
+    """A pass that takes a function as the compiled twins hold it, not laid out as objects."""
+
+    takes_held: Literal[True]
 
 
 @dataclass(frozen=True, slots=True)
