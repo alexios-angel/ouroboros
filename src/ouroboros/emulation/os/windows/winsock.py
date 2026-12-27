@@ -11,8 +11,8 @@ from uuid import UUID
 
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.machine import LOCAL
-from ouroboros.emulation.os.windows.kernel32 import fail, windows
-from ouroboros.emulation.os.windows.model import Windows, quiet
+from ouroboros.emulation.os.windows.declare import fail, quiet, windows
+from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.os.windows.threading import complete
 from ouroboros.emulation.vm import Value
 

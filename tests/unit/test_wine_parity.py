@@ -1208,7 +1208,7 @@ def test_reg_add_is_done_and_an_encoded_command_is_decoded(system: Process) -> N
     UTF-16 in base64."""
     import base64
 
-    from ouroboros.emulation.os.windows.kernel32 import encoded
+    from ouroboros.emulation.os.windows.declare import encoded
 
     store, seen = system.store, len(system.engine.events)  # ty: ignore[unresolved-attribute]
     key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -2062,7 +2062,7 @@ def test_commands_change_the_made_up_machine(land: Process) -> None:
     (what each leaves behind); certutil's `-decode` is base64 between two marker lines."""
     import base64
 
-    from ouroboros.emulation.os.windows import com, kernel32, winfs
+    from ouroboros.emulation.os.windows import com, processes, winfs
 
     store = land.store  # ty: ignore[unresolved-attribute]
     started(land, 'cmd /c sc create upd binPath= "C:\\x.exe" & sc start upd')
@@ -2070,7 +2070,7 @@ def test_commands_change_the_made_up_machine(land: Process) -> None:
     started(land, "net stop upd")
     assert store.service_states["upd"] == 1
     started(land, "taskkill /f /im MsMpEng.exe")
-    assert "MsMpEng.exe" not in {one[3] for one in kernel32.alive(land)}
+    assert "MsMpEng.exe" not in {one[3] for one in processes.alive(land)}
     notes = HOME + "\\notes.txt"
     winfs.write_path(land, notes, b"x")
     started(land, f"attrib +h +s {notes}")

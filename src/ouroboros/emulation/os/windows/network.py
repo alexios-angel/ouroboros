@@ -10,16 +10,17 @@ from __future__ import annotations
 
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.machine import LOCAL
-from ouroboros.emulation.os.windows.kernel32 import (
+from ouroboros.emulation.os.windows.declare import (
     INSUFFICIENT_BUFFER,
     INVALID_PARAMETER,
     both,
     encoded,
     fail,
     number,
+    quiet,
     windows,
 )
-from ouroboros.emulation.os.windows.model import Windows, quiet
+from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 
 CANNOT_CONNECT, HEADER_NOT_FOUND = 12029, 12150

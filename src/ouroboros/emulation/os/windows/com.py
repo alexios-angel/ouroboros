@@ -26,8 +26,8 @@ from typing import NamedTuple
 
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.process import library
-from ouroboros.emulation.os.windows.kernel32 import windows
-from ouroboros.emulation.os.windows.model import WIDE, Windows, quiet
+from ouroboros.emulation.os.windows.declare import quiet, windows
+from ouroboros.emulation.os.windows.model import WIDE, Windows
 from ouroboros.emulation.vm import Value
 
 NOT_REGISTERED, BAD_POINTER, NOT_IMPLEMENTED = 0x80040154, 0x80004003, 0x80004001

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import ouroboros.abi.printf as printf
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation.os.windows.kernel32 import both, encoded, fail, number, windows
+from ouroboros.emulation.os.windows.declare import both, encoded, fail, number, windows
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 

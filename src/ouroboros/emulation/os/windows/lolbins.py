@@ -40,7 +40,8 @@ from lark.exceptions import LarkError
 import ouroboros.emulation.os.windows.hide as hide
 import ouroboros.emulation.os.windows.winfs as winfs
 from ouroboros.core.grammar import Grammar, Words, abbreviated
-from ouroboros.emulation.os.windows.kernel32 import arguments_in, encoded, program_of
+from ouroboros.emulation.os.windows.command_line import arguments_in, program_of
+from ouroboros.emulation.os.windows.declare import encoded
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.os.windows.network import NO_SERVICE, RUNNING, STOPPED
 

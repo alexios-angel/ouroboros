@@ -15,9 +15,16 @@ from collections.abc import Callable
 from typing import Any
 
 from ouroboros.emulation.os.threads import FOREVER, Again, Waitable, spot
+from ouroboros.emulation.os.windows.declare import (
+    INVALID_HANDLE,
+    both,
+    fail,
+    number,
+    quiet,
+    windows,
+)
 from ouroboros.emulation.os.windows.hide import PID
-from ouroboros.emulation.os.windows.kernel32 import INVALID_HANDLE, both, fail, number, windows
-from ouroboros.emulation.os.windows.model import Windows, quiet
+from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 
 SUSPENDED, STILL_ACTIVE, TIMED_OUT, FAILED, ALREADY_EXISTS = 4, 259, 258, 0xFFFFFFFF, 183

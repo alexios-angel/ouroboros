@@ -771,7 +771,7 @@ def test_c_comparisons_and_number_parsing_answer_as_c_does(tmp_path: Path) -> No
 
 def test_a_command_line_is_split_as_windows_splits_it(tmp_path: Path) -> None:
     from ouroboros.emulation.os.process import LIBRARY
-    from ouroboros.emulation.os.windows.kernel32 import arguments_of
+    from ouroboros.emulation.os.windows.command_line import arguments_of
 
     # The cases are those Wine's shell32 tests state for CommandLineToArgvW.
     assert arguments_of('"a b" c  d') == ["a b", "c", "d"]

@@ -60,9 +60,9 @@ import ouroboros.emulation.os.windows.hide as hide
 import ouroboros.emulation.os.windows.lolbins as lolbins
 import ouroboros.emulation.os.windows.winfs as winfs
 from ouroboros.core.grammar import Grammar
-from ouroboros.emulation.os.windows.kernel32 import STARTED
 from ouroboros.emulation.os.windows.lolbins import Command
 from ouroboros.emulation.os.windows.model import Windows
+from ouroboros.emulation.os.windows.processes import STARTED
 from ouroboros.emulation.os.windows.shell_line import (
     BATCH,
     BUDGET,

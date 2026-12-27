@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ouroboros.emulation.os.process import library
-from ouroboros.emulation.os.windows.kernel32 import number
+from ouroboros.emulation.os.windows.declare import number
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 

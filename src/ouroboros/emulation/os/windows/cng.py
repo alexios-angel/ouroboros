@@ -28,7 +28,7 @@ from ouroboros.emulation.os.windows.crypt import (
     run,
     told,
 )
-from ouroboros.emulation.os.windows.kernel32 import windows
+from ouroboros.emulation.os.windows.declare import windows
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 
