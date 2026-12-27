@@ -24,6 +24,22 @@ PROGRAMS = {
         typedef long (*F)(); static long one(F a, long b) { return b + 1; }
         static long run(F a, F b, long n) { return b(a, n) - a(0, n) * 2; }
         int main(void) { F t[1] = {(F)run}; printf("%ld", t[0](one, one, 20L)); return 0; }""",
+    "an array as long as a variable says": """
+        int wide = 3;
+        static int f(int n) {
+            int sum = 0;
+            for (int i = 1; i < n; i++) {
+                int a[(i + n * 2) % 5 + wide], *p = a; char b[n - 1];
+                for (int k = 0; k < 3; k++) a[k] = i * k;
+                strcpy(b, "abc"); sum += p[2] + sizeof a + sizeof(b) + b[1];
+            }
+            return sum;
+        }
+        int main(void) { printf("%d", f(9)); return 0; }""",
+    "an array that stays as long as it was": """
+        int main(int argc, char **argv) {
+            int n = argc + 6; long a[n]; memset(a, 1, sizeof a); n = 2;
+            printf("%zu %ld", sizeof a / sizeof *a, a[6]); return 0; }""",
 }
 
 

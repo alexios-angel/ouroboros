@@ -335,6 +335,19 @@ def test_a_function_of_another_file_has_a_name_and_a_signature(tmp_path: Path) -
 TIGHT = "struct s { char a; int b; } __attribute__((packed));"
 
 
+REFUSED = {
+    "int f(int n) { int a[n][n]; return a[0][0]; }": "the type `int[n][n]` is not read",
+    "int g(void); int f(int n) { int a[g()]; return a[0]; }": "the type `int[g()]` is not read",
+}
+
+
+@needs_clang
+@pytest.mark.parametrize("source", REFUSED)
+def test_what_would_be_read_wrong_is_refused(tmp_path: Path, source: str) -> None:
+    with written(tmp_path, source) as program:
+        assert json.loads(bytes_of(program, "f")).get("why") == REFUSED[source]
+
+
 @needs_clang
 def test_a_function_that_cannot_be_read_says_why_and_stops_no_other(tmp_path: Path) -> None:
     source = TIGHT + " int f(void) { return sizeof(struct s); } int g(void) { return f(); }"

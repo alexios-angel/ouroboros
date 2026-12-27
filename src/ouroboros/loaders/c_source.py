@@ -9,12 +9,16 @@ function's address are that tree, so they stay the same while it says the same.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
 
+from lark import Token, Transformer
+from lark.exceptions import LarkError, VisitError
+
 from ouroboros.core import floating
+from ouroboros.core.grammar import Grammar
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import LIBRARY, ProgramDB
@@ -39,6 +43,59 @@ LANGUAGE = "x86:LE:64:default"
 KEPT = ("opcode", "castKind", "isPostfix")
 # The kind of node a function has for its code that cannot be read.
 UNREAD = "Unread"
+# `char[n + 1]`, the type of an array whose length is worked out where it is declared. Clang's
+# tree has that length in the type alone, as text.
+_SIZED = Grammar(
+    """
+    start: ELEMENT "[" sum "]"
+    ?sum: product | sum SIGN product -> two
+    ?product: atom | product TIMES atom -> two
+    ?atom: INT -> number | NAME -> name | "(" sum ")"
+    ELEMENT: /[^\\[(]+/
+    SIGN: "+" | "-"
+    TIMES: "*" | "/" | "%"
+
+    %import ouro (NAME, INT, BLANK)
+    %ignore BLANK
+    """
+)
+
+
+def is_sized(kind: str) -> bool:
+    """Whether a type is that of an array whose length is no plain number."""
+    _, bracket, rest = kind.partition("[")
+    length = rest.partition("]")[0]
+    return bool(bracket and length) and not length.isdigit()
+
+
+class _Length(Transformer[Token, Any]):
+    """Makes the tree of such an array's length, each step in `long`. `named` gives that of
+    a variable."""
+
+    def __init__(self, named: Callable[[str], Node]) -> None:
+        super().__init__()
+        self.named = named
+
+    def number(self, parts: list[Token]) -> Node:
+        return {"kind": "IntegerLiteral", "type": "long", "value": int(parts[0])}
+
+    def name(self, parts: list[Token]) -> Node:
+        return cast("long", self.named(str(parts[0])), "IntegralCast")
+
+    def two(self, parts: list[Any]) -> Node:
+        left, sign, right = parts
+        return binary("long", left, str(sign), right)
+
+    def start(self, parts: list[Any]) -> tuple[str, Node]:
+        return str(parts[0]).strip(), parts[1]
+
+
+def cast(kind: str, node: Node, how: str = "BitCast") -> Node:
+    return {"kind": "ImplicitCastExpr", "castKind": how, "type": kind, "inner": [node]}
+
+
+def binary(kind: str, left: Node, sign: str, right: Node) -> Node:
+    return {"kind": "BinaryOperator", "opcode": sign, "type": kind, "inner": [left, right]}
 
 
 @dataclass(slots=True)
@@ -50,6 +107,11 @@ class Trimmer:
     # The variables and the labels of the function, numbered as they are met.
     variables: dict[str, int] = field(default_factory=dict)
     labels: dict[str, int] = field(default_factory=dict)
+    # The last variable of each name, as a tree that reads it.
+    # ponytail: one of a block that has ended still hides an outer one of its name.
+    seen: dict[str, Node] = field(default_factory=dict)
+    # Each array whose length is worked out: its elements' type and its size, as a tree.
+    sized: dict[str, tuple[str, Node]] = field(default_factory=dict)
 
     def function(self, node: Node) -> Node:
         """The whole function; what clang says of its parameters comes first."""
@@ -71,9 +133,61 @@ class Trimmer:
             "name": node.get("name", ""),
             "type": text_of(node),
         }
+        self.seen[made["name"]] = self.value(made)
         if "init" in node:
             made["inner"] = [self.trimmed(children(node)[0])]
         return made
+
+    def value(self, variable: Node) -> Node:
+        """What a local variable holds."""
+        kind = variable["type"]
+        place = {"kind": "DeclRefExpr", "type": kind, "local": variable["local"]}
+        return cast(kind, place, "LValueToRValue")
+
+    def named(self, name: str) -> Node:
+        """What a variable holds that the length of an array names."""
+        if name in self.seen:
+            return self.seen[name]
+        held = self.unit.objects.get(name)
+        if held is None:
+            raise CTypeError(f"the length of an array names `{name}`, which is no variable")
+        at = self.unit.address_named(name)
+        place = {"kind": "DeclRefExpr", "type": held.spelled, "at": at, "name": name}
+        return cast(held.spelled, place, "LValueToRValue")
+
+    def array(self, node: Node) -> list[Node]:
+        """An array whose length is worked out where it is declared, as two variables: its
+        size, which stays when what that was worked out from changes, and a pointer to as
+        much of the stack."""
+        # ponytail: one in a loop is given back when the function ends and not when its block
+        # does. Bring the stack back at the end of the block if a program runs out of it.
+        spelled = text_of(node)
+        try:
+            kind, length = _Length(self.named).transform(_SIZED.parse(spelled))
+        except VisitError as error:
+            raise CTypeError(str(error.orig_exc)) from error
+        except LarkError as error:
+            raise CTypeError(f"the type `{spelled}` is not read") from error
+        one = {"kind": "IntegerLiteral", "type": "long"}
+        one["value"] = self.unit.types.size(self.unit.types.read(kind))
+        size = {"kind": "VarDecl", "name": "", "type": "long"}
+        size["local"] = self.variables.setdefault(f"{node['id']} size", len(self.variables))
+        size["inner"] = [binary("long", length, "*", one)]
+        room = cast("unsigned long", self.value(size), "IntegralCast")
+        self.sized[node["id"]] = kind, room
+        stack = {"kind": "DeclRefExpr", "type": "void *(unsigned long)", "name": "alloca"}
+        call = {"kind": "CallExpr", "type": "void *", "inner": [stack, room]}
+        made = {"kind": "VarDecl", "name": node.get("name", ""), "type": f"{kind} *"}
+        made["local"] = self.variables.setdefault(node["id"], len(self.variables))
+        return [size, made | {"inner": [cast(made["type"], call)]}]
+
+    def measured(self, node: Node) -> Node:
+        """`sizeof`, which is a number but for an array whose length is worked out."""
+        held = children(node)
+        while held and held[0]["kind"] == "ParenExpr":
+            held = children(held[0])
+        meant = held[0].get("referencedDecl", {}).get("id") if held else None
+        return self.sized[meant][1] if meant in self.sized else self.literal(node)
 
     def trimmed(self, node: Node) -> Node:
         """A statement or an expression. The parts of a `for` that are left out are empty."""
@@ -110,6 +224,11 @@ class Trimmer:
         if meant["kind"] == "EnumConstantDecl":
             return self.literal(node)
         made = {"kind": node["kind"], "type": text_of(node)}
+        if meant["id"] in self.sized:
+            kind, number = self.sized[meant["id"]][0], self.variables[meant["id"]]
+            held = self.value({"type": f"{kind} *", "local": number})
+            whole = cast(f"{kind} (*)[]", held)
+            return {"kind": "UnaryOperator", "opcode": "*", "type": f"{kind}[]", "inner": [whole]}
         if meant["id"] in self.variables:
             return made | {"local": self.variables[meant["id"]]}
         if meant["id"] not in self.unit.called:
@@ -164,6 +283,8 @@ class Trimmer:
         for one in children(node):
             if one["kind"] != "VarDecl" or one.get("storageClass") in ("static", "extern"):
                 self.unit.declare(one, self.name)
+            elif is_sized(text_of(one)):
+                made += self.array(one)
             else:
                 made.append(self.variable(one))
         return {"kind": node["kind"], "inner": made}
@@ -194,7 +315,7 @@ _SPECIAL = {
     "IntegerLiteral": Trimmer.literal,
     "CharacterLiteral": Trimmer.literal,
     "FloatingLiteral": Trimmer.literal,
-    "UnaryExprOrTypeTraitExpr": Trimmer.literal,
+    "UnaryExprOrTypeTraitExpr": Trimmer.measured,
     "StringLiteral": Trimmer.string,
     "DeclRefExpr": Trimmer.reference,
     "MemberExpr": Trimmer.member,

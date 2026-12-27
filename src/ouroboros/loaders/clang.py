@@ -153,6 +153,8 @@ class Object:
     writable: bool = True
     # Whether another file has it: only its name is known.
     outside: bool = False
+    # Its type as clang writes that.
+    spelled: str = ""
 
 
 @dataclass(slots=True)
@@ -274,7 +276,8 @@ class Unit:
         given = children(node) if "init" in node else []
         kind = self.types.read(text_of(node))
         outside = node.get("storageClass") == "extern" and not given
-        known = self.objects.setdefault(name, Object(name, kind, 0, 0, outside=outside))
+        made = Object(name, kind, 0, 0, outside=outside, spelled=text_of(node))
+        known = self.objects.setdefault(name, made)
         if self.types.size(kind) > self.types.size(known.kind):
             known.kind = kind
         known.outside &= outside
