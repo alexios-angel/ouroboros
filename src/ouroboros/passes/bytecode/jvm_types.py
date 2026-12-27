@@ -73,6 +73,12 @@ def member(argument: str) -> tuple[str, str, str]:
     return owner, own_name(name), descriptor
 
 
+def without_number(shown: str, own: str) -> str:
+    """A method's name without the number a loader adds to tell two of one name apart."""
+    added = shown.removeprefix(f"{own}_") if own else shown
+    return own if added != shown and added.isdigit() else shown
+
+
 @dataclass(frozen=True, slots=True)
 class Method:
     """What a class file says of one method."""
@@ -82,26 +88,36 @@ class Method:
     descriptor: str
     static: bool
     synchronized: bool
+    # Its own type parameters, `<T>`, which only source has.
+    generic: str = ""
+    # Whether the last parameter takes any number of values, `int...`; a class file has it as
+    # the array that it is.
+    several: bool = False
 
     @classmethod
     def of(cls, context: FunctionContext) -> Method:
         program = context.analysis.program
         function = program.function_at(context.entry)
         assert function is not None and function.signature
-        owner, own, descriptor = parts(function.signature.removeprefix("static "))
+        words = function.signature.rpartition(" ")
+        owner, own, descriptor = parts(words[2])
         if not owner:
             # An older project file has the class alone there.
             owner, own = own, ""
-        # Two methods of one name are told apart by a number that the loader adds.
-        shown = function.name.rpartition(".")[2]
-        added = shown.removeprefix(f"{own}_") if own else shown
-        name = own if added != shown and added.isdigit() else shown
         held = program.execute(
             "SELECT 1 FROM findings WHERE function = ? AND detail = ?",
             (context.entry, SYNCHRONIZED),
         ).fetchone()
-        static = function.signature.startswith("static ")
-        return cls(owner, own_name(name), descriptor, static, held is not None)
+        flags, sign, generic = words[0].partition("<")
+        return cls(
+            owner,
+            own_name(without_number(function.name.rpartition(".")[2], own)),
+            descriptor,
+            "static" in flags.split(),
+            held is not None,
+            sign + generic,
+            "varargs" in flags.split(),
+        )
 
     @property
     def given(self) -> dict[int, str]:

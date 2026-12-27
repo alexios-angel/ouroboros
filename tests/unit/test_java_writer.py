@@ -18,12 +18,14 @@ needs_java = pytest.mark.skipif(
 )
 
 
-def printed(path: Path, folder: Path) -> str:
-    """All methods of a class file as Java."""
+def printed(path: Path, folder: Path, refused: int = 0) -> str:
+    """All methods of a class file or of Java source as Java, but for so many `refused`."""
     out = folder / f"{path.stem}.java"
     arguments = [str(path), "--project", str(folder / f"{path.stem}.ouro"), "--to", "java"]
-    assert main(["decompile", *arguments, "-o", str(out)]) == 0
-    return out.read_text()
+    main(["decompile", *arguments, "-o", str(out)])
+    text = out.read_text()
+    assert text.count("not decompiled") == refused
+    return text
 
 
 def test_the_methods_of_a_class_read_as_their_source(tmp_path: Path) -> None:
@@ -71,17 +73,19 @@ def classes(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @needs_java
+@pytest.mark.parametrize("of", ["class file", "source"])
 @pytest.mark.parametrize("source", PROGRAMS, ids=lambda source: source.stem)
 def test_a_program_made_again_of_what_is_written_does_the_same(
-    source: Path, classes: Path, tmp_path: Path
+    source: Path, of: str, classes: Path, tmp_path: Path
 ) -> None:
     """Its fields are taken from the source, up to the first empty line, without the values
-    they start with; every method is what was written of the class file."""
+    they start with, but for constants; every method is what was written of the class file or
+    of the source."""
     name = source.stem
     head, _, rest = source.read_text().partition("{")
-    fields = re.sub(r" = .*;", ";", rest.partition("\n\n")[0])
-    methods = printed(classes / f"{name}.class", tmp_path)
-    assert "not decompiled" not in methods
+    declared = rest.partition("\n\n")[0]
+    fields = re.sub(r"(?m)^(?!.*static final)(.*?) = .*;", r"\1;", declared)
+    methods = printed(source if of == "source" else classes / f"{name}.class", tmp_path)
     again = tmp_path / "again" / f"{name}.java"
     again.parent.mkdir()
     again.write_text(f"{head}{{{fields}\n\n{methods}}}\n")

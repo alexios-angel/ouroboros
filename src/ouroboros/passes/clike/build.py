@@ -88,6 +88,23 @@ class TreeBuilder:
         made = clike.IntrinsicOp(operands=operands, properties=properties, result_types=[kind])
         return self.add(made)
 
+    def member_of(self, whole: SSAValue, name: str, kind: Attribute) -> SSAValue:
+        """The place of a field of what `whole` points to."""
+        return self.add(
+            clike.MemberOp(
+                operands=[self.deref(whole)],
+                properties={"field": StringAttr(name)},
+                result_types=[kind],
+            )
+        )
+
+    def invoke(self, callee: str | None, given: Sequence[SSAValue], kind: Attribute) -> SSAValue:
+        """A call of what has a name, or of the first value given."""
+        properties = {} if callee is None else {"callee": StringAttr(callee)}
+        return self.add(
+            clike.CallOp(operands=[list(given)], properties=properties, result_types=[kind])
+        )
+
     # Statements
 
     def emit(self, op: Operation) -> None:

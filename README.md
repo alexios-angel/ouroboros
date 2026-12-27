@@ -269,7 +269,7 @@ uv run ouro bsim query file:/tmp/sigs other   # the functions most like each of 
 | --- | --- |
 | a program for Linux, Windows or macOS | ELF, PE and Mach-O, for x86 and 64-bit ARM processors |
 | plain bytes, such as firmware | raw files, Intel HEX and S-record; name the processor with `--language` |
-| Java | `.class`, `.jar` |
+| Java | `.class`, `.jar`; source, `.java` (needs a JDK) |
 | Python | `.pyc`, `.py` |
 | JavaScript | `.js` |
 | C that is hard to read | `.c`, `.i` (needs `clang`) |
@@ -293,6 +293,12 @@ says which languages the program was written in.
 clang to ask, give it the tree clang prints: in the file's own folder,
 `clang -fsyntax-only -Xclang -ast-dump=json ./program.c > program.json` writes
 one, and `ouro decompile program.json` reads it.
+
+**Java source** is read through your own JDK, whose compiler is asked for its
+syntax tree and runs nothing of the program. Set `CLASSPATH` to what the file
+needs besides itself; a method that uses a class the compiler does not know is
+left out by name, and so is one with a `try`, a `synchronized` block or a lambda.
+It is printed as Java, with the names the source has.
 
 **Java and Python** are printed method by method as a listing by block, with
 what each does with threads, monitors, generators and coroutines noted above

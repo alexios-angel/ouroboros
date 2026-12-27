@@ -289,7 +289,7 @@ class JvmExpressions(Raiser):
         held = clike.LValueType(typed(kind))
         if op.mnemonic.data.endswith("static"):
             return self.name(f"{class_name(owner)}.{name}", held)
-        return self.part(self.known_as(op.args[0], of_class(owner)), name, held)
+        return self.member_of(self.known_as(op.args[0], of_class(owner)), name, held)
 
     def known_as(self, value: SSAValue, wanted: str) -> SSAValue:
         """An object that something of the type `wanted` is asked of, cast to that where no
@@ -297,15 +297,6 @@ class JvmExpressions(Raiser):
         made = self.value(value)
         told = wanted == OBJECT or self.kinds.described(value) != OBJECT
         return made if told else self.cast(typed(wanted), made)
-
-    def part(self, whole: SSAValue, name: str, kind: Attribute) -> SSAValue:
-        return self.add(
-            clike.MemberOp(
-                operands=[self.deref(whole)],
-                properties={"field": StringAttr(name)},
-                result_types=[kind],
-            )
-        )
 
     def e_getfield(self, op: StackInstruction) -> SSAValue:
         return self.read(self.field(op))
@@ -316,7 +307,7 @@ class JvmExpressions(Raiser):
         array = self.value(op.args[0])
         if self.kinds.described(op.args[0]) == OBJECT:
             return self.intrinsic("java.lang.reflect.Array.getLength", [array], INT)
-        return self.read(self.part(array, "length", clike.LValueType(INT)))
+        return self.read(self.member_of(array, "length", clike.LValueType(INT)))
 
     def e_newarray(self, op: StackInstruction) -> SSAValue:
         """An array with as many elements as each value taken says."""
@@ -364,21 +355,15 @@ class JvmExpressions(Raiser):
             self.taken_as(value, typed(kind)) for value, kind in zip(values, kinds, strict=True)
         ]
 
-    def called(self, callee: str | None, given: Sequence[SSAValue], kind: Attribute) -> SSAValue:
-        properties = {} if callee is None else {"callee": StringAttr(callee)}
-        return self.add(
-            clike.CallOp(operands=[list(given)], properties=properties, result_types=[kind])
-        )
-
     def e_invokestatic(self, op: StackInstruction) -> SSAValue:
         owner, name, descriptor = member(op.argument.data)
         kind = typed(returned(descriptor) or "V")
-        return self.called(f"{class_name(owner)}.{name}", self.given(op, op.args), kind)
+        return self.invoke(f"{class_name(owner)}.{name}", self.given(op, op.args), kind)
 
     def e_invokedynamic(self, op: StackInstruction) -> SSAValue:
         _, name, descriptor = member(op.argument.data)
         kind = typed(returned(descriptor) or "V")
-        return self.called(f"/* invokedynamic */ {name}", self.given(op, op.args), kind)
+        return self.invoke(f"/* invokedynamic */ {name}", self.given(op, op.args), kind)
 
     def e_invokevirtual(self, op: StackInstruction) -> SSAValue:
         owner, name, descriptor = member(op.argument.data)
@@ -386,8 +371,8 @@ class JvmExpressions(Raiser):
         kinds = [typed(each) for each in parameters(descriptor)]
         code = clike.PointerType(clike.FunctionType(kind, ArrayAttr(kinds)))
         on = self.known_as(op.args[0], of_class(owner))
-        of = self.read(self.part(on, name, clike.LValueType(code)))
-        return self.called(None, [of, *self.given(op, op.args[1:])], kind)
+        of = self.read(self.member_of(on, name, clike.LValueType(code)))
+        return self.invoke(None, [of, *self.given(op, op.args[1:])], kind)
 
     e_invokeinterface = e_invokevirtual
 
@@ -402,4 +387,4 @@ class JvmExpressions(Raiser):
             raise PluginError(f"what `{op.text}` is called on is not followed")
         callee = "this" if ours else "super" if name == "<init>" else f"super.{name}"
         kind = typed(returned(descriptor) or "V")
-        return self.called(callee, self.given(op, op.args[1:]), kind)
+        return self.invoke(callee, self.given(op, op.args[1:]), kind)

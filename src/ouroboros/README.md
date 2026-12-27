@@ -89,6 +89,12 @@ Java is the one to copy. It was added in these steps:
 6. **Register it.** Every module with a plugin is a line in `BUILTIN_MODULES` of
    `core/registry.py`; a test tells you when one is missing.
 
+Source is the shorter way in, since nothing has to be raised: a loader asks the
+language's own compiler for its tree (`loaders/javac.py`), and the front end makes the
+shared tree of it a node at a time (`passes/java/statements.py` and `expressions.py`).
+What the source says in one word and the tree in several, such as a `for` over a list,
+is written out there; the shared passes write it well again.
+
 What the tree has no operation for yet: `try` and `catch`, classes with their
 methods, closures. The loader of class files drops the table that says what a handler
 guards, so Java's `try` starts there. JavaScript is parsed to a dialect of its own

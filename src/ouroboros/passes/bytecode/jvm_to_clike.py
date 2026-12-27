@@ -147,7 +147,7 @@ class JvmRaiser(JvmExpressions):
     s_pop2 = s_pop
 
     def s_monitorenter(self, op: StackInstruction) -> None:
-        self.compute(lambda: self.called(op.mnemonic.data, [self.value(op.args[0])], VOID))
+        self.compute(lambda: self.invoke(op.mnemonic.data, [self.value(op.args[0])], VOID))
 
     s_monitorexit = s_monitorenter
 
@@ -198,7 +198,9 @@ class RaiseMethod:
     name = "jvm_to_clike"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
-        function = next(op for op in module.ops if isinstance(op, func.FuncOp))
+        function = next((op for op in module.ops if isinstance(op, func.FuncOp)), None)
+        if function is None:
+            return  # Java source comes as a tree
         try:
             handlers = in_branches(module, function.body, context)
             made = raised(Method.of(context), function.body, handlers)

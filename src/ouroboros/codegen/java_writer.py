@@ -12,7 +12,7 @@ import json
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Attribute
 
-from ouroboros.codegen.spelling import LOOSEST, PRIMARY, RELATION, UNARY, decimal
+from ouroboros.codegen.spelling import LEVEL_OF, LOOSEST, PRIMARY, RELATION, UNARY, decimal
 from ouroboros.codegen.tree_writer import TreeWriter
 from ouroboros.core import floating
 from ouroboros.core.interfaces import CodeEmitter, Road
@@ -24,6 +24,7 @@ from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.java.convert import is_unsigned, with_sign
 from ouroboros.passes.roads import JAVA_PASSES
 
+SUM = LEVEL_OF["+"]
 SPELLED = {typed(letter): word for letter, word in WORDS.items()}
 CHAR = typed("C")
 # What is written for a call of the instructions of the same name.
@@ -72,11 +73,14 @@ class JavaWriter(TreeWriter):
         method, name = self.method_of, self.function.sym_name.data
         ops = [op for op in self.function.body.block.ops if isinstance(op, clike.ParamOp)]
         taken = ", ".join(self.declared(clike.held(op.result), op.sym_name.data) for op in ops)
+        if method.several:
+            taken = "...".join(taken.rsplit("[]", 1))
         if name == "<clinit>":
             return ["static {"]
         if name == "<init>":
             return [f"{class_name(method.owner).rpartition('.')[2]}({taken}) {{"]
         words = "static " * method.static + "synchronized " * method.synchronized
+        words += f"{method.generic} " if method.generic else ""
         return [f"{words}{spelled(self.function.returns)} {name}({taken}) {{"]
 
     def declared(self, kind: Attribute, name: str) -> str:
@@ -122,6 +126,8 @@ class JavaWriter(TreeWriter):
 
     def e_new(self, op: clike.NewOp) -> tuple[str, int]:
         kind = spelled(op.result.type)
+        if op.sized is None and kind.endswith("[]"):
+            return f"new {kind} {{{self.listed(op.arguments)}}}", UNARY
         if op.sized is None:
             return f"new {kind}({self.listed(op.arguments)})", PRIMARY
         sizes = "".join(f"[{self.wrap(size, LOOSEST)}]" for size in op.arguments)
@@ -134,6 +140,9 @@ class JavaWriter(TreeWriter):
         if name == "instanceof":
             value, kind = (self.wrap(side, UNARY) for side in op.arguments)
             return f"{value} instanceof {kind}", RELATION
+        if name == "+":
+            left, right = op.arguments
+            return f"{self.wrap(left, SUM)} + {self.wrap(right, SUM - 1)}", SUM
         return f"{name}({self.listed(op.arguments)})", PRIMARY
 
     def p_member(self, op: clike.MemberOp) -> tuple[str, int]:
@@ -170,7 +179,7 @@ class JavaPrinter(CodeEmitter):
     """Prints a method of Java bytecode as Java."""
 
     name = "java"
-    reads = ("jvm",)
+    reads = ("jvm", "java")
     language = "java"
     road = Road(after=JAVA_PASSES)
 

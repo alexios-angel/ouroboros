@@ -219,6 +219,24 @@ def write_out(function: clike.FuncOp) -> None:
             step(op, function.returns)
 
 
+def told_apart(function: clike.FuncOp) -> None:
+    """Give a variable another name where one of its name can be seen: C lets a block have its
+    own `i` beside that of the block around it, and Java does not."""
+    variables = [op for op in function.walk() if isinstance(op, clike.Variable)]
+    names = {op.sym_name.data for op in variables}
+    for index, op in enumerate(variables):
+        name, count = op.sym_name.data, 1
+        # What stands before it in a block that holds it, it sees.
+        seen = {
+            other.sym_name.data
+            for other in variables[:index]
+            if (block := other.parent_block()) is not None and block.find_ancestor_op_in_block(op)
+        }
+        while op.sym_name.data in seen or (count > 1 and op.sym_name.data in names):
+            count += 1
+            op.properties["sym_name"] = StringAttr(f"{name}_{count}")
+
+
 @register_pass
 class JavaConvert:
     """Tells truths from numbers, and cuts a number where Java has to be told to."""
@@ -228,3 +246,4 @@ class JavaConvert:
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         for function in [op for op in module.ops if isinstance(op, clike.FuncOp)]:
             write_out(function)
+            told_apart(function)

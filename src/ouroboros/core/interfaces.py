@@ -73,7 +73,8 @@ class Frontend(Protocol):
     name: str
     model: MachineModel
     # The family of IR its functions come out in: "high" for what the passes
-    # raise to the shared middle form, "jvm" and "pybc" for bytecode not yet raised.
+    # raise to the shared middle form, "jvm" and "pybc" for bytecode not yet raised,
+    # "java" for the tree of Java source.
     gives: str
     # The passes and the emitter used when the user names none.
     passes: tuple[str, ...]
