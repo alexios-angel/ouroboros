@@ -21,6 +21,9 @@ from ouroboros.passes.bytecode.jvm_types import Method, class_name, member, type
         ("Shapes$1", "Shapes$1"),  # a class without a name of its own
         ("[I", "int[]"),
         ("[[Ljava/lang/String;", "String[][]"),
+        # What an obfuscator may call a class, and Java's source cannot.
+        ("a/do/if$for", "a.do_.if_.for_"),
+        ("[La/package-info;", "a.package_info[]"),
     ],
 )
 def test_a_class_is_named_as_java_source_does(name: str, wanted: str) -> None:
@@ -42,6 +45,10 @@ def test_the_parts_of_a_member() -> None:
         "run",
         "(LA;)Ljava/lang/Runnable;",
     )
+    names = ["do", "this", "this$0", "a-b", "<init>", "größe"]
+    assert [member(f"A.{name}:I")[1] for name in names] == [
+        "do_", "this_", "this$0", "a_b", "<init>", "größe"
+    ]  # fmt: skip
 
 
 def method(name: str, signature: str, held: bool = False) -> Method:
@@ -63,6 +70,7 @@ def test_a_method_is_told_by_its_signature() -> None:
     assert method("Kinds.show_2", "a/Kinds.show_2:(I)V").name == "show_2"
     # The user has given it another name.
     assert method("Kinds.shown", "a/Kinds.show:(I)V").name == "shown"
+    assert method("Kinds.do_2", "a/Kinds.do:(I)V").name == "do_"
     # A project file from before the signature had the method's name in it.
     assert method("Kinds.show", "a/Kinds:(I)V") == Method("a/Kinds", "show", "(I)V", False, False)
 

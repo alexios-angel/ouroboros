@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from xdsl.dialects.builtin import StringAttr
 from xdsl.ir import Attribute
 
+from ouroboros.core.languages import LANGUAGES
 from ouroboros.dialects import clike
 from ouroboros.loaders.javaclass import SYNCHRONIZED
 from ouroboros.passes.bytecode.jvm_effects import PRIMITIVE, parameters
@@ -26,6 +27,8 @@ PRIMITIVES: dict[str, Attribute] = {
 }
 # Java's word for each of them.
 WORDS = {letter: word for word, letter in PRIMITIVE.items()}
+# A class file may have names that Java source cannot, and obfuscators give such on purpose.
+fitting = LANGUAGES["java"].fitting
 
 
 def class_name(name: str) -> str:
@@ -38,7 +41,7 @@ def class_name(name: str) -> str:
     # The `$` before a class within another is a dot, but for one without a name of its own,
     # such as `Shapes$1`, which can only be written so.
     whole = (own if package == "java/lang" else name).replace("/", ".")
-    return re.sub(r"(?<=\w)\$(?=[^\W\d])", ".", whole)
+    return ".".join(map(fitting, re.sub(r"(?<=\w)\$(?=[^\W\d])", ".", whole).split(".")))
 
 
 def typed(descriptor: str) -> Attribute:
@@ -52,11 +55,22 @@ def typed(descriptor: str) -> Attribute:
     return clike.PointerType(clike.NamedType(name, clike.VoidType()))
 
 
-def member(argument: str) -> tuple[str, str, str]:
+def parts(argument: str) -> tuple[str, str, str]:
     """The class, name and descriptor in `java/io/PrintStream.println:(I)V`."""
     owner, _, rest = argument.removeprefix("dynamic ").rpartition(".")
     name, _, descriptor = rest.partition(":")
     return owner, name, descriptor
+
+
+def own_name(name: str) -> str:
+    """A field or method as Java source names it, but for what makes an object or a class."""
+    return name if name in ("<init>", "<clinit>") else fitting(name)
+
+
+def member(argument: str) -> tuple[str, str, str]:
+    """The same parts, with the name as Java source has it."""
+    owner, name, descriptor = parts(argument)
+    return owner, own_name(name), descriptor
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +88,7 @@ class Method:
         program = context.analysis.program
         function = program.function_at(context.entry)
         assert function is not None and function.signature
-        owner, own, descriptor = member(function.signature.removeprefix("static "))
+        owner, own, descriptor = parts(function.signature.removeprefix("static "))
         if not owner:
             # An older project file has the class alone there.
             owner, own = own, ""
@@ -87,7 +101,7 @@ class Method:
             (context.entry, SYNCHRONIZED),
         ).fetchone()
         static = function.signature.startswith("static ")
-        return cls(owner, name, descriptor, static, held is not None)
+        return cls(owner, own_name(name), descriptor, static, held is not None)
 
     @property
     def given(self) -> dict[int, str]:

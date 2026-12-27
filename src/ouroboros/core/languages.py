@@ -26,6 +26,13 @@ _CXX = (
     " static_assert static_cast template this thread_local throw try typeid typename using"
     " virtual wchar_t xor xor_eq"
 )
+_JAVA = (
+    "_ abstract assert boolean break byte case catch char class const continue default do"
+    " double else enum extends false final finally float for goto if implements import"
+    " instanceof int interface long native new null package private protected public return"
+    " short static strictfp super switch synchronized this throw throws transient true try"
+    " void volatile while"
+)
 _RUST = (
     "Self abstract as async await become box break const continue crate do dyn else enum"
     " extern false final fn for gen if impl in let loop macro match mod move mut override"
@@ -48,12 +55,14 @@ class Language:
     prefix: str = ""
     # The words that no name may be.
     words: frozenset[str] = frozenset()
+    # The signs that a name may have beside letters and digits.
+    signs: str = "_"
 
     def fitting(self, name: str) -> str:
         """A name as the language can write it: the one the program gives, with `_` for each
-        sign that is no letter, and one after it where the language has the word for itself."""
+        sign it may not have, and one after it where the language has the word for itself."""
         if not (name.isascii() and name.isidentifier()):
-            name = "".join(char if char.isalnum() or char == "_" else "_" for char in name)
+            name = "".join(char if char.isalnum() or char in self.signs else "_" for char in name)
             name = f"_{name}" if name[:1].isdigit() else name
         return f"{name}_" if name in self.words else name
 
@@ -76,7 +85,7 @@ LANGUAGES: dict[str, Language] = {
             ("rs",),
             words=frozenset(_RUST.split()),
         ),
-        Language("java", ("8", "11", "17", "21"), "17"),
+        Language("java", ("8", "11", "17", "21"), "17", words=frozenset(_JAVA.split()), signs="_$"),
         Language("python", ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"), "3.12", ("py",)),
         Language(
             "javascript",

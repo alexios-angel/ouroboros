@@ -83,6 +83,7 @@ class JavaWriter(TreeWriter):
         return f"{spelled(kind)} {name}"
 
     def identifier(self, name: str) -> str:
+        """Names come as Java has them, joined by dots and with its own words, such as `this`."""
         return name
 
     def constant(self, op: clike.ConstOp) -> str:
