@@ -33,12 +33,27 @@ BINARIES = sorted(
 )
 
 
-@pytest.mark.parametrize("high", [False, True], ids=["c", "c-high"])
-@pytest.mark.parametrize("binary", BINARIES, ids=lambda p: f"{p.parent.name}/{p.name}")
-def test_every_pass_leaves_valid_ir(binary: Path, high: bool, tmp_path: Path) -> None:
-    # In debug mode the pipeline verifies the module after each pass; printing from C's
-    # syntax tree adds the passes that output has, as `ouro decompile --high` does.
-    pipeline = PassPipeline(DEFAULT_PASSES, debug=True, emitter="c-high" if high else "c")
+JAVA = [
+    *sorted(path for path in (CORPUS / "bytecode").iterdir() if path.suffix in (".class", ".jar")),
+    CORPUS / "java-source/Steps.json",
+]
+# In debug mode the pipeline verifies the module after each pass; printing from the syntax
+# tree adds the passes that output has, as `ouro decompile --high` does.
+C_OUTPUTS = ("c", "c-high", "c-abstract")
+CASES = [
+    *((path, DEFAULT_PASSES, emitter) for path in BINARIES for emitter in C_OUTPUTS),
+    *((path, (), "java") for path in JAVA),
+]
+
+
+@pytest.mark.parametrize(
+    ("binary", "passes", "emitter"),
+    [pytest.param(*case, id=f"{case[0].parent.name}/{case[0].name}-{case[2]}") for case in CASES],
+)
+def test_every_pass_leaves_valid_ir(
+    binary: Path, passes: tuple[str, ...], emitter: str, tmp_path: Path
+) -> None:
+    pipeline = PassPipeline(passes, debug=True, emitter=emitter)
     with analysed(tmp_path, binary) as analysis:
         failed = [
             f"{entry:#x}: {type(result).__name__}: {result}"

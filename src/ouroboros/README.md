@@ -21,10 +21,13 @@ the [README at the top](../../README.md).
 C source ──────── clike ──┐
 machine code ───────────── p-code ─ SSA ─ types ─┬─ structured blocks ─ C, C++, Rust
                                                  └──┐
-Java bytecode ─── stack values ─────────────────── clike ─ shared passes ─ C, C++, Java
+Java, its bytecode ─ stack values ──────────────── clike ─ shared passes ─ C, C++, Java
 Python bytecode ─ stack values ─────────────────────────────────────────── Python
 JavaScript ────── jsir ─────────────────────────────────────────────────── JavaScript
 ```
+
+The passes on `clike` are shared, but each writer takes one kind of input so far: Java
+comes out as Java, and machine code and C source as C or C++.
 
 `ouro decompile --emitter mlir` prints the IR a function ends in, and `--passes FILE.toml`
 runs passes of your choice, so any step can be looked at.
