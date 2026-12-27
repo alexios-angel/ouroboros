@@ -1,0 +1,5 @@
+# Text has the same line endings on every system.
+* text=auto eol=lf
+# Samples, goldens and vendored data are kept byte for byte.
+tests/corpus/** -text
+vendor/** -text
