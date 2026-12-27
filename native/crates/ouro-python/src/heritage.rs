@@ -2,7 +2,7 @@
 //!
 //! [`heritage`] takes the place of the steps of `Heritage.apply` in
 //! `ouroboros.passes.pcode.heritage`, between `ouroboros.passes.pcode.flat.write` with
-//! the language's spaces and `flat.build`. What it computes is `ouro_ir`.
+//! the language's spaces and `rebuild.build`. What it computes is `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -108,7 +108,7 @@ type Signature = (u32, bool, Option<Runs>);
 /// What [`heritage`] gives back, and `lift` of this module's neighbour.
 #[derive(IntoPyObject)]
 pub enum Answer {
-    /// The function as it now is, as the list `flat.build` takes.
+    /// The function as it now is, as the list `rebuild.build` takes.
     Described(Described<Vec<i64>>),
     /// The same, with the function held here for the pass after.
     Held(Described<Held>),

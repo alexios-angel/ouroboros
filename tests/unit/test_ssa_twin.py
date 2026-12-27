@@ -60,7 +60,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.pcode import flat, heritage, pairs, prototype, rules
+from ouroboros.passes.pcode import flat, heritage, pairs, prototype, rebuild, rules
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pcode.frame import FAR
 from ouroboros.passes.pcode.prototype import Called, Calls, integer_registers
@@ -194,7 +194,7 @@ def step_by_step(analysis: Any, module: ModuleOp, entry: int = 0x1000) -> Steppe
     if left_at is None:
         # What the twin gave last is the function the Python has, made anew.
         before = shape_of(module)
-        flat.build(region, written[-1], told.spaces)
+        rebuild.build(region, written[-1], told.spaces)
         module.verify()
         assert shape_of(module) == before
     return Stepped(written, rested, by_python.heard, *said.values(), left_at)
@@ -1476,7 +1476,7 @@ def test_what_the_program_answers_of_a_call_is_held_or_left() -> None:
         it was left with."""
         assert type(answer) is tuple, answer
         module = one_call()
-        flat.build(body_of(module), answer[1], told.spaces)
+        rebuild.build(body_of(module), answer[1], told.spaces)
         (found,) = passed(module)
         return found
 

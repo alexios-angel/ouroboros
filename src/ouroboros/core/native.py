@@ -42,6 +42,7 @@ _SIMPLIFY: Final = (
     "passes/graph/edges.py",
     "passes/graph/cfg_to_scf.py",
     "passes/pcode/flat.py",
+    "passes/pcode/rebuild.py",
     "dialects/pcode.py",
     "sleigh/types.py",
 )

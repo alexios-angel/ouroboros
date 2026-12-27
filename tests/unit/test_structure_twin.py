@@ -42,7 +42,7 @@ from ouroboros.passes.graph.cfg_to_scf import NotStructurable, _switch, lift
 from ouroboros.passes.graph.dominance import Dominance
 from ouroboros.passes.graph.loop_guards import recover_loop_guards
 from ouroboros.passes.graph.simplify_regions import simplify_regions
-from ouroboros.passes.pcode import flat, structuring, tidy_scf
+from ouroboros.passes.pcode import flat, rebuild, structuring, tidy_scf
 from ouroboros.passes.pcode.tidy_scf import tidy
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
@@ -131,7 +131,7 @@ def both_ways(module: ModuleOp, numbers: list[int]) -> str | None:
     simplify_regions([body_of(theirs)])
     written, answer = asked(ours, structuring.CLEANED)
     assert not isinstance(answer, str), answer
-    flat.put(body_of(ours), written, answer)
+    rebuild.put(body_of(ours), written, answer)
     ours.verify()
     assert shape_of(ours) == shape_of(theirs)
 

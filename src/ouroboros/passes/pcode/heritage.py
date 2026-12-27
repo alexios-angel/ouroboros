@@ -42,8 +42,7 @@ from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
-from ouroboros.passes.pcode import flat
-from ouroboros.passes.pcode.flat import laid_out
+from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode.frame import recover_frame
 from ouroboros.passes.pcode.lift import Facts, module_of
 from ouroboros.passes.pcode.pairs import KEPT, PAIR, arithmetic_of
@@ -54,6 +53,7 @@ from ouroboros.passes.pcode.prototype import (
     integer_registers,
     recover_prototypes,
 )
+from ouroboros.passes.pcode.rebuild import laid_out
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.pcode.simplify import simplify, twin_repeats
 from ouroboros.passes.pcode.ssa import (
@@ -83,7 +83,7 @@ Place = tuple[int, int, int]
 # that a test can hold each against the Python's.
 EVERY_STEP = 13
 # What the twin answers with: whether its last `simplify` left the function at rest, the
-# function as the numbers `flat.build` takes, and what it found on the way, each once
+# function as the numbers `rebuild.build` takes, and what it found on the way, each once
 # its step ran: how many parameters the function reads, whether it hands a value back and
 # which registers a call of it may leave changed, and where each object in its stack frame
 # starts and how many bytes it is.
@@ -273,7 +273,7 @@ def _made(context: FunctionContext, region: Region, answer: Answer) -> None:
     It is what `Heritage.apply` leaves of a function and of its context.
     """
     spaces = [space.name for space in context.analysis.language.spaces]
-    flat.build(region, answer[1], spaces)
+    rebuild.build(region, answer[1], spaces)
     _noted(context, answer)
 
 
@@ -369,7 +369,7 @@ def lift_by_twin(
 
     None when the twin does not make it: the Python then lifts the function itself, and
     meets there whatever the twin stopped at. With `hold` the function is not given as
-    the numbers `flat.build` takes: the twin holds it, for the pass after to go on from.
+    the numbers `rebuild.build` takes: the twin holds it, for the pass after to go on from.
     """
     twin = native.twin("lift")
     if twin is None or not twin_repeats((SIMPLIFY,)):

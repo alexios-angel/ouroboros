@@ -61,7 +61,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.context import body_of
 from ouroboros.passes.graph import simplify_regions
-from ouroboros.passes.pcode import flat
+from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
@@ -184,7 +184,7 @@ def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
         *(0,),  # nobody reads the constant
         *(0,),
     ]
-    assert flat.put(region, written, answer) is False
+    assert rebuild.put(region, written, answer) is False
     made = region.blocks[0].first_op
     assert isinstance(made, ConstOp) and made.result.type == int_type(32)
     assert made.number == WIDER
@@ -197,9 +197,9 @@ def test_an_unchanged_answer_moves_no_link_of_a_small_function() -> None:
     well_linked(region)
     before = every_link(region)
     written = flat.write(region)
-    assert flat.put(region, written, unchanged(written.numbers)) is False
+    assert rebuild.put(region, written, unchanged(written.numbers)) is False
     assert every_link(region) == before
-    assert flat.put(region, written, unchanged(written.numbers, rested=True)) is True
+    assert rebuild.put(region, written, unchanged(written.numbers, rested=True)) is True
     assert every_link(region) == before
     module.verify()
 
@@ -243,7 +243,7 @@ def test_a_changed_answer_leaves_what_the_same_change_made_through_xdsl_leaves()
         *(0,),
         *(1, 3, 0),  # one branch leads to the second block
     ]
-    assert flat.put(region, written, answer) is False
+    assert rebuild.put(region, written, answer) is False
     module.verify()
     # What is gone is left as xDSL leaves it: in no block, reading nothing and unread.
     assert five.parent is None and five.results[0].first_use is None
@@ -469,7 +469,7 @@ def test_an_unchanged_answer_moves_no_link_of_real_functions(
         except flat.NotWritten:
             met["not written"] += 1
             return run()
-        flat.put(region, written, unchanged(written.numbers))
+        rebuild.put(region, written, unchanged(written.numbers))
         assert every_link(region) == before
         met["put back"] += 1
         return run()
@@ -493,7 +493,7 @@ def test_what_simplify_made_of_a_function_is_put_onto_its_copy(
         assert len(twin.numbers) == len(written.numbers)
         before = str(module)
         rested = run()
-        assert flat.put(body_of(copy), twin, describe(written, region, rested)) is rested
+        assert rebuild.put(body_of(copy), twin, describe(written, region, rested)) is rested
         copy.verify()
         assert shape_of(copy) == shape_of(module)
         met["as it was" if str(module) == before else "changed"] += 1
@@ -520,7 +520,7 @@ def anew(module: ModuleOp, region: Region) -> list[int]:
     """Write a function whole and build it from the numbers. Gives the numbers."""
     before = shape_of(module)
     numbers = flat.write(region, SPACES).numbers
-    flat.build(region, numbers, SPACES)
+    rebuild.build(region, numbers, SPACES)
     module.verify()
     assert shape_of(module) == before
     assert flat.write(region, SPACES).numbers == numbers
@@ -611,7 +611,7 @@ def test_an_operation_made_bare_is_the_one_xdsl_makes() -> None:
     assert len(flat._CLASS_OF) > 70
     for made in flat._CLASS_OF.values():
         for carried in ((types, properties, attributes), ((), {}, {})):
-            ours = flat.bare(made, *carried)
+            ours = rebuild.bare(made, *carried)
             theirs = made.create(
                 result_types=carried[0], properties=carried[1], attributes=carried[2]
             )
@@ -641,7 +641,7 @@ def test_a_function_made_anew_goes_on_as_the_one_it_was_made_from(tmp_path: Path
         for step_kept, step in [(bool, bool), *steps]:
             assert step_kept() == step()
             numbers = flat.write(region, spaces).numbers
-            flat.build(region, numbers, spaces)
+            rebuild.build(region, numbers, spaces)
             module.verify()
             assert shape_of(module) == shape_of(kept)
             met["made anew"] += 1

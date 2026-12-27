@@ -30,7 +30,7 @@ from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import BoolOp, BranchIndOp, ConstOp, LoadOp, compute, int_type
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.pcode import dataflow, flat, known_bits
+from ouroboros.passes.pcode import dataflow, flat, known_bits, rebuild
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
@@ -456,4 +456,4 @@ def test_putting_an_answer_back_says_only_whether_the_function_came_to_rest() ->
         written = flat.write(region)
         answer = unchanged(written.numbers)
         answer[1] = said
-        assert flat.put(region, written, answer) is rested
+        assert rebuild.put(region, written, answer) is rested

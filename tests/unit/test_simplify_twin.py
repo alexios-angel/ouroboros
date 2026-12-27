@@ -38,7 +38,7 @@ from ouroboros.dialects.pcode import (
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import body_of
 from ouroboros.passes.graph.simplify_regions import clean_regions
-from ouroboros.passes.pcode import double_prec, flat, known_bits, mba, rules
+from ouroboros.passes.pcode import double_prec, flat, known_bits, mba, rebuild, rules
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
@@ -124,7 +124,7 @@ def both_ways(
         written = flat.write(body_of(ours))
         answer = compiled.simplify(written.numbers, step, evaluate, flat.extras_of(written), told)
         assert not isinstance(answer, str), (groups, step, answer)
-        flat.put(body_of(ours), written, answer)
+        rebuild.put(body_of(ours), written, answer)
         ours.verify()
         assert answer[1] == wanted, (groups, step)
         assert shape_of(ours) == shape_of(theirs), (groups, step)
@@ -1055,7 +1055,7 @@ def held_ways(build: Callable[[], ModuleOp], groups: tuple[str, ...]) -> bool:
     rested = simplify_module._rounds(body_of(theirs), groups)
     answered, left = held.simplified(told, False, evaluate)
     assert answered == int(rested), groups
-    flat.build(body_of(module), left.numbers(), SPACES)
+    rebuild.build(body_of(module), left.numbers(), SPACES)
     module.verify()
     assert shape_of(module) == shape_of(theirs), groups
     return fits

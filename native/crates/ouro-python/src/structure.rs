@@ -3,7 +3,7 @@
 //!
 //! [`structure`] takes the place of the steps of
 //! `ouroboros.passes.pcode.structuring.Structuring.apply` for one function, between
-//! `ouroboros.passes.pcode.flat.write` and `flat.put_nested`. What it computes is
+//! `ouroboros.passes.pcode.flat.write` and `rebuild.put_nested`. What it computes is
 //! `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -28,8 +28,8 @@ static FAULTS: AtomicU64 = AtomicU64::new(0);
 /// `until` is the number of an `ouro_ir::Until`: 0 stops after the clean-ups
 /// the pass begins with, 1 after the lifting, 2 after the loops' guards and 3
 /// after the clearing away, which is the whole pass. `exits` is what
-/// `flat.exits_of` gave for the written function. Gives the list `flat.put`
-/// takes after the clean-ups and the one `flat.put_nested` takes from the
+/// `flat.exits_of` gave for the written function. Gives the list `rebuild.put`
+/// takes after the clean-ups and the one `rebuild.put_nested` takes from the
 /// lifting on or, when the function is left to the Python, the reason in
 /// words.
 #[pyfunction]

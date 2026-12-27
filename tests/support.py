@@ -46,7 +46,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.pcode import flat
+from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode import heritage as heritage_module
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pcode.frame import recover_frame
@@ -846,7 +846,7 @@ def copy_of(module: ModuleOp, numbers: list[int]) -> ModuleOp:
     """
     copy = module.clone()
     region = body_of(copy)
-    flat.put(region, flat.write(region), unchanged(numbers))
+    rebuild.put(region, flat.write(region), unchanged(numbers))
     return copy
 
 

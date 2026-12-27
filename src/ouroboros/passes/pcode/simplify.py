@@ -34,7 +34,7 @@ from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.graph.dominance import DominatorTree
 from ouroboros.passes.graph.edges import predecessors
 from ouroboros.passes.graph.simplify_regions import clean_regions
-from ouroboros.passes.pcode import flat
+from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode.rules import (
     COMMUTATIVE,
     Builder,
@@ -603,7 +603,7 @@ def _by_twin(region: Region, groups: tuple[str, ...], step: int) -> int | None:
     if isinstance(answer, str):
         # A reason in words says the twin left the function to the Python.
         return None
-    flat.put(region, written, answer)
+    rebuild.put(region, written, answer)
     return answer[1]
 
 

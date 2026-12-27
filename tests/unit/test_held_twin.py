@@ -27,10 +27,10 @@ from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.pcode import double_prec, flat, heritage, known_bits, mba, rules
+from ouroboros.passes.pcode import double_prec, heritage, known_bits, mba, rebuild, rules
 from ouroboros.passes.pcode import simplify as simplify_module
-from ouroboros.passes.pcode.flat import lay_out
 from ouroboros.passes.pcode.lift import module_of
+from ouroboros.passes.pcode.rebuild import lay_out
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
 
@@ -69,7 +69,7 @@ def spaces_of(analysis: Analysis) -> list[str]:
 def laid_out(analysis: Analysis, entry: int, held: Any) -> ModuleOp:
     """The function the twins hold as `held`, made of xDSL objects."""
     module = module_of(analysis.program, entry, Region())
-    flat.build(body_of(module), held.numbers(), spaces_of(analysis))
+    rebuild.build(body_of(module), held.numbers(), spaces_of(analysis))
     return module
 
 

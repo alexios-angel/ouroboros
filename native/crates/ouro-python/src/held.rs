@@ -4,7 +4,7 @@
 //! written whole in. The pass after it asks its question of those numbers
 //! here, and no Python object is made for the function until a pass needs
 //! one: `ouroboros.passes.context.laid_out` then gives [`Held::numbers`] to
-//! `flat.build`.
+//! `rebuild.build`.
 //!
 // ponytail: every question reads the numbers into a function of its own, so
 // that it sees exactly what it would see of a function the Python wrote. Keep
@@ -61,7 +61,7 @@ impl Held {
         Self::of(numbers)
     }
 
-    /// The function, as the list `flat.build` takes.
+    /// The function, as the list `rebuild.build` takes.
     fn numbers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         PyList::new(py, &self.numbers)
     }

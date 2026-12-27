@@ -29,7 +29,7 @@ from ouroboros.passes.graph.cfg_to_scf import NotStructurable, lift
 from ouroboros.passes.graph.dominance import Dominance
 from ouroboros.passes.graph.loop_guards import recover_loop_guards
 from ouroboros.passes.graph.simplify_regions import simplify_regions
-from ouroboros.passes.pcode import flat
+from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode.simplify import twin_repeats
 from ouroboros.passes.pcode.tidy_scf import tidy
 
@@ -106,7 +106,7 @@ def structure_by_twin(function: func.FuncOp, until: int = TIDIED) -> bool:
     if asked is None:
         return False
     written, answer = asked
-    flat.put_nested(function.body, written, answer)
+    rebuild.put_nested(function.body, written, answer)
     # The twin makes no return of this kind, so those written are all there are.
     drop_origins(written.ops)
     return True
@@ -121,7 +121,7 @@ def cleaned_by_twin(function: func.FuncOp) -> bool:
     if asked is None:
         return False
     written, answer = asked
-    flat.put(function.body, written, answer)
+    rebuild.put(function.body, written, answer)
     return True
 
 

@@ -39,7 +39,7 @@ from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import registry
 from ouroboros.db.program import Function, ProgramDB, Xref
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.flat import lay_out
+from ouroboros.passes.pcode.rebuild import lay_out
 from ouroboros.passes.roads import DEFAULT_PASSES
 
 # Raised whenever the passes change what they produce, so that stored output is redone.
