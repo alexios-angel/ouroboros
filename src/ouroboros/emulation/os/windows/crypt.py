@@ -25,7 +25,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
-from ouroboros.emulation.os.process import Process, library
+from ouroboros.emulation.os.windows.declare import windows
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 
@@ -195,7 +195,7 @@ class Key:
         return bytes(out)
 
 
-def drawn(os: Process, count: int) -> bytes:
+def drawn(os: Windows, count: int) -> bytes:
     """The model's own bytes in place of random ones: the same in every run."""
     start = os.files.drawn
     os.files.drawn += count
@@ -203,7 +203,7 @@ def drawn(os: Process, count: int) -> bytes:
     return hashlib.shake_256(b"ouro" + start.to_bytes(8, "little")).digest(count)
 
 
-def prime(os: Process, bits: int) -> int:
+def prime(os: Windows, bits: int) -> int:
     """A prime of `bits` bits found from the model's bytes, by Miller and Rabin's test."""
     while True:
         n = int.from_bytes(drawn(os, bits // 8), "big") | 1 << bits - 1 | 1 << bits - 2 | 1
@@ -213,21 +213,20 @@ def prime(os: Process, bits: int) -> int:
             return n
 
 
-def held(os: Process, handle: Value, kind: type) -> tuple[Windows, Any]:
-    """The model and the key or hash a handle names; when it names none, the error is set."""
-    assert isinstance(os, Windows)
+def held(os: Windows, handle: Value, kind: type) -> Any:
+    """The key or hash a handle names; when it names none, the error is set."""
     thing = os.store.crypto.get(handle or 0)
     if not isinstance(thing, kind):
         os.last_error = BAD_HASH if kind is Hash else BAD_KEY
         raise LookupError
-    return os, thing
+    return thing
 
 
 def model(name: str, count: int) -> Callable[[Callable[..., Value]], Callable[..., Value]]:
     """Register a model: 1, or 0 with the error set, or an unknown when it cannot tell."""
 
     def wrap(function: Callable[..., Value]) -> Callable[..., Value]:
-        def answered(os: Process, args: list[Value]) -> Value:
+        def answered(os: Windows, args: list[Value]) -> Value:
             try:
                 return function(os, *args)
             except LookupError:
@@ -236,7 +235,7 @@ def model(name: str, count: int) -> Callable[[Callable[..., Value]], Callable[..
                 # An argument nobody knows met arithmetic.
                 return None
 
-        library(name, count)(answered)
+        windows(name, count)(answered)
         return function
 
     return wrap
@@ -266,16 +265,15 @@ def make(os: Windows, at: Value, thing: Key | Hash) -> int:
 
 @model("CryptAcquireContextA", 5)
 @model("CryptAcquireContextW", 5)
-def _provider(os: Process, at: Value, *_rest: Value) -> Value:
-    assert isinstance(os, Windows)
+def _provider(os: Windows, at: Value, *_rest: Value) -> Value:
     os.put(at, os.handle(), os.word)
     return 1
 
 
-library("CryptReleaseContext", 2)(lambda _os, _args: 1)
+windows("CryptReleaseContext", 2)(lambda _os, _args: 1)
 
 
-def _random(os: Process, at: Value, count: Value) -> Value:
+def _random(os: Windows, at: Value, count: Value) -> Value:
     if at is None or count is None:
         return None
     os.engine.write(at, drawn(os, count))
@@ -283,19 +281,18 @@ def _random(os: Process, at: Value, count: Value) -> Value:
     return 1
 
 
-library("CryptGenRandom", 3)(lambda os, args: _random(os, args[2], args[1]))
+windows("CryptGenRandom", 3)(lambda os, args: _random(os, args[2], args[1]))
 # `RtlGenRandom` by its exported name; `BCryptGenRandom` answers 0 for success.
-library("SystemFunction036", 2)(lambda os, args: _random(os, args[0], args[1]))
-library("BCryptGenRandom", 4)(lambda os, args: _random(os, args[1], args[2]) and 0)
+windows("SystemFunction036", 2)(lambda os, args: _random(os, args[0], args[1]))
+windows("BCryptGenRandom", 4)(lambda os, args: _random(os, args[1], args[2]) and 0)
 
 # Hashes
 
 
 @model("CryptCreateHash", 5)
 def _create_hash(
-    os: Process, _provider: Value, algorithm: int, _key: Value, _f: Value, at: Value
+    os: Windows, _provider: Value, algorithm: int, _key: Value, _f: Value, at: Value
 ) -> Value:
-    assert isinstance(os, Windows)
     if algorithm not in HASHES or HASHES[algorithm] not in hashlib.algorithms_available:
         os.last_error = BAD_ALGORITHM
         return 0
@@ -304,31 +301,30 @@ def _create_hash(
 
 
 @model("CryptHashData", 4)
-def _hash_data(os: Process, handle: Value, at: int, count: int, _flags: Value) -> Value:
-    held(os, handle, Hash)[1].data += os.engine.read(at, count)
+def _hash_data(os: Windows, handle: Value, at: int, count: int, _flags: Value) -> Value:
+    held(os, handle, Hash).data += os.engine.read(at, count)
     return 1
 
 
 @model("CryptGetHashParam", 5)
 def _hash_param(
-    os: Process, handle: Value, which: int, at: Value, size_at: Value, _f: Value
+    os: Windows, handle: Value, which: int, at: Value, size_at: Value, _f: Value
 ) -> Value:
-    windows, thing = held(os, handle, Hash)
+    thing = held(os, handle, Hash)
     value = thing.value()
     answers = {1: thing.algorithm.to_bytes(4, "little"), 2: value}
     answers[4] = len(value).to_bytes(4, "little")
     if which not in answers:
-        windows.last_error = BAD_TYPE
+        os.last_error = BAD_TYPE
         return 0
     if which == 2 and at:
         os.engine.emit(
             "hash", f"{HASHES[thing.algorithm]} of {len(thing.data)} bytes: {value.hex()}"
         )
-    return give(windows, at, size_at, answers[which])
+    return give(os, at, size_at, answers[which])
 
 
-def _destroy(os: Process, handle: Value) -> Value:
-    assert isinstance(os, Windows)
+def _destroy(os: Windows, handle: Value) -> Value:
     return int(os.store.crypto.pop(handle or 0, None) is not None)
 
 
@@ -336,9 +332,9 @@ model("CryptDestroyHash", 1)(_destroy)
 model("CryptDestroyKey", 1)(_destroy)
 
 
-def _duplicate(os: Process, handle: Value, _reserved: Value, _flags: Value, at: Value) -> Value:
-    windows, thing = held(os, handle, object)
-    make(windows, at, deepcopy(thing))
+def _duplicate(os: Windows, handle: Value, _reserved: Value, _flags: Value, at: Value) -> Value:
+    thing = held(os, handle, object)
+    make(os, at, deepcopy(thing))
     return 1
 
 
@@ -348,7 +344,7 @@ model("CryptDuplicateKey", 4)(_duplicate)
 # Keys
 
 
-def told(os: Process, how: str, key: Key, handle: int) -> None:
+def told(os: Windows, how: str, key: Key, handle: int) -> None:
     """Put a key on the record: which, how it came, and the key itself."""
     if key.n:
         detail = f"{key.n.bit_length()}-bit RSA, {'private' if key.d else 'public'}: n={key.n:#x}"
@@ -369,8 +365,7 @@ def symmetric(os: Windows, algorithm: int, flags: int) -> int:
 
 
 @model("CryptGenKey", 4)
-def _generate(os: Process, _provider: Value, algorithm: int, flags: int, at: Value) -> Value:
-    assert isinstance(os, Windows)
+def _generate(os: Windows, _provider: Value, algorithm: int, flags: int, at: Value) -> Value:
     # The two names a caller may give for "the provider's exchange key" and "its signing key".
     algorithm = {1: RSA_EXCHANGE, 2: RSA_SIGN}.get(algorithm, algorithm)
     if algorithm in (RSA_EXCHANGE, RSA_SIGN):
@@ -386,10 +381,10 @@ def _generate(os: Process, _provider: Value, algorithm: int, flags: int, at: Val
 
 @model("CryptDeriveKey", 5)
 def _derive(
-    os: Process, _provider: Value, algorithm: int, base: Value, flags: int, at: Value
+    os: Windows, _provider: Value, algorithm: int, base: Value, flags: int, at: Value
 ) -> Value:
-    windows, thing = held(os, base, Hash)
-    size, value = symmetric(windows, algorithm, flags), thing.value()
+    thing = held(os, base, Hash)
+    size, value = symmetric(os, algorithm, flags), thing.value()
     if len(value) < size:
         # A hash shorter than the key is stretched: hashed again under two fixed paddings.
         name = HASHES[thing.algorithm]
@@ -398,7 +393,7 @@ def _derive(
             for pad in (0x36, 0x5C)
         )
     key = Key(algorithm, value[:size])
-    told(os, f"derived from a {HASHES[thing.algorithm]} hash", key, make(windows, at, key))
+    told(os, f"derived from a {HASHES[thing.algorithm]} hash", key, make(os, at, key))
     return 1
 
 
@@ -412,7 +407,7 @@ def number(data: bytes, at: int, size: int) -> int:
     return int.from_bytes(data[at : at + size], "little")
 
 
-def wrap(os: Process, key: Key, data: bytes) -> bytes:
+def wrap(os: Windows, key: Key, data: bytes) -> bytes:
     """RSA with the first kind of padding, the result least significant byte first."""
     fill = bytes(b or 1 for b in drawn(os, key.size - 3 - len(data)))
     block = int.from_bytes(b"\0\2" + fill + b"\0" + data, "big")
@@ -430,9 +425,8 @@ def unwrap(os: Windows, key: Key, data: bytes) -> bytes:
 
 @model("CryptImportKey", 6)
 def _import(
-    os: Process, _provider: Value, at: int, count: int, with_key: Value, _f: Value, to: Value
+    os: Windows, _provider: Value, at: int, count: int, with_key: Value, _f: Value, to: Value
 ) -> Value:
-    assert isinstance(os, Windows)
     blob = os.engine.read(at, min(count, 1 << 16))
     kind, algorithm = (blob[0], number(blob, 4, 4)) if len(blob) >= 8 else (0, 0)
     os.last_error = BAD_DATA
@@ -446,7 +440,7 @@ def _import(
             key.primes = (number(blob, 20 + size, half), number(blob, 20 + size + half, half))
             key.d = number(blob, 20 + size + 5 * half, size)
     elif kind == SIMPLE:
-        outer = held(os, with_key, Key)[1]
+        outer = held(os, with_key, Key)
         key = Key(algorithm, unwrap(os, outer, blob[12 : 12 + outer.size]))
     else:
         os.last_error = BAD_TYPE
@@ -458,13 +452,13 @@ def _import(
 
 @model("CryptExportKey", 6)
 def _export(
-    os: Process, handle: Value, to_key: Value, kind: int, _f: Value, at: Value, size_at: Value
+    os: Windows, handle: Value, to_key: Value, kind: int, _f: Value, at: Value, size_at: Value
 ) -> Value:
-    windows, key = held(os, handle, Key)
+    key = held(os, handle, Key)
     if kind == PLAIN and key.material:
         blob = header(PLAIN, key.algorithm) + len(key.material).to_bytes(4, "little") + key.material
     elif kind == SIMPLE and key.material:
-        outer = held(os, to_key, Key)[1]
+        outer = held(os, to_key, Key)
         blob = header(SIMPLE, key.algorithm) + RSA_EXCHANGE.to_bytes(4, "little")
         # Asked only for the length, nothing is drawn, so asking twice changes nothing.
         blob += wrap(os, outer, key.material) if at else bytes(outer.size)
@@ -475,23 +469,23 @@ def _export(
         blob += key.n.to_bytes(size, "little")
         if kind == PRIVATE:
             if not p:
-                windows.last_error = BAD_KEY
+                os.last_error = BAD_KEY
                 return 0
             parts = (p, q, key.d % (p - 1), key.d % (q - 1), pow(q, -1, p))
             blob += b"".join(part.to_bytes(size // 2, "little") for part in parts)
             blob += key.d.to_bytes(size, "little")
     else:
-        windows.last_error = BAD_TYPE
+        os.last_error = BAD_TYPE
         return 0
     if at:
         sort = {PLAIN: "plain", SIMPLE: "wrapped", PUBLIC: "public", PRIVATE: "private"}[kind]
         told(os, f"sent out as a {sort} blob of {len(blob)} bytes", key, handle or 0)
-    return give(windows, at, size_at, blob)
+    return give(os, at, size_at, blob)
 
 
 @model("CryptSetKeyParam", 4)
-def _set_param(os: Process, handle: Value, which: int, at: int, _flags: Value) -> Value:
-    key = held(os, handle, Key)[1]
+def _set_param(os: Windows, handle: Value, which: int, at: int, _flags: Value) -> Value:
+    key = held(os, handle, Key)
     if which == 1:
         key.iv, key.chain = os.engine.read(at, 16), None
     elif which == 4:
@@ -502,17 +496,17 @@ def _set_param(os: Process, handle: Value, which: int, at: int, _flags: Value) -
 
 @model("CryptGetKeyParam", 5)
 def _get_param(
-    os: Process, handle: Value, which: int, at: Value, size_at: Value, _f: Value
+    os: Windows, handle: Value, which: int, at: Value, size_at: Value, _f: Value
 ) -> Value:
-    windows, key = held(os, handle, Key)
+    key = held(os, handle, Key)
     bits = key.n.bit_length() if key.n else len(key.material) * 8
     block = bits if key.n else 128 if key.algorithm in AES else 0
     answers = {1: key.iv, 7: key.algorithm.to_bytes(4, "little"), 4: key.mode.to_bytes(4, "little")}
     answers |= {8: block.to_bytes(4, "little"), 9: bits.to_bytes(4, "little")}
     if which not in answers:
-        windows.last_error = BAD_TYPE
+        os.last_error = BAD_TYPE
         return 0
-    return give(windows, at, size_at, answers[which])
+    return give(os, at, size_at, answers[which])
 
 
 # Ciphers
@@ -547,7 +541,7 @@ def run(os: Windows, key: Key, data: bytes, final: bool, decipher: bool) -> byte
 
 def cipher(decipher: bool) -> Callable[..., Value]:
     def answer(
-        os: Process,
+        os: Windows,
         handle: Value,
         _hash: Value,
         final: int,
@@ -556,22 +550,22 @@ def cipher(decipher: bool) -> Callable[..., Value]:
         size_at: int,
         room: int = 1 << 32,
     ) -> Value:
-        windows, key = held(os, handle, Key)
+        key = held(os, handle, Key)
         count = int.from_bytes(os.engine.read(size_at, 4), "little")
         block = key.algorithm in AES
         if not decipher and (not at or count > room):
             # Asked how much room the result needs.
             need = key.size if key.n else count + 16 - count % 16 if block and final else count
-            windows.put(size_at, need)
-            return 1 if not at else refuse(windows, MORE_DATA)
+            os.put(size_at, need)
+            return 1 if not at else refuse(os, MORE_DATA)
         if not at:
             return None
         before = deepcopy(key)
-        out = run(windows, key, os.engine.read(at, count), bool(final), decipher)
-        windows.put(size_at, len(out))
+        out = run(os, key, os.engine.read(at, count), bool(final), decipher)
+        os.put(size_at, len(out))
         if len(out) > room:
-            windows.store.crypto[handle or 0] = before
-            refuse(windows, MORE_DATA)
+            os.store.crypto[handle or 0] = before
+            refuse(os, MORE_DATA)
         os.engine.write(at, out)
         verb, name = "deciphered" if decipher else "enciphered", NAMES[key.algorithm]
         detail = f"{count} bytes at {at:#x} {verb} with {name}, key {handle:#x}"
@@ -615,14 +609,13 @@ def rsa_public_blob(encoded: bytes) -> bytes | None:
     return struct.pack("<2BHI4s2I", *head) + modulus[::-1]
 
 
-@library("CryptDecodeObjectEx", 8)
-def _decode_object(os: Process, args: list[Value]) -> Value:
+@windows("CryptDecodeObjectEx", 8)
+def _decode_object(os: Windows, args: list[Value]) -> Value:
     """Checked against Wine's `dlls/crypt32/decode.c`: with the allocate flag the record is
     made for the caller and its address left; else it is copied if there is room.
 
     ponytail: an RSA public key (structure 19) only; every other structure is nobody-knows.
     """
-    assert isinstance(os, Windows)
     _, wanted, encoded, size, flags, _, to, counted = args
     if wanted != 19 or None in (encoded, size, flags) or not counted:
         return None

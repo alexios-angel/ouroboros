@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from ouroboros.core.bits import as_signed
 from ouroboros.emulation.memory import READ
-from ouroboros.emulation.os.process import LIBRARY, Process, library
+from ouroboros.emulation.os.process import LIBRARY
 from ouroboros.emulation.os.windows.declare import (
     INSUFFICIENT_BUFFER,
     INVALID_FLAGS,
@@ -284,7 +284,7 @@ both("StrCmp", 2)(_compares(False))
 both("StrCmpI", 2)(_compares(True))
 
 
-@library("lstrlenA", 1)
-def _length(os: Process, args: list[Value]) -> Value:
+@windows("lstrlenA", 1)
+def _length(os: Windows, args: list[Value]) -> Value:
     text = os.engine.text_at(args[0])
     return None if text is None else len(text)

@@ -14,8 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ouroboros.emulation.os.process import library
-from ouroboros.emulation.os.windows.declare import number
+from ouroboros.emulation.os.windows.declare import number, windows
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
 
@@ -34,14 +33,13 @@ def member(name: str, count: int) -> Callable[[Member], Member]:
     def register(model: Member) -> Member:
         for letter, unit in (("D", 1), ("G", 2)):
 
-            def asked(os: object, args: list[Value], unit: int = unit) -> Value:
-                assert isinstance(os, Windows)
+            def asked(os: Windows, args: list[Value], unit: int = unit) -> Value:
                 this = os.engine.reg_read("ECX")
                 if this is None or None in args:
                     return None
                 return model(os, this, unit, [arg or 0 for arg in args])
 
-            library(name.replace("{c}", letter), count)(asked)
+            windows(name.replace("{c}", letter), count)(asked)
         return model
 
     return register
@@ -142,8 +140,7 @@ def _assigned(os: Windows, this: int, unit: int, args: list[int]) -> Value:
     return this
 
 
-@library("?_Xran@std@@YAXXZ", 0)
-def _out_of_range(os: object, _args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("?_Xran@std@@YAXXZ", 0)
+def _out_of_range(os: Windows, _args: list[Value]) -> Value:
     os.engine.stop("the program threw a C++ exception: invalid string position")
     return 0

@@ -188,7 +188,7 @@ def cipher(decipher: bool) -> Callable[..., Value]:
         got: Value,
         flags: int,
     ) -> Value:
-        key = held(os, handle, Key)[1]
+        key = held(os, handle, Key)
         padded = bool(flags & PADDED)
         if not to:
             # Asked how much room the result needs.
@@ -246,13 +246,13 @@ def _create(
 
 @cng("BCryptHashData", 4)
 def _data(os: Windows, handle: Value, at: int, count: int, _flags: Value) -> Value:
-    held(os, handle, Hash)[1].data += os.engine.read(at, count)
+    held(os, handle, Hash).data += os.engine.read(at, count)
     return 0
 
 
 @cng("BCryptFinishHash", 4)
 def _finish(os: Windows, handle: Value, at: int, count: int, _flags: Value) -> Value:
-    thing = held(os, handle, Hash)[1]
+    thing = held(os, handle, Hash)
     value = thing.value()
     if count != len(value):
         return INVALID_PARAMETER

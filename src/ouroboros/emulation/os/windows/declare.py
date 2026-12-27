@@ -39,7 +39,7 @@ def windows(name: str, count: int) -> Callable[[Model], Model]:
     """Register a model that is only ever asked on Windows."""
 
     def register(model: Model) -> Model:
-        library(name, count)(lambda os, args: model(cast("Windows", os), args))
+        library(name, count)(cast("Service", model))
         return model
 
     return register
@@ -68,13 +68,13 @@ def encoded(text: str, wide: bool) -> bytes:
     return text.encode("utf-16-le") + b"\0\0" if wide else text.encode("cp1252", "replace") + b"\0"
 
 
-def native(name: str) -> Callable[[Service], Service]:
+def native(name: str) -> Callable[[Model], Model]:
     """A function that is both a kernel service and an export of the system library."""
 
-    def register(model: Service) -> Service:
-        service(name, "Zw" + name[2:])(model)
-        library(name, NATIVE[name])(model)
-        library("Zw" + name[2:], NATIVE[name])(model)
+    def register(model: Model) -> Model:
+        service(name, "Zw" + name[2:])(cast("Service", model))
+        windows(name, NATIVE[name])(model)
+        windows("Zw" + name[2:], NATIVE[name])(model)
         return model
 
     return register
@@ -86,4 +86,4 @@ def ask(os: Process, question: str) -> Value:
 
 def quiet(names: dict[str, int], answer: int = 0) -> None:
     for name, count in names.items():
-        library(name, count)(lambda _os, _args, answer=answer: answer)
+        windows(name, count)(lambda _os, _args: answer)

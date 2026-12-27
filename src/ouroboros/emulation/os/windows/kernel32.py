@@ -3,7 +3,6 @@ standard handles and the console, the last error, and the handlers of exceptions
 
 from __future__ import annotations
 
-from ouroboros.emulation.os.process import Process, library
 from ouroboros.emulation.os.windows.declare import (
     INVALID_HANDLE,
     INVALID_PARAMETER,
@@ -150,37 +149,33 @@ def _uniform(os: Windows, args: list[Value]) -> Value:
     return result
 
 
-@library("CreateToolhelp32Snapshot", 2)
-@library("InternetOpenA", 5)
-@library("InternetOpenW", 5)
-@library("InternetConnectA", 8)
-@library("InternetConnectW", 8)
-@library("InternetOpenUrlA", 6)
-@library("InternetOpenUrlW", 6)
-@library("HttpOpenRequestA", 8)
-@library("HttpOpenRequestW", 8)
-@library("socket", 3)
-def _handle(os: Process, _args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("CreateToolhelp32Snapshot", 2)
+@windows("InternetOpenA", 5)
+@windows("InternetOpenW", 5)
+@windows("InternetConnectA", 8)
+@windows("InternetConnectW", 8)
+@windows("InternetOpenUrlA", 6)
+@windows("InternetOpenUrlW", 6)
+@windows("HttpOpenRequestA", 8)
+@windows("HttpOpenRequestW", 8)
+@windows("socket", 3)
+def _handle(os: Windows, _args: list[Value]) -> Value:
     return os.handle()
 
 
-@library("GetLastError", 0)
-def _last_error(os: Process, _args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("GetLastError", 0)
+def _last_error(os: Windows, _args: list[Value]) -> Value:
     return os.last_error
 
 
-@library("SetLastError", 1)
-def _set_last_error(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("SetLastError", 1)
+def _set_last_error(os: Windows, args: list[Value]) -> Value:
     os.last_error = args[0] or 0
     return 0
 
 
-@library("AddVectoredExceptionHandler", 2)
-def _add_vectored(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("AddVectoredExceptionHandler", 2)
+def _add_vectored(os: Windows, args: list[Value]) -> Value:
     first, handler = args
     if not handler:
         return 0
@@ -188,25 +183,22 @@ def _add_vectored(os: Process, args: list[Value]) -> Value:
     return handler  # the handle to take it away again by
 
 
-@library("RemoveVectoredExceptionHandler", 1)
-def _remove_vectored(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("RemoveVectoredExceptionHandler", 1)
+def _remove_vectored(os: Windows, args: list[Value]) -> Value:
     if args[0] not in os.vectored:
         return 0
     os.vectored.remove(args[0])
     return 1
 
 
-@library("SetUnhandledExceptionFilter", 1)
-def _set_unhandled(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("SetUnhandledExceptionFilter", 1)
+def _set_unhandled(os: Windows, args: list[Value]) -> Value:
     before, os.unhandled = os.unhandled, args[0] or 0
     return before
 
 
-@library("RaiseException", 4)
-def _raise(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("RaiseException", 4)
+def _raise(os: Windows, args: list[Value]) -> Value:
     engine = os.engine
     code, _, count, given = args
     sp = engine.reg_read("RSP") or 0

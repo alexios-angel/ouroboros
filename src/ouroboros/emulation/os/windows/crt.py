@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ouroboros.core import floating
-from ouroboros.emulation.os.process import Process, library
 from ouroboros.emulation.os.windows.declare import number, quiet, windows
 from ouroboros.emulation.os.windows.model import CELLS, PARAMETERS, SEED, Windows
 from ouroboros.emulation.vm import Value
@@ -13,26 +12,24 @@ from ouroboros.emulation.vm import Value
 quiet({"_initialize_onexit_table": 1, "_register_onexit_function": 2, "_execute_onexit_table": 1})
 
 
-@library("srand", 1)
-def _srand(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("srand", 1)
+def _srand(os: Windows, args: list[Value]) -> Value:
     if args[0] is None:
         return None
     os.put(SEED, args[0] & 0xFFFFFFFF)
     return 0
 
 
-@library("rand", 0)
-def _rand(os: Process, _args: list[Value]) -> Value:
+@windows("rand", 0)
+def _rand(os: Windows, _args: list[Value]) -> Value:
     """Microsoft's runtime's generator: the seed times 214013 plus 2531011, bits 16 to 30."""
-    assert isinstance(os, Windows)
     seed = (int.from_bytes(os.engine.read(SEED, 4), "little") * 214013 + 2531011) & 0xFFFFFFFF
     os.put(SEED, seed)
     return seed >> 16 & 0x7FFF
 
 
 def cell(name: str, index: int) -> None:
-    library(name, 0)(lambda os, _args: CELLS + index * os.word)
+    windows(name, 0)(lambda os, _args: CELLS + index * os.word)
 
 
 for _index, _name in enumerate(
@@ -50,14 +47,14 @@ quiet({
 })  # fmt: skip
 
 
-@library("__acrt_iob_func", 1)
-def _stream(_os: Process, args: list[Value]) -> Value:
+@windows("__acrt_iob_func", 1)
+def _stream(_os: Windows, args: list[Value]) -> Value:
     return None if args[0] is None else CELLS + 0x80 + 8 * args[0]
 
 
-@library("_ftol", 0)
-@library("_ftol2", 0)
-def _ftol(os: Process, args: list[Value]) -> Value:
+@windows("_ftol", 0)
+@windows("_ftol2", 0)
+def _ftol(os: Windows, args: list[Value]) -> Value:
     """The top of the x87 stack as a whole number in EDX:EAX, cut toward zero, and popped.
 
     Wine: msvcrt/math.c `_ftol`. The argument is in ST0, not on the stack.
@@ -70,8 +67,8 @@ def _ftol(os: Process, args: list[Value]) -> Value:
     return None if whole is None else whole & 0xFFFFFFFF
 
 
-@library("_local_unwind2", 2)
-def _local_unwind(os: Process, args: list[Value]) -> Value:
+@windows("_local_unwind2", 2)
+def _local_unwind(os: Windows, args: list[Value]) -> Value:
     """Leave the `try` blocks of a 32-bit frame down to a level (Wine: msvcrt/except_i386.c).
 
     ponytail: the level is set and the `__finally` blocks on the way are not run; run
@@ -87,9 +84,9 @@ def _local_unwind(os: Process, args: list[Value]) -> Value:
     return 0
 
 
-@library("_initterm", 2)
-@library("_initterm_e", 2)
-def _initterm(os: Process, args: list[Value]) -> Value:
+@windows("_initterm", 2)
+@windows("_initterm_e", 2)
+def _initterm(os: Windows, args: list[Value]) -> Value:
     """Call each function of a table of start-up functions, as the C runtime does."""
     first, last = args
     if first is None or last is None or not first <= last < first + 0x4000:

@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import partial
 
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation.os.process import Process, library
 from ouroboros.emulation.os.windows.declare import (
     INSUFFICIENT_BUFFER,
     INVALID_HANDLE,
@@ -170,12 +169,11 @@ def _module_information(os: Windows, args: list[Value]) -> Value:
     return 1
 
 
-def _module_held(os: Process, args: list[Value], wide: bool) -> Value:
+def _module_held(os: Windows, args: list[Value], wide: bool) -> Value:
     """A library's base only when it is already loaded; else nothing and error 126.
 
     Follows Wine's dlls/kernelbase/loader.c (GetModuleHandleExW): no library is loaded.
     """
-    assert isinstance(os, Windows)
     if not args[0]:
         return int(os.analysis.program.meta("base", 0))
     name = os.text(args[0], wide)
@@ -187,8 +185,7 @@ def _module_held(os: Process, args: list[Value], wide: bool) -> Value:
     return base or 0
 
 
-def _module(os: Process, args: list[Value], wide: bool) -> Value:
-    assert isinstance(os, Windows)
+def _module(os: Windows, args: list[Value], wide: bool) -> Value:
     if not args[0]:
         return int(os.analysis.program.meta("base", 0))
     name = os.text(args[0], wide)
@@ -198,14 +195,13 @@ def _module(os: Process, args: list[Value], wide: bool) -> Value:
 # A name is read as the function's own kind of text: a wide name read as a narrow one is
 # its first letter.
 for _wide, _kind in ((False, "A"), (True, "W")):
-    library("GetModuleHandle" + _kind, 1)(partial(_module_held, wide=_wide))
-    library("LoadLibrary" + _kind, 1)(partial(_module, wide=_wide))
-    library("LoadLibraryEx" + _kind, 3)(partial(_module, wide=_wide))
+    windows("GetModuleHandle" + _kind, 1)(partial(_module_held, wide=_wide))
+    windows("LoadLibrary" + _kind, 1)(partial(_module, wide=_wide))
+    windows("LoadLibraryEx" + _kind, 3)(partial(_module, wide=_wide))
 
 
-@library("GetProcAddress", 2)
-def _function(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+@windows("GetProcAddress", 2)
+def _function(os: Windows, args: list[Value]) -> Value:
     name = os.text(args[1])
     if name is None:
         return None  # asked for by number, which only the real library can answer

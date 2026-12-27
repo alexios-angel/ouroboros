@@ -6,7 +6,7 @@ import struct
 
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.memory import EXECUTE, READ, WRITE
-from ouroboros.emulation.os.process import HEAP, Process, library
+from ouroboros.emulation.os.process import HEAP
 from ouroboros.emulation.os.windows.declare import (
     INVALID_PARAMETER,
     fail,
@@ -113,7 +113,7 @@ windows("VirtualQuery", 3)(_queried)
 windows("VirtualQueryEx", 4)(lambda os, args: _queried(os, args[1:]))
 
 
-def _placed(os: Process, address: Value, size: Value, kind: Value) -> Value:
+def _placed(os: Windows, address: Value, size: Value, kind: Value) -> Value:
     """Memory at an address of the program's choosing: that address, or none at all.
 
     Windows never answers with another address than the one asked for (Wine's
@@ -121,7 +121,6 @@ def _placed(os: Process, address: Value, size: Value, kind: Value) -> Value:
     of 64 KiB, and committing alone succeeds only over memory already there. A loader
     that asks for its image's own base relies on this to know whether to relocate.
     """
-    assert isinstance(os, Windows)
     if not address:
         return os.allocate(size, whole=True)
     if size is None or kind is None:
@@ -142,25 +141,24 @@ def _placed(os: Process, address: Value, size: Value, kind: Value) -> Value:
     return start
 
 
-@library("VirtualAlloc", 4)
-def _virtual_alloc(os: Process, args: list[Value]) -> Value:
+@windows("VirtualAlloc", 4)
+def _virtual_alloc(os: Windows, args: list[Value]) -> Value:
     return _placed(os, args[0], args[1], args[2])
 
 
-@library("VirtualAllocEx", 5)
-def _virtual_alloc_ex(os: Process, args: list[Value]) -> Value:
+@windows("VirtualAllocEx", 5)
+def _virtual_alloc_ex(os: Windows, args: list[Value]) -> Value:
     return _placed(os, args[1], args[2], args[3])
 
 
-@library("LocalAlloc", 2)
-@library("GlobalAlloc", 2)
-def _local_alloc(os: Process, args: list[Value]) -> Value:
+@windows("LocalAlloc", 2)
+@windows("GlobalAlloc", 2)
+def _local_alloc(os: Windows, args: list[Value]) -> Value:
     return os.allocate(args[1])
 
 
 @native("NtAllocateVirtualMemory")
-def _nt_allocate(os: Process, args: list[Value]) -> Value:
-    assert isinstance(os, Windows)
+def _nt_allocate(os: Windows, args: list[Value]) -> Value:
     _, base, _, size, kind, _ = args
     wanted = None if not size else int.from_bytes(os.engine.read(size, os.word), "little")
     asked = int.from_bytes(os.engine.read(base, os.word), "little") if base else 0
@@ -174,15 +172,14 @@ def _nt_allocate(os: Process, args: list[Value]) -> Value:
 quiet({"VirtualFree": 3, "FlushInstructionCache": 3, "VirtualProtectEx": 5}, 1)
 
 
-@library("VirtualProtect", 4)
-def _virtual_protect(os: Process, args: list[Value]) -> Value:
+@windows("VirtualProtect", 4)
+def _virtual_protect(os: Windows, args: list[Value]) -> Value:
     """Memory made executable is remembered, so running it later is not called odd.
 
     ponytail: a protection that lets code run is given to the whole region the address
     is in, the old protection is told as read-write or all three, and taking a right
     away does nothing. Keep protections by page when a sample depends on a fault.
     """
-    assert isinstance(os, Windows)
     region = None if args[0] is None else os.engine.memory.region_at(args[0])
     if args[0] is None or args[2] is None:
         return None

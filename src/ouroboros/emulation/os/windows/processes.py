@@ -10,7 +10,6 @@ import struct
 from collections.abc import Callable
 
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation.os.process import Process, library
 from ouroboros.emulation.os.threads import Waitable
 from ouroboros.emulation.os.windows.declare import (
     INSUFFICIENT_BUFFER,
@@ -310,35 +309,35 @@ both("GetProcessImageFileName", 3)(_native_image)
 both("K32GetProcessImageFileName", 3)(_native_image)
 
 
-@library("GetCurrentProcessId", 0)
-def _own_process(_os: Process, _args: list[Value]) -> Value:
+@windows("GetCurrentProcessId", 0)
+def _own_process(_os: Windows, _args: list[Value]) -> Value:
     return hide.PID
 
 
-@library("GetCurrentThreadId", 0)
-def _own_thread(os: Process, _args: list[Value]) -> Value:
+@windows("GetCurrentThreadId", 0)
+def _own_thread(os: Windows, _args: list[Value]) -> Value:
     running = os.threads.current
     return os.main_thread if running is None else running.id
 
 
-@library("GetCurrentProcess", 0)
-def _current_process(os: Process, _args: list[Value]) -> Value:
+@windows("GetCurrentProcess", 0)
+def _current_process(os: Windows, _args: list[Value]) -> Value:
     return (1 << (8 * os.word)) - 1
 
 
-@library("GetCommandLineA", 0)
-def _command_line(os: Process, _args: list[Value]) -> Value:
+@windows("GetCommandLineA", 0)
+def _command_line(os: Windows, _args: list[Value]) -> Value:
     return PARAMETERS + 0x800
 
 
-@library("GetCommandLineW", 0)
-def _command_line_wide(_os: Process, _args: list[Value]) -> Value:
+@windows("GetCommandLineW", 0)
+def _command_line_wide(_os: Windows, _args: list[Value]) -> Value:
     return PARAMETERS + 0x100
 
 
-@library("ExitProcess", 1)
-@library("TerminateProcess", 2)
+@windows("ExitProcess", 1)
+@windows("TerminateProcess", 2)
 @native("NtTerminateProcess")
-def _exit_process(os: Process, args: list[Value]) -> Value:
+def _exit_process(os: Windows, args: list[Value]) -> Value:
     os.engine.stop(f"the program exited with {os.show(args[-1])}")
     return 0

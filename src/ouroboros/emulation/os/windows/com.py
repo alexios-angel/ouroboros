@@ -26,7 +26,6 @@ from itertools import pairwise
 from typing import NamedTuple
 
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation.os.process import library
 from ouroboros.emulation.os.windows.declare import Model, quiet, windows
 from ouroboros.emulation.os.windows.model import WIDE, Windows
 from ouroboros.emulation.vm import Value
@@ -354,15 +353,15 @@ for _interface in INTERFACES:
         elif _slot.name.startswith(("put_", "Set")) and _slot.count > 1:
             windows(_name, _slot.count)(_sets(_slot))
         else:
-            library(_name, _slot.count)(lambda _os, _args: NOT_IMPLEMENTED)
+            windows(_name, _slot.count)(lambda _os, _args: NOT_IMPLEMENTED)
     # The three every interface has answer as an object nobody else holds would.
-    library(f"{_interface}::AddRef", 1)(lambda _os, _args: 2)
-    library(f"{_interface}::Release", 1)(lambda _os, _args: 1)
+    windows(f"{_interface}::AddRef", 1)(lambda _os, _args: 2)
+    windows(f"{_interface}::Release", 1)(lambda _os, _args: 1)
     windows(f"{_interface}::QueryInterface", 3)(_query)
     if "IDispatch" in _line(_interface):
         # ponytail: no type information and no calls by name (`Invoke`); a program that
         # binds late is told the name is unknown. Add dispatch ids when one is met.
-        library(f"{_interface}::GetIDsOfNames", 6)(lambda _os, _args: UNKNOWN_NAME)
+        windows(f"{_interface}::GetIDsOfNames", 6)(lambda _os, _args: UNKNOWN_NAME)
 
         @windows(f"{_interface}::GetTypeInfoCount", 2)
         def _no_type_information(os: Windows, args: list[Value]) -> Value:
@@ -609,13 +608,13 @@ def _save_link(os: Windows, args: list[Value]) -> Value:
     return 0
 
 
-library("IPersistFile::Load", 3)(lambda _os, _args: NO_FILE)
-library("IShellLinkW::Resolve", 3)(lambda _os, _args: NO_FILE)
+windows("IPersistFile::Load", 3)(lambda _os, _args: NO_FILE)
+windows("IShellLinkW::Resolve", 3)(lambda _os, _args: NO_FILE)
 
 
 # The task scheduler: a task is built from objects, and registering it is the line.
 
-library("ITaskService::Connect", 5)(lambda _os, _args: 0)
+windows("ITaskService::Connect", 5)(lambda _os, _args: 0)
 
 
 @method("ITaskFolder::GetTask")

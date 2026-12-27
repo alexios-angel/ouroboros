@@ -5,7 +5,6 @@ from __future__ import annotations
 import struct
 
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation.os.process import Process, library
 from ouroboros.emulation.os.windows.declare import (
     ENVVAR_NOT_FOUND,
     INSUFFICIENT_BUFFER,
@@ -143,16 +142,15 @@ for _name in ("Wow64DisableWow64FsRedirection", "Wow64RevertWow64FsRedirection")
 SET_WALLPAPER = 0x14
 
 
-@library("SystemParametersInfoA", 4)
-@library("SystemParametersInfoW", 4)
-def _parameters(os: Process, args: list[Value]) -> Value:
+@windows("SystemParametersInfoA", 4)
+@windows("SystemParametersInfoW", 4)
+def _parameters(os: Windows, args: list[Value]) -> Value:
     """A desktop setting read or changed (Wine: win32u/sysparams.c).
 
     ponytail: only setting the wallpaper is answered, since that is what a defender
     wants to see; every other setting is nobody knows. Add a table of settings when a
     program reads one and acts on it.
     """
-    assert isinstance(os, Windows)
     action, _, value, _ = args
     if action != SET_WALLPAPER:
         return None
