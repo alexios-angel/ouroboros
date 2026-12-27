@@ -14,7 +14,7 @@ from ouroboros.core.registry import register_emitter
 @register_emitter
 class MlirPrinter(CodeEmitter):
     name = "mlir"
-    reads = ("high", "jvm", "pybc", "tree")
+    reads = ("high", "jvm", "java", "pybc", "tree")
 
     def emit(self, module: ModuleOp, context: object) -> str:
         out = io.StringIO()

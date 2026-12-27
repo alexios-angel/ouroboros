@@ -45,3 +45,8 @@ def test_the_lists_written_out_whole_keep_one_order() -> None:
     left = iter(ABSTRACT_PASSES)
     assert all(name in left for name in HIGH_PASSES)
     assert not set(DEFAULT_PASSES) & set(ABSTRACT_PASSES)
+
+
+def test_the_ir_of_every_front_end_can_be_printed() -> None:
+    gives = {registry.get("frontends", name).gives for name in registry.names("frontends")}
+    assert gives <= set(registry.get("emitters", "mlir").reads)
