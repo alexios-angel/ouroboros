@@ -43,6 +43,10 @@ packages = ["src/ouroboros"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "--strict-markers --strict-config"
+# Python itself hides the second: the tests leave it to the garbage collector to close the
+# projects they open.
+filterwarnings = ["error", "ignore::ResourceWarning"]
 
 [tool.ruff]
 line-length = 100

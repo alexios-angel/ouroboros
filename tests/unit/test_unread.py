@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from tests.unit.test_results import BASE, loaded
-from xdsl.dialects.test import TestOp
+from xdsl.dialects.test import TestOp as AnyOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.dialects.pcode import ConstOp, compute
@@ -31,7 +31,7 @@ def needs_of(*ops: Operation) -> dict[SSAValue, int]:
     the last one's result is read."""
     start = ConstOp.of(0, 4)
     low = compute(OPCODE_NUMBERS["SUBPIECE"], [ops[-1].results[0], start.result], 1)
-    reader = TestOp(operands=[low.results[0]])
+    reader = AnyOp(operands=[low.results[0]])
     return demands(Region(Block([*ops, start, low, reader])))
 
 
