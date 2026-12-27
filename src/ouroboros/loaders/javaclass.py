@@ -12,9 +12,9 @@ from __future__ import annotations
 import json
 import struct
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
@@ -60,12 +60,19 @@ NAMES = _names()
 OPCODE = {name: number for number, name in enumerate(NAMES)}
 assert len(NAMES) == 202 and OPCODE["goto"] == 167 and OPCODE["invokevirtual"] == 182
 
-# Operands that are a local variable's number, a constant-pool index, or a jump offset.
-LOCALS = {"iload", "lload", "fload", "dload", "aload", "istore", "lstore", "fstore", "dstore",
-          "astore", "ret"}  # fmt: skip
+# What follows an instruction's opcode, by the layout it is kept in: numbers that are shown as
+# they are, among them that of a local variable; a place in the constant pool, with what comes
+# after it; and how far it jumps.
+NUMBERS = {f"{kind}{way}": ">B" for kind in "ilfda" for way in ("load", "store")}
+NUMBERS |= {"ret": ">B", "newarray": ">B", "bipush": ">b", "sipush": ">h", "iinc": ">Bb"}
 POOLED = {"ldc_w", "ldc2_w", "getstatic", "putstatic", "getfield", "putfield",
           "invokevirtual", "invokespecial", "invokestatic", "new", "anewarray", "checkcast",
           "instanceof"}  # fmt: skip
+PLACES = dict.fromkeys(POOLED, ">H") | {"ldc": ">B", "multianewarray": ">HB"}
+PLACES |= {"invokeinterface": ">H2x", "invokedynamic": ">H2x"}
+BRANCHES = {name for name in NAMES if name.startswith("if")}
+JUMPS = dict.fromkeys(BRANCHES | {"goto", "jsr"}, ">h") | {"goto_w": ">i", "jsr_w": ">i"}
+LAYOUTS = NUMBERS | PLACES | JUMPS
 # The Java machine's own way of sharing: every object has a monitor, threads
 # are objects that are started, and another program is started through the
 # runtime. What each tells a reader, in a few plain words.
@@ -87,8 +94,15 @@ STARTS = {
     "java/lang/Runtime.exec": "starts another program",
     "java/lang/ProcessBuilder.start": "starts another program",
 }
-BRANCHES = {name for name in NAMES if name.startswith("if")} | {"goto", "jsr"}
 INVOKES = {"invokevirtual", "invokespecial", "invokestatic", "invokeinterface"}
+# What an instruction does to the way through its method: the letter `Instruction` has for it,
+# and whether the next instruction can come after it.
+FLOWS = (
+    dict.fromkeys(INVOKES | {"invokedynamic"}, ("c", True))
+    | dict.fromkeys(BRANCHES | {"jsr", "jsr_w"}, ("b", True))
+    | dict.fromkeys(("goto", "goto_w", "tableswitch", "lookupswitch"), ("j", False))
+    | dict.fromkeys({n for n in NAMES if n.endswith("return")} | {"athrow", "ret"}, ("r", False))
+)
 ARRAYS = {4: "boolean", 5: "char", 6: "float", 7: "double", 8: "byte", 9: "short", 10: "int",
           11: "long"}  # fmt: skip
 
@@ -180,97 +194,89 @@ def pool_of(reader: Reader) -> Pool:
     return pool
 
 
+def _read(layout: str, code: bytes, at: int) -> tuple[int, ...]:
+    if at + struct.calcsize(layout) > len(code):
+        raise LoaderError("an instruction runs past the end of its method")
+    return struct.unpack_from(layout, code, at)
+
+
+def _mnemonic(code: bytes, at: int) -> str:
+    (number,) = _read(">B", code, at)
+    if number >= len(NAMES):
+        raise LoaderError(f"unknown opcode {number:#x}")
+    return NAMES[number]
+
+
+class _Operands(NamedTuple):
+    """What an instruction has after its opcode: how it is written, where the instruction
+    ends, where it may jump to, and the text of the string it names."""
+
+    text: str
+    end: int
+    targets: tuple[int, ...] = ()
+    string: str | None = None
+
+
+def _switch(name: str, code: bytes, start: int) -> _Operands:
+    """A table is a low and a high bound and one offset a value; a lookup is a count and then
+    a key and an offset a case."""
+    at = start + 1
+    at += -at % 4
+    if name == "tableswitch":
+        low, high = _read(">ii", code, at + 4)
+        count = high - low + 1
+        end = at + 12 + 4 * count
+    else:
+        (count,) = _read(">i", code, at + 4)
+        end = at + 8 + 8 * count
+    if not 0 <= count <= len(code):
+        raise LoaderError("a switch has more cases than its method has bytes")
+    if end > len(code):
+        raise LoaderError("an instruction runs past the end of its method")
+    cases, default = switch_cases(code, start)
+    return _Operands(f"{count} cases", end, (*dict.fromkeys(to for _, to in cases), default))
+
+
+def _operands(name: str, code: bytes, start: int, pool: Pool) -> _Operands:
+    at = start + 1
+    if name.endswith("switch"):
+        return _switch(name, code, start)
+    if name == "wide":
+        name = _mnemonic(code, at)
+        layout = ">Hh" if name == "iinc" else ">H"
+        numbers = _read(layout, code, at + 1)
+        return _Operands(f"{name} {_spaced(numbers)}", at + 1 + struct.calcsize(layout))
+    layout = LAYOUTS.get(name, "")
+    end = at + struct.calcsize(layout)
+    numbers = _read(layout, code, at)
+    if name in PLACES:
+        index, *rest = numbers
+        return _Operands(_spaced((pool.text(index), *rest)), end, string=pool.string(index))
+    if name in JUMPS:
+        target = start + numbers[0]
+        return _Operands(str(target), end, (target,))
+    if name == "newarray":
+        return _Operands(ARRAYS.get(numbers[0], str(numbers[0])), end)
+    return _Operands(_spaced(numbers), end)
+
+
+def _spaced(parts: Iterable[object]) -> str:
+    return " ".join(map(str, parts))
+
+
 def decoded(code: bytes, pool: Pool, owner: str) -> Iterator[Instruction]:
     """The instructions of one method. `owner` is its class, for calls within the file."""
     at = 0
-
-    def signed(layout: str, where: int) -> int:
-        if where + struct.calcsize(layout) > len(code):
-            raise LoaderError("an instruction runs past the end of its method")
-        return int(struct.unpack_from(layout, code, where)[0])
-
     while at < len(code):
-        start = at
-        number = code[at]
-        if number >= len(NAMES):
-            raise LoaderError(f"unknown opcode {number:#x}")
-        name = NAMES[number]
-        at += 1
-        argument, flow, falls = "", "", True
-        targets: tuple[int, ...] = ()
-        calls = None
-        string = None
-        if name == "wide":
-            name = NAMES[signed(">B", at)]
-            argument = str(signed(">H", at + 1))
-            at += 3
-            if name == "iinc":
-                argument += f" {signed('>h', at)}"
-                at += 2
-            name = f"wide {name}"
-        elif name in LOCALS or name == "bipush":
-            argument = str(signed(">b" if name == "bipush" else ">B", at))
-            at += 1
-        elif name == "sipush":
-            argument = str(signed(">h", at))
-            at += 2
-        elif name == "ldc" or name in POOLED:
-            index = signed(">B" if name == "ldc" else ">H", at)
-            at += 1 if name == "ldc" else 2
-            argument, string = pool.text(index), pool.string(index)
-        elif name in ("invokeinterface", "invokedynamic"):
-            argument = pool.text(signed(">H", at))
-            at += 4
-        elif name == "iinc":
-            argument = f"{signed('>B', at)} {signed('>b', at + 1)}"
-            at += 2
-        elif name == "newarray":
-            kind = signed(">B", at)
-            argument = ARRAYS.get(kind, str(kind))
-            at += 1
-        elif name == "multianewarray":
-            argument = f"{pool.text(signed('>H', at))} {signed('>B', at + 2)}"
-            at += 3
-        elif name in BRANCHES or name in ("ifnull", "ifnonnull"):
-            targets = (start + signed(">h", at),)
-            at += 2
-        elif name in ("goto_w", "jsr_w"):
-            targets = (start + signed(">i", at),)
-            at += 4
-        elif name in ("tableswitch", "lookupswitch"):
-            at += -at % 4
-            default = start + signed(">i", at)
-            # A table is a low and a high bound and one offset a value; a lookup
-            # is a count and then a key and an offset a case.
-            table = name == "tableswitch"
-            count = (
-                signed(">i", at + 8) - signed(">i", at + 4) + 1 if table else signed(">i", at + 4)
-            )
-            if not 0 <= count <= len(code):
-                raise LoaderError("a switch has more cases than its method has bytes")
-            step = 4 if table else 8
-            jumps = [start + signed(">i", at + 12 + step * n) for n in range(count)]
-            targets = (*dict.fromkeys(jumps), default)
-            argument = f"{count} cases"
-            at += 12 + 4 * count if table else 8 + 8 * count
-        if name in INVOKES or name == "invokedynamic":
-            flow, calls = "c", argument if name != "invokedynamic" else None
-        elif targets:
-            always = name in ("goto", "goto_w", "tableswitch", "lookupswitch")
-            flow, falls = ("j", False) if always else ("b", True)
-            if not name.endswith("switch"):
-                argument = str(targets[0])
-        elif name.endswith("return") or name in ("athrow", "ret"):
-            flow, falls = "r", False
-        if at > len(code):
-            raise LoaderError("an instruction runs past the end of its method")
+        start, name = at, _mnemonic(code, at)
+        argument, at, targets, string = _operands(name, code, start, pool)
         if any(not 0 <= target < len(code) for target in targets):
             raise LoaderError(f"{owner}: a jump leaves its method")
+        flow, falls = FLOWS.get(name, ("", True))
+        calls = argument if name in INVOKES else None
+        told = MONITORS.get(name) or (calls and STARTS.get(calls.split(":")[0])) or None
         text = f"{name} {argument}".strip()
-        told = MONITORS.get(name) or (calls and STARTS.get(calls.split(":")[0]))
-        yield Instruction(
-            start, at - start, text, flow, falls, targets, calls, string, told or None
-        )
+        yield Instruction(start, at - start, text, flow, falls, targets, calls, string, told)
 
 
 def switch_cases(code: bytes, start: int) -> tuple[list[tuple[int, int]], int]:
