@@ -38,6 +38,8 @@ from ouroboros.passes.context import FunctionContext
 
 INT = clike.IntType.of(32, True)
 VOID = clike.PointerType(clike.VoidType())
+# In bytes.
+WIDEST_ADDRESS = 8
 BYTES = clike.PointerType(clike.IntType.of(8))
 # Operators whose low bits depend on the low bits of their sides alone.
 LOW = frozenset({"+", "-", "*", "&", "|", "^"})
@@ -206,8 +208,10 @@ def header_type(text: str, letter: str) -> Attribute:
     if letter[:1] == "f":
         return clike.NamedType(name, clike.FloatType.of(8 * int(letter[1:])))
     if letter[:1] == "p":
-        # A list of arguments that vary.
-        return VOID
+        # The address of a function, by a name of the header's: `__compar_fn_t`. What is more
+        # than an address, such as a list of arguments that vary, is handed over by its own.
+        shown = name if int(letter[1:]) <= WIDEST_ADDRESS else StringAttr("void *")
+        return clike.NamedType(shown, clike.PointerType(clike.NamedType(name, clike.VoidType())))
     return clike.VoidType() if text == "void" else clike.NamedType(name, clike.VoidType())
 
 
@@ -645,7 +649,8 @@ class Converter:
         kind = op.arguments[0].type
         inner = kind.pointee if isinstance(kind, clike.PointerType) else None
         if not isinstance(inner, clike.FunctionType):
-            taken = [value.type for value in op.arguments[1:]]
+            # C has no name for the type of code, of which only the address is passed.
+            taken = [VOID if one.type == CODE else one.type for one in op.arguments[1:]]
             inner = clike.FunctionType(op.result.type, ArrayAttr(taken))
             cast = op.arguments[0].owner
             if isinstance(cast, clike.CastOp):

@@ -1,5 +1,5 @@
-"""Small programs in C, written anew from their source: gcc takes what is written, and it
-prints what the program as it was printed."""
+"""Small programs in C, written anew from their source or from what gcc makes of it: gcc takes
+what is written, and it prints what the program as it was printed."""
 
 import subprocess
 from pathlib import Path
@@ -20,6 +20,22 @@ PROGRAMS = {
     "names that differ in what does not show": """
         int a\u200b = 3, a\u200c = 4;
         int main(void) { printf("%d", a\u200b * 10 + a\u200c); return 0; }""",
+    "the address of a function handed to one that is called through a pointer": """
+        typedef long (*F)(); static long one(F a, long b) { return b + 1; }
+        static long run(F a, F b, long n) { return b(a, n) - a(0, n) * 2; }
+        int main(void) { F t[1] = {(F)run}; printf("%ld", t[0](one, one, 20L)); return 0; }""",
+}
+
+
+# Read from what gcc makes of them.
+BUILT = {
+    "functions of the program's own handed to the library": """
+        static int seen; static void on(int n) { seen += n; }
+        static int by(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+        int main(void) {
+            int t[5] = {3, 1, 2, 9, 4};
+            signal(SIGUSR1, on); raise(SIGUSR1); qsort(t, 5, sizeof *t, by);
+            printf("%d %d %d", t[0], t[4], seen == SIGUSR1); return 0; }""",
 }
 # What newer releases of gcc refuse outright.
 STRICT = ("-Werror=incompatible-pointer-types", "-Werror=int-conversion")
@@ -51,3 +67,14 @@ def rewritten(folder: Path, name: str) -> str:
 def test_a_program_written_anew_does_what_it_did(tmp_path: Path, what: str) -> None:
     (tmp_path / "was.c").write_text(HEAD + PROGRAMS[what])
     assert rewritten(tmp_path, "was.c") == printed(tmp_path, "was") != ""
+
+
+@needs_gcc
+@pytest.mark.parametrize("level", ["-O0", "-O2"])
+@pytest.mark.parametrize("what", BUILT)
+def test_a_built_program_written_anew_does_what_it_did(
+    tmp_path: Path, what: str, level: str
+) -> None:
+    (tmp_path / "was.c").write_text(HEAD + BUILT[what])
+    was = printed(tmp_path, "was", level)
+    assert rewritten(tmp_path, "was") == was != ""
