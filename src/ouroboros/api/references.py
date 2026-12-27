@@ -14,14 +14,9 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ouroboros.analysis.session import WINDOW
-from ouroboros.sleigh.decoder import (
-    Noted,
-    constant,
-    decode,
-    operand_handles,
-    operand_marks,
-    operand_objects,
-)
+from ouroboros.sleigh.decoder import decode
+from ouroboros.sleigh.flows import Noted
+from ouroboros.sleigh.operands import constant, operand_handles, operand_marks, operand_objects
 from ouroboros.sleigh.types import (
     BRANCH,
     BRANCHIND,
@@ -40,8 +35,10 @@ from ouroboros.sleigh.types import (
 
 if TYPE_CHECKING:
     from ouroboros.api.flat import FlatProgramAPI
-    from ouroboros.sleigh.decoder import Decoded, FlowFlag, Scalar, State
+    from ouroboros.sleigh.decoder import Decoded, State
+    from ouroboros.sleigh.flows import FlowFlag
     from ouroboros.sleigh.language import Language
+    from ouroboros.sleigh.operands import Scalar
 
 
 class RefType(enum.Enum):

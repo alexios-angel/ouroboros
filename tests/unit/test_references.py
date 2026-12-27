@@ -30,7 +30,8 @@ from ouroboros.api.references import (
     flow_type,
 )
 from ouroboros.api.symbols import Reference
-from ouroboros.sleigh.decoder import _HANDLE, _NEXT2, FlowFlag, Noted, decode
+from ouroboros.sleigh.decoder import _HANDLE, _NEXT2, decode
+from ouroboros.sleigh.flows import FlowFlag, Noted
 from ouroboros.sleigh.types import (
     BRANCH,
     BRANCHIND,

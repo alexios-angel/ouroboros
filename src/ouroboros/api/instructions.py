@@ -16,7 +16,7 @@ from ouroboros.api.java_collections import HashSet
 from ouroboros.api.references import OperandType, RefType
 from ouroboros.api.symbols import Reference
 from ouroboros.db.program import InstructionRow
-from ouroboros.sleigh import decoder
+from ouroboros.sleigh import operands
 from ouroboros.sleigh.types import (
     BRANCH,
     CALL,
@@ -342,7 +342,7 @@ class Instruction(
         found = self._decoding.objects
         return [self._object(one) for one in found[index]] if 0 <= index < len(found) else []
 
-    def _object(self, thing: decoder.Scalar | int | str) -> Any:
+    def _object(self, thing: operands.Scalar | int | str) -> Any:
         if isinstance(thing, str):
             return self._program._register(thing)
         if isinstance(thing, int):
@@ -354,11 +354,11 @@ class Instruction(
         return "0x" + self._at(offset).toString(False)
 
     def getDefaultOperandRepresentation(self, index: int) -> str:
-        texts = decoder.operand_texts(self._decoding.decoded, self._address_text)
+        texts = operands.operand_texts(self._decoding.decoded, self._address_text)
         return texts[index] if 0 <= index < len(texts) else "<UNSUPPORTED>"
 
     def toString(self) -> str:
-        return decoder.instruction_text(self._decoding.decoded, self._address_text)
+        return operands.instruction_text(self._decoding.decoded, self._address_text)
 
     __str__ = toString
 

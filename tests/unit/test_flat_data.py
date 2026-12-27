@@ -42,7 +42,8 @@ from ouroboros.core.registry import registry
 from ouroboros.db.program import InstructionRow, ProgramDB, Segment
 from ouroboros.db.schema import MIGRATIONS
 from ouroboros.loaders.common import load_binary
-from ouroboros.sleigh.decoder import DecodeError, Scalar
+from ouroboros.sleigh.decoder import DecodeError
+from ouroboros.sleigh.operands import Scalar
 
 
 def loaded(

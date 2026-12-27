@@ -14,7 +14,8 @@ from ouroboros.api.flat_data import Data
 from ouroboros.api.flat_memory import FlatMemory
 from ouroboros.api.offsets import MASK64, java_long
 from ouroboros.db.program import InstructionRow
-from ouroboros.sleigh.decoder import Scalar, decode, operand_objects
+from ouroboros.sleigh.decoder import decode
+from ouroboros.sleigh.operands import Scalar, operand_objects
 
 if TYPE_CHECKING:
     from ouroboros.api.flat import FlatProgramAPI

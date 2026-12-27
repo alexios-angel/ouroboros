@@ -13,14 +13,8 @@ from typing import Any
 import pytest
 
 from ouroboros.api.addresses import Address, AddressSpace
-from ouroboros.sleigh.decoder import (
-    DecodeError,
-    Language,
-    Scalar,
-    decode,
-    instruction_text,
-    operand_objects,
-)
+from ouroboros.sleigh.decoder import DecodeError, Language, decode
+from ouroboros.sleigh.operands import Scalar, instruction_text, operand_objects
 from ouroboros.sleigh.specs import psla_path
 
 GOLDEN = Path(__file__).resolve().parents[1] / "corpus" / "golden" / "operands"
