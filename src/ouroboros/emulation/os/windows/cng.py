@@ -107,7 +107,9 @@ def _set(os: Windows, handle: Value, name_at: int, at: int, count: int, _flags: 
 
 
 @cng("BCryptGetProperty", 6)
-def _get(os: Windows, handle: Value, name_at: int, at: Value, room: int, got: Value, _f: Value):
+def _get(
+    os: Windows, handle: Value, name_at: int, at: Value, room: int, got: Value, _f: Value
+) -> Value:
     thing = os.store.crypto[handle or 0]
     name = os.text(name_at, wide=True)
     digest = DIGESTS.get(getattr(thing, "name", ""), getattr(thing, "algorithm", 0))
@@ -148,7 +150,7 @@ def _generate(
     secret: int,
     count: int,
     _f: Value,
-):
+) -> Value:
     return _key(os, provider, at, os.engine.read(secret, count))
 
 
@@ -164,7 +166,7 @@ def _import(
     blob_at: int,
     count: int,
     _f: Value,
-):
+) -> Value:
     """A plain key in a `KeyDataBlob`: twelve bytes of header, the last four its length."""
     blob = os.engine.read(blob_at, count)
     if os.text(kind_at, wide=True) != "KeyDataBlob" or len(blob) < 12:
@@ -231,7 +233,7 @@ def _create(
     secret: Value,
     count: Value,
     _f: Value,
-):
+) -> Value:
     """A hash, keyed when its provider was opened for HMAC; a plain provider takes no
     notice of a secret (Wine's `dlls/bcrypt/bcrypt_main.c`)."""
     made = os.store.crypto[provider or 0]

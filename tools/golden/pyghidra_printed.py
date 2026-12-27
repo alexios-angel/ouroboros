@@ -29,7 +29,7 @@ def main() -> None:
     parser.add_argument("launch", nargs=argparse.REMAINDER, help="the launcher's arguments")
     args = parser.parse_args()
     sys.argv = ["ghidra_launch", *args.launch]
-    with open(args.printed, "w") as sys.stdout:
+    with Path(args.printed).open("w") as sys.stdout:
         runpy.run_module("pyghidra.ghidra_launch", run_name="__main__")
 
 

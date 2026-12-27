@@ -4,10 +4,12 @@ The format is one of `ouro export`'s (c, ascii, html, json, sarif, ihex); both a
 from the script's arguments, or from ExportProgram.properties.
 """
 
+from pathlib import Path
+
 from ouroboros.api.export import FORMATS, write
 from ouroboros.api.script import running
 
 script = running()
 format = script.askChoice("Export", "format", list(FORMATS))
-with open(script.askString("Export", "file"), "w", encoding="utf-8") as out:
+with Path(script.askString("Export", "file")).open("w", encoding="utf-8") as out:
     write(script.api.analysis, format, out, pipeline=script.api.pipeline)

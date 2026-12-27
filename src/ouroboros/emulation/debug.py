@@ -61,7 +61,9 @@ Changes are made to the model only, never to the file, and hold from the step th
 
 
 class Debugger:
-    def __init__(self, engine: Engine, process: Process, entry: int, steps: int = 1_000_000):
+    def __init__(
+        self, engine: Engine, process: Process, entry: int, steps: int = 1_000_000
+    ) -> None:
         self.engine, self.process = engine, process
         self.program = engine.analysis.program
         self.pc = entry

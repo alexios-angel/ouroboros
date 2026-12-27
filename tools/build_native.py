@@ -62,7 +62,7 @@ def put(made: str, built: Path) -> None:
     target = Path(os.environ.get("CARGO_TARGET_DIR", WORKSPACE / "target"))
     scratch = built.with_suffix(".new")
     shutil.copy2(target / "release" / made, scratch)
-    os.replace(scratch, built)
+    scratch.replace(built)
 
 
 def rust_sources() -> list[Path]:

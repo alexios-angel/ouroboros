@@ -298,8 +298,8 @@ class Builder(Bean, java="ghidra.app.util.importer.ProgramLoader$Builder"):
         """The program the load saved as `saved`, moved to a folder of its own and opened."""
         work = Path(tempfile.mkdtemp(prefix="ouro-"))
         name = saved.name.removesuffix(SUFFIX)
-        os.replace(saved.with_suffix(""), work / name)
-        os.replace(saved, work / saved.name)
+        saved.with_suffix("").replace(work / name)
+        saved.replace(work / saved.name)
         api = Flat(work / saved.name)
         api.program.set_meta("name", name)
         api.program.commit()

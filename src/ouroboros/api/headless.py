@@ -27,7 +27,6 @@ import fnmatch
 import glob
 import json
 import math
-import os
 import shutil
 import sqlite3
 import sys
@@ -416,7 +415,8 @@ class Run:
         if given.exists():
             return [given]
         # A pattern the shell left as it is, as one on Windows does.
-        found = sorted(Path(one) for one in glob.glob(str(given)))
+        # `Path.glob` takes no pattern that begins at the root.
+        found = sorted(Path(one) for one in glob.glob(str(given)))  # noqa: PTH207
         if not found:
             self.fail(f"import: there is no {given}")
         return found
@@ -623,8 +623,8 @@ class Run:
                 return
             remove(target)
         target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(work / name, target.with_suffix(""))
-        os.replace(work / (name + SUFFIX), target)
+        (work / name).replace(target.with_suffix(""))
+        (work / (name + SUFFIX)).replace(target)
         self.saved.append(target)
         self.log(f"import: saved {where}")
 
@@ -676,7 +676,7 @@ class Run:
                 elif self.args.read_only or current.api.currentProgram.temporary:
                     self.log(f"process: the changes to {where} are not saved")
                 else:
-                    os.replace(copy, path)
+                    copy.replace(path)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import cast
 
 import ouroboros.emulation.os.windows.hide as hide
-from ouroboros.emulation.os.process import Process, library
+from ouroboros.emulation.os.process import Process, Service, library
 from ouroboros.emulation.os.windows.model import NATIVE, Windows, service
 from ouroboros.emulation.vm import Value
 
@@ -68,10 +68,10 @@ def encoded(text: str, wide: bool) -> bytes:
     return text.encode("utf-16-le") + b"\0\0" if wide else text.encode("cp1252", "replace") + b"\0"
 
 
-def native(name: str):
+def native(name: str) -> Callable[[Service], Service]:
     """A function that is both a kernel service and an export of the system library."""
 
-    def register(model):
+    def register(model: Service) -> Service:
         service(name, "Zw" + name[2:])(model)
         library(name, NATIVE[name])(model)
         library("Zw" + name[2:], NATIVE[name])(model)

@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import struct
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
@@ -222,10 +223,10 @@ def held(os: Process, handle: Value, kind: type) -> tuple[Windows, Any]:
     return os, thing
 
 
-def model(name: str, count: int):
+def model(name: str, count: int) -> Callable[[Callable[..., Value]], Callable[..., Value]]:
     """Register a model: 1, or 0 with the error set, or an unknown when it cannot tell."""
 
-    def wrap(function):
+    def wrap(function: Callable[..., Value]) -> Callable[..., Value]:
         def answered(os: Process, args: list[Value]) -> Value:
             try:
                 return function(os, *args)
@@ -291,7 +292,9 @@ library("BCryptGenRandom", 4)(lambda os, args: _random(os, args[1], args[2]) and
 
 
 @model("CryptCreateHash", 5)
-def _create_hash(os: Process, _provider: Value, algorithm: int, _key: Value, _f: Value, at: Value):
+def _create_hash(
+    os: Process, _provider: Value, algorithm: int, _key: Value, _f: Value, at: Value
+) -> Value:
     assert isinstance(os, Windows)
     if algorithm not in HASHES or HASHES[algorithm] not in hashlib.algorithms_available:
         os.last_error = BAD_ALGORITHM
@@ -307,7 +310,9 @@ def _hash_data(os: Process, handle: Value, at: int, count: int, _flags: Value) -
 
 
 @model("CryptGetHashParam", 5)
-def _hash_param(os: Process, handle: Value, which: int, at: Value, size_at: Value, _f: Value):
+def _hash_param(
+    os: Process, handle: Value, which: int, at: Value, size_at: Value, _f: Value
+) -> Value:
     windows, thing = held(os, handle, Hash)
     value = thing.value()
     answers = {1: thing.algorithm.to_bytes(4, "little"), 2: value}
@@ -380,7 +385,9 @@ def _generate(os: Process, _provider: Value, algorithm: int, flags: int, at: Val
 
 
 @model("CryptDeriveKey", 5)
-def _derive(os: Process, _provider: Value, algorithm: int, base: Value, flags: int, at: Value):
+def _derive(
+    os: Process, _provider: Value, algorithm: int, base: Value, flags: int, at: Value
+) -> Value:
     windows, thing = held(os, base, Hash)
     size, value = symmetric(windows, algorithm, flags), thing.value()
     if len(value) < size:
@@ -424,7 +431,7 @@ def unwrap(os: Windows, key: Key, data: bytes) -> bytes:
 @model("CryptImportKey", 6)
 def _import(
     os: Process, _provider: Value, at: int, count: int, with_key: Value, _f: Value, to: Value
-):
+) -> Value:
     assert isinstance(os, Windows)
     blob = os.engine.read(at, min(count, 1 << 16))
     kind, algorithm = (blob[0], number(blob, 4, 4)) if len(blob) >= 8 else (0, 0)
@@ -452,7 +459,7 @@ def _import(
 @model("CryptExportKey", 6)
 def _export(
     os: Process, handle: Value, to_key: Value, kind: int, _f: Value, at: Value, size_at: Value
-):
+) -> Value:
     windows, key = held(os, handle, Key)
     if kind == PLAIN and key.material:
         blob = header(PLAIN, key.algorithm) + len(key.material).to_bytes(4, "little") + key.material
@@ -494,7 +501,9 @@ def _set_param(os: Process, handle: Value, which: int, at: int, _flags: Value) -
 
 
 @model("CryptGetKeyParam", 5)
-def _get_param(os: Process, handle: Value, which: int, at: Value, size_at: Value, _f: Value):
+def _get_param(
+    os: Process, handle: Value, which: int, at: Value, size_at: Value, _f: Value
+) -> Value:
     windows, key = held(os, handle, Key)
     bits = key.n.bit_length() if key.n else len(key.material) * 8
     block = bits if key.n else 128 if key.algorithm in AES else 0
@@ -536,7 +545,7 @@ def run(os: Windows, key: Key, data: bytes, final: bool, decipher: bool) -> byte
     return out
 
 
-def cipher(decipher: bool):
+def cipher(decipher: bool) -> Callable[..., Value]:
     def answer(
         os: Process,
         handle: Value,

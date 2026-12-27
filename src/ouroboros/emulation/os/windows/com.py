@@ -21,12 +21,13 @@ wbemcli.idl, taskschd.idl, netfw.idl and dlls/combase/combase.c.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from itertools import pairwise
 from typing import NamedTuple
 
 import ouroboros.emulation.os.windows.hide as hide
 from ouroboros.emulation.os.process import library
-from ouroboros.emulation.os.windows.declare import quiet, windows
+from ouroboros.emulation.os.windows.declare import Model, quiet, windows
 from ouroboros.emulation.os.windows.model import WIDE, Windows
 from ouroboros.emulation.vm import Value
 
@@ -273,7 +274,7 @@ def _under(os: Windows, thing: Value) -> str:
     return ", ".join(found) or "nothing set"
 
 
-def method(name: str):  # a decorator, as `windows` is
+def method(name: str) -> Callable[[Model], Model]:
     """Answer the interface method `name` ("Interface::Method"), replacing its default."""
     interface, _, short = name.partition("::")
     counts = {slot.name: slot.count for slot in _slots(interface)}
@@ -287,7 +288,7 @@ def _last(os: Windows, slot: Slot, args: list[Value]) -> Value:
     return args[-1]
 
 
-def _gives(slot: Slot):
+def _gives(slot: Slot) -> Model:
     def give(os: Windows, args: list[Value]) -> Value:
         out = _last(os, slot, args)
         if not out or not args[0]:
@@ -304,7 +305,7 @@ def _gives(slot: Slot):
     return give
 
 
-def _sets(slot: Slot):
+def _sets(slot: Slot) -> Model:
     def put(os: Windows, args: list[Value]) -> Value:
         _set(os, args[0])[slot.name.removeprefix("put_").removeprefix("Set")] = os.show(
             args[slot.count - 1]
@@ -627,7 +628,7 @@ def _no_task(os: Windows, args: list[Value]) -> Value:
     return NO_FILE
 
 
-def _makes(kinds: dict[int, str], plain: str):
+def _makes(kinds: dict[int, str], plain: str) -> Model:
     def create(os: Windows, args: list[Value]) -> Value:
         if not args[2] or args[1] is None:
             return None if None in args else BAD_POINTER

@@ -17,6 +17,7 @@ from typing import Any
 from ouroboros.emulation.os.threads import FOREVER, Again, Waitable, spot
 from ouroboros.emulation.os.windows.declare import (
     INVALID_HANDLE,
+    Model,
     both,
     fail,
     number,
@@ -462,7 +463,7 @@ def _wait_many(os: Windows, args: list[Value]) -> Value:
 BAD_HANDLE, STATUS_TIMEOUT = 0xC0000008, 0x102
 
 
-def _native(name: str, count: int):
+def _native(name: str, count: int) -> Callable[[Model], Model]:
     return lambda model: windows(name, count)(windows("Zw" + name[2:], count)(model))
 
 

@@ -56,7 +56,14 @@ src = ["src", "tests", "tools"]
 extend-exclude = ["vendor", "tests/corpus/golden"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+select = ["ANN", "B", "D100", "D104", "E", "F", "I", "PTH", "RUF", "SIM", "UP"]
+# `Any` is said where an object really may be of any type: what a script is given, say.
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN", "D"]
+# Scripts written as those who use Ghidra write theirs.
+"tests/corpus/*" = ["PTH"]
 
 [tool.ty.src]
 include = ["src", "tools"]

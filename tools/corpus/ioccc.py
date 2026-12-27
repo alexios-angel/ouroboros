@@ -225,7 +225,9 @@ def surveyed(folder: Path) -> dict[str, Any]:
             break
     else:
         return {"why": "gcc does not compile it"}
-    does = sure(folder, INPUTS) or sure(folder, sorted(os.listdir(folder / "samples")))
+    does = sure(folder, INPUTS) or sure(
+        folder, sorted(p.name for p in (folder / "samples").iterdir())
+    )
     if not does:
         return {"why": "it writes nothing that is the same each time"}
     share = covered(folder, edition, does)

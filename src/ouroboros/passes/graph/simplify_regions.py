@@ -12,7 +12,7 @@ ctcompile/python/ctcompile/passes/lift_to_scf/simplify_regions.py, with the
 parts for its JavaScript dialect taken out.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import cast
 
 from xdsl.dialects import cf
@@ -468,7 +468,9 @@ def _merge_identical_blocks_in(region: Region) -> bool:
     return merged
 
 
-def _for_each_region(regions: Sequence[Region], step, *, repeat: bool) -> bool:
+def _for_each_region(
+    regions: Sequence[Region], step: Callable[[Region], bool], *, repeat: bool
+) -> bool:
     """Runs `step` on the regions and everything nested in them, as MLIR's worklist does."""
     work = dict.fromkeys(map(id, regions))
     by_id = {id(region): region for region in regions}

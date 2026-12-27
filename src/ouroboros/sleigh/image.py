@@ -487,7 +487,7 @@ def flat(language: Language) -> bytes | None:
         for old in path.parent.glob(f"{language.path.stem}.*.image"):
             old.unlink(missing_ok=True)
         scratch.write_bytes(image + zlib.crc32(image).to_bytes(4, "little"))
-        os.replace(scratch, path)
+        scratch.replace(path)
     except OSError:
         # A cache that cannot be written is only slower.
         pass

@@ -127,7 +127,7 @@ def psla_path(language_id: str, from_source: bool | None = None) -> Path:
         scratch = target.with_suffix(f".{os.getpid()}.tmp")
         try:
             compile_language(folder, ldefs, language_id, scratch, from_source)
-            os.replace(scratch, target)
+            scratch.replace(target)
         finally:
             scratch.unlink(missing_ok=True)
     return target
