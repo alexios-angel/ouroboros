@@ -24,7 +24,9 @@ from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import clike
 from ouroboros.dialects.pcode import BranchIndOp, ReturnOp, StoreOp, constant
+from ouroboros.passes.clike.expressions import number
 from ouroboros.passes.clike.nested import Nested
+from ouroboros.passes.clike.statements import nests
 from ouroboros.passes.clike.structure import Shaper, Unshaped
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.graph.edges import bits_of, handed_on
@@ -152,19 +154,38 @@ class PcodeRaiser(Expressions):
         return self.finished(statements, self.function.sym_name, self.returns(ops))
 
 
-def tangle(region: Region, depth: int = 0) -> tuple[int, int]:
-    """How hard statements are to follow: one for each jump, and for each test and loop one
-    and one more for each it stands in; and how many operations they are."""
+def tangle(region: Region, deep: int = 0) -> tuple[int, int]:
+    """How hard statements are to follow, as cognitive complexity counts it, and how many
+    operations they are: one for each jump, each `else` and each run of `&&` or of `||`, and
+    for each loop, test and choice one and one more for each it stands in."""
     points = 0
     size = 0
     for op in chain.from_iterable(block.ops for block in region.blocks):
         size += 1
-        deeper = isinstance(op, clike.Nest)
-        points += 1 + depth if deeper else isinstance(op, clike.GotoOp)
+        nested = nests(op) or (isinstance(op, clike.ChooseOp) and not joins_tests(op))
+        points += deep * nested + weight(op)
         for inner in op.regions:
-            more = tangle(inner, depth + deeper)
+            more = tangle(inner, deep + nested)
             points, size = points + more[0], size + more[1]
     return points, size
+
+
+def weight(op: Operation) -> int:
+    """What an operation costs that stands in nothing."""
+    if isinstance(op, clike.IfOp):
+        ops = list(op.otherwise.block.ops)
+        return 1 + bool(ops and (len(ops) > 1 or not isinstance(ops[0], clike.IfOp)))
+    if isinstance(op, clike.BinaryOp) and op.op.data in ("&&", "||"):
+        use = op.result.get_user_of_unique_use()
+        return not (isinstance(use, clike.BinaryOp) and use.op == op.op)
+    return isinstance(op, clike.Nest | clike.SelectOp | clike.ChooseOp | clike.GotoOp)
+
+
+def joins_tests(op: clike.ChooseOp) -> bool:
+    """Whether a choice is written with `&&` or `||`: one side of it is a known answer."""
+    sides = [clike.expression_of(side) for side in (op.then, op.otherwise)]
+    known = [number(side) for side in sides if side is not None]
+    return op.result.type == clike.BOOL and known != [None, None]
 
 
 def settled(made: clike.FuncOp, context: FunctionContext) -> tuple[int, int]:

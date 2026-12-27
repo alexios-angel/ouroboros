@@ -19,7 +19,7 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.machine.evaluate import Machine, Memory
-from ouroboros.passes.pcode.to_clike import PcodeRaiser
+from ouroboros.passes.pcode.to_clike import PcodeRaiser, tangle
 from ouroboros.passes.pipeline import PassPipeline
 
 
@@ -138,3 +138,30 @@ def test_how_far_a_place_is_into_a_text_is_measured_from_that_text(
     with written(tmp_path, source) as program:
         text = finished(program, "f")[1]
     assert said in text, text
+
+
+COUNTED = {
+    "g = a;": 0,
+    "if (a) getchar();": 1,
+    # An `else` counts, and one that only holds another `if` goes on with the same choice.
+    "if (a) getchar(); else putchar(b);": 2,
+    "if (a) getchar(); else if (b) putchar(b); else putchar(7);": 3,
+    # So does each run of one operator that joins tests,
+    "if (a && b && g) getchar();": 2,
+    "if (a && b || g) getchar();": 3,
+    "g = a && b;": 1,
+    # and what stands in something counts for that too.
+    "g = a ? b : h;": 1,
+    "while (a--) g = b > g ? b : getchar();": 3,
+    "while (a--) { if (b) getchar(); else putchar(a); }": 4,
+    "for (int i = 0; i < a; i++) for (int j = 0; j < b; j++) if (getchar() == i) putchar(j);": 6,
+}
+
+
+@needs_clang
+def test_what_is_hard_to_follow_is_counted(tmp_path: Path) -> None:
+    head = "int getchar(void); int putchar(int); int g, h;\n"
+    made = (f"void f{at}(int a, int b) {{ {body} }}\n" for at, body in enumerate(COUNTED))
+    with written(tmp_path, head + "".join(made)) as program:
+        found = [tangle(finished(program, f"f{at}")[0].body)[0] for at in range(len(COUNTED))]
+    assert dict(zip(COUNTED, found, strict=True)) == COUNTED
