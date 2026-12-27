@@ -291,6 +291,18 @@ def test_macho_loader(tmp_path: Path, name: str, language: str) -> None:
         assert program.symbol_named("add") is not None, "the leading underscore is dropped"
 
 
+def test_a_damaged_count_of_commands_ends_where_they_do(tmp_path: Path) -> None:
+    damaged = bytearray((CORPUS / "macho-x86_64/data.O1").read_bytes())
+    damaged[16:20] = b"\xff" * 4
+    (tmp_path / "damaged").write_bytes(damaged)
+    with (
+        load(tmp_path, "macho-x86_64/data.O1") as whole,
+        load_binary(tmp_path / "damaged", tmp_path / "damaged.ouro") as program,
+    ):
+        assert program.segments() == whole.segments()
+        assert program.meta("entry") == whole.meta("entry")
+
+
 def test_aarch64_elf_loader(tmp_path: Path) -> None:
     with load(tmp_path, "elf-aarch64/data.O1") as program:
         assert program.meta("language") == "AARCH64:LE:64:v8A"

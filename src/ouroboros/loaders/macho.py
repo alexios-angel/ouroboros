@@ -95,6 +95,9 @@ class _Image:
         at = self.start + 32
         for _ in range(count):
             command, size = self.buf.unpack_from("<II", at)
+            if size == 0:
+                # The count is damaged, or this is: nothing says where the next one is.
+                break
             if command == LC_SEGMENT_64:
                 self._segment(at)
             elif command in NUMBERS:
