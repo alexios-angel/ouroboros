@@ -164,7 +164,11 @@ class Reader(TreeBuilder):
         if not node or node["kind"] == "NullStmt":
             return
         made = _STATEMENTS.get(node["kind"])
-        if made is not None:
+        parts = blocks_of(node)
+        if parts is not None:
+            for one in parts:
+                self.statement(one)
+        elif made is not None:
             made(self, node)
         else:
             self.compute(lambda: self.expression(node))
@@ -558,6 +562,20 @@ def leaves_out(node: Node, kind: Attribute) -> bool:
     short = isinstance(kind, clike.ArrayType) and len(items) < kind.count.data
     left = short or not items or "name" in node
     return left or any(one["kind"] == "ImplicitValueInitExpr" for one in items)
+
+
+def blocks_of(node: Node) -> list[Node] | None:
+    """What a statement does that is an expression of gcc's with statements in it, such as an
+    `assert`: `(a, __extension__ ({ if (b) ; else c(); }))` is `a;` and then the `if`."""
+    if node["kind"] == "StmtExpr":
+        return [node["inner"][0]]
+    if node.get("opcode") == "__extension__":
+        return blocks_of(node["inner"][0])
+    if node["kind"] == "BinaryOperator" and node["opcode"] == ",":
+        left, right = node["inner"]
+        rest = blocks_of(right)
+        return None if rest is None else [left, *rest]
+    return None
 
 
 def called_name(node: Node) -> str | None:

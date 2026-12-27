@@ -74,6 +74,11 @@ def test_a_function_has_its_name_its_parameters_and_its_type(tmp_path: Path) -> 
 
 
 SHAPES = {
+    # As `assert` is written, and alone.
+    "((void)sizeof(n), __extension__ ({ if (n) ; else one(); }));": (
+        "(void)4; if (n != 0) { } else { one(); }"
+    ),
+    "({ while (n) n = n - 1; });": "while (n != 0) { n = n - 1; }",
     "if (n) return 1; ; return 2;": "if (n != 0) return 1; return 2;",
     "if (n > 1) n = 2; else { n = 3; n = 4; }": "if (n > 1) { n = 2; } else { n = 3; n = 4; }",
     "while (n) n = n - 1;": "while (n != 0) { n = n - 1; }",
