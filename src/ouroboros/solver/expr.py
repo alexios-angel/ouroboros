@@ -12,6 +12,8 @@ from collections.abc import Callable, Mapping
 from itertools import count
 from typing import Any, Final
 
+from ouroboros.core.bits import as_signed, mask
+
 CONST: Final = "const"
 VAR: Final = "var"
 COMMUTATIVE: Final = frozenset({"add", "mul", "and", "or", "xor", "eq"})
@@ -78,14 +80,6 @@ def forget() -> None:
         _TABLE[(CONST, 1, kept.value)] = kept
 
 
-def mask(width: int) -> int:
-    return (1 << width) - 1
-
-
-def signed(value: int, width: int) -> int:
-    return value - (1 << width) if value >> (width - 1) & 1 else value
-
-
 def const(value: int, width: int) -> Expr:
     return _make(CONST, width, value=value & mask(width))
 
@@ -107,7 +101,7 @@ def _urem(a: int, b: int, width: int) -> int:
 
 
 def _ashr(a: int, b: int, width: int) -> int:
-    return (signed(a, width) >> min(b, width)) & mask(width)
+    return (as_signed(a, width) >> min(b, width)) & mask(width)
 
 
 # What each two-operand operation computes on numbers of one width.
@@ -125,7 +119,7 @@ FOLD: Final[dict[str, Callable[[int, int, int], int]]] = {
     "urem": _urem,
     "eq": lambda a, b, w: int(a == b),
     "ult": lambda a, b, w: int(a < b),
-    "slt": lambda a, b, w: int(signed(a, w) < signed(b, w)),
+    "slt": lambda a, b, w: int(as_signed(a, w) < as_signed(b, w)),
 }
 TRUTH: Final = frozenset({"eq", "ult", "slt"})
 
@@ -349,7 +343,7 @@ def sext(a: Expr, width: int) -> Expr:
     assert width >= a.width
     if width == a.width:
         return a
-    return const(signed(a.const, a.width), width) if a.is_const else _make("sext", width, (a,))
+    return const(as_signed(a.const, a.width), width) if a.is_const else _make("sext", width, (a,))
 
 
 def all_of(tests: list[Expr]) -> Expr:
@@ -400,7 +394,7 @@ def evaluate(roots: list[Expr], model: Mapping[str, int]) -> list[int]:
         elif node.op == "zext":
             value = got[0]
         elif node.op == "sext":
-            value = signed(got[0], node.args[0].width)
+            value = as_signed(got[0], node.args[0].width)
         else:
             raise ValueError(node.op)
         values[node.number] = value & mask(width)

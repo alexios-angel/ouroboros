@@ -43,6 +43,7 @@ from xdsl.dialects.builtin import ModuleOp, i1
 from xdsl.ir import Block, BlockArgument, Operation, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
+from ouroboros.core.bits import as_signed
 from ouroboros.core.floating import decode
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import BoolOp, Compute, constant, size_of
@@ -69,10 +70,6 @@ class Scaled:
     multiplier: int
     shift: int
     live: int
-
-
-def _signed(value: int, bits: int) -> int:
-    return value - (1 << bits) if value >> (bits - 1) else value
 
 
 def _range(found: Scaled) -> tuple[int, int]:
@@ -110,7 +107,7 @@ def scaled(value: SSAValue) -> Scaled | None:
                 continue
             # A product is right in every bit it keeps, however wide it is.
             return Scaled(
-                inner[0], signed, _signed(multiplier, bits) if signed else multiplier, 0, bits
+                inner[0], signed, as_signed(multiplier, bits) if signed else multiplier, 0, bits
             )
         return None
     if name == "SUBPIECE":
@@ -323,7 +320,7 @@ def terms_of(value: SSAValue, times: int = 1, depth: int = _DEEP) -> list[tuple[
         known = constant(second)
         if known is None:
             return [(value, times)]
-        return terms_of(first, times * _signed(known, 8 * size_of(value)), depth - 1)
+        return terms_of(first, times * as_signed(known, 8 * size_of(value)), depth - 1)
     other = times if name == "INT_ADD" else -times
     return terms_of(first, times, depth - 1) + terms_of(second, other, depth - 1)
 
@@ -680,8 +677,8 @@ def narrow_number(value: SSAValue, size: int) -> int | None:
     if number is None:
         return None
     wide, bits = 8 * size_of(value), 8 * size
-    signed = number - (1 << wide) if number >> (wide - 1) else number
-    return signed % (1 << bits) if -(1 << (bits - 1)) <= signed < 1 << (bits - 1) else None
+    whole = as_signed(number, wide)
+    return whole % (1 << bits) if -(1 << (bits - 1)) <= whole < 1 << (bits - 1) else None
 
 
 @rule(GROUP, "SUBPIECE")

@@ -27,6 +27,7 @@ from typing import Any
 from lark import Token, Transformer
 
 from ouroboros.core import floating
+from ouroboros.core.bits import as_signed, mask
 from ouroboros.core.grammar import Grammar
 from ouroboros.loaders.c_types import (
     Array,
@@ -547,9 +548,8 @@ def converted(value: Value, kind: Type) -> Value:
     if isinstance(value, float) and not math.isfinite(value):
         raise NotConstant(f"{value} as a whole number")
     bits = 8 * kind.size if isinstance(kind, Number) else 64
-    whole = int(value) & ((1 << bits) - 1)
-    signed = isinstance(kind, Number) and kind.signed
-    return whole - (1 << bits) if signed and whole >> (bits - 1) else whole
+    whole = int(value) & mask(bits)
+    return as_signed(whole, bits) if isinstance(kind, Number) and kind.signed else whole
 
 
 def packed(value: Value, kind: Type, size: int) -> bytes:

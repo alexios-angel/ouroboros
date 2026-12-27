@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Final
 
+from ouroboros.core.bits import as_signed
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import (
     BRANCH,
@@ -150,7 +151,7 @@ class Engine:
                     test = E.extract(state.value(op.inputs[1]), 0, 1)
                     target = op.inputs[0]
                     inside = target.space == CONST_SPACE
-                    jump = at + E.signed(target.offset, 8 * target.size) if inside else 0
+                    jump = at + as_signed(target.offset, 8 * target.size) if inside else 0
                     if test.is_const:
                         if not test.const:
                             at += 1
@@ -179,7 +180,7 @@ class Engine:
                 if code == BRANCH:
                     target = op.inputs[0]
                     if target.space == CONST_SPACE:
-                        at += E.signed(target.offset, 8 * target.size)
+                        at += as_signed(target.offset, 8 * target.size)
                         continue
                     following = target.offset
                     leave = True

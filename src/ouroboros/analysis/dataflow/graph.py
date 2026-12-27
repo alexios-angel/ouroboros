@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ouroboros.core.bits import as_signed
 from ouroboros.sleigh.types import (
     BRANCH,
     BRANCHIND,
@@ -148,8 +149,7 @@ class Graph:
 
 def _step(op: RawPcodeOp) -> int:
     target = op.inputs[0]
-    bits = 8 * target.size
-    return target.offset - (1 << bits) if target.offset >> (bits - 1) else target.offset
+    return as_signed(target.offset, 8 * target.size)
 
 
 def function_graph(analysis: Analysis, entry: int) -> Graph:

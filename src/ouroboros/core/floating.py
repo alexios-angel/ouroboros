@@ -14,6 +14,8 @@ import math
 import struct
 from fractions import Fraction
 
+from ouroboros.core.bits import as_signed
+
 NAMES = frozenset(
     {
         "FLOAT_EQUAL", "FLOAT_NOTEQUAL", "FLOAT_LESS", "FLOAT_LESSEQUAL", "FLOAT_NAN",
@@ -131,9 +133,7 @@ def _is_finite(a: float | Fraction) -> bool:
 def operate(name: str, values: list[int], sizes: list[int], out: int) -> int | None:
     """The result of one floating point operation on known bits, or None when undefined."""
     if name == "INT2FLOAT":
-        bits = 8 * sizes[0]
-        whole = values[0] - (1 << bits) if values[0] >> (bits - 1) else values[0]
-        return encode(whole, out)
+        return encode(as_signed(values[0], 8 * sizes[0]), out)
     numbers = [exact(value, size) for value, size in zip(values, sizes, strict=True)]
     if None in numbers:
         return None

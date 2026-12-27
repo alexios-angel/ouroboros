@@ -78,7 +78,7 @@ from ouroboros.api.java_collections import (
     TreeSet,
 )
 from ouroboros.api.listing import Bookmark, Equate, EquateReference, Listing, unwrapped
-from ouroboros.api.memory import Memory, MemoryBlock, signed
+from ouroboros.api.memory import Memory, MemoryBlock
 from ouroboros.api.program import Program
 from ouroboros.api.references import OperandType, RefType
 from ouroboros.api.symbols import (
@@ -89,6 +89,7 @@ from ouroboros.api.symbols import (
     SymbolTable,
     SymbolType,
 )
+from ouroboros.core.bits import as_signed
 from ouroboros.db.program import Bookmark as BookmarkRecord
 from ouroboros.db.program import Function as FunctionRecord
 from ouroboros.db.program import InstructionRow, Segment
@@ -165,7 +166,7 @@ class Objects:
                 kwargs = {key: unwrapped(one) for key, one in kwargs.items()}
             value = method(*args, **kwargs)
             if bits is not None:
-                return signed(value, bits)
+                return as_signed(value, bits)
             if name in ADDRESSES:
                 return self._address(value)
             return self.wrap(value)

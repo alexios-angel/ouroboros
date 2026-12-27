@@ -14,6 +14,7 @@ from typing import Any
 
 from lark import Token, Tree
 
+from ouroboros.core.bits import as_signed, mask
 from ouroboros.sleigh.slaspec.errors import SleighError
 from ouroboros.sleigh.slaspec.lexer import Line
 from ouroboros.sleigh.slaspec.model import (
@@ -563,8 +564,7 @@ class Compiler:
             return self.expression(tree.children[1], operands)
         if kind == "p_int":
             # Pattern arithmetic is done in signed 64-bit numbers.
-            value = number(tree.children[0]) & 0xFFFFFFFFFFFFFFFF
-            return ("int", value - (1 << 64) if value >> 63 else value)
+            return ("int", as_signed(number(tree.children[0]) & mask(64), 64))
         if kind == "p_name":
             name = tree.children[0]
             if str(name) in operands:

@@ -13,6 +13,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.analysis.flow import NORETURN_NAMES
 from ouroboros.analysis.session import Analysis
+from ouroboros.core.bits import as_signed
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import (
     AT,
@@ -53,8 +54,7 @@ Label = tuple[int, int]
 
 def _step(target: Varnode) -> int:
     """How many operations a branch inside an instruction moves by."""
-    bits = 8 * target.size
-    return target.offset - (1 << bits) if target.offset >> (bits - 1) else target.offset
+    return as_signed(target.offset, 8 * target.size)
 
 
 def _call(target: int) -> CallOp:

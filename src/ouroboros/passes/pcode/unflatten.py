@@ -31,6 +31,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
+from ouroboros.core.bits import as_signed, mask
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import BoolOp, Compute, ConstOp, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
@@ -53,20 +54,12 @@ _SIGNED = {"INT_SLESS", "INT_SLESSEQUAL"}
 _DEPTH = 16
 
 
-def _signed(value: int, width: int) -> int:
-    """`value`, read as a signed number `width` bytes wide."""
-    bits = width * 8
-    value &= (1 << bits) - 1
-    return value - (1 << bits) if value >> (bits - 1) else value
-
-
 def _evaluate(name: str, state: int, bound: int, state_left: bool, width: int) -> bool:
     """Whether the comparison `name` of the state with `bound` holds."""
+    bits = 8 * width
+    state, bound = state & mask(bits), bound & mask(bits)
     if name in _SIGNED:
-        state, bound = _signed(state, width), _signed(bound, width)
-    else:
-        mask = (1 << (width * 8)) - 1
-        state, bound = state & mask, bound & mask
+        state, bound = as_signed(state, bits), as_signed(bound, bits)
     left, right = (state, bound) if state_left else (bound, state)
     return bool(_COMPARES[name](left, right))
 

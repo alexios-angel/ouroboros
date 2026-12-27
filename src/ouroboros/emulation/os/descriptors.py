@@ -25,6 +25,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import ouroboros.emulation.os.machine as machine
+from ouroboros.core.bits import as_signed
 from ouroboros.emulation.os.threads import FOREVER, STEPS_PER_MS, Again
 from ouroboros.emulation.vm import Value
 
@@ -406,15 +407,9 @@ def call(*names: str) -> Callable[[Callable[..., Value]], Callable[..., Value]]:
     return register
 
 
-def signed(os: Process, value: int) -> int:
-    bits = 8 * os.word
-    return value - (1 << bits) if value >> (bits - 1) else value
-
-
 def number_of(os: Process, value: int) -> int:
     """A descriptor as the program passed it: the low four bytes, signed."""
-    value &= 0xFFFF_FFFF
-    return value - (1 << 32) if value >> 31 else value
+    return as_signed(value & 0xFFFF_FFFF, 32)
 
 
 def waits(os: Process, thing: Open) -> Value:
@@ -606,7 +601,7 @@ def _writev(os: Process, number: int, at: int, count: int) -> Value:
 @call("lseek")
 def _lseek(os: Process, number: int, offset: int, whence: int) -> Value:
     thing = os.files.open.get(number_of(os, number))
-    return -EBADF if thing is None else thing.seek(signed(os, offset), whence)
+    return -EBADF if thing is None else thing.seek(as_signed(offset, 8 * os.word), whence)
 
 
 @call("pread64", "pwrite64")

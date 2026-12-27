@@ -36,6 +36,7 @@ from ouroboros.codegen.spelling import (
     decimal,
     number,
 )
+from ouroboros.core.bits import as_signed
 from ouroboros.core.languages import Target
 from ouroboros.dialects import high
 from ouroboros.dialects.clike import OPPOSITE
@@ -630,9 +631,8 @@ class ExpressionPrinter(Statements, ABC):
         for index, names in described.constants.items():
             number = constant(arguments[index]) if index < len(arguments) else None
             if number is not None:
-                bits = bits_of(arguments[index])
-                signed = number - (1 << bits) if number >> (bits - 1) else number
-                written[index] = names.spell(signed) or names.spell(number) or written[index]
+                below = as_signed(number, bits_of(arguments[index]))
+                written[index] = names.spell(below) or names.spell(number) or written[index]
 
 
 # Per two-input operation: its spelling, its level, and whether its inputs

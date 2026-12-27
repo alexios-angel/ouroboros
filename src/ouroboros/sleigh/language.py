@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ouroboros.core.bits import as_signed
 from ouroboros.sleigh.compile_sla import constructor_key, unpack
 from ouroboros.sleigh.specs import psla_path
 
@@ -31,8 +32,7 @@ class DecodeError(Exception):
 
 def _s64(value: int) -> int:
     """Wrap to a signed 64 bit number, as the specification's arithmetic does."""
-    value &= _M64
-    return value - (1 << 64) if value >> 63 else value
+    return as_signed(value & _M64, 64)
 
 
 def _divide(a: int, b: int) -> int:

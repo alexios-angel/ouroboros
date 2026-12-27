@@ -31,6 +31,7 @@ ROOT: Final = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
 BUILT: Final = ROOT / "build" / "native"
 MANIFEST: Final = BUILT / "ouro.json"
 _SIMPLIFY: Final = (
+    "core/bits.py",
     "passes/pcode/simplify.py",
     "passes/pcode/rules.py",
     "passes/pcode/known_bits.py",
@@ -48,6 +49,7 @@ _SIMPLIFY: Final = (
 )
 # The Python each twin repeats, as paths under this package.
 _DECODER: Final = (
+    "core/bits.py",
     "sleigh/decoder.py",
     "sleigh/language.py",
     "sleigh/types.py",
@@ -91,6 +93,7 @@ TWINS: Final = {
     # The value sets run on the worklist engine and ask the emulator what a
     # computation of numbers comes to.
     "valuesets": (
+        "core/bits.py",
         "analysis/vsa.py",
         "analysis/dataflow/engine.py",
         "analysis/dataflow/graph.py",

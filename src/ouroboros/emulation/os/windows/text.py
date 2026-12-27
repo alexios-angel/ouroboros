@@ -6,6 +6,7 @@ import string
 import unicodedata
 from collections.abc import Callable
 
+from ouroboros.core.bits import as_signed
 from ouroboros.emulation.memory import READ
 from ouroboros.emulation.os.process import LIBRARY, Process, library
 from ouroboros.emulation.os.windows.declare import (
@@ -142,11 +143,11 @@ def _compared(os: Windows, args: list[Value], unit: int, fold: bool) -> Value:
     for at, count in (args[0:2], args[2:4]):
         if at is None or count is None:
             return None
-        signed = count - (1 << 32) if count & 0x8000_0000 else count
-        size = 0x1000 * unit if signed < 0 else signed * unit
+        length = as_signed(count, 32)
+        size = 0x1000 * unit if length < 0 else length * unit
         data = os.engine.memory.read(at, size, READ, short=True)
         codes = [int.from_bytes(data[i : i + unit], "little") for i in range(0, len(data), unit)]
-        if signed < 0 and 0 in codes:
+        if length < 0 and 0 in codes:
             codes = codes[: codes.index(0)]
         texts.append([_upper(c) for c in codes] if fold else codes)
     return 2 + (texts[0] > texts[1]) - (texts[0] < texts[1])

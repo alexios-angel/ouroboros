@@ -18,6 +18,7 @@ from xdsl.ir import BlockArgument, Operation, Region, SSAValue, Use
 
 from ouroboros.abi.prototypes import WRITES
 from ouroboros.analysis.session import Analysis
+from ouroboros.core.bits import as_signed
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     ConstOp,
@@ -49,11 +50,6 @@ MOVES = {INT_ADD: 1, OPCODE_NUMBERS["INT_SUB"]: -1}
 COMPARED = ("INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL")
 
 
-def _signed(value: int, size: int) -> int:
-    bits = 8 * size
-    return value - (1 << bits) if value >> (bits - 1) else value
-
-
 def stack_addresses(region: Region, pointer: Key) -> dict[SSAValue, int]:
     """Every value that is the entry stack pointer plus a constant, with the constant."""
     found: dict[SSAValue, int] = {}
@@ -67,7 +63,7 @@ def stack_addresses(region: Region, pointer: Key) -> dict[SSAValue, int]:
                 if added is not None and added[0] is op.result:
                     step = constant(added[1])
                     if step is not None:
-                        found[use.operation.results[0]] = _signed(step, pointer[2])
+                        found[use.operation.results[0]] = as_signed(step, 8 * pointer[2])
     return found
 
 
@@ -93,7 +89,7 @@ def terms_of(value: SSAValue) -> tuple[list[SSAValue], list[int]]:
         term = waiting.pop()
         known, sides = constant(term), match(term, "INT_ADD")
         if known is not None:
-            numbers.append(_signed(known, size_of(term)))
+            numbers.append(as_signed(known, 8 * size_of(term)))
         elif sides is not None:
             waiting += reversed(sides)
         else:
@@ -218,7 +214,7 @@ def weights(value: SSAValue, base: SSAValue, depth: int = 12) -> dict[SSAValue |
     found: dict[SSAValue | None, int] = {}
     known = constant(value)
     if known is not None:
-        return {None: _signed(known, size_of(value))}
+        return {None: as_signed(known, 8 * size_of(value))}
     if value is base:
         return found
     parts: list[tuple[SSAValue, int]] = []
@@ -231,7 +227,7 @@ def weights(value: SSAValue, base: SSAValue, depth: int = 12) -> dict[SSAValue |
     elif (sides := match(value, "INT_2COMP")) is not None:
         parts = [(sides[0], -1)]
     elif (sides := match(value, "INT_MULT")) and (known := constant(sides[1])) is not None:
-        parts = [(sides[0], _signed(known, size_of(value)))]
+        parts = [(sides[0], as_signed(known, 8 * size_of(value)))]
     if not parts or not depth:
         return {value: 1}
     for part, times in parts:
@@ -427,7 +423,7 @@ def depth(analysis: Analysis, entry: int) -> int:
     (stop,) = program.execute("SELECT max(stop) FROM blocks WHERE start = ?", (entry,)).fetchone()
     pointer = analysis.language.register(analysis.conventions.stack_pointer)
     return sum(
-        MOVES[number] * _signed(inputs[1].offset, inputs[1].size)
+        MOVES[number] * as_signed(inputs[1].offset, 8 * inputs[1].size)
         for row in program.instructions(entry, stop or entry)
         for number, output, inputs in analysis.pcode(row.address)[1]
         if number in MOVES and output == inputs[0] == pointer and not inputs[1].space

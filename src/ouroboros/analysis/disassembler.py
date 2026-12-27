@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ouroboros.analysis.session import Analysis
+from ouroboros.core.bits import as_signed
 from ouroboros.core.events import INSTRUCTION_DECODED
 from ouroboros.core.registry import register_analyzer
 from ouroboros.sleigh.decoder import DecodeError
@@ -77,9 +78,7 @@ def flow_of(ops: list[RawPcodeOp], ram: int) -> Flow:
             if code == CBRANCH:
                 work.append(at + 1)
             if target.space == CONST_SPACE:
-                bits = 8 * target.size
-                step = target.offset - (1 << bits) if target.offset >> (bits - 1) else target.offset
-                work.append(at + step)
+                work.append(at + as_signed(target.offset, 8 * target.size))
             else:
                 flow.jumps.append(target.offset)
                 kinds.add("b" if code == CBRANCH else "j")

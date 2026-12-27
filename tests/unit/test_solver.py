@@ -6,6 +6,7 @@ import random
 
 import pytest
 
+from ouroboros.core.bits import mask
 from ouroboros.solver import expr as E
 from ouroboros.solver import solve
 from ouroboros.solver.solve import SAT, UNKNOWN, UNSAT, Answer, check, known_bits, same
@@ -58,7 +59,7 @@ def test_search_agrees_with_trying_every_value(width: int) -> None:
         names = sorted(tree.names)
         reachable = False
         for packed in range(1 << (width * len(names))):
-            model = {n: packed >> (width * i) & E.mask(width) for i, n in enumerate(names)}
+            model = {n: packed >> (width * i) & mask(width) for i, n in enumerate(names)}
             if E.evaluate([tree], model)[0] == target.const:
                 reachable = True
                 break

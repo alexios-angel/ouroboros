@@ -14,6 +14,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Operation, Region, SSAValue
 
 from ouroboros.abi.profiles import Field, Profile
+from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -155,9 +156,7 @@ def name_system(region: Region, abi: Profile, context: FunctionContext) -> None:
 
 
 def _signed(value: SSAValue) -> int:
-    number = constant(value) or 0
-    bits = 8 * size_of(value)
-    return number - (1 << bits) if number >> (bits - 1) else number
+    return as_signed(constant(value) or 0, 8 * size_of(value))
 
 
 def _thread_local(

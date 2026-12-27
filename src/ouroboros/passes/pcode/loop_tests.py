@@ -27,6 +27,7 @@ from xdsl.dialects import cf
 from xdsl.ir import Block, Operation, Region, SSAValue, Use
 from xdsl.traits import Pure
 
+from ouroboros.core.bits import mask
 from ouroboros.dialects.high import ArrayIndexOp, FieldAccessOp, PtrCastOp, SymbolOp
 from ouroboros.dialects.pcode import (
     NUMBER_OF,
@@ -237,7 +238,7 @@ def harmless(op: Operation) -> bool:
         return op.has_trait(Pure)
     # A processor stops at a division by 0, and at one of the smallest number by -1.
     by = constant(op.operands[1])
-    return by is not None and 0 < by < E.mask(bits_of(op.operands[1]))
+    return by is not None and 0 < by < mask(bits_of(op.operands[1]))
 
 
 def way_of(edge: Edge) -> Way | None:

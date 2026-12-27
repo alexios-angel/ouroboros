@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final
 from ouroboros.analysis.dataflow.engine import solve
 from ouroboros.analysis.dataflow.graph import Graph, Node, Point
 from ouroboros.core import native
+from ouroboros.core.bits import as_signed
 from ouroboros.emulation.vm import evaluate
 from ouroboros.sleigh.types import (
     BRANCHIND,
@@ -411,12 +412,7 @@ class ValueSets:
         elif name in ("INT_ADD", "INT_SUB") and inputs[1].space == CONST_SPACE:
             found = subject(inputs[0])
             if found:
-                bits = 8 * inputs[1].size
-                step = (
-                    inputs[1].offset - (1 << bits)
-                    if inputs[1].offset >> (bits - 1)
-                    else inputs[1].offset
-                )
+                step = as_signed(inputs[1].offset, 8 * inputs[1].size)
                 state.same[out] = (
                     found[0],
                     found[1],
@@ -597,8 +593,7 @@ class ValueSets:
             return after
         target = op.inputs[0]
         if target.space == CONST_SPACE:
-            bits = 8 * target.size
-            step = target.offset - (1 << bits) if target.offset >> (bits - 1) else target.offset
+            step = as_signed(target.offset, 8 * target.size)
             taken: Point = (node.label[0], node.label[1] + len(node.ops) - 1 + step)
         else:
             taken = (target.offset, 0)

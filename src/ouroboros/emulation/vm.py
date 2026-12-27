@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from ouroboros.core import floating
+from ouroboros.core.bits import as_signed
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import (
     BRANCH,
@@ -53,11 +54,6 @@ ENDS = {OUT_OF_BUDGET: BUDGET, DEPENDS: UNKNOWN, JUMPED: INDIRECT, LEFT: RETURNE
 _OP = OPCODE_NUMBERS
 
 
-def _signed(value: int, size: int) -> int:
-    bits = 8 * size
-    return value - (1 << bits) if value >> (bits - 1) else value
-
-
 def _binary(code: int, a: int, b: int, size: int, out: int) -> Value:
     """The result of a two input operation on known values of `size` bytes."""
     mask = (1 << (8 * out)) - 1
@@ -84,23 +80,23 @@ def _binary(code: int, a: int, b: int, size: int, out: int) -> Value:
     if name == "INT_LESSEQUAL":
         return int(a <= b)
     if name == "INT_SLESS":
-        return int(_signed(a, size) < _signed(b, size))
+        return int(as_signed(a, 8 * size) < as_signed(b, 8 * size))
     if name == "INT_SLESSEQUAL":
-        return int(_signed(a, size) <= _signed(b, size))
+        return int(as_signed(a, 8 * size) <= as_signed(b, 8 * size))
     if name == "INT_CARRY":
         return int(a + b >> bits)
     if name == "INT_SCARRY":
-        total = _signed(a, size) + _signed(b, size)
+        total = as_signed(a, 8 * size) + as_signed(b, 8 * size)
         return int(not -(1 << (bits - 1)) <= total < (1 << (bits - 1)))
     if name == "INT_SBORROW":
-        total = _signed(a, size) - _signed(b, size)
+        total = as_signed(a, 8 * size) - as_signed(b, 8 * size)
         return int(not -(1 << (bits - 1)) <= total < (1 << (bits - 1)))
     if name == "INT_LEFT":
         return (a << b) & mask if b < bits else 0
     if name == "INT_RIGHT":
         return a >> b if b < bits else 0
     if name == "INT_SRIGHT":
-        return (_signed(a, size) >> min(b, bits - 1)) & mask
+        return (as_signed(a, 8 * size) >> min(b, bits - 1)) & mask
     if name in ("BOOL_XOR", "BOOL_AND", "BOOL_OR"):
         return {"BOOL_XOR": a ^ b, "BOOL_AND": a & b, "BOOL_OR": a | b}[name] & 1
     if name in ("INT_DIV", "INT_REM"):
@@ -110,7 +106,7 @@ def _binary(code: int, a: int, b: int, size: int, out: int) -> Value:
     if name in ("INT_SDIV", "INT_SREM"):
         if b == 0:
             return None
-        x, y = _signed(a, size), _signed(b, size)
+        x, y = as_signed(a, 8 * size), as_signed(b, 8 * size)
         quotient = abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
         return (quotient if name == "INT_SDIV" else x - quotient * y) & mask
     return None
@@ -149,7 +145,7 @@ def evaluate(code: int, values: Sequence[int], sizes: Sequence[int], out_size: i
     if code in (_COPY, _ZEXT):
         return a & mask
     if code == _SEXT:
-        return _signed(a, sizes[0]) & mask
+        return as_signed(a, 8 * sizes[0]) & mask
     if code == _NEG:
         return -a & mask
     if code == _NOT:
@@ -388,7 +384,7 @@ class VM:
         if code in (_COPY, _ZEXT):
             self.assign(out, a)
         elif code == _SEXT:
-            self.assign(out, _signed(a, size))
+            self.assign(out, as_signed(a, 8 * size))
         elif code == _NEG:
             self.assign(out, -a)
         elif code == _NOT:
@@ -435,7 +431,7 @@ class VM:
                         continue
                 target = op.inputs[0]
                 if target.space == CONST_SPACE:
-                    at += _signed(target.offset, target.size)
+                    at += as_signed(target.offset, 8 * target.size)
                     continue
                 return target.offset
             if code in (BRANCHIND, RETURN):

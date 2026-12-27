@@ -22,6 +22,7 @@ from itertools import combinations
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import SSAValue
 
+from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import Compute, ConstOp, constant, size_of
 from ouroboros.passes.context import FunctionContext
@@ -167,21 +168,18 @@ def _parts(count: int) -> list[_Part]:
                     for value in values[1:]:
                         joined = join(joined, value)
                     table.append(joined)
-                signed = [c - (1 << 64) if c >> 63 else c for c in coefficients(table, mask)]
-                found.append((name, chosen, signed))
+                vector = [as_signed(c, 64) for c in coefficients(table, mask)]
+                found.append((name, chosen, vector))
     return found
 
 
 _PARTS = {count: _parts(count) for count in (1, 2, 3, 4)}
 
 
-def _signed(value: int, mask: int) -> int:
-    return value - mask - 1 if value > mask >> 1 else value
-
-
 def shortest(vector: list[int], count: int, mask: int) -> list[tuple[int, _Part]]:
     """Parts and multipliers that add up to the coefficients in `vector`."""
-    left = [_signed(c, mask) for c in vector]
+    bits = mask.bit_length()
+    left = [as_signed(c, bits) for c in vector]
     left[0] = 0
     terms: list[tuple[int, _Part]] = []
     while any(left):
@@ -200,7 +198,8 @@ def shortest(vector: list[int], count: int, mask: int) -> list[tuple[int, _Part]
         assert best is not None
         _, times, part = best
         left = [
-            _signed((have - times * c) & mask, mask) for have, c in zip(left, part[2], strict=True)
+            as_signed((have - times * c) & mask, bits)
+            for have, c in zip(left, part[2], strict=True)
         ]
         terms.append((times, part))
     return terms

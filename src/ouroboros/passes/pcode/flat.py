@@ -133,6 +133,7 @@ from xdsl.dialects.builtin import (
 )
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
+from ouroboros.core.bits import as_signed
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
     AT,
@@ -306,16 +307,11 @@ def _check_handed(branch: Operation, kind: int) -> None:
         raise NotWritten(f"{branch.name} hands on other than its blocks take")
 
 
-def _signed(word: int) -> int:
-    """A 64-bit word as the signed number that has its bits."""
-    return word - (1 << 64) if word >> 63 else word
-
-
 def _address(number: int) -> int:
     """An address or an offset, as one signed 64-bit word."""
     if not 0 <= number <= _WORD:
         raise NotWritten("an address that 64 bits do not hold")
-    return _signed(number)
+    return as_signed(number, 64)
 
 
 def text_number(text: str) -> int:
@@ -548,11 +544,11 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
                         # and the twin by the type of the result.
                         raise NotWritten("a constant of another type than its result")
                     whole = held.value.data & ((1 << (8 * ((width + 7) // 8))) - 1)
-                    add(_signed(whole & _WORD))
-                    add(_signed(whole >> 64 & _WORD))
+                    add(as_signed(whole & _WORD, 64))
+                    add(as_signed(whole >> 64 & _WORD, 64))
                     if width > 128:
                         for shift in range(128, 64 * words_of(width), 64):
-                            add(_signed(whole >> shift & _WORD))
+                            add(as_signed(whole >> shift & _WORD, 64))
                 op = op._next_op
         for value in values:
             if value._name:

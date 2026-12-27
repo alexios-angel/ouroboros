@@ -8,6 +8,7 @@ path, its position and whether the end was met. Checked against Wine's
 from __future__ import annotations
 
 import ouroboros.abi.printf as printf
+from ouroboros.core.bits import as_signed
 from ouroboros.emulation.os.windows.declare import windows
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.os.windows.winfs import (
@@ -17,7 +18,6 @@ from ouroboros.emulation.os.windows.winfs import (
     path_of,
     read_at,
     seek,
-    signed,
     size_of,
     write_file,
 )
@@ -81,7 +81,7 @@ def _stream_seek(os: Windows, args: list[Value]) -> Value:
     entry = os.store.opened.get(stream or 0)
     if entry is None or distance is None:
         return None
-    if seek(os, stream, signed(distance & 0xFFFFFFFF, 32), method) is None:
+    if seek(os, stream, as_signed(distance & 0xFFFFFFFF, 32), method) is None:
         return 0xFFFFFFFF
     entry[2] = False
     return 0

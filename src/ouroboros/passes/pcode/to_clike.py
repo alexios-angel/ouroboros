@@ -20,6 +20,7 @@ from xdsl.dialects import func
 from xdsl.dialects.builtin import ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, Region, SSAValue
 
+from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import clike
 from ouroboros.dialects.pcode import BranchIndOp, ReturnOp, StoreOp, constant
@@ -124,7 +125,7 @@ class PcodeRaiser(Expressions):
         known = constant(source)
         if known is not None and self.is_signed(target):
             bits = bits_of(source)
-            return self.const(known - (1 << bits) if known >> (bits - 1) else known, bits, True)
+            return self.const(as_signed(known, bits), bits, True)
         return self.value(source)
 
     def returns(self, ops: Sequence[Operation]) -> Attribute:

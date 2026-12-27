@@ -31,11 +31,12 @@ import types
 from collections.abc import Iterable, Iterator
 from typing import Any, ClassVar, Self
 
+from ouroboros.core.bits import as_signed, mask
+
 
 def cast(value: int, bits: int) -> int:
     """`value` as Java casts it to a signed number of `bits` bits."""
-    value &= (1 << bits) - 1
-    return value - (1 << bits) if value >> (bits - 1) else value
+    return as_signed(value & mask(bits), bits)
 
 
 class JavaClass(type):

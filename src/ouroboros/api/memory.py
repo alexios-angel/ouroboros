@@ -12,12 +12,8 @@ from ouroboros.api.addresses import Address, AddressRange, AddressSet, AddressSp
 from ouroboros.api.beans import Wrapper
 from ouroboros.api.errors import MemoryAccessException
 from ouroboros.api.java import ByteArray, IndexOutOfBoundsException, JInt
+from ouroboros.core.bits import as_signed
 from ouroboros.db.program import Segment
-
-
-def signed(value: int, bits: int) -> int:
-    """`value`, of `bits` bits, as Java reads it: signed."""
-    return value - (1 << bits) if value >> (bits - 1) else value
 
 
 def _within(array: Any, at: int, length: int) -> None:
@@ -194,10 +190,10 @@ class Memory(
 
     def _number(self, address: int, length: int, bigEndian: bool | None) -> int:
         order = None if bigEndian is None else "big" if bigEndian else "little"
-        return signed(self._api._number(address, length, order), 8 * length)
+        return as_signed(self._api._number(address, length, order), 8 * length)
 
     def getByte(self, address: int) -> int:
-        return signed(self._api.getByte(address), 8)
+        return as_signed(self._api.getByte(address), 8)
 
     def getShort(self, address: int, bigEndian: bool | None = None) -> int:
         return self._number(address, 2, bigEndian)

@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
+from ouroboros.core.bits import mask
 from ouroboros.core.registry import register_solver, registry
 from ouroboros.solver import expr as E
 from ouroboros.solver import native
@@ -41,7 +42,7 @@ def known_bits(root: Expr) -> tuple[int, int]:
     """Masks of the bits of `root` that are surely zero and surely one."""
     known: dict[int, tuple[int, int]] = {}
     for node in E.post_order([root]):
-        full = E.mask(node.width)
+        full = mask(node.width)
         got = [known[arg.number] for arg in node.args]
         zeros = 0
         ones = 0
@@ -60,7 +61,7 @@ def known_bits(root: Expr) -> tuple[int, int]:
         elif op in ("shl", "lshr") and node.args[1].is_const:
             by = node.args[1].const
             if op == "shl":
-                zeros, ones = (got[0][0] << by | E.mask(by)) & full, got[0][1] << by & full
+                zeros, ones = (got[0][0] << by | mask(by)) & full, got[0][1] << by & full
             else:
                 zeros, ones = got[0][0] >> by | (full & ~(full >> by)), got[0][1] >> by
         elif op in ("add", "sub", "mul"):
@@ -68,7 +69,7 @@ def known_bits(root: Expr) -> tuple[int, int]:
             low = 0
             while (got[0][0] >> low) & (got[1][0] >> low) & 1 and low < node.width:
                 low += 1
-            zeros = E.mask(low)
+            zeros = mask(low)
         elif op == "ite":
             zeros, ones = got[1][0] & got[2][0], got[1][1] & got[2][1]
         elif op == "extract":
@@ -78,7 +79,7 @@ def known_bits(root: Expr) -> tuple[int, int]:
             low_width = node.args[1].width
             zeros, ones = got[0][0] << low_width | got[1][0], got[0][1] << low_width | got[1][1]
         elif op == "zext":
-            zeros, ones = got[0][0] | (full & ~E.mask(node.args[0].width)), got[0][1]
+            zeros, ones = got[0][0] | (full & ~mask(node.args[0].width)), got[0][1]
         elif op == "eq":
             a, b = got
             if (a[0] & b[1]) | (a[1] & b[0]):
@@ -91,9 +92,9 @@ def _guesses(names: dict[str, int]) -> list[dict[str, int]]:
     ordered = sorted(names)
     return [
         {name: 0 for name in ordered},
-        {name: E.mask(names[name]) for name in ordered},
+        {name: mask(names[name]) for name in ordered},
         {name: 1 for name in ordered},
-        {name: (index + 2) & E.mask(names[name]) for index, name in enumerate(ordered)},
+        {name: (index + 2) & mask(names[name]) for index, name in enumerate(ordered)},
     ]
 
 
@@ -169,7 +170,7 @@ def _answer(live: list[Expr], budget: int, solver: str) -> Answer:
     answer: Answer = chosen.search(live, budget)
     if answer.status == SAT:
         # Whoever searched, the values are checked here before anyone trusts them.
-        model = {name: answer.model.get(name, 0) & E.mask(names[name]) for name in sorted(names)}
+        model = {name: answer.model.get(name, 0) & mask(names[name]) for name in sorted(names)}
         fits = None if asked is None else asked.fits(model)
         if fits is None:
             fits = all(E.evaluate(live, model))

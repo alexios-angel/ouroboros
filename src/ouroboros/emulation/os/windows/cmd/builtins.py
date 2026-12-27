@@ -16,11 +16,11 @@ from lark import Token, Transformer, Tree, v_args
 from lark.exceptions import LarkError
 
 import ouroboros.emulation.os.windows.winfs as winfs
+from ouroboros.core.bits import as_signed, mask
 from ouroboros.core.grammar import Grammar, Words
 from ouroboros.emulation.os.windows.cmd.command import Command, start_of
 from ouroboros.emulation.os.windows.cmd.line import DEPTH, END, Session, expand, text_of
 from ouroboros.emulation.os.windows.cmd.shell import BUILTINS, follow_batch, follow_line, parameters
-from ouroboros.solver.expr import mask, signed
 
 _UNREAD: Tree[Token] = Tree("unread", [])
 
@@ -36,7 +36,7 @@ def _asked(grammar: Grammar, text: str) -> Tree[Token]:
 
 # A number in 32 bits, which is what `set /a` reckons in.
 def _int(value: int) -> int:
-    return signed(value & mask(32), 32)
+    return as_signed(value & mask(32), 32)
 
 
 def _divided(top: int, bottom: int) -> int:

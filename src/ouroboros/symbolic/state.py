@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ouroboros.core.bits import as_signed, mask
 from ouroboros.sleigh.types import CONST_SPACE, Varnode
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
@@ -40,7 +41,7 @@ def split(address: Expr) -> Cell:
     if address.is_const:
         return None, address.const
     if address.op == "add" and address.args[1].is_const:
-        return address.args[0], E.signed(address.args[1].const, address.width)
+        return address.args[0], as_signed(address.args[1].const, address.width)
     return address, 0
 
 
@@ -169,7 +170,7 @@ class State:
                     order = "big" if self.analysis.language.bigendian else "little"
                     return E.const(int.from_bytes(data, order), 8 * size)
             return E.var(f"mem_{offset:x}_{size}", 8 * size)
-        return E.var(f"mem_{base.number}_{offset & E.mask(64):x}_{size}", 8 * size)
+        return E.var(f"mem_{base.number}_{offset & mask(64):x}_{size}", 8 * size)
 
     def write_memory(self, address: Expr, value: Expr) -> None:
         base, offset = split(address)

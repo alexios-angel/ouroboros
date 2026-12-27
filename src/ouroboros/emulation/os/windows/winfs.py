@@ -19,6 +19,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 import ouroboros.emulation.os.windows.hide as hide
+from ouroboros.core.bits import as_signed
 from ouroboros.emulation.os.windows.declare import both, encoded, fail, number, windows
 from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.vm import Value
@@ -168,16 +169,12 @@ def seek(os: Windows, handle: Value, distance: int, method: Value) -> int | None
     return entry[1]
 
 
-def signed(value: int, bits: int) -> int:
-    return value - (1 << bits) if value >> (bits - 1) else value
-
-
 @windows("SetFilePointer", 4)
 def _set_pointer(os: Windows, args: list[Value]) -> Value:
     handle, low, high, method = args
     upper = number(os, high, 4) if high else None
-    distance = signed((low or 0) & 0xFFFFFFFF, 32) if upper is None else (low or 0) & 0xFFFFFFFF
-    distance = distance if upper is None else signed(upper << 32 | distance, 64)
+    distance = as_signed((low or 0) & 0xFFFFFFFF, 32) if upper is None else (low or 0) & 0xFFFFFFFF
+    distance = distance if upper is None else as_signed(upper << 32 | distance, 64)
     position = seek(os, handle, distance, method)
     if position is None:
         return fail(os, INVALID_HANDLE, 0xFFFFFFFF)
@@ -195,7 +192,7 @@ def _set_pointer_ex(os: Windows, args: list[Value]) -> Value:
         distance = None if low is None or high is None else high << 32 | low
     if distance is None:
         return None
-    position = seek(os, handle, signed(distance, 64), method)
+    position = seek(os, handle, as_signed(distance, 64), method)
     if position is None:
         return fail(os, INVALID_HANDLE)
     os.put(new, position, 8)

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from test_solver import TESTS, random_expr
 
+from ouroboros.core.bits import mask
 from ouroboros.solver import expr as E
 from ouroboros.solver import native, solve
 from ouroboros.solver.blast import Blaster
@@ -162,7 +163,7 @@ def test_values_are_weighed_as_the_python_weighs_them(
         conditions = question(rng, widths, depth)
         asked = native.question(conditions)
         assert asked is not None
-        full = {name: E.mask(width) for name, width in asked.names.items()}
+        full = {name: mask(width) for name, width in asked.names.items()}
         some = {name: rng.getrandbits(width) for name, width in asked.names.items()}
         for model in (dict.fromkeys(asked.names, 0), full, some):
             fits = asked.fits(model)

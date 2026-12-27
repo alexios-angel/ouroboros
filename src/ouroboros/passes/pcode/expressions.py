@@ -16,6 +16,7 @@ from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Attribute, Operation, SSAValue
 
 from ouroboros.abi.libraries import Constants, interfaces
+from ouroboros.core.bits import as_signed
 from ouroboros.dialects import clike, high
 from ouroboros.dialects.clike import CODE, OPPOSITE
 from ouroboros.dialects.pcode import (
@@ -57,9 +58,7 @@ def spelled(names: Constants | None, argument: SSAValue) -> str | None:
     number = constant(argument)
     if names is None or number is None:
         return None
-    bits = bits_of(argument)
-    signed = number - (1 << bits) if number >> (bits - 1) else number
-    return names.spell(signed) or names.spell(number)
+    return names.spell(as_signed(number, bits_of(argument))) or names.spell(number)
 
 
 class Expressions(Statements, Raiser):
@@ -408,7 +407,7 @@ class Expressions(Statements, Raiser):
         known = constant(value)
         bits = bits_of(value)
         if known is not None:
-            return self.const(known - (1 << bits) if known >> (bits - 1) else known, bits, True)
+            return self.const(as_signed(known, bits), bits, True)
         if self.is_signed(value):
             return self.value(value)
         owner = value.owner

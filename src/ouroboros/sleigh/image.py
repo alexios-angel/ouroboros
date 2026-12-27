@@ -23,6 +23,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ouroboros.core.bits import as_signed
 from ouroboros.sleigh.compile_sla import unpack
 from ouroboros.sleigh.language import unpack_text
 
@@ -76,7 +77,7 @@ def _count(value: Any, what: str, limit: int = 1 << 31) -> int:
 def _bits(value: Any, what: str) -> int:
     """`value` as 64 bits with no sign, stored in a signed word."""
     _need(isinstance(value, int) and 0 <= value <= _M64, f"{what} does not fit 64 bits")
-    return value - (1 << 64) if value >> 63 else int(value)
+    return as_signed(int(value), 64)
 
 
 class _Writer:

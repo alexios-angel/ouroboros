@@ -9,6 +9,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, Operation, SSAValue
 from xdsl.rewriter import Rewriter
 
+from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike, cs
 from ouroboros.passes.clike.expressions import drop, number, size_of, user
@@ -51,8 +52,7 @@ def signed(value: SSAValue) -> int | None:
     if not isinstance(owner, clike.ConstOp) or not isinstance(kind, clike.IntType):
         return None
     number = owner.value.data
-    bits = kind.bits.data
-    return number - (1 << bits) if number >= 0 and number >> (bits - 1) else number
+    return number if number < 0 else as_signed(number, kind.bits.data)
 
 
 def scale(value: SSAValue) -> int | None:

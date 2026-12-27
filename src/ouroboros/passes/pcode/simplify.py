@@ -16,6 +16,7 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.core import native
+from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import (
     COMPUTE,
@@ -48,7 +49,6 @@ from ouroboros.passes.pcode.rules import (
     same,
 )
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
-from ouroboros.solver.expr import signed
 
 SUBPIECE = OPCODE_NUMBERS["SUBPIECE"]
 
@@ -161,7 +161,7 @@ def cut_changes(value: SSAValue, size: int) -> bool:
     known = constant(value)
     if known is None:
         return False
-    return not -1 << 8 * size - 1 <= signed(known, 8 * size_of(value)) < 1 << 8 * size
+    return not -1 << 8 * size - 1 <= as_signed(known, 8 * size_of(value)) < 1 << 8 * size
 
 
 def is_cut_by_parts(name: str, inner: Sequence[SSAValue], size: int) -> bool:

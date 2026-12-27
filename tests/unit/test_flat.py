@@ -38,6 +38,7 @@ from xdsl.dialects.builtin import (
 )
 from xdsl.ir import Attribute, Block, Operation, Region
 
+from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import registry
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -422,7 +423,7 @@ def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
             new_ops += [flat._NAMED[type(op)], type_of(result.type)]
             if isinstance(op, ConstOp):
                 words = range(flat.words_of(8 * size_of(result)))
-                new_ops += [flat._signed(op.number >> 64 * at & flat._WORD) for at in words]
+                new_ops += [as_signed(op.number >> 64 * at & flat._WORD, 64) for at in words]
             value_id[result] = len(value_id)
             new_values += [0, op_id[op]]
 

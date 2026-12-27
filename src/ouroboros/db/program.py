@@ -17,6 +17,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from ouroboros.core.bits import as_signed
 from ouroboros.core.events import FUNCTION_CREATED, SYMBOL_RENAMED, EventBus
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.db.schema import migrate
@@ -906,7 +907,7 @@ class ProgramDB:
     def set_service(self, address: int, number: int) -> None:
         # A 64-bit number with its top bit set (a macOS Mach trap on AArch64) is kept as
         # the negative number it is, since the file's integers are signed.
-        kept = number - (1 << 64) if number >> 63 else number
+        kept = as_signed(number, 64)
         self._db.execute("INSERT OR REPLACE INTO services VALUES (?, ?)", (address, kept))
 
     def service_at(self, address: int) -> int | None:
