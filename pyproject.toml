@@ -53,7 +53,7 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests", "tools"]
 # Goldens are output kept as it was printed, not code to lint or format.
-extend-exclude = ["vendor", "tests/corpus/golden"]
+extend-exclude = ["tests/corpus/golden"]
 
 [tool.ruff.lint]
 select = ["ANN", "B", "D100", "D104", "E", "F", "I", "PTH", "RUF", "SIM", "UP"]

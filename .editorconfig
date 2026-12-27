@@ -12,7 +12,7 @@ indent_size = 4
 indent_size = 2
 
 # Kept byte for byte.
-[{tests/corpus,vendor}/**]
+[{tests/corpus,src/ouroboros/_specs}/**]
 charset = unset
 end_of_line = unset
 insert_final_newline = unset

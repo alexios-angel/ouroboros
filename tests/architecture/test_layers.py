@@ -185,7 +185,7 @@ def test_the_guide_names_files_that_are_there() -> None:
 
 
 def test_every_package_has_a_layer() -> None:
-    packages = {p.name for p in PACKAGE.iterdir() if p.is_dir() and p.name != "__pycache__"}
+    packages = {path.parent.name for path in PACKAGE.glob("*/*.py")}
     assert packages <= set(LAYER_OF), packages - set(LAYER_OF)
 
 

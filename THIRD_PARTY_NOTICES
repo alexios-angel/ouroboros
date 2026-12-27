@@ -2,10 +2,10 @@ What this repository holds of other projects, and under which terms.
 
 
 Ghidra                                                          Apache-2.0
-  vendor/ghidra-data/
+  src/ouroboros/_specs/
   Processor definitions (SLEIGH) and function patterns, copied unchanged from
   the 12.2 release. The licence and Ghidra's own notice lie beside them:
-  vendor/ghidra-data/LICENSE and vendor/ghidra-data/NOTICE.
+  src/ouroboros/_specs/LICENSE and src/ouroboros/_specs/NOTICE.
 
 
 MLIR and LLVM, of the LLVM Project       Apache-2.0 WITH LLVM-exception

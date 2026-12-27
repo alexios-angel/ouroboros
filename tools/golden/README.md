@@ -3,7 +3,7 @@
 Ghidra runs here and nowhere else. Its output is committed under
 `tests/corpus/golden/`, so the tests never need it.
 
-Pinned version: Ghidra 12.2 (see `vendor/ghidra-data/VERSION`). Set
+Pinned version: Ghidra 12.2 (see `src/ouroboros/_specs/VERSION`). Set
 `GHIDRA_INSTALL_DIR` to the folder that holds `Ghidra/` and `support/`.
 
 ## P-code

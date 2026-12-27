@@ -25,13 +25,7 @@ class UnknownLanguageError(KeyError):
 def data_root() -> Traversable:
     """The folder holding one folder of data files per processor."""
     override = os.environ.get("OURO_SPEC_DIR")
-    if override:
-        return Path(override)
-    packaged = files("ouroboros").joinpath("_specs")
-    if packaged.is_dir():
-        return packaged
-    # A source checkout keeps the files outside the package.
-    return Path(__file__).resolve().parents[3] / "vendor" / "ghidra-data"
+    return Path(override) if override else files("ouroboros").joinpath("_specs")
 
 
 def cache_dir() -> Path:

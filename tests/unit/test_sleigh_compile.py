@@ -9,7 +9,7 @@ from ouroboros.sleigh import specs
 from ouroboros.sleigh.compile_sla import constructor_key, unpack
 from ouroboros.sleigh.packed import SlaFormatError, events, write
 
-VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "ghidra-data"
+VENDOR = Path(__file__).resolve().parents[2] / "src" / "ouroboros" / "_specs"
 
 
 def sla(body: bytes) -> io.BytesIO:

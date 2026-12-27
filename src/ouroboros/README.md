@@ -109,7 +109,7 @@ the steps above.
 | To add | Write | Look at |
 | --- | --- | --- |
 | a file format | a class with `sniff` and `load` | `loaders/raw.py` |
-| a processor | nothing: its SLEIGH files go into `vendor/ghidra-data/`, and its number into the loaders | `loaders/elf.py` |
+| a processor | nothing: its SLEIGH files go into `src/ouroboros/_specs/`, and its number into the loaders | `loaders/elf.py` |
 | a pass | a class with `apply`, and its name in a list of `passes/roads.py` | `passes/clike/labelled.py` |
 | an analysis | a class with `seed` and `run` | `analysis/packing.py` |
 | an answer of the emulated system | a function under `@library`, `@windows` or `@both` | `emulation/os/libc.py`, `emulation/os/windows/declare.py` |

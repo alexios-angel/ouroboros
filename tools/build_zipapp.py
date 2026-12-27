@@ -46,7 +46,6 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as scratch:
         stage = Path(scratch)
         shutil.copytree(ROOT / "src" / "ouroboros", stage / "ouroboros", ignore=SKIPPED)
-        shutil.copytree(ROOT / "vendor" / "ghidra-data", stage / "ouroboros" / "_specs")
         for name in BUNDLED:
             bundle(name, stage)
         args.output.parent.mkdir(parents=True, exist_ok=True)

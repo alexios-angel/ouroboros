@@ -2,4 +2,4 @@
 * text=auto eol=lf
 # Samples, goldens and vendored data are kept byte for byte.
 tests/corpus/** -text
-vendor/** -text
+src/ouroboros/_specs/** -text
