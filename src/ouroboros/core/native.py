@@ -7,8 +7,8 @@ the Python it repeats. `twin` hands the module out only while those digests
 still hold, so a stale build never answers in place of edited code.
 
 Nothing needs a twin. With nothing built, with `OURO_PURE` set, under another
-Python than the one the module was built for, and in the zipapp, `twin` gives
-None and the Python answers.
+Python than the one the module was built for, and in an installed package, `twin`
+gives None and the Python answers.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from typing import Final
 
 _HERE: Final = Path(__file__).resolve()
 PACKAGE: Final = _HERE.parents[1]
-# The checkout this package runs from. An installed package and the zipapp have none.
+# The checkout this package runs from. An installed package has none.
 ROOT: Final = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
 BUILT: Final = ROOT / "build" / "native"
 MANIFEST: Final = BUILT / "ouro.json"

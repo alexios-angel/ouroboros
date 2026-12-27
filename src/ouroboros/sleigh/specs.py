@@ -10,8 +10,6 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
-from importlib.resources import files
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
@@ -22,10 +20,10 @@ class UnknownLanguageError(KeyError):
     pass
 
 
-def data_root() -> Traversable:
+def data_root() -> Path:
     """The folder holding one folder of data files per processor."""
     override = os.environ.get("OURO_SPEC_DIR")
-    return Path(override) if override else files("ouroboros").joinpath("_specs")
+    return Path(override) if override else Path(__file__).resolve().parents[1] / "_specs"
 
 
 def cache_dir() -> Path:
@@ -41,29 +39,13 @@ def cache_dir() -> Path:
     return base / "ouroboros"
 
 
-def _processors() -> list[Traversable]:
-    return [
-        processor
-        for processor in sorted(data_root().iterdir(), key=lambda entry: entry.name)
-        if processor.is_dir() and processor.joinpath("languages").is_dir()
-    ]
+def _language_folders() -> list[Path]:
+    return sorted(data_root().glob("*/languages"), key=lambda folder: folder.parent.name)
 
 
-def _language_folders() -> list[Traversable]:
-    return [processor.joinpath("languages") for processor in _processors()]
-
-
-def pattern_folder(language_id: str) -> Traversable:
-    """The folder of byte patterns that sits beside the language's own folder.
-
-    Inside a zip file a path cannot step up to its parent, so the processor
-    folder is found again from the top.
-    """
-    name = find_language(language_id)[1]
-    for processor in _processors():
-        if processor.joinpath("languages", name).is_file():
-            return processor.joinpath("patterns")
-    raise UnknownLanguageError(language_id)
+def pattern_folder(language_id: str) -> Path:
+    """The folder of byte patterns that sits beside the language's own folder."""
+    return find_language(language_id)[0].with_name("patterns")
 
 
 def all_languages() -> list[dict[str, Any]]:
@@ -76,7 +58,7 @@ def all_languages() -> list[dict[str, Any]]:
     return found
 
 
-def find_language(language_id: str) -> tuple[Traversable, str]:
+def find_language(language_id: str) -> tuple[Path, str]:
     """The folder and `.ldefs` file name that define `language_id`."""
     for folder in _language_folders():
         for entry in sorted(folder.iterdir(), key=lambda e: e.name):

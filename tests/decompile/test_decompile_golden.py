@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -16,16 +15,17 @@ from ouroboros.api.export import left_out
 from ouroboros.codegen import names
 from ouroboros.db.program import ProgramDB
 
+# The Python of an environment that `ouro` was installed in, when that is what to test.
+INSTALLED = os.environ.get("OURO_INSTALLED")
+
 
 def ouro(*arguments: str) -> int:
-    """Run a command: in this process, or through the single-file build when one is named."""
-    packed = os.environ.get("OURO_ZIPAPP")
-    if packed is None:
+    """Run a command: in this process, or as it is installed."""
+    if INSTALLED is None:
         return main(list(arguments))
-    # -S hides installed packages, so the file must carry everything it imports.
-    return subprocess.run(
-        [sys.executable, "-S", packed, *arguments], capture_output=True
-    ).returncode
+    # -I hides the checkout, so what is installed must have everything it needs.
+    command = [INSTALLED, "-I", "-m", "ouroboros", *arguments]
+    return subprocess.run(command, capture_output=True).returncode
 
 
 @pytest.mark.parametrize("binary", decompile_binaries(), ids=lambda p: f"{p.parent.name}/{p.name}")
@@ -80,7 +80,7 @@ def test_named_c_matches_golden(binary: Path, tmp_path: Path) -> None:
     # applied names must have changed something.
     if names.read_sidecar(sidecar):
         assert out.read_text() != golden_c(binary).read_text()
-    if os.environ.get("OURO_ZIPAPP") is not None:
+    if INSTALLED is not None:
         return
     # Taking the names off again gives back the unnamed text, byte for byte.
     with opened(argparse.Namespace(target=binary, project=project, loader=None)) as analysis:

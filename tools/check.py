@@ -142,21 +142,19 @@ def memory() -> Gate:
     return gate
 
 
-def zipapp() -> Gate:
-    """Build the single-file program and run the decompile gate through it."""
-    gate = Gate("zipapp")
-    script = ROOT / "tools" / "build_zipapp.py"
-    if not script.exists():
-        gate.note = "no zipapp build yet"
-        return gate
+def wheel() -> Gate:
+    """Build the wheel, install it in an empty environment and run the decompile gate there."""
+    gate = Gate("wheel")
+    uv = os.environ.get("UV", "uv")
     with tempfile.TemporaryDirectory() as scratch:
-        target = Path(scratch) / "ouro.pyz"
-        built = run(sys.executable, str(script), "--output", str(target))
-        if built.returncode != 0:
-            gate.cases = 1
-            gate.failed.append(f"build failed: {built.stderr.strip()[-300:]}")
-            return gate
-        pytest_gate(gate, "tests/decompile", env={"OURO_ZIPAPP": str(target)})
+        environment = Path(scratch) / "env"
+        python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        command_gate(gate, "build", uv, "build", "--wheel", "--out-dir", scratch)
+        command_gate(gate, "environment", uv, "venv", "--python", sys.executable, str(environment))
+        wheels = [str(path) for path in Path(scratch).glob("*.whl")]
+        command_gate(gate, "install", uv, "pip", "install", "--python", str(python), *wheels)
+        if not gate.failed:
+            pytest_gate(gate, "tests/decompile", env={"OURO_INSTALLED": str(python)})
     return gate
 
 
@@ -273,7 +271,7 @@ GATES = {
     "quality": quality,
     "architecture": architecture,
     "memory": memory,
-    "zipapp": zipapp,
+    "wheel": wheel,
 }
 
 

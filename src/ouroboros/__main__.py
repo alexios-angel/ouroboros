@@ -73,7 +73,7 @@ NOT_GHIDRA = {
     "jshellRun": "ouro has no Java machine; ouro shell <program> is a Python console",
     "ghidraClean": "it tidies Ghidra's own install; ouro has none",
     "ghidraDebug": "it runs Ghidra's Java under a debugger; ouro has no Java machine",
-    "buildGhidraJar": "ouro's one file is its zipapp (tools/build_zipapp.py)",
+    "buildGhidraJar": "ouro's one file is its wheel (uv build --wheel)",
     "createPdbXmlFiles": "ouro reads PDB files itself",
 }
 

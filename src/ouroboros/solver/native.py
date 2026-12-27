@@ -12,8 +12,8 @@ and a question names its conditions by their places.
 The library is optional. It is used only while the files it repeats and the
 Rust it was built from are unchanged (the build writes their digests beside
 it), so a stale build never answers in place of edited code. With `OURO_PURE` set, with
-nothing built, and in the zipapp, there is no `Question` and the Python
-answers.
+nothing built, and in an installed package, there is no `Question` and the
+Python answers.
 """
 
 from __future__ import annotations

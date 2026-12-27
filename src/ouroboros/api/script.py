@@ -32,8 +32,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
-from importlib.resources import as_file, files
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple, TextIO, TypeVar
@@ -51,8 +49,7 @@ from ouroboros.sleigh.specs import all_languages
 T = TypeVar("T")
 
 # The scripts `ouro` ships, searched after the folders a run names.
-# Read as the package's data, so that they are there in the zipapp too.
-SHIPPED = files("ouroboros.api").joinpath("scripts")
+SHIPPED = Path(__file__).resolve().with_name("scripts")
 
 
 class ScriptError(Exception):
@@ -102,7 +99,7 @@ class LanguageCompilerSpecPair(NamedTuple):
 class Headless:
     """What one run of `ouro headless` shares with every script it runs."""
 
-    script_paths: list[Traversable]
+    script_paths: list[Path]
     properties_paths: list[Path] = field(default_factory=list)
     importing: bool = False
     analysis_enabled: bool = True
@@ -209,7 +206,7 @@ def _true(text: str) -> bool:
     return folded == "true"
 
 
-def find(name: str, folders: Sequence[Traversable]) -> Traversable:
+def find(name: str, folders: Sequence[Path]) -> Path:
     """The script `name`, which carries its extension, in the first folder that has it."""
     given = Path(name)
     if given.suffix.lower() == ".java":
@@ -629,17 +626,16 @@ def run(
     parent: Script | None = None,
 ) -> Script:
     """Run the script `name` on the current program, or on none."""
-    # A shipped script is a file of its own only while it runs, when ouro is a zipapp.
-    with as_file(find(name, headless.script_paths)) as path:
-        script = Script(headless, current, path, args)
-        token = _RUNNING.set(script)
-        try:
-            with importable(headless.modules), _as_program(path, args):
-                code = compile(path.read_bytes(), str(path), "exec", dont_inherit=True)
-                exec(code, script.namespace())
-        finally:
-            _RUNNING.reset(token)
-            script.release()
+    path = find(name, headless.script_paths)
+    script = Script(headless, current, path, args)
+    token = _RUNNING.set(script)
+    try:
+        with importable(headless.modules), _as_program(path, args):
+            code = compile(path.read_bytes(), str(path), "exec", dont_inherit=True)
+            exec(code, script.namespace())
+    finally:
+        _RUNNING.reset(token)
+        script.release()
     if script.own is not None:
         if parent is not None:
             parent.own = (parent.own or HeadlessContinuationOption.CONTINUE).then(script.own)
