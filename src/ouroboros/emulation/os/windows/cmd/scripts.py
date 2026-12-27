@@ -7,7 +7,7 @@ back together, base64 decoded), which objects a script makes (`WScript.Shell`,
 `Scripting.FileSystemObject`, an HTTP request) and what it calls on them. Each
 is said as an event, and what has a model is done to the made-up machine: a
 file written or deleted, a registry value set, a shortcut saved, a process or
-service stopped, a command handed on to `cmdshell`.
+service stopped, a command handed on to `shell`.
 
 These are readers of straight-line text, not interpreters.
 
@@ -32,14 +32,34 @@ from lark import Token, Transformer, Tree, v_args
 from lark.exceptions import LarkError
 from lark.visitors import Interpreter
 
-import ouroboros.emulation.os.windows.cmdshell as cmdshell
-import ouroboros.emulation.os.windows.lolbins as lolbins
-import ouroboros.emulation.os.windows.shell_commands as shell_commands
 import ouroboros.emulation.os.windows.winfs as winfs
 from ouroboros.core.grammar import Grammar, Words
-from ouroboros.emulation.os.windows.lolbins import Command, Told
+from ouroboros.emulation.os.windows.cmd.builtins import (
+    copy_files,
+    delete_files,
+    make_folder,
+    remove_folder,
+    rename_file,
+)
+from ouroboros.emulation.os.windows.cmd.changes import (
+    REG_SZ,
+    TYPES,
+    delete_key,
+    delete_value,
+    end_processes,
+    key_of,
+    make_key,
+    note,
+    noted,
+    set_service,
+    set_value,
+)
+from ouroboros.emulation.os.windows.cmd.command import Command, Script, command_of, read
+from ouroboros.emulation.os.windows.cmd.line import WROTE, Session, expand
+from ouroboros.emulation.os.windows.cmd.programs import Told
+from ouroboros.emulation.os.windows.cmd.rules import KIND, PROGRAMS
+from ouroboros.emulation.os.windows.cmd.shell import BUILTINS, RUNNERS, follow
 from ouroboros.emulation.os.windows.network import RUNNING, STOPPED
-from ouroboros.emulation.os.windows.shell_line import WROTE, Session, expand
 
 DEPTH = 6
 
@@ -49,7 +69,7 @@ def _file(session: Session, written: str) -> str | None:
     os = session.os
     full = session.path(written)
     if winfs.kind(os, full) != winfs.ARCHIVE:
-        os.engine.emit(lolbins.KIND, f"script {full}: not on the made-up disk, not read")
+        os.engine.emit(KIND, f"script {full}: not on the made-up disk, not read")
         return None
     low = full.lower()
     data = winfs.read_at(os, low, 0, winfs.size_of(os, low))
@@ -189,22 +209,22 @@ def _do(session: Session, call: _Call) -> None:
     name = call.name
     target = call.get("path", "literalpath", "filepath", "name")
     # A path PowerShell writes may name a registry key (`HKCU:\Software\x`).
-    key = lolbins.key_of(target) if target else None
+    key = key_of(target) if target else None
     if name == "start-process" and target:
-        cmdshell.follow(session, Command(target, call.get("argumentlist", at=1) or ""))
+        follow(session, Command(target, call.get("argumentlist", at=1) or ""))
     elif name == "remove-item" and target:
         if key is not None:
-            lolbins.delete_key(os, key)
+            delete_key(os, key)
         else:
-            shell_commands.delete_files(session, target)
+            delete_files(session, target)
     elif name in ("mkdir", "new-item") and target:
         folder = (
             name == "mkdir" or (call.get("itemtype", "type", at=9) or "").lower() == "directory"
         )
         if key is not None:
-            lolbins.make_key(os, key)
+            make_key(os, key)
         elif folder:
-            shell_commands.make_folder(session, target)
+            make_folder(session, target)
         else:
             winfs.write_path(os, session.path(target), (call.get("value", at=9) or "").encode())
     elif name in ("set-content", "add-content", "out-file") and target:
@@ -217,44 +237,42 @@ def _do(session: Session, call: _Call) -> None:
                          append=name == "add-content" or "append" in call.named)  # fmt: skip
         os.engine.emit(WROTE, f"{session.path(target)}: {len(text)} bytes, by PowerShell")
     elif name in ("copy-item", "move-item") and target and call.get("destination", at=1):
-        shell_commands.copy_files(
-            session, target, call.get("destination", at=1), move=name == "move-item"
-        )
+        copy_files(session, target, call.get("destination", at=1), move=name == "move-item")
     elif name == "rename-item" and target and call.get("newname", at=1):
-        shell_commands.rename_file(session, target, call.get("newname", at=1) or "")
+        rename_file(session, target, call.get("newname", at=1) or "")
     elif name in ("set-itemproperty", "new-itemproperty", "remove-itemproperty") and target:
         value = call.get("name", at=1)
         if key is None or value is None:
             return
         if name == "remove-itemproperty":
-            lolbins.delete_value(os, key, value)
+            delete_value(os, key, value)
         else:
             kind = (call.get("propertytype", "type", at=9) or "").lower()
             data = call.get("value", at=2) or ""
-            lolbins.set_value(os, key, value, lolbins.TYPES.get(kind, lolbins.REG_SZ), data)
+            set_value(os, key, value, TYPES.get(kind, REG_SZ), data)
     elif name == "stop-process":
         named, number = call.get("name", "processname"), call.get("id", at=9)
         if named:
-            lolbins.end_processes(os, images=[f"{named}.exe"])
+            end_processes(os, images=[f"{named}.exe"])
         elif number:
-            lolbins.end_processes(os, pids=[number])
+            end_processes(os, pids=[number])
     elif name in ("stop-service", "start-service") and (service := call.get("name")):
-        lolbins.set_service(os, service.lower(), RUNNING if name == "start-service" else STOPPED)
+        set_service(os, service.lower(), RUNNING if name == "start-service" else STOPPED)
     elif name in ("set-mppreference", "add-mppreference"):
         for setting, value in call.named.items():
-            lolbins.note(os, "defender", setting, value or "set")
+            note(os, "defender", setting, value or "set")
     elif name == "register-scheduledtask":
-        lolbins.note(os, "task", (call.get("taskname") or "").lower(), "made by PowerShell")
+        note(os, "task", (call.get("taskname") or "").lower(), "made by PowerShell")
     elif name == "unregister-scheduledtask":
-        lolbins.noted(os, "task").pop((call.get("taskname") or "").lower(), None)
+        noted(os, "task").pop((call.get("taskname") or "").lower(), None)
     elif name == "new-localuser" and call.get("name"):
-        lolbins.note(os, "account", (call.get("name") or "").lower(), "made by PowerShell")
+        note(os, "account", (call.get("name") or "").lower(), "made by PowerShell")
     elif name == "clear-eventlog" and call.get("logname"):
-        lolbins.note(os, "event log", (call.get("logname") or "").lower(), "cleared")
-    elif name not in CMDLETS and (name in lolbins.PROGRAMS or name in cmdshell.BUILTINS):
+        note(os, "event log", (call.get("logname") or "").lower(), "cleared")
+    elif name not in CMDLETS and (name in PROGRAMS or name in BUILTINS):
         # A program of Windows named inside PowerShell is run as any other.
         rest = " ".join([*call.plain, *(f"-{k} {v}" for k, v in call.named.items())])
-        cmdshell.follow(session, Command(name, rest))
+        follow(session, Command(name, rest))
 
 
 def _joined(item: Token | Tree[Token]) -> Token | Tree[Token]:
@@ -318,7 +336,7 @@ class _PowerShell(Interpreter[Token, Any]):
         found = CMDLETS.get(call.name)
         if found is not None:
             said = " ".join(str(one) for one in items)
-            os.engine.emit(lolbins.KIND, f"powershell {call.name}: {found[0]}: {said!r}", found[1])
+            os.engine.emit(KIND, f"powershell {call.name}: {found[0]}: {said!r}", found[1])
         if call.name == "invoke-expression":
             for text in (*call.plain[:1], *self.decoded):
                 powershell_text(self.session, text, self.depth + 1)
@@ -332,7 +350,7 @@ def powershell_text(session: Session, text: str, depth: int = 0) -> None:
         return
     low = text.lower()
     if "win32_shadowcopy" in low and "delete" in low:
-        lolbins.note(session.os, "shadow copies", "all", "deleted")
+        note(session.os, "shadow copies", "all", "deleted")
     try:
         tree = _POWERSHELL.parse(text)
     except LarkError:
@@ -342,7 +360,7 @@ def powershell_text(session: Session, text: str, depth: int = 0) -> None:
 
 def _powershell(session: Session, command: Command) -> None:
     """PowerShell: the script its command line carries, or the file it names."""
-    script = command.script or lolbins.Script()
+    script = command.script or Script()
     text = script.text if script.file is None else _file(session, script.file)
     powershell_text(session, text or "")
 
@@ -523,14 +541,14 @@ class _Script(Transformer[Token, Any]):
         if shell and first is not None and method in ("run", "exec"):
             # The shell object puts the environment's variables into its command line.
             os.engine.emit("process asked for", f"{first!r} (by a script)", "T1106")
-            cmdshell.follow(session, lolbins.command_of(expand(session, first)))
+            follow(session, command_of(expand(session, first)))
         elif shell and first is not None and method == "shellexecute":
             if fourth == "runas":
                 said = f"asks for {first} to be started as administrator"
                 os.engine.emit("script", said, "T1548.002")
             line = " ".join(filter(None, (first, second)))
             os.engine.emit("process asked for", f"{line!r} (by a script)", "T1106")
-            cmdshell.follow(session, Command(first, second or ""))
+            follow(session, Command(first, second or ""))
         elif held == "wscript.shell" and method in ("regwrite", "regdelete") and first is not None:
             self._registry(method, first, second, third)
         elif held.startswith("shortcut:") and method == "save":
@@ -539,19 +557,19 @@ class _Script(Transformer[Token, Any]):
             target = f"{told.get('targetpath', '')} {told.get('arguments', '')}".strip()
             winfs.write_path(os, full, f"A shortcut to {target}\r\n".encode("cp1252", "replace"))
             os.engine.emit("shortcut made", f"{full}: starts {target!r}", "T1547.009")
-            lolbins.read(os, target)
+            read(os, target)
         elif held.startswith("file:") and method in ("write", "writeline") and first is not None:
             data = (first + ("\r\n" if method == "writeline" else "")).encode("cp1252", "replace")
             winfs.write_path(os, held.partition(":")[2], data, append=True)
         elif held == "scripting.filesystemobject" and first is not None:
             if method == "deletefile":
-                shell_commands.delete_files(session, first)
+                delete_files(session, first)
             elif method == "deletefolder":
-                shell_commands.remove_folder(session, first, deep=True)
+                remove_folder(session, first, deep=True)
             elif method in ("copyfile", "movefile") and second is not None:
-                shell_commands.copy_files(session, first, second, move=method == "movefile")
+                copy_files(session, first, second, move=method == "movefile")
             elif method == "createfolder":
-                shell_commands.make_folder(session, first)
+                make_folder(session, first)
         elif network and method == "open" and second is not None:
             said = f"asks the network: {first} {second}: nothing is sent"
             os.engine.emit("script", said, "T1105")
@@ -563,20 +581,20 @@ class _Script(Transformer[Token, Any]):
         """`RegWrite` and `RegDelete`: a name ended by a backslash is a key, and any other
         is a value of the key above it."""
         os = self.session.os
-        key = lolbins.key_of(written)
+        key = key_of(written)
         if key is None:
             return
         above, name = (key, "") if key.ended else key.parted()
         if method == "regwrite":
             os.engine.emit("script", f"sets the registry value {written}", "T1112")
-            held = lolbins.TYPES.get((kind or "").lower(), lolbins.REG_SZ)
-            lolbins.set_value(os, above, name, held, data or "")
+            held = TYPES.get((kind or "").lower(), REG_SZ)
+            set_value(os, above, name, held, data or "")
         elif key.ended:
             os.engine.emit("script", f"deletes the registry key {written}", "T1112")
-            lolbins.delete_key(os, key)
+            delete_key(os, key)
         else:
             os.engine.emit("script", f"deletes the registry value {written}", "T1112")
-            lolbins.delete_value(os, above, name)
+            delete_value(os, above, name)
 
 
 def script_text(
@@ -697,4 +715,4 @@ READERS: dict[str, Reader] = {
     "powershell": _powershell, "pwsh": _powershell, "cscript": _host, "wscript": _host,
     "mshta": _mshta,
 }  # fmt: skip
-cmdshell.RUNNERS.update(READERS)
+RUNNERS.update(READERS)

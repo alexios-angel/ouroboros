@@ -5,9 +5,9 @@ is read here as `cmd.exe` reads it and followed on the made-up machine, so
 that what the program would find afterwards is there: variables are put in
 (`%TEMP%`, `%COMSPEC:~0,3%`), `if` is decided, `for` goes round, output is sent
 to a file, a batch file the program wrote is read line by line, and each
-command is said (`lolbins.report`) and given its effect (`lolbins.EFFECTS`, and
-the commands `cmd` has of its own in `shell_commands`). A PowerShell command and a
-script for the script host go on to `scripts`. The grammar of a line is in `shell_line`.
+command is said (`command.report`) and given its effect (`programs.EFFECTS`, and
+the commands `cmd` has of its own in `builtins`). A PowerShell command and a
+script for the script host go on to `scripts`. The grammar of a line is in `line`.
 
 Every text is read once, by a grammar, and what a grammar gives is already
 sorted out. The line grammar's rules are the kinds of statement, of test and of
@@ -57,13 +57,10 @@ from lark.exceptions import LarkError, UnexpectedToken
 from lark.visitors import Interpreter
 
 import ouroboros.emulation.os.windows.hide as hide
-import ouroboros.emulation.os.windows.lolbins as lolbins
 import ouroboros.emulation.os.windows.winfs as winfs
 from ouroboros.core.grammar import Grammar
-from ouroboros.emulation.os.windows.lolbins import Command
-from ouroboros.emulation.os.windows.model import Windows
-from ouroboros.emulation.os.windows.processes import STARTED
-from ouroboros.emulation.os.windows.shell_line import (
+from ouroboros.emulation.os.windows.cmd.command import Command, cmd_line, command_of, read, report
+from ouroboros.emulation.os.windows.cmd.line import (
     BATCH,
     BUDGET,
     DEPTH,
@@ -80,12 +77,16 @@ from ouroboros.emulation.os.windows.shell_line import (
     modified,
     text_of,
 )
+from ouroboros.emulation.os.windows.cmd.programs import EFFECTS
+from ouroboros.emulation.os.windows.cmd.rules import KIND, PROGRAMS
+from ouroboros.emulation.os.windows.model import Windows
+from ouroboros.emulation.os.windows.processes import STARTED
 
 
 def run(os: Windows, line: str) -> None:
     """Follow one command line a program asked to have started. It names one program and
     its arguments; only what `cmd /c` is given is read as `cmd` reads a line."""
-    command = lolbins.command_of(line)
+    command = command_of(line)
     if command.program:
         variables = {name.upper(): value for name, value in hide.ENVIRONMENT.items()}
         _command(Session(os, variables), command)
@@ -111,7 +112,7 @@ def follow_line(session: Session, line: str, more: Iterator[str] | None = None) 
         tree, is_open = _parsed(text)
     if tree is None:
         # Not a line this grammar takes apart: say what its commands are.
-        lolbins.read(session.os, text)
+        read(session.os, text)
         return ""
     return _Shell(session).visit(tree)
 
@@ -464,7 +465,7 @@ class _Shell(Interpreter[Token, Any]):
             self.cut = _CUT.parse(options or "")
         except LarkError:
             session.level = 1
-            session.os.engine.emit(lolbins.KIND, f"for /f {options}: options not read")
+            session.os.engine.emit(KIND, f"for /f {options}: options not read")
             return ""
         return self._rounds(variable, self.cut.rows(self.visit(source)), body)
 
@@ -494,7 +495,7 @@ class _Shell(Interpreter[Token, Any]):
         if left[0] <= 0:
             if left[0] == 0:
                 note = f"no more than {BUDGET} commands of one line are followed"
-                self.session.os.engine.emit(lolbins.KIND, note)
+                self.session.os.engine.emit(KIND, note)
             left[0] = -1
             return True
         left[0] -= 1
@@ -599,11 +600,11 @@ def _command(session: Session, command: Command) -> str:
     if command.extension in BATCH:
         return _batch(session, session.path(command.program), command.rest)
     if own is not None:
-        lolbins.report(session.os, command)
+        report(session.os, command)
         return own(session, command) or ""
     if name in QUIET:
         return ""
-    held = None if name in lolbins.PROGRAMS else _batch_at(session, command.program)
+    held = None if name in PROGRAMS else _batch_at(session, command.program)
     if held is not None:
         return _batch(session, held, command.rest)
     return _program(session, command)
@@ -619,13 +620,13 @@ def _batch_at(session: Session, written: str) -> str | None:
 
 def _cmd(session: Session, command: Command) -> str:
     """`cmd /c line`: the line, followed by a `cmd` of its own."""
-    inner = lolbins.cmd_line(command.rest)
+    inner = cmd_line(command.rest)
     return follow_line(session.inner(), inner) if inner else ""
 
 
 # What follows a command, and gives what it prints when that is known.
 Follower = Callable[[Session, Command], "str | None"]
-# The commands `cmd` has of its own. `shell_commands` puts them here.
+# The commands `cmd` has of its own. `builtins` puts them here.
 BUILTINS: dict[str, Follower] = {}
 # Programs that read what they are given as commands or as a script, each with its
 # reader. `scripts` puts PowerShell and the script hosts here.
@@ -638,10 +639,10 @@ def _program(session: Session, command: Command) -> str:
     os = session.os
     if command.hidden:
         os.engine.emit("decoded command", repr(command.hidden), "T1027.010")
-    lolbins.report(os, command)
+    report(os, command)
     session.level = 0
     printed: list[str] = []
-    effect = lolbins.EFFECTS.get(command.name)
+    effect = EFFECTS.get(command.name)
     if effect is not None:
         program = effect(os, session.path)
         session.level = program.run(command)
@@ -694,11 +695,11 @@ def _batch(session: Session, full: str, rest: str) -> str:
     written after its name."""
     os = session.os
     if session.depth >= DEPTH or winfs.kind(os, full) != winfs.ARCHIVE:
-        os.engine.emit(lolbins.KIND, f"batch file {full}: not on the made-up disk, not read")
+        os.engine.emit(KIND, f"batch file {full}: not on the made-up disk, not read")
         return ""
     text = text_of(os, full)
     said = f"batch file {full}: {len(text.splitlines())} lines read"
-    os.engine.emit(lolbins.KIND, said, "T1059.003")
+    os.engine.emit(KIND, said, "T1059.003")
     batch = Batch([], {})
     for one in _BATCH.parse(text).children:
         match one:

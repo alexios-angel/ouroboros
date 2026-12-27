@@ -1195,7 +1195,7 @@ LINES = [
 @pytest.mark.parametrize(("line", "wanted"), LINES)
 def test_a_command_line_is_read_as_cmd_reads_it(system: Process, line: str, wanted: list) -> None:
     """Wine: programs/cmd/wcmdmain.c (separators, quotes, the caret, `/c` and its quotes)."""
-    from ouroboros.emulation.os.windows.lolbins import KIND
+    from ouroboros.emulation.os.windows.cmd.rules import KIND
 
     seen = len(system.engine.events)
     assert call(system, "WinExec", text(system, line, False), 0)[0] == 33
@@ -1291,10 +1291,12 @@ def test_a_batch_file_is_followed_as_cmd_follows_it(land: Process) -> None:
 def printed(land: Process, line: str) -> list[str]:
     """The lines `cmd /c line` prints. The blank `cmd` leaves after a command it wrote out
     again for a pipe is not modelled, so the blanks that end a line are dropped."""
-    from ouroboros.emulation.os.windows import cmdshell, lolbins, shell_line
+    from ouroboros.emulation.os.windows.cmd.command import command_of
+    from ouroboros.emulation.os.windows.cmd.line import Session
+    from ouroboros.emulation.os.windows.cmd.shell import follow
 
-    session = shell_line.Session(land, {})  # ty: ignore[invalid-argument-type]
-    text = cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}"))
+    session = Session(land, {})  # ty: ignore[invalid-argument-type]
+    text = follow(session, command_of(f"cmd /c {line}"))
     return [one.rstrip() for one in text.splitlines()]
 
 
@@ -1468,10 +1470,12 @@ def test_output_is_sent_where_the_line_says(land: Process) -> None:
 
 def shown(land: Process, line: str) -> list[str]:
     """The lines `cmd /c line` prints, each exactly as it stands."""
-    from ouroboros.emulation.os.windows import cmdshell, lolbins, shell_line
+    from ouroboros.emulation.os.windows.cmd.command import command_of
+    from ouroboros.emulation.os.windows.cmd.line import Session
+    from ouroboros.emulation.os.windows.cmd.shell import follow
 
-    session = shell_line.Session(land, {})  # ty: ignore[invalid-argument-type]
-    return cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}")).split("\r\n")[:-1]
+    session = Session(land, {})  # ty: ignore[invalid-argument-type]
+    return follow(session, command_of(f"cmd /c {line}")).split("\r\n")[:-1]
 
 
 def batch(land: Process, name: str, lines: str) -> list[str]:
@@ -1988,11 +1992,13 @@ def test_set_a_reckons_as_cmd_does(land: Process) -> None:
     show = "echo %WINE_foo%/%WINE_bar%/%WINE_baz%\n"
     lines = "".join(f"{clear}{row}\n{show}" for row, _ in AMOUNTS)
     assert batch(land, "amounts.bat", lines) == [wanted for _, wanted in AMOUNTS]
-    from ouroboros.emulation.os.windows import cmdshell, lolbins, shell_line
+    from ouroboros.emulation.os.windows.cmd.command import command_of
+    from ouroboros.emulation.os.windows.cmd.line import Session
+    from ouroboros.emulation.os.windows.cmd.shell import follow
 
     def said(line: str) -> str:
-        session = shell_line.Session(land, {"X": " -0x10zz"})  # ty: ignore[invalid-argument-type]
-        return cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}"))
+        session = Session(land, {"X": " -0x10zz"})  # ty: ignore[invalid-argument-type]
+        return follow(session, command_of(f"cmd /c {line}"))
 
     assert said("set /a 1+2") == "3"
     assert said("set /a y=0x10+010, z=y*2") == "48"

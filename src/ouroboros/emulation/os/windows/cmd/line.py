@@ -3,7 +3,7 @@ put into it.
 
 `Session` is what the shell knows while it follows a line: the variables, the folder it is
 in, the batch file it reads. Text is read here once; what the statements do is in
-`cmdshell`, which also says what is not read.
+`shell`, which also says what is not read.
 """
 
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 Each is given the session and the command, and gives what it prints (nothing, for most).
 What follows a command's name is read by that command's grammar, whose rules are the
-things it can be asked. `cmdshell` runs what is in `BUILTINS`, which is filled here. What
+things it can be asked. `shell` runs what is in `BUILTINS`, which is filled here. What
 is not read is said there too.
 """
 
@@ -15,12 +15,11 @@ from functools import partial
 from lark import Token, Transformer, Tree, v_args
 from lark.exceptions import LarkError
 
-import ouroboros.emulation.os.windows.lolbins as lolbins
 import ouroboros.emulation.os.windows.winfs as winfs
 from ouroboros.core.grammar import Grammar, Words
-from ouroboros.emulation.os.windows.cmdshell import BUILTINS, follow_batch, follow_line, parameters
-from ouroboros.emulation.os.windows.lolbins import Command
-from ouroboros.emulation.os.windows.shell_line import DEPTH, END, Session, expand, text_of
+from ouroboros.emulation.os.windows.cmd.command import Command, start_of
+from ouroboros.emulation.os.windows.cmd.line import DEPTH, END, Session, expand, text_of
+from ouroboros.emulation.os.windows.cmd.shell import BUILTINS, follow_batch, follow_line, parameters
 from ouroboros.solver.expr import mask, signed
 
 _UNREAD: Tree[Token] = Tree("unread", [])
@@ -449,7 +448,7 @@ def _exit(session: Session, command: Command) -> None:
 def _start(session: Session, command: Command) -> str:
     """`start`: the command line it is given, followed as a program started on its own.
     What that prints is seen here only when it shares this console (`/b`)."""
-    asked = lolbins.start_of(command.rest)
+    asked = start_of(command.rest)
     if not asked.line or session.depth >= DEPTH:
         return ""
     inner = session.inner()
