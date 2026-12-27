@@ -24,6 +24,13 @@ def _nothing(_os: Process, _args: list[Value]) -> Value:
     return 0
 
 
+# ponytail: output is not kept back and no signal comes, so there is nothing to do; a
+# program that raises a signal in itself would need its handler kept.
+library("fflush", 1)(_nothing)
+library("setvbuf", 4)(_nothing)
+library("signal", 2)(_nothing)
+
+
 @library("exit", 1)
 @library("_exit", 1)
 @library("abort", 0)
@@ -393,6 +400,46 @@ def _memset(os: Process, args: list[Value]) -> Value:
         return None
     os.engine.write(target, bytes([value & 0xFF]) * size)
     return target
+
+
+# The byte order of the network is the other way round from that of every processor here.
+@library("htons", 1)
+@library("ntohs", 1)
+def _swap16(_os: Process, args: list[Value]) -> Value:
+    if args[0] is None:
+        return None
+    return int.from_bytes((args[0] & 0xFFFF).to_bytes(2, "big"), "little")
+
+
+@library("htonl", 1)
+@library("ntohl", 1)
+def _swap32(_os: Process, args: list[Value]) -> Value:
+    if args[0] is None:
+        return None
+    return int.from_bytes((args[0] & 0xFFFFFFFF).to_bytes(4, "big"), "little")
+
+
+@library("inet_addr", 1)
+def _inet_addr(os: Process, args: list[Value]) -> Value:
+    """Dotted text as the four bytes of an address, in the order they go on the wire."""
+    text = b"" if args[0] == 0 else _text(os, args[0])
+    if text is None:
+        return None
+    parts = text.split(b".")
+    # ponytail: the four-part decimal form only; the shorter and hex forms are "no address".
+    if len(parts) != 4 or not all(part.isdigit() and int(part) < 256 for part in parts):
+        return 0xFFFFFFFF
+    return int.from_bytes(bytes(map(int, parts)), "little")
+
+
+@library("inet_ntoa", 1)
+def _inet_ntoa(os: Process, args: list[Value]) -> Value:
+    if args[0] is None:
+        return None
+    at = os.allocate(16)
+    address = (args[0] & 0xFFFFFFFF).to_bytes(4, "little")
+    os.engine.write(at, ".".join(map(str, address)).encode() + b"\0")
+    return at
 
 
 @library("__errno_location", 0)

@@ -39,10 +39,10 @@ for _index, _name in enumerate(
 
 
 quiet({
-    "_crt_atexit": 1, "setvbuf": 4, "_configure_narrow_argv": 1, "_set_app_type": 1,
+    "_crt_atexit": 1, "_configure_narrow_argv": 1, "_set_app_type": 1,
     "_initialize_narrow_environment": 0, "_set_new_mode": 1, "_configthreadlocale": 1,
-    "__setusermatherr": 1, "_set_invalid_parameter_handler": 1, "signal": 2, "_cexit": 0,
-    "fflush": 1, "__set_app_type": 1, "_controlfp": 2, "_onexit": 1,
+    "__setusermatherr": 1, "_set_invalid_parameter_handler": 1, "_cexit": 0,
+    "__set_app_type": 1, "_controlfp": 2, "_onexit": 1,
     "__dllonexit": 3, "_lock": 1, "_unlock": 1,
 })  # fmt: skip
 

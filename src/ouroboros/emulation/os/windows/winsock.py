@@ -16,7 +16,7 @@ from ouroboros.emulation.os.windows.model import Windows
 from ouroboros.emulation.os.windows.threading import complete
 from ouroboros.emulation.vm import Value
 
-SOCKET_ERROR, NO_ADDRESS, REFUSED = 0xFFFFFFFF, 0xFFFFFFFF, 10061
+SOCKET_ERROR, REFUSED = 0xFFFFFFFF, 10061
 # SIO_GET_EXTENSION_FUNCTION_POINTER, and the functions it hands out by identifier
 # (the identifiers are those of Wine's include/mswsock.h).
 EXTENSION = 0xC8000006
@@ -42,44 +42,6 @@ def _connect(os: Windows, _args: list[Value]) -> Value:
 @windows("sendto", 6)
 def _send(_os: Windows, args: list[Value]) -> Value:
     return args[2]
-
-
-@windows("htons", 1)
-@windows("ntohs", 1)
-def _swap16(_os: Windows, args: list[Value]) -> Value:
-    return (
-        None if args[0] is None else int.from_bytes((args[0] & 0xFFFF).to_bytes(2, "big"), "little")
-    )
-
-
-@windows("htonl", 1)
-@windows("ntohl", 1)
-def _swap32(_os: Windows, args: list[Value]) -> Value:
-    if args[0] is None:
-        return None
-    return int.from_bytes((args[0] & 0xFFFFFFFF).to_bytes(4, "big"), "little")
-
-
-@windows("inet_addr", 1)
-def _inet_addr(os: Windows, args: list[Value]) -> Value:
-    """Dotted text as the four bytes of an address, in the order they go on the wire."""
-    text = os.text(args[0]) if args[0] else None
-    if args[0] and text is None:
-        return None
-    parts = (text or "").split(".")
-    # ponytail: the four-part decimal form only; the shorter and hex forms are "no address".
-    if len(parts) != 4 or not all(part.isdecimal() and int(part) < 256 for part in parts):
-        return NO_ADDRESS
-    return int.from_bytes(bytes(map(int, parts)), "little")
-
-
-@windows("inet_ntoa", 1)
-def _inet_ntoa(os: Windows, args: list[Value]) -> Value:
-    if args[0] is None:
-        return None
-    at = os.allocate(16)
-    os.engine.write(at, ".".join(map(str, args[0].to_bytes(4, "little"))).encode() + b"\0")
-    return at
 
 
 @windows("getsockname", 3)

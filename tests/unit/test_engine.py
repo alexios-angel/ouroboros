@@ -730,6 +730,26 @@ def test_winsock_answers_and_names_functions_imported_by_number(tmp_path: Path) 
     assert system.techniques["connect"] == "T1095" and ask("recv", 4, at, 8, 0) == 0
 
 
+@pytest.mark.parametrize("binary", ["elf-x86_64/basic.O0", "emu-pe-x86_64/netwin.O1.exe"])
+def test_every_system_answers_the_c_library_alike(tmp_path: Path, binary: str) -> None:
+    from ouroboros.emulation.os.process import LIBRARY
+
+    engine, system, _ = machine(tmp_path, binary)
+    at = system.allocate(0x100)
+    engine.write(at, b"192.0.2.1\0not.an.address\0")
+
+    def ask(name: str, *args: int | None) -> int | None:
+        return LIBRARY[name][1](system, list(args))
+
+    assert ask("htons", 80) == 0x5000 and ask("ntohl", 0x01020304) == 0x04030201
+    assert ask("inet_addr", at) == 0x010200C0
+    # What is no address, and no text at all, are told apart from a place nobody knows.
+    assert ask("inet_addr", at + 10) == ask("inet_addr", 0) == 0xFFFFFFFF
+    assert ask("inet_addr", None) is None and ask("htonl", None) is None
+    assert engine.text_at(ask("inet_ntoa", 0x010200C0)) == "192.0.2.1"
+    assert ask("fflush", 0) == ask("signal", 2, 0) == ask("setvbuf", 1, 0, 2, 0) == 0
+
+
 def test_c_comparisons_and_number_parsing_answer_as_c_does(tmp_path: Path) -> None:
     from ouroboros.emulation.os.process import LIBRARY
 
