@@ -1,4 +1,4 @@
-# The compiled twins of ouro's hot Python. See crates/README.md.
+# The compiled part of ouro. See crates/README.md.
 [workspace]
 resolver = "3"
 members = [
@@ -19,6 +19,7 @@ publish = false
 ouro-analysis = { path = "crates/ouro-analysis" }
 ouro-ir = { path = "crates/ouro-ir" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
+ouro-solver = { path = "crates/ouro-solver" }
 bytemuck = { version = "1.25", features = ["derive"] }
 # A map that keeps its keys in the order they were put in, as a Python
 # dictionary does: the value sets are found in that order.
@@ -29,7 +30,8 @@ indexmap = "2.15"
 # division `num-integer` gives it that rounds down as Python's does.
 num-bigint = "0.4"
 num-integer = "0.1"
-pyo3 = { version = "0.30", features = ["num-bigint"] }
+# One wheel for each system serves every Python from 3.12 on.
+pyo3 = { version = "0.30", features = ["abi3-py312", "num-bigint"] }
 # Without its default features: they would name some 150 crates in
 # `Cargo.lock` that are never built.
 ruint = { version = "1.21", default-features = false }
@@ -52,6 +54,13 @@ cast_possible_wrap = "allow"
 cast_sign_loss = "allow"
 module_name_repetitions = "allow"
 similar_names = "allow"
+
+# What `uv run` builds in a checkout: nearly as fast as a release, and much quicker to build again.
+[profile.checkout]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
 
 [profile.release]
 opt-level = 3

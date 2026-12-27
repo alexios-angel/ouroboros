@@ -19,9 +19,6 @@ use crate::sat::Found;
 use crate::solver::Solver;
 use crate::store::Incoming;
 
-/// The layout of what goes over, which `LAYOUT` in `native.py` must equal.
-const LAYOUT: u32 = 2;
-
 /// A search found that nothing makes the conditions hold.
 const NO: i32 = 0;
 /// A search found values that do.
@@ -218,19 +215,13 @@ pub unsafe extern "C" fn ouro_solver_search(
     answer
 }
 
-/// The layout this library was built for. The Python checks it before use.
-#[unsafe(no_mangle)]
-pub extern "C" fn ouro_solver_version() -> u32 {
-    LAYOUT
-}
-
 #[cfg(test)]
 mod tests {
     use std::ptr;
 
     use super::{
-        LAYOUT, NOTHING, REFUSED, YES, ouro_solver_cheap, ouro_solver_empty, ouro_solver_extend,
-        ouro_solver_fits, ouro_solver_search, ouro_solver_version,
+        NOTHING, REFUSED, YES, ouro_solver_cheap, ouro_solver_empty, ouro_solver_extend,
+        ouro_solver_fits, ouro_solver_search,
     };
     use crate::ops::Op;
     use crate::testing::Nodes;
@@ -263,7 +254,6 @@ mod tests {
         };
         let (mut model, mut steps) = ([0xff_u8], 0_u64);
 
-        assert_eq!(ouro_solver_version(), LAYOUT);
         assert_eq!(ouro_solver_empty(), 0);
         assert_eq!(extend(), 0);
         assert_eq!(extend(), REFUSED, "nodes for place 0 were taken twice");

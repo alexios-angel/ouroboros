@@ -6,9 +6,6 @@
 //! sets), and this one turns Python's arguments into that crate's, and its
 //! results and errors back into Python's.
 //!
-//! `ouroboros.core.native` loads the module, and only while the Python
-//! sources it repeats are unchanged since it was built.
-//!
 //! # When a twin stops short
 //!
 //! A twin never guesses. Where the Python would do something a twin does not
@@ -29,6 +26,9 @@ mod simplify;
 mod structure;
 mod valuesets;
 
+// Python calls the solver through the C interface of its crate, with ctypes. Naming the
+// crate links it into this module, whose file ctypes then opens.
+use ouro_solver as _;
 use pyo3::prelude::*;
 
 #[pymodule(name = "_ouro")]

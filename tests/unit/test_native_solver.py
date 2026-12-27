@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import random
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from test_solver import TESTS, random_expr
@@ -27,9 +25,6 @@ def compiled(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The compiled solver in use for one test, whatever the environment says."""
     monkeypatch.delenv("OURO_PURE", raising=False)
     native.library.cache_clear()
-    if native.library() is None:
-        native.library.cache_clear()
-        pytest.skip("no compiled solver is built: uv run tools/build_native.py")
     yield
     native.library.cache_clear()
 
@@ -199,34 +194,6 @@ def test_a_question_from_before_an_emptying_is_not_asked(monkeypatch: pytest.Mon
     monkeypatch.setattr(native, "LIMIT", 0)
     assert native.question([E.ult(x, E.const(9, 8))]) is not None
     assert first.cheap() is None and first.search(BUDGET) is None and first.fits({"x": 3}) is None
-
-
-@pytest.mark.usefixtures("compiled")
-def test_a_stale_build_is_not_used(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    edited = tmp_path / "sat.py"
-    edited.write_text(native.SOURCES["sat.py"].read_text() + "# edited\n")
-    monkeypatch.setitem(native.SOURCES, "sat.py", edited)
-    native.library.cache_clear()
-    assert native.library() is None
-
-
-@pytest.mark.usefixtures("compiled")
-def test_a_build_from_other_rust_is_not_used(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    manifest = json.loads((native.BUILT / "manifest.json").read_text())
-    (tmp_path / manifest["library"]).symlink_to(native.BUILT / manifest["library"])
-    monkeypatch.setattr(native, "BUILT", tmp_path)
-
-    def loads() -> bool:
-        (tmp_path / "manifest.json").write_text(json.dumps(manifest))
-        native.library.cache_clear()
-        return native.library() is not None
-
-    assert loads()
-    edited = next(iter(manifest["rust"]))
-    manifest["rust"][edited] = "0" * 64
-    assert not loads()
 
 
 def test_pure_leaves_the_python_to_answer(monkeypatch: pytest.MonkeyPatch) -> None:

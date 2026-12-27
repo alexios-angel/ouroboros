@@ -2,36 +2,27 @@
 
 The crate `crates/ouro-solver` repeats `sat.py` and `blast.py` step for
 step, and with them the guesses and `known_bits` of `solve.py` and `evaluate`
-of `expr.py`. `tools/build_native.py` builds it into `build/native/`. A
-`Question` here gives what the Python gives: the same answer, the same values
-and the same count of steps.
+of `expr.py`. It is a part of the compiled module, called through its C
+interface. A `Question` here gives what the Python gives: the same answer, the
+same values and the same count of steps.
 
 The library keeps the expression nodes it is handed, so a node goes over once
 and a question names its conditions by their places.
 
-The library is optional. It is used only while the files it repeats and the
-Rust it was built from are unchanged (the build writes their digests beside
-it), so a stale build never answers in place of edited code. With `OURO_PURE` set, with
-nothing built, and in an installed package, there is no `Question` and the
-Python answers.
+With `OURO_PURE` set there is no `Question` and the Python answers.
 """
 
 from __future__ import annotations
 
 import ctypes
-import json
-import os
 from array import array
 from collections.abc import Mapping, Sequence
 from functools import cache
-from pathlib import Path
 from typing import Final
 
-from ouroboros.core.native import BUILT, digest, rust_unchanged
+from ouroboros.core.native import twin
 from ouroboros.solver.expr import Expr
 
-# The layout of what goes over. The library says which one it was built for.
-LAYOUT: Final = 2
 # Operations by number, as `Op` in the crate's `ops.rs` numbers them.
 OPS: Final = {
     name: number
@@ -77,46 +68,27 @@ LIMIT = 1 << 18
 # What fills the operand places a node does not use, by how many it uses.
 _UNUSED: Final = ((-1, -1, -1), (-1, -1), (-1,), ())
 
-_HERE: Final = Path(__file__).resolve()
-# The Python the library repeats.
-SOURCES: Final = {
-    "sat.py": _HERE.with_name("sat.py"),
-    "blast.py": _HERE.with_name("blast.py"),
-    "solve.py": _HERE.with_name("solve.py"),
-    "expr.py": _HERE.with_name("expr.py"),
-}
-
 
 @cache
 def library() -> ctypes.PyDLL | None:
-    """The compiled solver, when one is built from the sources that are here now."""
-    if os.environ.get("OURO_PURE"):
+    """The compiled solver. None where the Python is to answer."""
+    module = twin("solver")
+    if module is None:
         return None
-    try:
-        manifest = json.loads((BUILT / "manifest.json").read_text())
-        if any(digest(path) != manifest["sources"][name] for name, path in SOURCES.items()):
-            return None
-        if not rust_unchanged(manifest["rust"]):
-            return None
-        # The library keeps nodes between calls, and so is called one call at a time.
-        loaded = ctypes.PyDLL(str(BUILT / manifest["library"]))
-        loaded.ouro_solver_version.restype = ctypes.c_uint32
-        if loaded.ouro_solver_version() != LAYOUT:
-            return None
-        place, size, long = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint64
-        # Where the new nodes start and how many they are, their four arrays, the constants.
-        loaded.ouro_solver_extend.argtypes = [size, size, place, place, place, place, place, size]
-        # The conditions and the unknowns under them; then what each call adds.
-        loaded.ouro_solver_cheap.argtypes = [place, size, place, size]
-        loaded.ouro_solver_fits.argtypes = [place, size, place, size, ctypes.c_char_p, size]
-        loaded.ouro_solver_search.argtypes = [
-            *(place, size, place, size),
-            *(long, place, size, ctypes.POINTER(long)),
-        ]
-        for name in ("extend", "empty", "cheap", "fits", "search"):
-            getattr(loaded, f"ouro_solver_{name}").restype = ctypes.c_int32
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+    # The library keeps nodes between calls, and so is called one call at a time.
+    loaded = ctypes.PyDLL(module.__file__)
+    place, size, long = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint64
+    # Where the new nodes start and how many they are, their four arrays, the constants.
+    loaded.ouro_solver_extend.argtypes = [size, size, place, place, place, place, place, size]
+    # The conditions and the unknowns under them; then what each call adds.
+    loaded.ouro_solver_cheap.argtypes = [place, size, place, size]
+    loaded.ouro_solver_fits.argtypes = [place, size, place, size, ctypes.c_char_p, size]
+    loaded.ouro_solver_search.argtypes = [
+        *(place, size, place, size),
+        *(long, place, size, ctypes.POINTER(long)),
+    ]
+    for name in ("extend", "empty", "cheap", "fits", "search"):
+        getattr(loaded, f"ouro_solver_{name}").restype = ctypes.c_int32
     return loaded
 
 

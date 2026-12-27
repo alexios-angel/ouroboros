@@ -124,9 +124,11 @@ Another version of `gcc` may give slightly different numbers.
 
 ## 🚀 Try it yourself
 
-You need two things: [git](https://git-scm.com/downloads) and
+You need three things: [git](https://git-scm.com/downloads),
 [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches
-Python and everything else for you. No Java, no compiler, no account.
+Python and everything else for you, and [Rust](https://rustup.rs), which the
+fast parts are written in. The first start takes a few minutes, because it
+builds them. No Java, no account.
 
 ```bash
 git clone https://github.com/alexios-angel/ouroboros.git
@@ -208,10 +210,9 @@ flowchart LR
 4. **Rebuild.** Turn jumps from one place to another back into `if`, `while`
    and `switch`.
 
-All of it is Python, on top of four packages: [xDSL](https://xdsl.dev),
-[lark](https://github.com/lark-parser/lark), demangle and esprima. The slowest
-parts exist a second time in Rust. If you want the speed,
-`uv run tools/build_native.py` builds them; see [crates/](crates/).
+Most of it is Python, on top of four packages: [xDSL](https://xdsl.dev),
+[lark](https://github.com/lark-parser/lark), demangle and esprima. The parts
+that work hardest are written in Rust; see [crates/](crates/).
 
 ## 🧰 What do you want to do?
 

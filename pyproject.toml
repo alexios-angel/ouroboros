@@ -1,7 +1,7 @@
 [project]
 name = "ouroboros"
 version = "0.1.0.dev0"
-description = "Pure Python reverse engineering and decompilation suite on xDSL."
+description = "Reverse engineering and decompilation suite: machine code in, readable C out."
 readme = "README.md"
 license = "Apache-2.0 WITH LLVM-exception"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
@@ -34,11 +34,17 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/ouroboros"]
+# The package is the Python in `src` and one compiled module, which this crate makes.
+[tool.maturin]
+manifest-path = "crates/ouro-python/Cargo.toml"
+module-name = "ouroboros._ouro"
+python-source = "src"
+locked = true
+strip = true
+editable-profile = "checkout"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -99,5 +105,14 @@ patterns = [
 ]
 
 [tool.uv]
-# Its default wheel is compiled; the runtime is pure Python, so build it from source.
+# Its default wheel is compiled for some systems only; its source is Python and fits all.
 no-binary-package = ["demangle"]
+# `uv run` and `uv sync` build the compiled module again when one of these has changed.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = ".cargo/config.toml" },
+    { file = "crates/**/*.toml" },
+    { file = "crates/**/*.rs" },
+]

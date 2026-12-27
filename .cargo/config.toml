@@ -1,4 +1,10 @@
+[build]
+# Two compilers at once keep a build under 3 GB of memory. CARGO_BUILD_JOBS asks for more.
+jobs = 2
+
 [env]
+# The module leaves Python's own functions to the program that loads it.
+PYO3_BUILD_EXTENSION_MODULE = "1"
 # pyo3 builds against the project's own interpreter, not whichever `python3`
-# comes first on PATH. `tools/build_native.py` sets this itself.
+# comes first on PATH. maturin names one itself.
 PYO3_PYTHON = { value = ".venv/bin/python", relative = true }

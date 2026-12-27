@@ -130,6 +130,7 @@ dependencies = [
  "ouro-analysis",
  "ouro-ir",
  "ouro-sleigh",
+ "ouro-solver",
  "pyo3",
  "rustc-hash",
  "smallvec",

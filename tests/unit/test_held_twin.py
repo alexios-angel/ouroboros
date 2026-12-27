@@ -4,9 +4,6 @@ The pass that lifts a function may leave it with the twins, written as numbers, 
 pass after it that says `takes_held` goes on from there. Whatever such a pass does to a
 function the twins hold, it must leave what it leaves of one made of xDSL objects: one
 function once it is laid out, the same notes, and the same word of what is at rest.
-
-These tests need `tools/build_native.py` to have been run; without a build they are
-skipped, and the Python is what every other test uses.
 """
 
 from __future__ import annotations
@@ -34,11 +31,6 @@ from ouroboros.passes.pcode.lift import module_of
 from ouroboros.passes.pcode.rebuild import lay_out
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
-
-pytestmark = pytest.mark.skipif(
-    native.twin("lift") is None or native.twin("simplify") is None,
-    reason="the compiled twins are not built",
-)
 
 # The passes that go on from a function the twins hold, in the order the pipeline runs them.
 HOLDING = ("heritage", "double_prec", "mba", "known_bits")

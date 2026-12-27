@@ -26,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MEMORY_LIMIT_MIB = 512
+CRATES = ("--workspace", "--locked")
 
 
 @dataclass(slots=True)
@@ -96,9 +97,10 @@ def quality() -> Gate:
     if bun is not None:
         command_gate(gate, "tui types", bun, "run", "--cwd", "tui", "typecheck")
         command_gate(gate, "tui tests", bun, "test", "--cwd", "tui")
-    # So are the compiled twins, where cargo exists.
-    if shutil.which("cargo") is not None:
-        command_gate(gate, "native", sys.executable, "tools/build_native.py", "--check")
+    strict = ("--", "--deny", "warnings")
+    command_gate(gate, "rustfmt", "cargo", "fmt", "--all", "--check")
+    command_gate(gate, "clippy", "cargo", "clippy", *CRATES, "--all-targets", *strict)
+    command_gate(gate, "cargo test", "cargo", "test", *CRATES)
     return gate
 
 
@@ -288,9 +290,6 @@ def main() -> int:
     args = parser.parse_args()
     if args.wide:
         return wide(args.wide)
-    # The gates decide on the Python alone; a compiled module is held to it by its own test.
-    # An empty OURO_PURE in the environment runs them with what is built.
-    os.environ.setdefault("OURO_PURE", "1")
     results = [GATES[name]() for name in (args.gates or GATES)]
     for gate in results:
         state = "PASS" if gate.ok else "FAIL"

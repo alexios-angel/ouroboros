@@ -1,9 +1,9 @@
-# Compiled twins
+# The Rust in ouro
 
-Rust that repeats some of `ouro`'s Python modules step for step, for speed.
-The Python stays the reference: it runs as it is, and a test gives both the
-same questions and requires the same answers. Nothing needs this folder to be
-built.
+These crates make one Python module, `ouroboros._ouro`, which is built with the
+package. Most of what is in it so far are *twins*: they repeat some of `ouro`'s
+Python modules step for step, for speed. A test gives both the same questions
+and requires the same answers.
 
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
@@ -11,19 +11,21 @@ built.
 | `crates/ouro-ir` | `passes/pcode/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/pcode/dataflow.py` finds in one; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | (nothing; it knows no Python) |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py`, the order `analysis/dataflow/graph.py` gives a function's nodes, and `evaluate` of `emulation/vm.py` | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
-| `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | a library with a C interface, loaded with `ctypes` |
+| `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | functions with a C interface in `_ouro`, called with `ctypes` |
 
 ## Commands
 
-Run from the repository's root.
+Nothing has to be built by hand. `uv run` and `uv sync` build the module again
+when a file here has changed, with [maturin](https://www.maturin.rs), and put it
+into `src/ouroboros/`. The first build fetches the crates `Cargo.lock` pins from
+crates.io. `.cargo/config.toml` allows two compilers at a time, which keeps a
+build under 3 GB of memory.
 
 ```sh
-uv run tools/build_native.py          # build into build/native/
-uv run tools/build_native.py --check  # rustfmt, clippy and the crates' tests
+cargo test                            # the crates' own tests
+cargo clippy --workspace --all-targets
+uv build --wheel                      # what people install, in dist/
 ```
-
-Both cap memory at 3 GB and run two compilers at a time. The first build
-fetches the crates `Cargo.lock` pins from crates.io.
 
 To time the decoder with no Python in the way:
 
@@ -53,11 +55,6 @@ name some 150 crates that are never built.
 
 ## How a twin is kept honest
 
-- The build writes the digests of the Rust it was made from and of the
-  Python it repeats beside each thing it builds. `ouroboros.core.native`
-  loads the module, and `ouroboros.solver.native` the solver's library, only
-  while those digests hold, so an edit to either side sends every question
-  back to the Python until the next build.
 - Where the Python would do something a crate does not repeat, the crate
   stops (`Stop::Unsupported` in the decoder, `Stop::NotRepeated` in
   `simplify`) and the Python does that one piece of work: one instruction,
@@ -110,8 +107,8 @@ name some 150 crates that are never built.
   one way out, as the pass has them. It stops where the Python's lifting
   would refuse the function or leave a branch in it, and the Python then
   does the whole pass.
-- `OURO_PURE=1` in the environment turns every twin off. `tools/check.py`
-  sets it, so the gates always run on the Python alone.
+- `OURO_PURE=1` in the environment turns every twin off, so that a test can
+  ask the Python.
 
 ## Adding to it
 

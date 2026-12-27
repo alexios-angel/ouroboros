@@ -8,9 +8,6 @@ what the Python asks, in the Python's order.
 
 Functions put together by hand, from a few bytes and the facts about them, stand for
 what no function of the corpus does.
-
-These tests need `tools/build_native.py` to have been run; without a build they are
-skipped, and the Python is what every other test uses.
 """
 
 from __future__ import annotations
@@ -56,10 +53,6 @@ from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.sleigh.context import ContextDatabase
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import CBRANCH, CONST_SPACE, COPY, RawPcodeOp, Varnode
-
-pytestmark = pytest.mark.skipif(
-    native.twin("lift") is None, reason="the compiled lifter is not built"
-)
 
 X86_64, X86_32, AARCH64 = "x86:LE:64:default", "x86:LE:32:default", "AARCH64:LE:64:v8A"
 # Where a program put together by hand lies, and where its one function starts.

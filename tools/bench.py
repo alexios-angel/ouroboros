@@ -264,11 +264,6 @@ def run(name: str, repeats: int) -> dict[str, Measured]:
 
 
 def about() -> dict[str, str]:
-    from ouroboros.core import native
-    from ouroboros.solver import native as solver
-
-    compiled = ["solver"] if solver.library() is not None else []
-    compiled += [name for name in native.TWINS if native.twin(name) is not None]
     commit = subprocess.run(
         ["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=ROOT
     ).stdout.strip()
@@ -277,8 +272,8 @@ def about() -> dict[str, str]:
         "date": time.strftime("%Y-%m-%d"),
         "python": platform.python_version(),
         "machine": f"{platform.machine()}, {os.cpu_count()} cores",
-        # What ran as compiled code. OURO_PURE in the environment leaves it at none.
-        "compiled": ", ".join(compiled) or "none",
+        # Whether the compiled module answered where there is Python that could.
+        "compiled": "no" if os.environ.get("OURO_PURE") else "yes",
     }
 
 
@@ -302,7 +297,7 @@ def main() -> int:
     for name in chosen:
         results |= run(name, 1 if name in SLOW else args.repeat)
     record = {"about": about(), "results": results}
-    print(f"compiled modules in use: {record['about']['compiled']}")
+    print(f"compiled module in use: {record['about']['compiled']}")
     if args.save:
         args.save.write_text(json.dumps(record, indent=1) + "\n")
     baseline = json.loads(args.against.read_text()) if args.against.exists() else None

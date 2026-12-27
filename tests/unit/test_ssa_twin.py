@@ -5,9 +5,6 @@ the twin is stopped after each step, and must have written the function the Pyth
 has, number for number: every operation, what it carries, and every value's readers in
 their order. It must have asked of the program what the Python asked, in the Python's
 order, and have found the signature and the stack frame the Python found.
-
-These tests need `tools/build_native.py` to have been run; without a build they are
-skipped, and the Python is what every other test uses.
 """
 
 from __future__ import annotations
@@ -66,10 +63,6 @@ from ouroboros.passes.pcode.frame import FAR
 from ouroboros.passes.pcode.prototype import Called, Calls, integer_registers
 from ouroboros.passes.pcode.ssa import STACK, register_key
 from ouroboros.sleigh.types import OPCODE_NUMBERS
-
-pytestmark = pytest.mark.skipif(
-    native.twin("heritage") is None, reason="the compiled heritage is not built"
-)
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
 REG, TMP, RAM = "register", "unique", "ram"

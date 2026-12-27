@@ -8,8 +8,7 @@
 //! same order, the same variable numbers, the same answer, the same values and
 //! the same count of steps from both, and `tests/unit/test_native_solver.py`
 //! holds the two to that. When one of those Python files changes, change this
-//! crate to match and build it again (`tools/build_native.py`); until then the
-//! stale library is not loaded.
+//! crate to match.
 //!
 //! A question passes through the modules in this order:
 //!

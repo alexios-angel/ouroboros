@@ -1,10 +1,11 @@
-"""The package keeps its layer order, has no import cycles and stays pure Python."""
+"""The package keeps its layer order, has no import cycles and one compiled module."""
 
 from __future__ import annotations
 
 import ast
 import re
 import sys
+import tomllib
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -15,7 +16,7 @@ PACKAGE = SRC / "ouroboros"
 
 # A package may import its own layer and the layers before it.
 LAYERS = [
-    {"core", "db", "solver"},
+    {"_ouro", "core", "db", "solver"},
     {"sleigh", "loaders", "abi"},
     {"analysis", "emulation", "symbolic"},
     {"dialects", "passes"},
@@ -103,7 +104,7 @@ def test_imports_respect_layers(path: Path) -> None:
     # The contracts name types from every layer, but only for the type checker.
     contracts = module_name(path) == "ouroboros.core.interfaces"
     for target in imports(path, runtime_only=contracts):
-        if target.split(".")[0] != "ouroboros":
+        if not target.startswith("ouroboros."):
             continue
         other = layer(target)
         assert other is not None and other <= own, f"{module_name(path)} imports {target}"
@@ -200,6 +201,16 @@ def test_no_import_cycles() -> None:
         pytest.fail(f"import cycle: {' -> '.join(error.args[1])}")
 
 
-def test_no_native_files() -> None:
+def test_the_one_native_file_is_the_module_built_from_the_crates() -> None:
     native = [p for p in PACKAGE.rglob("*") if p.suffix.lower() in NATIVE_SUFFIXES]
-    assert not native, native
+    assert {p.relative_to(PACKAGE).as_posix().split(".")[0] for p in native} == {"_ouro"}, native
+
+
+def test_the_module_is_built_again_when_a_source_changes() -> None:
+    """`uv run` looks at the files its cache keys name, and at no others."""
+    root = SRC.parent
+    keys = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["uv"]["cache-keys"]
+    watched = {path for key in keys for path in root.glob(key["file"])}
+    sources = {path for path in (root / "crates").rglob("*") if path.suffix in (".rs", ".toml")}
+    sources |= {root / "Cargo.toml", root / "Cargo.lock", *(root / ".cargo").iterdir()}
+    assert len(sources) > 50 and not sources - watched

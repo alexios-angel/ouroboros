@@ -6,9 +6,6 @@ constant propagation of `passes/pcode/dataflow.py` finds, in place of xDSL's sol
 held here against the Python: a fold the twin ruled out must find nothing, the twin's
 blocks and numbers must be the solver's, and `settle` must leave the function it left
 before the twin said anything.
-
-These tests need `tools/build_native.py` to have been run; without a build they are
-skipped, and the Python is what every other test uses.
 """
 
 from __future__ import annotations
@@ -35,10 +32,6 @@ from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
 from ouroboros.sleigh.types import OPCODE_NUMBERS
-
-pytestmark = pytest.mark.skipif(
-    native.twin("simplify") is None, reason="the compiled simplify is not built"
-)
 
 ADD, SEXT = OPCODE_NUMBERS["INT_ADD"], OPCODE_NUMBERS["INT_SEXT"]
 I4 = int_type(4)

@@ -3,9 +3,6 @@
 It is held against the Python for each set of rule groups it repeats: `simplify` alone,
 with `known_bits`, with `mba` as well, and with `double_prec`; and by each door it is asked
 through, of a function written out for it and of one it holds itself.
-
-These tests need `tools/build_native.py` to have been run; without a build they are
-skipped, and the Python is what every other test uses.
 """
 
 from __future__ import annotations
@@ -41,10 +38,6 @@ from ouroboros.passes.graph.simplify_regions import clean_regions
 from ouroboros.passes.pcode import double_prec, flat, known_bits, mba, rebuild, rules
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.sleigh.types import OPCODE_NUMBERS
-
-pytestmark = pytest.mark.skipif(
-    native.twin("simplify") is None, reason="the compiled simplify is not built"
-)
 
 GROUPS = (simplify_module.GROUP,)
 # The rules of one of the other groups alone, so that no other rule gets there first.

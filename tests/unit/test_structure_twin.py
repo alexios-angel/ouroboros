@@ -5,9 +5,6 @@ of `passes/graph/cfg_to_scf.py`, `recover_loop_guards` of `passes/graph/loop_gua
 of `passes/pcode/tidy_scf.py`. Its answer is put onto the function, and must leave what the
 Python leaves, to the order of every value's readers. Where the Python refuses a
 function or leaves a branch in it, the twin must stop and say so.
-
-These tests need `tools/build_native.py` to have been run; without a build they are
-skipped, and the Python is what every other test uses.
 """
 
 from __future__ import annotations
@@ -46,10 +43,6 @@ from ouroboros.passes.pcode import flat, rebuild, structuring, tidy_scf
 from ouroboros.passes.pcode.tidy_scf import tidy
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
-
-pytestmark = pytest.mark.skipif(
-    native.twin("structure") is None, reason="the compiled structuring is not built"
-)
 
 I4 = int_type(4)
 

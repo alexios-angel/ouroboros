@@ -1,8 +1,4 @@
-"""The compiled decoder answers as the Python one does, and steps aside when it should.
-
-These tests need `tools/build_native.py` to have been run; without a build
-they are skipped, and the Python decoder is what every other test uses.
-"""
+"""The compiled decoder answers as the Python one does, and steps aside when it should."""
 
 from __future__ import annotations
 
@@ -17,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from ouroboros.core import native
 from ouroboros.sleigh import decoder as reference
 from ouroboros.sleigh import image
 from ouroboros.sleigh.decoder import Decoder, Language
@@ -25,10 +20,6 @@ from ouroboros.sleigh.specs import psla_path
 
 GOLDEN = Path(__file__).resolve().parents[1] / "corpus" / "golden" / "pcode"
 LANGUAGES = {"x86_64": "x86:LE:64:default", "aarch64": "AARCH64:LE:64:v8A"}
-
-pytestmark = pytest.mark.skipif(
-    native.twin("decoder") is None, reason="the compiled decoder is not built"
-)
 
 
 @pytest.fixture(params=sorted(LANGUAGES))
@@ -152,24 +143,11 @@ def test_a_language_is_decoded_by_the_python_when_told_to(
 ) -> None:
     language = Language("x86:LE:64:default", psla_path("x86:LE:64:default", False))
     try:
+        assert not isinstance(Decoder(language).decode, partial)
         monkeypatch.setenv("OURO_PURE", "1")
-        native.forget()
-        assert isinstance(Decoder(language).decode, partial)
-        # Nor when one of the files the twin repeats has changed since the build.
-        monkeypatch.delenv("OURO_PURE")
-        native.forget()
-        changed = native.PACKAGE / "sleigh" / "types.py"
-        real = native.digest
-        monkeypatch.setattr(
-            native, "digest", lambda path: "changed" if path == changed else real(path)
-        )
-        assert native.twin("decoder") is None
         assert isinstance(Decoder(language).decode, partial)
     finally:
-        monkeypatch.undo()
-        native.forget()
         language.close()
-    assert native.twin("decoder") is not None
 
 
 def test_the_image_is_kept_beside_the_database_and_built_again_when_damaged(

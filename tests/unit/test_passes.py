@@ -395,13 +395,9 @@ def test_dead_code_marks_what_going_over_it_again_marks(
     monkeypatch.setattr(simplify_regions, "_Liveness", Checked)
     # It is the Python's marking that is checked, so the Python does all of it here.
     monkeypatch.setenv("OURO_PURE", "1")
-    native.forget()
-    try:
-        decompiled(tmp_path, "elf-x86_64/basic.O0", "gcd", "classify", "sum_to", "main")
-        decompiled(tmp_path, "obf-x86_64/flatten.O1", "flat_gcd", "flat_steps")
-    finally:
-        monkeypatch.undo()
-        native.forget()
+    decompiled(tmp_path, "elf-x86_64/basic.O0", "gcd", "classify", "sum_to", "main")
+    decompiled(tmp_path, "obf-x86_64/flatten.O1", "flat_gcd", "flat_steps")
+    monkeypatch.undo()
     # Both sides of the rule for what a branch hands on were met.
     assert runs["all"] > 50 and runs["an argument dropped"] and runs["an argument kept"], runs
 

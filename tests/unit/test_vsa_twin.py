@@ -8,9 +8,6 @@ computed from, all in the Python's order. It must find the same jumps.
 Functions put together by hand, and thousands made by a seeded generator, stand for
 what no function of the corpus does. What the Python fails on the twin must leave to
 it, and it may leave to it a number it has no room for.
-
-These tests need `tools/build_native.py` to have been run; without a build they are
-skipped, and the Python is what every other test uses.
 """
 
 from __future__ import annotations
@@ -32,10 +29,6 @@ from ouroboros.analysis.vsa import EXACT, Known, State, ValueSet, ValueSets, jum
 from ouroboros.core import native
 from ouroboros.emulation.vm import evaluate
 from ouroboros.sleigh.types import CONST_SPACE, OPCODE_NUMBERS, OPCODES, RawPcodeOp, Varnode
-
-pytestmark = pytest.mark.skipif(
-    native.twin("valuesets") is None, reason="the compiled value sets are not built"
-)
 
 # How the twin starts the reason it leaves a function to the Python for.
 LEFT = "left to the Python: "
