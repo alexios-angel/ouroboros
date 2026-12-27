@@ -34,11 +34,12 @@ from lark.visitors import Interpreter
 
 import ouroboros.emulation.os.windows.cmdshell as cmdshell
 import ouroboros.emulation.os.windows.lolbins as lolbins
+import ouroboros.emulation.os.windows.shell_commands as shell_commands
 import ouroboros.emulation.os.windows.winfs as winfs
 from ouroboros.core.grammar import Grammar, Words
-from ouroboros.emulation.os.windows.cmdshell import Session
 from ouroboros.emulation.os.windows.lolbins import Command, Told
 from ouroboros.emulation.os.windows.network import RUNNING, STOPPED
+from ouroboros.emulation.os.windows.shell_line import WROTE, Session, expand
 
 DEPTH = 6
 
@@ -195,7 +196,7 @@ def _do(session: Session, call: _Call) -> None:
         if key is not None:
             lolbins.delete_key(os, key)
         else:
-            cmdshell.delete_files(session, target)
+            shell_commands.delete_files(session, target)
     elif name in ("mkdir", "new-item") and target:
         folder = (
             name == "mkdir" or (call.get("itemtype", "type", at=9) or "").lower() == "directory"
@@ -203,7 +204,7 @@ def _do(session: Session, call: _Call) -> None:
         if key is not None:
             lolbins.make_key(os, key)
         elif folder:
-            cmdshell.make_folder(session, target)
+            shell_commands.make_folder(session, target)
         else:
             winfs.write_path(os, session.path(target), (call.get("value", at=9) or "").encode())
     elif name in ("set-content", "add-content", "out-file") and target:
@@ -214,13 +215,13 @@ def _do(session: Session, call: _Call) -> None:
         text += "" if "nonewline" in call.named else "\r\n"
         winfs.write_path(os, session.path(target), text.encode("cp1252", "replace"),
                          append=name == "add-content" or "append" in call.named)  # fmt: skip
-        os.engine.emit(cmdshell.WROTE, f"{session.path(target)}: {len(text)} bytes, by PowerShell")
+        os.engine.emit(WROTE, f"{session.path(target)}: {len(text)} bytes, by PowerShell")
     elif name in ("copy-item", "move-item") and target and call.get("destination", at=1):
-        cmdshell.copy_files(
+        shell_commands.copy_files(
             session, target, call.get("destination", at=1), move=name == "move-item"
         )
     elif name == "rename-item" and target and call.get("newname", at=1):
-        cmdshell.rename_file(session, target, call.get("newname", at=1) or "")
+        shell_commands.rename_file(session, target, call.get("newname", at=1) or "")
     elif name in ("set-itemproperty", "new-itemproperty", "remove-itemproperty") and target:
         value = call.get("name", at=1)
         if key is None or value is None:
@@ -522,7 +523,7 @@ class _Script(Transformer[Token, Any]):
         if shell and first is not None and method in ("run", "exec"):
             # The shell object puts the environment's variables into its command line.
             os.engine.emit("process asked for", f"{first!r} (by a script)", "T1106")
-            cmdshell.follow(session, lolbins.command_of(cmdshell.expand(session, first)))
+            cmdshell.follow(session, lolbins.command_of(expand(session, first)))
         elif shell and first is not None and method == "shellexecute":
             if fourth == "runas":
                 said = f"asks for {first} to be started as administrator"
@@ -544,13 +545,13 @@ class _Script(Transformer[Token, Any]):
             winfs.write_path(os, held.partition(":")[2], data, append=True)
         elif held == "scripting.filesystemobject" and first is not None:
             if method == "deletefile":
-                cmdshell.delete_files(session, first)
+                shell_commands.delete_files(session, first)
             elif method == "deletefolder":
-                cmdshell.remove_folder(session, first, deep=True)
+                shell_commands.remove_folder(session, first, deep=True)
             elif method in ("copyfile", "movefile") and second is not None:
-                cmdshell.copy_files(session, first, second, move=method == "movefile")
+                shell_commands.copy_files(session, first, second, move=method == "movefile")
             elif method == "createfolder":
-                cmdshell.make_folder(session, first)
+                shell_commands.make_folder(session, first)
         elif network and method == "open" and second is not None:
             said = f"asks the network: {first} {second}: nothing is sent"
             os.engine.emit("script", said, "T1105")

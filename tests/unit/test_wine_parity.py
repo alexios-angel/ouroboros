@@ -1291,9 +1291,9 @@ def test_a_batch_file_is_followed_as_cmd_follows_it(land: Process) -> None:
 def printed(land: Process, line: str) -> list[str]:
     """The lines `cmd /c line` prints. The blank `cmd` leaves after a command it wrote out
     again for a pipe is not modelled, so the blanks that end a line are dropped."""
-    from ouroboros.emulation.os.windows import cmdshell, lolbins
+    from ouroboros.emulation.os.windows import cmdshell, lolbins, shell_line
 
-    session = cmdshell.Session(land, {})  # ty: ignore[invalid-argument-type]
+    session = shell_line.Session(land, {})  # ty: ignore[invalid-argument-type]
     text = cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}"))
     return [one.rstrip() for one in text.splitlines()]
 
@@ -1468,9 +1468,9 @@ def test_output_is_sent_where_the_line_says(land: Process) -> None:
 
 def shown(land: Process, line: str) -> list[str]:
     """The lines `cmd /c line` prints, each exactly as it stands."""
-    from ouroboros.emulation.os.windows import cmdshell, lolbins
+    from ouroboros.emulation.os.windows import cmdshell, lolbins, shell_line
 
-    session = cmdshell.Session(land, {})  # ty: ignore[invalid-argument-type]
+    session = shell_line.Session(land, {})  # ty: ignore[invalid-argument-type]
     return cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}")).split("\r\n")[:-1]
 
 
@@ -1988,10 +1988,10 @@ def test_set_a_reckons_as_cmd_does(land: Process) -> None:
     show = "echo %WINE_foo%/%WINE_bar%/%WINE_baz%\n"
     lines = "".join(f"{clear}{row}\n{show}" for row, _ in AMOUNTS)
     assert batch(land, "amounts.bat", lines) == [wanted for _, wanted in AMOUNTS]
-    from ouroboros.emulation.os.windows import cmdshell, lolbins
+    from ouroboros.emulation.os.windows import cmdshell, lolbins, shell_line
 
     def said(line: str) -> str:
-        session = cmdshell.Session(land, {"X": " -0x10zz"})  # ty: ignore[invalid-argument-type]
+        session = shell_line.Session(land, {"X": " -0x10zz"})  # ty: ignore[invalid-argument-type]
         return cmdshell.follow(session, lolbins.command_of(f"cmd /c {line}"))
 
     assert said("set /a 1+2") == "3"

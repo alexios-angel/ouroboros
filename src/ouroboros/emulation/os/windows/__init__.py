@@ -10,6 +10,7 @@ import ouroboros.emulation.os.windows.lolbins
 import ouroboros.emulation.os.windows.msvcp
 import ouroboros.emulation.os.windows.network
 import ouroboros.emulation.os.windows.scripts
+import ouroboros.emulation.os.windows.shell_commands
 import ouroboros.emulation.os.windows.threading
 import ouroboros.emulation.os.windows.winfs
 import ouroboros.emulation.os.windows.winsock  # noqa: F401
