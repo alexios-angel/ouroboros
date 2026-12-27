@@ -183,6 +183,25 @@ MOVED: Told = {
         "INT_SLESS 1 3(5 10) | 3(3 a) | return | INT_EQUAL 2(b c) 4(b d)"
         " | INT_NOTEQUAL 2(e f) 5 | return"
     ),
+    # So is what its other side reads.
+    "int n; if (a > 5) { n = b & 7; int m = b * 3 ^ a; if (n == 0) b += m; } else n = 10;"
+    " return n * b;": "INT_SLESS 1 3(10 a) | 3(b a) | 4(c d) | INT_EQUAL 2 4(c e) | return",
+    "int n; if (a == 1) goto x; if (a > 5) { n = b & 7; int m = b * 3 ^ a;"
+    " if (n == 0) { b = m; goto x; } } else n = 10; return n * b; x: return b * 9;": (
+        "INT_EQUAL 1(a) 2 | return | INT_SLESS 3 4(10) | 4(b) | INT_EQUAL 1(c) 5(d) | return"
+    ),
+    # What both read from memory holds where they meet,
+    "if (a > 5) { if (g == 0) b += 3; } else { b ^= 1; if (g != 4) goto x; } return b * 5;"
+    " x: return b * 9;": (
+        "INT_SLESS 1 3 | 4(a) | 5(b) | INT_NOTEQUAL 6 4(c) | INT_EQUAL 2 5(d) | return | return"
+    ),
+    "if (a > 5) { if (g == 0) goto x; } else { if (g < 3) goto x; b ^= 1; } return b * 5;"
+    " x: return b * 9;": (
+        "INT_SLESS 1 2 | INT_EQUAL 5 4(a) | 5 | 4(b) | return | INT_SLESS 6 3 | return"
+    ),
+    # unless one of them has written to it since.
+    "if (a > 5) { if (g == 0) b += 3; } else { b ^= 1; if (g != 4) goto x; g = b; }"
+    " return b * 5; x: return b * 9;": None,
     # How it comes out may follow from how a value is worked out,
     "int n; if (a > 5) { n = b & 7; if (n == 0) b += 3; } else n = (a & 3) + 1; return n * b;": (
         "INT_SLESS 1 3 | 4(a b) | 5(c d) | 4(e b) | INT_EQUAL 2 5(c f) | return"
@@ -226,13 +245,9 @@ MOVED: Told = {
     " return n * b; x: return b * 9;": None,
     # where both of its sides lead to one place,
     "int n = b & 7; if (n == 0) n = 5; return n * b;": None,
-    # where it or its other side needs what is not handed on,
+    # where it needs what is not handed on,
     "int n; if (a > 5) { int m = b * 3; if (b & 1) a++; n = b & 7; if ((n | m) == 0) b += 3; }"
     " else n = 10; return n * b * a;": None,
-    "int n; if (a > 5) { n = b & 7; int m = b * 3 ^ a; if (n == 0) b += m; } else n = 10;"
-    " return n * b;": None,
-    "int n; if (a == 1) goto x; if (a > 5) { n = b & 7; int m = b * 3 ^ a;"
-    " if (n == 0) { b = m; goto x; } } else n = 10; return n * b; x: return b * 9;": None,
     # where it takes a division,
     "int n; if (a > 5) { n = b & 7; if (90 / (n + 1) == 9) b += 3; } else n = 10;"
     " return n * b;": None,

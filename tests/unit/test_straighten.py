@@ -67,7 +67,7 @@ def changed(
     bodies = list(bodies)
     functions = (f"long f{at}(int a, int b) {{ {body} }}\n" for at, body in enumerate(bodies))
     found = {}
-    with written(folder, "".join(functions)) as program:
+    with written(folder, "int g = 4;\n" + "".join(functions)) as program:
         for at, body in enumerate(bodies):
             region = lowered(program, f"f{at}")
             before = answers(program, region)

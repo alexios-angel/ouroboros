@@ -20,7 +20,7 @@ from xdsl.dialects import cf
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
-from ouroboros.dialects.pcode import BoolOp, ConstOp, ReturnOp, constant, size_of
+from ouroboros.dialects.pcode import BoolOp, ConstOp, LoadOp, ReturnOp, constant, size_of
 from ouroboros.passes.graph.dominance import DominatorTree
 from ouroboros.passes.graph.edges import Edge, handed_on, predecessors, successor_edges
 from ouroboros.passes.graph.joined import Joined
@@ -37,6 +37,7 @@ from ouroboros.passes.pcode.loop_tests import (
     Way,
     harmless,
     home,
+    last_loads,
     near,
     needs,
     surely,
@@ -209,15 +210,17 @@ def moved(way: Edge, other: Edge, tree: DominatorTree) -> bool:
         return False
     test = cast("Operation", way.source.last_op)
     handed = {value for value in way.operands if constant(value) is None}
-    work = work_for(test.operands[0], way.source, handed)
     past = [block for block in tree.subtree(way.source) if block is not way.source]
-    later = [op for block in past for op in block.ops]
+    later = {value for block in past for op in block.ops for value in op.operands}
+    work = work_for({*test.operands, *later}, way.source, handed)
+    # Where the ways meet memory is still as these found it.
+    late = set(last_loads(way.source))
     # What is read from there on has to be handed on by `way`, or be made before all of them.
-    read = {test.operands[0], *other.operands}.union(*(op.operands for op in (*work, *later)))
+    read = {test.operands[0], *other.operands, *later}.union(*(op.operands for op in work))
     made = {value for op in work for value in op.results}
     fits = (
         all(value in handed or value in made or had(value, way, past, tree) for value in read)
-        and all(map(harmless, work))
+        and all(op in late or harmless(op) for op in work)
         and all(comes_out(way, edge, work, tree) for edge in ways if edge != way)
     )
     if fits:
@@ -251,6 +254,9 @@ def comes_out(way: Edge, edge: Edge, work: Sequence[Operation], tree: DominatorT
     ]
     meaning = Meaning([])
     meaning.followed = near([*edge.operands, *(value for value, _ in (test, *before))])
+    # What the last loads on the way found is what `work` finds where the ways meet.
+    loads = (op for op in work if isinstance(op, LoadOp))
+    meaning.latest[None] = {*last_loads(edge.source), *loads}
     read = meaning.reader(None, {})
     # What was worked out before does not change with what is handed on.
     made = {value for op in work for value in op.results}
@@ -313,6 +319,9 @@ def put(way: Edge, ways: Sequence[Edge], work: Sequence[Operation], past: Sequen
         edge.set_successor(meet)
     way.source.erase_op(test)
     way.source.add_op(cf.BranchOp(meet, *handed))
+    for op in reversed(work):
+        if isinstance(op, LoadOp) and not op.result.uses:
+            way.source.erase_op(op)
     recall_past(Edge(meet, 1 - way.index), handed, past)
 
 
@@ -356,7 +365,7 @@ def joined(target: BlockArgument, way: Edge, ways: Sequence[Edge]) -> bool:
     places: dict[SSAValue, SSAValue] = {}
     pairs = zip(way.operands, block.args, strict=True)
     places.update((a, b) for a, b in pairs if b is not target and constant(a) is None)
-    work = work_for(value, way.source, places.keys())
+    work = work_for([value], way.source, places.keys())
     for edge in ways:
         given: dict[SSAValue, int | None] = {}
         given.update(zip(block.args, map(constant, edge.operands), strict=True))
@@ -369,9 +378,9 @@ def joined(target: BlockArgument, way: Edge, ways: Sequence[Edge]) -> bool:
     return True
 
 
-def work_for(value: SSAValue, block: Block, handed: Set[SSAValue]) -> list[Operation]:
-    """The operations of a block that work a value out from what the block hands on."""
-    return needs([op for op in block.ops if handed.isdisjoint(op.results)], [value])
+def work_for(values: Iterable[SSAValue], block: Block, handed: Set[SSAValue]) -> list[Operation]:
+    """The operations of a block that work values out from what the block hands on."""
+    return needs([op for op in block.ops if handed.isdisjoint(op.results)], values)
 
 
 def outcome(
