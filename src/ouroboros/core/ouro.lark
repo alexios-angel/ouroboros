@@ -7,8 +7,10 @@
 
 %import common (LETTER, DIGIT, HEXDIGIT, INT, WS_INLINE, CR, ESCAPED_STRING, C_COMMENT, CPP_COMMENT, SH_COMMENT)
 
-// A name as C writes one. DOLLAR_NAME also takes `$`, as JavaScript does.
-NAME: ("_" | LETTER) ("_" | LETTER | DIGIT)*
+// A name as C writes one, in the letters of any language: outside of texts and comments
+// nothing else is beyond ASCII. DOLLAR_NAME also takes `$`, as JavaScript does.
+NAME: ("_" | LETTER | BEYOND_ASCII) ("_" | LETTER | DIGIT | BEYOND_ASCII)*
+BEYOND_ASCII: /[^\x00-\x7f]/
 DOLLAR_NAME: ("_" | "$" | LETTER) ("_" | "$" | LETTER | DIGIT)*
 
 // A number as C writes one, with its base, its point and its suffix: `0x1fUL`, `1.5e3`.

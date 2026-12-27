@@ -60,9 +60,12 @@ class Language:
 
     def fitting(self, name: str) -> str:
         """A name as the language can write it: the one the program gives, with `_` for each
-        sign it may not have, and one after it where the language has the word for itself."""
+        sign it may not have, and one after it where the language has the word for itself. A
+        sign beyond ASCII may not even show: it is written as its number."""
         if not (name.isascii() and name.isidentifier()):
-            name = "".join(char if char.isalnum() or char in self.signs else "_" for char in name)
+            fits = {char for char in name if char.isalnum() or char in self.signs}
+            other = {char: "_" if char.isascii() else f"u{ord(char):04x}" for char in name}
+            name = "".join(char if char in fits else other[char] for char in name)
             name = f"_{name}" if name[:1].isdigit() else name
         return f"{name}_" if name in self.words else name
 
