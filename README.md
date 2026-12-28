@@ -511,6 +511,7 @@ over the whole test corpus.
 
 | Crate | Does |
 | --- | --- |
+| [`ouro-core`](crates/ouro-core) | knows the operations of p-code, and what each makes of known numbers |
 | [`ouro-sleigh`](crates/ouro-sleigh) | turns instruction bytes into p-code |
 | [`ouro-ir`](crates/ouro-ir) | holds a function, and has the passes from p-code to SSA form: arguments and results, the stack frame, known bits, mixed boolean-arithmetic, loops and branches |
 | [`ouro-analysis`](crates/ouro-analysis) | works out which values a register can hold, which is how a jump table is read |
