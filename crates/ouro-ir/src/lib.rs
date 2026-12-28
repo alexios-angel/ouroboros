@@ -39,11 +39,11 @@
 //! | `folds`        | what is settled put in its place, with the rules    |
 //! | `switches`     | jumps through a table made switches                 |
 //! | `constants`    | what can run, and what is one number wherever it does |
-//! | `cfg_to_scf`   | `cfg_to_scf.py`: branches made `scf` operations     |
-//! | `structuring`  | `Structuring.apply` of `structuring.py`             |
-//! | `nested`       | what xDSL tells of operations that hold regions     |
-//! | `loop_guards`  | `loop_guards.py`: a loop's guard made its test      |
-//! | `tidy_scf`     | `tidy_scf.py`: what the lifting left over           |
+//! | `structuring`  | a function raised to structured control flow        |
+//! | `cfg_to_scf`   | its first step: branches made `scf` operations      |
+//! | `loop_guards`  | then: a loop's guard made its test                  |
+//! | `tidy_scf`     | and last: what the lifting left over taken out      |
+//! | `nested`       | what those steps ask of a function with regions     |
 //!
 //! # How a function comes in and goes out
 //!
@@ -127,7 +127,6 @@ pub use pairs::{Gives, Second};
 pub use place::Place;
 pub use prototype::Signature;
 pub use ssa::{Conventions, Runs, StackArguments};
-pub use structuring::Until;
 
 /// Why a function was given back untouched.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -331,20 +330,19 @@ pub fn heritage(
     heritage::apply(&mut function, conventions, entry, upto, calls)
 }
 
-/// Take a written function through `Structuring.apply` of
-/// `passes/pcode/structuring.py`, as far as `until` says, and describe what is left
-/// of it: its blocks and branches raised to `scf.if`, `scf.index_switch` and
-/// `scf.while`. The function has to be the body of a `func.func` that gives
-/// no value back.
+/// Raise a written function's blocks and branches to `scf.if`,
+/// `scf.index_switch` and `scf.while`, and describe what is left of it. Gives
+/// with it why the function is left as blocks and branches, for one that is:
+/// then it is only cleaned up. The function must give no value back by its
+/// `func.func`.
 ///
 /// # Errors
 ///
-/// A [`Stop`], when this crate cannot do what the Python would, and where
-/// the Python would refuse the function or leave it as it is. Nothing has
-/// happened then that the caller could see.
-pub fn structure(written: &[i64], until: Until) -> Result<Vec<i64>, Stop> {
+/// A [`Stop`], when the numbers are no function or the pass cannot go on.
+pub fn structure(written: &[i64]) -> Result<(Option<&'static str>, Vec<i64>), Stop> {
     let mut function = wire::read(written)?;
-    structuring::apply(&mut function, until)
+    let why = structuring::structure(&mut function)?;
+    Ok((why, wire::write(&function, 0)?))
 }
 
 /// How a function is laid out in the program: where it is entered, and its
@@ -417,6 +415,5 @@ mod tests {
         let answer = run(&numbers, Step::Simplify, &groups).unwrap();
         assert_eq!(answer[0], 1);
         assert!(answer.len() > 1);
-        assert_eq!(structure(&numbers, Until::Lifted).unwrap()[0], 0);
     }
 }

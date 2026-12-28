@@ -9,10 +9,7 @@ Ghidra                                                          Apache-2.0
 
 
 MLIR and LLVM, of the LLVM Project       Apache-2.0 WITH LLVM-exception
-  src/ouroboros/passes/graph/cfg_to_scf.py
-  src/ouroboros/passes/pcode/dataflow.py
   src/ouroboros/passes/graph/dominance.py
-  src/ouroboros/passes/graph/loop_guards.py
   src/ouroboros/passes/graph/simplify_regions.py
   src/ouroboros/dialects/upstream.py
   crates/ouro-ir/src/

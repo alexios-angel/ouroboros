@@ -1,5 +1,4 @@
-//! One block standing in front of several: `_Multiplexer` and
-//! `_single_entry_block` of `passes/graph/cfg_to_scf.py`.
+//! One block standing in front of several.
 
 use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;
@@ -23,8 +22,8 @@ pub(super) struct Multiplexer {
 }
 
 impl Lifting<'_> {
-    /// `_Multiplexer.create`: a block in front of `entries`, put after the
-    /// first of them, with arguments of the types `extra` after its own.
+    /// A block in front of `entries`, put after the first of them, with
+    /// arguments of the types `extra` after its own.
     pub(super) fn multiplexer(
         &mut self,
         entries: &[BlockId],
@@ -44,7 +43,7 @@ impl Lifting<'_> {
         }
         let mut discriminator = None;
         if offsets.len() > 1 {
-            let zero = self.switch_value(0)?;
+            let zero = self.switch_value(0);
             let ty = self.function[zero].ty;
             discriminator = Some(self.function.add_arg(block, ty));
         }
@@ -58,9 +57,8 @@ impl Lifting<'_> {
         })
     }
 
-    /// `_Multiplexer.redirect`: point `edge` at the multiplexer, handing on
-    /// what it handed on before, and `extra` for the arguments its maker
-    /// asked for.
+    /// Point `edge` at the multiplexer, handing on what it handed on before,
+    /// and `extra` for the arguments its maker asked for.
     pub(super) fn redirect_to(
         &mut self,
         multiplexer: &Multiplexer,
@@ -90,12 +88,11 @@ impl Lifting<'_> {
                     "an edge hands on less than its block takes",
                 ))?
             } else if Some(index) == discriminator_at {
-                self.switch_value(place as u32)?
+                self.switch_value(place as u32)
             } else if let Some(more) = extra_begin.and_then(|begin| index.checked_sub(begin)) {
                 extra[more]
             } else {
-                let ty = self.function[*argument].ty;
-                self.undef_value(ty)?
+                self.undef_value(self.function[*argument].ty)
             };
             operands.push(value);
         }
@@ -103,8 +100,8 @@ impl Lifting<'_> {
         self.function.assign(edge, &operands)
     }
 
-    /// `_Multiplexer.switch`: the branch from the multiplexer on to the blocks
-    /// it fronts, but for `excluded`. The last of them is the default.
+    /// The branch from the multiplexer on to the blocks it fronts, but for
+    /// `excluded`. The last of them is the default.
     pub(super) fn switch_from(
         &mut self,
         multiplexer: &Multiplexer,
@@ -114,15 +111,14 @@ impl Lifting<'_> {
         let mut cases: Vec<Case> = Vec::new();
         for (place, (target, offset)) in multiplexer.offsets.iter().enumerate() {
             if Some(*target) != excluded {
-                // A slice of a Python list ends where the list does.
-                let end = (offset + self.function[*target].args.len()).min(arguments.len());
-                let handed = arguments[(*offset).min(end)..end].to_vec();
+                let end = offset + self.function[*target].args.len();
+                let handed = arguments[*offset..end].to_vec();
                 cases.push((place as i64, *target, handed));
             }
         }
         let flag = match multiplexer.discriminator {
             Some(flag) if cases.len() != 1 => flag,
-            _ => self.switch_value(0)?,
+            _ => self.switch_value(0),
         };
         let (_, default, handed) = cases
             .pop()
@@ -130,8 +126,8 @@ impl Lifting<'_> {
         Ok(switch(self.function, flag, &cases, (default, &handed)))
     }
 
-    /// `_single_entry_block`: one block that every one of `edges` leads to
-    /// instead, and that leads on to where each was going.
+    /// One block that every one of `edges` leads to instead, and that leads
+    /// on to where each was going.
     pub(super) fn single_entry_block(&mut self, edges: &[Edge]) -> Result<Multiplexer, Stop> {
         let entries = edges
             .iter()

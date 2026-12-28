@@ -1,5 +1,4 @@
-//! Every cycle of a region made an `scf.while`: `_cycles_to_loops` of
-//! `passes/graph/cfg_to_scf.py`, and what it calls.
+//! Every cycle of a region made an `scf.while`.
 
 use indexmap::IndexSet;
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -23,7 +22,7 @@ struct CycleEdges {
     back: Vec<Edge>,
 }
 
-/// `_cycle_edges`.
+/// The edges of a cycle, in the order its blocks are in.
 fn cycle_edges(function: &Function, cycle: &Cycle) -> Result<CycleEdges, Stop> {
     let mut edges = CycleEdges::default();
     let mut entered: FxHashSet<BlockId> = FxHashSet::default();
@@ -50,8 +49,7 @@ fn cycle_edges(function: &Function, cycle: &Cycle) -> Result<CycleEdges, Stop> {
     Ok(edges)
 }
 
-/// A loop with one way in and one way out, as `_single_exiting_latch` leaves
-/// it.
+/// A loop with one way in and one way out.
 struct Latched {
     /// The block every back edge and every way out goes through.
     latch: BlockId,
@@ -61,8 +59,7 @@ struct Latched {
     leave: BlockId,
 }
 
-/// The blocks of a loop that `_to_reduce_loop` makes its values carried
-/// round by.
+/// The blocks of a loop that its values are carried round by.
 struct Reduced<'a> {
     header: BlockId,
     latch: BlockId,
@@ -73,9 +70,9 @@ struct Reduced<'a> {
 }
 
 impl Lifting<'_> {
-    /// `_cycles_to_loops`: turn every cycle that can be reached from `entry`
-    /// into an `scf.while`. Gives the first block of each loop's body, which
-    /// is still to be lifted itself.
+    /// Turn every cycle that can be reached from `entry` into an `scf.while`.
+    /// Gives the first block of each loop's body, which is still to be lifted
+    /// itself.
     pub(super) fn cycles_to_loops(&mut self, entry: BlockId) -> Result<Vec<BlockId>, Stop> {
         let mut bodies = Vec::new();
         let mut components = Components::from(self.function, entry);
@@ -91,8 +88,7 @@ impl Lifting<'_> {
         Ok(bodies)
     }
 
-    /// One turn of `_cycles_to_loops`: the cycle of `blocks` made a loop.
-    /// Gives the first block of its body.
+    /// Make the cycle of `blocks` a loop. Gives the first block of its body.
     fn cycle_to_loop(&mut self, entry: BlockId, blocks: Vec<BlockId>) -> Result<BlockId, Stop> {
         let mut cycle: Cycle = blocks.into_iter().collect();
         let edges = cycle_edges(self.function, &cycle)?;
@@ -167,8 +163,8 @@ impl Lifting<'_> {
         Ok(header)
     }
 
-    /// `_single_exiting_latch`: route every back edge and every way out of a
-    /// loop through one new block.
+    /// Route every back edge and every way out of a loop through one new
+    /// block.
     fn single_exiting_latch(&mut self, back: &[Edge], leaving: &[Edge]) -> Result<Latched, Stop> {
         let targets = back
             .iter()
@@ -177,7 +173,7 @@ impl Lifting<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         // After the arguments of its blocks, the latch is told whether the
         // loop repeats.
-        let zero = self.switch_value(0)?;
+        let zero = self.switch_value(0);
         let flag_type = self.function[zero].ty;
         let multiplexer = self.multiplexer(&targets, &[flag_type])?;
         let latch = multiplexer.block;
@@ -189,20 +185,20 @@ impl Lifting<'_> {
             .ok_or(Stop::NotRepeated("a loop with no edge back"))?;
         let header = self.function.successor(*first_back)?;
         for edge in back {
-            let one = self.switch_value(1)?;
+            let one = self.switch_value(1);
             self.redirect_to(&multiplexer, *edge, &[one])?;
         }
         for edge in leaving {
-            let zero = self.switch_value(0)?;
+            let zero = self.switch_value(0);
             self.redirect_to(&multiplexer, *edge, &[zero])?;
         }
         let arguments = &self.function[latch].args;
         let repeats = *arguments
             .last()
             .ok_or(Stop::NotRepeated("a latch that takes nothing"))?;
-        // A slice of a Python list ends where the list does.
-        let taken = self.function[header].args.len().min(arguments.len());
-        let to_header = arguments[..taken].to_vec();
+        // The header is the first block the latch fronts, so what it takes
+        // comes first.
+        let to_header = arguments[..self.function[header].args.len()].to_vec();
         let out = (0, leave, Vec::new());
         let switch = switch(self.function, repeats, &[out], (header, &to_header));
         self.function.add_last(latch, switch);
@@ -213,13 +209,11 @@ impl Lifting<'_> {
         };
         if leaving.is_empty() {
             // Nothing leaves the loop, so the block after it cannot be
-            // reached. Only a function can be given an end for it: a return
-            // of poison for each value it gives back, of which the functions
-            // written for this crate have none.
+            // reached. It ends in a return all the same, which only the
+            // function's own region can. Inside another loop there is a way
+            // back, and so a way out.
             if region != RegionId::TOP {
-                return Err(Stop::NotRepeated(
-                    "not structurable: no-unreachable-terminator",
-                ));
+                return Err(Stop::NotRepeated("a loop in another that nothing leaves"));
             }
             let returned = self.function.create(NewOp::reading(Upstream::Return, &[]));
             self.function.add_last(leave, returned);
@@ -231,9 +225,8 @@ impl Lifting<'_> {
         Ok(latched)
     }
 
-    /// `_to_reduce_loop`: make every value the loop computes and the rest of
-    /// the region reads a loop variable. Gives the values the latch passes to
-    /// the next turn.
+    /// Make every value the loop computes and the rest of the region reads a
+    /// loop variable. Gives the values the latch passes to the next turn.
     fn reduce_loop(
         &mut self,
         header: BlockId,
@@ -303,7 +296,7 @@ impl Lifting<'_> {
                 let mut undefined = Vec::with_capacity(missing.len());
                 for argument in missing {
                     let ty = self.function[argument].ty;
-                    undefined.push(self.undef_value(ty)?);
+                    undefined.push(self.undef_value(ty));
                 }
                 self.function.append(edge, &undefined)?;
             }
@@ -311,9 +304,8 @@ impl Lifting<'_> {
         Ok(next_iteration)
     }
 
-    /// `carry` of `_to_reduce_loop`: have what reads `value` outside the loop
-    /// read a value the loop hands out instead. `block` is the block of the
-    /// loop that makes the value.
+    /// Have what reads `value` outside the loop read a value the loop hands
+    /// out instead. `block` is the block of the loop that makes the value.
     fn carry(
         &mut self,
         value: ValueId,
@@ -390,7 +382,7 @@ impl Lifting<'_> {
                     let handed = if computed {
                         value
                     } else {
-                        self.undef_value(ty)?
+                        self.undef_value(ty)
                     };
                     self.function.append(*edge, &[handed])?;
                 }
@@ -404,8 +396,8 @@ impl Lifting<'_> {
     }
 }
 
-/// `_while`: a do-while loop. The whole body is the region that says whether
-/// to go on, and the other region does nothing.
+/// A do-while loop. The whole body is the region that says whether to go on,
+/// and the other region does nothing.
 fn make_while(
     function: &mut Function,
     initial: &[ValueId],

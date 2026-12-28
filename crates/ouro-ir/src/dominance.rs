@@ -171,7 +171,7 @@ impl DominatorTree {
     }
 
     /// `subtree`: a block and every block it dominates, a block before the
-    /// blocks under it. The Python fails for a block the tree does not hold.
+    /// blocks under it. It fails for a block the tree does not hold.
     pub(crate) fn subtree(&self, block: BlockId) -> Result<Vec<BlockId>, Stop> {
         if !self.holds(block) {
             return Err(Stop::NotRepeated(
@@ -192,7 +192,7 @@ impl DominatorTree {
     }
 }
 
-/// `block_in`: the block of `region` that holds `block`, however deeply.
+/// The block of `region` that holds `block`, however deeply.
 pub(crate) fn block_in(
     function: &Function,
     region: RegionId,
@@ -207,8 +207,9 @@ pub(crate) fn block_in(
     block
 }
 
-/// The trees of regions, each kept until it is said to be stale:
-/// `Dominance`. A stale tree answers for the function as it was.
+/// The trees of regions, each kept until it is said to be stale, as MLIR's
+/// `DominanceInfo` keeps them. A stale tree answers for the function as it
+/// was.
 #[derive(Default)]
 pub(crate) struct Dominance {
     trees: FxHashMap<RegionId, DominatorTree>,
@@ -236,8 +237,8 @@ impl Dominance {
         }
     }
 
-    /// `dominates`: whether every path to `b` goes through `a`, a block
-    /// counting as going through itself and through what holds it.
+    /// Whether every path to `b` goes through `a`, a block counting as going
+    /// through itself and through what holds it.
     pub(crate) fn dominates(
         &mut self,
         function: &Function,

@@ -1,24 +1,29 @@
 //! The lifting of a function's blocks and branches to structured control
-//! flow: `lift` of `passes/graph/cfg_to_scf.py`, itself a port of MLIR's
-//! `transformCFGToSCF`.
+//! flow.
+//!
+//! A port of MLIR's `transformCFGToSCF`
+//! (mlir/lib/Transforms/Utils/CFGToSCF.cpp) and its `cf` interface
+//! (ControlFlowToSCF.cpp), after Bahmann, Reissmann, Jahre and Meyer,
+//! "Perfect Reconstructability of Control Flow from Demand Dependence
+//! Graphs". It came here by way of ctcompile (compile-time-browser).
 //!
 //! Every cycle becomes a loop with one way in and one way out, and then an
 //! `scf.while`. Every branch whose arms meet again becomes an `scf.if` or an
-//! `scf.index_switch`. The order of work is the Python's to the operation:
-//! which edge is turned first, where a block is put, when a tree of
-//! dominators is built anew. That order decides the order of block arguments,
-//! of operations and of every value's readers in what is left.
+//! `scf.index_switch`. A branch whose arms end in ways out of two kinds is
+//! left, in the function's own region.
 //!
-//! | Module        | Repeats                                              |
+//! The order of work is MLIR's: which edge is turned first, where a block is
+//! put, when a tree of dominators is built anew. That order decides the
+//! order of block arguments, of operations and of every value's readers in
+//! what is left.
+//!
+//! | Module        | What it does                                         |
 //! |---------------|------------------------------------------------------|
-//! | `multiplexer` | `_switch`, `_Multiplexer`, `_single_entry_block`     |
-//! | `exits`       | `_ExitCombiner`                                      |
-//! | `components`  | `_components`                                        |
-//! | `loops`       | `_cycles_to_loops` and what it calls                 |
-//! | here          | `lift`, `_branches_to_structured` and what it calls  |
-//!
-//! Where the Python refuses a region (`NotStructurable`) or would fail, this
-//! stops, and the Python does so itself on the function it still has.
+//! | `exits`       | gives every kind of way out one block                |
+//! | `components`  | finds the cycles                                     |
+//! | `loops`       | makes each cycle a loop                              |
+//! | `multiplexer` | puts one block in front of several                   |
+//! | here          | makes each branch an operation that holds its arms   |
 
 mod components;
 mod exits;
@@ -29,24 +34,22 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::Stop;
-use crate::dominance::{Dominance, walk};
+use crate::dominance::Dominance;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, TypeId, ValueId};
 use crate::kinds::{Cf, Kind, Scf, Upstream};
 use ouro_core::number::Number;
 
 use exits::ExitCombiner;
 
-/// What the lifting of one region keeps as it goes: the variables of `lift`,
-/// which its helpers reach as `switch_value`, `undef_value` and their
-/// arguments.
+/// What the lifting of a function keeps as it goes.
 pub(crate) struct Lifting<'a> {
     function: &'a mut Function,
     /// The block the region was entered by when the lifting began. Both
     /// kinds of constant go to its start.
     entry: BlockId,
-    /// The poison of each type made so far: `undefined`.
+    /// The poison of each type made so far.
     undefined: FxHashMap<TypeId, ValueId>,
-    /// The constant of each number made so far: `switch_values`.
+    /// The constant of each number made so far.
     switch_values: FxHashMap<u32, ValueId>,
     dominance: Dominance,
     combiner: ExitCombiner,
@@ -54,7 +57,7 @@ pub(crate) struct Lifting<'a> {
 
 /// The edges by which the arms of a branch go on to what comes after it.
 struct Leaving {
-    /// The edges, in the order `_branches_to_structured` finds them.
+    /// The edges, in the order of the arms.
     edges: Vec<Edge>,
     /// Whether every arm goes on: none of them ends the function.
     post_dominates: bool,
@@ -71,17 +74,16 @@ struct ArmRegions {
     to_lift: Vec<BlockId>,
 }
 
-/// `lift`, for the function's own region: false when it had no control flow
-/// to lift.
-pub(crate) fn lift(function: &mut Function) -> Result<bool, Stop> {
+/// Lift the control flow of a function. Every block of it can be reached,
+/// and what leads to blocks is a branch of `cf`.
+pub(crate) fn lift(function: &mut Function) -> Result<(), Stop> {
     let region = RegionId::TOP;
-    let Some(entry) = function[region].first_block else {
-        return Ok(false);
+    let Some(entry) = function.entry() else {
+        return Ok(());
     };
     if function[entry].next.is_none() {
-        return Ok(false);
+        return Ok(());
     }
-    check_preconditions(function, region)?;
 
     let mut lifting = Lifting {
         function,
@@ -113,46 +115,10 @@ pub(crate) fn lift(function: &mut Function) -> Result<bool, Stop> {
         }
         work.extend(lifting.branches_to_structured(current)?);
     }
-    Ok(true)
-}
-
-/// `_check_preconditions`. The Python says which of them does not hold; here
-/// any of them is a stop.
-fn check_preconditions(function: &Function, region: RegionId) -> Result<(), Stop> {
-    let entry = function[region]
-        .first_block
-        .ok_or(Stop::NotRepeated("a region with no blocks is lifted"))?;
-    let reached = walk(function, entry).reached;
-    for block in function.blocks_of(region) {
-        if !reached[block.index()] {
-            return Err(Stop::NotRepeated("not structurable: unreachable-blocks"));
-        }
-        let mut last = None;
-        for op in function.ops_of(block) {
-            let held = &function[op];
-            if !held.regions.is_empty() {
-                return Err(Stop::NotRepeated(
-                    "a function that holds structured control flow is lifted",
-                ));
-            }
-            if !held.successors.is_empty()
-                && !matches!(
-                    held.kind,
-                    Kind::Cf(Cf::Branch | Cf::CondBranch { .. } | Cf::Switch { .. })
-                )
-            {
-                return Err(Stop::NotRepeated("not structurable: non-branch-terminator"));
-            }
-            last = Some(op);
-        }
-        if last.is_none() {
-            return Err(Stop::NotRepeated("a block with no operation is lifted"));
-        }
-    }
     Ok(())
 }
 
-/// `_add_arguments_from`: give `block` an argument more for each of `other`'s.
+/// Give `block` an argument more for each of `other`'s.
 fn add_arguments_from(function: &mut Function, block: BlockId, other: BlockId) {
     for argument in function[other].args.clone() {
         let ty = function[argument].ty;
@@ -160,8 +126,8 @@ fn add_arguments_from(function: &mut Function, block: BlockId, other: BlockId) {
     }
 }
 
-/// `_splice`: move every operation of `emptied` to the end of `block`, and
-/// take `emptied` out of the function.
+/// Move every operation of `emptied` to the end of `block`, and take
+/// `emptied` out of the function.
 fn splice(function: &mut Function, block: BlockId, emptied: BlockId) -> Result<(), Stop> {
     let ops: Vec<OpId> = function.ops_of(emptied).collect();
     for op in ops {
@@ -176,62 +142,52 @@ fn splice(function: &mut Function, block: BlockId, emptied: BlockId) -> Result<(
 }
 
 impl Lifting<'_> {
-    /// `_terminator`: the last operation of a block, which has to have one.
+    /// The last operation of a block, which has to have one.
     fn terminator(&self, block: BlockId) -> Result<OpId, Stop> {
         self.function[block]
             .last_op
             .ok_or(Stop::NotRepeated("a block with no operation ends nowhere"))
     }
 
-    /// The region a block is in, where the Python takes it to be in one.
+    /// The region a block is in.
     fn region_of(&self, block: BlockId) -> Result<RegionId, Stop> {
         self.function[block]
             .region
             .ok_or(Stop::NotRepeated("a block in no region is worked on"))
     }
 
-    /// `at_start`: both kinds of constant go to the very start of the region,
-    /// the newest first.
-    fn at_start(&mut self, op: OpId) -> Result<(), Stop> {
-        if let Some(first) = self.function[self.entry].first_op {
-            return self.function.insert_before(op, first);
-        }
-        self.function.add_last(self.entry, op);
-        Ok(())
-    }
-
-    /// `undef_value`: the poison of a type, made when it is first asked for.
-    fn undef_value(&mut self, ty: TypeId) -> Result<ValueId, Stop> {
+    /// The poison of a type, made when it is first asked for. It goes to the
+    /// very start of the function, as the constants do, the newest first.
+    fn undef_value(&mut self, ty: TypeId) -> ValueId {
         if let Some(found) = self.undefined.get(&ty) {
-            return Ok(*found);
+            return *found;
         }
         let made = self.function.make(Upstream::Poison, &[], ty);
-        self.at_start(made)?;
+        self.function.add_first(self.entry, made);
         let result = self.function.result(made);
         self.undefined.insert(ty, result);
-        Ok(result)
+        result
     }
 
-    /// `switch_value`: the 32-bit constant of a number, made when it is first
-    /// asked for.
-    fn switch_value(&mut self, value: u32) -> Result<ValueId, Stop> {
+    /// The 32-bit constant of a number, made when it is first asked for.
+    fn switch_value(&mut self, value: u32) -> ValueId {
         if let Some(found) = self.switch_values.get(&value) {
-            return Ok(*found);
+            return *found;
         }
         let ty = self.function.type_of_width(32);
         let number = Upstream::Constant {
             value: Number::from(value),
         };
         let made = self.function.make(number, &[], ty);
-        self.at_start(made)?;
+        self.function.add_first(self.entry, made);
         let result = self.function.result(made);
         self.switch_values.insert(value, result);
-        Ok(result)
+        result
     }
 
-    /// `_branches_to_structured`: turn the branch that ends `entry` into an
-    /// operation of structured control flow, when its arms meet again. Gives
-    /// the blocks that start a region still to be lifted.
+    /// Turn the branch that ends `entry` into an operation of structured
+    /// control flow, when its arms meet again. Gives the blocks that start a
+    /// region still to be lifted.
     fn branches_to_structured(&mut self, entry: BlockId) -> Result<Vec<BlockId>, Stop> {
         let following: SmallVec<[BlockId; 2]> = self.function.successors(entry).into();
         if following.is_empty() {
@@ -258,9 +214,8 @@ impl Lifting<'_> {
         Ok(arms.to_lift)
     }
 
-    /// What `_branches_to_structured` does with a block that leads to one
-    /// block only: that block's operations follow its own, and read what it
-    /// handed over.
+    /// Have the operations of the one block that `entry` leads to follow its
+    /// own, and read what it handed over.
     fn join_with(&mut self, entry: BlockId, only: BlockId) -> Result<(), Stop> {
         let handed = self.function.edge_operands(Edge {
             source: entry,
@@ -448,8 +403,8 @@ impl Lifting<'_> {
         splice(self.function, entry, continuation)
     }
 
-    /// `_branch_region_op`: the operation of structured control flow for a
-    /// branch whose arms are `regions`, after anything it needs.
+    /// The operation of structured control flow for a branch whose arms are
+    /// `regions`, after anything it needs.
     fn branch_region_op(
         &mut self,
         terminator: OpId,
@@ -482,8 +437,8 @@ impl Lifting<'_> {
         }
     }
 
-    /// `_single_exit_branch_region`: move one arm of a branch into `arm`, with
-    /// one edge left to the continuation.
+    /// Move one arm of a branch into `arm`, with one edge left to the
+    /// continuation.
     fn single_exit_branch_region(
         &mut self,
         blocks: &[BlockId],
@@ -563,7 +518,7 @@ mod tests {
 
     /// The function as the lifting leaves it.
     fn lifted(mut function: Function) -> Vec<String> {
-        assert_eq!(lift(&mut function), Ok(true));
+        assert_eq!(lift(&mut function), Ok(()));
         text(&function)
     }
 
@@ -658,10 +613,11 @@ mod tests {
                 "^2(): other0()",
             ]
         );
-        // Nor does anything join two that differ in what only the Python knows.
+        // Nor does anything join two that differ in what was not written of
+        // them.
         let mut function = blocks(&[&[1, 2], &[], &[]]);
         function[OpId::new(2)].more = 1;
-        assert_eq!(lift(&mut function), Ok(true));
+        assert_eq!(lift(&mut function), Ok(()));
         assert_eq!(
             text(&function),
             [
@@ -704,26 +660,7 @@ mod tests {
     #[test]
     fn a_function_of_one_block_has_nothing_to_lift() {
         let mut function = blocks(&[&[]]);
-        assert_eq!(lift(&mut function), Ok(false));
+        assert_eq!(lift(&mut function), Ok(()));
         assert_eq!(text(&function), ["^0(v0): other0()"]);
-    }
-
-    #[test]
-    fn what_the_python_refuses_is_a_stop() {
-        let refused = |function: &mut Function| lift(function).unwrap_err();
-        // 2 is reached by nothing.
-        assert_eq!(
-            refused(&mut blocks(&[&[1], &[], &[1]])),
-            Stop::NotRepeated("not structurable: unreachable-blocks")
-        );
-        // An operation the crate knows only as one that ends a block leads on.
-        let mut build = Build::new(&[1]);
-        let (entry, after) = (build.block(&[]), build.block(&[]));
-        build.other(entry, &[], &[after]);
-        build.other(after, &[], &[]);
-        assert_eq!(
-            refused(&mut build.done()),
-            Stop::NotRepeated("not structurable: non-branch-terminator")
-        );
     }
 }

@@ -1,5 +1,5 @@
-//! `simplify` and `settle` of the decompiler, for a function made of Python's
-//! objects.
+//! `simplify`, `settle` and `structure` of the decompiler, for a function made
+//! of Python's objects.
 //!
 //! It is written out as numbers by `ouroboros.passes.pcode.flat.write`, and
 //! `rebuild.put` puts what became of it onto the same objects.
@@ -70,6 +70,20 @@ pub fn settle(
 ) -> PyResult<Vec<i64>> {
     let groups = groups_of(&groups, variables)?;
     with_memory(stored, |memory| ouro_ir::settle(&written, &groups, memory))
+}
+
+/// Raise the blocks and branches of a function as `flat.write` wrote it to
+/// structured control flow.
+///
+/// Gives why it is left as blocks and branches, or `None` when it is not, and
+/// the list that `rebuild.put` takes. Raises `IrError` when it cannot go on.
+#[pyfunction]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a Python list is read into a vector of its own"
+)]
+pub fn structure(written: Vec<i64>) -> PyResult<(Option<&'static str>, Vec<i64>)> {
+    errors::run(|| ouro_ir::structure(&written))
 }
 
 /// Run a compiled pass that asks a callable of the Python's what is stored

@@ -1,5 +1,5 @@
 //! Each lifted loop turned back into a `while` whose body is the guarded
-//! part: `recover_loop_guards` of `passes/graph/loop_guards.py`.
+//! part.
 //!
 //! Lifting writes a loop as a do-while: the test runs an `scf.if` that yields
 //! one or zero, and the loop goes round again while that flag, cut down to
@@ -7,11 +7,17 @@
 //! condition. Then the patterns move the guarded part into the loop's second
 //! region, and drop the values nothing reads any more.
 //!
-//! | Module     | Repeats                                                |
+//! | Module     | What is in it                                          |
 //! |------------|--------------------------------------------------------|
-//! | here       | `_recover`, `safe_while_inputs`, `_retyped`            |
-//! | `rewriter` | `_Rewriter`: the operations to look at again, in order |
+//! | here       | the condition, and whether the patterns may be used    |
+//! | `rewriter` | the operations to look at again, in order              |
 //! | `patterns` | the seven patterns, in the order they are tried        |
+//!
+//! The patterns are MLIR's for `scf.while`, from
+//! mlir/lib/Dialect/SCF/IR/SCF.cpp and
+//! mlir/lib/Interfaces/ControlFlowInterfaces.cpp. The rest came here by way
+//! of ctcompile (compile-time-browser), from `recoverLoopGuards` of its
+//! lib/CTJS/Lowering/LiftToSCF.cpp.
 
 mod patterns;
 mod rewriter;
@@ -29,8 +35,7 @@ use rewriter::Rewriter;
 const THEN: usize = 0;
 const ELSE: usize = 1;
 
-/// What is said where two lists the Python goes over side by side are not
-/// of one length, which it takes them to be.
+/// What is said of a loop that hands on other than is taken.
 const UNEVEN: Stop = Stop::NotRepeated("a loop hands over other than is taken");
 
 /// The parts of a loop that the steps here ask for.
@@ -43,14 +48,13 @@ struct Parts {
     /// The one block of its second region, which is run before each further
     /// round.
     after: BlockId,
-    /// `_condition`: the `scf.condition` its first region ends in.
+    /// The `scf.condition` its first region ends in.
     condition: OpId,
 }
 
 impl Parts {
-    /// The parts of a loop, each of whose regions is one block. The Python
-    /// fails for any other loop, and for one whose test does not end in an
-    /// `scf.condition`.
+    /// The parts of a loop. Each of its regions is one block, and its test
+    /// ends in an `scf.condition`.
     fn of(function: &Function, op: OpId) -> Result<Self, Stop> {
         let [test, body] = function[op].regions[..] else {
             return Err(Stop::NotRepeated("a loop without its two regions"));
@@ -74,19 +78,18 @@ impl Parts {
     }
 }
 
-/// `condition.condition`: the value a loop's test goes by.
+/// The value a loop's test goes by.
 fn goes_by(function: &Function, condition: OpId) -> ValueId {
     function[condition].operands[0]
 }
 
-/// `condition.args`: the values a loop's test hands on, to the body and to
-/// what follows the loop.
+/// The values a loop's test hands on, to the body and to what follows the
+/// loop.
 fn handed_on(function: &Function, condition: OpId) -> Operands {
     function[condition].operands[1..].into()
 }
 
-/// `_then_yield` and `_else_yield`: the operation an arm of an `scf.if` ends
-/// in.
+/// The operation an arm of an `scf.if` ends in.
 fn arm_end(function: &Function, branch: OpId, arm: usize) -> Result<OpId, Stop> {
     let region = function[branch].regions.get(arm);
     let region = region.ok_or(Stop::NotRepeated("an `scf.if` without its two regions"))?;
@@ -96,8 +99,7 @@ fn arm_end(function: &Function, branch: OpId, arm: usize) -> Result<OpId, Stop> 
         .ok_or(Stop::NotRepeated("an arm of an `scf.if` that is empty"))
 }
 
-/// `_erase`: take an operation out of the block it is in. Nothing may read
-/// it any more.
+/// Take an operation out of the block it is in. Nothing may read it any more.
 fn erase(function: &mut Function, op: OpId) -> Result<(), Stop> {
     if !function.is_in_a_block(op) {
         return Err(Stop::NotRepeated("an operation in no block is erased"));
@@ -105,8 +107,8 @@ fn erase(function: &mut Function, op: OpId) -> Result<(), Stop> {
     function.erase_op(op, true)
 }
 
-/// `_retyped`: a loop that gives values of these types, put before `op`,
-/// which gives up its two blocks to it.
+/// A loop that gives values of these types, put before `op`, which gives up
+/// its two blocks to it.
 fn retyped(function: &mut Function, op: OpId, result_types: &[TypeId]) -> Result<OpId, Stop> {
     let parts = Parts::of(function, op)?;
     function.detach_block(parts.before);
@@ -124,11 +126,10 @@ fn retyped(function: &mut Function, op: OpId, result_types: &[TypeId]) -> Result
     Ok(made)
 }
 
-/// `_escaping_capture`: the pattern that moves the guarded part puts what
-/// that part yields straight into the body. A value made in the test cannot
-/// be read there. So this gives what the `scf.if` yields for the value the
-/// test hands on at `index`, when that is made in the test and the body
-/// reads it.
+/// The pattern that moves the guarded part puts what that part yields
+/// straight into the body. A value made in the test cannot be read there. So
+/// this gives what the `scf.if` yields for the value the test hands on at
+/// `index`, when that is made in the test and the body reads it.
 fn escaping_capture(
     function: &Function,
     parts: Parts,
@@ -145,9 +146,9 @@ fn escaping_capture(
     Ok(escapes.then_some(yielded))
 }
 
-/// `safe_while_inputs`: whether the patterns are sound on this loop. The one
-/// that moves the guarded part loses the second of two readings of one
-/// result of an `scf.if`, and lets values of the test escape.
+/// Whether the patterns are sound on this loop. The one that moves the
+/// guarded part loses the second of two readings of one result of an
+/// `scf.if`, and lets values of the test escape.
 fn safe_while_inputs(function: &Function, op: OpId) -> Result<bool, Stop> {
     let parts = Parts::of(function, op)?;
     let mut forwarded: SmallVec<[ValueId; 8]> = SmallVec::new();
@@ -166,10 +167,10 @@ fn safe_while_inputs(function: &Function, op: OpId) -> Result<bool, Stop> {
     Ok(true)
 }
 
-/// `_forward_header_captures`: hand each value of the test that would escape
-/// to the body as an argument of its own, so that the pattern that moves the
-/// guarded part finds nothing in the body that reads the old one. Gives the
-/// loop as it then is: `op`, or the one made in its place.
+/// Hand each value of the test that would escape to the body as an argument
+/// of its own, so that the pattern that moves the guarded part finds nothing
+/// in the body that reads the old one. Gives the loop as it then is: `op`, or
+/// the one made in its place.
 fn forward_header_captures(function: &mut Function, op: OpId, branch: OpId) -> Result<OpId, Stop> {
     let parts = Parts::of(function, op)?;
     let mut forwarded: SmallVec<[ValueId; 8]> = SmallVec::new();
@@ -214,15 +215,15 @@ fn forward_header_captures(function: &mut Function, op: OpId, branch: OpId) -> R
     Ok(made)
 }
 
-/// `_is_flag`: whether what an arm of an `scf.if` yields at `index` is the
-/// number `expected`, made by an `arith.constant`.
+/// Whether what an arm of an `scf.if` yields at `index` is the number
+/// `expected`, made by an `arith.constant`.
 fn is_flag(function: &Function, end: OpId, index: u32, expected: Flag) -> Result<bool, Stop> {
     let yielded = function.operand_of(end, index as usize)?;
     Ok(arith_flag(function, yielded) == Some(expected))
 }
 
-/// `_recover`: have a loop go by the condition of the `scf.if` its test ends
-/// with, where it goes by the flag that `scf.if` yields. True if it does now.
+/// Have a loop go by the condition of the `scf.if` its test ends with, where
+/// it goes by the flag that `scf.if` yields. True if it does now.
 fn recover(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     let condition = Parts::of(function, op)?.condition;
     let cut = goes_by(function, condition);
@@ -283,8 +284,7 @@ fn recover(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     Ok(true)
 }
 
-/// `recover_loop_guards`: rewrite the loops of a lifted function. True if
-/// one changed.
+/// Rewrite the loops of a lifted function. True if one changed.
 pub(crate) fn recover_loop_guards(function: &mut Function) -> Result<bool, Stop> {
     let mut loops = walk(function, RegionId::TOP, true);
     loops.retain(|op| function[*op].kind == Scf::While);

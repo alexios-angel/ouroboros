@@ -1,5 +1,5 @@
-//! The seven patterns that tidy an `scf.while`: `_PATTERNS` of
-//! `passes/graph/loop_guards.py`, which are MLIR's for the operation.
+//! The seven patterns that tidy an `scf.while`, which are MLIR's for the
+//! operation.
 //!
 //! Each takes a loop and says whether it changed the function. They are
 //! tried in the order they stand in here, and the first that changes
@@ -20,9 +20,8 @@ use crate::nested::{Flag, arith_flag, walk};
 /// come from.
 type Source = (OpId, usize);
 
-/// `_sources`: for each value a loop hands over, where it can come from.
-/// They are what its test takes, what its body takes and what it gives, in
-/// that order.
+/// For each value a loop hands over, where it can come from. They are what
+/// its test takes, what its body takes and what it gives, in that order.
 type Sources = IndexMap<ValueId, SmallVec<[Source; 2]>, FxBuildHasher>;
 
 /// What a value is one of: the arguments of a block, or the results of an
@@ -56,8 +55,8 @@ fn sources(function: &Function, op: OpId) -> Result<Sources, Stop> {
     Ok(sources)
 }
 
-/// `_only_source`: the one value from outside the hand-overs that `value`
-/// always is, if there is one.
+/// The one value from outside the hand-overs that `value` always is, if there
+/// is one.
 fn only_source(
     function: &Function,
     value: ValueId,
@@ -85,9 +84,9 @@ fn only_source(
     Ok(reached)
 }
 
-/// `_defined_before`: whether `value` can be read where `target` is. A
-/// value made directly in one of the loop's regions can only stand in for
-/// another argument of its own block.
+/// Whether `value` can be read where `target` is. A value made directly in
+/// one of the loop's regions can only stand in for another argument of its
+/// own block.
 fn defined_before(function: &Function, op: OpId, value: ValueId, target: ValueId) -> bool {
     let region = function.made_in(value);
     if region.and_then(|region| function[region].holder) != Some(op) {
@@ -99,8 +98,8 @@ fn defined_before(function: &Function, op: OpId, value: ValueId, target: ValueId
     }
 }
 
-/// `_values_from`: the values made directly in `home` that operations inside
-/// `region` read, in the order they are first read.
+/// The values made directly in `home` that operations inside `region` read,
+/// in the order they are first read.
 fn values_from(function: &Function, region: RegionId, home: RegionId) -> Vec<ValueId> {
     let mut found: IndexSet<ValueId, FxBuildHasher> = IndexSet::default();
     for op in walk(function, region, true) {
@@ -113,7 +112,7 @@ fn values_from(function: &Function, region: RegionId, home: RegionId) -> Vec<Val
     found.into_iter().collect()
 }
 
-/// `_without`: the values whose places are not among `dropped`.
+/// The values whose places are not among `dropped`.
 fn without(values: &[ValueId], dropped: &[usize]) -> Operands {
     let kept = values.iter().enumerate();
     kept.filter(|(index, _)| !dropped.contains(index))
@@ -133,7 +132,8 @@ fn types_of(function: &Function, values: &[ValueId]) -> Vec<TypeId> {
 
 impl Rewriter<'_> {
     /// Try the patterns on a loop, in the order MLIR tries them. Its
-    /// `WhileCmpCond` is left out, as the Python leaves it out.
+    /// `WhileCmpCond` is left out: it needs a condition made by `arith.cmpi`,
+    /// and nothing before structuring makes one.
     pub(super) fn rewrite(&mut self, op: OpId) -> Result<bool, Stop> {
         Ok(self.condition_truth(op)?
             || self.align_before_arguments(op)?
@@ -144,8 +144,8 @@ impl Rewriter<'_> {
             || self.inline_never_repeated(op)?)
     }
 
-    /// `_condition_truth`: inside the body the loop's condition held, so a
-    /// copy of it that the test hands on is true there.
+    /// Inside the body the loop's condition held, so a copy of it that the
+    /// test hands on is true there.
     fn condition_truth(&mut self, op: OpId) -> Result<bool, Stop> {
         let parts = Parts::of(self.function, op)?;
         let handed = handed_on(self.function, parts.condition);
@@ -172,9 +172,9 @@ impl Rewriter<'_> {
         Ok(truth.is_some())
     }
 
-    /// `_align_before_arguments`: when the test hands on what it takes in
-    /// another order, put the results and what the body takes in the order
-    /// the test takes them, so that it hands them on as they come.
+    /// When the test hands on what it takes in another order, put the results
+    /// and what the body takes in the order the test takes them, so that it
+    /// hands them on as they come.
     fn align_before_arguments(&mut self, op: OpId) -> Result<bool, Stop> {
         let old = Parts::of(self.function, op)?;
         let handed = handed_on(self.function, old.condition);
@@ -249,9 +249,9 @@ impl Rewriter<'_> {
         Ok(Some(branch))
     }
 
-    /// `_move_if_down`: a test that ends in `if (c) {...}` and then
-    /// `condition(c)` runs the guarded part exactly when the loop goes round
-    /// again, so that part becomes the body.
+    /// A test that ends in `if (c) {...}` and then `condition(c)` runs the
+    /// guarded part exactly when the loop goes round again, so that part
+    /// becomes the body.
     fn move_if_down(&mut self, op: OpId) -> Result<bool, Stop> {
         let Parts {
             test,
@@ -319,8 +319,8 @@ impl Rewriter<'_> {
         Ok(true)
     }
 
-    /// `_forward_only_sources`: a value handed over that is always the same
-    /// value from outside is that value.
+    /// A value handed over that is always the same value from outside is that
+    /// value.
     fn forward_only_sources(&mut self, op: OpId) -> Result<bool, Stop> {
         let sources = sources(self.function, op)?;
         let mut changed = false;
@@ -339,8 +339,7 @@ impl Rewriter<'_> {
         Ok(changed)
     }
 
-    /// `_merge_duplicates`: two values handed over from the very same
-    /// operands are one value.
+    /// Two values handed over from the very same operands are one value.
     fn merge_duplicates(&mut self, op: OpId) -> Result<bool, Stop> {
         let sources = sources(self.function, op)?;
         // By the place each has among what its block takes or its loop
@@ -370,7 +369,7 @@ impl Rewriter<'_> {
         Ok(changed)
     }
 
-    /// `_drop_dead`: stop handing over values nothing reads.
+    /// Stop handing over values nothing reads.
     fn drop_dead(&mut self, op: OpId) -> Result<bool, Stop> {
         let Parts {
             before,
@@ -440,8 +439,7 @@ impl Rewriter<'_> {
         Ok(true)
     }
 
-    /// `_inline_never_repeated`: a loop whose condition is the constant
-    /// false runs its test once.
+    /// A loop whose condition is the constant false runs its test once.
     fn inline_never_repeated(&mut self, op: OpId) -> Result<bool, Stop> {
         let Parts {
             before, condition, ..

@@ -1,5 +1,4 @@
-//! The strongly connected components of a region: `_components` of
-//! `passes/graph/cfg_to_scf.py`.
+//! The strongly connected components of a region.
 
 use rustc_hash::FxHashMap;
 

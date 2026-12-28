@@ -1,5 +1,5 @@
 //! The clearing away of the bookkeeping that lifting to structured control
-//! flow leaves: `tidy` of `passes/pcode/tidy_scf.py`.
+//! flow leaves.
 //!
 //! The lifting gives every way out of a loop or a branch a number and a
 //! flag, and hands back a value from every arm even where one arm has none
@@ -10,12 +10,13 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, Use, ValueId};
 use crate::kinds::{Kind, Pcode, Scf, Upstream};
-use crate::nested::{Flag, arith_flag, delete_dead, walk};
+use crate::liveness::{Liveness, delete_dead};
+use crate::nested::{Flag, arith_flag, walk};
 
-/// How many times `tidy` goes over a function at the most.
+/// How many times [`tidy`] goes over a function at the most.
 const ROUNDS: usize = 32;
 
-/// `tidy`: go over the function until a round changes nothing.
+/// Go over the function until a round changes nothing.
 pub(crate) fn tidy(function: &mut Function) -> Result<(), Stop> {
     for _ in 0..ROUNDS {
         let mut changed = false;
@@ -33,7 +34,8 @@ pub(crate) fn tidy(function: &mut Function) -> Result<(), Stop> {
                 _ => false,
             };
         }
-        changed |= delete_dead(function)?;
+        let live = Liveness::of(function)?;
+        changed |= delete_dead(function, &live)?.erased;
         if !changed {
             break;
         }
@@ -41,7 +43,7 @@ pub(crate) fn tidy(function: &mut Function) -> Result<(), Stop> {
     Ok(())
 }
 
-/// `_yield`: the `scf.yield` a region ends in.
+/// The `scf.yield` a region ends in.
 fn yield_of(function: &Function, region: RegionId) -> Result<OpId, Stop> {
     function[region]
         .last_block
@@ -55,8 +57,7 @@ fn decides(function: &Function, op: OpId) -> Result<ValueId, Stop> {
     function.operand_of(op, 0)
 }
 
-/// The two blocks of a loop: `before_region.blocks.first` and
-/// `after_region.blocks.first`, which the Python takes to be there.
+/// The two blocks of a loop.
 fn loop_blocks(function: &Function, op: OpId) -> Result<(BlockId, BlockId), Stop> {
     let missing = Stop::NotRepeated("a loop without its two blocks");
     let [before, after] = function[op].regions[..] else {
@@ -68,22 +69,22 @@ fn loop_blocks(function: &Function, op: OpId) -> Result<(BlockId, BlockId), Stop
     }
 }
 
-/// `_is_poison`.
+/// Whether a value stands in for one that is not there.
 fn is_poison(function: &Function, value: ValueId) -> bool {
     function
         .maker(value)
         .is_some_and(|maker| function[maker].kind == Upstream::Poison)
 }
 
-/// `_only_yields`: whether a region is one block that only ends.
+/// Whether a region is one block that only ends.
 fn only_yields(function: &Function, region: RegionId) -> bool {
     function[region].first_block.is_some_and(|block| {
         function[block].next.is_none() && function[block].first_op == function[block].last_op
     })
 }
 
-/// `_replace`: put `new` where `old` is. Result `keep[position]` of `old` is
-/// result `position` of `new` from now on, and nothing reads the others.
+/// Put `new` where `old` is. Result `keep[position]` of `old` is result
+/// `position` of `new` from now on, and nothing reads the others.
 fn replace(function: &mut Function, old: OpId, new: OpId, keep: &[usize]) -> Result<(), Stop> {
     function.insert_before(new, old)?;
     let old_results: Vec<ValueId> = function.results(old).collect();
@@ -94,8 +95,8 @@ fn replace(function: &mut Function, old: OpId, new: OpId, keep: &[usize]) -> Res
     function.erase_op(old, true)
 }
 
-/// `keep_results`: rebuild a branch so that it hands back only the results
-/// numbered in `keep`.
+/// Rebuild a branch so that it hands back only the results numbered in
+/// `keep`.
 fn keep_results(function: &mut Function, op: OpId, keep: &[usize]) -> Result<OpId, Stop> {
     let results: Vec<ValueId> = function.results(op).collect();
     let kinds: Vec<TypeId> = keep
@@ -127,9 +128,9 @@ fn keep_results(function: &mut Function, op: OpId, keep: &[usize]) -> Result<OpI
     Ok(made)
 }
 
-/// `tidy_branch`: have what reads a result read the one value every arm
-/// gives for it, drop the results nothing reads, and drop a branch that is
-/// left with nothing in it. True if something changed.
+/// Have what reads a result read the one value every arm gives for it, drop
+/// the results nothing reads, and drop a branch that is left with nothing in
+/// it. True if something changed.
 fn tidy_branch(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     let mut changed = false;
     let regions = function[op].regions.clone();
@@ -188,18 +189,15 @@ fn tidy_branch(function: &mut Function, op: OpId) -> Result<bool, Stop> {
             .iter()
             .all(|inner| only_yields(function, *inner))
     {
-        if !function.is_in_a_block(left) {
-            return Err(Stop::NotRepeated("a branch in no block is tidied"));
-        }
         function.erase_op(left, true)?;
         changed = true;
     }
     Ok(changed)
 }
 
-/// `_flags`: a flag that is one in one arm and zero in the other is the
-/// condition itself, or its opposite. What reads the flag cut down to one
-/// bit reads that instead.
+/// A flag that is one in one arm and zero in the other is the condition
+/// itself, or its opposite. What reads the flag cut down to one bit reads
+/// that instead.
 fn flags(function: &mut Function, op: OpId, yields: &[OpId]) -> Result<bool, Stop> {
     let [then_yield, else_yield] = yields[..] else {
         return Err(Stop::NotRepeated("an `scf.if` without its two regions"));
@@ -223,9 +221,6 @@ fn flags(function: &mut Function, op: OpId, yields: &[OpId]) -> Result<bool, Sto
             {
                 continue;
             }
-            if !function.is_in_a_block(op) {
-                return Err(Stop::NotRepeated("a branch in no block is tidied"));
-            }
             let condition = decides(function, op)?;
             let mut flag = condition;
             if inverted {
@@ -242,8 +237,7 @@ fn flags(function: &mut Function, op: OpId, yields: &[OpId]) -> Result<bool, Sto
     Ok(changed)
 }
 
-/// `tidy_while`: drop the values a loop carries round that nothing reads.
-/// True if one went.
+/// Drop the values a loop carries round that nothing reads. True if one went.
 fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     let (before, after) = loop_blocks(function, op)?;
     let condition = function[before]
@@ -320,9 +314,6 @@ fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
         return Ok(false);
     }
     let keep: Vec<usize> = (0..count).filter(|index| !drop.contains(index)).collect();
-    if !function.is_in_a_block(op) {
-        return Err(Stop::NotRepeated("a loop in no block is tidied"));
-    }
 
     let mut closes: Operands = SmallVec::from_slice(&[decides(function, condition)?]);
     closes.extend(keep.iter().map(|index| passed[*index]));
@@ -358,17 +349,13 @@ fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     Ok(true)
 }
 
-/// `owner.clone()`, for a `pcode.const`: a constant that carries the same.
-fn copy_of_constant(function: &mut Function, constant: OpId) -> Result<OpId, Stop> {
+/// A constant like this one, with all it carries, in no block yet.
+fn copy_of_constant(function: &mut Function, constant: OpId) -> OpId {
     let held = &function[constant];
     let ty = function[held.first_result].ty;
-    // The Python makes a constant of whole bytes.
-    if function.widths[ty.index()] <= 0 || function.widths[ty.index()] % 8 != 0 {
-        return Err(Stop::NotRepeated("a constant of no whole bytes is copied"));
-    }
     let copy = NewOp::reading(held.kind.clone(), &[]);
     let copy = copy.from(held.at).carrying(held.more);
-    Ok(function.create(copy.making(&[ty])))
+    function.create(copy.making(&[ty]))
 }
 
 /// The `pcode.const` that makes a value, when one does.
@@ -377,9 +364,9 @@ fn constant_that_makes(function: &Function, value: ValueId) -> Option<OpId> {
     matches!(function[maker].kind, Kind::Pcode(Pcode::Const { .. })).then_some(maker)
 }
 
-/// `forward_loop_values`: let the work of a loop, and what follows it, read
-/// directly what the test only hands on: a value from outside the loop, or a
-/// constant. True if something changed.
+/// Let the work of a loop, and what follows it, read directly what the test
+/// only hands on: a value from outside the loop, or a constant. True if
+/// something changed.
 fn forward_loop_values(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     let (before, after) = loop_blocks(function, op)?;
     let closing = function[before]
@@ -403,7 +390,7 @@ fn forward_loop_values(function: &mut Function, op: OpId) -> Result<bool, Stop> 
         }
         if let Some(constant) = constant_that_makes(function, handed) {
             for target in targets {
-                let copy = copy_of_constant(function, constant)?;
+                let copy = copy_of_constant(function, constant);
                 if target == result {
                     function.insert_after(copy, op)?;
                 } else {

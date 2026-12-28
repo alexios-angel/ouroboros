@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from tests.support import CORPUS, analysed
+from tests.support import CORPUS, analysed, corpus_functions
 from tests.unit.test_ssa_twin import call_of, call_through, machine
 from xdsl.dialects import cf, func, scf
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
@@ -15,6 +16,7 @@ from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
 from ouroboros import _ouro
+from ouroboros.analysis.session import Analysis
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
@@ -376,49 +378,46 @@ def swept(regions: Sequence[Region]) -> tuple[set[Operation], set[BlockArgument]
     return ops, arguments
 
 
-BASIC = ("gcd", "classify", "sum_to", "collatz", "fib", "main")
-FLATTENED = ("flat_gcd", "flat_steps", "plain_gcd", "plain_steps", "main")
-MARKED = (
-    ("elf-x86_64/basic.O0", *BASIC),
-    ("elf-x86_64/basic.O2", *BASIC),
-    ("obf-x86_64/flatten.O0", *FLATTENED),
-    ("obf-x86_64/flatten.O1", *FLATTENED),
-)
+def as_each_pass_leaves_it(analysis: Analysis, entry: int) -> Iterator[Region]:
+    """A function after each of the default passes, each time also with nothing stored, which
+    leaves what was only made to be stored dead."""
+    context = FunctionContext(analysis, entry)
+    module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
+    for name in DEFAULT_PASSES:
+        registry.get("passes", name).apply(module, context)
+        yield body_of(module)
+        bare = module.clone()
+        for op in [op for op in bare.walk() if isinstance(op, StoreOp)]:
+            op.detach()
+            op.erase()
+        yield body_of(bare)
 
 
-def test_dead_code_marks_what_going_over_it_again_marks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runs = {"all": 0, "an argument dropped": 0, "an argument kept": 0}
+def marked(region: Region, met: Counter[str]) -> simplify_regions._Liveness:
+    """What is live in a region, once it is seen to be what `swept` finds."""
+    live = simplify_regions._Liveness([region])
+    assert (live.ops, live.arguments) == swept([region])
+    blocks = {cast("Block", op.parent) for op in region.walk()}
+    seen = {argument for block in blocks for argument in block.args}
+    met["all"] += 1
+    met["an argument dropped"] += bool(seen - live.arguments)
+    met["an argument kept"] += bool(seen & live.arguments)
+    return live
 
-    class Checked(simplify_regions._Liveness):
-        def __init__(self, regions: Sequence[Region]) -> None:
-            super().__init__(regions)
-            assert (self.ops, self.arguments) == swept(regions)
-            seen = {
-                argument
-                for region in regions
-                for op in region.walk()
-                for argument in cast("Block", op.parent).args
-            }
-            runs["all"] += 1
-            runs["an argument dropped"] += bool(seen - self.arguments)
-            runs["an argument kept"] += bool(seen & self.arguments)
 
-    monkeypatch.setattr(simplify_regions, "_Liveness", Checked)
-    # It is the Python's marking that is checked, so the Python does all of it here.
-    monkeypatch.setenv("OURO_PURE", "1")
-    for sample in MARKED:
-        decompiled(tmp_path, *sample)
-    monkeypatch.undo()
+def test_dead_code_marks_what_going_over_it_again_marks(tmp_path: Path) -> None:
+    met: Counter[str] = Counter()
+    for analysis, entry in corpus_functions(tmp_path):
+        for region in as_each_pass_leaves_it(analysis, entry):
+            marked(region, met)
     # Both sides of the rule for what a branch hands on were met.
-    assert runs["all"] > 50 and runs["an argument dropped"] and runs["an argument kept"], runs
+    assert met["all"] > 50 and met["an argument dropped"] and met["an argument kept"], met
 
     # A switch is no branch to this step: an argument after one is kept, read or not.
     five = ConstOp.of(5, 4)
     after = Block([func.ReturnOp()], arg_types=[int_type(4)])
     region = Region([Block([five, cf.SwitchOp(five.result, after, [five.result])]), after])
-    assert after.args[0] in Checked([region]).arguments
+    assert after.args[0] in marked(region, met).arguments
 
     # What only a branch that cannot be reached hands on is not read.
     one, unread = ConstOp.of(1, 4), ConstOp.of(2, 4)
@@ -426,7 +425,7 @@ def test_dead_code_marks_what_going_over_it_again_marks(
     after.add_op(func.ReturnOp(after.args[0]))
     unreached = Block([cf.BranchOp(after, unread.result)])
     region = Region([Block([one, unread, cf.BranchOp(after, one.result)]), after, unreached])
-    live = Checked([region])
+    live = marked(region, met)
     assert one in live.ops and unread not in live.ops
 
 

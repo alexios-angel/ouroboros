@@ -1,15 +1,16 @@
 //! What something with an effect depends on, and the taking away of the
-//! rest: `_Liveness` and `_delete_dead` of `passes/graph/simplify_regions.py`.
+//! rest: `runRegionDCE` of MLIR's mlir/lib/Transforms/Utils/RegionUtils.cpp.
 //!
 //! An operation is live when it ends a block, when it does something besides
 //! making its results, or when something live reads one of them. What a
 //! branch hands on to a block's argument is read only if that argument is
-//! live.
+//! live. It is the same in every region an operation holds.
 
 use crate::Stop;
-use crate::dominance::{Walk, walk};
-use crate::function::{BlockId, Def, Edge, Function, OpId, Operands, ValueId};
+use crate::dominance::walk;
+use crate::function::{BlockId, Def, Function, OpId, Operands, RegionId, ValueId};
 use crate::kinds::Does;
+use crate::nested::only_computes;
 
 /// The operations and block arguments that are live.
 pub(crate) struct Liveness {
@@ -19,28 +20,29 @@ pub(crate) struct Liveness {
     arguments: Vec<bool>,
 }
 
+/// The blocks of a region that can be reached, each after those it leads to
+/// but for a way back.
+fn in_reach(function: &Function, region: RegionId) -> Vec<BlockId> {
+    match function[region].first_block {
+        Some(entry) if function[entry].next.is_some() => walk(function, entry).postorder,
+        only => only.into_iter().collect(),
+    }
+}
+
 impl Liveness {
     /// Find what is live in a function as it stands.
     pub(crate) fn of(function: &Function) -> Result<Self, Stop> {
-        let live = Self {
-            ops: vec![false; function.ops.len()],
-            arguments: vec![false; function.values.len()],
-        };
-        let Some(entry) = function.entry() else {
-            return Ok(live);
-        };
-        let Walk {
-            postorder, reached, ..
-        } = walk(function, entry);
         let mut marking = Marking {
             function,
-            reached,
-            entry,
-            live,
+            reached: vec![false; function.blocks.len()],
+            live: Self {
+                ops: vec![false; function.ops.len()],
+                arguments: vec![false; function.values.len()],
+            },
             work: Vec::new(),
             waiting: Vec::new(),
         };
-        marking.roots(&postorder);
+        marking.roots();
         // Each thing found live passes the word to what it reads, once.
         // Marking only ever adds, so any order of work ends with the same set.
         loop {
@@ -68,7 +70,6 @@ struct Marking<'a> {
     function: &'a Function,
     /// Whether a block can be reached, by its number.
     reached: Vec<bool>,
-    entry: BlockId,
     live: Liveness,
     /// What was found live and has not yet passed the word on.
     work: Vec<OpId>,
@@ -76,45 +77,52 @@ struct Marking<'a> {
 }
 
 impl Marking<'_> {
-    /// `_live`.
+    /// An operation is live.
     fn mark(&mut self, op: OpId) {
         if !std::mem::replace(&mut self.live.ops[op.index()], true) {
             self.work.push(op);
         }
     }
 
-    /// `_handed`.
+    /// A block's argument is live.
     fn hand(&mut self, argument: ValueId) {
         if !std::mem::replace(&mut self.live.arguments[argument.index()], true) {
             self.waiting.push(argument);
         }
     }
 
-    /// `_roots`: mark what is live whatever reads it, in every block that can
-    /// be reached.
-    fn roots(&mut self, reachable: &[BlockId]) {
+    /// Mark what is live whatever reads it, in every block that can be
+    /// reached.
+    fn roots(&mut self) {
         let function = self.function;
-        for block in reachable {
-            for op in function.ops_of(*block) {
-                let does = function[op].kind.does();
-                if does == Does::Computes {
-                    continue;
-                }
-                self.mark(op);
-                if does == Does::Ends && function.handed(op).is_none() {
-                    // What an ending the crate knows nothing more of hands
-                    // on cannot be told apart, so all it leads to is read.
-                    for successor in &function[op].successors {
-                        for argument in &function[*successor].args {
-                            self.hand(*argument);
-                        }
-                    }
+        let mut blocks = in_reach(function, RegionId::TOP);
+        while let Some(block) = blocks.pop() {
+            self.reached[block.index()] = true;
+            for op in function.ops_of(block) {
+                let held = function[op].regions.iter();
+                blocks.extend(held.flat_map(|region| in_reach(function, *region)));
+                if !only_computes(function, op) {
+                    self.root(op);
                 }
             }
         }
     }
 
-    /// `_read`: something live reads `value`.
+    /// Mark an operation that is live whatever reads it.
+    fn root(&mut self, op: OpId) {
+        let function = self.function;
+        self.mark(op);
+        if function[op].kind.does() == Does::Ends && function.handed(op).is_none() {
+            // What an ending the crate knows nothing more of hands on cannot
+            // be told apart, so all it leads to is read.
+            let next = function[op].successors.iter();
+            for argument in next.flat_map(|block| &function[*block].args) {
+                self.hand(*argument);
+            }
+        }
+    }
+
+    /// Something live reads `value`.
     fn read(&mut self, value: ValueId) -> Result<(), Stop> {
         if value == ValueId::ERASED {
             return Err(Stop::NotRepeated(
@@ -122,9 +130,11 @@ impl Marking<'_> {
             ));
         }
         match self.function[value].def {
-            // The arguments of the first block are handed over by nobody.
+            // What a region's first block takes is handed over by nobody.
             Def::Argument { block, .. } => {
-                if self.reached[block.index()] && block != self.entry {
+                let region = self.function[block].region;
+                let first = region.and_then(|region| self.function[region].first_block);
+                if self.reached[block.index()] && first != Some(block) {
                     self.hand(value);
                 }
             }
@@ -140,9 +150,8 @@ impl Marking<'_> {
         Ok(())
     }
 
-    /// `_operation`: a live operation reads its operands, but for those a
-    /// branch hands on. Those are its last, and wait for the argument each
-    /// goes to.
+    /// A live operation reads its operands, but for those a branch hands on.
+    /// Those are its last, and wait for the argument each goes to.
     fn operation(&mut self, op: OpId) -> Result<(), Stop> {
         let function = self.function;
         let operands = &function[op].operands;
@@ -161,8 +170,7 @@ impl Marking<'_> {
         Ok(())
     }
 
-    /// `_argument`: a live argument reads what every live branch into its
-    /// block hands it.
+    /// A live argument reads what every live branch into its block hands it.
     fn argument(&mut self, argument: ValueId) -> Result<(), Stop> {
         let function = self.function;
         let Def::Argument { block, index } = function[argument].def else {
@@ -194,51 +202,31 @@ impl Marking<'_> {
 pub(crate) struct Deleted {
     /// Whether an operation went.
     pub erased: bool,
-    /// Whether a block's argument went: `live.dropped`.
+    /// Whether a block's argument went.
     pub dropped: bool,
 }
 
-/// `_delete_dead`: take away every operation and every block's argument that
-/// is not live.
+/// Take away every operation and every block's argument that is not live.
 pub(crate) fn delete_dead(function: &mut Function, live: &Liveness) -> Result<Deleted, Stop> {
     let mut deleted = Deleted {
         erased: false,
         dropped: false,
     };
-    let Some(entry) = function.entry() else {
-        return Ok(deleted);
-    };
-    let alone = function[entry].next.is_none();
-    for block in walk(function, entry).postorder {
-        if !alone && function.is_branch(function[block].last_op) {
-            // A branch stops handing on what the block it leads to no longer takes.
-            for index in (0..function.successors(block).len()).rev() {
-                keep_what_is_taken(
-                    function,
-                    live,
-                    Edge {
-                        source: block,
-                        index,
-                    },
-                )?;
+    let mut regions = vec![RegionId::TOP];
+    while let Some(region) = regions.pop() {
+        let several = function.only_block(region).is_err();
+        for block in in_reach(function, region) {
+            if several && function.is_branch(function[block].last_op) {
+                hand_on_what_is_taken(function, live, block)?;
             }
+            deleted.erased |= delete_ops(function, live, block, &mut regions)?;
         }
-        let mut at = function[block].last_op;
-        while let Some(op) = at {
-            at = function[op].prev;
-            if !live.has_op(op) {
-                deleted.erased = true;
-                function.erase_op(op, false)?;
-            }
-        }
-    }
-    let rest: Vec<BlockId> = function.blocks_in_order().skip(1).collect();
-    for block in rest {
-        for argument in function[block].args.clone().into_iter().rev() {
-            if !live.has_argument(argument) {
-                function.erase_arg(argument, false)?;
-                deleted.dropped = true;
-            }
+        let rest = function.blocks_of(region).skip(1);
+        let taken = rest.flat_map(|block| function[block].args.iter().rev().copied());
+        let unread: Vec<ValueId> = taken.filter(|value| !live.has_argument(*value)).collect();
+        deleted.dropped |= !unread.is_empty();
+        for argument in unread {
+            function.erase_arg(argument, false)?;
         }
     }
     if function.erased_reads != 0 {
@@ -247,24 +235,52 @@ pub(crate) fn delete_dead(function: &mut Function, live: &Liveness) -> Result<De
     Ok(deleted)
 }
 
-/// Have an edge hand on only the values whose arguments are live.
-fn keep_what_is_taken(function: &mut Function, live: &Liveness, edge: Edge) -> Result<(), Stop> {
-    let successor = function.successor(edge)?;
-    let handed = function.edge_operands(edge)?;
-    let arguments = &function[successor].args;
-    if handed.len() != arguments.len() {
-        return Err(Stop::NotRepeated(
-            "an edge hands on other than its block takes",
-        ));
+/// Take away the operations of a block that are not live, the last first.
+/// The regions the others hold are added to `held`. True if one went.
+fn delete_ops(
+    function: &mut Function,
+    live: &Liveness,
+    block: BlockId,
+    held: &mut Vec<RegionId>,
+) -> Result<bool, Stop> {
+    let mut erased = false;
+    let mut at = function[block].last_op;
+    while let Some(op) = at {
+        at = function[op].prev;
+        if live.has_op(op) {
+            held.extend(&function[op].regions);
+        } else {
+            erased = true;
+            function.erase_op(op, false)?;
+        }
     }
-    let kept: Operands = handed
-        .iter()
-        .zip(arguments)
-        .filter(|(_, argument)| live.has_argument(**argument))
-        .map(|(operand, _)| *operand)
-        .collect();
-    if kept.len() != arguments.len() {
-        function.assign(edge, &kept)?;
+    Ok(erased)
+}
+
+/// Have the branch that ends a block hand on only the values whose arguments
+/// are live.
+fn hand_on_what_is_taken(
+    function: &mut Function,
+    live: &Liveness,
+    block: BlockId,
+) -> Result<(), Stop> {
+    for edge in function.successor_edges(block).rev() {
+        let successor = function.successor(edge)?;
+        let handed = function.edge_operands(edge)?;
+        let arguments = &function[successor].args;
+        if handed.len() != arguments.len() {
+            return Err(Stop::NotRepeated(
+                "an edge hands on other than its block takes",
+            ));
+        }
+        let taken = handed.iter().zip(arguments);
+        let kept: Operands = taken
+            .filter(|(_, argument)| live.has_argument(**argument))
+            .map(|(operand, _)| *operand)
+            .collect();
+        if kept.len() != arguments.len() {
+            function.assign(edge, &kept)?;
+        }
     }
     Ok(())
 }
@@ -274,6 +290,7 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
     use crate::kinds::Pcode;
+    use crate::testing::spaces;
     use ouro_core::Opcode::IntAdd;
 
     #[test]
@@ -333,5 +350,76 @@ mod tests {
         let live = Liveness::of(&function).unwrap();
         let deleted = delete_dead(&mut function, &live).unwrap();
         assert!(!deleted.erased && !deleted.dropped);
+    }
+
+    /// What is left of a function without what is not live.
+    fn left(written: &str) -> Vec<String> {
+        let mut function = crate::text::read(written, &spaces()).unwrap();
+        let live = Liveness::of(&function).unwrap();
+        delete_dead(&mut function, &live).unwrap();
+        text(&function)
+    }
+
+    #[test]
+    fn a_region_is_kept_for_what_is_done_in_it() {
+        // Nobody reads what the first branch gives, and it only computes: it
+        // goes whole. The second stores in one arm, so it stays, without the
+        // sum that nothing in it reads.
+        let written = r#"
+            func.func @f() {
+              %n = "pcode.const"() <{value = 7 : i32}> : () -> i32
+              %flag = "pcode.bool"(%n) : (i32) -> i1
+              %quiet = "scf.if"(%flag) ({
+                %sum = "pcode.int_add"(%n, %n) : (i32, i32) -> i32
+                "scf.yield"(%sum) : (i32) -> ()
+              }, {
+                "scf.yield"(%n) : (i32) -> ()
+              }) : (i1) -> i32
+              "scf.if"(%flag) ({
+                %once = "pcode.int_add"(%n, %n) : (i32, i32) -> i32
+                %twice = "pcode.int_add"(%once, %once) : (i32, i32) -> i32
+                "pcode.store"(%n, %once) : (i32, i32) -> ()
+                "scf.yield"() : () -> ()
+              }, {
+                "scf.yield"() : () -> ()
+              }) : (i1) -> ()
+              "pcode.return"() : () -> ()
+            }"#;
+        assert_eq!(
+            left(written),
+            ["^0(): v0 = const 7; v1 = bool(v0); \
+              scf.if(v1) { ^3(): v4 = INT_ADD(v0, v0); store(v0, v4); scf.yield() } \
+              { ^4(): scf.yield() }; return()"]
+        );
+    }
+
+    #[test]
+    fn a_block_is_handed_what_only_a_region_in_it_reads() {
+        // Nobody reads the second of the two values the branch hands on.
+        let written = r#"
+            func.func @f() {
+              %n = "pcode.const"() <{value = 7 : i32}> : () -> i32
+              %flag = "pcode.bool"(%n) : (i32) -> i1
+              cf.cond_br %flag, ^one(%n, %n : i32, i32), ^two
+            ^one(%a: i32, %b: i32):
+              "scf.if"(%flag) ({
+                "pcode.store"(%n, %a) : (i32, i32) -> ()
+                "scf.yield"() : () -> ()
+              }, {
+                "scf.yield"() : () -> ()
+              }) : (i1) -> ()
+              "pcode.return"() : () -> ()
+            ^two:
+              "pcode.return"() : () -> ()
+            }"#;
+        assert_eq!(
+            left(written),
+            [
+                "^0(): v0 = const 7; v1 = bool(v0); cond_br(v1, v0) -> ^1 ^2",
+                "^1(v2): scf.if(v1) { ^3(): store(v0, v2); scf.yield() } \
+                 { ^4(): scf.yield() }; return()",
+                "^2(): return()",
+            ]
+        );
     }
 }

@@ -1,10 +1,9 @@
-//! The operations to look at again, fed by every change: `_Rewriter` of
-//! `passes/graph/loop_guards.py`, which is MLIR's greedy driver.
+//! The operations to look at again, fed by every change: the worklist of
+//! MLIR's mlir/lib/Transforms/Utils/GreedyPatternRewriteDriver.cpp.
 //!
 //! The order the patterns fire in decides what is left of a function, and
 //! the order comes from this list. So every change is made through the
-//! rewriter, which puts what the change touched back on the list, as the
-//! Python does and in its order.
+//! rewriter, which puts what the change touched back on the list.
 
 use std::collections::hash_map::Entry;
 
@@ -15,7 +14,7 @@ use super::{UNEVEN, erase, safe_while_inputs};
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, RegionId, Use, ValueId};
 use crate::kinds::Scf;
-use crate::nested::{check_lifted, is_trivially_dead, walk};
+use crate::nested::{is_trivially_dead, walk, walk_from};
 
 /// MLIR's default: a rewriting that still changes the function after this
 /// many sweeps has failed.
@@ -40,9 +39,9 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-    /// `touch`: have an operation wait to be looked at, and after it the
-    /// operations around it. One in no block, or in a region that is not the
-    /// function's, is left out with all around it.
+    /// Have an operation wait to be looked at, and after it the operations
+    /// around it. One in no block, or in a region that is not the function's,
+    /// is left out with all around it.
     pub(super) fn touch(&mut self, op: OpId) {
         let mut chain: SmallVec<[OpId; 8]> = SmallVec::new();
         let mut at = op;
@@ -67,7 +66,7 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-    /// `_pop`: the operation that waited last, or none when none waits.
+    /// The operation that waited last, or none when none waits.
     fn pop(&mut self) -> Option<OpId> {
         loop {
             // A gap is where an operation was erased while it waited.
@@ -78,9 +77,9 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-    /// `_touch_definers`: have what made the operands of a dying operation
-    /// wait, unless three or more operations read the operand. One or two
-    /// readers are the ones a pattern is likely waiting on.
+    /// Have what made the operands of a dying operation wait, unless three
+    /// or more operations read the operand. One or two readers are the ones a
+    /// pattern is likely waiting on.
     fn touch_definers(&mut self, op: OpId) {
         for operand in self.function[op].operands.clone() {
             let Some(definer) = self.function.maker(operand) else {
@@ -102,30 +101,22 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-    /// `erase`: take an operation away, what it holds first and from the
-    /// last on. Nothing may read it any more.
+    /// Take an operation away, what it holds first and from the last on.
+    /// Nothing may read it any more.
     pub(super) fn erase(&mut self, op: OpId) -> Result<(), Stop> {
-        for region in self.function[op].regions.clone().into_iter().rev() {
-            // A region has one block at the most here, and nothing leads on
-            // from it.
-            let Some(block) = self.function[region].first_block else {
-                continue;
-            };
-            let inner: Vec<OpId> = self.function.ops_of(block).collect();
-            for inner in inner.into_iter().rev() {
-                self.erase(inner)?;
+        let all = walk_from(self.function, std::iter::once(op), false);
+        for op in all.into_iter().rev() {
+            self.touch_definers(op);
+            if let Some(index) = self.position.remove(&op) {
+                self.stack[index] = None;
             }
+            erase(self.function, op)?;
         }
-        self.touch_definers(op);
-        if let Some(index) = self.position.remove(&op) {
-            self.stack[index] = None;
-        }
-        erase(self.function, op)
+        Ok(())
     }
 
-    /// `replace_uses`: have the readers of `old` read `new`, the newest
-    /// reader first, and wait to be looked at. With `only`, just the readers
-    /// inside that region.
+    /// Have the readers of `old` read `new`, the newest reader first, and
+    /// wait to be looked at. With `only`, just the readers inside that region.
     pub(super) fn replace_uses(&mut self, old: ValueId, new: ValueId, only: Option<RegionId>) {
         let readers: SmallVec<[Use; 8]> = self.function.readers(old).collect();
         for reader in readers {
@@ -137,8 +128,8 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-    /// `replace`: have what read each result of an operation read the value
-    /// given for it, where one is given, and take the operation away.
+    /// Have what read each result of an operation read the value given for
+    /// it, where one is given, and take the operation away.
     pub(super) fn replace(&mut self, op: OpId, values: &[Option<ValueId>]) -> Result<(), Stop> {
         let results: Vec<ValueId> = self.function.results(op).collect();
         if results.len() != values.len() {
@@ -152,16 +143,16 @@ impl<'a> Rewriter<'a> {
         self.erase(op)
     }
 
-    /// `insert_before`: put a new operation before `anchor`, to be looked at.
+    /// Put a new operation before `anchor`, to be looked at.
     pub(super) fn insert_before(&mut self, op: OpId, anchor: OpId) -> Result<(), Stop> {
         self.function.insert_before(op, anchor)?;
         self.touch(op);
         Ok(())
     }
 
-    /// `inline_block`: move the operations of `source` before `anchor` in
-    /// `into`, or to its end when there is no anchor, with `values` standing
-    /// in for what `source` takes. `source` is left in no region.
+    /// Move the operations of `source` before `anchor` in `into`, or to its
+    /// end when there is no anchor, with `values` standing in for what
+    /// `source` takes. `source` is left in no region.
     pub(super) fn inline_block(
         &mut self,
         source: BlockId,
@@ -194,14 +185,11 @@ impl<'a> Rewriter<'a> {
         Ok(())
     }
 
-    /// `run`: sweep over the function until a sweep changes nothing. In a
-    /// sweep every operation is looked at, the last first and one inside
-    /// another before it, and whatever a change touches is looked at again.
+    /// Sweep over the function until a sweep changes nothing. In a sweep
+    /// every operation is looked at, the last first and one inside another
+    /// before it, and whatever a change touches is looked at again.
     pub(super) fn run(&mut self) -> Result<(), Stop> {
         for _ in 0..MAX_SWEEPS {
-            // The Python erases the blocks nothing reaches here. There are
-            // none where every region is one block, which is checked.
-            check_lifted(self.function)?;
             self.stack.clear();
             self.position.clear();
             for op in walk(self.function, RegionId::TOP, true) {
@@ -209,7 +197,7 @@ impl<'a> Rewriter<'a> {
             }
             let mut changed = false;
             while let Some(op) = self.pop() {
-                if is_trivially_dead(self.function, op)? {
+                if is_trivially_dead(self.function, op) {
                     self.erase(op)?;
                     changed = true;
                 } else if self.function[op].kind == Scf::While

@@ -1152,7 +1152,7 @@ impl Function {
     }
 }
 
-/// One successor of a block's last operation: `Edge` of `passes/graph/cfg_to_scf.py`.
+/// One successor of a block's last operation: `Edge` of `passes/graph/edges.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Edge {
     pub source: BlockId,
@@ -1256,7 +1256,10 @@ impl Function {
 
     /// The edges out of a block, in the order of where they lead:
     /// `successor_edges`.
-    pub(crate) fn successor_edges(&self, block: BlockId) -> impl Iterator<Item = Edge> + use<> {
+    pub(crate) fn successor_edges(
+        &self,
+        block: BlockId,
+    ) -> impl DoubleEndedIterator<Item = Edge> + use<> {
         (0..self.successors(block).len()).map(move |index| Edge {
             source: block,
             index,

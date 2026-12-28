@@ -1,10 +1,8 @@
-//! One block for every kind of way out of a region: `_ExitCombiner` of
-//! `passes/graph/cfg_to_scf.py`.
+//! One block for every kind of way out of a region.
 
 use super::Lifting;
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, RegionId};
-use crate::kinds::{Kind, Pcode};
 use crate::make::switch;
 
 /// Gives every kind of way out one block the whole region leaves by.
@@ -25,17 +23,13 @@ impl ExitCombiner {
 
 /// Whether two ways out are of one kind, which they are when they differ in
 /// what they read and in nothing else.
-///
-/// Where a return came from is no difference: the Python drops that from
-/// every return before it lifts a function.
 fn one_kind(function: &Function, left: OpId, right: OpId) -> bool {
-    let returns = matches!(function[left].kind, Kind::Pcode(Pcode::Return { .. }));
-    function.do_the_same(left, right) && (returns || function[left].at == function[right].at)
+    function.do_the_same(left, right) && function[left].at == function[right].at
 }
 
 impl Lifting<'_> {
-    /// `_ExitCombiner.combine`: have the way out `op` leave by the block of
-    /// its kind, which the first of a kind is moved to.
+    /// Have the way out `op` leave by the block of its kind, which the first
+    /// of a kind is moved to.
     pub(super) fn combine(&mut self, op: OpId) -> Result<(), Stop> {
         let mut exits = self.combiner.exits.iter().copied();
         let known = exits.find(|(first, _)| one_kind(self.function, *first, op));
@@ -57,7 +51,7 @@ impl Lifting<'_> {
         if self.function[op].block.is_none() {
             return Err(Stop::NotRepeated("a way out that is in no block"));
         }
-        let zero = self.switch_value(0)?;
+        let zero = self.switch_value(0);
         let handed = self.function[op].operands.clone();
         let branch = switch(self.function, zero, &[], (leave, &handed));
         self.function.insert_before(branch, op)?;

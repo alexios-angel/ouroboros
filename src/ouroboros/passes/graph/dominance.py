@@ -1,9 +1,9 @@
-"""Dominator trees of regions, with the caching MLIR's DominanceInfo has.
+"""Dominator trees of regions.
 
 The trees are built the way LLVM builds them, so walking one meets blocks in the
 order LLVM's walk does: a block's children are ordered by when a depth-first walk
-of the control flow first reached them. A tree is kept until `invalidate`, and a
-stale tree answers as LLVM's does: a block it has never seen is unreachable, which
+of the control flow first reached them. A tree of a function that has changed
+since answers as LLVM's does: a block it has never seen is unreachable, which
 everything dominates and which dominates nothing.
 
 Copied from ctcompile (compile-time-browser, ctcompile/python/ctcompile/analysis/dominance.py),
@@ -14,7 +14,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from functools import reduce
 from itertools import count
 
-from xdsl.ir import Block, Operation, Region
+from xdsl.ir import Block, Region
 
 
 def successors(block: Block) -> tuple[Block, ...]:
@@ -130,61 +130,3 @@ class DominatorTree(Dominators[Block]):
         entry = region.first_block
         assert entry is not None
         super().__init__(entry, successors)
-
-
-def block_in(region: Region, block: Block | None) -> Block | None:
-    """The block of `region` that holds `block`, however deeply."""
-    while block is not None and block.parent is not region:
-        holder = block.parent.parent if block.parent is not None else None
-        block = holder.parent if holder is not None else None
-    return block
-
-
-class Dominance:
-    def __init__(self) -> None:
-        self._trees: dict[int, tuple[Region, DominatorTree]] = {}
-
-    def invalidate(self, region: Region) -> None:
-        self._trees.pop(id(region), None)
-
-    def tree(self, region: Region) -> DominatorTree:
-        if id(region) not in self._trees:
-            self._trees[id(region)] = (region, DominatorTree(region))
-        return self._trees[id(region)][1]
-
-    def op_properly_dominates(self, a: Operation, b: Operation) -> bool:
-        """Whether `a` runs before `b` on every path, an operation counting as
-        before everything nested in it (MLIR's `properlyDominates` on operations)."""
-        if a is b or a.parent is None:
-            return False
-        region = a.parent.parent
-        current: Operation | None = b
-        while current is not None and (
-            current.parent is None or current.parent.parent is not region
-        ):
-            current = current.parent_op()
-        if current is None:
-            return False
-        if current is a:
-            return True
-        if current.parent is a.parent:
-            # ponytail: a walk along the block; index the operations if a long
-            # block makes this slow.
-            following = a.next_op
-            while following is not None and following is not current:
-                following = following.next_op
-            return following is current
-        assert current.parent is not None
-        return self.dominates(a.parent, current.parent)
-
-    def dominates(self, a: Block, b: Block) -> bool:
-        if a is b:
-            return True
-        region = a.parent
-        assert region is not None
-        inner = block_in(region, b)
-        if inner is None:
-            return False
-        if inner is not b and inner is a:
-            return True
-        return self.tree(region).properly_dominates(a, inner)
