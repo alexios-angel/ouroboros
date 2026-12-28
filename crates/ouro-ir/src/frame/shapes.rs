@@ -1,0 +1,328 @@
+//! The objects found in the stack frame of functions written out as text.
+
+use super::recover_frame;
+use crate::Conventions;
+use crate::function::{Function, OpId, ValueId};
+use crate::kinds::{High, Kind};
+use crate::testing::{Callees, back, x86, x86_function};
+use ouro_core::Opcode::{self, IntNotEqual};
+use ouro_core::number::Number;
+
+/// x86-64 and functions that are told how much they may write.
+fn conventions() -> Conventions {
+    let writes = [("fgets", 0, 1), ("read", 1, 2)];
+    Conventions {
+        writes: writes
+            .map(|(name, to, size)| (name.into(), to, size))
+            .into(),
+        ..x86()
+    }
+}
+
+/// A function once its frame is recovered, and the objects in that. Its
+/// stack pointer is first put `depth` bytes from where it was.
+fn recovered(body: &str, conventions: &Conventions, depth: i64) -> (Function, Vec<(i64, i64)>) {
+    let mut function = x86_function(&(body.to_owned() + &back(&["rax"])));
+    let mut calls = Callees {
+        depth,
+        ..Callees::default()
+    };
+    let frame = recover_frame(&mut function, conventions, &mut calls, &mut |_| Ok(false));
+    (function, frame.unwrap())
+}
+
+/// The objects in the frame of a function.
+fn framed(body: &str) -> Vec<(i64, i64)> {
+    recovered(body, &conventions(), 0).1
+}
+
+fn number(name: &str, value: i64, bits: u32) -> String {
+    format!("%{name} = \"pcode.const\"() <{{value = {value} : i{bits}}}> : () -> i{bits}\n")
+}
+
+fn add(name: &str, one: &str, other: &str) -> String {
+    format!("%{name} = \"pcode.int_add\"(%{one}, %{other}) : (i64, i64) -> i64\n")
+}
+
+fn store(address: &str, value: &str) -> String {
+    format!("\"pcode.store\"(%{address}, %{value}) : (i64, i64) -> ()\n")
+}
+
+/// The address `offset` bytes from the stack pointer.
+fn at(name: &str, offset: i64) -> String {
+    let step = format!("to_{name}");
+    number(&step, offset, 64) + &add(name, "rsp", &step)
+}
+
+fn called(name: &str, arguments: &[&str]) -> String {
+    let given: Vec<_> = arguments.iter().map(|one| format!("%{one}")).collect();
+    let types = vec!["i64"; given.len()].join(", ");
+    let given = given.join(", ");
+    format!("\"high.call\"({given}) <{{callee = \"{name}\"}}> : ({types}) -> ()\n")
+}
+
+/// The addresses 96, 64 and 16 bytes down, the last of a slot that keeps a
+/// register for the caller.
+fn slots() -> String {
+    at("line", -96) + &at("other", -64) + &at("saved", -16) + &store("saved", "rdi")
+}
+
+/// The two objects of those, and the one they are when nothing parts them.
+const APART: [(i64, i64); 2] = [(-96, 32), (-64, 48)];
+const WHOLE: [(i64, i64); 1] = [(-96, 80)];
+
+#[test]
+fn only_a_convention_with_the_return_address_on_the_stack_has_the_boundary() {
+    let rows = at("row", -88) + &at("later", -80) + &add("item", "later", "rdi");
+    let rows = rows + &store("item", "rdi") + &called("puts", &["row"]);
+    let popped = |extra_pop| {
+        let conventions = Conventions {
+            extra_pop,
+            ..conventions()
+        };
+        recovered(&rows, &conventions, 0).1
+    };
+    assert_eq!(popped(0), [(-88, 8), (-80, 80)]);
+    assert_eq!(popped(8), [(-88, 88)]);
+}
+
+#[test]
+fn which_argument_says_how_much_a_call_writes_depends_on_what_is_called() {
+    let others = slots() + &store("rdi", "other") + &number("size", 40, 64);
+    let calls = |name, arguments: &[&str]| framed(&(others.clone() + &called(name, arguments)));
+    assert_eq!(calls("fgets", &["line", "size", "rax"]), WHOLE);
+    assert_eq!(calls("puts", &["line", "size", "rax"]), APART);
+    assert_eq!(calls("fgets", &["line", "rax", "size"]), APART);
+    assert_eq!(calls("read", &["line", "rdi", "size"]), APART);
+    assert_eq!(calls("read", &["rdi", "line", "size"]), WHOLE);
+    // What is kept for the caller is in no object.
+    let far = others.clone() + &number("much", 4096, 64);
+    assert_eq!(
+        framed(&(far + &called("fgets", &["line", "much", "rax"]))),
+        WHOLE
+    );
+}
+
+/// The frame of a function that stores at `line`, plus so many `by` as
+/// `how` makes of a number nothing is known of and of `past`.
+fn indexed(past: i64, by: &str, how: &str) -> Vec<(i64, i64)> {
+    let index = format!(
+        "%low = \"pcode.trunc\"(%rdi) : (i64) -> i32\n\
+         %sum = \"pcode.{how} : (i32, i32) -> i32\n\
+         %long = \"pcode.int_sext\"(%sum) : (i32) -> i64\n\
+         %n = \"pcode.int_mult\"(%long, %{by}) : (i64, i64) -> i64\n"
+    );
+    let numbers = number("past", past, 32) + &number("one", 1, 64);
+    let used = slots() + &called("puts", &["line", "other"]) + &numbers;
+    framed(&(used + &index + &add("item", "line", "n") + &store("item", "rdi")))
+}
+
+#[test]
+fn an_index_that_begins_past_the_next_address_is_of_one_object_with_it() {
+    let added = "int_add\"(%low, %past)";
+    assert_eq!(indexed(31, "one", added), APART);
+    assert_eq!(indexed(-32, "one", added), APART);
+    assert_eq!(indexed(3, "eight", added), APART);
+    assert_eq!(indexed(32, "one", added), WHOLE);
+    assert_eq!(indexed(4, "eight", added), WHOLE);
+    // It may count down from there, but not up from as far below.
+    assert_eq!(indexed(4, "eight", "int_sub\"(%past, %low)"), WHOLE);
+    assert_eq!(indexed(4, "eight", "int_sub\"(%low, %past)"), APART);
+    // What is kept for the caller is in no object.
+    assert_eq!(indexed(4096, "one", added), WHOLE);
+}
+
+/// What a loop stores through, what ends it, how far it goes on each time,
+/// and how that is asked.
+#[derive(Clone, Copy)]
+struct Walk {
+    begin: &'static str,
+    end: &'static str,
+    step: &'static str,
+    /// Which pointer is held against the end.
+    asked: &'static str,
+    test: &'static str,
+}
+
+/// From the address 96 bytes down on to the one 64 down, by 8.
+const WALK: Walk = Walk {
+    begin: "line",
+    end: "end",
+    step: "eight",
+    asked: "next",
+    test: "int_notequal",
+};
+
+/// A loop that stores from one address of the frame to another, among
+/// addresses 96, 80 and 64 bytes down.
+fn walking(walk: Walk) -> String {
+    let Walk {
+        begin,
+        end,
+        step,
+        asked,
+        test,
+    } = walk;
+    let slots = at("line", -96) + &at("inner", -80) + &at("end", -64) + &at("saved", -16);
+    let head = format!("cf.br ^head(%{begin} : i64)\n^head(%p : i64):\n");
+    let body = store("p", "rdi") + &add("next", "p", step);
+    let test = format!("%more = \"pcode.{test}\"(%{asked}, %{end}) : (i64, i64) -> i1\n");
+    let on = "cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n";
+    slots + &store("saved", "rdi") + &head + &body + &test + on
+}
+
+/// The one operation of a kind in a function.
+fn only(function: &Function, opcode: Opcode) -> OpId {
+    let ops = function.ops_in_order().into_iter();
+    let found: Vec<_> = ops
+        .filter(|op| function[*op].kind.opcode() == Some(opcode))
+        .collect();
+    let [one] = found[..] else {
+        panic!("{} of {opcode:?}", found.len());
+    };
+    one
+}
+
+/// Where the object starts that a sum is counted from, and what is added.
+fn counted_from(function: &Function, sum: ValueId) -> (i64, Number) {
+    let sum = function.maker(sum).unwrap();
+    let [object, step] = function[sum].operands[..] else {
+        panic!("no sum");
+    };
+    match function[function.maker(object).unwrap()].kind {
+        Kind::High(High::Var { offset, .. }) => (offset, function.constant(step).unwrap()),
+        ref other => panic!("counted from {other:?}"),
+    }
+}
+
+#[test]
+fn what_a_loop_goes_on_to_is_the_end_of_the_object_it_began_in() {
+    let (function, frame) = recovered(&walking(WALK), &conventions(), 0);
+    assert_eq!(frame, [(-96, 32)]);
+    let past = function[only(&function, IntNotEqual)].operands[1];
+    assert_eq!(counted_from(&function, past), (-96, Number::from(32u64)));
+
+    let test = "int_less";
+    assert_eq!(framed(&walking(Walk { test, ..WALK })), [(-96, 32)]);
+    // What it goes over is of the same object, and what is past its end is
+    // not.
+    let and = |name| framed(&(walking(WALK) + &called("puts", &[name])));
+    assert_eq!(and("inner"), [(-96, 32)]);
+    assert_eq!(and("end"), APART);
+}
+
+#[test]
+fn an_address_no_loop_goes_on_to_is_an_object() {
+    // A pointer from outside the frame.
+    let begin = "rdi";
+    let outside = walking(Walk { begin, ..WALK }) + &called("puts", &["line"]);
+    assert_eq!(framed(&outside), APART);
+    // One that is moved on by nobody knows how much.
+    let step = "rsi";
+    assert_eq!(framed(&walking(Walk { step, ..WALK })), APART);
+    let asked = "p";
+    assert_eq!(
+        framed(&walking(Walk {
+            step,
+            asked,
+            ..WALK
+        })),
+        APART
+    );
+    // One read for more than whether two are the same.
+    let test = "int_sub";
+    let wide = walking(Walk { test, ..WALK })
+        .replace("%more = \"pcode.int_sub\"", "%far = \"pcode.int_sub\"")
+        .replace(
+            "(i64, i64) -> i1\n",
+            "(i64, i64) -> i64\n%more = \"pcode.trunc\"(%far) : (i64) -> i1\n",
+        );
+    assert_eq!(framed(&wide), APART);
+    // One that began after the address.
+    let (begin, end) = ("end", "line");
+    assert_eq!(framed(&walking(Walk { begin, end, ..WALK })), APART);
+    // One that may have begun in either of two objects.
+    let fork = "cf.cond_br %more, ^head(%next : i64), ^";
+    let either =
+        walking(WALK).replace(&format!("{fork}done"), &format!("{fork}head(%inner : i64)"));
+    assert_eq!(framed(&either), [(-96, 16), (-80, 16), (-64, 48)]);
+}
+
+/// A number of four bytes, the last of those, and what begins right after.
+fn beside() -> String {
+    at("count", -84) + &at("before", -81) + &at("line", -80)
+}
+
+const READ: &str = "%n = \"pcode.load\"(%count) : (i64) -> i32\n";
+
+#[test]
+fn an_address_right_before_an_object_is_counted_from_it() {
+    // `p = line - 1` lies in the number before `line`, which is no part of
+    // that array.
+    let kept = called("puts", &["before"]) + &called("scanf", &["count"]);
+    let body = beside() + READ + &kept + &called("puts", &["line"]);
+    let (function, frame) = recovered(&body, &conventions(), 0);
+    assert_eq!(frame, [(-84, 4), (-80, 80)]);
+    let mut ops = function.ops_in_order().into_iter();
+    let first = ops.find(|op| function[*op].kind.is_call()).unwrap();
+    let before = function[first].operands[0];
+    assert_eq!(
+        counted_from(&function, before),
+        (-80, Number::from(u64::MAX))
+    );
+}
+
+#[test]
+fn an_address_before_no_object_or_after_no_number_is_one_of_its_own() {
+    // Bytes no number is read from may be an array of their own.
+    let before = called("puts", &["before"]);
+    let kept = before.clone() + &called("scanf", &["count"]);
+    let unread = beside() + &kept + &called("puts", &["line"]);
+    assert_eq!(framed(&unread), [(-84, 3), (-81, 1), (-80, 80)]);
+    // Where no object begins right after it, it is an address in the one it
+    // is in.
+    assert_eq!(framed(&(beside() + READ + &kept)), [(-84, 84)]);
+    assert_eq!(framed(&(beside() + READ + &before)), [(-84, 84)]);
+}
+
+/// The frame of a function that stores 40 bytes down and then on from
+/// there, a `step` at a time, with what it does `first`.
+fn filled(step: i64, first: &str, depth: i64) -> Vec<(i64, i64)> {
+    let slots = at("end", -40) + &at("saved", -32) + &store("saved", "rdi") + first;
+    let head = "cf.br ^head(%end : i64)\n^head(%p : i64):\n".to_owned() + &number("by", step, 64);
+    let on = "%more = \"pcode.trunc\"(%rdi) : (i64) -> i1\n\
+              cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n";
+    let body = slots + &head + &add("next", "p", "by") + &store("next", "rdi") + on;
+    recovered(&body, &conventions(), depth).1
+}
+
+#[test]
+fn what_a_loop_fills_from_its_end_begins_where_there_is_room() {
+    // `for (p = text + 80; n; n /= 10) *--p = n % 10 + '0';`. A number is
+    // kept 128 bytes down, which ends 8 bytes on.
+    let count = at("count", -128) + &store("count", "rdi");
+    assert_eq!(filled(-1, &count, 0), [(-120, 88)]);
+    // A loop that goes on begins where the object does.
+    assert_eq!(filled(1, &count, 0), [(-40, 8)]);
+    // Another object ends there.
+    let used = count + &at("line", -80) + &called("puts", &["line"]);
+    assert_eq!(filled(-1, &used, 0), [(-80, 48)]);
+    // With nothing below it, it begins where the frame does. The stack
+    // pointer of a function that calls nothing may stay above what is stored.
+    assert_eq!(filled(-1, "", -136), [(-136, 104)]);
+    assert_eq!(filled(-1, "", 0), [(-40, 8)]);
+}
+
+#[test]
+fn an_address_put_by_in_a_slot_is_worked_out_whole() {
+    let table = number("down", -16, 64)
+        + &number("back", -104, 64)
+        + &add("base", "rsp", "down")
+        + "%times = \"pcode.int_mult\"(%rsi, %eight) : (i64, i64) -> i64\n"
+        + &add("n", "times", "rsi")
+        + &add("row", "base", "n");
+    let kept = number("far", -200, 64) + &add("slot", "rsp", "far") + &store("slot", "row");
+    let again = "%again = \"pcode.load\"(%slot) : (i64) -> i64\n".to_owned();
+    let used = again + &add("at", "again", "back") + &store("at", "rdi");
+    assert_eq!(framed(&(table + &kept + &used)), [(-120, 120)]);
+}

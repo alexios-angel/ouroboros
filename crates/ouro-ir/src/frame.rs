@@ -747,6 +747,8 @@ pub(crate) fn recover_frame(
 }
 
 #[cfg(test)]
+mod shapes;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
@@ -925,6 +927,18 @@ mod tests {
         assert_eq!(objects(&[-88, -80, -40], &[-88, -80, -40, 0]), [(-88, 88)]);
         assert_eq!(objects(&[-64, -60], &[-64, -60, -56]), [(-64, 8)]);
         assert_eq!(objects(&[-20, -15], &[-20, -15, -8]), [(-20, 12)]);
+    }
+
+    #[test]
+    fn an_object_an_index_is_added_to_holds_two_steps_of_it() {
+        let rows = |step| {
+            let slots = slots_at(&[-88, -80, -40], &[-88, -80, -40, 0], 1);
+            let steps = FxHashMap::from_iter([(-88, (step, step))]);
+            slots.objects(&steps, &FxHashMap::default(), &BTreeSet::new())
+        };
+        assert_eq!(rows(24), [(-88, 48), (-40, 40)]);
+        assert_eq!(rows(25), [(-88, 88)]);
+        assert_eq!(rows(4), [(-88, 8), (-80, 40), (-40, 40)]);
     }
 
     #[test]

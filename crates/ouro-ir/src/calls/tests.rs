@@ -685,6 +685,25 @@ fn the_registers_of_numbers_run_out_before_those_of_whole_ones() {
 }
 
 #[test]
+fn where_a_place_decides_what_no_register_holds_follows_the_places() {
+    // The format and the first number have the two places in registers. Room
+    // is kept on the stack for what four registers hold.
+    let stack = StackArguments {
+        first: 0x28,
+        word: 8,
+        windows: true,
+    };
+    let windows = Conventions {
+        by_place: true,
+        stack: Some(stack),
+        ..x86()
+    };
+    let before = word("half_word", 0x28, 32) + &word("word", 0x30, 64);
+    let values = ("%address, %x, %half_word, %word", "1, 3");
+    prints(&windows, &[REAL, 32, REAL], &before, values);
+}
+
+#[test]
 fn a_signature_says_what_is_on_the_stack_when_numbers_are_among_it() {
     let linux = on_the_stack();
     let held = call("%a, %b", ["n", "rsi", "r", "x"]);

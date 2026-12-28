@@ -1019,6 +1019,7 @@ mod tests {
         // The result is the first eight bytes. The callee sets the byte after
         // them, or one of them, first or last, or none is known of it.
         let cases = [
+            (Some(vec![]), false),
             (Some(vec![(8, 9)]), false),
             (Some(vec![(0, 1)]), true),
             (Some(vec![(7, 9)]), true),
@@ -1277,6 +1278,17 @@ mod tests {
             "callind[in() out() @1005](v0); ",
         );
         assert!(lost(&known).starts_with(after));
+        // Bytes right before a register and right after it are not its own,
+        // and its last one is.
+        let around = Changes::from_iter([(0x2000, Some(vec![(4, 8), (12, 40), (41, 42)]))]);
+        let nothing = concat!(
+            "^0(): v0 = call[->2000 in() out(2:0:8) @1000](); ",
+            "v1 = undef(); write[2:10:16](v1); ",
+            "callind[in() out() @1005](v0); ",
+        );
+        assert!(lost(&around).starts_with(nothing), "{}", lost(&around));
+        let last = Changes::from_iter([(0x2000, Some(vec![(11, 12)]))]);
+        assert!(lost(&last).contains("@1000](); v1 = undef(); write[2:8:4](v1); callind"));
     }
 
     #[test]
