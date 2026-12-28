@@ -17,6 +17,7 @@
 mod calls;
 mod constants;
 mod decoder;
+mod exprs;
 mod held;
 mod heritage;
 mod host;
@@ -26,9 +27,6 @@ mod simplify;
 mod structure;
 mod valuesets;
 
-// Python calls the solver through the C interface of its crate, with ctypes. Naming the
-// crate links it into this module, whose file ctypes then opens.
-use ouro_solver as _;
 use pyo3::prelude::*;
 
 #[pymodule(name = "_ouro")]
@@ -41,6 +39,8 @@ mod module {
     use crate::constants::constants;
     #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Image};
+    #[pymodule_export]
+    use crate::exprs::{Expr, Exprs};
     #[pymodule_export]
     use crate::held::{Held, held_counts};
     #[pymodule_export]

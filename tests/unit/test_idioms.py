@@ -101,7 +101,7 @@ def agree(before: SSAValue, after: SSAValue) -> None:
     old, new = meaning(before, names), meaning(after, names)
     bits = 8 * bytes_of(next(iter(names)))
     if bits == 8:
-        status = same(old, new, solver="python").status
+        status = same(old, new, solver="zorn").status
         assert status != SAT
         if status == UNSAT:
             return
@@ -940,7 +940,7 @@ def test_the_proof_refuses_a_wrong_answer() -> None:
     names: dict[SSAValue, str] = {}
     by_three = meaning(unsigned_quotient(x, 3), names)
     by_five = meaning(op("INT_DIV", x, const(5, 1), size=1), names)
-    assert same(by_three, by_five, solver="python").status == SAT
+    assert same(by_three, by_five, solver="zorn").status == SAT
 
 
 @pytest.mark.parametrize("signed", [False, True])

@@ -35,7 +35,7 @@ def _signed_divide(a: Expr, b: Expr, remainder: bool) -> Expr:
     return E.ite(E.xor(_top(a), _top(b)), E.neg(found), found)
 
 
-_COUNTED: dict[tuple[Expr, int], Expr] = E.kept_builds()
+_COUNTED: dict[tuple[Expr, int], Expr] = {}
 
 
 def _count_ones(a: Expr, width: int) -> Expr:
@@ -57,7 +57,7 @@ def _leading_zeros(a: Expr, width: int) -> Expr:
 
 # What `compute` gave, by the operation, the width and the values. A walk
 # computes the same operation of the same values many times over.
-_COMPUTED: dict[tuple[object, ...], Expr | None] = E.kept_builds()
+_COMPUTED: dict[tuple[object, ...], Expr | None] = {}
 
 
 def compute(code: int, args: Sequence[Expr], width: int) -> Expr | None:

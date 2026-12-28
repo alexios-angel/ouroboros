@@ -86,6 +86,12 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
+
+[[package]]
+name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
@@ -103,7 +109,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
- "hashbrown",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -128,6 +134,17 @@ version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
 dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint",
+ "num-integer",
  "num-traits",
 ]
 
@@ -209,7 +226,11 @@ name = "ouro-solver"
 version = "0.1.0"
 dependencies = [
  "indexmap",
+ "proptest",
  "rustc-hash",
+ "smallvec",
+ "zorn-solver",
+ "zorn-term",
 ]
 
 [[package]]
@@ -423,3 +444,143 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "zorn-arith"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "rustc-hash",
+ "zorn-sat",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-array"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "rustc-hash",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-bv"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "hashbrown 0.16.1",
+ "rustc-hash",
+ "zorn-sat",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-data"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "rustc-hash",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-euf"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "hashbrown 0.16.1",
+ "rustc-hash",
+ "zorn-sat",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-fp"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "rustc-hash",
+ "zorn-rewrite",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-proof"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "rustc-hash",
+ "zorn-arith",
+ "zorn-rewrite",
+ "zorn-sat",
+ "zorn-smtlib",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-quant"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+ "rustc-hash",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-rewrite"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "rustc-hash",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-sat"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+
+[[package]]
+name = "zorn-smtlib"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "num-bigint",
+ "rustc-hash",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-solver"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "rustc-hash",
+ "zorn-arith",
+ "zorn-array",
+ "zorn-bv",
+ "zorn-data",
+ "zorn-euf",
+ "zorn-fp",
+ "zorn-proof",
+ "zorn-quant",
+ "zorn-rewrite",
+ "zorn-sat",
+ "zorn-term",
+]
+
+[[package]]
+name = "zorn-term"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/zorn?rev=9870568769b81c2aa53a326c4c01bd79bc7e807a#9870568769b81c2aa53a326c4c01bd79bc7e807a"
+dependencies = [
+ "hashbrown 0.16.1",
+ "num-bigint",
+ "num-integer",
+ "num-rational",
+ "num-traits",
+ "rustc-hash",
+]

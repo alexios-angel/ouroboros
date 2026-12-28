@@ -45,7 +45,7 @@ from ouroboros.passes.pcode.statements import CASTS
 from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
 from ouroboros.solver import expr as E
 from ouroboros.solver.expr import Expr
-from ouroboros.solver.solve import UNSAT, PythonSolver, check
+from ouroboros.solver.solve import UNSAT, ZornSolver, check
 from ouroboros.symbolic import semantics
 
 # How many of the operations nearest to a loop's tests the solver is told of.
@@ -163,7 +163,7 @@ class Meaning:
 def surely(claim: Expr, assumed: Iterable[Expr]) -> bool:
     """Whether `claim` holds wherever all of what is assumed does."""
     # The solver that is always there, so that the output is the same on every machine.
-    return check([E.not_(claim), *assumed], solver=PythonSolver.name).status == UNSAT
+    return check([E.not_(claim), *assumed], solver=ZornSolver.name).status == UNSAT
 
 
 # Loops

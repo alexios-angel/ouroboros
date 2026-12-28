@@ -12,7 +12,7 @@ members = [
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "Apache-2.0 WITH LLVM-exception"
 publish = false
 
@@ -42,10 +42,13 @@ ruint = { version = "1.21", default-features = false }
 rustc-hash = "2.1"
 smallvec = { version = "1.15", features = ["union"] }
 thiserror = "2.0"
+# The solver behind `ouro-solver`: an SMT solver in pure Rust, without unsafe code. It has no
+# release yet, so the commit is named.
+zorn-solver = { git = "https://github.com/alexios-angel/zorn", rev = "9870568769b81c2aa53a326c4c01bd79bc7e807a" }
+zorn-term = { git = "https://github.com/alexios-angel/zorn", rev = "9870568769b81c2aa53a326c4c01bd79bc7e807a" }
 
 [workspace.lints.rust]
-# A crate that must talk to C says so itself, in the one module that does.
-unsafe_code = "deny"
+unsafe_code = "forbid"
 missing_docs = "warn"
 
 [workspace.lints.clippy]

@@ -12,7 +12,7 @@ and requires the same answers.
 | `crates/ouro-ir` | `passes/pcode/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/pcode/dataflow.py` finds in one; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | (nothing; it knows no Python) |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py`, the order `analysis/dataflow/graph.py` gives a function's nodes, and `evaluate` of `emulation/vm.py` | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
-| `crates/ouro-solver` | `solver/sat.py`, `solver/blast.py` and the cheap layers of `solver/solve.py` | functions with a C interface in `_ouro`, called with `ctypes` |
+| `crates/ouro-solver` | nothing: `solver/expr.py` is made from it. Bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn) | (nothing; it knows no Python) |
 
 ## Commands
 
@@ -34,9 +34,9 @@ To time the decoder with no Python in the way:
 cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
 ```
 
-## Crates from crates.io
+## Crates from elsewhere
 
-Each is pinned by `Cargo.lock`. One joins only where it makes the code faster
+Each comes from crates.io, but for the last, and is pinned by `Cargo.lock`. One joins only where it makes the code faster
 or plainer to read than writing the same thing here would.
 
 | Crate | Used by | For |
@@ -44,12 +44,13 @@ or plainer to read than writing the same thing here would.
 | `pyo3` | `ouro-python` | the extension module |
 | `num-bigint` | `ouro-python`, `ouro-ir` | a number wider than 128 bits, to and from a Python integer; and the numbers with a sign and no widest that the rule of `mba` finds its multipliers with |
 | `num-integer` | `ouro-ir`, `ouro-analysis` | division that rounds down, as Python's does, for those; and the greatest common divisor that is a set's stride |
-| `indexmap` | `ouro-analysis`, `ouro-ir` | a map that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
+| `indexmap` | `ouro-analysis`, `ouro-ir`, `ouro-solver` | a map or a set that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
 | `ruint` | `ouro-ir` | a constant's number: 512 bits, as wide as the widest register |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |
 | `rustc-hash` | several | a fast hash for small keys |
 | `thiserror` | `ouro-ir`, `ouro-sleigh`, `ouro-analysis` | the reasons a twin stops, as error types |
+| `zorn-solver`, `zorn-term` | `ouro-solver` | whether conditions can hold together, and numbers of any width. [Zorn](https://github.com/alexios-angel/zorn) has no release yet, so `Cargo.toml` names a commit |
 
 `ruint` is taken without its default features. With them `Cargo.lock` would
 name some 150 crates that are never built.
@@ -123,6 +124,4 @@ and what it does besides. To add one, add an entry. The compiler then names
 every `match` that has to say what it does with it, and the Python writes and
 reads it by the same table (`_ouro.OPERATIONS`).
 
-`unsafe` is denied
-across the workspace; a crate that needs it must allow it and say why, as
-`ouro-solver` does for the one module Python calls into.
+No crate here may have `unsafe` code.

@@ -1,7 +1,7 @@
 [package]
 name = "ouro-solver"
 version = "0.1.0"
-description = "The solver of ouroboros.solver (cheap layers, bit-blaster, clause search), as a compiled twin of the Python."
+description = "Bit-vector expressions, and whether conditions on them can hold together."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,6 +13,12 @@ doctest = false
 [dependencies]
 indexmap.workspace = true
 rustc-hash.workspace = true
+smallvec.workspace = true
+zorn-solver.workspace = true
+zorn-term.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

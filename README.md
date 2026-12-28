@@ -369,7 +369,7 @@ where you see `...`.
 | **Reads** | ELF, PE, Mach-O and Actually Portable Executables for x86, x86-64 and AArch64; raw images, Intel HEX, S-records |
 | **Semantics** | Ghidra 12.2's SLEIGH files, decoded and lifted by `ouro` itself; `ouro sleigh` compiles `.slaspec` source |
 | **Middle form** | p-code in SSA form, as MLIR-style dialects on [xDSL](https://xdsl.dev); `--emitter mlir` prints it |
-| **Analyses** | strided value sets for jump tables, known bits, symbolic execution with a bit-vector solver of its own (`uv sync --extra z3` adds Z3 behind it), and `ouro analyze --superset`, which decodes at every byte offset |
+| **Analyses** | strided value sets for jump tables, known bits, symbolic execution on [Zorn](https://github.com/alexios-angel/zorn), a solver in pure Rust (`uv sync --extra z3` adds Z3 behind it), and `ouro analyze --superset`, which decodes at every byte offset |
 | **Writes** | C, C++ and Rust; JSON, SARIF 2.1, STIX 2.1, HTML, Intel HEX |
 | **Keeps** | one SQLite file next to the program, which survives Ctrl+C and answers SQL |
 

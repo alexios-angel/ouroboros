@@ -3,35 +3,36 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 
 import pytest
 
+from ouroboros._ouro import Exprs
 from ouroboros.core.bits import mask
 from ouroboros.solver import expr as E
 from ouroboros.solver import solve
-from ouroboros.solver.solve import SAT, UNKNOWN, UNSAT, Answer, check, known_bits, same
+from ouroboros.solver.solve import SAT, UNKNOWN, UNSAT, Answer, check, same
 
 BINARY = (E.add, E.sub, E.mul, E.and_, E.or_, E.xor, E.shl, E.lshr, E.ashr, E.udiv, E.urem)
 TESTS = (E.eq, E.ult, E.slt, E.ule, E.sle, E.ne)
 
 
-def random_expr(rng: random.Random, width: int, depth: int) -> E.Expr:
+def random_expr(rng: random.Random, width: int, depth: int, names: str = "xyz") -> E.Expr:
+    def smaller() -> E.Expr:
+        return random_expr(rng, width, depth - 1, names)
+
     if depth == 0 or rng.random() < 0.2:
         if rng.random() < 0.3:
             return E.const(rng.getrandbits(width), width)
-        return E.var(rng.choice("xyz") + str(width), width)
+        return E.var(rng.choice(names) + str(width), width)
     pick = rng.randrange(8)
     if pick < 5:
-        op = rng.choice(BINARY)
-        return op(random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1))
+        return rng.choice(BINARY)(smaller(), smaller())
     if pick == 5:
-        return E.not_(random_expr(rng, width, depth - 1))
+        return E.not_(smaller())
     if pick == 6:
-        test = rng.choice(TESTS)(
-            random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1)
-        )
-        return E.ite(test, random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1))
-    wide = E.concat(random_expr(rng, width, depth - 1), random_expr(rng, width, depth - 1))
+        return E.ite(rng.choice(TESTS)(smaller(), smaller()), smaller(), smaller())
+    wide = E.concat(smaller(), smaller())
     grown = rng.choice((E.zext, E.sext))(wide, 2 * width + 1)
     return E.extract(grown, rng.randrange(width + 1), width)
 
@@ -42,6 +43,48 @@ def test_same_expression_is_the_same_object() -> None:
     assert E.add(E.add(x, E.const(1, 32)), E.const(2, 32)) is E.add(x, E.const(3, 32))
     assert E.xor(x, x) is E.const(0, 32) and E.and_(x, E.const(0xFFFFFFFF, 32)) is x
     assert E.add(x, y).names == {"x", "y"}
+
+
+def test_an_expression_says_what_it_is_made_of() -> None:
+    x, low = E.var("x", 32), E.const(-1, 200)
+    part = E.extract(x, 8, 16)
+    assert (part.op, part.width, part.args, part.value) == ("extract", 16, (x,), 8)
+    assert (x.op, x.value, x.args, x.is_const) == (E.VAR, "x", (), False)
+    assert (low.op, low.value, low.const, low.is_const) == (E.CONST, mask(200), mask(200), True)
+    assert part.args[0] is x and E.not_(part).value is None
+    assert repr(E.concat(part, E.const(0x1F, 8))) == "concat(extract(x:32, 8), 0x1f:8)"
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda x, y: E.add(x, y),
+        lambda x, y: E.ite(x, y, y),
+        lambda x, y: E.ite(E.eq(x, x), x, y),
+        lambda x, y: E.extract(x, 4, 5),
+        lambda x, y: E.extract(x, 0xFFFFFFFF, 1),
+        lambda x, y: E.extract(x, 4, 0),
+        lambda x, y: E.zext(y, 8),
+        lambda x, y: E.sext(y, 8),
+        lambda x, y: E.var("z", 0),
+        lambda x, y: E.const(1, 0),
+        lambda x, y: x.const,
+        # Of another table, where the same number is another expression.
+        lambda x, y: E.add(x, Exprs().var("x", 8)),
+        lambda x, y: E.evaluate([Exprs().var("x", 8)], {}),
+    ],
+)
+def test_what_does_not_fit_is_refused(build: Callable[[E.Expr, E.Expr], object]) -> None:
+    with pytest.raises(ValueError):
+        build(E.var("x", 8), E.var("y", 16))
+
+
+def test_unknowns_of_one_name_are_one_number() -> None:
+    narrow, wide = E.var("x", 8), E.var("x", 16)
+    answer = check([E.eq(E.zext(narrow, 16), wide), E.eq(narrow, E.const(0x34, 8))])
+    assert (answer.status, answer.model, answer.by) == (SAT, {"x": 0x34}, "zorn")
+    # The narrower one has the low bits of the wider.
+    assert check([E.ne(E.extract(wide, 0, 8), narrow)]).status == UNSAT
 
 
 def test_an_answer_is_not_a_truth_value() -> None:
@@ -110,25 +153,25 @@ def test_same_question_same_model() -> None:
 
 def test_a_question_asked_again_is_not_searched_again(monkeypatch: pytest.MonkeyPatch) -> None:
     searches = []
-    search = solve.PythonSolver.search
+    search = solve.ZornSolver.search
 
-    def counted(self: solve.PythonSolver, conditions: list[E.Expr], budget: int) -> Answer:
+    def counted(self: solve.ZornSolver, conditions: list[E.Expr], budget: int) -> Answer:
         searches.append(budget)
         return search(self, conditions, budget)
 
-    monkeypatch.setattr(solve.PythonSolver, "search", counted)
+    monkeypatch.setattr(solve.ZornSolver, "search", counted)
     x, y = E.var("x", 16), E.var("y", 16)
     question = [E.eq(E.add(E.mul(x, E.const(5, 16)), y), E.const(1234, 16)), E.ult(y, x)]
-    first = check(question, solver="python")
+    first = check(question, solver="zorn")
     values = dict(first.model)
-    assert first.status == SAT and first.by == "python" and searches == [solve.BUDGET]
+    assert first.status == SAT and first.by == "zorn" and searches == [solve.BUDGET]
     # An asker may change the values it was given; the next one still gets what was found.
     first.model.clear()
-    again = check(question, solver="python")
-    assert (again.status, again.model, again.by) == (SAT, values, "python")
+    again = check(question, solver="zorn")
+    assert (again.status, again.model, again.by) == (SAT, values, "zorn")
     assert searches == [solve.BUDGET]
     # Another budget is another question.
-    assert check(question, 50, "python").status == UNKNOWN and searches == [solve.BUDGET, 50]
+    assert check(question, 50, "zorn").status == UNKNOWN and searches == [solve.BUDGET, 50]
 
 
 def test_what_the_search_gives_up_on_is_asked_of_a_second_solver(
@@ -160,12 +203,12 @@ def test_what_the_search_gives_up_on_is_asked_of_a_second_solver(
     assert (answer.status, answer.model, answer.by) == (SAT, values, "other")
     # Asked again it is not searched again, and a solver that is named is asked alone.
     assert check(question, 50).by == "other" and asked == [50]
-    assert check(question, 50, "python").status == UNKNOWN
+    assert check(question, 50, "zorn").status == UNKNOWN
     # What the search answers itself is never passed on.
-    assert check(question).by == "python" and asked == [50]
+    assert check(question).by == "zorn" and asked == [50]
 
 
-def test_z3_and_the_python_search_agree() -> None:
+def test_z3_and_zorn_agree() -> None:
     # Runs only where the optional package is installed: `uv run --with z3-solver pytest`.
     pytest.importorskip("z3")
     rng = random.Random(11)
@@ -175,12 +218,12 @@ def test_z3_and_the_python_search_agree() -> None:
     for _ in range(40):
         tree = random_expr(rng, 5, 3)
         question = [E.eq(tree, E.const(rng.getrandbits(5), 5))]
-        assert check(question, solver="z3").status == check(question, solver="python").status
+        assert check(question, solver="z3").status == check(question, solver="zorn").status
 
 
 def test_known_bits_answer_without_a_search() -> None:
     x = E.var("x", 8)
     odd = E.or_(E.shl(x, E.const(1, 8)), E.const(1, 8))
-    assert known_bits(odd) == (0, 1)
+    assert E.known_bits(odd) == (0, 1)
     answer = check([E.eq(odd, E.const(4, 8))])
     assert answer.status == UNSAT and answer.by == "bits"
