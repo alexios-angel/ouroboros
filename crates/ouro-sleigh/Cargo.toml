@@ -13,5 +13,8 @@ ouro-core.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+clap.workspace = true
+
 [lints]
 workspace = true

@@ -47,6 +47,7 @@ or plainer to read than writing the same thing here would.
 | `indexmap` | `ouro-analysis`, `ouro-ir`, `ouro-solver` | a map or a set that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
 | `logos` | `ouro-ir` | the words and signs in the text form of a function |
 | `chumsky` | `ouro-ir` | the grammar of that text |
+| `clap` | an example of `ouro-sleigh` | the arguments of the program that times the decoder |
 | `ruint` | `ouro-ir` | a constant's number: 512 bits, as wide as the widest register |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |

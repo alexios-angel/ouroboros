@@ -27,6 +27,9 @@ bytemuck = { version = "1.25", features = ["derive"] }
 # `stacker` lets a text that is nested deeply take more stack than its thread
 # has; that builds a few lines of assembly.
 chumsky = "0.14"
+# Reads the arguments of a program. Only an example of `ouro-sleigh` has any:
+# ouro's own command line is Python.
+clap = { version = "4.6", features = ["derive"] }
 # A map that keeps its keys in the order they were put in, as a Python
 # dictionary does: the value sets are found in that order.
 indexmap = "2.15"

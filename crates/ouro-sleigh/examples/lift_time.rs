@@ -4,17 +4,27 @@
 //! cargo run --release -p ouro-sleigh --example lift_time -- <image> <rows>
 //! ```
 //!
-//! `<image>` is a language image as `ouroboros.sleigh.image.flat` keeps it
-//! (the last four bytes, a checksum, are dropped). `<rows>` is a file of
-//! instructions: the context as eight bytes, then for each instruction its
-//! address as eight bytes, a length byte and that many bytes. All numbers are
-//! little-endian. `tools/bench.py` measures the same work through Python;
-//! this says how much of that time is the decoder's own.
+//! `tools/bench.py` measures the same work through Python; this says how much
+//! of that time is the decoder's own.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
+use clap::Parser;
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image::Image;
+
+/// Time the decoder alone, with no Python in the way.
+#[derive(Parser)]
+struct Arguments {
+    /// A language image, as `ouroboros.sleigh.image.flat` keeps it. Its last
+    /// four bytes, a checksum, are dropped.
+    image: PathBuf,
+    /// The instructions: the context as eight bytes, then for each one its
+    /// address as eight bytes, a length byte and that many bytes. All numbers
+    /// are little-endian.
+    rows: PathBuf,
+}
 
 /// One instruction to decode: where it sits, and its bytes with room to read past them.
 struct Row {
@@ -39,11 +49,7 @@ fn rows_of(file: &[u8]) -> (u64, Vec<Row>) {
 }
 
 fn main() {
-    let mut arguments = std::env::args().skip(1);
-    let (Some(image), Some(rows)) = (arguments.next(), arguments.next()) else {
-        eprintln!("usage: lift_time <image> <rows>");
-        std::process::exit(2);
-    };
+    let Arguments { image, rows } = Arguments::parse();
     let image = std::fs::read(image).expect("the image can be read");
     let image = Image::parse(&image[..image.len() - 4]).expect("the image is whole");
     let (context, rows) = rows_of(&std::fs::read(rows).expect("the rows can be read"));
