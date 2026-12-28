@@ -1,4 +1,5 @@
-//! What a place holds: `value`, `_fixed` and `_load` of `analysis/vsa.py`.
+//! What a place holds: a constant, a register, some bytes of memory, or what
+//! is read through an address.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -7,26 +8,24 @@ use ouro_sleigh::pcode::{CONST_SPACE, Varnode};
 
 use crate::Stop;
 use crate::state::{Key, State};
-use crate::value_set::{EXACT, Plain, ValueSet, bits_of, fits};
+use crate::value_set::{EXACT, Plain, ValueSet, WIDEST, bits_of, fits};
 use crate::vsa::{Program, ValueSets};
-
-/// The Python fails when it looks up the byte order of such a space.
-const NO_SUCH_SPACE: Stop = Stop("a place in a space the language does not have");
 
 fn plain(set: Plain) -> Rc<ValueSet> {
     Rc::new(ValueSet::Plain(set))
 }
 
 impl<P: Program> ValueSets<'_, P> {
-    /// What `varnode` can hold in `state`, where that is known: `value`.
+    /// What `varnode` can hold in `state`, where that is known.
     pub(crate) fn value(
         &mut self,
         state: &State,
         varnode: &Varnode,
     ) -> Result<Option<Rc<ValueSet>>, Stop> {
-        let bits = bits_of(varnode.size)?;
         if varnode.space == CONST_SPACE {
-            return Plain::one(u128::from(varnode.offset), bits).map(|one| Some(plain(one)));
+            let bits = bits_of(varnode.size);
+            let one = bits.and_then(|bits| Plain::one(varnode.offset.into(), bits));
+            return Ok(one.map(plain));
         }
         let key = Key::of(varnode);
         if let Some(found) = state.values.get(&key) {
@@ -35,43 +34,51 @@ impl<P: Program> ValueSets<'_, P> {
         if varnode.space == self.told.ram {
             return self.fixed(varnode.offset, varnode.size);
         }
-        if state.values.is_empty() {
-            return Ok(None);
+        Ok(self.low_part(state, &key).map(plain))
+    }
+
+    /// What `key` holds as the low part of a wider place that holds small
+    /// numbers. The first such place in the state's order is the one read.
+    fn low_part(&self, state: &State, key: &Key) -> Option<Plain> {
+        if *self.told.bigendian.get(key.space as usize)? {
+            return None;
         }
-        let big = self.told.bigendian.get(varnode.space as usize);
-        let little = !*big.ok_or(NO_SUCH_SPACE)?;
-        // The low part of a wider place that holds small numbers.
-        for (other, wide) in &state.values {
-            let ValueSet::Plain(wide) = &**wide else {
-                continue;
-            };
+        let bits = bits_of(key.size)?;
+        let wide = state.values.iter().find_map(|(other, wide)| {
             let over = other.space == key.space && other.offset == key.offset;
-            if over && other.size > key.size && little && fits(wide.high, bits) {
-                let low = match &wide.members {
-                    Some(members) => Some(Plain::of(members.to_vec(), bits)?),
-                    None => Plain::span(bits, wide.stride, Some(wide.low), Some(wide.high))?,
-                };
-                return Ok(low.map(plain));
+            match &**wide {
+                ValueSet::Plain(wide) if over && other.size > key.size => {
+                    fits(wide.high, bits).then_some(wide)
+                }
+                _ => None,
             }
+        });
+        let wide = wide?;
+        match &wide.members {
+            Some(members) => Plain::of(members.to_vec(), bits),
+            None => Plain::span(bits, wide.stride, Some(wide.low), Some(wide.high)),
         }
-        Ok(None)
     }
 
     /// The number the program's file fixes for the `size` bytes at
-    /// `address`, as a set: `_fixed`. The program is asked once of a place.
+    /// `address`, as a set. The program is asked once of a place, and never
+    /// for a number there is no room for.
     fn fixed(&mut self, address: u64, size: u32) -> Result<Option<Rc<ValueSet>>, Stop> {
+        let Some(bits) = bits_of(size).filter(|bits| *bits <= WIDEST) else {
+            return Ok(None);
+        };
         if let Some(known) = self.fixed.get(&(address, size)) {
             return Ok(known.clone());
         }
-        let found = match self.program.fixed(address, size)? {
-            Some(number) => Some(plain(Plain::one(number, bits_of(size)?)?)),
-            None => None,
-        };
+        let number = self.program.fixed(address, size)?;
+        let found = number
+            .and_then(|number| Plain::one(number, bits))
+            .map(plain);
         self.fixed.insert((address, size), found.clone());
         Ok(found)
     }
 
-    /// What `size` bytes read through `address` can hold: `_load`.
+    /// What `size` bytes read through `address` can hold.
     pub(crate) fn load(
         &mut self,
         state: &State,
@@ -80,10 +87,8 @@ impl<P: Program> ValueSets<'_, P> {
     ) -> Result<Option<Rc<ValueSet>>, Stop> {
         let places = match address {
             ValueSet::Stack(stack) => {
-                let Some(offset) = stack.single() else {
-                    return Ok(None);
-                };
-                return Ok(state.values.get(&Key::slot(offset, size)?).cloned());
+                let slot = stack.single().and_then(|offset| Key::slot(offset, size));
+                return Ok(slot.and_then(|slot| state.values.get(&slot).cloned()));
             }
             ValueSet::Plain(plain) => match &plain.members {
                 Some(places) => places,
@@ -92,7 +97,9 @@ impl<P: Program> ValueSets<'_, P> {
         };
         let mut found = BTreeSet::new();
         for &place in places.iter() {
-            let key = Key::memory(self.told.ram, place, size)?;
+            let Some(key) = Key::memory(self.told.ram, place, size) else {
+                return Ok(None);
+            };
             let one = match state.values.get(&key) {
                 Some(one) => Some(Rc::clone(one)),
                 // The key holds the address, so 64 bits do.
@@ -109,16 +116,14 @@ impl<P: Program> ValueSets<'_, P> {
                 return Ok(None);
             }
         }
-        let all = Plain::of(found.into_iter().collect(), bits_of(size)?)?;
-        Ok(Some(plain(all)))
+        let all = bits_of(size).and_then(|bits| Plain::of(found.into_iter().collect(), bits));
+        Ok(all.map(plain))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::TOO_WIDE;
-    use crate::state::FAR;
     use crate::testing::{
         Table, constant, interval, memory, numbers, offsets, register, sets, told, wide_register,
     };
@@ -137,10 +142,7 @@ mod tests {
         let mut sets = sets(&told, &mut table);
         let read = sets.value(&State::default(), &constant(7, 4));
         assert_eq!(read, Ok(Some(numbers(&[7], 32))));
-        assert_eq!(
-            sets.value(&State::default(), &constant(7, 17)),
-            Err(TOO_WIDE)
-        );
+        assert_eq!(sets.value(&State::default(), &constant(7, 17)), Ok(None));
     }
 
     #[test]
@@ -182,16 +184,18 @@ mod tests {
     }
 
     #[test]
-    fn what_the_file_fixes_must_be_a_number_the_twin_holds() {
+    fn the_file_is_not_asked_for_a_number_there_is_no_room_for() {
         let (told, mut table) = (told(), Table::default());
-        table.fixed.insert((0x1000, 32), Some(0));
-        table.fixed.insert((0x2000, 32), None);
+        table.fixed.insert((0x1000, 16), Some(u128::MAX));
+        table.fixed.insert((0x1000, 17), Some(0));
         let mut sets = sets(&told, &mut table);
-        assert_eq!(
-            sets.value(&State::default(), &memory(0x1000, 32)),
-            Err(TOO_WIDE)
-        );
-        assert_eq!(sets.value(&State::default(), &memory(0x2000, 32)), Ok(None));
+        let read = sets.value(&State::default(), &memory(0x1000, 16));
+        assert_eq!(read, Ok(Some(numbers(&[u128::MAX], 128))));
+        for size in [17, 32, u32::MAX] {
+            let read = sets.value(&State::default(), &memory(0x1000, size));
+            assert_eq!(read, Ok(None));
+        }
+        assert_eq!(table.asked, [(0x1000, 16)]);
     }
 
     #[test]
@@ -251,12 +255,14 @@ mod tests {
         assert_eq!(sets.value(&state, &register(0, 4)), Ok(None));
         let state = state_of(&[(wide_register(0, 8), numbers(&[1], 64))]);
         assert_eq!(sets.value(&state, &wide_register(0, 4)), Ok(None));
-        // The byte order of a space the language does not have cannot be
-        // asked, and is asked only once there is a place to look at.
+        // Nor of a space the language does not have, whose byte order
+        // nobody can say.
         let mut nowhere = register(0, 4);
         nowhere.space = 99;
-        assert_eq!(sets.value(&state, &nowhere), Err(NO_SUCH_SPACE));
-        assert_eq!(sets.value(&State::default(), &nowhere), Ok(None));
+        let mut whole = register(0, 8);
+        whole.space = 99;
+        let state = state_of(&[(whole, numbers(&[1], 64))]);
+        assert_eq!(sets.value(&state, &nowhere), Ok(None));
     }
 
     #[test]
@@ -275,7 +281,7 @@ mod tests {
         // Nor is the first of two addresses read when it is the one with a slot.
         assert_eq!(sets.load(&state, &offsets(&[-8, 0]), 4), Ok(None));
         let far = offsets(&[i128::from(i64::MAX) + 1]);
-        assert_eq!(sets.load(&state, &far, 4), Err(FAR));
+        assert_eq!(sets.load(&state, &far, 4), Ok(None));
     }
 
     #[test]
@@ -323,19 +329,14 @@ mod tests {
     }
 
     #[test]
-    fn a_load_from_an_address_out_of_reach_stops_once_it_is_reached() {
+    fn a_load_from_an_address_out_of_reach_is_not_known() {
         let (told, mut table) = (told(), Table::default());
         let mut sets = sets(&told, &mut table);
         let through = numbers(&[0x1000, u128::from(u64::MAX) + 1], 128);
-        // The first place is not known, so the second is never looked at.
-        assert_eq!(sets.load(&State::default(), &through, 4), Ok(None));
         let state = state_of(&[(memory(0x1000, 4), numbers(&[1], 32))]);
-        assert_eq!(sets.load(&state, &through, 4), Err(FAR));
-        // A load wider than the twin's numbers stops when its set would be made.
+        assert_eq!(sets.load(&state, &through, 4), Ok(None));
+        // Nor is one wider than a number.
         let state = state_of(&[(memory(0x1000, 32), numbers(&[1], 64))]);
-        assert_eq!(
-            sets.load(&state, &numbers(&[0x1000], 64), 32),
-            Err(TOO_WIDE)
-        );
+        assert_eq!(sets.load(&state, &numbers(&[0x1000], 64), 32), Ok(None));
     }
 }

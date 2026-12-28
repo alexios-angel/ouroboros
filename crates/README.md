@@ -1,18 +1,16 @@
 # The Rust in ouro
 
 These crates make one Python module, `ouroboros._ouro`, which is built with the
-package. Some of what is in it is there alone, and the Python calls it. The rest are
-*twins*: they repeat some of `ouro`'s Python modules step for step, for speed. A test
-gives both the same questions and requires the same answers.
+package. The Python calls it. Nothing is written in both, but for one clean-up named below.
 
-| Crate | Does alone, and repeats | Reaches Python as |
+| Crate | Does | Reaches Python as |
 | --- | --- | --- |
-| `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here alone, for the Python too | `evaluate` |
-| `crates/ouro-sleigh` | alone: instruction bytes to p-code and text, to what each operand shows and stands for, and to where control can go; and the context that each address is decoded in | `Image`, `Decoder`, `Decoded`, `Operand`, `Handle`, `ContextDatabase` |
-| `crates/ouro-ir` | alone: `lift`, which makes a function from the p-code of its instructions; `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. It repeats `simplify_regions.py` | `lift`, `heritage`, `simplify`, `settle`, `promote`, `structure`, `Held` |
-| `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py` and the order `analysis/dataflow/graph.py` gives a function's nodes | (nothing; it knows no Python) |
-| `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
-| `crates/ouro-solver` | alone: bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
+| `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here, for the Python too | `evaluate` |
+| `crates/ouro-sleigh` | instruction bytes to p-code and text, to what each operand shows and stands for, and to where control can go; and the context that each address is decoded in | `Image`, `Decoder`, `Decoded`, `Operand`, `Handle`, `ContextDatabase` |
+| `crates/ouro-ir` | `lift`, which makes a function from the p-code of its instructions; `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. Its clean-up of blocks and branches is in `passes/graph/simplify_regions.py` too, for the passes that are still Python | `lift`, `heritage`, `simplify`, `settle`, `promote`, `structure`, `Held` |
+| `crates/ouro-analysis` | the value sets of one function: what each register and frame slot can hold at each of its instructions, and where its computed jumps can go | `value_sets` |
+| `crates/ouro-python` | the bindings only: no other crate knows Python | the extension module `_ouro` |
+| `crates/ouro-solver` | bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
 
 ## Commands
 
@@ -52,7 +50,7 @@ or plainer to read than writing the same thing here would.
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |
 | `rustc-hash` | several | a fast hash for small keys |
-| `thiserror` | `ouro-ir`, `ouro-sleigh`, `ouro-analysis` | the reasons a twin stops, as error types |
+| `thiserror` | `ouro-ir`, `ouro-sleigh`, `ouro-analysis` | the reasons a function can't be worked on, as error types |
 | `zorn-solver`, `zorn-term` | `ouro-solver` | whether conditions can hold together, and numbers of any width. [Zorn](https://github.com/alexios-angel/zorn) has no release yet, so `Cargo.toml` names a commit |
 
 `ruint` is taken without its default features. With them `Cargo.lock` would
@@ -81,7 +79,8 @@ name some 150 crates that are never built.
   computed jump leads and which service a system call asks for. `heritage` asks `Calls` of
   `passes/pcode/prototype.py` what is known of a callee: its name, how its arguments
   are counted, how many values a format's text asks for. `settle` asks what the program
-  has stored at an address, and only where the program cannot change it. What the
+  has stored at an address, and only where the program cannot change it. The value sets ask
+  `Known` of `analysis/vsa.py` that too, and whether a callee leaves memory as it is. What the
   Python raises then is raised again once the pass has ended, and the function is still
   what it was.
 
@@ -90,28 +89,10 @@ What took the place of Python is held to what that Python answered:
 tests build. `tests/answers.py` says how they are kept, and written anew where they
 are meant to change.
 
-## How a twin is kept honest
-
-- Where the Python would do something a crate does not repeat, the crate
-  stops (`Stop::NotRepeated`) and the Python does that one function. A panic is
-  caught and treated the same way, and counted.
-- The value sets are given a function's graph node by node, and what
-  `Known` of `analysis/vsa.py` tells of the language and the calling
-  convention. What the file fixes at an address, and whether a callee
-  leaves memory as it is, they ask that same `Known`, which answers the
-  Python's own solve too. A number is a `u128` there. Where the Python
-  would hold a wider one, or would fail, the twin stops and says why in
-  words, and the Python solves that function.
-- `structure` is given a function as `simplify` is. It says why it left a
-  function as blocks and branches, for one with a branch whose arms are not
-  known.
-- `OURO_PURE=1` in the environment turns every twin off, so that a test can
-  ask the Python.
-
 ## Adding to it
 
 A crate that computes knows nothing of Python; `ouro-python` only
-translates. Keep modules small, say in each what it repeats, and leave a
+translates. Keep modules small, and leave a
 unit test beside any rule that is easy to get wrong.
 
 A rule is a function that is given a computation and answers with the value that

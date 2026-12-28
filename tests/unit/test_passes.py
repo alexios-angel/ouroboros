@@ -17,7 +17,6 @@ from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 from ouroboros import _ouro
 from ouroboros.abi import printf
 from ouroboros.analysis.session import Analysis
-from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
@@ -827,10 +826,10 @@ OVER_CALLS = {
 }
 
 
-@pytest.mark.parametrize("twins", ["all", "all but the front end lifts", "none"])
+@pytest.mark.parametrize("lifted", ["by the first pass", "by the front end"])
 @pytest.mark.parametrize("case", OVER_CALLS)
 def test_a_register_nothing_called_writes_is_what_it_was(
-    case: str, twins: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    case: str, lifted: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code, read = OVER_CALLS[case]
     binary = tmp_path / "code.bin"
@@ -838,9 +837,7 @@ def test_a_register_nothing_called_writes_is_what_it_was(
     options: dict[str, str | int] = {"language": "x86:LE:64:default", "base": 0x1000}
     options |= {"os": "linux", "compiler": "gcc"}
     load_binary(binary, tmp_path / "code.bin.ouro", loader="raw", options=options).close()
-    if twins == "none":
-        monkeypatch.setattr(native, "twin", lambda name: None)
-    elif twins != "all":
+    if lifted == "by the front end":
         monkeypatch.setattr(Heritage, "begin", lambda *_: None)
     with analysed(tmp_path, binary) as analysis:
         # Here each function comes before those it calls.

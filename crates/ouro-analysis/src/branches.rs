@@ -1,5 +1,4 @@
-//! What a branch taken one way says of what it tested: `_along` and
-//! `_narrow` of `analysis/vsa.py`.
+//! What a branch taken one way says of what it tested.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -7,30 +6,27 @@ use std::rc::Rc;
 use ouro_core::Opcode::{CBranch, IntEqual, IntLess, IntNotEqual, IntSLess, IntSLessEqual};
 use ouro_sleigh::pcode::CONST_SPACE;
 
-use crate::Stop;
 use crate::graph::{Graph, Node};
-use crate::mask;
 use crate::state::{Comparison, Key, State, Test, Tested};
-use crate::step::{input, signed_step};
+use crate::step::signed_step;
 use crate::value_set::{Plain, ValueSet, bits_of, fits};
 
 /// The state the edge from `node` to its successor at `successor` carries,
-/// given the state past the node: `_along`. None when the edge cannot be
-/// taken.
+/// given the state past the node. None when the edge cannot be taken.
 pub(crate) fn along<'a>(
     graph: &Graph,
     node: &Node,
     after: &'a State,
     successor: usize,
-) -> Result<Option<Cow<'a, State>>, Stop> {
-    let unchanged = Ok(Some(Cow::Borrowed(after)));
+) -> Option<Cow<'a, State>> {
+    let unchanged = Some(Cow::Borrowed(after));
     let Some(branch) = node.ops.last().filter(|op| op.opcode == CBranch) else {
         return unchanged;
     };
     if node.successors.len() != 2 {
         return unchanged;
     }
-    let Some(test) = after.tests.get(&Key::of(input(branch, 1)?)) else {
+    let Some(test) = after.tests.get(&Key::of(&branch.inputs[1])) else {
         return unchanged;
     };
     let target = branch.inputs[0];
@@ -43,12 +39,11 @@ pub(crate) fn along<'a>(
         to == (target.offset, 0)
     };
     let mut state = after.clone();
-    let can = narrow(&mut state, test, taken)?;
-    Ok(can.then_some(Cow::Owned(state)))
+    narrow(&mut state, test, taken).then_some(Cow::Owned(state))
 }
 
-/// Apply what `test` being `holds` says. False when that cannot be: `_narrow`.
-pub(crate) fn narrow(state: &mut State, test: &Test, holds: bool) -> Result<bool, Stop> {
+/// Apply what `test` being `holds` says. False when that cannot be.
+pub(crate) fn narrow(state: &mut State, test: &Test, holds: bool) -> bool {
     let (first, second, both) = match &test.what {
         Tested::Compared(comparison) => return compared(state, comparison, holds),
         Tested::Not(inner) => return narrow(state, inner, !holds),
@@ -56,108 +51,102 @@ pub(crate) fn narrow(state: &mut State, test: &Test, holds: bool) -> Result<bool
         Tested::Or(first, second) => (first, second, !holds),
     };
     if both {
-        return Ok(narrow(state, first, holds)? && narrow(state, second, holds)?);
+        return narrow(state, first, holds) && narrow(state, second, holds);
     }
     // One or the other: what holds is what both ways leave possible.
     let (mut one, mut other) = (state.clone(), state.clone());
     let ways = (
-        narrow(&mut one, first, holds)?,
-        narrow(&mut other, second, holds)?,
+        narrow(&mut one, first, holds),
+        narrow(&mut other, second, holds),
     );
     state.values = match ways {
-        (false, false) => return Ok(false),
+        (false, false) => return false,
         (true, false) => one.values,
         (false, true) => other.values,
-        (true, true) => State::join(&one, &other)?.values,
+        (true, true) => State::join(&one, &other).values,
     };
-    Ok(true)
+    true
 }
 
 /// Apply what a comparison of a place with a number says of the place.
-fn compared(state: &mut State, test: &Comparison, holds: bool) -> Result<bool, Stop> {
-    let Comparison {
-        opcode,
-        key,
-        number,
-        subject_first,
-        ..
-    } = *test;
+fn compared(state: &mut State, test: &Comparison, holds: bool) -> bool {
+    let key = test.key;
     if state.version(&key) != test.version {
-        return Ok(true);
+        return true;
     }
-    let equality = matches!(opcode, IntEqual | IntNotEqual);
-    if test.moved && !equality {
+    if test.moved && !matches!(test.opcode, IntEqual | IntNotEqual) {
         // An order test on a place plus a number says nothing simple once it can wrap.
-        return Ok(true);
+        return true;
     }
-    let bits = bits_of(key.size)?;
-    let full = mask(key.size)?;
-    let number = number as u128 & full;
-    let now = match state.values.get(&key).map(|now| &**now) {
-        Some(ValueSet::Stack(_)) => return Ok(true),
-        Some(ValueSet::Plain(now)) => now.clone(),
-        None => Plain::whole(bits)?,
+    let Some(whole) = bits_of(key.size).and_then(Plain::whole) else {
+        // Of a place wider than a plain number nothing is known, or can be.
+        return true;
     };
-    if matches!(opcode, IntSLess | IntSLessEqual)
-        && !(fits(number, bits - 1) && fits(now.high, bits - 1))
+    let number = test.number as u128 & whole.high;
+    let now = match state.values.get(&key).map(|now| &**now) {
+        Some(ValueSet::Stack(_)) => return true,
+        Some(ValueSet::Plain(now)) => now.clone(),
+        None => whole,
+    };
+    if matches!(test.opcode, IntSLess | IntSLessEqual)
+        && !(fits(number, now.bits - 1) && fits(now.high, now.bits - 1))
     {
         // Signed order is unsigned order while both sides are below the sign bit.
-        return Ok(true);
+        return true;
     }
-    let new = if equality {
-        if (opcode == IntEqual) == holds {
-            now.keep(Some(number), Some(number))?
+    let Some(left) = left_by(&now, test, number, holds) else {
+        return false;
+    };
+    if left != now || !state.values.contains_key(&key) {
+        narrow_to(state, key, left);
+    }
+    true
+}
+
+/// The numbers of `now` for which comparing with `number` comes out as `holds`.
+fn left_by(now: &Plain, test: &Comparison, number: u128, holds: bool) -> Option<Plain> {
+    if matches!(test.opcode, IntEqual | IntNotEqual) {
+        return if (test.opcode == IntEqual) == holds {
+            now.keep(Some(number), Some(number))
         } else {
-            now.without(number)?
-        }
-    } else {
-        let strict = matches!(opcode, IntLess | IntSLess);
-        // The numbers on the lower side of the bound end at `under`, and
-        // those on the upper side start at `over`. Either may be no number.
-        let lower_holds = subject_first == holds;
-        let bound_is_lower = strict != subject_first;
-        let (under, over) = if bound_is_lower {
-            (Some(number), number.checked_add(1))
-        } else {
-            (number.checked_sub(1), Some(number))
+            now.without(number)
         };
-        if lower_holds {
-            now.keep(Some(0), under)?
-        } else {
-            now.keep(over, Some(full))?
-        }
+    }
+    let strict = matches!(test.opcode, IntLess | IntSLess);
+    // The numbers on the lower side of the bound end at `under`, and
+    // those on the upper side start at `over`. Either may be no number.
+    let bound_is_lower = strict != test.subject_first;
+    let (under, over) = if bound_is_lower {
+        (Some(number), number.checked_add(1))
+    } else {
+        (number.checked_sub(1), Some(number))
     };
-    let Some(new) = new else {
-        return Ok(false);
-    };
-    if new != now || !state.values.contains_key(&key) {
-        let version = state.version(&key);
-        let listed = new.members.is_some();
-        let new = Rc::new(ValueSet::Plain(new));
-        state.values.insert(key, Rc::clone(&new));
-        if listed {
-            // Places that are this one plus nothing narrow with it.
-            let also: Vec<Key> = state
-                .same
-                .iter()
-                .filter(|(other, fact)| {
-                    fact.key == key && fact.version == version && other.size == key.size
-                })
-                .filter(|(_, fact)| fact.add == 0)
-                .map(|(other, _)| *other)
-                .collect();
-            for other in also {
-                state.values.insert(other, Rc::clone(&new));
-            }
+    if test.subject_first == holds {
+        now.keep(Some(0), under)
+    } else {
+        now.keep(over, Some(now.high))
+    }
+}
+
+/// Put these numbers in a place, and in every other that holds the same as it.
+fn narrow_to(state: &mut State, key: Key, left: Plain) {
+    let version = state.version(&key);
+    let listed = left.members.is_some();
+    let left = Rc::new(ValueSet::Plain(left));
+    state.values.insert(key, Rc::clone(&left));
+    if !listed {
+        return;
+    }
+    for (other, fact) in &state.same {
+        if (fact.key, fact.version, fact.add) == (key, version, 0) && other.size == key.size {
+            state.values.insert(*other, Rc::clone(&left));
         }
     }
-    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::TOO_WIDE;
     use crate::state::Same;
     use crate::testing::{constant, interval, memory, numbers, offsets, op, register};
     use ouro_core::Opcode::{self, Copy, IntLessEqual};
@@ -197,7 +186,7 @@ mod tests {
 
     fn narrowed(state: &State, test: &Test, holds: bool) -> Narrowed {
         let mut state = state.clone();
-        if narrow(&mut state, test, holds).expect("no stop") {
+        if narrow(&mut state, test, holds) {
             Narrowed::To(state.values.get(&place()).cloned())
         } else {
             Narrowed::Never
@@ -288,8 +277,8 @@ mod tests {
             subject_first: true,
             moved: false,
         };
-        assert_eq!(compared(&mut state.clone(), &top, false), Ok(false));
-        assert_eq!(compared(&mut state, &top, true), Ok(true));
+        assert!(!compared(&mut state.clone(), &top, false));
+        assert!(compared(&mut state, &top, true));
     }
 
     #[test]
@@ -343,10 +332,7 @@ mod tests {
         // An interval that is written down and does not change stays as it is.
         let written = holding(Some(interval(8, 1, 0, 255)));
         let mut state = written.clone();
-        assert_eq!(
-            narrow(&mut state, &test(IntEqual, 7, true), false),
-            Ok(true)
-        );
+        assert!(narrow(&mut state, &test(IntEqual, 7, true), false));
         let (was, is) = (&written.values[&place()], &state.values[&place()]);
         assert!(Rc::ptr_eq(was, is));
     }
@@ -405,7 +391,7 @@ mod tests {
             add: 0,
         };
         state.same.insert(other, elsewhere);
-        assert_eq!(narrow(&mut state, &test(IntLess, 6, true), true), Ok(true));
+        assert!(narrow(&mut state, &test(IntLess, 6, true), true));
         let keys: Vec<Key> = state.values.keys().copied().collect();
         assert_eq!(keys, [place(), copy]);
         assert!(Rc::ptr_eq(&state.values[&place()], &state.values[&copy]));
@@ -413,7 +399,7 @@ mod tests {
         // A narrowing that changes nothing writes nothing.
         let mut state = holding(Some(numbers(&[1, 5], 8)));
         state.same.insert(copy, fact(1, 0));
-        assert_eq!(narrow(&mut state, &test(IntLess, 6, true), true), Ok(true));
+        assert!(narrow(&mut state, &test(IntLess, 6, true), true));
         assert_eq!(state.values.len(), 1);
         // An interval narrows alone.
         let word = Key::of(&register(PLACE, 2));
@@ -434,7 +420,7 @@ mod tests {
             subject_first: true,
             moved: false,
         });
-        assert_eq!(narrow(&mut state, &order, true), Ok(true));
+        assert!(narrow(&mut state, &order, true));
         assert_eq!(state.values.len(), 1);
         assert_eq!(state.values[&word], interval(16, 1, 0, 2999));
     }
@@ -481,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn a_comparison_of_a_place_wider_than_the_twin_holds_stops_it() {
+    fn a_comparison_of_a_place_wider_than_a_number_says_nothing() {
         let wide = Key::of(&register(PLACE, 32));
         let mut state = State::default();
         state.set(wide, None);
@@ -493,7 +479,8 @@ mod tests {
             subject_first: true,
             moved: false,
         };
-        assert_eq!(compared(&mut state, &test, true), Err(TOO_WIDE));
+        assert!(compared(&mut state, &test, true) && compared(&mut state, &test, false));
+        assert!(state.values.is_empty());
     }
 
     fn graph_of(ops: Vec<ouro_sleigh::pcode::PcodeOp>, successors: &[(u64, u64)]) -> Graph {
@@ -512,7 +499,8 @@ mod tests {
         let mut state = State::default();
         state.set(place(), Some(numbers(&[1, 9], 8)));
         let mut sets = crate::testing::sets(&told, &mut table);
-        sets.node(&graph.nodes[0], &state).expect("no stop")
+        let after = sets.node(&graph.nodes[0], &state);
+        after.expect("an answer")
     }
 
     #[test]
@@ -522,9 +510,9 @@ mod tests {
         let branch = op(CBranch, None, &[memory(0x60, 8), flag]);
         let graph = graph_of(vec![less, branch], &[(0x60, 0), (0x48, 0)]);
         let after = tested(&graph);
-        let taken = along(&graph, &graph.nodes[0], &after, 3).expect("no stop");
+        let taken = along(&graph, &graph.nodes[0], &after, 3);
         assert_eq!(taken.expect("can be").values[&place()], numbers(&[1], 8));
-        let fallen = along(&graph, &graph.nodes[0], &after, 2).expect("no stop");
+        let fallen = along(&graph, &graph.nodes[0], &after, 2);
         assert_eq!(fallen.expect("can be").values[&place()], numbers(&[9], 8));
     }
 
@@ -536,9 +524,9 @@ mod tests {
         let branch = op(CBranch, None, &[constant(2, 4), flag]);
         let graph = graph_of(vec![less, branch], &[(0x40, 3), (0x48, 0)]);
         let after = tested(&graph);
-        let taken = along(&graph, &graph.nodes[0], &after, 1).expect("no stop");
+        let taken = along(&graph, &graph.nodes[0], &after, 1);
         assert_eq!(taken.expect("can be").values[&place()], numbers(&[1], 8));
-        let fallen = along(&graph, &graph.nodes[0], &after, 2).expect("no stop");
+        let fallen = along(&graph, &graph.nodes[0], &after, 2);
         assert_eq!(fallen.expect("can be").values[&place()], numbers(&[9], 8));
     }
 
@@ -549,16 +537,8 @@ mod tests {
         let branch = op(CBranch, None, &[memory(0x60, 8), flag]);
         let graph = graph_of(vec![less, branch], &[(0x60, 0), (0x48, 0)]);
         let after = tested(&graph);
-        assert!(
-            along(&graph, &graph.nodes[0], &after, 3)
-                .expect("no stop")
-                .is_none()
-        );
-        assert!(
-            along(&graph, &graph.nodes[0], &after, 2)
-                .expect("no stop")
-                .is_some()
-        );
+        assert!(along(&graph, &graph.nodes[0], &after, 3).is_none());
+        assert!(along(&graph, &graph.nodes[0], &after, 2).is_some());
     }
 
     #[test]
@@ -570,7 +550,7 @@ mod tests {
             let graph = graph_of(ops, successors);
             let after = tested(&graph);
             let place_of = graph.nodes[0].successors[0];
-            let carried = along(&graph, &graph.nodes[0], &after, place_of).expect("no stop");
+            let carried = along(&graph, &graph.nodes[0], &after, place_of);
             matches!(carried, Some(Cow::Borrowed(_)))
         };
         let two = [(0x60, 0), (0x48, 0)];
@@ -584,16 +564,5 @@ mod tests {
         assert!(carried(vec![copy, branch.clone()], &two));
         // With all of them it is narrowed.
         assert!(!carried(vec![less, branch], &two));
-    }
-
-    #[test]
-    fn a_branch_with_no_condition_stops_the_twin() {
-        let branch = op(CBranch, None, &[memory(0x60, 8)]);
-        let graph = graph_of(vec![branch], &[(0x60, 0), (0x48, 0)]);
-        let after = tested(&graph);
-        assert_eq!(
-            along(&graph, &graph.nodes[0], &after, 3).err(),
-            Some(crate::TOO_FEW)
-        );
     }
 }

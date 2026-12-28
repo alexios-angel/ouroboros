@@ -1,8 +1,8 @@
-//! What is known at one point of a function: `State` of `analysis/vsa.py`.
+//! What is known at one point of a function.
 //!
-//! The four maps keep their keys in the order they were put in, as a Python
-//! dictionary does. That order is part of the answer: the low part of a
-//! wider place is the first such place in it.
+//! The four maps keep their keys in the order they were put in. That order is
+//! part of the answer: the low part of a wider place is the first such place
+//! in it.
 
 use ouro_core::Opcode;
 use std::rc::Rc;
@@ -11,23 +11,18 @@ use indexmap::IndexMap;
 use ouro_sleigh::pcode::Varnode;
 use rustc_hash::FxBuildHasher;
 
-use crate::Stop;
 use crate::value_set::ValueSet;
 
 /// A map that keeps its keys in the order they were put in.
 pub type Map<K, V> = IndexMap<K, V, FxBuildHasher>;
 
-/// The space of a slot in the function's own stack frame. The Python names
-/// it `"stack"`; no language has this many spaces.
+/// The space of a slot in the function's own stack frame. No language has
+/// this many spaces.
 pub const STACK: u32 = u32::MAX;
 
-/// A test nested deeper than this is left to the Python, which follows one
-/// about ten times as deep before it fails.
+/// A test nested deeper than this is not noted. One is followed a call for
+/// each level, and a hostile program must not run out of stack that way.
 const DEEPEST: u32 = 100;
-
-/// An address or an offset from the stack pointer that 64 bits do not hold.
-pub(crate) const FAR: Stop = Stop("an address or an offset that 64 bits do not hold");
-const TOO_DEEP: Stop = Stop("a test nested deeper than the twin follows");
 
 /// A place: a register, a temporary, some bytes of memory, or a slot of the
 /// stack frame when the space is [`STACK`].
@@ -53,28 +48,24 @@ impl Key {
         }
     }
 
-    /// The slot of `size` bytes at `offset` from the entry stack pointer.
-    ///
-    /// # Errors
-    ///
-    /// When 64 bits do not hold the offset.
-    pub fn slot(offset: i128, size: u32) -> Result<Self, Stop> {
-        let offset = i128::from(i64::try_from(offset).map_err(|_| FAR)?);
-        Ok(Self {
+    /// The slot of `size` bytes at `offset` from the entry stack pointer,
+    /// when 64 bits hold the offset.
+    #[must_use]
+    pub fn slot(offset: i128, size: u32) -> Option<Self> {
+        let offset = i64::try_from(offset).ok()?.into();
+        Some(Self {
             space: STACK,
             offset,
             size,
         })
     }
 
-    /// The `size` bytes of memory at `address`, in the space `ram`.
-    ///
-    /// # Errors
-    ///
-    /// When 64 bits do not hold the address.
-    pub fn memory(ram: u32, address: u128, size: u32) -> Result<Self, Stop> {
-        let offset = i128::from(u64::try_from(address).map_err(|_| FAR)?);
-        Ok(Self {
+    /// The `size` bytes of memory at `address`, in the space `ram`, when 64
+    /// bits hold the address.
+    #[must_use]
+    pub fn memory(ram: u32, address: u128, size: u32) -> Option<Self> {
+        let offset = u64::try_from(address).ok()?.into();
+        Some(Self {
             space: ram,
             offset,
             size,
@@ -149,21 +140,17 @@ impl Test {
         })
     }
 
-    /// The opposite of `inner`.
-    ///
-    /// # Errors
-    ///
-    /// When the test would nest deeper than the twin follows.
-    pub fn not(inner: &Rc<Self>) -> Result<Rc<Self>, Stop> {
+    /// The opposite of `inner`. None when the test would nest too deep to
+    /// follow.
+    #[must_use]
+    pub fn not(inner: &Rc<Self>) -> Option<Rc<Self>> {
         Self::nested(inner.depth, Tested::Not(Rc::clone(inner)))
     }
 
     /// `first` and `second` together: both hold, or with `either` one does.
-    ///
-    /// # Errors
-    ///
-    /// When the test would nest deeper than the twin follows.
-    pub fn pair(either: bool, first: &Rc<Self>, second: &Rc<Self>) -> Result<Rc<Self>, Stop> {
+    /// None when the test would nest too deep to follow.
+    #[must_use]
+    pub fn pair(either: bool, first: &Rc<Self>, second: &Rc<Self>) -> Option<Rc<Self>> {
         let (one, other) = (Rc::clone(first), Rc::clone(second));
         let what = if either {
             Tested::Or(one, other)
@@ -173,12 +160,9 @@ impl Test {
         Self::nested(first.depth.max(second.depth), what)
     }
 
-    fn nested(inside: u32, what: Tested) -> Result<Rc<Self>, Stop> {
-        if inside >= DEEPEST {
-            return Err(TOO_DEEP);
-        }
+    fn nested(inside: u32, what: Tested) -> Option<Rc<Self>> {
         let depth = inside + 1;
-        Ok(Rc::new(Self { depth, what }))
+        (depth <= DEEPEST).then(|| Rc::new(Self { depth, what }))
     }
 }
 
@@ -204,13 +188,13 @@ impl State {
     }
 
     /// Whether the two states hold the same values. It is all the engine
-    /// asks of two states: the Python's `State.__eq__`.
+    /// asks of two states.
     #[must_use]
     pub fn same_values(&self, other: &Self) -> bool {
         self.values == other.values
     }
 
-    /// Write `value` to `key`, or that nothing is known of it: `_set`.
+    /// Write `value` to `key`, or that nothing is known of it.
     pub fn set(&mut self, key: Key, value: Option<Rc<ValueSet>>) {
         // A write spoils whatever overlaps it.
         self.values
@@ -229,16 +213,13 @@ impl State {
         self.values.retain(|key, _| key.space != ram);
     }
 
-    /// What holds whichever of two ways a point was reached: `_join`.
-    ///
-    /// # Errors
-    ///
-    /// When two sets of stack offsets are too many together to list.
-    pub fn join(a: &Self, b: &Self) -> Result<Self, Stop> {
+    /// What holds whichever of two ways a point was reached.
+    #[must_use]
+    pub fn join(a: &Self, b: &Self) -> Self {
         let mut values = Map::with_capacity_and_hasher(a.values.len(), FxBuildHasher);
         for (key, one) in &a.values {
             if let Some(other) = b.values.get(key)
-                && let Some(joined) = ValueSet::join(one, other)?
+                && let Some(joined) = ValueSet::join(one, other)
             {
                 values.insert(*key, joined);
             }
@@ -270,16 +251,16 @@ impl State {
             .filter(|(key, fact)| b.tests.get(*key) == Some(*fact))
             .map(|(key, fact)| (*key, Rc::clone(fact)))
             .collect();
-        Ok(Self {
+        Self {
             values,
             versions,
             same,
             tests,
-        })
+        }
     }
 
     /// Give up anything still changing after many visits, so that the solve
-    /// ends: `_widen`.
+    /// ends.
     #[must_use]
     pub fn widen(old: &Self, mut new: Self) -> Self {
         new.values
@@ -390,12 +371,12 @@ mod tests {
     fn slots_and_memory_take_what_64_bits_hold() {
         let slot = Key::slot(-8, 4).expect("a slot");
         assert_eq!((slot.space, slot.offset, slot.size), (STACK, -8, 4));
-        assert_eq!(Key::slot(i128::from(i64::MAX) + 1, 4), Err(FAR));
-        assert_eq!(Key::slot(i128::from(i64::MIN) - 1, 4), Err(FAR));
+        assert_eq!(Key::slot(i128::from(i64::MAX) + 1, 4), None);
+        assert_eq!(Key::slot(i128::from(i64::MIN) - 1, 4), None);
         let cell = Key::memory(3, 0x1000, 8).expect("a cell");
         assert_eq!((cell.space, cell.offset, cell.size), (3, 0x1000, 8));
-        assert!(Key::memory(3, u128::from(u64::MAX), 8).is_ok());
-        assert_eq!(Key::memory(3, u128::from(u64::MAX) + 1, 8), Err(FAR));
+        assert!(Key::memory(3, u128::from(u64::MAX), 8).is_some());
+        assert_eq!(Key::memory(3, u128::from(u64::MAX) + 1, 8), None);
     }
 
     #[test]
@@ -407,12 +388,12 @@ mod tests {
         a.set(shared, Some(plain(&[1])));
         b.set(shared, Some(plain(&[2])));
         b.set(theirs, Some(plain(&[2])));
-        let joined = State::join(&a, &b).expect("no stop");
+        let joined = State::join(&a, &b);
         assert_eq!(keys(&joined.values), [shared]);
         assert_eq!(joined.values[&shared], plain(&[1, 2]));
         // Sets of two kinds do not join, and the place is then not known.
         b.set(shared, Some(offset(0)));
-        assert!(State::join(&a, &b).expect("no stop").values.is_empty());
+        assert!(State::join(&a, &b).values.is_empty());
     }
 
     #[test]
@@ -428,7 +409,7 @@ mod tests {
         b.set(first, None);
         b.set(first, None);
         b.set(first, None);
-        let joined = State::join(&a, &b).expect("no stop");
+        let joined = State::join(&a, &b);
         let counted: Vec<(Key, u64)> = joined.versions.into_iter().collect();
         assert_eq!(counted, [(first, 3), (second, 2), (third, 1)]);
     }
@@ -451,7 +432,7 @@ mod tests {
         b.same.insert(unlike, fact(8));
         b.tests.insert(alike, comparison(5));
         b.tests.insert(unlike, comparison(6));
-        let joined = State::join(&a, &b).expect("no stop");
+        let joined = State::join(&a, &b);
         assert_eq!(keys(&joined.same), [alike]);
         assert_eq!(keys(&joined.tests), [alike]);
     }
@@ -496,9 +477,9 @@ mod tests {
         for _ in 1..DEEPEST {
             test = Test::not(&test).expect("not too deep yet");
         }
-        assert_eq!(Test::not(&test), Err(TOO_DEEP));
-        assert_eq!(Test::pair(false, &comparison(5), &test), Err(TOO_DEEP));
-        assert_eq!(Test::pair(true, &test, &comparison(5)), Err(TOO_DEEP));
+        assert_eq!(Test::not(&test), None);
+        assert_eq!(Test::pair(false, &comparison(5), &test), None);
+        assert_eq!(Test::pair(true, &test, &comparison(5)), None);
         let both = Test::pair(false, &comparison(5), &comparison(6)).expect("two deep");
         assert!(matches!(both.what, Tested::And(..)));
         let either = Test::pair(true, &comparison(5), &comparison(6)).expect("two deep");

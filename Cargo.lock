@@ -397,6 +397,7 @@ dependencies = [
  "num-integer",
  "ouro-core",
  "ouro-sleigh",
+ "proptest",
  "ruint",
  "rustc-hash",
  "smallvec",

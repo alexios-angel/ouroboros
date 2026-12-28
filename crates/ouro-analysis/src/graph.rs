@@ -1,13 +1,16 @@
-//! The p-code of one function as a graph: `Graph` of
-//! `analysis/dataflow/graph.py`, as far as the value sets ask it.
+//! The p-code of one function as a graph.
 //!
-//! The Python builds the graph from the project file, and hands it over
-//! node by node. A node is a straight run of operations inside one
-//! instruction; its label is the instruction's address and the index of its
-//! first operation.
+//! A node is a straight run of operations inside one instruction; its label
+//! is the instruction's address and the index of its first operation. So a
+//! branch inside an instruction is an edge like any other.
 
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
+
+use ouro_core::Opcode::{
+    BoolAnd, BoolOr, BranchInd, CBranch, Call, CallOther, IntAdd, IntEqual, IntLess, IntLessEqual,
+    IntNotEqual, IntSLess, IntSLessEqual, IntSub, Load, Store,
+};
 
 use crate::Stop;
 use crate::state::STACK;
@@ -15,10 +18,11 @@ use crate::state::STACK;
 /// A node's label: an instruction's address and an operation's index in it.
 pub type Point = (u64, u64);
 
-const TWICE: Stop = Stop("two nodes of one label");
-const NO_NODE: Stop = Stop("an entry or a successor that is no node");
-const NO_BYTES: Stop = Stop("a place of no bytes");
-const NO_SPACE: Stop = Stop("a place in a space the twin keeps for the stack");
+const TWICE: Stop = Stop::Malformed("two nodes have one label");
+const NO_NODE: Stop = Stop::Malformed("its entry or a successor is no node");
+const NO_BYTES: Stop = Stop::Malformed("a place has no bytes");
+const NO_SPACE: Stop = Stop::Malformed("a place is in the space kept for the stack");
+const TOO_FEW: Stop = Stop::Malformed("an operation has too few inputs");
 
 /// A straight run of operations.
 #[derive(Debug)]
@@ -27,23 +31,44 @@ pub struct Node {
     pub label: Point,
     /// Its operations.
     pub ops: Vec<PcodeOp>,
-    /// Where control can go next: places in [`Graph::nodes`], in the order
-    /// the Python has them.
+    /// Where control can go next: places in [`Graph::nodes`].
     pub successors: Vec<usize>,
 }
 
 /// One function's nodes.
 #[derive(Debug)]
 pub struct Graph {
-    /// The nodes, in the order the Python's dictionary has them.
+    /// The nodes, in the order they were given.
     pub nodes: Vec<Node>,
     /// The place in `nodes` of the node the function is entered at.
     pub entry: usize,
 }
 
-/// Whether the twin can hold this place. The Python fails on arithmetic
-/// with a place of no bytes; where it would not get that far, stopping is
-/// still right.
+/// How many inputs of an operation a solve looks at without asking whether
+/// they are there.
+fn needed(op: &PcodeOp) -> usize {
+    match op.opcode {
+        Store => 3,
+        CBranch => 2,
+        Call | BranchInd => 1,
+        // Nothing asks what such an operation reads.
+        CallOther => 0,
+        _ if op.output.is_none() => 0,
+        Load | IntAdd | IntSub | BoolAnd | BoolOr | IntEqual | IntNotEqual | IntLess
+        | IntLessEqual | IntSLess | IntSLessEqual => 2,
+        _ => 1,
+    }
+}
+
+/// Whether a solve can hold what an operation names.
+fn well_formed(op: &PcodeOp) -> Result<(), Stop> {
+    if op.inputs.len() < needed(op) {
+        return Err(TOO_FEW);
+    }
+    op.output.iter().chain(&op.inputs).try_for_each(held)
+}
+
+/// Whether a solve can hold this place.
 fn held(varnode: &Varnode) -> Result<(), Stop> {
     if varnode.size == 0 {
         return Err(NO_BYTES);
@@ -60,18 +85,15 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// When two nodes have one label, the entry or a successor is no node
-    /// (the Python fails when it orders such a graph), or an operation
-    /// names a place the twin does not hold.
+    /// When two nodes have one label, the entry or a successor is no node,
+    /// or an operation has too few inputs or names a place there cannot be.
     pub fn new(told: Vec<(Point, Vec<PcodeOp>, Vec<Point>)>, entry: Point) -> Result<Self, Stop> {
         let mut places = FxHashMap::default();
         for (place, (label, ops, _)) in told.iter().enumerate() {
             if places.insert(*label, place).is_some() {
                 return Err(TWICE);
             }
-            for op in ops {
-                op.output.iter().chain(&op.inputs).try_for_each(held)?;
-            }
+            ops.iter().try_for_each(well_formed)?;
         }
         let place_of = |label: &Point| places.get(label).copied().ok_or(NO_NODE);
         let entry = place_of(&entry)?;
@@ -90,7 +112,7 @@ impl Graph {
     }
 
     /// Each node's place in reverse post-order from the entry, or none for
-    /// a node the entry does not lead to: `order`, turned round.
+    /// a node the entry does not lead to.
     #[must_use]
     pub fn ranks(&self) -> Vec<Option<usize>> {
         let mut seen = vec![false; self.nodes.len()];
@@ -182,7 +204,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_graph_the_python_fails_on_is_not_held() {
+    fn what_is_no_graph_is_malformed() {
         let twice = vec![bare((0, 0), &[]), bare((0, 0), &[])];
         assert_eq!(Graph::new(twice, (0, 0)).err(), Some(TWICE));
         let nowhere = vec![bare((0, 0), &[(9, 0)])];
@@ -192,7 +214,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_place_the_twin_does_not_hold_stops_it() {
+    fn a_place_there_cannot_be_is_malformed() {
         let node = |op| vec![((0, 0), vec![op], Vec::new())];
         let fine = node(copy(register(0, 8), register(8, 8)));
         assert!(Graph::new(fine, (0, 0)).is_ok());
@@ -206,5 +228,42 @@ pub(crate) mod tests {
         assert_eq!(Graph::new(reads_it, (0, 0)).err(), Some(NO_SPACE));
         let writes_it = node(copy(stack, register(0, 8)));
         assert_eq!(Graph::new(writes_it, (0, 0)).err(), Some(NO_SPACE));
+    }
+
+    #[test]
+    fn an_operation_has_the_inputs_a_solve_reads() {
+        let with = |opcode, output, count: u64| {
+            let inputs: Vec<Varnode> = (0..count).map(|at| register(8 * at, 8)).collect();
+            let inputs = Inputs::from_slice(&inputs);
+            let op = PcodeOp {
+                opcode,
+                output,
+                inputs,
+            };
+            Graph::new(vec![((0, 0), vec![op], Vec::new())], (0, 0)).err()
+        };
+        let out = Some(register(0x100, 8));
+        let least = [
+            (Store, None, 3),
+            (CBranch, None, 2),
+            (BranchInd, None, 1),
+            (Call, None, 1),
+            (Load, out, 2),
+            (IntAdd, out, 2),
+            (IntSub, out, 2),
+            (BoolAnd, out, 2),
+            (BoolOr, out, 2),
+            (IntEqual, out, 2),
+            (IntSLess, out, 2),
+            (Copy, out, 1),
+        ];
+        for (opcode, output, count) in least {
+            assert_eq!(with(opcode, output, count), None, "{opcode:?}");
+            let fewer = with(opcode, output, count - 1);
+            assert_eq!(fewer, Some(TOO_FEW), "{opcode:?}");
+        }
+        // Without a result nothing asks what the operation read.
+        assert_eq!(with(CallOther, out, 0), None);
+        assert_eq!(with(IntAdd, None, 0), None);
     }
 }

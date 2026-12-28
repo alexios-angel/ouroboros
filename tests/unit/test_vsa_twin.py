@@ -1,56 +1,38 @@
-"""The compiled value sets against the Python's: the same state before every node.
+"""The value sets of one function: the state before every node, and where its jumps go.
 
-`jump_targets` has the twin solve a function where it can. Here both solve it, and the
-twin must leave before every node the state `ValueSets` leaves: each place with its set,
-how often each was written, what is known to hold what, and what each truth value was
-computed from, all in the Python's order. It must find the same jumps.
+What a solve gives of each function of the corpus, and of thousands made by a seeded
+generator, is held to a record. It was made while the solver in Python was there still,
+which commit 40cb0b798230 has last, and which gave the same.
 
-Functions put together by hand, and thousands made by a seeded generator, stand for
-what no function of the corpus does. What the Python fails on the twin must leave to
-it, and it may leave to it a number it has no room for.
+Functions put together by hand, with a language and a program made up for them, stand
+for what no function of the corpus does.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
-from itertools import pairwise
+from collections.abc import Iterable
+from itertools import batched, pairwise
+from math import gcd
 from pathlib import Path
 from random import Random
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.answers import recorded
 from tests.support import corpus_functions
 
-from ouroboros.analysis.dataflow import engine
+from ouroboros import _ouro
 from ouroboros.analysis.dataflow.graph import Graph, Node, Point, function_graph
-from ouroboros.analysis.vsa import EXACT, Known, State, ValueSet, ValueSets, jump_targets
-from ouroboros.core import native
+from ouroboros.analysis.vsa import Known, jump_targets
 from ouroboros.sleigh.types import CONST_SPACE, OPCODE_NUMBERS, OPCODES, RawPcodeOp, Varnode
 
-# How the twin starts the reason it leaves a function to the Python for.
-LEFT = "left to the Python: "
-# A number the twin has no room for, which the Python holds.
-TOO_WIDE = "a number of more than sixteen bytes"
-NOT_HELD = "the Python answered what the twin does not hold"
-FAR = "an address or an offset that 64 bits do not hold"
-TOO_MANY_OFFSETS = "more stack offsets than a set lists"
-NO_ROOM = (TOO_WIDE, NOT_HELD, FAR, TOO_MANY_OFFSETS)
-# An operation as no instruction has one. The twin leaves the function to the Python for
-# it wherever it stands; the Python fails on it where a solve gets to it, or not at all.
-NO_BYTES = "a place of no bytes"
-TOO_MANY = "a computation of more than two inputs"
-NAMELESS = "an operation of a number that names none"
-NO_INSTRUCTION = (NO_BYTES, TOO_MANY, NAMELESS)
-# What else the twin says it leaves a function to the Python for.
-NO_NODE = "an entry or a successor that is no node"
-TOO_FEW = "an operation with fewer inputs than it reads"
-NOT_TWO = "a comparison of other than two inputs"
-NO_SUCH_SPACE = "a place in a space the language does not have"
-STACKS_SPACE = "a place in a space the twin keeps for the stack"
-UNREAD = "a graph or a language the twin does not read"
-TOO_DEEP = "a test nested deeper than the twin follows"
+KEPT = recorded("value_sets")
+# Above this many members a set is kept as an interval.
+EXACT = 1024
+# How often a node is visited before its state is given up.
+VISITS = 40
 
 # The spaces of a language made up for these tests; the last has its highest byte first.
 UNIQUE, RAM, REGISTER, BIG = 2, 3, 4, 5
@@ -66,24 +48,10 @@ RESULT = Varnode(REGISTER, 0x28, 8)
 FLAGS = [Varnode(REGISTER, 0x200 + at, 1) for at in range(3)]
 FLAG = FLAGS[0]
 TEMPORARY = Varnode(UNIQUE, 0x100, 8)
-# Registers of sixteen bytes, the widest number the twin holds, and of thirty-two.
+# Registers of sixteen bytes, the widest number a solve holds, and of thirty-two.
 WIDE, VAST = Varnode(REGISTER, 0x40, 16), Varnode(REGISTER, 0x80, 32)
 
 Told = tuple[Point, list[RawPcodeOp], list[Point]]
-
-
-def twin() -> Any:
-    compiled = native.twin("valuesets")
-    assert compiled is not None
-    return compiled
-
-
-@pytest.fixture(autouse=True)
-def no_fault_of_the_twins_own() -> Iterator[None]:
-    """The twin counts each fault of its own, and nothing here may be one."""
-    before = twin().value_sets_counts()[2]
-    yield
-    assert twin().value_sets_counts()[2] == before
 
 
 class Program:
@@ -167,9 +135,13 @@ def graph_of(*nodes: Told, entry: Point | None = None) -> Graph:
     return Graph(nodes[0][0] if entry is None else entry, made, [])
 
 
+# Where a function of one node goes on, with nothing there.
+AFTER = (CODE + 4, 0)
+
+
 def lone(*ops: RawPcodeOp) -> Graph:
-    """A function of one node."""
-    return graph_of(((CODE, 0), list(ops), []))
+    """A function of one node, and an empty one after it."""
+    return graph_of(((CODE, 0), list(ops), [AFTER]), (AFTER, [], []))
 
 
 # Where the first node of a function that branches leads.
@@ -181,79 +153,47 @@ def branching(*ops: RawPcodeOp) -> Graph:
     return graph_of(((CODE, 0), list(ops), WAYS), (WAYS[0], [], []), (WAYS[1], [], []))
 
 
-def handed(graph: Graph) -> list[Told]:
-    """A graph as `jump_targets` hands it to the twin."""
-    return [(label, node.ops, node.successors) for label, node in graph.nodes.items()]
+def numbers(listed: Iterable[int], bits: int = 64, stack: bool = False) -> tuple[Any, ...]:
+    """The set of these numbers, as a solve describes one."""
+    members = sorted(listed)
+    low = members[0]
+    stride = gcd(*(member - low for member in members))
+    return (bits, stride, low, members[-1], members, stack)
 
 
-def spelled_set(one: ValueSet) -> tuple[object, ...]:
-    members = None if one.members is None else sorted(one.members)
-    return (one.bits, one.stride, one.low, one.high, members, one.stack)
+class Solved:
+    """What a solve gives of a function: its jumps, and the state before each node."""
+
+    def __init__(self, analysis: Any, graph: Graph) -> None:
+        self.asked = [(label, node.ops, node.successors) for label, node in graph.nodes.items()]
+        known = Known(analysis)
+        self.jumps, states = _ouro.value_sets(self.asked, graph.entry, known, states=True)
+        # Asked for the jumps alone, it finds the same and describes no state.
+        alone = _ouro.value_sets(self.asked, graph.entry, known, states=False)
+        assert alone == (self.jumps, None)
+        self.before = dict(zip(graph.nodes, states, strict=True))
+        self.graph = graph
+
+    def at(self, label: Point, place: Varnode) -> tuple[Any, ...] | None:
+        """What `place` can hold before the node at `label`, where that is known."""
+        return dict(self.before[label][0]).get(tuple(place))
 
 
-def spelled_test(test: tuple[Any, ...]) -> tuple[object, ...]:
-    if test[0] == "cmp":
-        _, name, key, version, number, first, moved = test
-        return ("cmp", OPCODE_NUMBERS[name], tuple(key), version, number, first, moved)
-    return (test[0], *map(spelled_test, test[1:]))
-
-
-def spelled(state: State) -> tuple[object, ...]:
-    """A state as the twin describes one: each of its dictionaries as its items, in order."""
-    return (
-        [(tuple(key), spelled_set(one)) for key, one in state.values.items()],
-        [(tuple(key), count) for key, count in state.versions.items()],
-        [
-            (tuple(key), (tuple(base), version, add))
-            for key, (base, version, add) in state.same.items()
-        ],
-        [(tuple(key), spelled_test(test)) for key, test in state.tests.items()],
-    )
-
-
-def asked(analysis: Any, graph: Graph, states: bool = True) -> Any:
-    """What the twin answers for `graph`: the jumps and the states, or why it leaves it."""
-    answer = twin().value_sets(handed(graph), graph.entry, Known(analysis), states)
-    assert not isinstance(answer, str) or answer.startswith(LEFT), answer
-    return answer
-
-
-def same_states(graph: Graph, sets: ValueSets, answer: Any, which: str = "") -> None:
-    """Require of the twin's answer the state the Python has before every node, and its jumps."""
-    jumps, before = answer
-    for label, state in zip(graph.nodes, before, strict=True):
-        expected = spelled(sets.before[label]) if label in sets.before else None
-        assert state == expected, f"{which} before {label[0]:#x}.{label[1]}"
-    assert jumps == sets.candidates(), which
-
-
-def agreed(analysis: Any, graph: Graph) -> ValueSets:
-    """The Python's solve of `graph`, which the twin must have solved the same."""
-    answer = asked(analysis, graph)
-    assert not isinstance(answer, str), answer
-    sets = ValueSets(analysis, graph)
-    same_states(graph, sets, answer)
-    # Asked for the jumps alone, the twin finds the same and describes no state.
-    assert asked(analysis, graph, states=False) == (answer[0], None)
-    # `jump_targets` asks the twin, and makes of its answer what the Python makes of its own.
-    solved = twin().value_sets_counts()[0]
-    assert jump_targets(analysis, graph) == sets.jump_targets()
-    assert twin().value_sets_counts()[0] == solved + 1
-    return sets
-
-
-def note(seen: Counter[str], graph: Graph, sets: ValueSets) -> None:
+def note(seen: Counter[str], solved: Solved) -> None:
     """Count what a solve held, so that a test can say its functions held every kind."""
     seen["functions"] += 1
-    seen["nodes nothing leads to"] += len(graph.nodes) - len(sets.before)
-    seen["jumps"] += len(sets.candidates())
-    for state in sets.before.values():
-        for one in state.values.values():
-            kind = "offsets" if one.stack else "numbers"
-            seen[f"{kind} {'listed' if one.members is not None else 'as an interval'}"] += 1
-        seen["places that hold another's value"] += len(state.same)
-        seen["of them moved"] += sum(bool(add) for _, _, add in state.same.values())
-        for test in state.tests.values():
+    seen["jumps"] += len(solved.jumps)
+    for state in solved.before.values():
+        if state is None:
+            seen["nodes nothing leads to"] += 1
+            continue
+        values, _, same, tests = state
+        for _, (*_, members, stack) in values:
+            kind = "offsets" if stack else "numbers"
+            seen[f"{kind} {'listed' if members is not None else 'as an interval'}"] += 1
+        seen["places that hold another's value"] += len(same)
+        seen["of them moved"] += sum(bool(add) for _, (_, _, add) in same)
+        for _, test in tests:
             seen[f"tests: {test[0]}"] += 1
 
 
@@ -272,21 +212,13 @@ HELD = (
 )
 
 
-def test_every_function_of_the_corpus_is_solved_as_the_python_solves_it(tmp_path: Path) -> None:
+def test_every_function_of_the_corpus_is_solved_as_recorded(tmp_path: Path) -> None:
     seen: Counter[str] = Counter()
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
-        graph = function_graph(analysis, entry)
-        answer = asked(analysis, graph)
-        if isinstance(answer, str):
-            assert answer.removeprefix(LEFT) in NO_ROOM, (hex(entry), answer)
-            seen["left"] += 1
-            continue
-        sets = ValueSets(analysis, graph)
-        same_states(graph, sets, answer)
-        assert jump_targets(analysis, graph) == sets.jump_targets()
-        note(seen, graph, sets)
-    assert seen["functions"] > 500 and seen["left"] * 50 <= seen["functions"], seen
-    assert all(seen[kind] for kind in HELD), seen
+        solved = Solved(analysis, function_graph(analysis, entry))
+        KEPT.hold(solved.asked, (solved.jumps, solved.before))
+        note(seen, solved)
+    assert seen["functions"] > 500 and all(seen[kind] for kind in HELD), seen
 
 
 # What the generator below makes its functions of. A place is there as often as it is
@@ -444,43 +376,29 @@ def generated(random: Random) -> Graph:
     return graph_of(*nodes, entry=entry)
 
 
-def test_functions_made_by_a_generator_are_solved_as_the_python_solves_them(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def answer_for(analysis: Any, graph: Graph, seen: Counter[str]) -> tuple[Any, ...] | None:
+    """What a solve gives of a function. None for one with an operation no instruction has."""
+    try:
+        solved = Solved(analysis, graph)
+    except _ouro.IrError:
+        seen["malformed"] += 1
+        return None
+    note(seen, solved)
+    return solved.jumps, solved.before
+
+
+def test_functions_made_by_a_generator_are_solved_as_recorded() -> None:
     analysis, seen = made_up(ENTRIES), Counter[str]()
-    widen = ValueSets._widen
-
-    def counting(old: State, new: State) -> State:
-        seen["states given up"] += 1
-        return widen(old, new)
-
-    monkeypatch.setattr(ValueSets, "_widen", staticmethod(counting))
-    for seed in range(GENERATED):
-        graph = generated(Random(seed))
-        answer = asked(analysis, graph)
-        try:
-            sets = ValueSets(analysis, graph)
-            sets.candidates()
-        except (IndexError, KeyError, ValueError):
-            # Whatever the Python fails on, the twin leaves to it.
-            assert isinstance(answer, str), f"the function of seed {seed}"
-            seen["the Python fails"] += 1
-            continue
-        if isinstance(answer, str):
-            assert answer.removeprefix(LEFT) in (*NO_ROOM, *NO_INSTRUCTION), (seed, answer)
-            seen["left"] += 1
-            continue
-        same_states(graph, sets, answer, f"the function of seed {seed}")
-        note(seen, graph, sets)
-        seen["ways not taken"] += sum(
-            successor not in sets.before
-            for label in sets.before
-            for successor in graph.nodes[label].successors
-        )
-    # Nearly every function is solved by both, and between them they hold every kind.
+    for seeds in batched(range(GENERATED), 100):
+        asked, given = [], []
+        for seed in seeds:
+            graph = generated(Random(seed))
+            asked.append((graph.entry, graph.nodes))
+            given.append(answer_for(analysis, graph, seen))
+        KEPT.hold(asked, given)
+    # Nearly every function is solved, and between them they hold every kind.
     assert seen["functions"] * 25 > GENERATED * 24, seen
-    kinds = (*HELD, "tests: and", "ways not taken", "states given up", "the Python fails", "left")
-    assert all(seen[kind] for kind in kinds), seen
+    assert all(seen[kind] for kind in (*HELD, "tests: and", "malformed")), seen
 
 
 def through_the_table(index: Varnode) -> list[RawPcodeOp]:
@@ -507,12 +425,12 @@ def test_a_jump_through_a_table_goes_where_a_tested_index_can_reach() -> None:
             ((jump, 0), through_the_table(C), []),
         )
 
-    sets = agreed(analysis, tested(3))
-    assert sets.jump_targets() == {jump: [CODE + 0x40, CODE + 0x50, CODE + 0x60]}
+    assert jump_targets(analysis, tested(3)) == {jump: [CODE + 0x40, CODE + 0x50, CODE + 0x60]}
     # The table's fourth entry is no code, so a jump that can read it is not one to code.
-    sets = agreed(analysis, tested(4))
-    assert sets.candidates() == [(jump, [CODE + 0x40, CODE + 0x50, CODE + 0x60, DATA])]
-    assert sets.jump_targets() == {}
+    assert Solved(analysis, tested(4)).jumps == [
+        (jump, [CODE + 0x40, CODE + 0x50, CODE + 0x60, DATA])
+    ]
+    assert jump_targets(analysis, tested(4)) == {}
 
 
 def test_a_jump_is_looked_at_from_the_last_node_of_its_instruction_before_it() -> None:
@@ -526,11 +444,11 @@ def test_a_jump_is_looked_at_from_the_last_node_of_its_instruction_before_it() -
         ((CODE, 0), [set_to(CODE + 0x40), set_to(CODE + 0x50), jump], [(CODE, 1)]),
         ((CODE, 1), [set_to(CODE + 0x70), set_to(CODE + 0x80)], []),
     )
-    assert agreed(made_up(), graph).candidates() == [(CODE, [CODE + 0x70])]
+    assert Solved(made_up(), graph).jumps == [(CODE, [CODE + 0x70])]
 
 
-@pytest.mark.parametrize("turns", [engine.VISITS - 1, engine.VISITS])
-def test_a_loop_is_given_up_at_the_visit_the_python_gives_it_up_at(turns: int) -> None:
+@pytest.mark.parametrize("turns", [VISITS - 1, VISITS])
+def test_a_loop_is_given_up_after_so_many_visits(turns: int) -> None:
     head, body, past = (CODE + 4, 0), (CODE + 8, 0), (CODE + 12, 0)
     tested = [op("INT_LESS", FLAG, C, const(turns)), op("CBRANCH", None, memory(body[0]), FLAG)]
     graph = graph_of(
@@ -539,16 +457,16 @@ def test_a_loop_is_given_up_at_the_visit_the_python_gives_it_up_at(turns: int) -
         (body, [op("INT_ADD", C, C, const(1))], [head]),
         (past, [], []),
     )
-    sets = agreed(made_up(), graph)
+    sets = Solved(made_up(), graph)
     # The loop's start is come to once for each number the counter can be there, nought
     # to `turns`, and past the loop the counter is `turns`.
     counter, after = sets.at(head, C), sets.at(past, C)
-    if turns + 1 > engine.VISITS:
+    if turns + 1 > VISITS:
         assert counter is None
-        assert after is not None and (after.low, after.members) == (turns, None)
+        assert after is not None and (after[2], after[4]) == (turns, None)
     else:
-        assert counter == ValueSet.of(set(range(turns + 1)), 64)
-        assert after == ValueSet.of({turns}, 64)
+        assert counter == numbers(range(turns + 1))
+        assert after == numbers([turns])
 
 
 @pytest.mark.parametrize(("other", "listed"), [(5, True), (5000, False)])
@@ -566,8 +484,8 @@ def test_a_read_through_addresses_is_known_while_what_they_hold_can_be_listed(
         op("INT_ADD", B, B, const(DATA)),
         load(C, B),
     ]
-    read = agreed(made_up(), lone(*ops)).at((CODE, len(ops)), C)
-    assert (read == ValueSet.of(set(range(EXACT)), 64)) if listed else (read is None)
+    read = Solved(made_up(), lone(*ops)).at(AFTER, C)
+    assert (read == numbers(range(EXACT))) if listed else (read is None)
 
 
 def test_a_stack_address_moved_by_numbers_is_one_while_the_numbers_can_be_listed() -> None:
@@ -583,11 +501,10 @@ def test_a_stack_address_moved_by_numbers_is_one_while_the_numbers_can_be_listed
         op("INT_AND", unknown, unknown, const(2 * EXACT - 1)),
         op("INT_ADD", WIDE, SP, unknown),
     ]
-    sets = agreed(made_up(), lone(*ops))
-    after = (CODE, len(ops))
-    assert sets.at(after, C) == ValueSet.of(set(range(EXACT)), 64, stack=True)
-    assert sets.at(after, D) == ValueSet.of(set(range(1, EXACT + 1)), 64, stack=True)
-    assert sets.at(after, TEMPORARY) is None and sets.at(after, WIDE) is None
+    sets = Solved(made_up(), lone(*ops))
+    assert sets.at(AFTER, C) == numbers(range(EXACT), stack=True)
+    assert sets.at(AFTER, D) == numbers(range(1, EXACT + 1), stack=True)
+    assert sets.at(AFTER, TEMPORARY) is None and sets.at(AFTER, WIDE) is None
 
 
 @pytest.mark.parametrize(
@@ -619,39 +536,38 @@ def test_a_call_changes_what_the_convention_says_and_memory_unless_it_is_known_n
         load(D, slot),
         load(TEMPORARY, const(DATA)),
     ]
-    sets = agreed(made_up(), lone(*ops))
-    after = (CODE, len(ops))
+    sets = Solved(made_up(), lone(*ops))
     # The call changes the register it may use, the one its argument comes in and the
     # one its result comes back in, keeps the other, and pops where it comes back to.
-    assert all(sets.at(after, changed) is None for changed in (A, B, RESULT))
-    assert sets.at(after, C) == ValueSet.of({2}, 64)
-    assert sets.at(after, SP) == ValueSet.of({8}, 64, stack=True)
+    assert all(sets.at(AFTER, changed) is None for changed in (A, B, RESULT))
+    assert sets.at(AFTER, C) == numbers([2])
+    assert sets.at(AFTER, SP) == numbers([8], stack=True)
     # The frame is the function's own; what was stored in memory is kept by a function
     # known not to write any.
-    assert sets.at(after, D) == ValueSet.of({7}, 64)
-    assert sets.at(after, TEMPORARY) == (ValueSet.of({9}, 64) if kept else None)
+    assert sets.at(AFTER, D) == numbers([7])
+    assert sets.at(AFTER, TEMPORARY) == (numbers([9]) if kept else None)
     # Under a convention whose calls pop nothing the stack pointer stays.
-    stays = agreed(made_up(extra_pop=0), lone(*ops))
-    assert stays.at(after, SP) == ValueSet.of({0}, 64, stack=True)
+    stays = Solved(made_up(extra_pop=0), lone(*ops))
+    assert stays.at(AFTER, SP) == numbers([0], stack=True)
 
 
 def test_the_stack_pointer_is_an_offset_after_a_call_and_after_it_is_aligned() -> None:
     # Whatever number it held, a call leaves it an offset.
     called = lone(op("COPY", SP, const(0x100)), op("CALL", None, memory(OWN)))
-    assert agreed(made_up(), called).at((CODE, 2), SP) == ValueSet.of({0x108}, 64, stack=True)
+    assert Solved(made_up(), called).at(AFTER, SP) == numbers([0x108], stack=True)
     # The frame is taken to be aligned to sixteen bytes already; another mask loses it.
     aligned = lone(op("INT_AND", SP, SP, const(-0x10)))
-    assert agreed(made_up(), aligned).at((CODE, 1), SP) == ValueSet.of({0}, 64, stack=True)
+    assert Solved(made_up(), aligned).at(AFTER, SP) == numbers([0], stack=True)
     for other in (-0x20, -0x8):
         masked = lone(op("INT_AND", SP, SP, const(other)))
-        assert agreed(made_up(), masked).at((CODE, 1), SP) is None
+        assert Solved(made_up(), masked).at(AFTER, SP) is None
 
 
 def test_the_stack_pointer_is_as_wide_as_an_address_whatever_its_register() -> None:
     # Addresses of four bytes, kept in a register of eight.
-    sets = agreed(made_up(pointer=4), lone(op("COPY", A, SP)))
-    assert sets.at((CODE, 0), SP) == ValueSet.of({0}, 32, stack=True)
-    assert sets.at((CODE, 1), A) == ValueSet.of({0}, 32, stack=True)
+    sets = Solved(made_up(pointer=4), lone(op("COPY", A, SP)))
+    assert sets.at((CODE, 0), SP) == numbers([0], 32, stack=True)
+    assert sets.at(AFTER, A) == numbers([0], 32, stack=True)
 
 
 def test_a_read_through_more_than_one_stack_address_is_not_known() -> None:
@@ -665,10 +581,9 @@ def test_a_read_through_more_than_one_stack_address_is_not_known() -> None:
         load(C, either),
         load(D, slot),
     ]
-    sets = agreed(made_up(), lone(*ops))
-    after = (CODE, len(ops))
-    assert sets.at(after, either) == ValueSet.of({-0x10, -0xF}, 64, stack=True)
-    assert sets.at(after, C) is None and sets.at(after, D) == ValueSet.of({7}, 64)
+    sets = Solved(made_up(), lone(*ops))
+    assert sets.at(AFTER, either) == numbers([-0x10, -0xF], stack=True)
+    assert sets.at(AFTER, C) is None and sets.at(AFTER, D) == numbers([7])
 
 
 def test_a_jump_read_from_the_stack_after_a_call_goes_by_what_the_call_pops() -> None:
@@ -681,9 +596,8 @@ def test_a_jump_read_from_the_stack_after_a_call_goes_by_what_the_call_pops() ->
         load(TEMPORARY, SP),
         op("BRANCHIND", None, TEMPORARY),
     ]
-    # `agreed` has `jump_targets` ask the twin, which must be told what a call pops.
-    assert agreed(made_up(), lone(*ops)).jump_targets() == {CODE: [CODE + 0x40]}
-    assert agreed(made_up(extra_pop=0), lone(*ops)).jump_targets() == {}
+    assert jump_targets(made_up(), lone(*ops)) == {CODE: [CODE + 0x40]}
+    assert jump_targets(made_up(extra_pop=0), lone(*ops)) == {}
 
 
 def test_only_what_the_file_fixes_whole_and_the_program_cannot_change_is_read() -> None:
@@ -697,10 +611,9 @@ def test_only_what_the_file_fixes_whole_and_the_program_cannot_change_is_read() 
         op("COPY", C, memory(DATA)),
         load(D, const(DATA)),
     ]
-    sets = agreed(analysis, lone(*ops))
-    after = (CODE, len(ops))
-    assert sets.at(after, A) == ValueSet.of({7}, 64)
-    assert all(sets.at(after, unknown) is None for unknown in (B, C, D))
+    sets = Solved(analysis, lone(*ops))
+    assert sets.at(AFTER, A) == numbers([7])
+    assert all(sets.at(AFTER, unknown) is None for unknown in (B, C, D))
 
 
 def test_the_low_part_of_a_place_is_read_where_the_low_bytes_come_first() -> None:
@@ -714,10 +627,9 @@ def test_the_low_part_of_a_place_is_read_where_the_low_bytes_come_first() -> Non
         op("COPY", Varnode(BIG, 0x0, 8), const(5)),
         op("INT_ZEXT", TEMPORARY, Varnode(BIG, 0x0, 4)),
     ]
-    sets = agreed(made_up(), lone(*ops))
-    after = (CODE, len(ops))
-    assert sets.at(after, C) == ValueSet.of({5}, 64)
-    assert sets.at(after, D) is None and sets.at(after, TEMPORARY) is None
+    sets = Solved(made_up(), lone(*ops))
+    assert sets.at(AFTER, C) == numbers([5])
+    assert sets.at(AFTER, D) is None and sets.at(AFTER, TEMPORARY) is None
 
 
 def negated(times: int) -> list[RawPcodeOp]:
@@ -727,156 +639,172 @@ def negated(times: int) -> list[RawPcodeOp]:
     return [op("INT_LESS", FLAGS[0], A, const(5)), *turned]
 
 
-# Operations that look wrong and that the Python takes in its stride.
-TAKEN = [
-    lone(op("CALLIND", None)),
-    lone(op("BOOL_NEGATE", FLAG, FLAG, FLAG)),
-    # A branch one way is not looked at for what it tested.
-    graph_of(((CODE, 0), [op("CBRANCH", None, memory(CODE + 4))], WAYS[:1]), (WAYS[0], [], [])),
-    # A place the language has no space for is written without a look at the space.
-    lone(op("COPY", Varnode(BIG + 1, 0x0, 8), const(1))),
-    lone(op("COPY", A, Varnode(CONST_SPACE, 0x1FF, 1))),
-    lone(op("INT_SLESS", FLAG, Varnode(CONST_SPACE, 0x1FF, 1), const(1, 1))),
-    lone(op("COPY", A, VAST)),
-    # A test as deep as the twin follows one.
-    branching(*negated(99), op("CBRANCH", None, memory(CODE + 4), FLAGS[1])),
-]
-
-
-@pytest.mark.parametrize("graph", TAKEN)
-def test_what_the_python_takes_in_its_stride_the_twin_takes_too(graph: Graph) -> None:
-    agreed(made_up(), graph)
-
-
-# What the Python fails on, with the reason the twin gives for leaving it.
-FAILS = [
-    (KeyError, NO_NODE, graph_of(((CODE, 0), [], []), entry=(CODE + 4, 0))),
-    (KeyError, NO_NODE, graph_of(((CODE, 0), [], [(CODE + 4, 0)]))),
-    (KeyError, NAMELESS, lone(RawPcodeOp(45, A, (B,)))),
-    (KeyError, NAMELESS, lone(RawPcodeOp(max(OPCODES) + 1, A, (B,)))),
-    (IndexError, TOO_FEW, lone(op("COPY", A))),
-    (IndexError, TOO_FEW, lone(op("INT_ADD", A, const(1)))),
-    (IndexError, TOO_FEW, lone(op("INT_ADD", A, B))),
-    (ValueError, NOT_TWO, lone(op("INT_EQUAL", FLAG, const(1)))),
-    (IndexError, TOO_FEW, lone(op("LOAD", A, const(RAM)))),
-    (IndexError, TOO_FEW, lone(op("STORE", None, const(RAM), A))),
-    (IndexError, TOO_FEW, lone(op("CALL", None))),
-    (IndexError, TOO_FEW, lone(op("BRANCHIND", None))),
-    # A jump nothing leads to is looked at all the same.
-    (IndexError, TOO_FEW, graph_of(((CODE, 0), [], []), (WAYS[0], [op("BRANCHIND", None)], []))),
-    (IndexError, TOO_FEW, branching(op("CBRANCH", None, memory(CODE + 4)))),
-    (ValueError, NOT_TWO, lone(op("INT_EQUAL", FLAG, A))),
-    (ValueError, TOO_MANY, lone(op("INT_EQUAL", FLAG, A, const(1), const(2)))),
-    (ValueError, NO_BYTES, lone(op("INT_ADD", A, B, Varnode(CONST_SPACE, 0, 0)))),
-    (IndexError, NO_SUCH_SPACE, lone(op("COPY", A, Varnode(BIG + 1, 0x0, 8)))),
-    (IndexError, STACKS_SPACE, lone(op("COPY", A, Varnode(0xFFFFFFFF, 0x0, 8)))),
-    (IndexError, UNREAD, lone(op("COPY", A, Varnode(1 << 32, 0x0, 8)))),
-]
-
-
-@pytest.mark.parametrize(("error", "why", "graph"), FAILS)
-def test_what_the_python_fails_on_is_left_to_it(
-    error: type[Exception], why: str, graph: Graph
-) -> None:
-    analysis = made_up()
-    with pytest.raises(error):
-        ValueSets(analysis, graph).candidates()
-    assert asked(analysis, graph) == LEFT + why
-    # `jump_targets` then has the Python solve it, and that fails as it did before.
-    with pytest.raises(error):
-        jump_targets(analysis, graph)
-
-
-# A jump to one place in the code, for a function the twin leaves to the Python.
+# A jump to one place in the code.
 JUMP = [op("COPY", TEMPORARY, const(CODE + 0x40)), op("BRANCHIND", None, TEMPORARY)]
-# What the Python solves and the twin leaves to it, with the twin's reason.
-LEAVES = [
-    # Its number names nothing, and nothing asks for its name while it has no result.
-    (NAMELESS, lone(RawPcodeOp(45, None, (B,)), *JUMP)),
-    (TOO_WIDE, lone(op("COPY", VAST, const(1, 32)), *JUMP)),
-    (NOT_HELD, lone(op("COPY", VAST, memory(TABLE, 32)), *JUMP)),
-    (FAR, lone(op("PIECE", WIDE, const(1), const(0)), store(WIDE, const(7)), *JUMP)),
-    (FAR, lone(op("PIECE", WIDE, const(1), const(0)), load(A, WIDE), *JUMP)),
-    (TOO_DEEP, lone(*negated(100), *JUMP)),
-    (NO_BYTES, lone(op("COPY", A, Varnode(REGISTER, 0x0, 0)), *JUMP)),
-    (TOO_MANY, lone(op("INT_ADD", A, const(1), const(1), const(2)), *JUMP)),
-    (UNREAD, lone(op("COPY", A, Varnode(REGISTER, -8, 8)), *JUMP)),
-    (UNREAD, lone(op("COPY", A, Varnode(REGISTER, 1 << 64, 8)), *JUMP)),
-    # Two ways meet with 1,025 offsets from the stack pointer between them.
-    (
-        TOO_MANY_OFFSETS,
+# Operations that look wrong, or make a number or an address there is no room for. Each
+# makes nothing known of its result, and the jump after it is found all the same.
+TAKEN = [
+    [op("CALLIND", None)],
+    [op("BOOL_NEGATE", FLAG, FLAG, FLAG)],
+    [op("INT_ADD", A, const(1), const(1), const(2))],
+    [op("INT_EQUAL", FLAG, A, const(1), const(2))],
+    # Places in a space the language does not have.
+    [op("COPY", Varnode(BIG + 1, 0x0, 8), const(1))],
+    [op("COPY", A, Varnode(BIG + 1, 0x0, 8))],
+    # A number wider than its place.
+    [op("COPY", A, Varnode(CONST_SPACE, 0x1FF, 1))],
+    [op("INT_SLESS", FLAG, Varnode(CONST_SPACE, 0x1FF, 1), const(1, 1))],
+    # Places of thirty-two bytes, one of them fixed by the file.
+    [op("COPY", A, VAST)],
+    [op("COPY", VAST, const(1, 32))],
+    [op("COPY", VAST, memory(TABLE, 32))],
+    [op("INT_EQUAL", FLAG, VAST, const(1, 32))],
+    # A store and a load through an address that 64 bits do not hold.
+    [op("PIECE", WIDE, const(1), const(0)), store(WIDE, const(7))],
+    [op("PIECE", WIDE, const(1), const(0)), load(A, WIDE)],
+    # A test too deep to note.
+    negated(100),
+]
+
+
+@pytest.mark.parametrize("ops", TAKEN)
+def test_what_there_is_no_room_for_is_not_known(ops: list[RawPcodeOp]) -> None:
+    analysis, graph = made_up(bytes([0xFF]) * 64), lone(*ops, *JUMP)
+    solved = Solved(analysis, graph)
+    assert jump_targets(analysis, graph) == {CODE: [CODE + 0x40]}
+    assert all(solved.at(AFTER, place) is None for place in (VAST, D))
+
+
+def test_a_test_is_followed_as_deep_as_it_is_noted() -> None:
+    def ways(depth: int) -> list[bool]:
+        # The register is three, so below five, and the last flag says so or its opposite.
+        ops = [op("COPY", A, const(3)), *negated(depth)]
+        branch = op("CBRANCH", None, memory(WAYS[0][0]), FLAGS[depth % 2])
+        solved = Solved(made_up(), branching(*ops, branch))
+        return [solved.before[way] is not None for way in WAYS]
+
+    # One of the two ways is not taken while the test is noted. Then both may be.
+    assert ways(98) == [True, False] and ways(99) == [False, True]
+    assert ways(100) == [True, True]
+
+
+def test_a_branch_one_way_is_not_looked_at_for_what_it_tested() -> None:
+    graph = graph_of(
+        ((CODE, 0), [op("CBRANCH", None, memory(CODE + 4), FLAG)], WAYS[:1]), (WAYS[0], [], [])
+    )
+    assert Solved(made_up(), graph).before[WAYS[0]] is not None
+
+
+def test_offsets_from_two_ways_too_many_to_list_are_not_known() -> None:
+    many = [
+        op("INT_AND", C, C, const(EXACT - 1)),
+        op("INT_ADD", D, SP, C),
+        op("CBRANCH", None, memory(CODE + 4), FLAG),
+    ]
+    solved = Solved(
+        made_up(),
         graph_of(
-            (
-                (CODE, 0),
-                [
-                    op("INT_AND", C, C, const(EXACT - 1)),
-                    op("INT_ADD", D, SP, C),
-                    op("CBRANCH", None, memory(CODE + 4), FLAG),
-                ],
-                WAYS,
-            ),
+            ((CODE, 0), many, WAYS),
             (WAYS[0], [op("INT_ADD", D, SP, const(5000))], WAYS[1:]),
             (WAYS[1], JUMP, []),
         ),
+    )
+    assert solved.at(WAYS[0], D) == numbers(range(EXACT), stack=True)
+    assert solved.at(WAYS[1], D) is None
+    assert solved.jumps == [(WAYS[1][0], [CODE + 0x40])]
+
+
+NO_NODE = "its entry or a successor is no node"
+NAMELESS = "an operation has a number that names none"
+TOO_FEW = "an operation has too few inputs"
+NO_BYTES = "a place has no bytes"
+# What is not the graph of a function, and why.
+MALFORMED = [
+    (NO_NODE, graph_of(((CODE, 0), [], []), entry=(CODE + 4, 0))),
+    (NO_NODE, graph_of(((CODE, 0), [], [(CODE + 4, 0)]))),
+    (NAMELESS, lone(RawPcodeOp(45, A, (B,)))),
+    (NAMELESS, lone(RawPcodeOp(45, None, (B,)))),
+    (NAMELESS, lone(RawPcodeOp(max(OPCODES) + 1, A, (B,)))),
+    (TOO_FEW, lone(op("COPY", A))),
+    (TOO_FEW, lone(op("INT_ADD", A, B))),
+    (TOO_FEW, lone(op("INT_EQUAL", FLAG, A))),
+    (TOO_FEW, lone(op("LOAD", A, const(RAM)))),
+    (TOO_FEW, lone(op("STORE", None, const(RAM), A))),
+    (TOO_FEW, lone(op("CALL", None))),
+    (TOO_FEW, lone(op("BRANCHIND", None))),
+    # One that nothing leads to is looked at all the same.
+    (TOO_FEW, graph_of(((CODE, 0), [], []), (WAYS[0], [op("BRANCHIND", None)], []))),
+    (TOO_FEW, branching(op("CBRANCH", None, memory(CODE + 4)))),
+    (NO_BYTES, lone(op("INT_ADD", A, B, Varnode(CONST_SPACE, 0, 0)))),
+    (NO_BYTES, lone(op("COPY", Varnode(REGISTER, 0x0, 0), A))),
+    (
+        "a place is in the space kept for the stack",
+        lone(op("COPY", A, Varnode(0xFFFFFFFF, 0x0, 8))),
     ),
 ]
 
 
-@pytest.mark.parametrize(("why", "graph"), LEAVES)
-def test_what_the_twin_has_no_room_for_is_left_to_the_python(why: str, graph: Graph) -> None:
-    # The table's numbers are too wide for the twin when thirty-two bytes are read.
-    analysis = made_up(bytes([0xFF]) * 64)
-    sets = ValueSets(analysis, graph)
-    assert asked(analysis, graph) == LEFT + why
-    # `jump_targets` then gives what the Python finds.
-    left = twin().value_sets_counts()[1]
-    found = jump_targets(analysis, graph)
-    assert twin().value_sets_counts()[1] == left + 1
-    assert found == sets.jump_targets() and list(found.values()) == [[CODE + 0x40]]
+@pytest.mark.parametrize(("why", "graph"), MALFORMED)
+def test_what_is_not_the_graph_of_a_function_is_refused(why: str, graph: Graph) -> None:
+    with pytest.raises(_ouro.IrError, match=f"^not the graph of a function: {why}$"):
+        jump_targets(made_up(), graph)
 
 
-def test_the_twin_says_what_it_cannot_read_and_hands_on_what_the_program_raises() -> None:
-    analysis, node = made_up(table_of(1)), ((CODE, 0), [op("COPY", A, memory(TABLE))], [])
-    solve = twin().value_sets
-    assert solve([node, node], (CODE, 0), Known(analysis), True) == LEFT + "two nodes of one label"
-    assert solve(5, (CODE, 0), Known(analysis), True) == LEFT + UNREAD
-    assert solve([node], (CODE, 0), object(), True) == LEFT + UNREAD
-    known = Known(analysis)
+@pytest.mark.parametrize("place", [(1 << 32, 0x0), (REGISTER, -8), (REGISTER, 1 << 64)])
+def test_a_place_out_of_every_space_is_refused(place: tuple[int, int]) -> None:
+    with pytest.raises(OverflowError):
+        jump_targets(made_up(), lone(op("COPY", A, Varnode(*place, 8))))
+
+
+def test_a_solve_says_what_it_cannot_read() -> None:
+    analysis, node = made_up(), ((CODE, 0), [op("COPY", A, B)], [])
+    solve, known = _ouro.value_sets, Known(analysis)
+    with pytest.raises(_ouro.IrError, match="two nodes have one label"):
+        solve([node, node], (CODE, 0), known, states=True)
+    with pytest.raises(TypeError):
+        solve(5, (CODE, 0), known, states=True)
+    with pytest.raises(AttributeError, match="ram"):
+        solve([node], (CODE, 0), object(), states=True)
     known.ram = 0xFFFFFFFF
-    why = "a language with a space the twin keeps for the stack"
-    assert solve([node], (CODE, 0), known, True) == LEFT + why
-
-    # What the program raises when it is asked is raised again as it is.
-    def failing(error: BaseException, asked_for: str = "segment_at") -> Any:
-        def raising(address: int) -> None:
-            raise error
-
-        broken = made_up(table_of(1))
-        setattr(broken.program, asked_for, raising)
-        return broken
-
-    broken, graph = failing(OSError("the file is gone")), graph_of(node)
-    for solved in (asked, jump_targets):
-        with pytest.raises(OSError, match="the file is gone"):
-            solved(broken, graph)
-    # So is the user's Ctrl+C.
-    with pytest.raises(KeyboardInterrupt):
-        asked(failing(KeyboardInterrupt()), graph)
-    # So it is with what a call asks of its callee.
-    broken, called = (
-        failing(OSError("no such table"), "function_at"),
-        lone(op("CALL", None, memory(STRLEN))),
-    )
-    for solved in (asked, jump_targets):
-        with pytest.raises(OSError, match="no such table"):
-            solved(broken, called)
-    # The Python takes any answer for yes or no; the twin only a truth value.
-    known = Known(analysis)
-    known.leaves_memory = lambda address: 1
-    assert solve(handed(called), (CODE, 0), known, True) == LEFT + NOT_HELD
+    with pytest.raises(_ouro.IrError, match="its language has the space kept for the stack"):
+        solve([node], (CODE, 0), known, states=True)
 
 
-def test_the_twin_numbers_the_operations_as_the_python_does() -> None:
-    assert dict(twin().OPCODES) == OPCODE_NUMBERS and len(OPCODE_NUMBERS) > 70
+READ, CALLED = lone(op("COPY", A, memory(TABLE))), lone(op("CALL", None, memory(STRLEN)))
+
+
+@pytest.mark.parametrize(
+    ("question", "graph", "error"),
+    [
+        ("segment_at", READ, OSError("the file is gone")),
+        # So is the user's Ctrl+C.
+        ("segment_at", READ, KeyboardInterrupt()),
+        ("function_at", CALLED, OSError("no such table")),
+    ],
+)
+def test_what_the_program_raises_when_it_is_asked_is_raised_as_it_is(
+    question: str, graph: Graph, error: BaseException
+) -> None:
+    def raising(address: int) -> None:
+        raise error
+
+    broken = made_up(table_of(1))
+    setattr(broken.program, question, raising)
+    with pytest.raises(type(error)) as raised:
+        jump_targets(broken, graph)
+    assert raised.value is error
+
+
+def test_an_answer_of_another_kind_is_an_error() -> None:
+    known = Known(made_up(table_of(1)))
+    for question, graph, answer in (("fixed", READ, "1"), ("leaves_memory", CALLED, 1)):
+        nodes = [(label, node.ops, node.successors) for label, node in graph.nodes.items()]
+        setattr(known, question, lambda *_, answer=answer: answer)
+        with pytest.raises(TypeError):
+            _ouro.value_sets(nodes, graph.entry, known, states=False)
+
+
+def test_the_operations_have_one_number_on_both_sides() -> None:
+    assert dict(_ouro.OPCODES) == OPCODE_NUMBERS and len(OPCODE_NUMBERS) > 70
     # Every number up to the last names an operation, but one.
     assert set(OPCODES) == set(range(75)) - {45}

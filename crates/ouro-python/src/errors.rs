@@ -1,8 +1,8 @@
 //! How a compiled pass that cannot go on looks from Python.
 
+use std::fmt::Display;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use ouro_ir::Stop;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -26,7 +26,7 @@ create_exception!(
 ///
 /// So is a panic, which is a fault of the pass. Python's own exception for one
 /// is no `Exception`, and would go past whoever goes on with the next function.
-pub fn run<T>(pass: impl FnOnce() -> Result<T, Stop>) -> PyResult<T> {
+pub fn run<T, E: Display>(pass: impl FnOnce() -> Result<T, E>) -> PyResult<T> {
     match catch_unwind(AssertUnwindSafe(pass)) {
         Ok(done) => done.map_err(|stop| IrError::new_err(stop.to_string())),
         Err(_) => Err(IrError::new_err(

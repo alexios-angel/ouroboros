@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal, final
 
+from ouroboros.analysis.vsa import Known
 from ouroboros.sleigh.types import RawPcodeOp, Varnode
 
 @final
@@ -124,6 +125,9 @@ class Held:
 
 OPCODES: Sequence[tuple[str, int]]
 
+# Where a node of a function's graph stands: an address, and which p-code operation there.
+type Point = tuple[int, int]
+
 def simplify(
     written: Sequence[int], step: int, groups: Sequence[str], variables: int = 0
 ) -> list[int]: ...
@@ -133,4 +137,10 @@ def settle(
 def promote(written: Sequence[int]) -> list[int]: ...
 def structure(written: Sequence[int]) -> tuple[str | None, list[int]]: ...
 def evaluate(code: int, values: Sequence[int], sizes: Sequence[int], size: int) -> int | None: ...
+def value_sets(
+    nodes: Sequence[tuple[Point, Sequence[RawPcodeOp], Sequence[Point]]],
+    entry: Point,
+    known: Known,
+    states: bool,
+) -> tuple[list[tuple[int, list[int]]], list[tuple[Any, ...] | None] | None]: ...
 def __getattr__(name: str) -> Any: ...

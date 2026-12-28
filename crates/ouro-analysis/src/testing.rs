@@ -126,6 +126,6 @@ pub(crate) fn interval(bits: u32, stride: u128, low: u128, high: u128) -> Rc<Val
 
 /// These offsets from the stack pointer, as wide as an address.
 pub(crate) fn offsets(listed: &[i128]) -> Rc<ValueSet> {
-    let set = Stack::of(listed.to_vec(), 64).expect("some offsets");
-    Rc::new(ValueSet::Stack(set.expect("few enough")))
+    let set = Stack::of(listed.to_vec(), 64).expect("a set of these");
+    Rc::new(ValueSet::Stack(set))
 }

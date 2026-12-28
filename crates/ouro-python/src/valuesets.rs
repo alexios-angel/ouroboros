@@ -1,81 +1,15 @@
-//! The value sets of one function: one solve of `ouroboros.analysis.vsa`.
-//!
-//! [`value_sets`] takes the place of `ValueSets(analysis, graph)` and of the
-//! first half of its `jump_targets`. What it computes is `ouro_analysis`.
-
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+//! The value sets of one function, for `ouroboros.analysis.vsa`. What it
+//! computes is `ouro_analysis`.
 
 use ouro_analysis::{
-    Graph, Key, Point, Program, STACK, Solved, State, Stop, Test, Tested, Told, ValueSet, ValueSets,
+    Graph, Key, Point, Program, STACK, State, Stop, Test, Tested, Told, ValueSet, ValueSets,
 };
 use ouro_core::Opcode;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use pyo3::prelude::*;
 use pyo3::{IntoPyObjectExt, intern};
 
-use crate::host::ask;
-
-static COUNTS: Counts = Counts::new();
-
-/// How often a twin answered for a function.
-struct Counts {
-    /// How many functions the twin described.
-    described: AtomicU64,
-    /// How many it left to the Python.
-    left: AtomicU64,
-    /// How many of those because of a fault of its own.
-    faults: AtomicU64,
-}
-
-impl Counts {
-    const fn new() -> Self {
-        Self {
-            described: AtomicU64::new(0),
-            left: AtomicU64::new(0),
-            faults: AtomicU64::new(0),
-        }
-    }
-
-    /// Count one run of a twin: what it made, or why the function is left
-    /// to the Python, in words. `run` is what `catch_unwind` gave: a panic
-    /// in the twin leaves the function to the Python like any stop, and
-    /// `failed` says so.
-    fn tally<T, S: ToString>(
-        &self,
-        run: std::thread::Result<Result<T, S>>,
-        failed: &str,
-    ) -> Result<T, String> {
-        let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
-        match run {
-            Ok(Ok(made)) => {
-                count(&self.described);
-                Ok(made)
-            }
-            Ok(Err(stop)) => {
-                count(&self.left);
-                Err(stop.to_string())
-            }
-            Err(_) => {
-                count(&self.left);
-                count(&self.faults);
-                Err(failed.to_owned())
-            }
-        }
-    }
-
-    /// The three counts, in the order they stand in.
-    fn read(&self) -> (u64, u64, u64) {
-        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        (read(&self.described), read(&self.left), read(&self.faults))
-    }
-}
-
-const UNREAD: Stop = Stop("a graph or a language the twin does not read");
-const RAISED: Stop = Stop("the Python raised when it was asked");
-const NOT_HELD: Stop = Stop("the Python answered what the twin does not hold");
-/// The Python fails when it looks up the name of such an operation.
-const UNNAMED: Stop = Stop("an operation of a number that names none");
+use crate::errors::run;
 
 /// A place as the Python hands it over: its space, its offset and its size.
 type Place = (u32, u64, u32);
@@ -95,17 +29,16 @@ fn varnode((space, offset, size): Place) -> Varnode {
 }
 
 fn op((opcode, output, inputs): Op) -> Result<PcodeOp, Stop> {
+    let unnamed = Stop::Malformed("an operation has a number that names none");
     Ok(PcodeOp {
-        opcode: Opcode::from_number(opcode).ok_or(UNNAMED)?,
+        opcode: Opcode::from_number(opcode).ok_or(unnamed)?,
         output: output.map(varnode),
         inputs: inputs.into_iter().map(varnode).collect(),
     })
 }
 
 /// The graph the Python hands over, node by node.
-fn graph(nodes: &Bound<'_, PyAny>, entry: &Bound<'_, PyAny>) -> Result<Graph, Stop> {
-    let nodes: Vec<Node> = nodes.extract().map_err(|_| UNREAD)?;
-    let entry: Point = entry.extract().map_err(|_| UNREAD)?;
+fn graph(nodes: Vec<Node>, entry: Point) -> Result<Graph, Stop> {
     let nodes = nodes.into_iter().map(|(label, ops, successors)| {
         let ops = ops.into_iter().map(op).collect::<Result<_, _>>()?;
         Ok((label, ops, successors))
@@ -117,7 +50,7 @@ fn graph(nodes: &Bound<'_, PyAny>, entry: &Bound<'_, PyAny>) -> Result<Graph, St
 /// attributes of `ouroboros.analysis.vsa.Known`, each as
 /// `ouro_analysis::Told` has it.
 #[derive(FromPyObject)]
-struct Facts {
+pub struct Facts {
     ram: u32,
     pointer: u32,
     sp: Place,
@@ -143,22 +76,31 @@ impl From<Facts> for Told {
 /// The Python's `Known`, as a solve asks it of the program.
 struct Asked<'a, 'py> {
     known: &'a Bound<'py, PyAny>,
-    /// What the Python raised when it was asked, to be raised again once the
-    /// twin has stopped.
+    /// What the Python raised when it was asked, or that its answer was of
+    /// another kind, to be raised once the solve has stopped.
     raised: Option<PyErr>,
+}
+
+impl Asked<'_, '_> {
+    fn answer<T>(&mut self, told: PyResult<T>) -> Result<T, Stop> {
+        told.map_err(|error| {
+            self.raised = Some(error);
+            Stop::Unanswered
+        })
+    }
 }
 
 impl Program for Asked<'_, '_> {
     fn fixed(&mut self, address: u64, size: u32) -> Result<Option<u128>, Stop> {
         let question = intern!(self.known.py(), "fixed");
-        let told = ask(self.known, question, (address, size), &mut self.raised);
-        told.map_err(|_| RAISED)?.extract().map_err(|_| NOT_HELD)
+        let told = self.known.call_method1(question, (address, size));
+        self.answer(told.and_then(|told| told.extract()))
     }
 
     fn leaves_memory(&mut self, address: u64) -> Result<bool, Stop> {
         let question = intern!(self.known.py(), "leaves_memory");
-        let told = ask(self.known, question, (address,), &mut self.raised);
-        told.map_err(|_| RAISED)?.extract().map_err(|_| NOT_HELD)
+        let told = self.known.call_method1(question, (address,));
+        self.answer(told.and_then(|told| told.extract()))
     }
 }
 
@@ -172,7 +114,7 @@ pub enum Space {
     Frame(&'static str),
 }
 
-/// A place as the Python's `State` keys it.
+/// A place: its space, its offset and its size.
 type Keyed = (Space, i128, u32);
 
 fn keyed(key: &Key) -> Keyed {
@@ -184,9 +126,8 @@ fn keyed(key: &Key) -> Keyed {
     (space, key.offset, key.size)
 }
 
-/// A set as the fields of the Python's `ValueSet`: its bits, its stride, its
-/// bounds, its members rising when they are listed, and whether they are
-/// offsets from the stack pointer.
+/// A set: its bits, its stride, its bounds, its members rising when they are
+/// listed, and whether they are offsets from the stack pointer.
 #[derive(IntoPyObject)]
 pub enum Set {
     /// Plain numbers.
@@ -217,8 +158,7 @@ fn set(set: &ValueSet) -> Set {
     }
 }
 
-/// A test as the Python's nested tuples, with a comparison's name as its
-/// p-code number.
+/// A test as nested tuples, with a comparison as its p-code number.
 fn test<'py>(py: Python<'py>, told: &Test) -> PyResult<Bound<'py, PyAny>> {
     match &told.what {
         Tested::Compared(found) => (
@@ -241,8 +181,9 @@ fn test<'py>(py: Python<'py>, told: &Test) -> PyResult<Bound<'py, PyAny>> {
     }
 }
 
-/// A state as the four dictionaries of the Python's `State`, each as its
-/// items in their order.
+/// A state: what each place holds, how often it was written, which place's
+/// value plus what number it is, and what each truth value was computed from.
+/// Each is a list of items in their order.
 type Described<'py> = (
     Vec<(Keyed, Set)>,
     Vec<(Keyed, u64)>,
@@ -272,50 +213,36 @@ fn described<'py>(py: Python<'py>, state: &State) -> PyResult<Described<'py>> {
 /// instruction, and the targets, rising.
 type Jumps = Vec<(u64, Vec<u128>)>;
 
-/// What [`value_sets`] gives back.
-#[derive(IntoPyObject)]
-pub enum Answer<'py> {
-    /// The jumps found and, when they were asked for, the state before each
-    /// node in the order the nodes were given: none for a node nothing
-    /// leads to.
-    Solved((Jumps, Option<Vec<Option<Described<'py>>>>)),
-    /// Why the function is left to the Python, in words.
-    Left(String),
-}
+/// What [`value_sets`] gives back: the jumps found and, when they were asked
+/// for, the state before each node in the order the nodes were given: none for
+/// a node nothing leads to.
+type Answer<'py> = (Jumps, Option<Vec<Option<Described<'py>>>>);
 
 /// Solve the value sets of one function.
 ///
 /// `nodes` is the function's graph as a list of each node's label, its
 /// operations and its successors' labels, `entry` is the label it is entered
-/// at, and `known` is the Python's `Known`. With `states` the answer carries
-/// the state before every node, for a test to hold against the Python's.
-/// Gives the jumps found or, when the function is left to the Python, the
-/// reason in words.
+/// at, and `known` is a `Known`. With `states` the answer carries the state
+/// before every node. What the program raises when it is asked is raised as it
+/// is.
 #[pyfunction]
 pub fn value_sets<'py>(
-    nodes: &Bound<'py, PyAny>,
-    entry: &Bound<'py, PyAny>,
+    nodes: Vec<Node>,
+    entry: Point,
     known: &Bound<'py, PyAny>,
     states: bool,
 ) -> PyResult<Answer<'py>> {
     let py = known.py();
+    let told: Told = known.extract::<Facts>()?.into();
     let mut asked = Asked {
         known,
         raised: None,
     };
-    // A panic in the twin leaves the function to the Python, like any stop.
-    let run = catch_unwind(AssertUnwindSafe(|| -> Result<Solved, Stop> {
-        let graph = graph(nodes, entry)?;
-        let told: Told = known.extract::<Facts>().map_err(|_| UNREAD)?.into();
-        ValueSets::new(&told, &mut asked).solve(&graph)
-    }));
+    let solved = run(|| ValueSets::new(&told, &mut asked).solve(&graph(nodes, entry)?));
     if let Some(raised) = asked.raised {
         return Err(raised);
     }
-    let solved = match COUNTS.tally(run, "the compiled value sets failed") {
-        Ok(solved) => solved,
-        Err(why) => return Ok(Answer::Left(why)),
-    };
+    let solved = solved?;
     let jumps = solved.jumps.iter();
     let jumps = jumps.map(|(address, targets)| (*address, targets.to_vec()));
     let before = if states {
@@ -325,12 +252,5 @@ pub fn value_sets<'py>(
     } else {
         None
     };
-    Ok(Answer::Solved((jumps.collect(), before)))
-}
-
-/// How many functions the twin solved, how many it left to the Python, and
-/// how many of those because of a fault of its own.
-#[pyfunction]
-pub fn value_sets_counts() -> (u64, u64, u64) {
-    COUNTS.read()
+    Ok((jumps.collect(), before))
 }

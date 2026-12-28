@@ -1,7 +1,7 @@
 [package]
 name = "ouro-analysis"
 version = "0.1.0"
-description = "The value sets of ouroboros.analysis, as a compiled twin of the Python."
+description = "What each register and frame slot of a function can hold: value sets."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,6 +16,9 @@ ruint.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

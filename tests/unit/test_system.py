@@ -14,7 +14,6 @@ from ouroboros.abi import syscalls
 from ouroboros.abi.profiles import profile_for
 from ouroboros.analysis.environment import DECIDED
 from ouroboros.analysis.syscalls import MODE_SWITCH, RAW_CALL, UNKNOWN_SERVICE
-from ouroboros.core import native
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects.pcode import CallOtherOp, ConstOp, ReturnOp
 from ouroboros.loaders.common import load_binary
@@ -91,7 +90,6 @@ def test_a_call_leaves_the_running_threads_data_where_it_is(
     code: str,
     read: str,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     binary = tmp_path / "code.bin"
     binary.write_bytes(bytes.fromhex(code))
@@ -99,10 +97,8 @@ def test_a_call_leaves_the_running_threads_data_where_it_is(
     load_binary(binary, tmp_path / "code.bin.ouro", loader="raw", options=options).close()
     with analysed(tmp_path, binary) as analysis:
         analysis.program.set_meta("tls_size", 8)
-        texts = [PassPipeline(debug=True).decompile(analysis, 0x1000)]
-        monkeypatch.setattr(native, "twin", lambda name: None)
-        texts.append(PassPipeline(debug=True).decompile(analysis, 0x1000))
-    assert [body(text)[-1] for text in texts] == [f"return {read};"] * 2
+        text = PassPipeline(debug=True).decompile(analysis, 0x1000)
+    assert body(text)[-1] == f"return {read};"
 
 
 def test_windows_blocks_and_shared_page(tmp_path: Path) -> None:

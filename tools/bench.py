@@ -272,8 +272,6 @@ def about() -> dict[str, str]:
         "date": time.strftime("%Y-%m-%d"),
         "python": platform.python_version(),
         "machine": f"{platform.machine()}, {os.cpu_count()} cores",
-        # Whether the compiled module answered where there is Python that could.
-        "compiled": "no" if os.environ.get("OURO_PURE") else "yes",
     }
 
 
@@ -297,7 +295,6 @@ def main() -> int:
     for name in chosen:
         results |= run(name, 1 if name in SLOW else args.repeat)
     record = {"about": about(), "results": results}
-    print(f"compiled module in use: {record['about']['compiled']}")
     if args.save:
         args.save.write_text(json.dumps(record, indent=1) + "\n")
     baseline = json.loads(args.against.read_text()) if args.against.exists() else None

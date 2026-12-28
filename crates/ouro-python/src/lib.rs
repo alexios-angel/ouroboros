@@ -9,14 +9,9 @@
 //!
 //! # When something cannot go on
 //!
-//! Nothing here guesses. What is compiled alone, as `simplify` is, raises an
-//! `IrError` and leaves the function as it was. Bytes that are no instruction
-//! are a `DecodeError`.
-//!
-//! The value sets are still a *twin* of some Python, and raise none. Where the Python would
-//! do something a twin does not repeat, the twin stops, and the Python does
-//! the work instead for that one function, with the same arguments. A panic inside a twin is caught and treated the same way,
-//! and is counted, so that a test can require that there were none.
+//! Nothing here guesses. What cannot go on raises an `IrError`, and leaves the
+//! function as it was. So does a panic, which is a fault of the compiled side.
+//! Bytes that are no instruction are a `DecodeError`.
 //!
 //! What the Python raises when it is asked something is raised again as it is,
 //! once the compiled side has stopped.
@@ -62,7 +57,7 @@ mod module {
     #[pymodule_export]
     use crate::simplify::{promote, settle, simplify, structure};
     #[pymodule_export]
-    use crate::valuesets::{value_sets, value_sets_counts};
+    use crate::valuesets::value_sets;
 
     /// Tell the Python the operations of p-code, each with its number.
     ///

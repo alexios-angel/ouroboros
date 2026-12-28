@@ -1,5 +1,4 @@
-//! The value sets of one function, and where its computed jumps can go:
-//! `ValueSets` of `analysis/vsa.py`.
+//! The value sets of one function, and where its computed jumps can go.
 
 use std::rc::Rc;
 
@@ -7,20 +6,20 @@ use ouro_sleigh::pcode::Varnode;
 use rustc_hash::FxHashMap;
 
 use crate::graph::{Graph, Point};
-use crate::state::{FAR, Key, STACK, State};
-use crate::step::input;
+use crate::state::{Key, STACK, State};
 use crate::value_set::{Plain, Stack, ValueSet};
 use crate::{Stop, engine};
 use ouro_core::Opcode::BranchInd;
 
-/// What a solve asks of the program: `Known` of `analysis/vsa.py`.
+/// What a solve asks of the program.
 pub trait Program {
     /// The number the program's file fixes for the `size` bytes at
-    /// `address`, where the program cannot change them.
+    /// `address`, where the program cannot change them. It is not asked of
+    /// more than sixteen bytes.
     ///
     /// # Errors
     ///
-    /// When the answer is one the twin does not hold.
+    /// When the program cannot answer.
     fn fixed(&mut self, address: u64, size: u32) -> Result<Option<u128>, Stop>;
 
     /// Whether the function at `address` is a library function known to
@@ -28,7 +27,7 @@ pub trait Program {
     ///
     /// # Errors
     ///
-    /// When the answer is one the twin does not hold.
+    /// When the program cannot answer.
     fn leaves_memory(&mut self, address: u64) -> Result<bool, Stop>;
 }
 
@@ -67,12 +66,12 @@ pub struct Solved {
     /// that the entry does not lead to.
     pub before: Vec<Option<State>>,
     /// For each computed jump whose every target is listed: the address of
-    /// the instruction its node is in, and the targets, rising. The Python
-    /// goes on to ask which of them are code.
+    /// the instruction its node is in, and the targets, rising. Whether
+    /// they are code is not asked.
     pub jumps: Vec<(u64, Rc<[u128]>)>,
 }
 
-const NO_SPACE: Stop = Stop("a language with a space the twin keeps for the stack");
+const NO_SPACE: Stop = Stop::Malformed("its language has the space kept for the stack");
 
 impl<'a, P: Program> ValueSets<'a, P> {
     /// A solve that has asked nothing yet.
@@ -86,13 +85,12 @@ impl<'a, P: Program> ValueSets<'a, P> {
     }
 
     /// Solve the value sets of `graph`, and find where its computed jumps
-    /// can go: `ValueSets(analysis, graph)` and the first half of its
-    /// `jump_targets`.
+    /// can go.
     ///
     /// # Errors
     ///
-    /// Wherever the Python would hold a number the twin has no room for,
-    /// or would fail. The Python then does the work.
+    /// When the program cannot answer what it is asked, or was described by
+    /// a language there cannot be.
     pub fn solve(mut self, graph: &Graph) -> Result<Solved, Stop> {
         let told = self.told;
         let mut named = told.killed.iter().chain([&told.sp]);
@@ -109,9 +107,8 @@ impl<'a, P: Program> ValueSets<'a, P> {
                 if op.opcode != BranchInd {
                     continue;
                 }
-                let target = input(op, 0)?;
-                let at = node.label.1.checked_add(index as u64).ok_or(FAR)?;
-                let found = self.at(graph, &before, (node.label.0, at), target)?;
+                let at = node.label.1.saturating_add(index as u64);
+                let found = self.at(graph, &before, (node.label.0, at), &op.inputs[0])?;
                 if let Some(ValueSet::Plain(Plain {
                     members: Some(members),
                     ..
@@ -124,7 +121,7 @@ impl<'a, P: Program> ValueSets<'a, P> {
         Ok(Solved { before, jumps })
     }
 
-    /// What `varnode` can hold just before the operation at `point`: `at`.
+    /// What `varnode` can hold just before the operation at `point`.
     fn at(
         &mut self,
         graph: &Graph,
@@ -155,7 +152,6 @@ mod tests {
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
-    use crate::TOO_FEW;
     use crate::testing::{RAM, SP, Table, constant, memory, op, register, told};
     use ouro_core::Opcode::{CBranch, Copy, IntAdd, IntAnd, IntLess, IntMult, Load};
 
@@ -305,10 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn the_twin_stops_at_a_jump_to_nowhere_and_at_a_language_it_cannot_hold() {
-        let no_target = op(BranchInd, None, &[]);
-        let stopped = solved(vec![((0x10, 0), vec![no_target], vec![])], &mut table());
-        assert_eq!(stopped.err(), Some(TOO_FEW));
+    fn a_language_has_no_space_that_is_kept_for_the_stack() {
         let graph = Graph::new(vec![((0x10, 0), vec![], vec![])], (0x10, 0)).expect("a graph");
         let mut table = table();
         let mut odd = told();

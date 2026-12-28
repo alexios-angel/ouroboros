@@ -1,5 +1,4 @@
-//! The worklist engine: `solve` of `analysis/dataflow/engine.py`, as the
-//! value sets use it. States go forward from the entry and meet at joins
+//! The worklist engine. States go forward from the entry and meet at joins
 //! until nothing changes; a node visited too often is widened.
 
 use std::collections::BTreeSet;
@@ -44,12 +43,12 @@ pub(crate) fn solve<P: Program>(
             let Some(rank) = ranks[other] else {
                 continue;
             };
-            let Some(carried) = along(graph, node, &after, other)? else {
+            let Some(carried) = along(graph, node, &after, other) else {
                 continue;
             };
             let old = before[other].as_ref();
             let mut new = match old {
-                Some(old) => State::join(old, &carried)?,
+                Some(old) => State::join(old, &carried),
                 None => carried.into_owned(),
             };
             if old.is_some_and(|old| new.same_values(old)) {

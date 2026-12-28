@@ -1,34 +1,24 @@
-//! What one operation does to a state: `step`, `_node` and `_remember` of
-//! `analysis/vsa.py`.
+//! What one operation does to a state.
 
 use std::rc::Rc;
 
 use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
 use smallvec::SmallVec;
 
-use crate::arithmetic::{TOO_MANY, compute};
+use crate::Stop;
+use crate::arithmetic::compute;
 use crate::graph::Node;
-use crate::state::{Comparison, FAR, Key, Same, State, Test};
+use crate::state::{Comparison, Key, Same, State, Test};
 use crate::value_set::{Plain, Single, Stack, ValueSet, bits_of};
 use crate::vsa::{Program, ValueSets};
-use crate::{Stop, TOO_FEW};
 use ouro_core::Opcode::{
-    self, BoolAnd, BoolNot, BoolOr, BranchInd, CBranch, Call, CallInd, CallOther, Copy, IntAdd,
-    IntAnd, IntEqual, IntLess, IntLessEqual, IntNotEqual, IntSLess, IntSLessEqual, IntSub, IntZExt,
-    Load, Store,
+    BoolAnd, BoolNot, BoolOr, BranchInd, CBranch, Call, CallInd, CallOther, Copy, IntAdd, IntAnd,
+    IntEqual, IntLess, IntLessEqual, IntNotEqual, IntSLess, IntSLessEqual, IntSub, IntZExt, Load,
+    Store,
 };
 
-/// The Python fails when it takes such a comparison apart.
-const NOT_TWO: Stop = Stop("a comparison of other than two inputs");
-
-/// The input of `op` at `at`, which the Python reads without asking
-/// whether it is there.
-pub(crate) fn input(op: &PcodeOp, at: usize) -> Result<&Varnode, Stop> {
-    op.inputs.get(at).ok_or(TOO_FEW)
-}
-
-/// A constant read as a step with a sign, the way the Python reads one:
-/// `offset - (1 << bits) if offset >> (bits - 1) else offset`.
+/// A constant read as a step with a sign. What is past the constant's width,
+/// in one wider than its place, is kept.
 pub(crate) fn signed_step(constant: &Varnode) -> i128 {
     let bits = 8 * u64::from(constant.size);
     let offset = i128::from(constant.offset);
@@ -40,19 +30,16 @@ pub(crate) fn signed_step(constant: &Varnode) -> i128 {
 }
 
 /// The key of the place a single address names, in the frame or in memory.
-/// None when the address is not one address.
-fn cell(address: &ValueSet, ram: u32, size: u32) -> Result<Option<Key>, Stop> {
+/// None when the address is not one address, or one out of reach.
+fn cell(address: &ValueSet, ram: u32, size: u32) -> Option<Key> {
     match address {
-        ValueSet::Stack(stack) => stack.single().map(|at| Key::slot(at, size)).transpose(),
-        ValueSet::Plain(plain) => plain
-            .single()
-            .map(|at| Key::memory(ram, at, size))
-            .transpose(),
+        ValueSet::Stack(stack) => Key::slot(stack.single()?, size),
+        ValueSet::Plain(plain) => Key::memory(ram, plain.single()?, size),
     }
 }
 
 impl<P: Program> ValueSets<'_, P> {
-    /// The state past `node`, from the state before it: `_node`.
+    /// The state past `node`, from the state before it.
     pub(crate) fn node(&mut self, node: &Node, state: &State) -> Result<State, Stop> {
         let mut state = state.clone();
         self.run(&mut state, &node.ops)?;
@@ -69,7 +56,8 @@ impl<P: Program> ValueSets<'_, P> {
         Ok(())
     }
 
-    /// What one operation does to `state`: `step`.
+    /// What one operation does to `state`. [`crate::Graph::new`] has seen to
+    /// it that the operation has the inputs read here.
     pub(crate) fn step(&mut self, state: &mut State, op: &PcodeOp) -> Result<(), Stop> {
         match op.opcode {
             Call | CallInd => return self.call(state, op),
@@ -81,7 +69,7 @@ impl<P: Program> ValueSets<'_, P> {
         };
         let target = Key::of(&out);
         let (found, read) = match op.opcode {
-            Load => self.loaded(state, input(op, 1)?, out.size)?,
+            Load => self.loaded(state, &op.inputs[1], out.size)?,
             CallOther => (None, None),
             _ => (self.computed(state, op, out.size)?, None),
         };
@@ -95,7 +83,7 @@ impl<P: Program> ValueSets<'_, P> {
             };
             state.same.insert(target, fact);
         } else if !matches!(op.opcode, Load | CallOther) {
-            remember(state, op, target)?;
+            remember(state, op, target);
         }
         Ok(())
     }
@@ -107,34 +95,25 @@ impl<P: Program> ValueSets<'_, P> {
         for key in &self.told.killed {
             state.set(*key, None);
         }
-        let leaves = op.opcode == Call && self.leaves_memory(input(op, 0)?)?;
+        let leaves = op.opcode == Call && self.leaves_memory(&op.inputs[0])?;
         if !leaves {
             state.forget_memory(self.told.ram);
         }
         if self.told.extra_pop != 0 {
-            let now = state.values.get(&self.told.sp).map(|now| &**now);
-            let at = match now {
+            let at = match state.values.get(&self.told.sp).map(|now| &**now) {
                 Some(ValueSet::Stack(now)) => now.single(),
-                Some(ValueSet::Plain(now)) => match now.single() {
-                    Some(at) => Some(i128::try_from(at).map_err(|_| FAR)?),
-                    None => None,
-                },
+                Some(ValueSet::Plain(now)) => now.single().and_then(|at| at.try_into().ok()),
                 None => None,
             };
-            let moved = match at {
-                Some(at) => {
-                    let to = at.checked_add(self.told.extra_pop).ok_or(FAR)?;
-                    Some(Rc::new(ValueSet::Stack(Stack::one(to, self.told.pointer))))
-                }
-                None => None,
-            };
-            state.set(self.told.sp, moved);
+            let moved = at.and_then(|at: i128| at.checked_add(self.told.extra_pop));
+            let moved = moved.map(|to| ValueSet::Stack(Stack::one(to, self.told.pointer)));
+            state.set(self.told.sp, moved.map(Rc::new));
         }
         Ok(())
     }
 
-    /// Whether the call is of a function known not to write memory:
-    /// `_leaves_memory`. The program is asked once of a function.
+    /// Whether the call is of a function known not to write memory. The
+    /// program is asked once of a function.
     fn leaves_memory(&mut self, callee: &Varnode) -> Result<bool, Stop> {
         if callee.space != self.told.ram {
             return Ok(false);
@@ -150,13 +129,10 @@ impl<P: Program> ValueSets<'_, P> {
     /// A store: the place written holds what was stored. Written somewhere
     /// unknown, it is taken not to be the frame.
     fn store(&mut self, state: &mut State, op: &PcodeOp) -> Result<(), Stop> {
-        let address = self.value(state, input(op, 1)?)?;
-        let source = input(op, 2)?;
+        let source = &op.inputs[2];
+        let address = self.value(state, &op.inputs[1])?;
         let stored = self.value(state, source)?;
-        let key = match &address {
-            Some(address) => cell(address, self.told.ram, source.size)?,
-            None => None,
-        };
+        let key = address.and_then(|address| cell(&address, self.told.ram, source.size));
         let Some(key) = key else {
             state.forget_memory(self.told.ram);
             return Ok(());
@@ -187,7 +163,7 @@ impl<P: Program> ValueSets<'_, P> {
             return Ok((None, None));
         };
         let found = self.load(state, &address, size)?;
-        Ok((found, cell(&address, self.told.ram, size)?))
+        Ok((found, cell(&address, self.told.ram, size)))
     }
 
     /// What a computation makes of what its inputs hold.
@@ -197,10 +173,8 @@ impl<P: Program> ValueSets<'_, P> {
         op: &PcodeOp,
         size: u32,
     ) -> Result<Option<Rc<ValueSet>>, Stop> {
-        match op.inputs.len() {
-            0 => return Err(TOO_FEW),
-            1 | 2 => {}
-            _ => return Err(TOO_MANY),
+        if op.inputs.len() > 2 {
+            return Ok(None);
         }
         let mut got: SmallVec<[Option<Rc<ValueSet>>; 2]> = SmallVec::new();
         for varnode in &op.inputs {
@@ -209,20 +183,23 @@ impl<P: Program> ValueSets<'_, P> {
         if got.iter().all(Option::is_some) {
             let known: SmallVec<[Rc<ValueSet>; 2]> = got.into_iter().flatten().collect();
             let sizes: SmallVec<[u32; 2]> = op.inputs.iter().map(|input| input.size).collect();
-            return compute(op.opcode, &known, &sizes, size);
+            return Ok(compute(op.opcode, &known, &sizes, size));
         }
-        if op.opcode == IntAnd {
-            // A mask bounds its result whatever the other side holds.
-            if let Some(mask) = got.iter().flatten().find_map(|one| one.single()) {
-                let Single::Number(mask) = mask else {
-                    return Ok(None);
-                };
-                let bound = Plain::span(bits_of(size)?, 1, Some(0), Some(mask))?;
-                return Ok(bound.map(|bound| Rc::new(ValueSet::Plain(bound))));
-            }
-        }
-        Ok(None)
+        let by = got.iter().flatten().find_map(|one| one.single());
+        Ok(by
+            .filter(|_| op.opcode == IntAnd)
+            .and_then(|by| masked(by, size)))
     }
+}
+
+/// What a mask leaves of a number nothing is known of: it bounds its result
+/// whatever the other side holds.
+fn masked(by: Single, size: u32) -> Option<Rc<ValueSet>> {
+    let Single::Number(by) = by else {
+        return None;
+    };
+    let bound = Plain::span(bits_of(size)?, 1, Some(0), Some(by))?;
+    Some(Rc::new(ValueSet::Plain(bound)))
 }
 
 /// The place a varnode stands for, with its version and what was added to
@@ -239,85 +216,77 @@ fn subject(state: &State, varnode: &Varnode) -> Option<Same> {
     }))
 }
 
-/// A comparison of the place `found` stands for with the constant `with`.
-fn compared(opcode: Opcode, found: Same, with: &Varnode, first: bool) -> Result<Rc<Test>, Stop> {
-    let number = i128::from(with.offset).checked_sub(found.add).ok_or(FAR)?;
-    Ok(Test::compared(Comparison {
-        opcode,
+/// A comparison as a test of the place one side stands for, when the other
+/// is a constant.
+fn compared(state: &State, op: &PcodeOp) -> Option<Rc<Test>> {
+    let [left, right] = op.inputs[..] else {
+        return None;
+    };
+    let subject_first = right.space == CONST_SPACE && left.space != CONST_SPACE;
+    let (place, with) = if subject_first {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    if with.space != CONST_SPACE {
+        return None;
+    }
+    let found = subject(state, &place)?;
+    Some(Test::compared(Comparison {
+        opcode: op.opcode,
         key: found.key,
         version: found.version,
-        number,
-        subject_first: first,
+        number: i128::from(with.offset).checked_sub(found.add)?,
+        subject_first,
         moved: found.add != 0,
     }))
 }
 
-/// Note what a result says about the places it came from: `_remember`.
-fn remember(state: &mut State, op: &PcodeOp, out: Key) -> Result<(), Stop> {
-    match op.opcode {
-        Copy | IntZExt => {
-            if let Some(found) = subject(state, input(op, 0)?) {
-                state.same.insert(out, found);
-            }
-        }
-        IntAdd | IntSub => {
-            let by = input(op, 1)?;
-            if by.space != CONST_SPACE {
-                return Ok(());
-            }
-            if let Some(found) = subject(state, input(op, 0)?) {
-                let step = signed_step(by);
-                let add = if op.opcode == IntAdd {
-                    found.add.checked_add(step)
-                } else {
-                    found.add.checked_sub(step)
-                };
-                let add = add.ok_or(FAR)?;
-                state.same.insert(out, Same { add, ..found });
-            }
-        }
-        IntEqual | IntNotEqual | IntLess | IntLessEqual | IntSLess | IntSLessEqual => {
-            let [left, right] = op.inputs[..] else {
-                return Err(NOT_TWO);
-            };
-            let test = if right.space == CONST_SPACE
-                && let Some(found) = subject(state, &left)
-            {
-                Some(compared(op.opcode, found, &right, true)?)
-            } else if left.space == CONST_SPACE
-                && let Some(found) = subject(state, &right)
-            {
-                Some(compared(op.opcode, found, &left, false)?)
-            } else {
-                None
-            };
-            if let Some(test) = test {
-                state.tests.insert(out, test);
-            }
-        }
-        BoolNot => {
-            if let Some(inner) = state.tests.get(&Key::of(input(op, 0)?)) {
-                let test = Test::not(inner)?;
-                state.tests.insert(out, test);
-            }
-        }
-        BoolAnd | BoolOr => {
-            let first = state.tests.get(&Key::of(input(op, 0)?));
-            let second = state.tests.get(&Key::of(input(op, 1)?));
-            if let (Some(first), Some(second)) = (first, second) {
-                let test = Test::pair(op.opcode == BoolOr, first, second)?;
-                state.tests.insert(out, test);
-            }
-        }
-        _ => {}
+/// What a place plus or less a constant is known to be.
+fn stepped(state: &State, op: &PcodeOp) -> Option<Same> {
+    let by = &op.inputs[1];
+    if by.space != CONST_SPACE {
+        return None;
     }
-    Ok(())
+    let found = subject(state, &op.inputs[0])?;
+    let step = signed_step(by);
+    let add = if op.opcode == IntAdd {
+        found.add.checked_add(step)?
+    } else {
+        found.add.checked_sub(step)?
+    };
+    Some(Same { add, ..found })
+}
+
+/// Note what a result says about the places it came from.
+fn remember(state: &mut State, op: &PcodeOp, out: Key) {
+    let same = match op.opcode {
+        Copy | IntZExt => subject(state, &op.inputs[0]),
+        IntAdd | IntSub => stepped(state, op),
+        _ => None,
+    };
+    if let Some(same) = same {
+        state.same.insert(out, same);
+    }
+    let noted = |at: usize| state.tests.get(&Key::of(&op.inputs[at]));
+    let test = match op.opcode {
+        IntEqual | IntNotEqual | IntLess | IntLessEqual | IntSLess | IntSLessEqual => {
+            compared(state, op)
+        }
+        BoolNot => noted(0).and_then(Test::not),
+        BoolAnd | BoolOr => noted(0)
+            .zip(noted(1))
+            .and_then(|(first, second)| Test::pair(op.opcode == BoolOr, first, second)),
+        _ => None,
+    };
+    if let Some(test) = test {
+        state.tests.insert(out, test);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::TOO_WIDE;
     use crate::state::{Map, Tested};
     use crate::testing::{
         RAM, RESULT, SP, Table, constant, memory, numbers, offsets, op, register, sets, told,
@@ -823,53 +792,83 @@ mod tests {
     }
 
     #[test]
-    fn the_twin_stops_where_the_python_fails() {
-        let stops = |ops: &[PcodeOp]| after(&mut Table::default(), ops).err();
-        let out = Some(register(C, 8));
-        assert_eq!(stops(&[op(Copy, out, &[])]), Some(TOO_FEW));
-        let three = [register(A, 8), register(B, 8), register(C, 8)];
-        assert_eq!(stops(&[op(IntAdd, out, &three)]), Some(TOO_MANY));
-        assert_eq!(stops(&[op(IntAdd, out, &[register(A, 8)])]), Some(TOO_FEW));
-        assert_eq!(
-            stops(&[op(IntEqual, out, &[register(A, 8)])]),
-            Some(NOT_TWO)
-        );
-        assert_eq!(stops(&[op(BoolAnd, out, &[register(A, 8)])]), Some(TOO_FEW));
-        assert_eq!(stops(&[op(Call, None, &[])]), Some(TOO_FEW));
-        assert_eq!(
-            stops(&[op(Store, None, &[constant(0, 8), register(SP, 8)])]),
-            Some(TOO_FEW)
-        );
-        assert_eq!(stops(&[op(Store, None, &[constant(0, 8)])]), Some(TOO_FEW));
-        assert_eq!(stops(&[op(Load, out, &[constant(0, 8)])]), Some(TOO_FEW));
-        // One operation with one input too few has a result all the same.
-        assert!(stops(&[op(PopCount, out, &[register(A, 8)])]).is_none());
-        assert!(stops(&[op(CallOther, out, &[])]).is_none());
-        assert!(stops(&[op(CallInd, None, &[])]).is_none());
+    fn a_step_or_a_test_out_of_reach_is_not_noted() {
+        let mut state = State::default();
+        let far = |add| Same {
+            key: Key::of(&register(A, 8)),
+            version: 0,
+            add,
+        };
+        let moved = Key::of(&register(B, 8));
+        state.same.insert(moved, far(i128::MAX));
+        let out = register(C, 8);
+        let up = op(IntAdd, Some(out), &[register(B, 8), constant(1, 8)]);
+        remember(&mut state, &up, Key::of(&out));
+        assert_eq!(state.same.get(&Key::of(&out)), None);
+        state.same.insert(moved, far(i128::MIN));
+        let equal = op(IntEqual, Some(out), &[register(B, 8), constant(1, 8)]);
+        remember(&mut state, &equal, Key::of(&out));
+        assert!(state.tests.is_empty());
     }
 
     #[test]
-    fn the_twin_stops_at_what_it_has_no_room_for() {
-        let stops = |ops: &[PcodeOp]| after(&mut Table::default(), ops).err();
-        let wide = op(Copy, Some(register(C, 32)), &[constant(0, 32)]);
-        assert_eq!(stops(&[wide]), Some(TOO_WIDE));
-        let far = op(
-            Store,
-            None,
-            &[constant(0, 8), register(A, 16), constant(7, 8)],
+    fn an_operation_of_odd_inputs_makes_nothing_known() {
+        let out = register(C, 8);
+        let known = [set(A, 1), set(B, 2), set(C, 3)];
+        let three = [register(A, 8), register(B, 8), constant(3, 8)];
+        for opcode in [IntAdd, IntAnd] {
+            let mut ops = known.to_vec();
+            ops.push(op(opcode, Some(out), &three));
+            assert_eq!(held(&ran(&ops), &out), None);
+        }
+        let one = op(PopCount, Some(out), &[register(A, 8)]);
+        assert_eq!(
+            held(&ran(&[known[0].clone(), one]), &out),
+            Some(numbers(&[1], 64))
         );
+        let nothing = op(CallOther, Some(out), &[]);
+        assert_eq!(held(&ran(&[known[2].clone(), nothing]), &out), None);
+        assert!(held(&ran(&[op(CallInd, None, &[])]), &register(SP, 8)).is_some());
+    }
+
+    #[test]
+    fn what_there_is_no_room_for_is_not_known() {
+        let wide = op(Copy, Some(register(C, 32)), &[constant(0, 32)]);
+        let state = ran(&[wide]);
+        assert_eq!(held(&state, &register(C, 32)), None);
+        assert_eq!(state.version(&Key::of(&register(C, 32))), 1);
+        // A store through an address out of reach is one to somewhere unknown.
         let high = op(
             IntLeft,
             Some(register(A, 16)),
             &[constant(1, 16), constant(64, 16)],
         );
-        assert_eq!(stops(&[high.clone(), far]), Some(FAR));
+        let cell = op(
+            Store,
+            None,
+            &[constant(0, 8), constant(0x9000, 8), constant(6, 8)],
+        );
+        let far = op(
+            Store,
+            None,
+            &[constant(0, 8), register(A, 16), constant(7, 8)],
+        );
+        let before = ran(&[cell.clone(), high.clone()]);
+        assert!(held(&before, &memory(0x9000, 8)).is_some());
+        let state = ran(&[cell, high.clone(), far]);
+        assert_eq!(held(&state, &memory(0x9000, 8)), None);
         let read = op(
             Load,
             Some(register(C, 8)),
             &[constant(0, 8), register(A, 16)],
         );
-        assert_eq!(stops(&[high.clone(), read]), Some(FAR));
+        let state = ran(&[set(C, 1), high, read]);
+        assert_eq!(held(&state, &register(C, 8)), None);
+        assert!(state.same.is_empty());
+    }
+
+    #[test]
+    fn a_stack_pointer_out_of_reach_is_not_known_after_a_call() {
         let stack = op(Copy, Some(register(SP, 16)), &[register(A, 16)]);
         let top = op(
             IntLeft,
@@ -881,10 +880,11 @@ mod tests {
         told.sp = Key::of(&register(SP, 16));
         let mut state = State::default();
         let mut table = Table::default();
-        let ops = [top, stack, call];
-        assert_eq!(sets(&told, &mut table).run(&mut state, &ops), Err(FAR));
-        // A place of thirty-two bytes is written all the same when nothing is known of it.
-        let unknown = op(Copy, Some(register(C, 32)), &[register(A, 32)]);
-        assert!(stops(&[unknown]).is_none());
+        let mut sets = sets(&told, &mut table);
+        let ran = sets.run(&mut state, &[top, stack]);
+        assert_eq!(ran, Ok(()));
+        assert!(held(&state, &register(SP, 16)).is_some());
+        assert_eq!(sets.run(&mut state, &[call]), Ok(()));
+        assert_eq!(held(&state, &register(SP, 16)), None);
     }
 }

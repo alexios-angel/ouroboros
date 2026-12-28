@@ -130,12 +130,10 @@ in `passes/pcode/`.
 
 ## Compiled code
 
-`crates/` has the Rust. Most of it does its work alone: the decoder, the lifting of a function
-to p-code, `heritage`, which puts it into SSA form and finds its arguments and its stack frame,
-`simplify` and its rules, the raising to loops and branches, the solver, and what a
-computation makes of known numbers. The value sets are still the twin of a Python module that
-does the same, slower. It is the twin that runs. Their tests ask both the same questions, so
-change both sides together. `OURO_PURE=1` in the environment runs the Python instead.
+`crates/` has the Rust: the decoder, the lifting of a function to p-code, `heritage`, which
+puts it into SSA form and finds its arguments and its stack frame, `simplify` and its rules,
+the raising to loops and branches, the value sets, the solver, and what a computation makes
+of known numbers. `crates/README.md` says which crate does what.
 
 ## Before a commit
 

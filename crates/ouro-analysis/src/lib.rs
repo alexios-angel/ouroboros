@@ -1,11 +1,11 @@
-//! The value sets of `ouro`'s analysis, compiled.
+//! The value sets of a function: what each register and stack slot can hold,
+//! without following paths, and from that where its computed jumps can go.
 //!
-//! This crate is a *twin* of the Python in `src/ouroboros/analysis/vsa.py`
-//! and of the worklist engine it runs on (`analysis/dataflow/engine.py`, with
-//! the order `analysis/dataflow/graph.py` gives the nodes). It repeats what
-//! they do, step for step, and must leave the same state before every node of
-//! every function. The Python stays the reference. When the two disagree the
-//! Rust is wrong.
+//! A value is a set of numbers, listed while they are few and as a strided
+//! interval once they are not, in one of two regions: plain numbers, or
+//! offsets from the stack pointer the function was entered with. A branch
+//! narrows what it tested on each way out, which is what bounds the index of
+//! a jump table.
 //!
 //! A solve has four parts:
 //!
@@ -18,14 +18,13 @@
 //!
 //! [`vsa`] puts them together and answers where each computed jump can go.
 //!
-//! # What is left to the Python
+//! # What there is no room for
 //!
-//! Python's integers have no widest. A plain number here is a `u128`, as
-//! wide as a sixteen-byte register, and an offset from the stack pointer is
-//! an `i128`. Wherever the reference would hold a wider number, or would
-//! fail, this crate does not guess: it stops with a [`Stop`], and the caller
-//! runs the Python on that function instead. So the crate is free to be
-//! simple, and is still exact.
+//! A plain number is a `u128`, as wide as a register of sixteen bytes, and an
+//! offset from the stack pointer is an `i128`. Of a place that would hold a
+//! wider number, and of an address that 64 bits do not hold, nothing is
+//! known. That is always a right answer, and only makes the next one less
+//! exact.
 //!
 //! Nothing here knows about Python objects. The `ouro-python` crate wraps
 //! this one for the interpreter.
@@ -49,21 +48,22 @@ pub use state::{Comparison, Key, STACK, Same, State, Test, Tested};
 pub use value_set::{Plain, Single, Stack, ValueSet};
 pub use vsa::{Program, Solved, Told, ValueSets};
 
-/// Why the twin leaves a function to the Python, in words.
+/// Why a function could not be solved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("left to the Python: {0}")]
-pub struct Stop(pub &'static str);
+pub enum Stop {
+    /// What was given is not the graph of a function, for this reason.
+    #[error("not the graph of a function: {0}")]
+    Malformed(&'static str),
+    /// The program was asked something, and could not answer.
+    #[error("the program could not answer")]
+    Unanswered,
+}
 
-/// An operation reads an input it does not have, where the Python would fail.
-pub(crate) const TOO_FEW: Stop = Stop("an operation with fewer inputs than it reads");
-/// A number that the twin's numbers have no room for.
-pub(crate) const TOO_WIDE: Stop = Stop("a number of more than sixteen bytes");
-
-/// All ones in the low `size` bytes.
-pub(crate) fn mask(size: u32) -> Result<u128, Stop> {
+/// All ones in the low `size` bytes, when a plain number has as many.
+pub(crate) fn mask(size: u32) -> Option<u128> {
     match size {
-        0..16 => Ok((1 << (8 * size)) - 1),
-        16 => Ok(u128::MAX),
-        _ => Err(TOO_WIDE),
+        0..16 => Some((1 << (8 * size)) - 1),
+        16 => Some(u128::MAX),
+        _ => None,
     }
 }
